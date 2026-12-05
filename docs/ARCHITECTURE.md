@@ -108,6 +108,49 @@ that needs another layout supplies a row callback, used as each row completes, t
 or convert the row in its own buffer instead. The Win32 backend uses it to write rows
 bottom-up (`docs/clients/win32.md`), with no second copy of the image.
 
+### 2.5 Hardware targets and memory budget
+
+Resource efficiency is an architectural requirement, not an optimization (D-050).
+
+| Target | System |
+|---|---|
+| Primary | Windows 95/98 with 32–128 MiB of RAM |
+| Secondary | 16 MiB of RAM |
+| Experimental | 8 MiB of RAM or less |
+
+The CPU baseline is a 486-class processor with **no FPU** and no hardware cryptography.
+The library and the backend use integer arithmetic only (fixed point where needed).
+
+The whole client, Splitweb included, must fit a memory budget chosen by the system's RAM.
+These are configurable engineering targets, not protocol limits:
+
+| System RAM | Splitweb budget |
+|---|---|
+| 8 MiB | 1–2 MiB |
+| 16 MiB | 2–4 MiB |
+| 32 MiB | 4–8 MiB |
+| 64 MiB | 8–16 MiB |
+| 128 MiB | 16–32 MiB |
+
+The budget covers everything the client holds: the protocol library and its frame
+buffer, the display tree, the image cache, font resources, network buffers, the
+cryptographic state of the secure transport, and the platform's rendering resources
+(back buffer, DIBs, GDI objects).
+
+Rules:
+- **No duplication.** Each piece of data has one copy: images are decoded straight into
+  their final buffer (§2.4), payloads are not staged twice, and a decrypted record goes
+  straight to the decoder.
+- **No reliance on swapping.** The budget is sized so the working set stays in physical
+  RAM; a design that only works with the swap file in use fails the target.
+- **The server adapts.** The client advertises its limits in the `LIMITS` capability (`max_message`,
+  `image_cache`, `document_budget`; PROTOCOL.md §5.6), derived from this budget. The server reduces document complexity to fit
+  them: fewer objects, merged bitmaps, images at lower depth or omitted. It never sends
+  a document the client cannot hold.
+
+The budget is split between components by the backend configuration; how much goes to
+the image cache versus the display tree is measured in milestone 2.5.
+
 ## 3. Secure transport layer
 
 Defined in `SECURITY.md`. From the architecture's point of view it is a byte-stream filter

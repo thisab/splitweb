@@ -266,6 +266,8 @@ other four sites were captured earlier with the headless UA and were not re-run.
 (`navigator.userAgentData.brands`, `Sec-CH-UA`) still report a headless brand on secure
 origins. `userAgentData` is undefined on `about:blank`, so it could not be checked there.
 
+*Verified by D-049: client hints still report `HeadlessChrome`.*
+
 ## D-008 · 2026-12-05 · Advance widths: disable kerning and ligatures, validate first
 
 **Decision.** Along with the font-family mapping, the server
@@ -287,6 +289,9 @@ character positions in text nodes. The result is recorded here.
 
 **Rationale.** Chromium shapes text with HarfBuzz (kerning, ligatures), so a plain sum of
 font advances would drift from what Chromium actually drew.
+
+*Validated by D-046 and D-047: the drift stays within 1/32 px, so DOMSnapshot plus
+server-computed advances is kept and the hybrid is not needed.*
 
 ## D-009 · 2026-12-05 · v0 rules for the problem cases found in milestone 0
 
@@ -1077,6 +1082,8 @@ after the security evaluation (D-043).
   implementations.
 - Per-client keys limit the damage of one lost machine to that machine.
 
+*Amended by D-051: both `psk_ke` and `psk_dhe_ke` are evaluated, and forward secrecy is preferred when it meets the targets.*
+
 ## D-042 · 2026-12-05 · Development plaintext channel
 
 **Decision.**
@@ -1160,3 +1167,113 @@ about memory, and keeps room to correct them with data.
   negotiation.
 
 *Amends D-032.*
+
+## D-046 · 2026-12-05 · Server text positioning model
+
+**Decision.** The server derives character positions from DOMSnapshot text boxes and the
+Liberation font files, with no per-character measurement:
+- the run origin is the text box origin;
+- advances are the face's unhinted `hmtx` widths, at the **effective size**: the computed
+  `font-size` truncated to 1/100 px in single precision, then truncated to 1/64 px;
+- `letter-spacing`, `word-spacing` and `text-transform` upper/lowercase are applied;
+- positions are accumulated in floating point, quantized to 26.6, and the advances sent
+  are differences of quantized positions (PROTOCOL.md §2.4, now a SHOULD).
+
+Validation (`docs/m2/README.md`): on the five reference sites, Chromium 159, every clean
+line is within 1/32 px of the walker (p95 1/64 px), and text box origins match the walker
+exactly. Server positioning accuracy and client font compatibility are separate
+questions; the second is measured with Win32 fonts in milestone 2.5.
+
+**Alternatives.**
+- The computed size as reported: up to 0.47 px per line.
+- Size truncated to 1/64 px only: up to 0.41 px.
+- Each advance quantized separately: up to 0.33 px with the right size, 0.89 px without.
+
+**Rationale.** These are the only models that reproduce Chromium within the 26.6
+resolution. The size rule is empirical: it fits all 28 sizes observed, but it was not
+confirmed in the Chromium source and may change between versions. The validation scripts
+(`spikes/m2/`) are therefore kept, to be re-run against each new Chromium version, and the
+server should check a sample of runs against the walker at startup or in tests.
+
+## D-047 · 2026-12-05 · No hybrid extractor; the walker as a validation tool
+
+**Decision.** DOMSnapshot remains the only extractor for text positions. The hybrid
+approach of D-008 (walker positions for text nodes) is not adopted. The JS walker is kept
+as a validation and regression tool, and as an optional measurement for runs the model
+excludes (D-048).
+
+**Alternatives.** The hybrid, at the walker's cost (37–303 ms per page on the reference
+sites, versus 37–185 ms for DOMSnapshot); the walker for every page.
+
+**Rationale.** The threshold for the hybrid was 1 px of drift; the measured maximum is
+1/32 px.
+
+## D-048 · 2026-12-05 · Extraction requirements found by the text validation
+
+**Decision.** The milestone 2 extractor must:
+1. request `visibility` among the computed styles and drop text boxes that are not
+   visible. DOMSnapshot reports text in hidden menus (627 unmatched boxes of 2559 on
+   Wikipedia) like visible text;
+2. apply the font mapping inside shadow roots and to content inserted after it. On g1,
+   links inside a shadow root kept their web font because the mapping used
+   `document.querySelectorAll`;
+3. not identify runs by geometry alone: carousel slides can be stacked at one position;
+4. send as images, or measure with the walker, runs outside the model: combining marks,
+   variation selectors and other shaping, fallback fonts, ancestors that scale, rotate or
+   skew, small caps, `capitalize`, and justified text. Only small caps (3 runs) and emoji
+   with variation selectors (2 runs) occurred on the reference sites.
+
+**Alternatives.** For item 2: a mutation observer plus a stylesheet in each shadow root,
+or blocking web fonts and setting the generic families below the DOM. The choice is made
+when the extractor is built.
+
+**Rationale.** Each item is an observed failure of the spike, not a hypothetical one.
+
+## D-049 · 2026-12-05 · Headless fingerprint: report only
+
+**Decision.** No fingerprint masking. The findings are documented (`docs/m2/README.md` §5):
+with the configured User-Agent of D-007, the `User-Agent` header and `navigator.userAgent`
+say `Chrome`, while `Sec-CH-UA` and `navigator.userAgentData` (brands and
+`fullVersionList`) still say `HeadlessChrome`, and `navigator.webdriver` is `true`.
+
+**Alternatives.** Setting consistent client-hint metadata; hiding `webdriver`. Either
+needs a separate decision.
+
+**Rationale.** The configured UA reduces naive blocking, which was the purpose of D-007,
+but the server does not attempt to hide automation. The inconsistency is a known
+limitation: sites that compare UA and client hints can detect the server.
+
+## D-050 · 2026-12-05 · Hardware targets and client memory budget
+
+**Decision.** Resource efficiency is an architectural requirement (`ARCHITECTURE.md`
+§2.5). Targets: primary Windows 95/98 with 32–128 MiB of RAM, secondary 16 MiB,
+experimental 8 MiB or less. CPU baseline: 486 class, no FPU, no hardware cryptography.
+The client's total memory, Splitweb included, has a budget by system RAM: 1–2 MiB at
+8 MiB, 2–4 at 16, 4–8 at 32, 8–16 at 64, 16–32 at 128. It covers the protocol library,
+display tree, image cache, fonts, network buffers, crypto state and platform rendering
+resources. No duplicate copies of data and no reliance on swapping. The server adapts
+document complexity to the advertised capabilities.
+
+**Alternatives.** A single fixed budget; no budget, relying on the OS.
+
+**Rationale.** The target machines have little RAM and slow disks; swapping makes a
+client unusable. The figures are configurable engineering targets, not protocol limits,
+and are checked against measurements in milestone 2.5.
+
+## D-051 · 2026-12-05 · Secure transport evaluation targets
+
+**Decision.** Milestone 2.6 evaluates both TLS 1.3 `psk_ke` and `psk_dhe_ke` (X25519),
+with ChaCha20-Poly1305 as the primary cipher suite, and prefers forward secrecy if its
+cost is acceptable. Targets: steady-state extra RAM ≤ 128 KiB, peak handshake ≤ 256 KiB,
+configurable transport buffers, minimal duplication, no swapping, handshake preferably
+under 2 s on a 486. Executable size, heap and stack, peak handshake memory, steady-state
+memory, throughput, cycles per byte and handshake latency are measured separately. The
+TLS 1.3 support of Python 3.13's PSK callbacks is verified, not assumed.
+
+**Alternatives.** `psk_ke` only (D-041's first candidate), accepting no forward secrecy.
+
+**Rationale.** Forward secrecy protects past sessions when a client key leaks, which is
+likely on machines without protected storage. Connections are persistent, so a slower
+handshake is acceptable; steady-state memory matters more within the D-050 budgets.
+
+*Amends D-041: `psk_dhe_ke` is preferred when it meets the targets.*

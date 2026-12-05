@@ -33,3 +33,27 @@ python3 -m venv .venv
 `out/` is not committed. A summary (scores and side-by-side images) is in `docs/m0/`.
 
 The sites change daily, so a rerun will not reproduce these numbers exactly.
+
+# Milestone 2: text positioning accuracy and headless fingerprint
+
+Results and method: `docs/m2/README.md` (D-046 to D-049). Same virtualenv; no extra
+packages (the TrueType parser in `textval_analyze.py` uses the standard library only).
+
+```sh
+.venv/bin/python spikes/m2/textval_capture.py     # all sites, or: textval_capture.py hn g1
+.venv/bin/python spikes/m2/textval_analyze.py     # prints tables, writes out/m2/report.json
+.venv/bin/python spikes/m2/fingerprint.py         # writes out/m2/fingerprint.json
+```
+
+- `m2/textval_capture.py`: maps fonts to Liberation with kerning and ligatures off, then
+  records per-character positions (walker), the platform fonts per element
+  (`CSS.getPlatformFontsForNode`) and DOMSnapshot text boxes. Writes `out/m2/<site>.json`.
+- `m2/textval_analyze.py`: derives positions from the Liberation `hmtx` tables under each
+  font size model and position model, classifies runs by error source, and reports drift
+  per line and the DOMSnapshot-only pipeline.
+- `m2/fingerprint.py`: the UA and client-hint headers sent with the navigation, and
+  `navigator.userAgent`, `userAgentData` and `webdriver`, with and without the configured
+  User-Agent.
+
+The scripts are kept as a regression check: the font size model is empirical and must be
+re-validated against each new Chromium version (D-046).

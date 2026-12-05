@@ -44,9 +44,12 @@ The server holds the user's browser profile, with cookies and logged-in sessions
    (libsplitweb) before the channel has authenticated it. The handshake must be complete
    with mutual authentication first.
 
-## 3. First candidate: TLS 1.3, PSK-only, ChaCha20-Poly1305
+## 3. First candidate: TLS 1.3 with a PSK and ChaCha20-Poly1305
 
-To be evaluated first, before any alternative:
+To be evaluated first, before any alternative. Two key exchange modes are evaluated side
+by side: `psk_ke` (below) and `psk_dhe_ke`, which adds an X25519 exchange. **Forward
+secrecy is preferred**: `psk_dhe_ke` is chosen if its memory and handshake cost meet the
+targets of §6 (D-051).
 
 - **TLS 1.3** (RFC 8446) with an **external PSK**. The PSK mode is `psk_ke` (PSK only,
   no Diffie-Hellman), via the `psk_key_exchange_modes` extension, and the cipher suite is
@@ -132,6 +135,28 @@ is used outside a test network. It answers:
 | **Performance**: handshake time and throughput on a 486 DX2, a Pentium and a Pentium III, with `psk_ke` and `psk_dhe_ke` | benchmarks in a VM and on real hardware, recorded in `BENCHMARKS.md` |
 | **Server side**: a library for the Python server that supports external PSK in TLS 1.3 | survey; Python's standard `ssl` module is checked for TLS 1.3 external-PSK support first |
 | **Alternatives**, only if TLS 1.3 PSK-only fails the above | a Noise protocol pattern with a pre-shared key, or another reviewed design. A custom construction is the last resort and needs external review |
+
+**Engineering targets** (D-051), not protocol limits. The client runs in a memory budget
+of 1–32 MiB depending on the machine (`ARCHITECTURE.md` §2.5):
+
+| Measure | Target |
+|---|---|
+| Extra RAM in steady state | ≤ 128 KiB |
+| Peak extra RAM during the handshake | ≤ 256 KiB |
+| Handshake latency on a 486 | preferably < 2 s |
+| Transport buffers | configurable size; no duplicate copies of records; no reliance on swapping |
+
+The CPU baseline has no FPU and no cryptographic instructions. Connections are
+persistent, so a slow handshake costs less than steady-state memory.
+
+**Measured separately**, for `psk_ke` and `psk_dhe_ke`, on each CPU class: executable
+size; heap and stack use; peak handshake memory; steady-state memory; encryption and
+decryption throughput; CPU utilization and cycles per byte; handshake latency.
+
+**Server side.** Python 3.13 added TLS-PSK callbacks to `ssl.SSLContext`. Whether they
+support TLS 1.3 external PSKs with the required mode, cipher suite and no session
+tickets, or only TLS 1.2 PSK suites, depends on the OpenSSL build and is verified in the
+evaluation, not assumed.
 
 The outcome is recorded in `DECISIONS.md`, and `PROTOCOL.md` then names the channel
 profile in §6.1.

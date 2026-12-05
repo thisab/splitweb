@@ -94,6 +94,12 @@ that takes an array of distances) MUST use `d[i] = round(o[i+1]) − round(o[i])
 rounding is applied to accumulated positions, the position error of any character never
 exceeds 1/2 px, however long the run.
 
+A server that derives positions in a finer or floating-point unit SHOULD quantize the
+**positions** to `fx` and send each advance as the difference of consecutive quantized
+positions, `a[i] = q(p[i+1]) − q(p[i])`. Quantizing each advance separately accumulates
+the rounding error along the run: measured against Chromium, up to 0.33 px per line
+(`docs/m2/README.md`, D-046).
+
 The **baseline** is the alphabetic baseline. A glyph cell extends from `y − ascent` to
 `y + descent`, using the client font's metrics (§5.7).
 
