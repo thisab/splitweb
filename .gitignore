@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+spikes/out/
+
+# Third-party website screenshots: copyrighted, kept local only
+docs/m0/*.png
