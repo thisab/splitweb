@@ -15,13 +15,21 @@ The server lays out the page and sends a flat list of objects. The client:
 
 It never lays out text and never runs page scripts.
 
-A minimal client needs: a TCP socket, a way to fill rectangles, draw text at given
+A native client is best structured as `docs/ARCHITECTURE.md` describes: the portable
+protocol library (`libsplitweb`), a secure transport layer, and a platform backend. This
+guide describes what the protocol part must do.
+
+A minimal client needs: a TCP socket, the secure channel (§6.1), a way to fill rectangles, draw text at given
 character positions, and draw a pixel array, and enough memory for one document plus an
 image cache.
 
 ## 2. Connection and handshake (§6)
 
-1. Connect over TCP (default port 8090) and send the 8-byte preamble
+1. Connect over TCP and establish the channel (§6.1). Production clients use the secure
+   channel (default port 8090). The development plaintext channel (default port 8091)
+   is for isolated testing and must be enabled explicitly. Never pass a byte to your
+   decoder before the channel has authenticated it, and never fall back to plaintext.
+   Then send the 8-byte preamble
    `53 50 57 42 01 00 00 00` ("SPWB", major 1, minor 0).
 2. Read 8 bytes. Check the magic. If `status` ≠ 0, read the `bstr16` reason, show it and
    stop.
@@ -90,7 +98,8 @@ SEMANTIC_TEXT is optional and only sent if you enable the feature.
   `FREE_IMAGE`; never evict on your own. If a registration would exceed your declared
   `image_cache`, or allocation fails, refuse the image, send `CACHE_OVERFLOW` or
   `OUT_OF_MEMORY`, and draw a placeholder where it is used.
-- **Documents:** declare a `document_budget` if memory is tight (§9.8). The server will
+- **Documents:** declare a `document_budget` if memory is tight (§9.8). Cost units are
+  abstract: measure what a unit costs in your client, and declare the budget with margin. The server will
   truncate pages to fit. If a document still does not fit, send `DOCUMENT_OVERFLOW` or
   `OUT_OF_MEMORY` and show what you could store.
 - Images use the session pixel format (§4): rows top-down, each padded to a multiple of 4
@@ -110,7 +119,10 @@ SEMANTIC_TEXT is optional and only sent if you enable the feature.
   the formula in §9.6.
 - With bitmap-only fonts, your glyphs may be wider or narrower than the page's. Still draw
   each glyph at the given position; you may clip each glyph to its advance cell to limit
-  overlap (§8.3).
+  overlap (§8.3). The server sends text your fonts cannot match as images, unless you
+  enable DEGRADED_TEXT.
+- Declare advance tables for your fonts: they are the only evidence of compatibility the
+  server accepts (§8.3). A family name and size are not enough.
 
 ## 7. Input
 

@@ -30,6 +30,7 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends the
 ```
 
 - The **server is the authoritative source** of page state. The client holds a derived representation, optimized for display and interaction.
+- Native clients share a portable protocol library and a secure transport layer; only the platform backend differs ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)). The plan is in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - The protocol is platform-neutral and documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md). How to write a client for a new platform: [`docs/IMPLEMENTING_A_CLIENT.md`](docs/IMPLEMENTING_A_CLIENT.md); platform profiles are in [`docs/clients/`](docs/clients/). Design decisions and their rationale are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 - Web platform evolution (new TLS versions, JavaScript APIs, CSS features) is absorbed by the server. The client binary does not need to change.
 
@@ -40,6 +41,7 @@ docs/            protocol spec, decision log, benchmarks
 protocol/        binary test vectors and their expected decodings
 server/          Python server (Playwright + Chromium over CDP)
 refclient/       reference client in Python, protocol decoder and tests
+libsplitweb/     portable C89 protocol library for native clients (planned)
 client-win32/    native client for Windows 95+ (C, OpenWatcom v2)
 tools/           auxiliary tools (synthetic workload server, etc.)
 spikes/          throwaway experiments
@@ -56,7 +58,8 @@ The project is not usable end to end yet. What can be run today:
 
 ## Security notes
 
-- The protocol has **no encryption and no authentication**. Run the server on a trusted LAN only. By default it binds to `127.0.0.1`.
+- Production connections will use an authenticated, encrypted channel with a separate, revocable pre-shared key per client (planned in [`docs/SECURITY.md`](docs/SECURITY.md); not implemented yet).
+- Until then only a **development plaintext** channel exists, with **no encryption and no authentication**. Use it only on an isolated test network, never with a browser profile holding real accounts. By default the server binds to `127.0.0.1`.
 - The legacy machine never talks to the internet directly. All TLS happens on the server.
 - Cookies and logins live in the server's browser profile. Treat the server as sensitive.
 

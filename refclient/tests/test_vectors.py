@@ -310,6 +310,12 @@ class CompatibilityTests(unittest.TestCase):
         self.assertIn("SEMANTIC_TEXT without the SEMANTIC_TEXT feature", all_problems(run(data)))
         self.assertEqual(all_problems(run(data, features=[P.F_SEMANTIC])), [])
 
+    def test_feature_registry(self):
+        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [5]}))
+        self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [])
+        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [6]}))
+        self.assertIn("feature 6 is reserved", all_problems(run(P.encode_frame(h), "c2s")))
+
     def test_unknown_error_code_follows_fatal_field(self):
         e = {"op": P.ERROR, "code": 99, "fatal": 0, "subject": 0, "message": b""}
         self.assertIn("error code 99 is not defined in 1.0 (handled as fatal=0)", all_problems(run(stream(e))))

@@ -463,6 +463,8 @@ the LAN interface address explicitly. *Amended: PROTOCOL.md §2 states in bold
 that real hardware on the LAN cannot connect until the bind address is set to the server's
 LAN IP.*
 
+*Amended by D-042: plaintext is a development channel only; production uses the secure channel (D-040).*
+
 ## D-017 · 2026-12-05 · Test vectors and conformance checking
 
 **Decision.**
@@ -843,6 +845,8 @@ measure what a client will actually draw. That turns "will this look right?" int
 (the drift of a run), which the policy can use. Implicit advances remove 2 bytes per
 character, the largest part of a document, when they carry no information.
 
+*Amended by D-045: only advance tables establish compatibility, and bitmap fallback is the default; degraded rendering needs the client's DEGRADED_TEXT feature.*
+
 ## D-033 · 2026-12-05 · Document memory budget
 
 **Decision.**
@@ -870,6 +874,8 @@ about 2400 text runs on Wikipedia. A budget in abstract units, known to both sid
 the server degrade the page before sending it. The announced cost lets the client allocate
 once and detect a mismatch. Halving the budget after a failure lets the session adapt
 when the declared budget was optimistic.
+
+*Amended by D-044: the cost model is provisional and independent of actual heap use.*
 
 ## D-034 · 2026-12-05 · Semantic text separate from drawing
 
@@ -950,3 +956,207 @@ requires a license compatible with MIT for that use, kept notices, and an entry 
 (OFL-1.1, Watcom-1.0) allow use and redistribution but are unsuitable for mixing source into
 MIT-licensed files. Stating the difference explicitly prevents "it's OSI-approved" from
 being read as permission to vendor code.
+
+## D-038 · 2026-12-05 · Native clients in three components
+
+**Decision.** Every native client is built from three components (`docs/ARCHITECTURE.md`):
+
+- **`libsplitweb/`**, a portable C89 library for the application protocol: incremental
+  decoding, validation, display tree, resource lifecycle and cache accounting;
+- a **secure transport layer**, independent of the application protocol and of graphics;
+- a **platform backend** (`client-win32/` first) for windows, drawing, fonts, input and
+  sockets.
+
+The backend passes bytes between socket, transport and library. The library and the
+transport never depend on each other.
+
+**Alternatives.** One monolithic Win32 program, as the original milestone 4 plan implied.
+A library that also owns the socket and the cryptography.
+
+**Rationale.**
+- The protocol logic is the hardest part to get right, and the same for every platform.
+  Written once, portably, it is tested on the development host, and reused by the planned
+  DOS, Windows 3.1, X11 and other clients.
+- Keeping cryptography out of the protocol library means the transport can be chosen,
+  replaced or audited without touching the decoder. The decoder never needs to know
+  whether its input was encrypted.
+- Keeping the OS out of both makes them testable without Windows.
+
+## D-039 · 2026-12-05 · libsplitweb portability and memory rules
+
+**Decision.** libsplitweb:
+- is written in C89;
+- makes no OS calls and does no I/O;
+- uses a caller-provided allocator and survives every allocation failure;
+- uses its own fixed-width types, checked at compile time;
+- decodes the wire explicitly, never through native structures, so it is correct on
+  little-endian and big-endian hosts;
+- uses checked arithmetic on every wire-derived value;
+- decodes incrementally from chunks of any size;
+- allocates only memory bounded by the session limits (frame buffer, font and image
+  tables), plus one arena per document and one block per image.
+
+The test plan covers:
+- conformance with the vectors;
+- fragmented streams;
+- memory limits;
+- injected allocation failures;
+- malformed and fuzzed input, compared with the Python codec;
+- builds with GCC, Clang and OpenWatcom (32-bit and 16-bit);
+- a big-endian target under emulation.
+
+**Alternatives.**
+- C99 with `stdint.h`: OpenWatcom supports it, but other compilers for the planned
+  platforms may not.
+- `malloc` directly: it cannot enforce the client's budgets or inject failures.
+- Whole-frame decoding only: an `IMAGE_DATA` frame may be as large as `max_message`, and
+  a 16-bit client may not afford a second copy of it.
+
+**Rationale.** These rules are what lets one library serve a 486 with 8 MB, a 16-bit DOS
+target and a modern machine, and fail safely on hostile or truncated input. Even with
+authentication, a compromised or buggy server must not be able to crash the client.
+
+## D-040 · 2026-12-05 · Secure channel boundary in PROTOCOL.md
+
+**Decision.** PROTOCOL.md §6.1 separates the application protocol from the channel that
+carries it. Production connections require a secure channel providing:
+- authenticated encryption of all application bytes, from the first preamble byte;
+- mutual authentication before any application byte is exchanged;
+- per-client revocable credentials;
+- in-order delivery without replay.
+
+The rules: no early data (0-RTT); no byte reaches the decoder before the channel has
+authenticated it; no fallback to another channel. Channel failures are reported by the
+channel, not by `ERROR`.
+
+The spec names no cryptographic implementation. The secure channel profile is added
+after the security evaluation (D-043).
+
+**Alternatives.**
+- Add encryption inside the application protocol, as messages: the preamble and
+  capabilities would be exposed, and every message type would need cryptographic rules.
+- Name a library in the spec: that would bind every client to it.
+- Keep the protocol plaintext and rely on the network: the threat analysis in
+  `docs/SECURITY.md` rules this out, since the server holds the user's logged-in
+  browser profile.
+
+**Rationale.**
+- With the protection below the preamble, protocol negotiation, credentials and input
+  events are covered with no special cases.
+- The application protocol stays independent: it can be implemented and tested without
+  any cryptography, and the channel can change without a protocol version change.
+
+## D-041 · 2026-12-05 · Per-client pre-shared keys; TLS 1.3 PSK-only first
+
+**Decision.**
+- Each client gets its own randomly generated 256-bit pre-shared key, with a key id. Keys
+  are independent and revocable one by one.
+- The first candidate for the secure channel is TLS 1.3 with an external PSK, `psk_ke`
+  only, and `TLS_CHACHA20_POLY1305_SHA256`. Early data is disabled and no session tickets
+  are issued.
+- The cryptographic code ships with the client; the OS's TLS implementation is not used.
+- Alternatives (a Noise pattern with a PSK, other reviewed designs) are considered only
+  if this candidate fails the evaluation.
+
+**Known limitations, accepted and documented in `docs/SECURITY.md`:**
+- no forward secrecy in `psk_ke`; `psk_dhe_ke` with X25519 is evaluated as an option;
+- the key id travels in clear;
+- legacy clients have no protected key storage.
+
+**Alternatives.**
+- Certificates and a PKI: they need signature verification and certificate parsing on a
+  486, plus a CA to manage.
+- Passwords with a PAKE: the cost and implementation complexity are too high for the
+  targets, and it is not available as a TLS 1.3 standard.
+- The OS TLS stack (Schannel on Windows 9x): obsolete or absent.
+
+**Rationale.**
+- PSK-only TLS 1.3 needs only symmetric primitives (SHA-256, HKDF, ChaCha20-Poly1305),
+  which are fast in 32-bit integer code without an FPU or AES hardware.
+- It is a standard, widely reviewed protocol, with test suites and server-side
+  implementations.
+- Per-client keys limit the damage of one lost machine to that machine.
+
+## D-042 · 2026-12-05 · Development plaintext channel
+
+**Decision.**
+- The only channel that exists until the evaluation is complete is the development
+  plaintext channel.
+- It must be enabled explicitly on both sides: a server command-line option, and a client
+  build option plus a configuration setting. It is never selected automatically.
+- Its default port is 8091, while the secure channel keeps 8090.
+- A plaintext server binds to loopback unless told otherwise, warns on start and on every
+  connection, and uses a fresh browser profile, never one with real accounts.
+
+**Alternatives.**
+- Plaintext as a silent default during development: it tends to become the production
+  setting.
+- No plaintext mode at all: protocol debugging with packet captures and the reference
+  decoder becomes much harder, and milestone 2.5 would depend on the security evaluation.
+
+**Rationale.** Development needs to inspect the stream, so a plaintext mode is useful. A
+separate port, explicit configuration on both sides and no fallback make an accidental
+production use unlikely, and visible when it happens.
+
+*Amends D-016*: the bind default stays `127.0.0.1`. Binding a plaintext server to a LAN
+address is reserved for isolated test networks.
+
+## D-043 · 2026-12-05 · Security evaluation milestone
+
+**Decision.** A milestone 2.6, after milestone 2.5 and before milestone 4, decides the
+production secure channel. It covers library portability (OpenWatcom, C level, 16-bit
+prospects), licensing (D-025, D-037), entropy sources on Windows 95/98/ME, key format,
+transfer and storage, memory footprint, and handshake and throughput performance on 486,
+Pentium and Pentium III machines. It also covers server-side support, and alternatives
+only if TLS 1.3 PSK-only fails. No cryptography is implemented and no cryptographic
+dependency is added before it. No client is used outside an isolated network until its
+outcome is implemented.
+
+**Rationale.** The choice depends on facts that can only be measured: build portability,
+code size, and speed on a 486. Measuring before choosing avoids committing the client to a
+library that does not fit. Placing the milestone after 2.5 means it can measure inside a
+real client build.
+
+## D-044 · 2026-12-05 · The document cost model is provisional
+
+**Decision.** PROTOCOL.md §9.8 states that document cost units are abstract and
+provisional, independent of any client's actual heap use. Each client derives its
+`document_budget` from its own measured bytes per unit. Milestone 2.5 measures the Win32
+client's real usage and may propose revised constants for a later protocol version.
+
+**Rationale.** The constants (32 per object, 4 per advance) were chosen before any client
+existed. Presenting them as provisional prevents clients from treating them as a promise
+about memory, and keeps room to correct them with data.
+
+*Amends D-033.*
+
+## D-045 · 2026-12-05 · Text compatibility: advance tables only, bitmap fallback by default
+
+**Decision.**
+- Only declared advance tables establish metric compatibility. Family name, size, ascent
+  and descent are not evidence of it.
+- A run is compatible when its drift is at most 1/2 px and every character has a table
+  entry. Only compatible runs may omit advances.
+- Without a table, the server sends explicit advances. It may treat a face as compatible
+  only under a documented, measured server policy.
+- For incompatible runs, **bitmap fallback is the default**: the server should use it
+  whenever glyphs would overlap or become illegible.
+- Degraded rendering (text drawn with mismatched glyphs) is allowed only if the client
+  enables the new feature **DEGRADED_TEXT** (id 5): an explicit client policy, off by
+  default in the Win32 profile. The reference codec's feature registry is updated to
+  match.
+
+**Alternatives.**
+- Let the server choose degraded rendering freely (D-032): a page could become
+  illegible with no say from the user.
+- A client-side setting not visible to the server: the server could not know which
+  policy to apply.
+
+**Rationale.**
+- Overlapping or illegible text is worse than a bitmap of the same text. With semantic
+  text, a bitmap still keeps the content available.
+- Some users will prefer real text despite imperfect spacing, for example on slow links.
+  A feature flag lets the client express that preference within the existing
+  negotiation.
+
+*Amends D-032.*

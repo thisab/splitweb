@@ -5,7 +5,9 @@ server, which runs a web engine and owns page state, and a Splitweb client, whic
 retained display tree and handles scrolling and input locally. It is platform-neutral:
 nothing here depends on a particular operating system, graphics API or font technology.
 How a given platform implements the client is described in a client profile under
-`docs/clients/`. A practical guide is in `docs/IMPLEMENTING_A_CLIENT.md`.
+`docs/clients/`. A practical guide is in `docs/IMPLEMENTING_A_CLIENT.md`. The protocol is
+carried by a secure channel whose boundary is defined in §6.1. The channel itself is
+planned in `docs/SECURITY.md`.
 
 Every protocol change starts in this document and in `protocol/vectors/`, and only then
 goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward for this version).
@@ -306,24 +308,73 @@ NOT use a feature that is not enabled.
 | 2 | STICKY_LAYERS | the server may send `LAYER` with mode STICKY (§9.6) |
 | 3 | IMAGE_STRETCH | a `DRAW_IMAGE` destination may differ from the image size (§9.3) |
 | 4 | IMPLICIT_ADVANCES | `TEXT` may omit advances and refer to the client's advance table (§9.3) |
-| 5–0x6FFF | reserved | |
+| 5 | DEGRADED_TEXT | the client accepts degraded rendering of incompatible text (§8.3) |
+| 6–0x6FFF | reserved | |
 | 0x7000–0x7FFF | platform-specific | |
 | 0x8000–0xFFFE | experimental | |
 
 ## 6. Connection, versions and handshake
 
-### 6.1 Transport
+### 6.1 Channel and transport
 
-- One persistent **TCP** connection per session, opened by the client, carries all
-  requests, documents and keepalives.
-- The default port is **8090**; both sides MUST allow it to be configured.
+The application protocol (the preambles of §6.3 and the frames of §7) is an ordered byte
+stream in each direction, carried by a **channel** over one TCP connection:
+
+```
+application protocol    preambles and frames (this document)
+channel                 secure channel, or development plaintext
+TCP
+```
+
+The application protocol is independent of the channel. No message, field or rule in this
+document depends on which channel carries it, and implementing this document needs no
+cryptographic code.
+
+**Secure channel.** Every production connection MUST use a secure channel that provides:
+
+1. authenticated encryption (confidentiality and integrity) of every application byte in
+   both directions, starting with the first byte of the client preamble;
+2. mutual authentication: each peer proves possession of a credential the other accepts,
+   before any application byte is sent;
+3. per-client credentials that can be revoked one at a time without affecting other
+   clients;
+4. delivery of exactly the byte stream that was sent, in order, without replay; any
+   deviation fails the channel.
+
+The following rules apply to every secure channel:
+
+- A peer MUST NOT send application bytes before the channel handshake has completed with
+  both peers authenticated. A peer MUST NOT accept application data sent before that point
+  (no early data, also known as 0-RTT).
+- A receiver MUST NOT pass any byte to the protocol decoder before the channel has
+  authenticated it.
+- If establishing or using the secure channel fails, the connection ends. Peers MUST NOT
+  fall back to another channel, and in particular not to plaintext. Channel failures are
+  reported by the channel, never with `ERROR` or `CLIENT_ERROR`.
+
+The concrete secure channel is chosen by a security evaluation (`docs/SECURITY.md`). The
+first candidate is TLS 1.3 with an external pre-shared key, `psk_ke` only, and the cipher
+suite `TLS_CHACHA20_POLY1305_SHA256`. Until the evaluation is complete, this version
+defines no secure channel profile, and only the development channel exists.
+
+**Development plaintext channel.** Application bytes are sent directly over TCP. This
+channel provides none of the properties above.
+
+- It MUST only be used for isolated development testing.
+- It MUST be enabled by explicit configuration at both ends, and MUST NOT be selected
+  automatically.
+- Its default port is **8091**, distinct from the secure default **8090**.
+
+**TCP.**
+
+- One persistent connection per session, opened by the client, carries all requests,
+  documents and keepalives. Both sides MUST allow the port to be configured.
 - A server MUST NOT listen on all interfaces (`0.0.0.0`, `::`) unless explicitly configured
-  to. The protocol has no encryption and no authentication and MUST only be used on a
-  trusted network. (The reference server listens on `127.0.0.1` by default: **clients on
-  other machines cannot connect until it is configured with its LAN address.**)
+  to. (The reference server listens on `127.0.0.1` by default: **clients on other machines
+  cannot connect until it is configured with its LAN address.**)
 - Peers SHOULD disable Nagle's algorithm.
-- After a lost connection the client MAY reconnect. Reconnecting starts a new session: no
-  state (fonts, images, documents) survives.
+- After a lost connection the client MAY reconnect, which starts a new channel and a new
+  session: no state (fonts, images, documents) survives.
 
 ### 6.2 Versions
 
@@ -485,20 +536,37 @@ They never change the page's layout.
 
 ### 8.3 Compatibility assessment
 
-For each run, the server compares the engine's character origins with those the client's
-font would produce, using the matched strike's advance table when there is one. The
-**drift** of a run is the largest difference over its characters.
+For each run, the server compares the engine's character origins with those the client
+would produce, using the advance table that the client declared for the matched strike.
+The **drift** of a run is the largest difference over its characters. A run is
+**compatible** when the drift is at most 1/2 px and the table has an entry for every
+character of the run. Otherwise it is **incompatible**.
 
-- If the drift is at most 1/2 px, the table covers every character and IMPLICIT_ADVANCES is
-  enabled, the server MAY omit the advances (§9.3).
-- With a **bitmap-only** face whose advances differ from the engine's, the client still
-  draws each glyph at the engine's origin with the glyph's own width. Glyphs MAY then
-  **overlap** (client glyph wider than the engine's advance) or leave **gaps** (narrower).
-  The server MUST choose, by its own policy and per run, either:
-  1. **degraded rendering**: send the run as `TEXT` anyway, accepting overlap and gaps; or
-  2. **bitmap fallback**: send the run as an image, optionally with `SEMANTIC_TEXT`.
-- A client MAY reduce overlap by clipping each glyph to its advance cell. It MUST NOT move
-  glyphs.
+- Metric compatibility is established only by advance tables. Equal family names, sizes
+  or declared ascent and descent are not evidence of it: hinting, rounding and font
+  versions change advances.
+- The server MAY omit the advances (IMPLICIT, §9.3) only for a compatible run, and only if
+  IMPLICIT_ADVANCES is enabled. A strike without an advance table can never be used with
+  IMPLICIT.
+- When the client declared no advance table for the matched strike, compatibility cannot
+  be assessed. The server sends explicit advances. It MAY treat such a run as compatible
+  under a documented server policy based on measurement (for example, faces designed to be
+  metrically compatible with the engine's fonts).
+
+For an incompatible run, the client still draws each glyph at the engine's origin with the
+glyph's own width. Glyphs may then **overlap** (client glyph wider than the engine's
+advance) or leave **gaps** (narrower). The server chooses per run:
+
+1. **Bitmap fallback** (the default): the run is sent as an image, optionally with
+   `SEMANTIC_TEXT`. The server SHOULD use it for every incompatible run whose glyphs would
+   overlap or become illegible.
+2. **Degraded rendering**: the run is sent as `TEXT`, accepting overlap and gaps. The
+   server MUST NOT use it for an incompatible run unless the client enabled
+   DEGRADED_TEXT, which expresses an explicit client policy (for example, a user who
+   prefers selectable text to exact appearance on a slow link).
+
+A client MAY reduce overlap by clipping each glyph to its advance cell. It MUST NOT move
+glyphs.
 
 ## 9. Documents and objects
 
@@ -679,6 +747,11 @@ The **cost** of a document is the sum of its objects' costs:
 | SEMANTIC_TEXT | + length of `text` |
 
 Fonts and images are not counted: fonts are bounded by §8.2, images by the image cache.
+
+This cost model is **provisional**. Its units are abstract and independent of any
+client's actual heap use: a client chooses `document_budget` from its own measurements of
+what a unit costs it, with margin. The constants may be revised by a later version after
+measurement on real clients.
 `BEGIN_DOCUMENT.cost` MUST equal the cost of the objects that follow. Clients MAY use it to
 allocate storage once.
 

@@ -17,7 +17,15 @@ work with the fallback alone.
   `FD_CLOSE`) from the window's message loop. `TCP_NODELAY` is set with `setsockopt`. The
   keepalive (§10.1) uses `SetTimer`.
 - Configuration: `splitweb.ini` next to the executable (`GetPrivateProfileString`): server
-  address, port (default 8090), image cache budget, document budget.
+  address, port, image cache budget, document budget, text policy.
+- Structure: the client is the platform backend of `docs/ARCHITECTURE.md`. Protocol
+  decoding, the display tree and resource accounting are in `libsplitweb`. Encryption is
+  in the secure transport layer, between Winsock and the library. The client never
+  passes bytes to the library that the transport has not authenticated.
+- Transport: until the security evaluation is complete, only the development plaintext
+  channel exists (PROTOCOL.md §6.1, port 8091). It is compiled in only by a build option
+  and enabled by an INI setting, and is for the emulator's private network only. The key
+  file and its handling are specified with the secure channel (`docs/SECURITY.md` §4).
 - No DLLs beyond those of a clean Windows 95 install. The OpenWatcom runtime is linked
   statically. The About box, README.md and a license file next to the binary carry the
   notice required by its license (D-025).
@@ -33,7 +41,7 @@ work with the fallback alone.
 | LIMITS | `max_message` 65536; `image_cache` and `document_budget` from the INI file, with defaults scaled to `GlobalMemoryStatus` |
 | FONT | one entry per usable face (below) |
 | PEER_INFO | `"splitweb-win32 <version>"`, platform `"windows-95"`, `"windows-98"` or `"windows-me"` from `GetVersionEx` |
-| FEATURES | STICKY_LAYERS, IMAGE_STRETCH, IMPLICIT_ADVANCES. SEMANTIC_TEXT once text selection exists |
+| FEATURES | STICKY_LAYERS, IMAGE_STRETCH, IMPLICIT_ADVANCES. SEMANTIC_TEXT once text selection exists. DEGRADED_TEXT only if the user chooses it in the INI file (off by default) |
 
 The client defines no platform-specific TLVs or messages.
 
@@ -137,7 +145,8 @@ TrueType faces (Arial, Times New Roman, Courier New) when present, and the bitma
   exist on Windows 95 and is not used.
 
 These metrics only inform the server's compatibility assessment (§8.3). They never move
-text.
+text. Only the advance tables establish compatibility, so a face is worth declaring with
+tables whenever `GetCharWidthA` works for it.
 
 ## Drawing and GDI limits
 
@@ -158,9 +167,11 @@ text.
 
 ## Memory
 
-- Display tree: one block per document, allocated from `BEGIN_DOCUMENT.cost`. Document
-  cost units are sized so that they cover the client's per-object records plus text bytes
-  and advances. If the block cannot be allocated, the client sends `OUT_OF_MEMORY` (§9.8).
+- Display tree: one block per document, allocated from `BEGIN_DOCUMENT.cost`. If the
+  block cannot be allocated, the client sends `OUT_OF_MEMORY` (§9.8).
+- The document cost model is provisional and says nothing about real heap use (§9.8).
+  Milestone 2.5 measures the client's actual bytes per cost unit on the reference sites,
+  and the INI defaults for `document_budget` are derived from that measurement.
 - No allocation proportional to page size beyond the display tree and the image cache.
 - Freeing the previous document is deferred until `END_DOCUMENT` of the next one, so the
   old page stays on screen while the new one arrives. Peak memory is therefore two
