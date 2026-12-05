@@ -1,4 +1,4 @@
-#! direction=s2c preamble=no max_message=256 cache_bytes=16
+#! direction=s2c preamble=no max_message=256 cache_bytes=1100
 # NEGATIVE vector: every frame breaks a rule; a conforming decoder reports each one.
 frame 0x0501 {              # reserved opcode (patches): skipped
   u32 0
@@ -28,7 +28,7 @@ frame 0x0402 {              # REGISTER_IMAGE: data_size should be 16
   u8 1 0
   u32 15
 }
-frame 0x0402 {              # REGISTER_IMAGE: valid, but cache goes to 19 > 16
+frame 0x0402 {              # REGISTER_IMAGE: valid, but cache cost 1080 + 44 > 1100
   u32 2
   u16 1 1
   u8 3 0

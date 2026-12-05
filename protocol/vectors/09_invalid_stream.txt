@@ -35,7 +35,7 @@ stream s2c, 244 bytes
   height: 1
   format: BGR24
   data_size: 4
-  !! image cache over limit: 19 > 16 bytes
+  !! image cache over limit: 1124 > 1100 bytes
 #6 TEXT op=0x0302 len=33
   object_id: 7
   parent_id: 0
@@ -47,7 +47,7 @@ stream s2c, 244 bytes
   baseline: 10
   text: "x"
   dx: u16 [5]
-  !! font_id 9 not defined in this document
+  !! font_id 9 not defined in this session
   !! DX_U16 used although every advance fits in u8
 #7 DRAW_IMAGE op=0x0303 len=33
   object_id: 8

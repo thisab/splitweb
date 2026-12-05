@@ -310,7 +310,7 @@ font advances would drift from what Chromium actually drew.
 6. **A bitmap includes its subtree.** When an element falls back to a bitmap, the captured
    image contains everything painted inside it, so **no objects are emitted for its
    descendants**, except link regions, which are invisible hit areas. This avoids the
-   double-drawn text seen on the Discourse banner (D-006).
+   double-drawn text seen on the Discourse banner (D-006). *Generalized by D-024.*
 7. **Content wider than the viewport** (Hacker News: 804 px): clamp the document width to
    the viewport width. Objects are clipped at the clamped width. Each clamped page is logged
    with its original width.
@@ -404,7 +404,8 @@ client declared.
 
 - Coordinates are `i32` CSS pixels in document space. The client subtracts its scroll offset
   before calling GDI.
-- Font ids are scoped to a document. Every `BEGIN_DOCUMENT` discards them.
+- Font ids are scoped to a document. Every `BEGIN_DOCUMENT` discards them. *Superseded by
+  D-020: font ids are now scoped to the session, with a cap.*
 - Character advances are integers computed by rounding cumulative positions
   (`dx[i] = round(p[i+1]) − round(p[i])`). They are sent as `u8` unless some value exceeds
   255.
@@ -448,7 +449,9 @@ them with integer arithmetic on every scroll.
 unauthenticated service on every interface. `127.0.0.1` is safe, and it
 works with the VM setup in the testing note: QEMU and 86Box user-mode networking (SLiRP)
 forward the guest's `10.0.2.2` to the host's loopback. Real LAN machines require configuring
-the LAN interface address explicitly.
+the LAN interface address explicitly. *Amended: PROTOCOL.md §2 states in bold
+that real hardware on the LAN cannot connect until the bind address is set to the server's
+LAN IP.*
 
 ## D-017 · 2026-12-05 · Test vectors and conformance checking
 
@@ -472,3 +475,168 @@ text) catch errors in either. The checker is also the tool that milestone 2 need
 that the server's documents are "valid according to the spec". The codec lives under
 `refclient/`. Whether the server imports it, or it moves to a shared
 package, is decided in milestone 2.
+
+---
+
+## D-018 · 2026-12-05 · Licensing: MIT, open-source dependencies, OpenWatcom
+
+**Decision.**
+
+- Splitweb is released under the MIT license (`LICENSE`, copyright Thiago Silva).
+- Every dependency must be open source with an OSI-approved license. Each one is listed in
+  `THIRD_PARTY.md` (version, SPDX license id, use), updated in the same commit that changes
+  it.
+- No code is copied from other projects without first checking compatibility with MIT, and
+  nothing from GPL/LGPL projects (Wine, ReactOS, DOSEMU, QEMU, 86Box). They may be read
+  for reference.
+- Screenshots of third-party websites are not committed. `docs/m0` keeps only the score
+  table.
+
+**OpenWatcom (Sybase Open Watcom Public License 1.0, `Watcom-1.0`).** Reviewed from the full
+text shipped by the Open Watcom v2 project (`license.txt`) on 2026-12-05. This is an engineering
+reading, not legal advice.
+
+(a) **Programs compiled with OpenWatcom are not covered by the license.** The license
+covers only "Covered Code": the Original Code made available by Sybase (source and the
+object code compiled from it) and Modifications of it (§1.3, 1.6, 1.7). Our own source
+files contain no Covered Code, so they are neither Original Code nor Modifications. The
+license makes no claim on the compiler's output for code that is not Covered Code.
+**However**, a client binary that statically links the OpenWatcom C runtime (or inlines code
+from its headers) contains Covered Code in object form. The binary is then a "Larger Work"
+(§1.5). The OWPL keeps applying to that runtime portion (§4), and our code stays MIT.
+
+(b) **We may redistribute client binaries that statically link its C runtime.** §4 allows
+combining Covered Code with other code and distributing the result "as a single product",
+provided the license's requirements are met for the Covered Code. §2.2 allows Deploying it
+(which includes distribution, §1.4) under these conditions, which apply to us as follows:
+
+| Clause | Requirement | What we do |
+|---|---|---|
+| 2.2(a) → 2.1(a) | keep Sybase's copyright notices and disclaimers in copies of Original Code | never strip notices from the runtime; link it unmodified |
+| 2.2(a) → 2.1(b) | include the license with any **source** of Covered Code we distribute | we do not distribute OpenWatcom source; if we ever do, the license goes with it |
+| 2.2(a) → 2.1(c) | click-wrap, or a statement that use of the Software means acceptance | include this statement in the binary release notes, to be safe |
+| 2.2(b), (c) | mark and publish our **Modifications** of OpenWatcom code | we do not modify the runtime. If we ever patch it, the patched source must be published under the OWPL for at least 12 months |
+| **2.2(d)** | when Covered Code is deployed in executable form only: a **prominent notice, in the code itself and in related documentation**, that its source is available under the OWPL and where to get it | the client embeds such a notice string (shown in its About box) and the release documentation repeats it, with the Open Watcom v2 URL |
+| 2.2(e) | object code under our own license must be no less protective of Sybase and Contributors | we do not relicense the runtime portion: binary releases state that it remains under the OWPL 1.0 and include the license text |
+
+Other clauses with practical effect: patent retaliation terminates the license (§12.1(c)),
+and the trademark clause forbids using "Sybase" or "Watcom" to promote Splitweb (§10).
+
+**Conclusion: both answers are yes.** Client code may be written. Binary releases must carry
+the OWPL notice and license text for the runtime portion. The FSF/Debian objection to this
+license concerns the duty to publish *modifications* of OpenWatcom itself, even when they
+are only deployed internally. It does not affect a program that only uses the compiler
+and its unmodified runtime.
+
+**Open question: dependencies that are not OSI-approved under a strict reading.** The SPDX
+license list (`isOsiApproved`) flags:
+
+- **Pillow**: `MIT-CMU`, not OSI-approved; it is a variant of `HPND`, which is approved.
+- **greenlet** (installed by Playwright): `MIT AND PSF-2.0`. `PSF-2.0` is not flagged,
+  although Python's license as a whole (`Python-2.0`) is approved.
+- **NumPy**: bundles parts under `CC0-1.0`, which is not approved.
+
+All three are free software. Today they are used only by the milestone 0 spike (Pillow,
+NumPy) and indirectly by Playwright (greenlet). Options:
+
+1. Accept licenses that are free and OSI-equivalent: permissive variants of approved
+   licenses, and public-domain dedications for data files.
+2. Apply the strict rule: replace Pillow and NumPy (needed again in milestone 2 for image
+   resizing and dithering), and find a way around greenlet, which Playwright requires.
+
+**Status: open.**
+
+## D-019 · 2026-12-05 · Image cache accounting, and images held as DIBs
+
+**Decision (milestone 1 amendment).**
+
+- The cost of an image is what the client actually holds:
+  `40` (`BITMAPINFOHEADER`) + `1024` for PAL8 (256 × `RGBQUAD`) + `stride × height`, with
+  the stride rounded up to 4 bytes.
+- The server keeps the total cost within the client's `cache_bytes`. If it ever exceeds the
+  budget, the client refuses the image and sends `CLIENT_ERROR CACHE_OVERFLOW`; it never
+  evicts on its own. A new session, including after a reconnect, starts with an empty cache
+  on both sides.
+- The client keeps images as DIBs in its own memory (header, color table and pixels in one
+  block) and draws them with `SetDIBitsToDevice` / `StretchDIBits`. The only long-lived
+  GDI bitmap is the back buffer.
+
+**Alternatives.** Count only the pixel bytes (`data_size`), the original D-013 rule; it
+undercounts PAL8 images by 1064 bytes each. Hold one `HBITMAP` per image, which exhausts
+the 16-bit GDI heap of Windows 9x.
+
+**Rationale.** A server-managed cache only works if both sides compute the same number. The
+cost is defined as the client's real allocation, so the budget the client declares is the
+memory it actually spends. DIBs live in ordinary process memory, not in the GDI heap.
+
+## D-020 · 2026-12-05 · Font ids scoped to the session, with a cap
+
+**Decision (milestone 1 amendment; supersedes the font rule in D-014).**
+
+- Font ids keep their meaning for the whole session and are never redefined.
+- The server defines at most `max_fonts` ids per session: a server setting, default 32,
+  hard maximum 64 (ids 1–64). It reuses an id whenever face, size, weight and flags match.
+- At the cap, the server maps a new combination to the closest existing font (same face,
+  then nearest size, then nearest weight), and logs the loss of fidelity.
+- The client creates one `HFONT` per id when it is defined and deletes them all at the end
+  of the session.
+
+**Alternatives.** Document-scoped ids (D-014): every navigation recreates every `HFONT`,
+and the number of fonts is not bounded.
+
+**Rationale.** GDI resources on Windows 9x are scarce. A hard maximum of 64 lets the C
+client use a fixed table, and reusing ids across documents avoids recreating fonts on every
+navigation.
+
+## D-021 · 2026-12-05 · The palette the client sends is the realized one
+
+**Decision (milestone 1 amendment).** The client creates the palette with
+`CreateHalftonePalette`, selects and realizes it in its window DC, and sends the 256 entries
+of the **realized system palette** (`GetSystemPaletteEntries`), including the 20 static
+colors at 0–9 and 246–255.
+
+**Rationale.** What the server dithers to must be exactly what the screen shows. The
+logical halftone palette and the realized system palette can differ (static colors,
+drivers). Reading after realization removes that gap.
+
+## D-022 · 2026-12-05 · CLIENT_ERROR
+
+**Decision (milestone 1 amendment).** A new client → server message, `CLIENT_ERROR`
+(`0x0106`), with the same layout as `ERROR`. It carries `CACHE_OVERFLOW` (new code 8,
+non-fatal), `PROTOCOL_VIOLATION` and `MESSAGE_TOO_LARGE` (both fatal).
+
+**Alternatives.** Make `ERROR` (`0x0204`) bidirectional. That would break the rule that
+the `0x02xx` range is server → client only.
+
+**Rationale.** The client must be able to report a cache overflow (D-019). §4.2 already
+required the client to report `MESSAGE_TOO_LARGE`, but v0 gave it no message to do so.
+
+## D-023 · 2026-12-05 · Interactive regions replace link regions
+
+**Decision (milestone 1 amendment).** `LINK` (`0x0304`) becomes `INTERACTIVE_REGION`, with
+the same opcode. It has bounds, a layer (the header's `parent_id`), `kind` (LINK, BUTTON,
+TEXT_INPUT, CHECKBOX, SELECT; 6–127 reserved, 128–255 experimental), `action`
+(REMOTE_CLICK; others reserved), a reserved `flags` field for per-kind state,
+`target_node` (the server's element id, `backendNodeId` in v0) and `href` (LINK only).
+Only LINK is emitted and required in v0. Regions are independent of drawing: an element
+drawn as a bitmap can still have its own region.
+
+**Alternatives.** Keep `LINK` and add new object types later, one per control kind, each
+with its own hit-testing rules. Add a separate `layer_id` field, which would duplicate
+`parent_id` and could disagree with it.
+
+**Rationale.** Separating the visual representation from the interactive one lets future
+form controls (out of scope for v0) be added without new object types or new hit-testing
+code in the client. The opcode is reused because nothing has been published.
+
+## D-024 · 2026-12-05 · Bitmapped elements: no descendant objects, except regions
+
+**Decision (generalizes D-009 rule 6).** Whenever **any** element becomes a bitmap (for any
+of the D-009 reasons, or as a `canvas`, `svg`, `video` or `iframe`), none of its descendants
+is emitted as a separate object. The exception is interactive regions: the element's own
+region and its descendants' regions are still sent, as clickable areas over the bitmap.
+
+**Rationale.** The bitmap already contains everything painted inside the element, so any
+descendant object would be drawn twice (seen on the Discourse banner in milestone 0).
+Regions draw nothing, so keeping them costs no fidelity, and the bitmapped content stays
+clickable.

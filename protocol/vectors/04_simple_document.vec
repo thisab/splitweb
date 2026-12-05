@@ -1,6 +1,6 @@
 #! direction=s2c preamble=no max_message=65536
 # A small document: two fonts, a filled rectangle with two borders, a clipped text
-# run with u8 advances, a large-font run that needs u16 advances, and a link.
+# run with u8 advances, a large-font run that needs u16 advances, and a LINK region.
 frame 0x0202 {              # BEGIN_DOCUMENT
   u32 1                     # revision
   i32 800 1200              # width, height
@@ -55,10 +55,13 @@ frame 0x0302 {              # TEXT
   raw "W\xe9"
   u16 300 15
 }
-frame 0x0304 {              # LINK
+frame 0x0304 {              # INTERACTIVE_REGION
   u32 4 0 4
   u8 0
-  i32 16 66 320 32
+  i32 16 66 320 32          # bounds
+  u8 1 1                    # kind LINK, action REMOTE_CLICK
+  u16 0                     # flags
+  u32 1234                  # target_node
   bstr16 "https://example.org/w"
 }
 frame 0x0203 {              # END_DOCUMENT

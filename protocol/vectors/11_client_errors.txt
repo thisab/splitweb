@@ -1,0 +1,10 @@
+stream c2s, 118 bytes
+#1 CLIENT_ERROR op=0x0106 len=56
+  code: CACHE_OVERFLOW (8)
+  fatal: no
+  message: "image 42 refused: cache would exceed 2097152 bytes"
+#2 CLIENT_ERROR op=0x0106 len=50
+  code: MESSAGE_TOO_LARGE (2)
+  fatal: yes
+  message: "frame of 70000 bytes above max_message 65536"
+-- 2 frames, 0 problems

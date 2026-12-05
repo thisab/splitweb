@@ -28,8 +28,11 @@ Status: **v0 draft**, written in milestone 1. Rationale for the choices is in
 - **One persistent TCP connection per session**, opened by the client. All client requests,
   server documents and keepalives travel on this socket. No HTTP.
 - **Port:** 8090 by default, configurable on both sides.
-- **Server bind:** a configurable LAN interface address. The server never binds to `0.0.0.0`
-  by default; the default is `127.0.0.1` until an interface is configured.
+- **Server bind:** a configurable interface address. The server never binds to `0.0.0.0`
+  by default. The default is `127.0.0.1`, which only accepts connections from the server
+  machine itself and from VMs using user-mode networking (see the testing note below).
+  **A real Win9x machine on the LAN cannot connect until the bind address is set to the
+  server's LAN IP** (for example `192.168.0.10`).
 - **No encryption or authentication** in v0. Use it only on a trusted LAN.
 - Both sides should set `TCP_NODELAY`: messages are small and latency matters more than
   throughput (to be verified on Winsock 1.1 in milestone 4).
@@ -117,7 +120,8 @@ u8  payload[length]
 - **Maximum message size.** Each side declares the largest frame it accepts, counting
   header and payload (`6 + length`): the client in `HELLO`, the server in `HELLO_ACK`.
   The sender **must never** exceed the receiver's limit. Large content is split: image data into `IMAGE_DATA` chunks (§7.4), long text into several `TEXT` objects (§8.2).
-  A receiver that gets a larger frame sends `ERROR MESSAGE_TOO_LARGE` (fatal) and closes.
+  A receiver that gets a larger frame reports `MESSAGE_TOO_LARGE` (fatal) and closes: the
+  server with `ERROR` (§5.4), the client with `CLIENT_ERROR` (§6.5).
 - **Unknown opcodes** are skipped using `length`, and logged. Opcodes in the reserved ranges
   (§9) must not be sent by v0 implementations.
 - A payload shorter than its fixed fields, or with trailing bytes the message does not
@@ -145,12 +149,20 @@ Must be the first frame from the client.
 | palette_count | `u16` | 256 if color_depth = 8, otherwise 0 |
 | palette | (`u8 r, u8 g, u8 b`) × palette_count | the client's halftone palette |
 
-In 8-bit mode the client sends the palette it will realize: the entries of its system's
-halftone palette (`CreateHalftonePalette` + `GetPaletteEntries`). The server dithers every
-8-bit image to exactly these 256 colors, so all images share one palette and the screen
-never flashes between palettes. Whether `CreateHalftonePalette` exists on the original
-Windows 95 is to be verified in milestone 4; if it does not, the client sends the palette
-it realizes instead.
+In 8-bit mode the client sends the palette **as the system actually realized it**:
+
+1. Create the halftone palette with `CreateHalftonePalette` for the window's DC.
+2. Select it into that DC (`SelectPalette`) and call `RealizePalette`.
+3. Read the 256 entries of the realized system palette with `GetSystemPaletteEntries`,
+   **including the 20 static colors** (entries 0–9 and 246–255), and send them in index
+   order.
+
+The client draws every PAL8 image with this palette selected, using a color table made of
+exactly these entries. The server dithers every 8-bit image to exactly these 256 colors,
+so all images share one palette and the screen never flashes between palettes. The client
+repeats steps 2–3 and reconnects if the palette changes (`WM_PALETTECHANGED` from another
+application) in a way that alters the entries. The availability of each call on the
+original Windows 95 is to be verified in milestone 4.
 
 ### 5.2 `HELLO_ACK` (server → client) · `0x0201`
 
@@ -194,6 +206,7 @@ document on its own in v0.
 | 5 | LOAD_TIMEOUT | no | load did not finish in time. A document of what loaded **follows** |
 | 6 | SERVER_BUSY | yes | no capacity for another session |
 | 7 | INTERNAL | no | unexpected server error. The current document stays |
+| 8 | CACHE_OVERFLOW | no | sent by the client only (§6.5, §7.4) |
 
 `ERROR` may appear between any two frames. A non-fatal error never interrupts a document
 that is being sent: it comes before `BEGIN_DOCUMENT` or after `END_DOCUMENT`.
@@ -224,8 +237,9 @@ non-fatal `ERROR`.
   (`Input.dispatchMouseEvent`). It scrolls its page as needed so that the point is inside
   its viewport. If the click causes a navigation, the server waits for the load and sends
   the new document. Otherwise it sends nothing in v0.
-- The client sends `CLICK` for clicks on link regions. Sending it for other clicks is
-  optional in v0. The refclient and the Win32 client send it only on links.
+- The client sends `CLICK` for clicks inside an interactive region whose action is
+  REMOTE_CLICK (§8.2). Sending it for other clicks is optional in v0. The refclient and
+  the Win32 client send it only for regions. `layer_id` is then the region's `parent_id`.
 
 ### 6.3 `RESIZE` · `0x0104`
 
@@ -239,6 +253,20 @@ The server re-lays out the page at the new viewport and sends a new document.
 ### 6.4 `BACK` · `0x0105`
 
 No payload. Session history back. If there is no previous entry the server ignores it.
+
+### 6.5 `CLIENT_ERROR` · `0x0106`
+
+Same payload as `ERROR` (§5.4): `u16 code`, `u8 fatal`, `u8 reserved`, `bstr16 message`
+(ascii). The client uses it for:
+
+| Code | Fatal | When |
+|---|---|---|
+| PROTOCOL_VIOLATION (1) | yes | malformed frame or wrong order from the server |
+| MESSAGE_TOO_LARGE (2) | yes | a frame above the client's `max_message` |
+| CACHE_OVERFLOW (8) | no | a `REGISTER_IMAGE` that would exceed `cache_bytes` (§7.4). The message names the image id |
+
+After a fatal `CLIENT_ERROR` the client closes the connection. The server logs every
+`CLIENT_ERROR`; any of them is a server bug.
 
 ## 7. Server → client documents
 
@@ -274,8 +302,7 @@ END_DOCUMENT
 | url | `bstr16` ascii | final URL after redirects |
 | title | `bstr16` cp | characters missing from the codepage become `?` |
 
-`BEGIN_DOCUMENT` discards all font ids. Font ids are scoped to one document. Images are
-**not** discarded (§7.4).
+Fonts and images persist across documents for the whole session (§7.4).
 
 ### 7.3 `END_DOCUMENT` · `0x0203`
 
@@ -291,11 +318,24 @@ END_DOCUMENT
 
 | Field | Type | Notes |
 |---|---|---|
-| font_id | `u16` | unique within the document |
+| font_id | `u16` | 1–64, unique within the session |
 | face | `bstr8` cp | one of the face names the client sent in `HELLO` |
 | size | `u16` | em size in px. The client uses `CreateFont(-size, …)` |
 | weight | `u16` | 100–900 (`FW_*` values) |
 | flags | `u8` | bit 0 italic, bit 1 underline, bit 2 strikeout |
+
+**Font ids are scoped to the session.** A font id, once defined, keeps its meaning until the
+connection closes, and is never redefined.
+
+- The server defines at most `max_fonts` distinct font ids per session. `max_fonts` is a
+  server setting: default **32**, at most **64**. The server reuses an existing id whenever
+  face, size, weight and flags all match.
+- When the limit is reached, the server maps any new combination to the closest font
+  already defined: same face first, then nearest size, then nearest weight. This is a loss
+  of fidelity, and the server logs it.
+- The client creates **one `HFONT` per font id** when the id is defined, and deletes them
+  all at the end of the session. With ids limited to 1–64, a fixed table of 64 handles is
+  enough.
 
 **`REGISTER_IMAGE` · `0x0402`**
 
@@ -335,12 +375,29 @@ Chunks arrive in order, contiguous and non-overlapping, until `data_size` bytes 
 | image_id | `u32` |
 
 **Image cache.** Images persist across documents for the whole session, so they can be
-reused without being sent again. **The server manages the cache.** It keeps the sum of
-`data_size` over registered images at or below the client's `cache_bytes`, sending
-`FREE_IMAGE` (least recently used first) before registering more. The client keeps every
-image until it is freed, and never evicts on its own. Registering when the limit would be
-exceeded is a server bug; the client logs it and drops the new image (drawing a gray
-placeholder where it is used).
+reused without being sent again. **The server manages the cache**, and both sides count
+memory the same way:
+
+- **Cost of an image** = the memory the client holds for it =
+  `40` (a `BITMAPINFOHEADER`) + `1024` for PAL8 (a 256-entry `RGBQUAD` color table; 0 for
+  RGB555 and BGR24) + `stride × height`, with `stride` rounded up to 4 bytes as above.
+  For example, a 3x2 PAL8 image costs 40 + 1024 + 4 × 2 = 1072 bytes.
+- **Budget** = `cache_bytes` from `HELLO`. The server keeps the total cost of registered
+  images at or below it, sending `FREE_IMAGE` (least recently used first) before
+  registering more.
+- The client keeps every image until it is freed, and **never evicts on its own**. If a
+  `REGISTER_IMAGE` would take the total above the budget, the client **refuses the image**:
+  it does not store it, it sends `CLIENT_ERROR CACHE_OVERFLOW` (non-fatal), it ignores that
+  image's `IMAGE_DATA`, and it draws a gray placeholder wherever the image is used. A
+  refused image is not counted, and the server must treat it as not registered.
+- **A new session starts with an empty cache** on both sides, including after a reconnect.
+
+**How the client holds images (Win9x GDI limits).** The 16-bit GDI heap on Windows 9x is
+small, so the client must **not** create one `HBITMAP` per cached image. It keeps each
+image as a DIB in its own memory (the header, color table and pixel bytes in one block,
+exactly the cost above) and draws it with `SetDIBitsToDevice`, or with `StretchDIBits`
+when the destination size differs. The only long-lived GDI bitmap is the window's back
+buffer.
 
 ### 7.5 Character advances
 
@@ -409,15 +466,47 @@ the client's `max_message` is split into several `TEXT` objects.
 | image_id | `u32` | registered earlier |
 | dest | `rect` | if its size differs from the image's, the client stretches |
 
-**`LINK` · `0x0304`**: an invisible clickable region.
+**`INTERACTIVE_REGION` · `0x0304`**: an invisible region the user can interact with.
 
 | Field | Type | Notes |
 |---|---|---|
-| header | | §8.1 |
-| bounds | `rect` | one rectangle; a link that wraps across lines sends one `LINK` per line |
-| href | `bstr16` ascii | for the status bar only; may be truncated to 1024 bytes |
+| header | | §8.1. `parent_id` is the region's **layer**: 0 = document, or a `FIXED_LAYER` id |
+| bounds | `rect` | one rectangle; an element that wraps across lines sends one region per line |
+| kind | `u8` | table below |
+| action | `u8` | table below |
+| flags | `u16` | reserved for per-kind state (disabled, checked, ...); 0 in v0 |
+| target_node | `u32` | the server's id of the element, opaque to the client; 0 = none |
+| href | `bstr16` ascii | LINK: the URL, for the status bar; may be truncated to 1024 bytes. Other kinds: empty |
 
-The client shows the hand cursor over link regions. A click inside one sends `CLICK`.
+| kind | Name | v0 |
+|---|---|---|
+| 0 | (invalid) | |
+| 1 | LINK | **required**: the server emits it for each `<a href>` |
+| 2 | BUTTON | defined; not emitted in v0 |
+| 3 | TEXT_INPUT | defined; not emitted in v0 |
+| 4 | CHECKBOX | defined; not emitted in v0 |
+| 5 | SELECT | defined; not emitted in v0 |
+| 6–127 | reserved for future kinds | |
+| 128–255 | reserved for experiments | |
+
+| action | Name | Meaning |
+|---|---|---|
+| 0 | (invalid) | |
+| 1 | REMOTE_CLICK | a click inside the region is sent to the server as `CLICK`; nothing happens locally |
+| 2–255 | reserved | local and speculative actions (out of scope for v0) |
+
+- **Interaction is independent of drawing.** A region describes how an element reacts, not
+  how it looks. An element drawn as text, as rectangles or as a bitmap may have its own
+  region. When an element falls back to a bitmap, the regions of the element itself and of
+  its descendants are still sent, over the bitmap.
+- **Hit testing.** The client maps each region through its layer (the table under
+  `FIXED_LAYER`) and picks the region with the highest `paint_order` that contains the
+  point. It shows the hand cursor over LINK regions. A v0 client must accept every kind,
+  and may treat any REMOTE_CLICK region like a link.
+- `target_node` lets the server find the element again (in v0, Chromium's
+  `backendNodeId`). The client does not send it back in v0: `CLICK` carries coordinates,
+  and the server resolves them. The field is there for future actions that address the
+  element directly.
 
 **`FIXED_LAYER` · `0x0305`**: a group of objects that does not scroll with the document.
 
@@ -454,9 +543,9 @@ the viewport, there is no horizontal scroll.
 |---|---|
 | `0x0000` | invalid |
 | `0x0001`–`0x00FF` | both directions: `0x0001` PING, `0x0002` PONG |
-| `0x0100`–`0x01FF` | client → server: `0x0101` HELLO, `0x0102` NAVIGATE, `0x0103` CLICK, `0x0104` RESIZE, `0x0105` BACK |
+| `0x0100`–`0x01FF` | client → server: `0x0101` HELLO, `0x0102` NAVIGATE, `0x0103` CLICK, `0x0104` RESIZE, `0x0105` BACK, `0x0106` CLIENT_ERROR |
 | `0x0200`–`0x02FF` | server → client session: `0x0201` HELLO_ACK, `0x0202` BEGIN_DOCUMENT, `0x0203` END_DOCUMENT, `0x0204` ERROR |
-| `0x0300`–`0x03FF` | objects: `0x0301` RECT, `0x0302` TEXT, `0x0303` DRAW_IMAGE, `0x0304` LINK, `0x0305` FIXED_LAYER |
+| `0x0300`–`0x03FF` | objects: `0x0301` RECT, `0x0302` TEXT, `0x0303` DRAW_IMAGE, `0x0304` INTERACTIVE_REGION, `0x0305` FIXED_LAYER |
 | `0x0400`–`0x04FF` | resources: `0x0401` DEFINE_FONT, `0x0402` REGISTER_IMAGE, `0x0403` IMAGE_DATA, `0x0404` FREE_IMAGE |
 | `0x0500`–`0x05FF` | **reserved**: incremental patches |
 | `0x0600`–`0x06FF` | **reserved**: form controls |

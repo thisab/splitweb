@@ -1,5 +1,5 @@
 #! direction=s2c preamble=no max_message=65536
-# A fixed header (layer 2: background bar + login link) and a sticky section title
+# A fixed header (layer 2: background bar + login LINK region) and a sticky section title
 # (layer 5) that sticks 40px from the top until y=2000.
 frame 0x0202 {              # BEGIN_DOCUMENT
   u32 3
@@ -44,10 +44,13 @@ frame 0x0301 {              # RECT in the fixed layer
   u8 1 1 255 128 0 0        # bottom: 1px solid orange
   u8 0 0 0 0 0 0
 }
-frame 0x0304 {              # LINK in the fixed layer
+frame 0x0304 {              # INTERACTIVE_REGION in the fixed layer
   u32 4 2 12
   u8 0
   i32 700 10 80 20
+  u8 1 1                    # LINK, REMOTE_CLICK
+  u16 0
+  u32 5678
   bstr16 "http://example.org/login"
 }
 frame 0x0305 {              # FIXED_LAYER, sticky

@@ -1,4 +1,4 @@
-stream s2c, 363 bytes
+stream s2c, 371 bytes
 #1 BEGIN_DOCUMENT op=0x0202 len=65
   revision: 1
   width: 800
@@ -52,12 +52,16 @@ stream s2c, 363 bytes
   baseline: 90
   text: "Wé"
   dx: u16 [300, 15]
-#7 LINK op=0x0304 len=52
+#7 INTERACTIVE_REGION op=0x0304 len=60
   object_id: 4
   parent_id: 0
   paint_order: 4
   clip: none
   bounds: x=16 y=66 w=320 h=32
+  kind: LINK
+  action: REMOTE_CLICK
+  flags: 0
+  target_node: 1234
   href: "https://example.org/w"
 #8 END_DOCUMENT op=0x0203 len=12
   revision: 1

@@ -16,10 +16,16 @@ SUPPORTED_CODEPAGES = {874, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258
 
 PREAMBLE_STATUS = {0: "OK", 1: "VERSION_UNSUPPORTED", 2: "SERVER_BUSY"}
 ERROR_CODES = {1: "PROTOCOL_VIOLATION", 2: "MESSAGE_TOO_LARGE", 3: "UNSUPPORTED_CAPABILITY",
-               4: "NAVIGATION_FAILED", 5: "LOAD_TIMEOUT", 6: "SERVER_BUSY", 7: "INTERNAL"}
+               4: "NAVIGATION_FAILED", 5: "LOAD_TIMEOUT", 6: "SERVER_BUSY", 7: "INTERNAL",
+               8: "CACHE_OVERFLOW"}
+CLIENT_ERROR_CODES = {1, 2, 8}
 IMAGE_FORMATS = {1: ("PAL8", 8), 2: ("RGB555", 16), 3: ("BGR24", 24)}
 BORDER_STYLES = {0: "none", 1: "solid", 2: "dashed", 3: "dotted"}
 LAYER_MODES = {1: "FIXED", 2: "STICKY"}
+REGION_KINDS = {1: "LINK", 2: "BUTTON", 3: "TEXT_INPUT", 4: "CHECKBOX", 5: "SELECT"}
+REGION_ACTIONS = {1: "REMOTE_CLICK"}
+MAX_FONT_IDS = 64
+BITMAPINFOHEADER_SIZE = 40
 FONT_FLAGS = ["italic", "underline", "strikeout"]
 RESERVED_RANGES = [(0x0500, 0x05FF, "patches"), (0x0600, 0x06FF, "form controls"),
                    (0x0700, 0x07FF, "scroll events"), (0x0800, 0x08FF, "local interactions"),
@@ -27,9 +33,9 @@ RESERVED_RANGES = [(0x0500, 0x05FF, "patches"), (0x0600, 0x06FF, "form controls"
 
 # opcodes
 PING, PONG = 0x0001, 0x0002
-HELLO, NAVIGATE, CLICK, RESIZE, BACK = 0x0101, 0x0102, 0x0103, 0x0104, 0x0105
+HELLO, NAVIGATE, CLICK, RESIZE, BACK, CLIENT_ERROR = 0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106
 HELLO_ACK, BEGIN_DOCUMENT, END_DOCUMENT, ERROR = 0x0201, 0x0202, 0x0203, 0x0204
-RECT, TEXT, DRAW_IMAGE, LINK, FIXED_LAYER = 0x0301, 0x0302, 0x0303, 0x0304, 0x0305
+RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, FIXED_LAYER = 0x0301, 0x0302, 0x0303, 0x0304, 0x0305
 DEFINE_FONT, REGISTER_IMAGE, IMAGE_DATA, FREE_IMAGE = 0x0401, 0x0402, 0x0403, 0x0404
 
 OBJ_HEADER = [("object_id", "u32"), ("parent_id", "u32"), ("paint_order", "u32"),
@@ -48,6 +54,8 @@ SCHEMAS = {
                              ("button", "u8"), (None, "res8")]),
     RESIZE: ("RESIZE", "c2s", [("viewport_w", "u16"), ("viewport_h", "u16")]),
     BACK: ("BACK", "c2s", []),
+    CLIENT_ERROR: ("CLIENT_ERROR", "c2s", [("code", "u16"), ("fatal", "u8"), (None, "res8"),
+                                           ("message", "bstr16a")]),
     HELLO_ACK: ("HELLO_ACK", "s2c", [("session_id", "u32"), ("max_message", "u32"),
                                      ("ping_interval", "u16"), ("server_name", "bstr8a")]),
     BEGIN_DOCUMENT: ("BEGIN_DOCUMENT", "s2c", [
@@ -60,7 +68,9 @@ SCHEMAS = {
     TEXT: ("TEXT", "s2c", OBJ_HEADER + [("font_id", "u16"), ("color", "color"), ("x", "i32"),
                                         ("baseline", "i32"), ("flags", "u8"), ("text", "textdx")]),
     DRAW_IMAGE: ("DRAW_IMAGE", "s2c", OBJ_HEADER + [("image_id", "u32"), ("dest", "rect")]),
-    LINK: ("LINK", "s2c", OBJ_HEADER + [("bounds", "rect"), ("href", "bstr16a")]),
+    INTERACTIVE_REGION: ("INTERACTIVE_REGION", "s2c", OBJ_HEADER + [
+        ("bounds", "rect"), ("kind", "u8"), ("action", "u8"), ("flags", "u16"),
+        ("target_node", "u32"), ("href", "bstr16a")]),
     FIXED_LAYER: ("FIXED_LAYER", "s2c", OBJ_HEADER + [("bounds", "rect"), ("mode", "u8"), (None, "res8"),
                                                       ("sticky_top", "i32"), ("limit_bottom", "i32")]),
     DEFINE_FONT: ("DEFINE_FONT", "s2c", [("font_id", "u16"), ("face", "bstr8c"), ("size", "u16"),
@@ -71,7 +81,7 @@ SCHEMAS = {
     FREE_IMAGE: ("FREE_IMAGE", "s2c", [("image_id", "u32")]),
 }
 NAMES = {op: s[0] for op, s in SCHEMAS.items()}
-OBJECT_OPS = {RECT, TEXT, DRAW_IMAGE, LINK, FIXED_LAYER}
+OBJECT_OPS = {RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, FIXED_LAYER}
 RESOURCE_OPS = {DEFINE_FONT, REGISTER_IMAGE, IMAGE_DATA, FREE_IMAGE}
 INT = {"u8": "<B", "u16": "<H", "u32": "<I", "i16": "<h", "i32": "<i"}
 
@@ -89,6 +99,12 @@ def reserved_range(op):
 
 def image_stride(width, fmt):
     return ((width * IMAGE_FORMATS[fmt][1] + 31) // 32) * 4
+
+
+def image_cost(width, height, fmt):
+    """Bytes the client holds for an image (PROTOCOL.md §7.4): BITMAPINFOHEADER,
+    a 256-entry RGBQUAD color table for PAL8, and the DIB rows."""
+    return BITMAPINFOHEADER_SIZE + (1024 if fmt == 1 else 0) + image_stride(width, fmt) * height
 
 
 # ---------------------------------------------------------------- decoding
@@ -237,7 +253,8 @@ class StreamChecker:
         self.closed = False
         self.doc = None              # state of the document being received
         self.last_revision = None
-        self.images = {}             # image_id -> {"size", "received", "w", "h"}
+        self.images = {}             # image_id -> {"size", "received", "cost"}
+        self.fonts = set()           # font ids are scoped to the session
 
     def check(self, f: Frame):
         p = f.problems
@@ -276,8 +293,20 @@ class StreamChecker:
         if m["button"] != 0:
             p.append("button must be 0 (left) in v0")
 
+    def on_client_error(self, m, p):
+        if m["code"] not in CLIENT_ERROR_CODES:
+            p.append(f"code {m['code']} is not a client error code")
+        if m["fatal"] not in (0, 1):
+            p.append("fatal must be 0 or 1")
+        elif m["code"] in (1, 2) and not m["fatal"]:
+            p.append("PROTOCOL_VIOLATION and MESSAGE_TOO_LARGE are fatal")
+        elif m["code"] == 8 and m["fatal"]:
+            p.append("CACHE_OVERFLOW is not fatal")
+        if m["fatal"]:
+            self.closed = True
+
     def on_error(self, m, p):
-        if m["code"] not in ERROR_CODES:
+        if m["code"] not in ERROR_CODES or m["code"] == 8:
             p.append(f"unknown error code {m['code']}")
         if m["fatal"] not in (0, 1):
             p.append("fatal must be 0 or 1")
@@ -298,7 +327,7 @@ class StreamChecker:
             p.append("negative document size")
         self.last_revision = m["revision"]
         self.doc = {"revision": m["revision"], "objects": 0, "ids": set(), "layers": set(),
-                    "fonts": set(), "order": None}
+                    "order": None}
 
     def on_end_document(self, m, p):
         d = self.doc
@@ -314,13 +343,15 @@ class StreamChecker:
     def on_define_font(self, m, p):
         if self.doc is None:
             return
-        if m["font_id"] in self.doc["fonts"]:
-            p.append(f"font_id {m['font_id']} defined twice")
+        if not 1 <= m["font_id"] <= MAX_FONT_IDS:
+            p.append(f"font_id {m['font_id']} outside 1-{MAX_FONT_IDS}")
+        if m["font_id"] in self.fonts:
+            p.append(f"font_id {m['font_id']} defined twice in this session")
         if not 100 <= m["weight"] <= 900:
             p.append("weight out of range 100-900")
         if m["flags"] & ~7:
             p.append("undefined font flags set")
-        self.doc["fonts"].add(m["font_id"])
+        self.fonts.add(m["font_id"])
 
     def on_register_image(self, m, p):
         i = m["image_id"]
@@ -333,9 +364,10 @@ class StreamChecker:
         elif m["data_size"] != image_stride(m["width"], m["format"]) * m["height"]:
             p.append(f"data_size {m['data_size']} != stride*height "
                      f"{image_stride(m['width'], m['format']) * m['height']}")
-        self.images[i] = {"size": m["data_size"], "received": 0}
+        cost = image_cost(m["width"], m["height"], m["format"]) if m["format"] in IMAGE_FORMATS else 0
+        self.images[i] = {"size": m["data_size"], "received": 0, "cost": cost}
         if self.cache_bytes is not None:
-            used = sum(v["size"] for v in self.images.values())
+            used = sum(v["cost"] for v in self.images.values())
             if used > self.cache_bytes:
                 p.append(f"image cache over limit: {used} > {self.cache_bytes} bytes")
 
@@ -378,8 +410,8 @@ class StreamChecker:
                 p.append(f"{k} has negative size")
         op = m["op"]
         if op == TEXT:
-            if m["font_id"] not in d["fonts"]:
-                p.append(f"font_id {m['font_id']} not defined in this document")
+            if m["font_id"] not in self.fonts:
+                p.append(f"font_id {m['font_id']} not defined in this session")
             if m["flags"] & 1 and all(x <= 255 for x in m["dx"]):
                 p.append("DX_U16 used although every advance fits in u8")
             if m["flags"] & ~1:
@@ -395,6 +427,17 @@ class StreamChecker:
                 p.append(f"image {m['image_id']} not registered")
             elif im["received"] != im["size"]:
                 p.append(f"image {m['image_id']} drawn before all its data arrived")
+        elif op == INTERACTIVE_REGION:
+            if m["kind"] not in REGION_KINDS:
+                p.append(f"region kind {m['kind']} is {'invalid' if m['kind'] == 0 else 'reserved'}")
+            if m["action"] not in REGION_ACTIONS:
+                p.append(f"region action {m['action']} is {'invalid' if m['action'] == 0 else 'reserved'}")
+            if m["flags"]:
+                p.append("region flags must be 0 in v0")
+            if m["kind"] != 1 and m["href"]:
+                p.append("href is only for LINK regions")
+            if len(m["href"]) > 1024:
+                p.append("href longer than 1024 bytes")
         elif op == FIXED_LAYER:
             if m["parent_id"] != 0:
                 p.append("FIXED_LAYER must have parent_id 0")
@@ -545,12 +588,16 @@ def describe_fields(m: dict, codepage: int):
         elif ftype == "rest":
             hx = " ".join(f"{b:02x}" for b in v[:16]) + (" ..." if len(v) > 16 else "")
             add(fname, f"{len(v)} bytes: {hx}" if v else "0 bytes")
-        elif op == ERROR and fname == "code":
+        elif op in (ERROR, CLIENT_ERROR) and fname == "code":
             add(fname, f"{ERROR_CODES.get(v, 'UNKNOWN')} ({v})")
-        elif op == ERROR and fname == "fatal":
+        elif op in (ERROR, CLIENT_ERROR) and fname == "fatal":
             add(fname, "yes" if v else "no")
         elif op == REGISTER_IMAGE and fname == "format":
             add(fname, IMAGE_FORMATS.get(v, (f"UNKNOWN({v})",))[0])
+        elif op == INTERACTIVE_REGION and fname == "kind":
+            add(fname, REGION_KINDS.get(v, f"RESERVED({v})" if v else "INVALID(0)"))
+        elif op == INTERACTIVE_REGION and fname == "action":
+            add(fname, REGION_ACTIONS.get(v, f"RESERVED({v})" if v else "INVALID(0)"))
         elif op == FIXED_LAYER and fname == "mode":
             add(fname, LAYER_MODES.get(v, f"UNKNOWN({v})"))
         elif op == DEFINE_FONT and fname == "flags":

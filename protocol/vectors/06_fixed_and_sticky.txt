@@ -1,4 +1,4 @@
-stream s2c, 439 bytes
+stream s2c, 447 bytes
 #1 BEGIN_DOCUMENT op=0x0202 len=51
   revision: 3
   width: 800
@@ -44,12 +44,16 @@ stream s2c, 439 bytes
   border_right: none
   border_bottom: 1 solid #ff8000
   border_left: none
-#6 LINK op=0x0304 len=55
+#6 INTERACTIVE_REGION op=0x0304 len=63
   object_id: 4
   parent_id: 2
   paint_order: 12
   clip: none
   bounds: x=700 y=10 w=80 h=20
+  kind: LINK
+  action: REMOTE_CLICK
+  flags: 0
+  target_node: 5678
   href: "http://example.org/login"
 #7 FIXED_LAYER op=0x0305 len=39
   object_id: 5

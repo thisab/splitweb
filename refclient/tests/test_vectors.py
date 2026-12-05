@@ -90,5 +90,27 @@ class FramingTests(unittest.TestCase):
         self.assertTrue(any("not valid in direction" in p for p in frames[0].problems))
 
 
+class RuleTests(unittest.TestCase):
+    def test_image_cost(self):
+        # PROTOCOL.md 7.4: BITMAPINFOHEADER + RGBQUAD table for PAL8 + stride * height
+        self.assertEqual(P.image_cost(3, 2, 1), 40 + 1024 + 4 * 2)
+        self.assertEqual(P.image_cost(1, 1, 3), 40 + 4)
+        self.assertEqual(P.image_cost(5, 3, 2), 40 + 12 * 3)
+
+    def test_reserved_region_kind(self):
+        doc = (P.encode_frame({"op": P.BEGIN_DOCUMENT, "revision": 1, "width": 10, "height": 10,
+                               "background": (0, 0, 0), "flags": 0, "url": b"", "title": b""})
+               + P.encode_frame({"op": P.INTERACTIVE_REGION, "object_id": 1, "parent_id": 0,
+                                 "paint_order": 1, "header_flags": 0, "bounds": (0, 0, 1, 1),
+                                 "kind": 9, "action": 1, "flags": 0, "target_node": 0, "href": b""}))
+        _, frames, _ = P.decode_stream(doc, "s2c", False, 65536)
+        self.assertIn("region kind 9 is reserved", frames[1].problems)
+
+    def test_cache_overflow_is_not_fatal(self):
+        data = P.encode_frame({"op": P.CLIENT_ERROR, "code": 8, "fatal": 1, "message": b""})
+        _, frames, _ = P.decode_stream(data, "c2s", False, 65536)
+        self.assertIn("CACHE_OVERFLOW is not fatal", frames[0].problems)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,6 @@
-#! direction=s2c preamble=no max_message=65536 cache_bytes=64
-# A 3x2 PAL8 image (stride 4, 8 bytes) sent in two chunks, drawn stretched 10x,
+#! direction=s2c preamble=no max_message=65536 cache_bytes=2048
+# A 3x2 PAL8 image (stride 4, 8 bytes of pixels; cache cost 40 + 1024 + 8 = 1072)
+# sent in two chunks, drawn stretched 10x,
 # then freed after the document (FREE_IMAGE is allowed outside documents).
 frame 0x0202 {              # BEGIN_DOCUMENT
   u32 2
