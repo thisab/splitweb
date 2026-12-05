@@ -1,0 +1,14 @@
+#! direction=s2c preamble=yes max_message=65536
+# Server accepts: OK preamble, HELLO_ACK, then a keepalive PING.
+raw "W9XB"
+u16 0                       # version
+u16 0                       # status OK
+frame 0x0201 {              # HELLO_ACK
+  u32 7                     # session_id
+  u32 1048576               # max_message
+  u16 15                    # ping_interval
+  bstr8 "w9xb-server 0.1"
+}
+frame 0x0001 {              # PING
+  u32 0xdeadbeef
+}

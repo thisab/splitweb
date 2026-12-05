@@ -1,0 +1,66 @@
+#! direction=s2c preamble=no max_message=65536
+# A small document: two fonts, a filled rectangle with two borders, a clipped text
+# run with u8 advances, a large-font run that needs u16 advances, and a link.
+frame 0x0202 {              # BEGIN_DOCUMENT
+  u32 1                     # revision
+  i32 800 1200              # width, height
+  u8 255 255 255 0          # background
+  u16 1                     # flags: WIDTH_CLAMPED
+  bstr16 "https://example.org/caf%C3%A9"
+  bstr16 "Caf\xe9 \x96 Example"   # cp1252: e-acute, en dash
+}
+frame 0x0401 {              # DEFINE_FONT
+  u16 1
+  bstr8 "Arial"
+  u16 16 400                # size, weight
+  u8 0                      # flags
+}
+frame 0x0401 {              # DEFINE_FONT
+  u16 2
+  bstr8 "Times New Roman"
+  u16 32 700
+  u8 1                      # italic
+}
+frame 0x0301 {              # RECT
+  u32 1 0 1                 # object_id, parent_id, paint_order
+  u8 0                      # header_flags: no clip
+  i32 8 8 784 100           # bounds
+  u8 1                      # HAS_FILL
+  u8 240 240 240 0          # fill
+  u8 1 1   u8 0 0 0 0       # top: 1px solid black
+  u8 0 0   u8 0 0 0 0       # right: none
+  u8 2 2   u8 128 128 128 0 # bottom: 2px dashed gray
+  u8 0 0   u8 0 0 0 0       # left: none
+}
+frame 0x0302 {              # TEXT
+  u32 2 0 2
+  u8 1                      # HAS_CLIP
+  i32 8 8 784 100           # clip
+  u16 1                     # font_id
+  u8 0 0 0 0                # color
+  i32 16 40                 # x, baseline
+  u8 0                      # flags: u8 advances
+  u16 5
+  raw "Hello"
+  u8 12 9 4 4 9
+}
+frame 0x0302 {              # TEXT
+  u32 3 0 3
+  u8 0
+  u16 2
+  u8 0 0 238 0
+  i32 16 90
+  u8 1                      # DX_U16
+  u16 2
+  raw "W\xe9"
+  u16 300 15
+}
+frame 0x0304 {              # LINK
+  u32 4 0 4
+  u8 0
+  i32 16 66 320 32
+  bstr16 "https://example.org/w"
+}
+frame 0x0203 {              # END_DOCUMENT
+  u32 1 4 120               # revision, object_count, build_ms
+}

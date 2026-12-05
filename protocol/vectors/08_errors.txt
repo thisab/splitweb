@@ -1,0 +1,10 @@
+stream s2c, 68 bytes
+#1 ERROR op=0x0204 len=32
+  code: NAVIGATION_FAILED (4)
+  fatal: no
+  message: "net::ERR_NAME_NOT_RESOLVED"
+#2 ERROR op=0x0204 len=24
+  code: PROTOCOL_VIOLATION (1)
+  fatal: yes
+  message: "frame before HELLO"
+-- 2 frames, 0 problems

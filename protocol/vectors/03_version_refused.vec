@@ -1,0 +1,6 @@
+#! direction=s2c preamble=yes max_message=65536
+# A version-1 server refuses a version-0 client in the preamble, then closes.
+raw "W9XB"
+u16 1                       # server version
+u16 1                       # status VERSION_UNSUPPORTED
+bstr16 "protocol version 0 not supported; server speaks 1"

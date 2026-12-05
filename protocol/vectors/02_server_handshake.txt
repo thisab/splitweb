@@ -1,0 +1,10 @@
+stream s2c, 50 bytes
+PREAMBLE magic="W9XB" version=0 status=OK
+#1 HELLO_ACK op=0x0201 len=26
+  session_id: 7
+  max_message: 1048576
+  ping_interval: 15
+  server_name: "w9xb-server 0.1"
+#2 PING op=0x0001 len=4
+  token: 3735928559
+-- 2 frames, 0 problems

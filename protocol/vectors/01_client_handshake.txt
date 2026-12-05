@@ -1,0 +1,13 @@
+stream c2s, 872 bytes
+PREAMBLE magic="W9XB" version=0
+#1 HELLO op=0x0101 len=858
+  viewport_w: 800
+  viewport_h: 600
+  color_depth: 8
+  cache_bytes: 1048576
+  max_message: 65536
+  codepage: 1252
+  client_name: "w9xb-refclient 0.1"
+  fonts: ["Arial", "Times New Roman", "Courier New", "Fonte Acentuação"]
+  palette: 256 entries, [0]=(0,0,0) [255]=(255,255,255)
+-- 1 frames, 0 problems

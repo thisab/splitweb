@@ -1,0 +1,68 @@
+#! direction=c2s preamble=yes max_message=65536
+# Client opens a session: preamble, then HELLO for an 800x600, 8-bit, cp1252 client
+# with four fonts (one with a non-ASCII name) and the refclient's stand-in palette.
+raw "W9XB"
+u16 0                       # version
+u16 0                       # reserved
+frame 0x0101 {              # HELLO
+  u16 800 600               # viewport
+  u8 8 0                    # color_depth, reserved
+  u32 1048576               # cache_bytes
+  u32 65536                 # max_message
+  u16 1252                  # codepage
+  bstr8 "w9xb-refclient 0.1"
+  u16 4                     # font_count
+  bstr8 "Arial"
+  bstr8 "Times New Roman"
+  bstr8 "Courier New"
+  bstr8 "Fonte Acentua\xe7\xe3o"
+  u16 256                   # palette_count
+  hex 00 00 00 80 00 00 00 80 00 80 80 00 00 00 80 80
+  hex 00 80 00 80 80 c0 c0 c0 c0 dc c0 a6 ca f0 00 00
+  hex 00 00 00 33 00 00 66 00 00 99 00 00 cc 00 00 ff
+  hex 00 33 00 00 33 33 00 33 66 00 33 99 00 33 cc 00
+  hex 33 ff 00 66 00 00 66 33 00 66 66 00 66 99 00 66
+  hex cc 00 66 ff 00 99 00 00 99 33 00 99 66 00 99 99
+  hex 00 99 cc 00 99 ff 00 cc 00 00 cc 33 00 cc 66 00
+  hex cc 99 00 cc cc 00 cc ff 00 ff 00 00 ff 33 00 ff
+  hex 66 00 ff 99 00 ff cc 00 ff ff 33 00 00 33 00 33
+  hex 33 00 66 33 00 99 33 00 cc 33 00 ff 33 33 00 33
+  hex 33 33 33 33 66 33 33 99 33 33 cc 33 33 ff 33 66
+  hex 00 33 66 33 33 66 66 33 66 99 33 66 cc 33 66 ff
+  hex 33 99 00 33 99 33 33 99 66 33 99 99 33 99 cc 33
+  hex 99 ff 33 cc 00 33 cc 33 33 cc 66 33 cc 99 33 cc
+  hex cc 33 cc ff 33 ff 00 33 ff 33 33 ff 66 33 ff 99
+  hex 33 ff cc 33 ff ff 66 00 00 66 00 33 66 00 66 66
+  hex 00 99 66 00 cc 66 00 ff 66 33 00 66 33 33 66 33
+  hex 66 66 33 99 66 33 cc 66 33 ff 66 66 00 66 66 33
+  hex 66 66 66 66 66 99 66 66 cc 66 66 ff 66 99 00 66
+  hex 99 33 66 99 66 66 99 99 66 99 cc 66 99 ff 66 cc
+  hex 00 66 cc 33 66 cc 66 66 cc 99 66 cc cc 66 cc ff
+  hex 66 ff 00 66 ff 33 66 ff 66 66 ff 99 66 ff cc 66
+  hex ff ff 99 00 00 99 00 33 99 00 66 99 00 99 99 00
+  hex cc 99 00 ff 99 33 00 99 33 33 99 33 66 99 33 99
+  hex 99 33 cc 99 33 ff 99 66 00 99 66 33 99 66 66 99
+  hex 66 99 99 66 cc 99 66 ff 99 99 00 99 99 33 99 99
+  hex 66 99 99 99 99 99 cc 99 99 ff 99 cc 00 99 cc 33
+  hex 99 cc 66 99 cc 99 99 cc cc 99 cc ff 99 ff 00 99
+  hex ff 33 99 ff 66 99 ff 99 99 ff cc 99 ff ff cc 00
+  hex 00 cc 00 33 cc 00 66 cc 00 99 cc 00 cc cc 00 ff
+  hex cc 33 00 cc 33 33 cc 33 66 cc 33 99 cc 33 cc cc
+  hex 33 ff cc 66 00 cc 66 33 cc 66 66 cc 66 99 cc 66
+  hex cc cc 66 ff cc 99 00 cc 99 33 cc 99 66 cc 99 99
+  hex cc 99 cc cc 99 ff cc cc 00 cc cc 33 cc cc 66 cc
+  hex cc 99 cc cc cc cc cc ff cc ff 00 cc ff 33 cc ff
+  hex 66 cc ff 99 cc ff cc cc ff ff ff 00 00 ff 00 33
+  hex ff 00 66 ff 00 99 ff 00 cc ff 00 ff ff 33 00 ff
+  hex 33 33 ff 33 66 ff 33 99 ff 33 cc ff 33 ff ff 66
+  hex 00 ff 66 33 ff 66 66 ff 66 99 ff 66 cc ff 66 ff
+  hex ff 99 00 ff 99 33 ff 99 66 ff 99 99 ff 99 cc ff
+  hex 99 ff ff cc 00 ff cc 33 ff cc 66 ff cc 99 ff cc
+  hex cc ff cc ff ff ff 00 ff ff 33 ff ff 66 ff ff 99
+  hex ff ff cc ff ff ff 0c 0c 0c 18 18 18 25 25 25 31
+  hex 31 31 3d 3d 3d 49 49 49 55 55 55 62 62 62 6e 6e
+  hex 6e 7a 7a 7a 86 86 86 92 92 92 9e 9e 9e ab ab ab
+  hex b7 b7 b7 c3 c3 c3 cf cf cf db db db e8 e8 e8 f4
+  hex f4 f4 ff fb f0 a0 a0 a4 80 80 80 ff 00 00 00 ff
+  hex 00 ff ff 00 00 00 ff ff 00 ff 00 ff ff ff ff ff
+}

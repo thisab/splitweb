@@ -1,0 +1,4 @@
+stream s2c, 59 bytes
+PREAMBLE magic="W9XB" version=1 status=VERSION_UNSUPPORTED
+  reason: "protocol version 0 not supported; server speaks 1"
+-- 0 frames, 0 problems

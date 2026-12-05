@@ -1,0 +1,58 @@
+#! direction=s2c preamble=no max_message=256 cache_bytes=16
+# NEGATIVE vector: every frame breaks a rule; a conforming decoder reports each one.
+frame 0x0501 {              # reserved opcode (patches): skipped
+  u32 0
+}
+frame 0x0301 {              # RECT outside a document
+  u32 1 0 1
+  u8 0
+  i32 0 0 10 10
+  u8 0
+  u8 0 0 0 0
+  u8 0 0 0 0 0 0
+  u8 0 0 0 0 0 0
+  u8 0 0 0 0 0 0
+  u8 0 0 0 0 0 0
+}
+frame 0x0202 {              # BEGIN_DOCUMENT (valid)
+  u32 5
+  i32 800 600
+  u8 255 255 255 0
+  u16 0
+  bstr16 ""
+  bstr16 ""
+}
+frame 0x0402 {              # REGISTER_IMAGE: data_size should be 16
+  u32 1
+  u16 4 4
+  u8 1 0
+  u32 15
+}
+frame 0x0402 {              # REGISTER_IMAGE: valid, but cache goes to 19 > 16
+  u32 2
+  u16 1 1
+  u8 3 0
+  u32 4
+}
+frame 0x0302 {              # TEXT: undefined font, needless u16 advances
+  u32 7 0 5
+  u8 0
+  u16 9
+  u8 0 0 0 0
+  i32 0 10
+  u8 1
+  u16 1
+  raw "x"
+  u16 5
+}
+frame 0x0303 {              # DRAW_IMAGE: paint order goes back; image 1 has no data
+  u32 8 0 4
+  u8 0
+  u32 1
+  i32 0 0 4 4
+}
+frame 0x0203 {              # END_DOCUMENT: 2 objects were sent, not 3
+  u32 5 3 0
+}
+u32 300                     # frame header claiming 300 bytes > max_message 256
+u16 0x0301

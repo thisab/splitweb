@@ -1,0 +1,66 @@
+stream s2c, 363 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=65
+  revision: 1
+  width: 800
+  height: 1200
+  background: #ffffff
+  flags: [WIDTH_CLAMPED]
+  url: "https://example.org/caf%C3%A9"
+  title: "Café – Example"
+#2 DEFINE_FONT op=0x0401 len=13
+  font_id: 1
+  face: "Arial"
+  size: 16
+  weight: 400
+  flags: []
+#3 DEFINE_FONT op=0x0401 len=23
+  font_id: 2
+  face: "Times New Roman"
+  size: 32
+  weight: 700
+  flags: [italic]
+#4 RECT op=0x0301 len=58
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  bounds: x=8 y=8 w=784 h=100
+  fill: #f0f0f0
+  border_top: 1 solid #000000
+  border_right: none
+  border_bottom: 2 dashed #808080
+  border_left: none
+#5 TEXT op=0x0302 len=56
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: x=8 y=8 w=784 h=100
+  font_id: 1
+  color: #000000
+  x: 16
+  baseline: 40
+  text: "Hello"
+  dx: u8 [12, 9, 4, 4, 9]
+#6 TEXT op=0x0302 len=36
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  font_id: 2
+  color: #0000ee
+  x: 16
+  baseline: 90
+  text: "Wé"
+  dx: u16 [300, 15]
+#7 LINK op=0x0304 len=52
+  object_id: 4
+  parent_id: 0
+  paint_order: 4
+  clip: none
+  bounds: x=16 y=66 w=320 h=32
+  href: "https://example.org/w"
+#8 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 4
+  build_ms: 120
+-- 8 frames, 0 problems
