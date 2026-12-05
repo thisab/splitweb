@@ -1,0 +1,9 @@
+#! direction=s2c preamble=no max_message=65536
+# Server errors: non-fatal ones between documents, LOAD_TIMEOUT followed by the partial
+# document, and a fatal one whose subject is an opcode.
+frame 0x0204 { u16 4  u8 0 0  u32 0  bstr16 "DNS lookup failed" }
+frame 0x0204 { u16 5  u8 0 0  u32 2  bstr16 "load timed out after 10 s" }
+frame 0x0202 { u32 2  fx 640 480  u8 255 255 255 0  u16 0  u32 0  bstr16 "http://slow.example/"  bstr16 "" }
+frame 0x0203 { u32 2 0 10010 }
+frame 0x0204 { u16 7  u8 0 0  u32 0  bstr16 "extractor failed" }
+frame 0x0204 { u16 1  u8 1 0  u32 0x0102  bstr16 "NAVIGATE before HELLO" }

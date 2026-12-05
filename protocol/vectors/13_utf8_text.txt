@@ -1,0 +1,56 @@
+stream s2c, 255 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=51
+  revision: 1
+  width: 800
+  height: 600
+  background: #ffffff
+  flags: []
+  cost: 147
+  url: "http://example.org/"
+  title: "Ação"
+#2 DEFINE_FONT op=0x0401 len=11
+  font_id: 1
+  face_id: 3
+  size: 16
+  strike: scalable
+  decoration: []
+#3 TEXT op=0x0302 len=54
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  font_id: 1
+  color: #000000
+  x: 20
+  baseline: 30
+  flags: []
+  char_count: 6
+  text: "Ação ✓"
+  advances: [10.671875, 8, 8.890625, 8.890625, 4.4375, 12]
+  device: x=20 y=30 dx=[11, 8, 9, 8, 5, 12]
+  cost: 66
+#4 SEMANTIC_TEXT op=0x8301 len=47
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  bounds: x=20 y=15 w=73 h=20
+  flags: []
+  visual_id: 1
+  text: "Ação ✓"
+  cost: 42
+#5 SEMANTIC_TEXT op=0x8301 len=44
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  bounds: x=20 y=40 w=60 h=20
+  flags: [LOSSY]
+  visual_id: 0
+  text: "emoji ?"
+  cost: 39
+#6 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 3
+  build_ms: 1
+-- 6 frames, 0 problems

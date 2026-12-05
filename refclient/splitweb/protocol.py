@@ -1,0 +1,1234 @@
+"""Splitweb protocol 1.0 codec: framing, message schemas, TLV capabilities, encoder,
+decoder, a stream checker and the canonical description used by the test vectors.
+docs/PROTOCOL.md is the source of truth; section numbers below refer to it.
+
+Messages are plain dicts: {"op": opcode, <field>: value, ...}. Value types:
+  integers and fx values -> int (fx in 1/64 px units); color -> (r, g, b);
+  fxrect -> (x, y, w, h) in fx units; strings -> bytes as on the wire;
+  TEXT -> "char_count", "text": bytes, "advances": [int] or None (IMPLICIT);
+  borders -> [(width_fx, style, (r, g, b))] * 4; IMAGE_DATA -> "data": bytes;
+  TLV lists -> [{"type": t, "raw": bytes}] (the value as sent).
+"""
+import codecs
+import struct
+
+MAGIC = b"SPWB"
+VERSION = (1, 0)
+HEADER_SIZE = 6
+MIN_MAX_MESSAGE = 8192
+MAX_FONT_IDS = 64
+OPTIONAL_BIT = 0x8000
+
+PREAMBLE_STATUS = {0: "OK", 1: "VERSION_UNSUPPORTED", 2: "SERVER_BUSY"}
+
+# §3.1 charsets: id -> (name, python codec or None for utf-8, undefined bytes)
+CHARSETS = {
+    1: ("windows-1252", "cp1252", {0x81, 0x8D, 0x8F, 0x90, 0x9D}),
+    2: ("cp437", "cp437", set()),
+    3: ("cp850", "cp850", set()),
+    4: ("iso-8859-1", "latin-1", set()),
+    5: ("iso-8859-15", "iso8859_15", set()),
+    6: ("utf-8", None, set()),
+}
+UTF8 = 6
+
+# §4.1 pixel formats: id -> (name, bits per pixel, defined in 1.0)
+PIXEL_FORMATS = {1: ("PAL8", 8, True), 2: ("RGB555", 16, True), 3: ("RGB565", 16, True),
+                 4: ("RGB888", 24, True), 5: ("MONO1", 1, False), 6: ("GRAY8", 8, False),
+                 7: ("RGBA8888", 32, False)}
+PAL8, RGB555, RGB565, RGB888 = 1, 2, 3, 4
+
+# §5.9 features
+FEATURES = {1: "SEMANTIC_TEXT", 2: "STICKY_LAYERS", 3: "IMAGE_STRETCH", 4: "IMPLICIT_ADVANCES"}
+F_SEMANTIC, F_STICKY, F_STRETCH, F_IMPLICIT = 1, 2, 3, 4
+
+# §10.6 error codes: code -> (name, sent by, fatal)
+ERROR_CODES = {1: ("PROTOCOL_VIOLATION", "both", True), 2: ("MESSAGE_TOO_LARGE", "both", True),
+               3: ("UNSUPPORTED_CAPABILITY", "s2c", True), 4: ("NAVIGATION_FAILED", "s2c", False),
+               5: ("LOAD_TIMEOUT", "s2c", False), 6: ("SERVER_BUSY", "s2c", True),
+               7: ("INTERNAL", "s2c", False), 8: ("CACHE_OVERFLOW", "c2s", False),
+               9: ("UNSUPPORTED_MESSAGE", "both", True), 10: ("DOCUMENT_OVERFLOW", "c2s", False),
+               11: ("OUT_OF_MEMORY", "c2s", False)}
+
+BORDER_STYLES = {0: "none", 1: "solid", 2: "dashed", 3: "dotted"}
+LAYER_MODES = {1: "FIXED", 2: "STICKY"}
+REGION_KINDS = {1: "LINK", 2: "BUTTON", 3: "TEXT_INPUT", 4: "CHECKBOX", 5: "SELECT"}
+REGION_ACTIONS = {1: "REMOTE_CLICK"}
+DOC_FLAGS = ["WIDTH_CLAMPED", "TRUNCATED"]
+TEXT_FLAGS = ["IMPLICIT", "WIDE"]
+DECORATION = ["underline", "strikeout"]
+FONT_STYLE = ["bold", "italic"]
+OBJECT_COST = 32
+
+# §7.2 reserved opcode ranges (critical numbering; optional ones are the same | 0x8000)
+RESERVED_OPS = [(0x0500, 0x05FF, "patches"), (0x0600, 0x06FF, "form controls"),
+                (0x0700, 0x07FF, "scroll events"), (0x0800, 0x08FF, "local interactions"),
+                (0x0900, 0x09FF, "status")]
+
+# opcodes
+PING, PONG = 0x0001, 0x0002
+HELLO, NAVIGATE, CLICK, RESIZE, BACK, CLIENT_ERROR = 0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106
+HELLO_ACK, BEGIN_DOCUMENT, END_DOCUMENT, ERROR = 0x0201, 0x0202, 0x0203, 0x0204
+RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER = 0x0301, 0x0302, 0x0303, 0x0304, 0x0305
+DEFINE_FONT, REGISTER_IMAGE, IMAGE_DATA, FREE_IMAGE = 0x0401, 0x0402, 0x0403, 0x0404
+SEMANTIC_TEXT = 0x8301
+
+OBJ_HEADER = [("object_id", "u32"), ("parent_id", "u32"), ("paint_order", "u32"),
+              ("header_flags", "u8"), ("clip", "optclip")]
+ERROR_FIELDS = [("code", "u16"), ("fatal", "u8"), (None, "res8"), ("subject", "u32"),
+                ("message", "bstr16a")]
+
+# opcode -> (name, direction, fields). direction: "c2s", "s2c" or "both".
+SCHEMAS = {
+    PING: ("PING", "both", [("token", "u32")]),
+    PONG: ("PONG", "both", [("token", "u32")]),
+    HELLO: ("HELLO", "c2s", [("tlvs", "tlvs")]),
+    NAVIGATE: ("NAVIGATE", "c2s", [("url", "bstr16c")]),
+    CLICK: ("CLICK", "c2s", [("revision", "u32"), ("layer_id", "u32"), ("x", "fx"), ("y", "fx"),
+                             ("button", "u8"), (None, "res8")]),
+    RESIZE: ("RESIZE", "c2s", [("width", "u16"), ("height", "u16")]),
+    BACK: ("BACK", "c2s", []),
+    CLIENT_ERROR: ("CLIENT_ERROR", "c2s", ERROR_FIELDS),
+    HELLO_ACK: ("HELLO_ACK", "s2c", [
+        ("session_id", "u32"), ("max_message", "u32"), ("ping_interval", "u16"),
+        ("charset", "u16"), ("pixel_format", "u8"), (None, "res8"), ("tlvs", "tlvs")]),
+    BEGIN_DOCUMENT: ("BEGIN_DOCUMENT", "s2c", [
+        ("revision", "u32"), ("width", "fx"), ("height", "fx"), ("background", "color"),
+        ("flags", "u16"), ("cost", "u32"), ("url", "bstr16a"), ("title", "bstr16c")]),
+    END_DOCUMENT: ("END_DOCUMENT", "s2c", [("revision", "u32"), ("object_count", "u32"),
+                                           ("build_ms", "u32")]),
+    ERROR: ("ERROR", "s2c", ERROR_FIELDS),
+    RECT: ("RECT", "s2c", OBJ_HEADER + [("bounds", "fxrect"), ("flags", "u8"), ("fill", "color"),
+                                        ("borders", "borders")]),
+    TEXT: ("TEXT", "s2c", OBJ_HEADER + [("font_id", "u16"), ("color", "color"), ("x", "fx"),
+                                        ("baseline", "fx"), ("flags", "u8"), ("text", "text")]),
+    DRAW_IMAGE: ("DRAW_IMAGE", "s2c", OBJ_HEADER + [("image_id", "u32"), ("dest", "fxrect")]),
+    INTERACTIVE_REGION: ("INTERACTIVE_REGION", "s2c", OBJ_HEADER + [
+        ("bounds", "fxrect"), ("kind", "u8"), ("action", "u8"), ("flags", "u16"),
+        ("target_node", "u32"), ("href", "bstr16a")]),
+    LAYER: ("LAYER", "s2c", OBJ_HEADER + [("bounds", "fxrect"), ("mode", "u8"), (None, "res8"),
+                                          ("sticky_top", "fx"), ("limit_bottom", "fx")]),
+    DEFINE_FONT: ("DEFINE_FONT", "s2c", [("font_id", "u16"), ("face_id", "u16"), ("size", "fx"),
+                                         ("strike", "u16"), ("decoration", "u8")]),
+    REGISTER_IMAGE: ("REGISTER_IMAGE", "s2c", [
+        ("image_id", "u32"), ("width", "u16"), ("height", "u16"), ("format", "u8"),
+        (None, "res8"), ("data_size", "u32")]),
+    IMAGE_DATA: ("IMAGE_DATA", "s2c", [("image_id", "u32"), ("offset", "u32"), ("data", "rest")]),
+    FREE_IMAGE: ("FREE_IMAGE", "s2c", [("image_id", "u32")]),
+    SEMANTIC_TEXT: ("SEMANTIC_TEXT", "s2c", OBJ_HEADER + [
+        ("bounds", "fxrect"), ("flags", "u8"), (None, "res8"), ("visual_id", "u32"),
+        ("text", "bstr16c")]),
+}
+NAMES = {op: s[0] for op, s in SCHEMAS.items()}
+OBJECT_OPS = {RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER, SEMANTIC_TEXT}
+RESOURCE_OPS = {DEFINE_FONT, REGISTER_IMAGE, IMAGE_DATA, FREE_IMAGE}
+INT = {"u8": "<B", "u16": "<H", "u32": "<I", "fx": "<i", "ufx16": "<H"}
+
+# §5.1 TLV types
+T_VIEWPORT, T_PIXEL_FORMATS, T_PALETTE, T_CHARSETS, T_LIMITS, T_FONT, T_PEER_INFO, T_FEATURES = range(1, 9)
+TLV_NAMES = {1: "VIEWPORT", 2: "PIXEL_FORMATS", 3: "PALETTE", 4: "CHARSETS", 5: "LIMITS",
+             6: "FONT", 7: "PEER_INFO", 8: "FEATURES"}
+TLV_ALLOWED = {HELLO: set(range(1, 9)), HELLO_ACK: {T_PEER_INFO, T_FEATURES}}
+REPEATABLE_TLVS = {T_FONT}
+
+
+class ProtocolError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- units and registries
+
+def fx_round(v: int) -> int:
+    """§2.3: device pixel of an fx value (halves round towards +infinity)."""
+    return (v + 32) >> 6
+
+
+def fmt_fx(v: int) -> str:
+    """Exact decimal form of an fx value: 1/64 px has at most six decimals."""
+    sign = "-" if v < 0 else ""
+    a = abs(v)
+    whole, frac = a >> 6, a & 63
+    if not frac:
+        return f"{sign}{whole}"
+    return f"{sign}{whole}." + f"{frac * 15625:06d}".rstrip("0")
+
+
+def fmt_rect(r):
+    return "x=%s y=%s w=%s h=%s" % tuple(fmt_fx(v) for v in r)
+
+
+def fmt_color(c):
+    return "#%02x%02x%02x" % c
+
+
+def fmt_bits(v, names):
+    return "[" + ", ".join(n for i, n in enumerate(names) if v >> i & 1) + "]"
+
+
+def range_kind(v, std_hi, plat=(0x7000, 0x7FFF), exp=(0x8000, 0xFFFE)):
+    """Classify a registry value outside the defined table."""
+    if plat[0] <= v <= plat[1]:
+        return "platform-specific"
+    if exp[0] <= v <= exp[1]:
+        return "experimental"
+    return "reserved" if 0 < v <= std_hi else "invalid"
+
+
+def charset_name(c):
+    return CHARSETS[c][0] if c in CHARSETS else f"{range_kind(c, 0x6FFF).upper()}({c})"
+
+
+def format_name(f):
+    if f in PIXEL_FORMATS:
+        return PIXEL_FORMATS[f][0]
+    return f"{range_kind(f, 0x6F, (0x70, 0x7F), (0x80, 0xFE)).upper()}({f})"
+
+
+def feature_name(f):
+    return FEATURES.get(f, f"{range_kind(f, 0x6FFF).upper()}({f})")
+
+
+def image_stride(width, fmt):
+    return ((width * PIXEL_FORMATS[fmt][1] + 31) // 32) * 4
+
+
+def image_cost(width, height, fmt):
+    """§4.3: 64 units of bookkeeping plus the pixel data."""
+    return 64 + image_stride(width, fmt) * height
+
+
+def reserved_op(op):
+    base = op & ~OPTIONAL_BIT
+    for lo, hi, what in RESERVED_OPS:
+        if lo <= base <= hi:
+            return what
+    return None
+
+
+def char_count(text: bytes, charset: int):
+    """Number of characters per §3.2, or None if the bytes are not valid utf-8."""
+    if charset != UTF8:
+        return len(text)
+    try:
+        return len(text.decode("utf-8"))
+    except UnicodeDecodeError:
+        return None
+
+
+def text_problems(text: bytes, charset: int, what: str):
+    """§3.1: forbidden bytes or characters in a charset string."""
+    if charset not in CHARSETS:
+        return []
+    if charset == UTF8:
+        try:
+            s = text.decode("utf-8")
+        except UnicodeDecodeError as e:
+            return [f"{what}: invalid utf-8 at byte {e.start}"]
+        bad = [c for c in s if ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F]
+        return [f"{what}: forbidden character U+{ord(bad[0]):04X}"] if bad else []
+    name, codec, undefined = CHARSETS[charset]
+    for b in text:
+        if b in undefined:
+            return [f"{what}: byte 0x{b:02x} is undefined in {name}"]
+        c = ord(codecs.decode(bytes([b]), codec))
+        if c < 0x20 or 0x7F <= c <= 0x9F:
+            return [f"{what}: forbidden byte 0x{b:02x}"]
+    return []
+
+
+# ---------------------------------------------------------------- reading
+
+class Reader:
+    def __init__(self, data: bytes, what="payload"):
+        self.data, self.pos, self.what = data, 0, what
+
+    def left(self):
+        return len(self.data) - self.pos
+
+    def take(self, n):
+        if n > self.left():
+            raise ProtocolError(f"{self.what} too short: need {n} bytes at offset {self.pos}, "
+                                f"have {self.left()}")
+        b = self.data[self.pos:self.pos + n]
+        self.pos += n
+        return b
+
+    def int(self, t):
+        return struct.unpack(INT[t], self.take(struct.calcsize(INT[t])))[0]
+
+    def color(self, problems):
+        r, g, b, res = self.take(4)
+        if res:
+            problems.append("color reserved byte is not 0")
+        return (r, g, b)
+
+    def rect(self):
+        return struct.unpack("<iiii", self.take(16))
+
+
+def decode_tlvs(data: bytes):
+    """Split a TLV list (§5.1). Raises ProtocolError if an entry overruns the payload."""
+    out, pos = [], 0
+    while pos < len(data):
+        if len(data) - pos < 6:
+            raise ProtocolError(f"TLV header truncated at offset {pos}")
+        t, n = struct.unpack("<HI", data[pos:pos + 6])
+        if n > len(data) - pos - 6:
+            raise ProtocolError(f"TLV 0x{t:04x} at offset {pos} has length {n}, "
+                                f"only {len(data) - pos - 6} bytes left")
+        out.append({"type": t, "raw": data[pos + 6:pos + 6 + n]})
+        pos += 6 + n
+    return out
+
+
+def parse_tlv(t: int, raw: bytes):
+    """Decode a known TLV value. Returns (value dict, extra bytes ignored).
+    Raises ProtocolError if the value is shorter than its fields."""
+    r = Reader(raw, f"TLV {TLV_NAMES[t]}")
+    v = {}
+    if t == T_VIEWPORT:
+        v["width"], v["height"] = r.int("u16"), r.int("u16")
+    elif t == T_PIXEL_FORMATS:
+        v["formats"] = list(r.take(r.int("u8")))
+    elif t == T_PALETTE:
+        v["colors"] = [tuple(r.take(3)) for _ in range(r.int("u16"))]
+    elif t == T_CHARSETS:
+        v["charsets"] = [r.int("u16") for _ in range(r.int("u8"))]
+    elif t == T_LIMITS:
+        v["max_message"], v["image_cache"], v["document_budget"] = (r.int("u32") for _ in range(3))
+    elif t == T_FONT:
+        v["face_id"], v["style"], v["flags"], v["charset"] = r.int("u16"), r.int("u8"), r.int("u8"), r.int("u16")
+        v["family"] = r.take(r.int("u8"))
+        v["strikes"] = []
+        for _ in range(r.int("u16")):
+            s = {"size": r.int("u16"), "ascent": r.int("fx"), "descent": r.int("fx"), "table": r.int("u8")}
+            if s["table"] == 1:
+                s["advances"] = {b: a for b, a in enumerate(r.int("ufx16") for _ in range(256))
+                                 if a != 0xFFFF}
+                s["order"] = None
+            elif s["table"] == 2:
+                pairs = [(r.int("u32"), r.int("ufx16")) for _ in range(r.int("u16"))]
+                s["advances"], s["order"] = dict(pairs), [cp for cp, _ in pairs]
+            elif s["table"] != 0:
+                raise ProtocolError(f"FONT strike {s['size']}: unknown advance table type {s['table']}")
+            v["strikes"].append(s)
+    elif t == T_PEER_INFO:
+        v["name"], v["platform"] = r.take(r.int("u8")), r.take(r.int("u8"))
+    elif t == T_FEATURES:
+        v["features"] = [r.int("u16") for _ in range(r.int("u16"))]
+    return v, r.left()
+
+
+def decode_payload(op: int, payload: bytes):
+    """Decode one frame payload. Returns (msg, problems); raises ProtocolError if short."""
+    _, _, fields = SCHEMAS[op]
+    r = Reader(payload)
+    msg, problems = {"op": op}, []
+    for fname, ftype in fields:
+        if ftype in INT:
+            msg[fname] = r.int(ftype)
+        elif ftype == "res8":
+            if r.int("u8"):
+                problems.append("reserved byte is not 0")
+        elif ftype == "color":
+            msg[fname] = r.color(problems)
+        elif ftype == "fxrect":
+            msg[fname] = r.rect()
+        elif ftype == "bstr8a":
+            msg[fname] = r.take(r.int("u8"))
+        elif ftype in ("bstr16a", "bstr16c"):
+            msg[fname] = r.take(r.int("u16"))
+        elif ftype == "optclip":
+            msg[fname] = r.rect() if msg["header_flags"] & 1 else None
+        elif ftype == "borders":
+            msg[fname] = []
+            for _ in range(4):
+                w, s = r.int("ufx16"), r.int("u8")
+                if r.int("u8"):
+                    problems.append("border reserved byte is not 0")
+                msg[fname].append((w, s, r.color(problems)))
+        elif ftype == "text":
+            n, nb = r.int("u16"), r.int("u16")
+            msg["char_count"], msg["text"] = n, r.take(nb)
+            if msg["flags"] & 1:
+                msg["advances"] = None
+            else:
+                msg["advances"] = [r.int("fx" if msg["flags"] & 2 else "ufx16") for _ in range(n)]
+        elif ftype == "tlvs":
+            msg[fname] = decode_tlvs(payload[r.pos:])
+            r.pos = len(payload)
+        elif ftype == "rest":
+            msg[fname] = r.take(r.left())
+        else:
+            raise AssertionError(ftype)
+    if r.left():
+        problems.append(f"{r.left()} trailing bytes in payload")
+    return msg, problems
+
+
+# ---------------------------------------------------------------- encoding
+
+def encode_tlv(t: int, v: dict) -> dict:
+    """Build a TLV entry from a value dict (the inverse of parse_tlv)."""
+    out = bytearray()
+    if t == T_VIEWPORT:
+        out += struct.pack("<HH", v["width"], v["height"])
+    elif t == T_PIXEL_FORMATS:
+        out += bytes([len(v["formats"])] + list(v["formats"]))
+    elif t == T_PALETTE:
+        out += struct.pack("<H", len(v["colors"])) + b"".join(bytes(c) for c in v["colors"])
+    elif t == T_CHARSETS:
+        out += struct.pack("<B", len(v["charsets"])) + b"".join(struct.pack("<H", c) for c in v["charsets"])
+    elif t == T_LIMITS:
+        out += struct.pack("<III", v["max_message"], v["image_cache"], v["document_budget"])
+    elif t == T_FONT:
+        out += struct.pack("<HBBH", v["face_id"], v["style"], v["flags"], v["charset"])
+        out += struct.pack("<B", len(v["family"])) + v["family"]
+        out += struct.pack("<H", len(v["strikes"]))
+        for s in v["strikes"]:
+            out += struct.pack("<HiiB", s["size"], s["ascent"], s["descent"], s["table"])
+            adv = s.get("advances", {})
+            if s["table"] == 1:
+                out += b"".join(struct.pack("<H", adv.get(b, 0xFFFF)) for b in range(256))
+            elif s["table"] == 2:
+                out += struct.pack("<H", len(adv))
+                out += b"".join(struct.pack("<IH", cp, adv[cp]) for cp in sorted(adv))
+    elif t == T_PEER_INFO:
+        out += struct.pack("<B", len(v["name"])) + v["name"]
+        out += struct.pack("<B", len(v["platform"])) + v["platform"]
+    elif t == T_FEATURES:
+        out += struct.pack("<H", len(v["features"])) + b"".join(struct.pack("<H", f) for f in v["features"])
+    else:
+        raise ValueError(f"cannot encode TLV type {t}")
+    return {"type": t, "raw": bytes(out)}
+
+
+def encode_payload(msg: dict) -> bytes:
+    op = msg["op"]
+    out = bytearray()
+    for fname, ftype in SCHEMAS[op][2]:
+        v = msg.get(fname)
+        if ftype in INT:
+            out += struct.pack(INT[ftype], v)
+        elif ftype == "res8":
+            out.append(0)
+        elif ftype == "color":
+            out += bytes(v) + b"\0"
+        elif ftype == "fxrect":
+            out += struct.pack("<iiii", *v)
+        elif ftype == "bstr8a":
+            out += struct.pack("<B", len(v)) + v
+        elif ftype in ("bstr16a", "bstr16c"):
+            out += struct.pack("<H", len(v)) + v
+        elif ftype == "optclip":
+            if msg["header_flags"] & 1:
+                out += struct.pack("<iiii", *v)
+        elif ftype == "borders":
+            for w, s, c in v:
+                out += struct.pack("<HBB", w, s, 0) + bytes(c) + b"\0"
+        elif ftype == "text":
+            adv = msg["advances"]
+            if (adv is None) != bool(msg["flags"] & 1):
+                raise ValueError("advances must be None exactly when IMPLICIT is set")
+            n = msg.get("char_count", len(adv) if adv is not None else None)
+            out += struct.pack("<HH", n, len(msg["text"])) + msg["text"]
+            if adv is not None:
+                if len(adv) != n:
+                    raise ValueError("advances must have one entry per character")
+                fmt = "<i" if msg["flags"] & 2 else "<H"
+                out += b"".join(struct.pack(fmt, a) for a in adv)
+        elif ftype == "tlvs":
+            for e in v:
+                out += struct.pack("<HI", e["type"], len(e["raw"])) + e["raw"]
+        elif ftype == "rest":
+            out += v
+    return bytes(out)
+
+
+def encode_frame(msg: dict) -> bytes:
+    payload = encode_payload(msg)
+    return struct.pack("<IH", len(payload), msg["op"]) + payload
+
+
+def client_preamble(major=VERSION[0], minor=VERSION[1]) -> bytes:
+    return MAGIC + struct.pack("<BBH", major, minor, 0)
+
+
+def server_preamble(status=0, major=VERSION[0], minor=VERSION[1], reason=b"") -> bytes:
+    out = MAGIC + struct.pack("<BBH", major, minor, status)
+    if status:
+        out += struct.pack("<H", len(reason)) + reason
+    return out
+
+
+def document_cost(msg: dict) -> int:
+    """§9.8: cost of one object."""
+    op, c = msg["op"], OBJECT_COST
+    if op == TEXT:
+        c += len(msg["text"]) + (0 if msg["advances"] is None else 4 * msg["char_count"])
+    elif op == INTERACTIVE_REGION:
+        c += len(msg["href"])
+    elif op == SEMANTIC_TEXT:
+        c += len(msg["text"])
+    return c
+
+
+# ---------------------------------------------------------------- session parameters
+
+class Session:
+    """What the receiver of a stream knows about its session. Values from the vector's
+    metadata line; a HELLO_ACK in an s2c stream overrides charset, format and features."""
+
+    def __init__(self, direction, preamble=False, max_message=65536, charset=1, pixel_format=1,
+                 palette=256, features=(), image_cache=None, document_budget=0, faces=None,
+                 viewport=None):
+        self.direction, self.preamble, self.max_message = direction, preamble, max_message
+        self.charset, self.pixel_format, self.palette = charset, pixel_format, palette
+        self.features = set(features)
+        self.image_cache, self.document_budget = image_cache, document_budget
+        self.faces = faces          # None = unknown; else {face_id: (scalable, {size: table})}
+        self.viewport = viewport    # None = unknown; else (w, h)
+
+    @classmethod
+    def from_meta(cls, meta: dict):
+        """Build from a vector's '#!' metadata (string values)."""
+        def ints(s):
+            return [int(x, 0) for x in s.split(",") if x]
+        kw = {"direction": meta["direction"], "preamble": meta.get("preamble") == "yes",
+              "max_message": int(meta.get("max_message", 65536))}
+        for k in ("charset", "pixel_format", "palette", "document_budget"):
+            if k in meta:
+                kw[k] = int(meta[k], 0)
+        if "image_cache" in meta:
+            kw["image_cache"] = int(meta["image_cache"], 0)
+        if "features" in meta:
+            kw["features"] = ints(meta["features"])
+        if "viewport" in meta:
+            w, h = meta["viewport"].split("x")
+            kw["viewport"] = (int(w), int(h))
+        if "faces" in meta:
+            # faces=1:scalable,2:13/16 -> face 1 scalable, face 2 with strikes 13 and 16
+            faces = {}
+            for item in meta["faces"].split(","):
+                fid, spec = item.split(":")
+                if spec == "scalable":
+                    faces[int(fid)] = (True, {})
+                else:
+                    faces[int(fid)] = (False, {int(s): None for s in spec.split("/")})
+            kw["faces"] = faces
+        return cls(**kw)
+
+
+# ---------------------------------------------------------------- stream checking
+
+class Frame:
+    def __init__(self, offset, op, length, msg=None, problems=None, skipped=None):
+        self.offset, self.op, self.length = offset, op, length
+        self.msg, self.problems, self.skipped = msg, problems or [], skipped
+        self.notes = []     # informative lines for the description (not problems)
+
+
+class StreamChecker:
+    """Applies the rules of PROTOCOL.md to the frames one side receives."""
+
+    def __init__(self, session: Session):
+        self.s = session
+        self.expect_hello = session.preamble
+        self.closed = False
+        self.doc = None              # document being received
+        self.last_revision = None
+        self.images = {}             # image_id -> {"w", "h", "fmt", "size", "data", "cost"}
+        self.fonts = {}              # font_id -> DEFINE_FONT msg (session scope)
+
+    def check(self, f: Frame):
+        p, m, op = f.problems, f.msg, f.op
+        if self.closed:
+            p.append("frame after a fatal error (the connection is closed)")
+        want = HELLO if self.s.direction == "c2s" else HELLO_ACK
+        if self.expect_hello:
+            if op != want:
+                p.append(f"first frame must be {NAMES[want]}")
+            self.expect_hello = False
+        elif op == want and self.s.preamble:
+            p.append(f"{NAMES[want]} after the handshake")
+        if op in OBJECT_OPS | RESOURCE_OPS - {FREE_IMAGE} and self.doc is None:
+            p.append("object or resource outside a document")
+        getattr(self, "on_" + NAMES[op].lower(), lambda f, m, p: None)(f, m, p)
+        if op in OBJECT_OPS:
+            self.on_object(f, m, p)
+
+    # ------------------------------------------------ handshake
+    def check_tlvs(self, f, m, p):
+        seen = set()
+        out = []
+        for e in m["tlvs"]:
+            t = e["type"]
+            if t in (0, 0xFFFF):
+                p.append(f"TLV type 0x{t:04x} is invalid")
+                continue
+            if t in seen and t not in REPEATABLE_TLVS and t in TLV_NAMES:
+                p.append(f"TLV {TLV_NAMES[t]} appears more than once")
+            seen.add(t)
+            if t not in TLV_NAMES:
+                continue
+            if t not in TLV_ALLOWED[m["op"]]:
+                p.append(f"TLV {TLV_NAMES[t]} is not valid in {NAMES[m['op']]}")
+            try:
+                e["value"], e["extra"] = parse_tlv(t, e["raw"])
+            except ProtocolError as err:
+                p.append(str(err))
+                continue
+            out.append(e)
+        return {e["type"]: e["value"] for e in out if e["type"] != T_FONT}, \
+            [e["value"] for e in out if e["type"] == T_FONT]
+
+    def on_hello(self, f, m, p):
+        caps, fonts = self.check_tlvs(f, m, p)
+        for t in (T_VIEWPORT, T_PIXEL_FORMATS, T_CHARSETS, T_LIMITS):
+            if t not in caps:
+                p.append(f"required TLV {TLV_NAMES[t]} missing")
+        vp = caps.get(T_VIEWPORT)
+        if vp and not (64 <= vp["width"] <= 8192 and 48 <= vp["height"] <= 8192):
+            p.append("VIEWPORT out of range")
+        pf = caps.get(T_PIXEL_FORMATS)
+        if pf is not None:
+            if not pf["formats"]:
+                p.append("PIXEL_FORMATS is empty")
+            for x in pf["formats"]:
+                if x in PIXEL_FORMATS and not PIXEL_FORMATS[x][2]:
+                    p.append(f"pixel format {format_name(x)} is reserved in 1.0")
+                elif x not in PIXEL_FORMATS and range_kind(x, 0x6F, (0x70, 0x7F), (0x80, 0xFE)) in ("reserved", "invalid"):
+                    p.append(f"pixel format {x} is {range_kind(x, 0x6F, (0x70, 0x7F), (0x80, 0xFE))}")
+            if PAL8 in pf["formats"] and T_PALETTE not in caps:
+                p.append("PIXEL_FORMATS lists PAL8 but PALETTE is missing")
+        pal = caps.get(T_PALETTE)
+        if pal is not None and not 1 <= len(pal["colors"]) <= 256:
+            p.append("PALETTE must have 1-256 entries")
+        cs = caps.get(T_CHARSETS)
+        if cs is not None:
+            if not cs["charsets"]:
+                p.append("CHARSETS is empty")
+            for c in cs["charsets"]:
+                if c not in CHARSETS and range_kind(c, 0x6FFF) in ("reserved", "invalid"):
+                    p.append(f"charset {c} is {range_kind(c, 0x6FFF)}")
+        lim = caps.get(T_LIMITS)
+        if lim is not None and lim["max_message"] < MIN_MAX_MESSAGE:
+            p.append(f"LIMITS max_message below {MIN_MAX_MESSAGE}")
+        self.check_features(caps.get(T_FEATURES), p)
+        face_ids = set()
+        for v in fonts:
+            self.check_font(v, face_ids, p)
+
+    def check_features(self, v, p):
+        if v is None:
+            return
+        for x in v["features"]:
+            if x not in FEATURES and range_kind(x, 0x6FFF) in ("reserved", "invalid"):
+                p.append(f"feature {x} is {range_kind(x, 0x6FFF)}")
+
+    def check_font(self, v, face_ids, p):
+        who = f"FONT face {v['face_id']}"
+        if v["face_id"] == 0:
+            p.append(f"{who}: face_id 0 is invalid")
+        if v["face_id"] in face_ids:
+            p.append(f"{who}: face_id declared twice")
+        face_ids.add(v["face_id"])
+        if v["style"] & ~3 or v["flags"] & ~1:
+            p.append(f"{who}: undefined style or flag bits set")
+        if v["charset"] not in CHARSETS:
+            p.append(f"{who}: charset {v['charset']} not defined in 1.0")
+        if not v["strikes"] and not v["flags"] & 1:
+            p.append(f"{who}: a face without SCALABLE needs at least one strike")
+        sizes = set()
+        for s in v["strikes"]:
+            if s["size"] == 0 or s["size"] in sizes:
+                p.append(f"{who}: strike size {s['size']} is zero or repeated")
+            sizes.add(s["size"])
+            if s["ascent"] <= 0 or s["descent"] < 0:
+                p.append(f"{who} strike {s['size']}: ascent must be > 0 and descent >= 0")
+            if s["table"] == 1 and v["charset"] == UTF8:
+                p.append(f"{who} strike {s['size']}: single-byte table with utf-8")
+            if s["table"] == 2:
+                if v["charset"] != UTF8:
+                    p.append(f"{who} strike {s['size']}: sparse table needs utf-8")
+                if s["order"] != sorted(set(s["order"])):
+                    p.append(f"{who} strike {s['size']}: sparse table not strictly ascending")
+
+    def on_hello_ack(self, f, m, p):
+        caps, fonts = self.check_tlvs(f, m, p)
+        if m["max_message"] < MIN_MAX_MESSAGE:
+            p.append(f"max_message below {MIN_MAX_MESSAGE}")
+        if m["ping_interval"] == 0:
+            p.append("ping_interval must be at least 1")
+        if m["charset"] not in CHARSETS:
+            p.append(f"session charset {m['charset']} is not defined in 1.0")
+        if m["pixel_format"] not in PIXEL_FORMATS or not PIXEL_FORMATS[m["pixel_format"]][2]:
+            p.append(f"session pixel format {format_name(m['pixel_format'])} is not defined in 1.0")
+        self.check_features(caps.get(T_FEATURES), p)
+        self.s.charset, self.s.pixel_format = m["charset"], m["pixel_format"]
+        self.s.features = set(caps[T_FEATURES]["features"]) if T_FEATURES in caps else set()
+
+    # ------------------------------------------------ requests
+    def on_navigate(self, f, m, p):
+        p += text_problems(m["url"], self.s.charset, "url")
+
+    def on_click(self, f, m, p):
+        if m["button"] != 0:
+            p.append(f"button {m['button']} is reserved")
+
+    def on_resize(self, f, m, p):
+        if not (64 <= m["width"] <= 8192 and 48 <= m["height"] <= 8192):
+            p.append("RESIZE out of range")
+
+    def check_error(self, m, p, sender):
+        code = m["code"]
+        if code not in ERROR_CODES:
+            p.append(f"error code {code} is not defined in 1.0 (handled as fatal={m['fatal']})")
+        else:
+            name, by, fatal = ERROR_CODES[code]
+            if by not in ("both", sender):
+                p.append(f"{name} is not sent by the {'client' if sender == 'c2s' else 'server'}")
+            if m["fatal"] in (0, 1) and bool(m["fatal"]) != fatal:
+                p.append(f"{name} must have fatal={int(fatal)}")
+        if m["fatal"] not in (0, 1):
+            p.append("fatal must be 0 or 1")
+        if m["fatal"]:
+            self.closed = True
+
+    def on_client_error(self, f, m, p):
+        self.check_error(m, p, "c2s")
+
+    def on_error(self, f, m, p):
+        self.check_error(m, p, "s2c")
+        if self.doc is not None and not m["fatal"]:
+            p.append("non-fatal ERROR inside a document")
+
+    # ------------------------------------------------ documents
+    def on_begin_document(self, f, m, p):
+        if self.doc is not None:
+            p.append("BEGIN_DOCUMENT inside a document")
+        if self.last_revision is not None and m["revision"] <= self.last_revision:
+            p.append(f"revision {m['revision']} does not increase (previous {self.last_revision})")
+        if m["flags"] & ~3:
+            p.append("undefined BEGIN_DOCUMENT flags set")
+        if m["width"] < 0 or m["height"] < 0:
+            p.append("negative document size")
+        if self.s.viewport and m["width"] > self.s.viewport[0] * 64:
+            p.append("document wider than the viewport")
+        if self.s.document_budget and m["cost"] > self.s.document_budget:
+            p.append(f"document cost {m['cost']} exceeds document_budget {self.s.document_budget}: "
+                     "the client answers DOCUMENT_OVERFLOW")
+        p += text_problems(m["title"], self.s.charset, "title")
+        if any(b > 0x7F or b < 0x20 for b in m["url"]):
+            p.append("url is not printable ascii")
+        self.last_revision = m["revision"]
+        self.doc = {"revision": m["revision"], "objects": 0, "ids": set(), "layers": set(),
+                    "order": None, "cost": 0, "announced": m["cost"]}
+
+    def on_end_document(self, f, m, p):
+        d = self.doc
+        if d is None:
+            p.append("END_DOCUMENT without BEGIN_DOCUMENT")
+            return
+        if m["revision"] != d["revision"]:
+            p.append(f"revision {m['revision']} does not match BEGIN_DOCUMENT {d['revision']}")
+        if m["object_count"] != d["objects"]:
+            p.append(f"object_count {m['object_count']} but {d['objects']} objects were sent")
+        if d["cost"] != d["announced"]:
+            p.append(f"objects cost {d['cost']} but BEGIN_DOCUMENT announced {d['announced']}")
+        self.doc = None
+
+    def on_define_font(self, f, m, p):
+        fid = m["font_id"]
+        if not 1 <= fid <= MAX_FONT_IDS:
+            p.append(f"font_id {fid} outside 1-{MAX_FONT_IDS}")
+        if fid in self.fonts:
+            p.append(f"font_id {fid} redefined in this session")
+        if m["size"] <= 0:
+            p.append("font size must be positive")
+        if m["decoration"] & ~3:
+            p.append("undefined decoration bits set")
+        faces = self.s.faces
+        if faces is not None:
+            face = faces.get(m["face_id"])
+            if face is None:
+                p.append(f"face_id {m['face_id']} was not declared by the client")
+            elif m["strike"] == 0 and not face[0]:
+                p.append(f"strike 0 needs a SCALABLE face")
+            elif m["strike"] and m["strike"] not in face[1]:
+                p.append(f"strike {m['strike']} was not declared for face {m['face_id']}")
+        self.fonts[fid] = m
+
+    def on_register_image(self, f, m, p):
+        i, fmt = m["image_id"], m["format"]
+        if i == 0:
+            p.append("image_id 0 is invalid")
+        if i in self.images:
+            p.append(f"image {i} registered twice without FREE_IMAGE")
+        if m["width"] == 0 or m["height"] == 0:
+            p.append("image has zero width or height")
+        if fmt != self.s.pixel_format:
+            p.append(f"format {format_name(fmt)} is not the session pixel format "
+                     f"{format_name(self.s.pixel_format)}")
+        if fmt not in PIXEL_FORMATS or not PIXEL_FORMATS[fmt][2]:
+            p.append(f"pixel format {format_name(fmt)} is not defined in 1.0: image not registered")
+            return
+        want = image_stride(m["width"], fmt) * m["height"]
+        if m["data_size"] != want:
+            p.append(f"data_size {m['data_size']} != stride*height {want}")
+        cost = image_cost(m["width"], m["height"], fmt)
+        f.notes.append(f"cost: {cost}")
+        self.images[i] = {"w": m["width"], "h": m["height"], "fmt": fmt, "size": m["data_size"],
+                          "data": bytearray(), "cost": cost}
+        if self.s.image_cache is not None:
+            used = sum(v["cost"] for v in self.images.values())
+            if used > self.s.image_cache:
+                p.append(f"image cache over budget: {used} > {self.s.image_cache}: "
+                         "the client answers CACHE_OVERFLOW")
+                del self.images[i]     # the client refuses it (§10.5)
+
+    def on_image_data(self, f, m, p):
+        im = self.images.get(m["image_id"])
+        if im is None:
+            p.append(f"IMAGE_DATA for unregistered image {m['image_id']}")
+            return
+        if not m["data"]:
+            p.append("empty IMAGE_DATA chunk")
+        if m["offset"] != len(im["data"]):
+            p.append(f"chunk offset {m['offset']}, expected {len(im['data'])}")
+        im["data"] += m["data"]
+        if len(im["data"]) > im["size"]:
+            p.append(f"image data exceeds data_size ({len(im['data'])} > {im['size']})")
+        elif len(im["data"]) == im["size"]:
+            p += self.pixel_problems(m["image_id"], im)
+
+    def pixel_problems(self, image_id, im):
+        """§4.2: zero padding, RGB555 bit 15, PAL8 indices within the palette."""
+        out = []
+        fmt, w, data = im["fmt"], im["w"], im["data"]
+        bpp = PIXEL_FORMATS[fmt][1] // 8
+        stride = image_stride(w, fmt)
+        for y in range(im["h"]):
+            row = data[y * stride:(y + 1) * stride]
+            if any(row[w * bpp:]):
+                out.append(f"image {image_id}: padding not 0 in row {y}")
+                break
+        for y in range(im["h"]):
+            row = data[y * stride:(y + 1) * stride]
+            for x in range(w):
+                if fmt == PAL8 and row[x] >= self.s.palette:
+                    out.append(f"image {image_id}: PAL8 index {row[x]} at ({x},{y}) "
+                               f"outside the {self.s.palette}-entry palette")
+                    return out
+                if fmt == RGB555 and row[2 * x + 1] & 0x80:
+                    out.append(f"image {image_id}: RGB555 pixel ({x},{y}) has bit 15 set")
+                    return out
+        return out
+
+    def on_free_image(self, f, m, p):
+        if self.images.pop(m["image_id"], None) is None:
+            p.append(f"FREE_IMAGE for unknown image {m['image_id']}")
+
+    def on_object(self, f, m, p):
+        d = self.doc
+        if d is None:
+            return
+        d["objects"] += 1
+        d["cost"] += document_cost(m)
+        oid = m["object_id"]
+        if oid == 0:
+            p.append("object_id 0 is invalid")
+        if oid in d["ids"]:
+            p.append(f"object_id {oid} used twice")
+        d["ids"].add(oid)
+        if m["parent_id"] != 0 and m["parent_id"] not in d["layers"]:
+            p.append(f"parent_id {m['parent_id']} is not a LAYER sent earlier")
+        if m["header_flags"] & ~1:
+            p.append("undefined header_flags set")
+        if d["order"] is not None and m["paint_order"] < d["order"]:
+            p.append(f"paint_order {m['paint_order']} < previous {d['order']}")
+        d["order"] = m["paint_order"]
+        for k in ("clip", "bounds", "dest"):
+            r = m.get(k)
+            if r is not None and (r[2] < 0 or r[3] < 0):
+                p.append(f"{k} has negative size")
+        getattr(self, "obj_" + NAMES[m["op"]].lower())(f, m, p)
+
+    def obj_rect(self, f, m, p):
+        if m["flags"] & ~1:
+            p.append("undefined RECT flags set")
+        if any(s not in BORDER_STYLES for _, s, _ in m["borders"]):
+            p.append("unknown border style")
+
+    def obj_text(self, f, m, p):
+        font = self.fonts.get(m["font_id"])
+        if font is None:
+            p.append(f"font_id {m['font_id']} not defined in this session")
+        if m["flags"] & ~3:
+            p.append("undefined TEXT flags set")
+        if m["char_count"] == 0:
+            p.append("empty text run")
+        if self.s.charset != UTF8 and m["char_count"] != len(m["text"]):
+            p.append(f"char_count {m['char_count']} != byte_count {len(m['text'])} "
+                     "in a single-byte charset")
+        n = char_count(m["text"], self.s.charset)
+        if self.s.charset == UTF8 and n is not None and n != m["char_count"]:
+            p.append(f"char_count {m['char_count']} but the text has {n} characters")
+        p += text_problems(m["text"], self.s.charset, "text")
+        if m["advances"] is None:
+            if F_IMPLICIT not in self.s.features:
+                p.append("IMPLICIT used without the IMPLICIT_ADVANCES feature")
+            if font is not None and font["strike"] == 0:
+                p.append("IMPLICIT needs a matched strike with an advance table")
+        elif m["flags"] & 2 and all(0 <= a <= 0xFFFF for a in m["advances"]):
+            f.notes.append("note: WIDE although every advance fits ufx16 (SHOULD use ufx16)")
+
+    def obj_draw_image(self, f, m, p):
+        im = self.images.get(m["image_id"])
+        if im is None:
+            p.append(f"image {m['image_id']} not registered: the client draws a placeholder")
+            return
+        if len(im["data"]) != im["size"]:
+            p.append(f"image {m['image_id']} drawn before all its data arrived")
+        dw, dh = m["dest"][2], m["dest"][3]
+        if F_STRETCH not in self.s.features and (dw != im["w"] * 64 or dh != im["h"] * 64):
+            p.append("dest size differs from the image size without IMAGE_STRETCH")
+
+    def obj_interactive_region(self, f, m, p):
+        if m["kind"] not in REGION_KINDS:
+            p.append(f"region kind {m['kind']} is {'invalid' if m['kind'] == 0 else 'not defined in 1.0'}")
+        if m["action"] not in REGION_ACTIONS:
+            p.append(f"region action {m['action']} is {'invalid' if m['action'] == 0 else 'reserved'}")
+        if m["flags"]:
+            p.append("region flags must be 0 in 1.0")
+        if m["kind"] != 1 and m["href"]:
+            p.append("href is only for LINK regions")
+        if len(m["href"]) > 1024:
+            p.append("href longer than 1024 bytes")
+
+    def obj_layer(self, f, m, p):
+        if m["parent_id"] != 0:
+            p.append("LAYER must have parent_id 0")
+        if m["mode"] not in LAYER_MODES:
+            p.append(f"unknown layer mode {m['mode']}")
+        elif m["mode"] == 1 and (m["sticky_top"] or m["limit_bottom"]):
+            p.append("FIXED layer must have sticky_top = limit_bottom = 0")
+        elif m["mode"] == 2 and F_STICKY not in self.s.features:
+            p.append("STICKY layer without the STICKY_LAYERS feature")
+        self.doc["layers"].add(m["object_id"])
+
+    def obj_semantic_text(self, f, m, p):
+        if F_SEMANTIC not in self.s.features:
+            p.append("SEMANTIC_TEXT without the SEMANTIC_TEXT feature")
+        if m["flags"] & ~1:
+            p.append("undefined SEMANTIC_TEXT flags set")
+        if m["visual_id"] and m["visual_id"] not in self.doc["ids"]:
+            p.append(f"visual_id {m['visual_id']} is not an object sent earlier")
+        p += text_problems(m["text"], self.s.charset, "text")
+
+    def finish(self):
+        return ["stream ends inside a document"] if self.doc is not None else []
+
+
+def decode_preamble(data, s: Session):
+    """Returns (info, end offset, problems, go_on)."""
+    if len(data) < 8:
+        return None, 0, ["truncated preamble"], False
+    magic, major, minor, word = data[:4], data[4], data[5], struct.unpack("<H", data[6:8])[0]
+    pre = {"magic": magic, "major": major, "minor": minor}
+    if magic != MAGIC:
+        return pre, 8, ["bad magic: the peer is not a Splitweb peer, connection closed"], False
+    if s.direction == "c2s":
+        pre["reserved"] = word
+        problems = ["preamble reserved field is not 0"] if word else []
+        if major != VERSION[0]:
+            return pre, 8, problems + [f"major version {major} not supported: "
+                                       "the server answers VERSION_UNSUPPORTED"], False
+        pre["negotiated"] = (major, min(minor, VERSION[1]))
+        return pre, 8, problems, True
+    pre["status"] = word
+    if word:
+        if len(data) < 10:
+            return pre, 8, ["truncated refusal reason"], False
+        n = struct.unpack("<H", data[8:10])[0]
+        pre["reason"] = data[10:10 + n]
+        end = 10 + n
+        problems = [] if word in PREAMBLE_STATUS else [f"unknown preamble status {word}"]
+        if len(data) < end:
+            problems.append("truncated refusal reason")
+        elif len(data) > end:
+            problems.append(f"{len(data) - end} bytes after a refusing preamble")
+        return pre, end, problems, False
+    if major != VERSION[0] or minor > VERSION[1]:
+        return pre, 8, [f"server accepted version {major}.{minor}, which this client did not offer"], False
+    pre["negotiated"] = (major, minor)
+    return pre, 8, [], True
+
+
+def decode_stream(data: bytes, session: Session):
+    """Decode a byte stream as received by one side. Returns (preamble, frames, problems)."""
+    pos, pre, problems = 0, None, []
+    checker = StreamChecker(session)
+    if session.preamble:
+        pre, pos, problems, go_on = decode_preamble(data, session)
+        if not go_on:
+            return pre, [], problems
+    frames, failed = [], None
+    while pos < len(data):
+        if len(data) - pos < HEADER_SIZE:
+            problems.append(f"truncated frame header at offset {pos}")
+            break
+        length, op = struct.unpack("<IH", data[pos:pos + 6])
+        if HEADER_SIZE + length > session.max_message:
+            problems.append(f"frame at offset {pos} is {HEADER_SIZE + length} bytes, above "
+                            f"max_message {session.max_message}: MESSAGE_TOO_LARGE, connection closed")
+            break
+        if len(data) - pos - HEADER_SIZE < length:
+            problems.append(f"truncated frame at offset {pos}: {length} bytes announced, "
+                            f"{len(data) - pos - HEADER_SIZE} present")
+            break
+        payload = data[pos + 6:pos + 6 + length]
+        f = Frame(pos, op, length)
+        frames.append(f)
+        pos += HEADER_SIZE + length
+        if op not in SCHEMAS:
+            rr = reserved_op(op)
+            what = f"reserved: {rr}" if rr else "unknown"
+            if op & OPTIONAL_BIT:
+                f.skipped = f"skipped (optional, {what})"
+                if checker.closed:
+                    f.problems.append("frame after a fatal error (the connection is closed)")
+                continue
+            f.skipped = f"rejected (critical, {what})"
+            failed = "unknown critical message: UNSUPPORTED_MESSAGE"
+        elif SCHEMAS[op][1] not in ("both", session.direction):
+            failed = f"{NAMES[op]} is not valid in direction {session.direction}: PROTOCOL_VIOLATION"
+        else:
+            try:
+                f.msg, f.problems = decode_payload(op, payload)
+            except ProtocolError as e:
+                failed = f"{e}: PROTOCOL_VIOLATION"
+        if failed:
+            f.problems.append(failed + ", connection closed")
+            break
+        checker.check(f)
+    if failed and pos < len(data):
+        problems.append(f"{len(data) - pos} bytes after the failure were not processed")
+    problems += checker.finish()
+    return pre, frames, problems
+
+
+# ---------------------------------------------------------------- canonical description
+
+def q(b: bytes, charset=None) -> str:
+    r"""Quote a wire string canonically. charset None = ascii. Backslash and double quote
+    are escaped; bytes that are controls, undefined or (in ascii) above 0x7f become \xNN;
+    in utf-8, invalid bytes become \xNN and control characters \u{NNNN}."""
+    out = []
+    if charset == UTF8:
+        s = b.decode("utf-8", errors="surrogateescape")
+        for ch in s:
+            c = ord(ch)
+            if 0xDC80 <= c <= 0xDCFF:
+                out.append(f"\\x{c - 0xDC00:02x}")
+            elif ch in '\\"':
+                out.append("\\" + ch)
+            elif c < 0x20 or 0x7F <= c <= 0x9F:
+                out.append(f"\\u{{{c:04x}}}")
+            else:
+                out.append(ch)
+        return '"' + "".join(out) + '"'
+    codec = CHARSETS[charset][1] if charset in CHARSETS else None
+    undefined = CHARSETS[charset][2] if charset in CHARSETS else set()
+    for byte in b:
+        ch = chr(byte)
+        if ch in '\\"':
+            out.append("\\" + ch)
+        elif byte < 0x20 or byte == 0x7F or byte in undefined or (codec is None and byte > 0x7F):
+            out.append(f"\\x{byte:02x}")
+        elif byte > 0x7F:
+            out.append(codecs.decode(bytes([byte]), codec))
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def fmt_list(xs):
+    return "[" + ", ".join(xs) + "]"
+
+
+def describe_tlv(e, msg_op):
+    t, raw = e["type"], e["raw"]
+    name = TLV_NAMES.get(t)
+    head = f"  tlv {name or 'UNKNOWN'} (0x{t:04x}) len={len(raw)}"
+    if name is None or "value" not in e:
+        kind = "invalid" if t in (0, 0xFFFF) else range_kind(t, 0x6FFF)
+        return [head + (f": {kind}, ignored" if name is None else ": not decoded")]
+    v, lines = e["value"], []
+
+    def add(k, val):
+        lines.append(f"    {k}: {val}")
+
+    if t == T_VIEWPORT:
+        add("size", f"{v['width']}x{v['height']}")
+    elif t == T_PIXEL_FORMATS:
+        add("formats", fmt_list(format_name(x) for x in v["formats"]))
+    elif t == T_PALETTE:
+        c = v["colors"]
+        rgb = lambda x: "(%d,%d,%d)" % x
+        add("colors", f"{len(c)} entries" + (f", [0]={rgb(c[0])} [{len(c) - 1}]={rgb(c[-1])}" if c else ""))
+    elif t == T_CHARSETS:
+        add("charsets", fmt_list(charset_name(x) for x in v["charsets"]))
+    elif t == T_LIMITS:
+        add("max_message", v["max_message"])
+        add("image_cache", v["image_cache"])
+        add("document_budget", v["document_budget"] or "none")
+    elif t == T_FONT:
+        add("face_id", v["face_id"])
+        add("family", q(v["family"]))
+        add("style", fmt_bits(v["style"], FONT_STYLE))
+        add("flags", fmt_bits(v["flags"], ["SCALABLE"]))
+        add("charset", charset_name(v["charset"]))
+        for s in v["strikes"]:
+            line = f"strike {s['size']}: ascent={fmt_fx(s['ascent'])} descent={fmt_fx(s['descent'])}"
+            adv = s.get("advances")
+            if s["table"] == 0:
+                line += " advances=none"
+            elif s["table"] == 1:
+                line += f" advances=single-byte, {len(adv)} glyphs: " + " ".join(
+                    f"0x{k:02x}={fmt_fx(a)}" for k, a in sorted(adv.items()))
+            else:
+                line += f" advances=sparse, {len(adv)} glyphs: " + " ".join(
+                    f"U+{k:04X}={fmt_fx(a)}" for k, a in sorted(adv.items()))
+            lines.append("    " + line)
+    elif t == T_PEER_INFO:
+        add("name", q(v["name"]))
+        add("platform", q(v["platform"]))
+    elif t == T_FEATURES:
+        add("features", fmt_list(feature_name(x) for x in v["features"]))
+    if e.get("extra"):
+        lines.append(f"    (+{e['extra']} bytes from a later minor version, ignored)")
+    return [head] + lines
+
+
+def describe_text(m, charset):
+    lines = [f"  flags: {fmt_bits(m['flags'], TEXT_FLAGS)}",
+             f"  char_count: {m['char_count']}",
+             f"  text: {q(m['text'], charset)}"]
+    adv = m["advances"]
+    if adv is None:
+        lines.append("  advances: implicit")
+        return lines
+    lines.append("  advances: " + fmt_list(fmt_fx(a) for a in adv))
+    # §2.4: origins accumulate in fx, then each edge is rounded
+    o, xs = m["x"], [fx_round(m["x"])]
+    for a in adv:
+        o += a
+        xs.append(fx_round(o))
+    lines.append(f"  device: x={xs[0]} y={fx_round(m['baseline'])} dx="
+                 + fmt_list(str(b - a) for a, b in zip(xs, xs[1:])))
+    return lines
+
+
+def describe_fields(m: dict, charset: int):
+    op = m["op"]
+    lines = []
+
+    def add(k, v):
+        lines.append(f"  {k}: {v}")
+
+    for fname, ftype in SCHEMAS[op][2]:
+        if fname is None or fname == "header_flags":
+            continue
+        v = m.get(fname)
+        if op == RECT and fname == "flags":
+            continue
+        if op == TEXT and fname == "flags":
+            continue
+        if ftype == "fx":
+            add(fname, fmt_fx(v))
+        elif ftype == "bstr8a" or ftype == "bstr16a":
+            add(fname, q(v))
+        elif ftype == "bstr16c":
+            add(fname, q(v, charset))
+        elif ftype == "optclip":
+            add("clip", "none" if v is None else fmt_rect(v))
+        elif ftype == "color":
+            if op == RECT and fname == "fill":
+                add("fill", fmt_color(v) if m["flags"] & 1 else "none")
+            else:
+                add(fname, fmt_color(v))
+        elif ftype == "fxrect":
+            add(fname, fmt_rect(v))
+        elif ftype == "borders":
+            for side, (w, s, c) in zip(("top", "right", "bottom", "left"), v):
+                add(f"border_{side}", "none" if w == 0 or s == 0 else
+                    f"{fmt_fx(w)} {BORDER_STYLES.get(s, f'style{s}')} {fmt_color(c)}")
+        elif ftype == "text":
+            lines += describe_text(m, charset)
+        elif ftype == "tlvs":
+            for e in v:
+                lines += describe_tlv(e, op)
+        elif ftype == "rest":
+            hx = " ".join(f"{b:02x}" for b in v[:16]) + (" ..." if len(v) > 16 else "")
+            add(fname, f"{len(v)} bytes: {hx}" if v else "0 bytes")
+        elif op in (ERROR, CLIENT_ERROR) and fname == "code":
+            add(fname, f"{ERROR_CODES[v][0] if v in ERROR_CODES else 'UNKNOWN'} ({v})")
+        elif op in (ERROR, CLIENT_ERROR) and fname == "fatal":
+            add(fname, "yes" if v else "no")
+        elif fname == "charset":
+            add(fname, charset_name(v))
+        elif fname in ("format", "pixel_format"):
+            add(fname, format_name(v))
+        elif op == INTERACTIVE_REGION and fname == "kind":
+            add(fname, REGION_KINDS.get(v, f"RESERVED({v})" if v else "INVALID(0)"))
+        elif op == INTERACTIVE_REGION and fname == "action":
+            add(fname, REGION_ACTIONS.get(v, f"RESERVED({v})" if v else "INVALID(0)"))
+        elif op == LAYER and fname == "mode":
+            add(fname, LAYER_MODES.get(v, f"UNKNOWN({v})"))
+        elif op == DEFINE_FONT and fname == "decoration":
+            add(fname, fmt_bits(v, DECORATION))
+        elif op == DEFINE_FONT and fname == "strike":
+            add(fname, v or "scalable")
+        elif op == BEGIN_DOCUMENT and fname == "flags":
+            add(fname, fmt_bits(v, DOC_FLAGS))
+        elif op == SEMANTIC_TEXT and fname == "flags":
+            add(fname, fmt_bits(v, ["LOSSY"]))
+        elif op == CLICK and fname == "button":
+            add(fname, "primary" if v == 0 else str(v))
+        else:
+            add(fname, str(v))
+    return lines
+
+
+def describe_stream(data: bytes, session: Session) -> str:
+    pre, frames, problems = decode_stream(data, session)
+    out = [f"stream {session.direction}, {len(data)} bytes"]
+    nprob = len(problems)
+    if pre is not None:
+        line = f"PREAMBLE magic={q(pre['magic'])} version={pre['major']}.{pre['minor']}"
+        if "status" in pre:
+            line += f" status={PREAMBLE_STATUS.get(pre['status'], pre['status'])}"
+        out.append(line)
+        if "reason" in pre:
+            out.append(f"  reason: {q(pre['reason'])}")
+        if "negotiated" in pre:
+            out.append("  negotiated: %d.%d" % pre["negotiated"])
+    for i, f in enumerate(frames, 1):
+        name = NAMES.get(f.op, "UNKNOWN")
+        out.append(f"#{i} {name} op=0x{f.op:04x} len={f.length}")
+        if f.skipped:
+            out.append(f"  {f.skipped}")
+        if f.msg is not None:
+            out += describe_fields(f.msg, session.charset)
+            if f.op in OBJECT_OPS:
+                out.append(f"  cost: {document_cost(f.msg)}")
+        for n in f.notes:
+            out.append(f"  {n}")
+        for pr in f.problems:
+            out.append(f"  !! {pr}")
+        nprob += len(f.problems)
+    for pr in problems:
+        out.append(f"!! {pr}")
+    out.append(f"-- {len(frames)} frames, {nprob} problems")
+    return "\n".join(out) + "\n"

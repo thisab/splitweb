@@ -1,21 +1,37 @@
 # Third-party components
 
-Every dependency of Splitweb must be free and open source, under a license that is either:
+This file records every piece of third-party software the project uses, in four
+categories that have different rules:
 
-- **OSI-approved**, or
-- a **well-known permissive license** that is FSF-free and compatible with MIT (for example
-  MIT-CMU, PSF-2.0 or CC0-1.0).
+| Category | What it is | Rule |
+|---|---|---|
+| **Incorporated code** | third-party source copied, adapted or vendored into this repository | allowed only under a license compatible with MIT, with its copyright and license notices kept next to the code and listed here. Never from GPL or LGPL projects (Wine, ReactOS, DOSEMU, QEMU, 86Box and others); reading them for reference is fine, copying is not |
+| **External dependencies** | software the project's programs load or drive at run time, installed separately | the license must be OSI-approved, or a well-known permissive license that is FSF-free and compatible with MIT (for example MIT-CMU, PSF-2.0, CC0-1.0) |
+| **Development tools** | compilers, test and analysis tools, used to build or check the project but not shipped | same license rule as external dependencies |
+| **Redistributed runtimes** | third-party code that ends up inside, or next to, binaries the project distributes | same license rule, plus whatever notice the license requires in the distribution |
 
-Non-free licenses are rejected. Code under licenses incompatible with MIT (GPL, LGPL) is
-never copied into the repository; reading such projects for reference is fine. See
-`docs/DECISIONS.md` (D-018, D-025).
+Non-free licenses are rejected in every category.
 
-This file lists each dependency: version, license (SPDX id, from the package metadata) and
-how the project uses it. Update it in the same commit that adds, removes or upgrades a
-dependency. "OSI" is the `isOsiApproved` flag of the SPDX license list
+**OSI approval is not permission to copy.** That a license is OSI-approved (or otherwise
+accepted) only means the component may be *used* as a dependency or tool. Incorporating
+its source into this repository is a separate decision: the license must be compatible
+with the project's MIT license for that use, the notices must be kept, and the code must
+be listed under "Incorporated code". Some accepted licenses, such as OFL-1.1 or Watcom-1.0,
+allow use and redistribution of the component but are not suitable for mixing its source
+into MIT-licensed files.
+
+See `docs/DECISIONS.md` (D-018, D-025, D-037).
+
+Each entry gives the version, the license (SPDX id, from the package metadata) and how the
+project uses it. Update this file in the same commit that adds, removes or upgrades a
+component. "OSI" is the `isOsiApproved` flag of the SPDX license list
 (https://github.com/spdx/license-list-data), checked on 2026-12-05.
 
-## Runtime dependencies (server)
+## Incorporated code
+
+None. No third-party source code is copied into this repository.
+
+## External dependencies (server)
 
 | Component | Version | License | OSI | Accepted under | Use |
 |---|---|---|---|---|---|
@@ -32,8 +48,14 @@ dependency. "OSI" is the `isOsiApproved` flag of the SPDX license list
 | Liberation fonts (system package `fonts-liberation`) | 2.1.5 | OFL-1.1 | yes | OSI | read from `/usr/share/fonts`; not bundled. If the server ever bundles them, the OFL text goes next to them |
 | Python standard library | 3.14 | Python-2.0 | yes | OSI | everything in Python |
 
-## Planned build tools (not used yet)
+## Planned development tools (not used yet)
 
 | Component | Version | License | OSI | Accepted under | Use |
 |---|---|---|---|---|---|
-| Open Watcom v2 | to be pinned in milestone 2.5 | Watcom-1.0 (Sybase Open Watcom Public License 1.0) | yes (not FSF-free) | OSI | C compiler, linker and C runtime for the Win32 client. Client binaries that link its runtime carry the OWPL notice (D-018): an About box line, a line in README.md, and the license text shipped next to the binary |
+| Open Watcom v2 | to be pinned in milestone 2.5 | Watcom-1.0 (Sybase Open Watcom Public License 1.0) | yes (not FSF-free) | OSI | C compiler and linker for the Win32 client |
+
+## Redistributed runtimes (planned)
+
+| Component | Version | License | OSI | Accepted under | Use |
+|---|---|---|---|---|---|
+| Open Watcom v2 C runtime | same as the compiler | Watcom-1.0 | yes (not FSF-free) | OSI | linked statically into the Win32 client binary. Each distributed binary carries the OWPL notice (D-018, D-025): an About box line, a line in README.md, and the license text shipped next to the binary |

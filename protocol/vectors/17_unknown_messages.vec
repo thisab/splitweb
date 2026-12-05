@@ -1,0 +1,11 @@
+#! direction=s2c preamble=no max_message=65536
+# Optional messages the receiver does not know are skipped, even inside a document.
+# An unknown critical message ends the connection; what follows is not processed.
+frame 0xf00d { hex 01 02 03 }                          # optional, platform range
+frame 0x0202 { u32 1  fx 800 600  u8 255 255 255 0  u16 0  u32 32  bstr16 ""  bstr16 "" }
+frame 0x8502 { hex aa bb }                             # optional, reserved for patches
+frame 0x0301 { u32 1 0 1  u8 0  fx 0 0 10 10  u8 0  u8 0 0 0 0
+  ufx 0 u8 0 0 u8 0 0 0 0  ufx 0 u8 0 0 u8 0 0 0 0  ufx 0 u8 0 0 u8 0 0 0 0  ufx 0 u8 0 0 u8 0 0 0 0 }
+frame 0x0203 { u32 1 1 0 }
+frame 0x0a01 { hex 00 }                                # critical, unknown
+frame 0x0001 { u32 5 }                                 # not processed

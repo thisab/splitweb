@@ -1,0 +1,115 @@
+stream s2c, 755 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 800
+  height: 600
+  background: #ffffff
+  flags: []
+  cost: 232
+  url: ""
+  title: ""
+  !! document cost 232 exceeds document_budget 200: the client answers DOCUMENT_OVERFLOW
+#2 INTERACTIVE_REGION op=0x0304 len=239
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  bounds: x=0 y=0 w=100 h=20
+  kind: LINK
+  action: REMOTE_CLICK
+  flags: 0
+  target_node: 0
+  href: "https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  cost: 232
+#3 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 1
+  build_ms: 0
+#4 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 2
+  width: 800
+  height: 600
+  background: #ffffff
+  flags: []
+  cost: 64
+  url: ""
+  title: ""
+#5 RECT op=0x0301 len=66
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  bounds: x=0 y=0 w=10 h=10
+  fill: none
+  border_top: none
+  border_right: none
+  border_bottom: none
+  border_left: none
+  cost: 32
+#6 RECT op=0x0301 len=66
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  bounds: x=0 y=0 w=10 h=10
+  fill: none
+  border_top: none
+  border_right: none
+  border_bottom: none
+  border_left: none
+  cost: 32
+#7 RECT op=0x0301 len=66
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  bounds: x=0 y=0 w=10 h=10
+  fill: none
+  border_top: none
+  border_right: none
+  border_bottom: none
+  border_left: none
+  cost: 32
+#8 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 3
+  build_ms: 0
+  !! objects cost 96 but BEGIN_DOCUMENT announced 64
+#9 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 3
+  width: 800
+  height: 4000
+  background: #ffffff
+  flags: [TRUNCATED]
+  cost: 64
+  url: ""
+  title: ""
+#10 RECT op=0x0301 len=66
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  bounds: x=0 y=0 w=10 h=10
+  fill: none
+  border_top: none
+  border_right: none
+  border_bottom: none
+  border_left: none
+  cost: 32
+#11 RECT op=0x0301 len=66
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  bounds: x=0 y=3990 w=10 h=10
+  fill: none
+  border_top: none
+  border_right: none
+  border_bottom: none
+  border_left: none
+  cost: 32
+#12 END_DOCUMENT op=0x0203 len=12
+  revision: 3
+  object_count: 2
+  build_ms: 0
+-- 12 frames, 2 problems

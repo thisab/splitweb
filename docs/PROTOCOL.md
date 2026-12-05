@@ -1,276 +1,508 @@
-# W9XB display protocol, version 0
+# Splitweb display protocol, version 1.0
 
-This is the source of truth for the wire protocol between the server (modern machine,
-Chromium) and the client (Windows 95/98/ME, or the Python reference client). Every protocol
-change starts here and in `protocol/vectors/`, and only then goes into code.
+This document is the normative specification of the wire protocol between a Splitweb
+server, which runs a web engine and owns page state, and a Splitweb client, which draws a
+retained display tree and handles scrolling and input locally. It is platform-neutral:
+nothing here depends on a particular operating system, graphics API or font technology.
+How a given platform implements the client is described in a client profile under
+`docs/clients/`. A practical guide is in `docs/IMPLEMENTING_A_CLIENT.md`.
 
-Status: **v0 draft**, written in milestone 1. Rationale for the choices is in
-`docs/DECISIONS.md` (D-010 onward).
+Every protocol change starts in this document and in `protocol/vectors/`, and only then
+goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward for this version).
 
----
+## 0. Conventions
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT",
+"RECOMMENDED", "NOT RECOMMENDED", "MAY" and "OPTIONAL" in this document are to be
+interpreted as described in BCP 14 (RFC 2119, RFC 8174) when, and only when, they appear in
+all capitals, as shown here.
+
+"Peer" means either end of the connection. Hexadecimal numbers are written `0x…`. Sizes are
+in bytes unless stated otherwise.
+
+Primitive types: `u8`, `u16`, `u32` (unsigned), `i32` (two's complement); all multi-byte
+integers are **little-endian**. Messages are serialized field by field, with no implicit
+padding. `bstr8` is a `u8` length followed by that many bytes; `bstr16` likewise with a
+`u16` length. `fx` and `ufx16` are defined in §2.2, `color` and `fxrect` in §9.2.
 
 ## 1. Model
 
-- The server is the authoritative owner of page state. The client holds a **retained display
-  tree**: a flat list of drawing objects for the current document, which it repaints, scrolls
-  and hit-tests locally.
-- A **document** is the complete display tree of one page state. In v0 the server always sends
-  whole documents (no patches). Each document has a **revision** that increases within a
-  session.
-- Coordinates are integer **CSS pixels** in **document space**: (0,0) is the top-left of the
-  page, captured at scroll position 0. The client applies its own scroll offset. Objects
-  inside a fixed or sticky layer are the exception (§8.2, `FIXED_LAYER`).
-- Win9x GDI uses 16-bit coordinates. The protocol uses `i32`, so the client must subtract its
-  scroll offset **before** calling GDI. Screen coordinates always fit in 16 bits.
+- The server is the authoritative owner of page state, including layout. The client holds
+  a **retained display tree**: a flat, ordered list of objects for the current document,
+  which it repaints, scrolls and hit-tests locally.
+- A **document** is the complete display tree of one page state. Version 1.0 always sends
+  whole documents. Each document has a **revision** that increases within a session.
+- The display tree carries three independent kinds of content:
+  - **visual** objects (rectangles, text runs, images), which say how the page looks;
+  - **interactive regions**, which say where and how the user can act;
+  - **semantic text** (optional), which carries the page's text for selection, search or
+    accessibility, independently of how it is drawn.
 
-## 2. Transport and networking
+  An element drawn as an image keeps its own interactive regions and semantic text.
+- Coordinates are in **document space**: (0, 0) is the top-left corner of the page as laid
+  out by the server with the viewport scrolled to the top. The client applies its own
+  scroll offset, except for objects in fixed or sticky layers (§9.6).
 
-- **One persistent TCP connection per session**, opened by the client. All client requests,
-  server documents and keepalives travel on this socket. No HTTP.
-- **Port:** 8090 by default, configurable on both sides.
-- **Server bind:** a configurable interface address. The server never binds to `0.0.0.0`
-  by default. The default is `127.0.0.1`, which only accepts connections from the server
-  machine itself and from VMs using user-mode networking (see the testing note below).
-  **A real Win9x machine on the LAN cannot connect until the bind address is set to the
-  server's LAN IP** (for example `192.168.0.10`).
-- **No encryption or authentication** in v0. Use it only on a trusted LAN.
-- Both sides should set `TCP_NODELAY`: messages are small and latency matters more than
-  throughput (to be verified on Winsock 1.1 in milestone 4).
-- **Connection loss:** the client reconnects and starts a **new session** (preamble, `HELLO`,
-  then `NAVIGATE` to the last URL). There is no session resume in v0.
-- **Keepalive** is done at application level with `PING`/`PONG` (§5.3), never with TCP
-  keepalive, which is a system-wide setting on Win9x.
-- **Client configuration:** an INI file next to the executable, `W9XB.INI`:
+## 2. Units, fixed-point values and rounding
 
-  ```ini
-  [server]
-  host=192.168.0.10   ; hostname or dotted address (DNS or the Windows HOSTS file)
-  port=8090
-  ```
+### 2.1 Units
 
-  On first run (no INI, or no `host`), the client shows a connect dialog and writes the INI.
-  Hostnames are resolved with `gethostbyname` (Winsock 1.1).
-- **Testing in a VM:** with SLiRP / user-mode networking in 86Box or QEMU, the guest reaches
-  the host at `10.0.2.2`. The server must then bind to an address the VM's NAT forwards to:
-  `127.0.0.1` works with QEMU user networking.
+The unit of length is the **CSS pixel** of the server's layout. In version 1.0 one CSS pixel
+equals one device pixel of the client.
 
-## 3. Encoding rules
+### 2.2 The `fx` type
 
-- All integers are **little-endian**.
-- Messages are serialized **field by field**, in the order listed. No implementation may
-  read or write a message by copying a C struct (no dependence on padding, packing or
-  alignment).
-- Primitive types:
+Coordinates, sizes, font sizes, font metrics, border widths and text advances are
+transmitted as **`fx`**: a signed 32-bit integer in **26.6 fixed point**, representing
+`v / 64` CSS pixels. 1 px = `64`, 0.5 px = `32`; the resolution is 1/64 px and the range is
+about ±33,554,432 px. **`ufx16`** is an unsigned 16-bit integer with the same 26.6 meaning
+(0 to 1023.984375 px).
 
-| Type | Size | Meaning |
+### 2.3 Rounding
+
+Where a client needs an integer device pixel, it MUST compute
+
+```
+round(v) = floor((v + 32) / 64)        integer arithmetic: (v + 32) >> 6, arithmetic shift
+```
+
+which rounds halves towards +∞ for both signs. Clients MUST round **edges**, not sizes, and
+derive sizes from rounded edges:
+
+- A rectangle `(x, y, w, h)` covers device columns `round(x)` (inclusive) to `round(x + w)`
+  (exclusive), and rows `round(y)` to `round(y + h)`. It is empty if either range is empty.
+- A border of width `b > 0` is drawn `max(1, round(b))` device pixels wide.
+- Scrolling is in whole device pixels. A document position `p` appears on screen at
+  `round(p) − scroll`.
+
+### 2.4 Text positions
+
+A `TEXT` object (§9.3) gives the origin `x` of its first character, a baseline `y` and one
+advance `a[i]` per character. Character origins are **accumulated in `fx` before any
+rounding**:
+
+```
+o[0]   = x
+o[i+1] = o[i] + a[i]          exact integer arithmetic
+```
+
+Character `i` is drawn with its origin at device x `round(o[i])` and its baseline at device
+y `round(y)`. A client that needs per-character device advances (for example a drawing API
+that takes an array of distances) MUST use `d[i] = round(o[i+1]) − round(o[i])`. Because
+rounding is applied to accumulated positions, the position error of any character never
+exceeds 1/2 px, however long the run.
+
+The **baseline** is the alphabetic baseline. A glyph cell extends from `y − ascent` to
+`y + descent`, using the client font's metrics (§5.7).
+
+Text runs are drawn left to right, one glyph per character, at the given origins. The
+server MUST NOT send as `TEXT` a run whose correct rendering needs more than that
+(combining marks, ligatures, complex scripts, right-to-left text). Such runs are sent as
+images.
+
+## 3. Charsets
+
+### 3.1 Registry
+
+Text in `TEXT`, `SEMANTIC_TEXT`, document titles and `NAVIGATE` is encoded in the session
+**charset**, negotiated in the handshake (§6.4) from this registry:
+
+| id | Name | Bytes per character | Mapping |
+|---|---|---|---|
+| 1 | `windows-1252` | 1 | WHATWG Encoding Standard index `windows-1252`, except that bytes 0x81, 0x8D, 0x8F, 0x90 and 0x9D are **undefined** |
+| 2 | `cp437` | 1 | IBM code page 437 as in the Unicode Consortium's `CP437.TXT` (bytes 0x20–0xFF) |
+| 3 | `cp850` | 1 | IBM code page 850 as in `CP850.TXT` (bytes 0x20–0xFF) |
+| 4 | `iso-8859-1` | 1 | byte value = code point |
+| 5 | `iso-8859-15` | 1 | ISO/IEC 8859-15 |
+| 6 | `utf-8` | 1–4 | RFC 3629; one character = one Unicode scalar value |
+| 7–0x6FFF | reserved | | |
+| 0x7000–0x7FFF | platform-specific | | |
+| 0x8000–0xFFFE | experimental | | |
+
+In every charset the server MUST NOT send control characters: U+0000–U+001F, U+007F and
+U+0080–U+009F (in a single-byte charset, the bytes that map to them, such as 0x80–0x9F in
+`iso-8859-1`). In single-byte charsets it MUST NOT send a byte whose mapping is undefined.
+In `utf-8` it MUST NOT send ill-formed sequences (overlong forms, surrogates, truncated
+sequences). The pictographic glyphs that code page 437 assigns to bytes 0x01–0x1F are not
+used.
+
+### 3.2 Characters and advances
+
+- In **single-byte charsets**, a character is one byte. The `i`-th advance of a `TEXT`
+  object belongs to its `i`-th byte, and a single-byte advance table (§5.7) is indexed by
+  byte value.
+- In **`utf-8`**, a character is one Unicode scalar value of 1–4 bytes. The `i`-th advance
+  belongs to the `i`-th scalar value, not to the `i`-th byte. Advance tables are keyed by
+  code point.
+- The server converts page text to the session charset. A run containing a character that
+  cannot be represented, or that the client cannot draw, is sent as an image, and MAY also
+  be sent as `SEMANTIC_TEXT` with the LOSSY flag (§9.7).
+
+## 4. Pixel formats
+
+### 4.1 Registry
+
+| id | Name | Bits per pixel | Status |
+|---|---|---|---|
+| 1 | PAL8 | 8 | defined |
+| 2 | RGB555 | 16 | defined |
+| 3 | RGB565 | 16 | defined |
+| 4 | RGB888 | 24 | defined |
+| 5 | MONO1 | 1 | reserved for a future version |
+| 6 | GRAY8 | 8 | reserved for a future version |
+| 7 | RGBA8888 | 32 | reserved for a future version |
+| 8–0x6F | reserved | | |
+| 0x70–0x7F | platform-specific | | |
+| 0x80–0xFE | experimental | | |
+
+A peer MUST NOT send a format it has not negotiated. Reserved formats MUST NOT be sent.
+
+### 4.2 Layout
+
+Image data is a sequence of rows, **top row first**. Each row holds `width` pixels, left to
+right, followed by padding up to the row **stride**:
+
+```
+stride    = floor((width × bits_per_pixel + 31) / 32) × 4
+data_size = stride × height
+```
+
+Padding bytes MUST be sent as 0 and MUST be ignored by the receiver.
+
+| Format | Bytes per pixel | One pixel |
 |---|---|---|
-| `u8` `u16` `u32` | 1, 2, 4 | unsigned |
-| `i16` `i32` | 2, 4 | signed, two's complement |
-| `color` | 4 | `u8 r, u8 g, u8 b, u8 reserved` (reserved = 0). Opaque: the server pre-blends alpha |
-| `rect` | 16 | `i32 x, i32 y, i32 w, i32 h`, with `w ≥ 0`, `h ≥ 0` |
-| `bstr8` | 1 + n | `u8 n`, then `n` bytes |
-| `bstr16` | 2 + n | `u16 n`, then `n` bytes |
+| PAL8 | 1 | index into the session palette (§5.4); MUST be lower than its entry count |
+| RGB555 | 2 | **little-endian** 16-bit word: bit 15 = 0 (MUST be sent as 0, MUST be ignored), bits 14–10 red, 9–5 green, 4–0 blue |
+| RGB565 | 2 | **little-endian** 16-bit word: bits 15–11 red, 10–5 green, 4–0 blue |
+| RGB888 | 3 | bytes in the order **blue, green, red** |
 
-- **Text encodings.** Each string field states its encoding:
-  - **cp:** the client's codepage, as given in `HELLO`. Used for page text, titles, font
-    names and URLs typed by the user.
-  - **ascii:** 7-bit ASCII. Used for URLs sent by the server (percent-encoded, IDNA host),
-    error messages and program names. ASCII is valid in every supported codepage.
-- **Supported codepages** in v0: single-byte Windows codepages only: 874 and 1250–1258.
-  The server rejects any other value (`ERROR UNSUPPORTED_CAPABILITY`, fatal).
+A channel value `c` of `n` bits represents intensity `c / (2ⁿ − 1)`. Images are opaque: the
+server flattens any transparency onto what is painted behind the image.
 
-## 4. Framing
+### 4.3 Image cost
 
-### 4.1 Preamble (unframed, once per connection)
+The cost of an image, used for the image cache budget (§10.5), is
 
-The first 8 bytes in each direction are a fixed preamble, so a wrong peer or a version
-mismatch fails immediately. The preamble format is **frozen**: it will not change in any
-future version.
+```
+image_cost = 64 + data_size
+```
+
+The constant 64 stands for per-image bookkeeping. How a client stores an image is outside
+this specification, but its image cache budget MUST be declared in these units.
+
+## 5. Capabilities
+
+### 5.1 TLV encoding
+
+Capabilities are a list of **TLV** entries:
+
+```
+u16 type
+u32 length       length of value, in bytes
+u8  value[length]
+```
+
+A TLV list fills the rest of its message payload: entries follow each other until the
+payload ends exactly. An entry whose length runs past the end of the payload is a protocol
+violation. Inside a known entry, a value shorter than its fields is a protocol violation;
+bytes after the defined fields MUST be ignored (later minor versions MAY append fields).
+
+| Type range | Use |
+|---|---|
+| 0x0000, 0xFFFF | invalid |
+| 0x0001–0x6FFF | standard (this table) |
+| 0x7000–0x7FFF | platform-specific, defined by client profiles |
+| 0x8000–0xFFFE | experimental |
+
+Receivers MUST ignore entries of unknown type. An entry not marked repeatable MUST appear at
+most once.
+
+| Type | Name | Sent in | Repeatable | Required |
+|---|---|---|---|---|
+| 0x0001 | VIEWPORT | HELLO | no | yes |
+| 0x0002 | PIXEL_FORMATS | HELLO | no | yes |
+| 0x0003 | PALETTE | HELLO | no | if PIXEL_FORMATS lists PAL8 |
+| 0x0004 | CHARSETS | HELLO | no | yes |
+| 0x0005 | LIMITS | HELLO | no | yes |
+| 0x0006 | FONT | HELLO | yes | no |
+| 0x0007 | PEER_INFO | HELLO, HELLO_ACK | no | no |
+| 0x0008 | FEATURES | HELLO, HELLO_ACK | no | no |
+
+### 5.2 VIEWPORT
+
+`u16 width`, `u16 height`: the client's drawing area in device pixels; width 64–8192,
+height 48–8192.
+
+### 5.3 PIXEL_FORMATS
+
+`u8 count` (≥ 1), then `count` × `u8 format` (§4.1), in order of preference.
+
+### 5.4 PALETTE
+
+`u16 count` (1–256), then `count` × (`u8 r`, `u8 g`, `u8 b`): the colors the client
+displays for PAL8 indices 0 … count − 1. The server MUST dither PAL8 images to these colors
+only. The client SHOULD send the palette exactly as its display realizes it.
+
+### 5.5 CHARSETS
+
+`u8 count` (≥ 1), then `count` × `u16 charset` (§3.1), in order of preference.
+
+### 5.6 LIMITS
+
+| Field | Type | Meaning |
+|---|---|---|
+| max_message | `u32` | largest frame the client accepts, header included; ≥ 8192 |
+| image_cache | `u32` | image cache budget, in image-cost units (§4.3) |
+| document_budget | `u32` | document memory budget, in document-cost units (§9.8); 0 = not declared |
+
+The three limits are independent. `max_message` bounds one frame, `image_cache` bounds the
+images held across documents, `document_budget` bounds the display tree of one document.
+
+### 5.7 FONT (repeatable)
+
+Declares one font face the client can draw, with metrics the server uses to assess text
+compatibility (§8.3). Fonts are optional; a client that declares none receives all text as
+images.
+
+| Field | Type | Meaning |
+|---|---|---|
+| face_id | `u16` | chosen by the client, ≥ 1, unique among its FONT entries |
+| style | `u8` | bit 0 bold, bit 1 italic; other bits 0 |
+| flags | `u8` | bit 0 SCALABLE (any whole-pixel size can be drawn); other bits 0 |
+| charset | `u16` | the charset that this face's advance tables are keyed by |
+| family | `bstr8` (ascii) | family name, for matching, e.g. `"Arial"` |
+| strike_count | `u16` | number of strikes that follow; ≥ 1 unless SCALABLE |
+| strikes | | `strike_count` × strike |
+
+Each **strike** describes one size:
+
+| Field | Type | Meaning |
+|---|---|---|
+| size | `u16` | em size in whole pixels, ≥ 1, unique within the face |
+| ascent | `fx` | baseline to top of the cell, > 0 |
+| descent | `fx` | baseline to bottom of the cell, ≥ 0 |
+| table | `u8` | 0 none; 1 single-byte; 2 sparse |
+| advances | | table 1: 256 × `ufx16` indexed by byte value, `0xFFFF` = no glyph. Table 2: `u16 n`, then `n` × (`u32 code_point`, `ufx16 advance`), strictly ascending by code point |
+
+- A **bitmap-only** client declares faces without SCALABLE, with one strike per available
+  size. Servers MUST support clients that have only such faces.
+- A SCALABLE face MAY declare sample strikes; for other sizes the server scales the metrics
+  of the nearest strike linearly, as an approximation.
+- Table 1 is valid only when `charset` is single-byte, table 2 only for `utf-8`.
+
+### 5.8 PEER_INFO
+
+`bstr8 name`, `bstr8 platform` (both ascii), for logs only.
+
+### 5.9 FEATURES
+
+`u16 count`, then `count` × `u16 feature`. In `HELLO`: the features the client supports. In
+`HELLO_ACK`: the subset the server enables for the session; absent means none. A peer MUST
+NOT use a feature that is not enabled.
+
+| id | Name | When enabled |
+|---|---|---|
+| 1 | SEMANTIC_TEXT | the server may send `SEMANTIC_TEXT` (§9.7) |
+| 2 | STICKY_LAYERS | the server may send `LAYER` with mode STICKY (§9.6) |
+| 3 | IMAGE_STRETCH | a `DRAW_IMAGE` destination may differ from the image size (§9.3) |
+| 4 | IMPLICIT_ADVANCES | `TEXT` may omit advances and refer to the client's advance table (§9.3) |
+| 5–0x6FFF | reserved | |
+| 0x7000–0x7FFF | platform-specific | |
+| 0x8000–0xFFFE | experimental | |
+
+## 6. Connection, versions and handshake
+
+### 6.1 Transport
+
+- One persistent **TCP** connection per session, opened by the client, carries all
+  requests, documents and keepalives.
+- The default port is **8090**; both sides MUST allow it to be configured.
+- A server MUST NOT listen on all interfaces (`0.0.0.0`, `::`) unless explicitly configured
+  to. The protocol has no encryption and no authentication and MUST only be used on a
+  trusted network. (The reference server listens on `127.0.0.1` by default: **clients on
+  other machines cannot connect until it is configured with its LAN address.**)
+- Peers SHOULD disable Nagle's algorithm.
+- After a lost connection the client MAY reconnect. Reconnecting starts a new session: no
+  state (fonts, images, documents) survives.
+
+### 6.2 Versions
+
+The protocol version is `major.minor`. This document defines **1.0**.
+
+- A **minor** version MAY add optional messages, TLV types, TLV fields at the end of an
+  entry, features, error codes and values in ranges marked reserved. It MUST NOT change the
+  layout or meaning of anything defined by an earlier minor version of the same major.
+  Additions that a receiver could not skip (critical messages, new fields in existing
+  messages, new values in existing fields) MUST be guarded by a feature (§5.9).
+- A **major** version MAY change anything except the preamble (§6.3).
+- The **negotiated version** of a session is the client's major and
+  `min(client minor, server minor)`. Neither peer may use anything defined after the
+  negotiated version.
+
+### 6.3 Preamble (frozen)
+
+Each direction starts with an unframed preamble. Its format is **frozen**: it MUST NOT
+change in any version.
 
 Client → server, 8 bytes:
 
 | Field | Type | Value |
 |---|---|---|
-| magic | 4 bytes | `57 39 58 42` (`"W9XB"`) |
-| version | `u16` | protocol version, **0** for this document |
+| magic | 4 bytes | `53 50 57 42` (`"SPWB"`) |
+| major | `u8` | client major version |
+| minor | `u8` | client minor version |
 | reserved | `u16` | 0 |
 
-Server → client, 8 bytes, plus a reason string if refused:
+Server → client, 8 bytes, plus a reason when refusing:
 
 | Field | Type | Value |
 |---|---|---|
-| magic | 4 bytes | `57 39 58 42` |
-| version | `u16` | the server's protocol version |
-| status | `u16` | 0 = OK, 1 = VERSION_UNSUPPORTED, 2 = SERVER_BUSY |
-| reason | `bstr16` ascii | **only if status ≠ 0**; then the server closes the connection |
+| magic | 4 bytes | `53 50 57 42` |
+| major | `u8` | status 0: the client's major. Otherwise: the highest major the server supports |
+| minor | `u8` | status 0: the negotiated minor. Otherwise: the server's minor for that major |
+| status | `u16` | 0 OK, 1 VERSION_UNSUPPORTED, 2 SERVER_BUSY |
+| reason | `bstr16` (ascii) | **only if status ≠ 0**; the server then closes the connection |
 
-- If the client's magic is wrong, the server closes the socket without writing anything.
-  The peer is not speaking this protocol. The server waits at most 10 s for the preamble.
-- If the server's magic is wrong, the client reports "not a W9XB server" and closes.
-- After two OK preambles, both directions carry only frames.
+- A server that receives a wrong magic MUST close the connection without sending anything.
+  It SHOULD close a connection whose preamble has not arrived within 10 seconds.
+- A client that receives a wrong magic MUST close the connection and report that the peer
+  is not a Splitweb server.
+- After both preambles with status 0, each direction carries only frames.
 
-### 4.2 Frames
+### 6.4 HELLO and HELLO_ACK
+
+The first frame from the client MUST be `HELLO`. The server answers `HELLO_ACK`, or a fatal
+`ERROR UNSUPPORTED_CAPABILITY` if a required capability is missing or unusable (for
+example, no charset or pixel format in common).
+
+**HELLO** (`0x0101`, C → S): the payload is a TLV list (§5).
+
+**HELLO_ACK** (`0x0201`, S → C):
+
+| Field | Type | Meaning |
+|---|---|---|
+| session_id | `u32` | for logs |
+| max_message | `u32` | largest frame the server accepts; ≥ 8192 |
+| ping_interval | `u16` | seconds, ≥ 1 (§10.1) |
+| charset | `u16` | the first entry of the client's CHARSETS that the server supports |
+| pixel_format | `u8` | the first entry of PIXEL_FORMATS that the server supports |
+| reserved | `u8` | 0 |
+| tlvs | TLV list | FEATURES (enabled subset), PEER_INFO, others |
+
+All images of the session use the session pixel format.
+
+## 7. Framing and message classes
+
+### 7.1 Frames
+
+After the preambles, every message is a frame:
 
 ```
-u32 length     payload length in bytes (excludes these 6 header bytes)
+u32 length     payload length, excluding these 6 bytes
 u16 opcode
 u8  payload[length]
 ```
 
-- **Maximum message size.** Each side declares the largest frame it accepts, counting
-  header and payload (`6 + length`): the client in `HELLO`, the server in `HELLO_ACK`.
-  The sender **must never** exceed the receiver's limit. Large content is split: image data into `IMAGE_DATA` chunks (§7.4), long text into several `TEXT` objects (§8.2).
-  A receiver that gets a larger frame reports `MESSAGE_TOO_LARGE` (fatal) and closes: the
-  server with `ERROR` (§5.4), the client with `CLIENT_ERROR` (§6.5).
-- **Unknown opcodes** are skipped using `length`, and logged. Opcodes in the reserved ranges
-  (§9) must not be sent by v0 implementations.
-- A payload shorter than its fixed fields, or with trailing bytes the message does not
-  define, is a protocol violation (`ERROR PROTOCOL_VIOLATION`, fatal). The one exception is
-  `IMAGE_DATA`, whose trailing bytes are the data.
+- **Bit 15 of the opcode** gives the message class. 0: **critical**; a receiver that does
+  not know the opcode MUST fail the connection with `UNSUPPORTED_MESSAGE` (fatal, subject =
+  opcode). 1: **optional**; a receiver that does not know the opcode MUST skip it using
+  `length` and continue.
+- The frame size `6 + length` MUST NOT exceed the receiver's `max_message`. A receiver that
+  gets a larger frame MUST report `MESSAGE_TOO_LARGE` (fatal) and close.
+- A payload shorter than its message's fields, or longer (except where the last field
+  extends to the end of the payload), is a `PROTOCOL_VIOLATION` (fatal).
+- A known message sent in the wrong direction, or in the wrong state (§9.1), is a
+  `PROTOCOL_VIOLATION`.
 
-## 5. Session messages
+### 7.2 Opcode ranges
 
-### 5.1 `HELLO` (client → server) · `0x0101`
-
-Must be the first frame from the client.
-
-| Field | Type | Notes |
+| Range | Class | Use |
 |---|---|---|
-| viewport_w | `u16` | client area width in px, 160–4096 |
-| viewport_h | `u16` | client area height in px, 120–4096 |
-| color_depth | `u8` | 8, 16 or 24 |
-| reserved | `u8` | 0 |
-| cache_bytes | `u32` | memory the client gives the image cache (§7.4) |
-| max_message | `u32` | largest frame the client accepts; ≥ 8192 |
-| codepage | `u16` | e.g. 1252 |
-| client_name | `bstr8` ascii | e.g. `"w9xb-win32 0.1"`; for logs |
-| font_count | `u16` | |
-| fonts | `bstr8` cp × font_count | installed face names usable with `CreateFont` |
-| palette_count | `u16` | 256 if color_depth = 8, otherwise 0 |
-| palette | (`u8 r, u8 g, u8 b`) × palette_count | the client's halftone palette |
+| 0x0000 | | invalid |
+| 0x0001–0x00FF | critical | session, both directions |
+| 0x0100–0x01FF | critical | client → server requests |
+| 0x0200–0x02FF | critical | server → client session and document control |
+| 0x0300–0x03FF | critical | objects |
+| 0x0400–0x04FF | critical | resources |
+| 0x0500–0x09FF | critical | **reserved**: 0x05 patches, 0x06 form controls, 0x07 scroll events and overscan, 0x08 local interactions, 0x09 status |
+| 0x0A00–0x6FFF | critical | reserved |
+| 0x7000–0x7FFF | critical | platform-specific and experimental; only after a feature that enables them is negotiated |
+| 0x8000–0x89FF | optional | optional counterparts of 0x0000–0x09FF, same split |
+| 0x8A00–0xEFFF | optional | reserved |
+| 0xF000–0xFFFF | optional | platform-specific and experimental |
 
-In 8-bit mode the client sends the palette **as the system actually realized it**:
+### 7.3 Message table
 
-1. Create the halftone palette with `CreateHalftonePalette` for the window's DC.
-2. Select it into that DC (`SelectPalette`) and call `RealizePalette`.
-3. Read the 256 entries of the realized system palette with `GetSystemPaletteEntries`,
-   **including the 20 static colors** (entries 0–9 and 246–255), and send them in index
-   order.
-
-The client draws every PAL8 image with this palette selected, using a color table made of
-exactly these entries. The server dithers every 8-bit image to exactly these 256 colors,
-so all images share one palette and the screen never flashes between palettes. The client
-repeats steps 2–3 and reconnects if the palette changes (`WM_PALETTECHANGED` from another
-application) in a way that alters the entries. The availability of each call on the
-original Windows 95 is to be verified in milestone 4.
-
-### 5.2 `HELLO_ACK` (server → client) · `0x0201`
-
-| Field | Type | Notes |
-|---|---|---|
-| session_id | `u32` | for logs |
-| max_message | `u32` | largest frame the server accepts |
-| ping_interval | `u16` | seconds (§5.3); default 15 |
-| server_name | `bstr8` ascii | e.g. `"w9xb-server 0.1"` |
-
-After `HELLO_ACK` the client is idle until it sends `NAVIGATE`. The server never sends a
-document on its own in v0.
-
-### 5.3 `PING` · `0x0001` and `PONG` · `0x0002` (both directions)
-
-| Field | Type |
-|---|---|
-| token | `u32` |
-
-- A side that has **sent** nothing for `ping_interval` seconds sends `PING` with any token.
-- The receiver answers `PONG` with the same token as soon as it reads the `PING`.
-- A side that has **received** nothing (any frame counts) for `3 × ping_interval` seconds
-  considers the connection dead and closes it. The client then reconnects (§2).
-- `PING`/`PONG` may appear between any two frames, including inside a document.
-
-### 5.4 `ERROR` (server → client) · `0x0204`
-
-| Field | Type | Notes |
-|---|---|---|
-| code | `u16` | table below |
-| fatal | `u8` | 1 = the server closes the connection after this frame |
-| reserved | `u8` | 0 |
-| message | `bstr16` ascii | human-readable; the client may show it |
-
-| Code | Name | Fatal | When |
+| Opcode | Name | Direction | Section |
 |---|---|---|---|
-| 1 | PROTOCOL_VIOLATION | yes | malformed frame, wrong order, `HELLO` missing |
-| 2 | MESSAGE_TOO_LARGE | yes | frame above the declared limit |
-| 3 | UNSUPPORTED_CAPABILITY | yes | codepage, color depth or viewport out of range |
-| 4 | NAVIGATION_FAILED | no | DNS, TLS, HTTP error, page crash. The current document stays |
-| 5 | LOAD_TIMEOUT | no | load did not finish in time. A document of what loaded **follows** |
-| 6 | SERVER_BUSY | yes | no capacity for another session |
-| 7 | INTERNAL | no | unexpected server error. The current document stays |
-| 8 | CACHE_OVERFLOW | no | sent by the client only (§6.5, §7.4) |
+| 0x0001 | PING | both | §10.1 |
+| 0x0002 | PONG | both | §10.1 |
+| 0x0101 | HELLO | C → S | §6.4 |
+| 0x0102 | NAVIGATE | C → S | §10.2 |
+| 0x0103 | CLICK | C → S | §10.3 |
+| 0x0104 | RESIZE | C → S | §10.4 |
+| 0x0105 | BACK | C → S | §10.4 |
+| 0x0106 | CLIENT_ERROR | C → S | §10.6 |
+| 0x0201 | HELLO_ACK | S → C | §6.4 |
+| 0x0202 | BEGIN_DOCUMENT | S → C | §9.1 |
+| 0x0203 | END_DOCUMENT | S → C | §9.1 |
+| 0x0204 | ERROR | S → C | §10.6 |
+| 0x0301 | RECT | S → C | §9.3 |
+| 0x0302 | TEXT | S → C | §9.3 |
+| 0x0303 | DRAW_IMAGE | S → C | §9.3 |
+| 0x0304 | INTERACTIVE_REGION | S → C | §9.5 |
+| 0x0305 | LAYER | S → C | §9.6 |
+| 0x0401 | DEFINE_FONT | S → C | §8.2 |
+| 0x0402 | REGISTER_IMAGE | S → C | §9.4 |
+| 0x0403 | IMAGE_DATA | S → C | §9.4 |
+| 0x0404 | FREE_IMAGE | S → C | §9.4 |
+| 0x8301 | SEMANTIC_TEXT | S → C, optional, feature 1 | §9.7 |
 
-`ERROR` may appear between any two frames. A non-fatal error never interrupts a document
-that is being sent: it comes before `BEGIN_DOCUMENT` or after `END_DOCUMENT`.
+## 8. Fonts and text compatibility
 
-## 6. Client → server requests
+### 8.1 Layout authority
 
-### 6.1 `NAVIGATE` · `0x0102`
+The server's web engine is authoritative for layout. Every `TEXT` object carries the
+positions the engine computed (§2.4), whatever fonts the client has. Client font metrics
+are used **only** to choose fonts and to assess how faithfully the client can draw a run.
+They never change the page's layout.
 
-| Field | Type |
-|---|---|
-| url | `bstr16` cp |
+### 8.2 DEFINE_FONT (`0x0401`, S → C)
 
-The server adds `http://` if no scheme is given. The reply is either a new document or a
-non-fatal `ERROR`.
-
-### 6.2 `CLICK` · `0x0103`
-
-| Field | Type | Notes |
+| Field | Type | Meaning |
 |---|---|---|
-| revision | `u32` | revision of the document the user clicked on |
-| layer_id | `u32` | 0 = document; otherwise the `FIXED_LAYER` hit (§8.2) |
-| x, y | `i32`, `i32` | in that layer's coordinate space (§8.2, `FIXED_LAYER`) |
-| button | `u8` | 0 = left (only value in v0) |
-| reserved | `u8` | 0 |
+| font_id | `u16` | 1–64 |
+| face_id | `u16` | a face the client declared (§5.7) |
+| size | `fx` | em size used by the page |
+| strike | `u16` | the `size` of the declared strike the server matched, or 0 for a SCALABLE face drawn at `round(size)` |
+| decoration | `u8` | bit 0 underline, bit 1 strikeout; others 0 |
 
-- The server ignores clicks whose revision is not the latest document it sent.
-- The server forwards the click to Chromium as a real mouse click
-  (`Input.dispatchMouseEvent`). It scrolls its page as needed so that the point is inside
-  its viewport. If the click causes a navigation, the server waits for the load and sends
-  the new document. Otherwise it sends nothing in v0.
-- The client sends `CLICK` for clicks inside an interactive region whose action is
-  REMOTE_CLICK (§8.2). Sending it for other clicks is optional in v0. The refclient and
-  the Win32 client send it only for regions. `layer_id` is then the region's `parent_id`.
+- Font ids are scoped to the **session**: an id keeps its meaning until the connection
+  closes and MUST NOT be redefined. `DEFINE_FONT` is sent inside a document (§9.1), before
+  the first `TEXT` that uses it.
+- At most 64 font ids per session. The server SHOULD reuse an id whenever face, strike,
+  size and decoration match.
 
-### 6.3 `RESIZE` · `0x0104`
+### 8.3 Compatibility assessment
 
-| Field | Type |
-|---|---|
-| viewport_w | `u16` |
-| viewport_h | `u16` |
+For each run, the server compares the engine's character origins with those the client's
+font would produce, using the matched strike's advance table when there is one. The
+**drift** of a run is the largest difference over its characters.
 
-The server re-lays out the page at the new viewport and sends a new document.
+- If the drift is at most 1/2 px, the table covers every character and IMPLICIT_ADVANCES is
+  enabled, the server MAY omit the advances (§9.3).
+- With a **bitmap-only** face whose advances differ from the engine's, the client still
+  draws each glyph at the engine's origin with the glyph's own width. Glyphs MAY then
+  **overlap** (client glyph wider than the engine's advance) or leave **gaps** (narrower).
+  The server MUST choose, by its own policy and per run, either:
+  1. **degraded rendering**: send the run as `TEXT` anyway, accepting overlap and gaps; or
+  2. **bitmap fallback**: send the run as an image, optionally with `SEMANTIC_TEXT`.
+- A client MAY reduce overlap by clipping each glyph to its advance cell. It MUST NOT move
+  glyphs.
 
-### 6.4 `BACK` · `0x0105`
+## 9. Documents and objects
 
-No payload. Session history back. If there is no previous entry the server ignores it.
-
-### 6.5 `CLIENT_ERROR` · `0x0106`
-
-Same payload as `ERROR` (§5.4): `u16 code`, `u8 fatal`, `u8 reserved`, `bstr16 message`
-(ascii). The client uses it for:
-
-| Code | Fatal | When |
-|---|---|---|
-| PROTOCOL_VIOLATION (1) | yes | malformed frame or wrong order from the server |
-| MESSAGE_TOO_LARGE (2) | yes | a frame above the client's `max_message` |
-| CACHE_OVERFLOW (8) | no | a `REGISTER_IMAGE` that would exceed `cache_bytes` (§7.4). The message names the image id |
-
-After a fatal `CLIENT_ERROR` the client closes the connection. The server logs every
-`CLIENT_ERROR`; any of them is a server bug.
-
-## 7. Server → client documents
-
-### 7.1 Order of frames
+### 9.1 Document structure
 
 ```
 BEGIN_DOCUMENT
@@ -278,292 +510,270 @@ BEGIN_DOCUMENT
 END_DOCUMENT
 ```
 
-- A font or image is defined before any object uses it. All of an image's `IMAGE_DATA`
-  arrive before the first `DRAW_IMAGE` that references it. A `FIXED_LAYER` arrives before
-  its children.
-- Objects arrive in **ascending `paint_order`**. The client may append them to its list
-  without sorting.
-- Outside a document, the server sends only `HELLO_ACK`, `ERROR`, `PING`, `PONG` and
-  `FREE_IMAGE`. Inside a document, besides the frames above, only `PING`, `PONG` and a
-  fatal `ERROR` may appear. The server never interleaves two documents.
-- The client keeps showing the previous document until `END_DOCUMENT`, then switches,
-  or it renders progressively. After `END_DOCUMENT`, the display must be exactly the new
-  document.
+- Resources MUST be defined before an object uses them. All `IMAGE_DATA` of an image MUST
+  arrive before the first `DRAW_IMAGE` referencing it. A `LAYER` MUST arrive before its
+  children.
+- Objects (`0x03xx` and `0x83xx`) MUST be sent in non-decreasing `paint_order`; clients MAY
+  rely on this and append without sorting.
+- Outside a document the server sends only `HELLO_ACK`, `ERROR`, `PING`, `PONG`,
+  `FREE_IMAGE` and optional messages. Inside a document only the frames above, `PING`,
+  `PONG`, optional messages and a fatal `ERROR` may appear. Documents do not nest.
+- The client MAY keep showing the previous document until `END_DOCUMENT`, or render
+  progressively; after `END_DOCUMENT` it MUST show exactly the new document. A connection
+  that closes inside a document leaves that document incomplete.
 
-### 7.2 `BEGIN_DOCUMENT` · `0x0202`
+**BEGIN_DOCUMENT** (`0x0202`):
 
-| Field | Type | Notes |
+| Field | Type | Meaning |
 |---|---|---|
-| revision | `u32` | increases by at least 1 per document within a session |
-| width | `i32` | document width; ≤ viewport width in v0 (clamped) |
-| height | `i32` | document height (scroll range = height − viewport_h) |
-| background | `color` | canvas color behind everything |
-| flags | `u16` | bit 0 = WIDTH_CLAMPED (page was wider than the viewport); others 0 |
-| url | `bstr16` ascii | final URL after redirects |
-| title | `bstr16` cp | characters missing from the codepage become `?` |
+| revision | `u32` | strictly increasing within the session |
+| width | `fx` | document width; in 1.0 at most the viewport width (wider pages are clamped) |
+| height | `fx` | document height |
+| background | `color` | canvas color |
+| flags | `u16` | bit 0 WIDTH_CLAMPED, bit 1 TRUNCATED (§9.8); others 0 |
+| cost | `u32` | the document cost (§9.8) of the objects that follow |
+| url | `bstr16` (ascii) | final URL: non-ASCII characters percent-encoded, host in IDNA form |
+| title | `bstr16` (charset) | unrepresentable characters replaced by `?` |
 
-Fonts and images persist across documents for the whole session (§7.4).
+**END_DOCUMENT** (`0x0203`): `u32 revision` (equal to BEGIN's), `u32 object_count`
+(number of objects sent in the document, optional ones included), `u32 build_ms`.
 
-### 7.3 `END_DOCUMENT` · `0x0203`
+### 9.2 Common object header and types
 
-| Field | Type | Notes |
+| Field | Type | Meaning |
 |---|---|---|
-| revision | `u32` | same as `BEGIN_DOCUMENT` |
-| object_count | `u32` | number of object frames sent; the client checks it |
-| build_ms | `u32` | server time spent producing this document (for benchmarks) |
+| object_id | `u32` | ≠ 0, unique within the document |
+| parent_id | `u32` | 0 = document, or the id of a `LAYER` |
+| paint_order | `u32` | non-decreasing in send order |
+| header_flags | `u8` | bit 0 HAS_CLIP; others 0 |
+| clip | `fxrect` | only if HAS_CLIP; in document space |
 
-### 7.4 Fonts and images
+`fxrect` is `fx x, fx y, fx w, fx h`, with `w ≥ 0` and `h ≥ 0`. `color` is
+`u8 r, u8 g, u8 b, u8 reserved` (reserved = 0); colors are opaque.
 
-**`DEFINE_FONT` · `0x0401`**
+### 9.3 Visual objects
 
-| Field | Type | Notes |
+**RECT** (`0x0301`): a rectangle with optional fill and borders.
+
+| Field | Type | Meaning |
 |---|---|---|
-| font_id | `u16` | 1–64, unique within the session |
-| face | `bstr8` cp | one of the face names the client sent in `HELLO` |
-| size | `u16` | em size in px. The client uses `CreateFont(-size, …)` |
-| weight | `u16` | 100–900 (`FW_*` values) |
-| flags | `u8` | bit 0 italic, bit 1 underline, bit 2 strikeout |
-
-**Font ids are scoped to the session.** A font id, once defined, keeps its meaning until the
-connection closes, and is never redefined.
-
-- The server defines at most `max_fonts` distinct font ids per session. `max_fonts` is a
-  server setting: default **32**, at most **64**. The server reuses an existing id whenever
-  face, size, weight and flags all match.
-- When the limit is reached, the server maps any new combination to the closest font
-  already defined: same face first, then nearest size, then nearest weight. This is a loss
-  of fidelity, and the server logs it.
-- The client creates **one `HFONT` per font id** when the id is defined, and deletes them
-  all at the end of the session. With ids limited to 1–64, a fixed table of 64 handles is
-  enough.
-
-**`REGISTER_IMAGE` · `0x0402`**
-
-| Field | Type | Notes |
-|---|---|---|
-| image_id | `u32` | unique within the session; never 0 |
-| width, height | `u16`, `u16` | pixels |
-| format | `u8` | 1 = PAL8, 2 = RGB555, 3 = BGR24 |
-| reserved | `u8` | 0 |
-| data_size | `u32` | = stride × height |
-
-Pixel data is a Windows DIB bitmap body: rows **bottom-up**, each row padded to a multiple
-of 4 bytes (`stride = ((width × bpp + 31) / 32) × 4`). The client builds its own
-`BITMAPINFOHEADER` (`BI_RGB`) and passes the bytes to `SetDIBitsToDevice` or
-`StretchDIBits` as they are.
-- PAL8: 1 byte per pixel, an index into the palette from `HELLO`.
-- RGB555: 2 bytes, `u16` little-endian `0RRRRRGGGGGBBBBB`, the default 16-bit DIB layout.
-- BGR24: 3 bytes, blue first.
-
-The server sends the format that matches the client's depth: 8 → PAL8, 16 → RGB555,
-24 → BGR24. Images are opaque; the server flattens transparency onto what is behind them.
-
-**`IMAGE_DATA` · `0x0403`**
-
-| Field | Type | Notes |
-|---|---|---|
-| image_id | `u32` | |
-| offset | `u32` | byte offset of this chunk in the image data |
-| data | rest of the payload | `length − 8` bytes |
-
-Chunks arrive in order, contiguous and non-overlapping, until `data_size` bytes are covered.
-
-**`FREE_IMAGE` · `0x0404`**
-
-| Field | Type |
-|---|---|
-| image_id | `u32` |
-
-**Image cache.** Images persist across documents for the whole session, so they can be
-reused without being sent again. **The server manages the cache**, and both sides count
-memory the same way:
-
-- **Cost of an image** = the memory the client holds for it =
-  `40` (a `BITMAPINFOHEADER`) + `1024` for PAL8 (a 256-entry `RGBQUAD` color table; 0 for
-  RGB555 and BGR24) + `stride × height`, with `stride` rounded up to 4 bytes as above.
-  For example, a 3x2 PAL8 image costs 40 + 1024 + 4 × 2 = 1072 bytes.
-- **Budget** = `cache_bytes` from `HELLO`. The server keeps the total cost of registered
-  images at or below it, sending `FREE_IMAGE` (least recently used first) before
-  registering more.
-- The client keeps every image until it is freed, and **never evicts on its own**. If a
-  `REGISTER_IMAGE` would take the total above the budget, the client **refuses the image**:
-  it does not store it, it sends `CLIENT_ERROR CACHE_OVERFLOW` (non-fatal), it ignores that
-  image's `IMAGE_DATA`, and it draws a gray placeholder wherever the image is used. A
-  refused image is not counted, and the server must treat it as not registered.
-- **A new session starts with an empty cache** on both sides, including after a reconnect.
-
-**How the client holds images (Win9x GDI limits).** The 16-bit GDI heap on Windows 9x is
-small, so the client must **not** create one `HBITMAP` per cached image. It keeps each
-image as a DIB in its own memory (the header, color table and pixel bytes in one block,
-exactly the cost above) and draws it with `SetDIBitsToDevice`, or with `StretchDIBits`
-when the destination size differs. The only long-lived GDI bitmap is the window's back
-buffer.
-
-### 7.5 Character advances
-
-The client draws text with `ExtTextOut(hdc, x, baseline, 0, clip, bytes, count, dx)`, with
-the text alignment set to `TA_BASELINE | TA_LEFT`.
-
-- `dx[i]` is the distance in px from the origin of character `i` to the origin of character
-  `i + 1`. `dx[count − 1]` is the advance of the last character.
-- The server computes exact (fractional) positions `p[0..count]` and sends
-  `dx[i] = round(p[i+1]) − round(p[i])`, rounding the cumulative positions. Rounding errors
-  therefore never accumulate along a line.
-
-## 8. Objects
-
-### 8.1 Common header
-
-Every object frame (opcodes `0x03xx`) starts with:
-
-| Field | Type | Notes |
-|---|---|---|
-| object_id | `u32` | ≠ 0, unique within the document; persistent ids are kept for future patches |
-| parent_id | `u32` | 0 = document root, or the id of a `FIXED_LAYER` |
-| paint_order | `u32` | ascending in send order |
-| header_flags | `u8` | bit 0 = HAS_CLIP |
-| clip | `rect` | **only if HAS_CLIP**; in the parent's coordinate space |
-
-When present, the clip rectangle limits where the object is drawn: `IntersectClipRect`, or
-the `lprc` of `ExtTextOut` with `ETO_CLIPPED`.
-
-### 8.2 Object types
-
-**`RECT` · `0x0301`**: a filled rectangle with an optional border on each side.
-
-| Field | Type | Notes |
-|---|---|---|
-| header | | §8.1 |
-| bounds | `rect` | border box |
-| flags | `u8` | bit 0 = HAS_FILL |
+| header | | §9.2 |
+| bounds | `fxrect` | border box |
+| flags | `u8` | bit 0 HAS_FILL |
 | fill | `color` | ignored without HAS_FILL |
-| border × 4 | (`u8 width`, `u8 style`, `color`) | order: top, right, bottom, left. Style: 0 none, 1 solid, 2 dashed, 3 dotted |
+| borders | 4 × (`ufx16 width`, `u8 style`, `u8 reserved`, `color`) | top, right, bottom, left. Style 0 none, 1 solid, 2 dashed, 3 dotted; drawn inside `bounds`. A client MAY draw dashed and dotted as solid |
 
-Borders are drawn inside `bounds`. The client may draw dashed and dotted borders as solid.
+**TEXT** (`0x0302`): one line fragment in one font and color.
 
-**`TEXT` · `0x0302`**: one line fragment of text in a single font and color.
-
-| Field | Type | Notes |
+| Field | Type | Meaning |
 |---|---|---|
-| header | | §8.1 |
-| font_id | `u16` | |
+| header | | §9.2 |
+| font_id | `u16` | a defined font id |
 | color | `color` | |
-| x | `i32` | origin of the first character |
-| baseline | `i32` | y of the baseline |
-| flags | `u8` | bit 0 = DX_U16 (advances are `u16`; otherwise `u8`) |
-| count | `u16` | number of bytes = number of characters (single-byte codepages) |
-| text | `count` bytes, cp | |
-| dx | `count` × (`u8` or `u16`) | §7.5 |
+| x | `fx` | origin of the first character |
+| baseline | `fx` | y of the alphabetic baseline |
+| flags | `u8` | bit 0 IMPLICIT (no advances), bit 1 WIDE (advances are `fx`, otherwise `ufx16`) |
+| char_count | `u16` | number of characters (§3.2), ≥ 1 |
+| byte_count | `u16` | text length; equal to `char_count` in single-byte charsets |
+| text | `byte_count` bytes | session charset |
+| advances | `char_count` × `ufx16` or `fx` | absent if IMPLICIT |
 
-The server uses `u8` advances whenever every value fits in 0–255. A run that would exceed
-the client's `max_message` is split into several `TEXT` objects.
+- The server SHOULD use `ufx16` unless an advance is negative or above 1023.984375 px.
+- IMPLICIT MAY be set only if IMPLICIT_ADVANCES is enabled and the font's matched strike
+  has an advance table with an entry for every character of the run; the advances are then
+  those entries.
+- Runs that would not fit in the client's `max_message` are split into several `TEXT`
+  objects.
 
-**`DRAW_IMAGE` · `0x0303`**
+**DRAW_IMAGE** (`0x0303`): `header`, `u32 image_id`, `fxrect dest`. Without IMAGE_STRETCH,
+`dest.w` MUST be `width × 64` and `dest.h` MUST be `height × 64`. The client draws a
+placeholder for an image it does not hold (§10.5).
 
-| Field | Type | Notes |
+### 9.4 Images
+
+**REGISTER_IMAGE** (`0x0402`): `u32 image_id` (≠ 0, not currently registered),
+`u16 width` (≥ 1), `u16 height` (≥ 1), `u8 format` (the session pixel format),
+`u8 reserved`, `u32 data_size` (equal to `stride × height`, §4.2).
+
+**IMAGE_DATA** (`0x0403`): `u32 image_id`, `u32 offset`, then data to the end of the
+payload (at least 1 byte). Chunks MUST arrive in order and contiguous until `data_size`
+bytes are covered.
+
+**FREE_IMAGE** (`0x0404`): `u32 image_id` (currently registered).
+
+Images persist across documents for the whole session.
+
+### 9.5 Interactive regions
+
+**INTERACTIVE_REGION** (`0x0304`): an invisible area the user can act on, independent of
+how the element is drawn.
+
+| Field | Type | Meaning |
 |---|---|---|
-| header | | §8.1 |
-| image_id | `u32` | registered earlier |
-| dest | `rect` | if its size differs from the image's, the client stretches |
+| header | | §9.2 |
+| bounds | `fxrect` | one rectangle; an element that wraps sends one region per line box |
+| kind | `u8` | 1 LINK, 2 BUTTON, 3 TEXT_INPUT, 4 CHECKBOX, 5 SELECT; 0 invalid; 6–0x7F reserved; 0x80–0xFF experimental |
+| action | `u8` | 1 REMOTE_CLICK; 0 invalid; 2–0xFF reserved |
+| flags | `u16` | per-kind state; 0 in 1.0 |
+| target_node | `u32` | the server's id for the element, opaque to the client; 0 = none |
+| href | `bstr16` (ascii) | LINK: the URL for display, at most 1024 bytes. Other kinds: empty |
 
-**`INTERACTIVE_REGION` · `0x0304`**: an invisible region the user can interact with.
+- In 1.0 the server emits LINK regions only. Clients MUST accept every defined kind and
+  MAY treat any REMOTE_CLICK region like a link.
+- REMOTE_CLICK: a click inside the region is sent as `CLICK` (§10.3); nothing else happens
+  locally.
+- When an element is drawn as an image, its regions and its descendants' regions are still
+  sent, above the image in paint order.
 
-| Field | Type | Notes |
+### 9.6 Layers
+
+**LAYER** (`0x0305`): a group of objects that does not scroll with the document.
+
+| Field | Type | Meaning |
 |---|---|---|
-| header | | §8.1. `parent_id` is the region's **layer**: 0 = document, or a `FIXED_LAYER` id |
-| bounds | `rect` | one rectangle; an element that wraps across lines sends one region per line |
-| kind | `u8` | table below |
-| action | `u8` | table below |
-| flags | `u16` | reserved for per-kind state (disabled, checked, ...); 0 in v0 |
-| target_node | `u32` | the server's id of the element, opaque to the client; 0 = none |
-| href | `bstr16` ascii | LINK: the URL, for the status bar; may be truncated to 1024 bytes. Other kinds: empty |
-
-| kind | Name | v0 |
-|---|---|---|
-| 0 | (invalid) | |
-| 1 | LINK | **required**: the server emits it for each `<a href>` |
-| 2 | BUTTON | defined; not emitted in v0 |
-| 3 | TEXT_INPUT | defined; not emitted in v0 |
-| 4 | CHECKBOX | defined; not emitted in v0 |
-| 5 | SELECT | defined; not emitted in v0 |
-| 6–127 | reserved for future kinds | |
-| 128–255 | reserved for experiments | |
-
-| action | Name | Meaning |
-|---|---|---|
-| 0 | (invalid) | |
-| 1 | REMOTE_CLICK | a click inside the region is sent to the server as `CLICK`; nothing happens locally |
-| 2–255 | reserved | local and speculative actions (out of scope for v0) |
-
-- **Interaction is independent of drawing.** A region describes how an element reacts, not
-  how it looks. An element drawn as text, as rectangles or as a bitmap may have its own
-  region. When an element falls back to a bitmap, the regions of the element itself and of
-  its descendants are still sent, over the bitmap.
-- **Hit testing.** The client maps each region through its layer (the table under
-  `FIXED_LAYER`) and picks the region with the highest `paint_order` that contains the
-  point. It shows the hand cursor over LINK regions. A v0 client must accept every kind,
-  and may treat any REMOTE_CLICK region like a link.
-- `target_node` lets the server find the element again (in v0, Chromium's
-  `backendNodeId`). The client does not send it back in v0: `CLICK` carries coordinates,
-  and the server resolves them. The field is there for future actions that address the
-  element directly.
-
-**`FIXED_LAYER` · `0x0305`**: a group of objects that does not scroll with the document.
-
-| Field | Type | Notes |
-|---|---|---|
-| header | | §8.1; `parent_id` must be 0 (no nested layers in v0) |
-| bounds | `rect` | the layer's area, in document space at scroll 0 |
-| mode | `u8` | 1 = FIXED, 2 = STICKY |
+| header | | §9.2; `parent_id` MUST be 0 |
+| bounds | `fxrect` | the layer's area in document space |
+| mode | `u8` | 1 FIXED, 2 STICKY (only with STICKY_LAYERS) |
 | reserved | `u8` | 0 |
-| sticky_top | `i32` | STICKY: distance from the viewport top at which it sticks. FIXED: 0 |
-| limit_bottom | `i32` | STICKY: bottom of the containing block in document space. FIXED: 0 |
+| sticky_top | `fx` | STICKY: viewport offset at which it sticks. FIXED: 0 |
+| limit_bottom | `fx` | STICKY: bottom edge of the containing block. FIXED: 0 |
 
-A layer draws nothing itself. Its children have `parent_id` = the layer's id, and their
-coordinates are in document space at scroll 0 (as extracted). For a scroll position
-`(0, sy)`, the client maps them to the screen like this:
+A layer draws nothing. Its children use document coordinates. With a scroll position of
+`sy` device pixels, `B = round(bounds.y)` and `H = round(bounds.y + bounds.h) − B`, a child
+at document y `p` is drawn at device y:
 
-| Parent | screen = |
+| Parent | Device y |
 |---|---|
-| document (0) | `(x, y − sy)` |
-| FIXED layer | `(x, y)`: never scrolls |
-| STICKY layer | `(x, y − sy + shift)`, with `shift = clamp(sy + sticky_top − bounds.y, 0, max(0, limit_bottom − (bounds.y + bounds.h)))` |
+| document (0) | `round(p) − sy` |
+| FIXED | `round(p)` |
+| STICKY | `round(p) − sy + shift`, `shift = clamp(sy + round(sticky_top) − B, 0, max(0, round(limit_bottom) − (B + H)))` |
 
-The layer's own `paint_order` is its position for **hit testing**. A click is attributed to
-the layer with the highest `paint_order` whose on-screen bounds contain the point.
-Otherwise it goes to the document (`layer_id` = 0). `CLICK` then carries coordinates in that
-layer's space: the screen point mapped back with the inverse of the table above.
+Horizontal positions never scroll in 1.0. Without STICKY_LAYERS the server sends sticky
+content as ordinary document content. Hit testing gives priority to the layer with the
+highest `paint_order` whose on-screen bounds contain the point.
 
-Only vertical stickiness (`top`) is supported in v0. Since the document width is clamped to
-the viewport, there is no horizontal scroll.
+### 9.7 Semantic text (optional)
 
-## 9. Opcode table
+**SEMANTIC_TEXT** (`0x8301`, optional, only with the SEMANTIC_TEXT feature):
 
-| Range | Use |
+| Field | Type | Meaning |
+|---|---|---|
+| header | | §9.2 |
+| bounds | `fxrect` | area of the text |
+| flags | `u8` | bit 0 LOSSY (characters replaced by `?`) |
+| reserved | `u8` | 0 |
+| visual_id | `u32` | the visual object showing this text (`TEXT` or `DRAW_IMAGE`), or 0 |
+| text | `bstr16` (charset) | |
+
+It draws nothing.
+
+### 9.8 Document cost, budget and truncation
+
+The **cost** of a document is the sum of its objects' costs:
+
+| Object | Cost |
 |---|---|
-| `0x0000` | invalid |
-| `0x0001`–`0x00FF` | both directions: `0x0001` PING, `0x0002` PONG |
-| `0x0100`–`0x01FF` | client → server: `0x0101` HELLO, `0x0102` NAVIGATE, `0x0103` CLICK, `0x0104` RESIZE, `0x0105` BACK, `0x0106` CLIENT_ERROR |
-| `0x0200`–`0x02FF` | server → client session: `0x0201` HELLO_ACK, `0x0202` BEGIN_DOCUMENT, `0x0203` END_DOCUMENT, `0x0204` ERROR |
-| `0x0300`–`0x03FF` | objects: `0x0301` RECT, `0x0302` TEXT, `0x0303` DRAW_IMAGE, `0x0304` INTERACTIVE_REGION, `0x0305` FIXED_LAYER |
-| `0x0400`–`0x04FF` | resources: `0x0401` DEFINE_FONT, `0x0402` REGISTER_IMAGE, `0x0403` IMAGE_DATA, `0x0404` FREE_IMAGE |
-| `0x0500`–`0x05FF` | **reserved**: incremental patches |
-| `0x0600`–`0x06FF` | **reserved**: form controls |
-| `0x0700`–`0x07FF` | **reserved**: scroll events and overscan |
-| `0x0800`–`0x08FF` | **reserved**: local interactions (hover, focus, speculative actions) |
-| `0x0900`–`0x09FF` | **reserved**: status and progress (loading indicator) |
-| `0xF000`–`0xFFFF` | **reserved**: debugging and experiments, never sent by default |
+| any object | 32 |
+| TEXT | + `byte_count`, + 4 × `char_count` unless IMPLICIT |
+| INTERACTIVE_REGION | + length of `href` |
+| SEMANTIC_TEXT | + length of `text` |
 
-## 10. Test vectors
+Fonts and images are not counted: fonts are bounded by §8.2, images by the image cache.
+`BEGIN_DOCUMENT.cost` MUST equal the cost of the objects that follow. Clients MAY use it to
+allocate storage once.
 
-`protocol/vectors/` holds sample byte streams. Each vector `NN_name` has three files:
+- If the client declared a `document_budget`, the server MUST NOT send a document whose
+  cost exceeds it. It reduces the page by dropping objects from the bottom and setting
+  TRUNCATED with the reduced `height`, by replacing parts with images, or by other means.
+- If `BEGIN_DOCUMENT.cost` exceeds the client's budget, or the objects received exceed the
+  announced cost, the client MUST send `CLIENT_ERROR DOCUMENT_OVERFLOW` (non-fatal,
+  subject = revision) once per document and discard the objects beyond what it can store.
+- If the client cannot allocate memory for a document within its budget, it MUST send
+  `CLIENT_ERROR OUT_OF_MEMORY` (non-fatal, subject = revision) once per document, keep what
+  it could store and show the document as incomplete. The server SHOULD then use half of
+  its previous budget for the rest of the session, and MAY resend the document.
 
-- `NN_name.vec`: the source. It is written in a small assembly language that knows only
-  primitive types (`u8`, `u16`, `u32`, `i32`, strings, hex, frames with automatic length),
-  not message meanings. See `protocol/tools/vecasm.py`.
-- `NN_name.bin`: the assembled bytes.
-- `NN_name.txt`: the expected decoding, written by hand from this document.
+## 10. Session messages
 
-The first line of each `.vec` gives the direction (`c2s` or `s2c`), whether the stream
-starts with a preamble, and the receiver's `max_message`. A decoder conforms when its
-canonical description of every `.bin` equals the `.txt`.
+### 10.1 PING (`0x0001`) and PONG (`0x0002`)
+
+`u32 token`. A peer that has sent nothing for `ping_interval` seconds MUST send `PING`. A
+peer that receives `PING` MUST answer `PONG` with the same token. A peer that has received
+nothing for `3 × ping_interval` seconds SHOULD consider the connection lost.
+
+### 10.2 NAVIGATE (`0x0102`)
+
+`bstr16 url` (charset). The server MAY add a missing scheme. The answer is a new document
+or a non-fatal `ERROR`.
+
+### 10.3 CLICK (`0x0103`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| revision | `u32` | the document the user clicked on |
+| layer_id | `u32` | 0 = document, or the `LAYER` hit |
+| x, y | `fx`, `fx` | the point in document space, computed with that layer's mapping (§9.6) |
+| button | `u8` | 0 primary; others reserved |
+| reserved | `u8` | 0 |
+
+The server MUST ignore a click whose revision is not the latest document it sent. Otherwise
+it replays the click in its engine and, if a navigation results, sends the new document.
+
+### 10.4 RESIZE (`0x0104`) and BACK (`0x0105`)
+
+`RESIZE`: `u16 width`, `u16 height` (VIEWPORT ranges); the server lays the page out again
+and sends a new document. `BACK`: empty payload; session history back, ignored when there
+is no previous entry.
+
+### 10.5 Image cache
+
+The server manages the client's image cache:
+
+- The sum of `image_cost` over registered images MUST NOT exceed `image_cache`. The server
+  frees images with `FREE_IMAGE` before registering more.
+- The client MUST keep every image until it is freed and MUST NOT evict on its own.
+- If a `REGISTER_IMAGE` would exceed the budget, the client MUST refuse it: it does not
+  store the image, sends `CLIENT_ERROR CACHE_OVERFLOW` (non-fatal, subject = image_id),
+  ignores that image's `IMAGE_DATA` and draws a placeholder wherever it is used. If
+  allocation fails within the budget, it does the same with `OUT_OF_MEMORY`. The server
+  MUST then consider the image not registered.
+- A new session starts with an empty cache on both sides.
+
+### 10.6 ERROR (`0x0204`, S → C) and CLIENT_ERROR (`0x0106`, C → S)
+
+| Field | Type | Meaning |
+|---|---|---|
+| code | `u16` | table below |
+| fatal | `u8` | 1 = the sender closes the connection after this frame; else 0 |
+| reserved | `u8` | 0 |
+| subject | `u32` | image id, revision or opcode concerned, or 0 |
+| message | `bstr16` (ascii) | human-readable |
+
+| Code | Name | Sent by | Fatal |
+|---|---|---|---|
+| 1 | PROTOCOL_VIOLATION | both | yes |
+| 2 | MESSAGE_TOO_LARGE | both | yes |
+| 3 | UNSUPPORTED_CAPABILITY | server | yes |
+| 4 | NAVIGATION_FAILED | server | no |
+| 5 | LOAD_TIMEOUT | server | no; a document of what loaded follows |
+| 6 | SERVER_BUSY | server | yes |
+| 7 | INTERNAL | server | no |
+| 8 | CACHE_OVERFLOW | client | no; subject = image_id |
+| 9 | UNSUPPORTED_MESSAGE | both | yes; subject = opcode |
+| 10 | DOCUMENT_OVERFLOW | client | no; subject = revision |
+| 11 | OUT_OF_MEMORY | client | no; subject = image_id or revision |
+
+A non-fatal `ERROR` MUST NOT appear inside a document. Receivers MUST handle unknown codes
+according to `fatal`.
+
+## 11. Conformance
+
+`protocol/vectors/` holds byte streams with their expected decoding. Each vector `NN_name`
+has a source (`.vec`, assembled by `protocol/tools/vecasm.py`, which knows only primitive
+encodings), the bytes (`.bin`) and the expected canonical description (`.txt`). The source's
+first line gives the direction, whether the stream starts with a preamble, and the
+receiver's session parameters (limits, charset, pixel format, features, palette size).
+
+A decoder conforms when its canonical description of every `.bin` equals the `.txt`.
+Negative vectors list the problems a conforming checker reports. A conforming client also
+meets every MUST in this document; the vectors do not test rendering.

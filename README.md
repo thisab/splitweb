@@ -6,7 +6,7 @@ Splitweb is a distributed web browser. A modern server runs Chromium: it handles
 
 Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends the *description* of the page, not its pixels. A 486 can draw text, rectangles and native controls perfectly well, so there is no reason to send them as images.
 
-> **Status:** early prototype (v0). The protocol and server are under active development; the Windows client is not usable yet.
+> **Status:** early prototype. Protocol 1.0 is specified and has a reference decoder with conformance vectors; the server and the Windows client are not usable yet.
 
 ## How it works
 
@@ -30,7 +30,7 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends the
 ```
 
 - The **server is the authoritative source** of page state. The client holds a derived representation, optimized for display and interaction.
-- The protocol is documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md). Design decisions and their rationale are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
+- The protocol is platform-neutral and documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md). How to write a client for a new platform: [`docs/IMPLEMENTING_A_CLIENT.md`](docs/IMPLEMENTING_A_CLIENT.md); platform profiles are in [`docs/clients/`](docs/clients/). Design decisions and their rationale are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 - Web platform evolution (new TLS versions, JavaScript APIs, CSS features) is absorbed by the server. The client binary does not need to change.
 
 ## Repository layout
@@ -50,12 +50,13 @@ spikes/          throwaway experiments
 The project is not usable end to end yet. What can be run today:
 
 - **Extraction spike:** see [`spikes/README.md`](spikes/README.md).
-- **Protocol test vectors:** `python3 refclient/tests/test_vectors.py -v`
-- **Decode a captured stream:** `python3 refclient/decode.py FILE --direction s2c`
+- **Protocol tests and conformance vectors:** `python3 -m unittest discover -s refclient/tests -v`
+- **Decode a vector:** `python3 refclient/decode.py protocol/vectors/07_document.vec`
+- **Decode a captured stream:** `python3 refclient/decode.py FILE --direction s2c` (see `--help` for session parameters)
 
 ## Security notes
 
-- The v0 protocol has **no encryption and no authentication**. Run the server on a trusted LAN only. By default it binds to `127.0.0.1`.
+- The protocol has **no encryption and no authentication**. Run the server on a trusted LAN only. By default it binds to `127.0.0.1`.
 - The legacy machine never talks to the internet directly. All TLS happens on the server.
 - Cookies and logins live in the server's browser profile. Treat the server as sensitive.
 

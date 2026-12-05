@@ -1,0 +1,141 @@
+stream s2c, 464 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=31
+  revision: 5
+  width: 800
+  height: 600
+  background: #ffffff
+  flags: []
+  cost: 163
+  url: ""
+  title: "bad \x81"
+  !! title: byte 0x81 is undefined in windows-1252
+#2 DEFINE_FONT op=0x0401 len=11
+  font_id: 1
+  face_id: 1
+  size: 13
+  strike: 13
+  decoration: []
+#3 DEFINE_FONT op=0x0401 len=11
+  font_id: 1
+  face_id: 1
+  size: 13
+  strike: 13
+  decoration: []
+  !! font_id 1 redefined in this session
+#4 DEFINE_FONT op=0x0401 len=11
+  font_id: 2
+  face_id: 9
+  size: 13
+  strike: 13
+  decoration: []
+  !! face_id 9 was not declared by the client
+#5 REGISTER_IMAGE op=0x0402 len=14
+  image_id: 1
+  width: 2
+  height: 1
+  format: RGB565
+  data_size: 4
+  cost: 68
+  !! format RGB565 is not the session pixel format RGB555
+#6 REGISTER_IMAGE op=0x0402 len=14
+  image_id: 2
+  width: 1
+  height: 1
+  format: MONO1
+  data_size: 4
+  !! format MONO1 is not the session pixel format RGB555
+  !! pixel format MONO1 is not defined in 1.0: image not registered
+#7 REGISTER_IMAGE op=0x0402 len=14
+  image_id: 3
+  width: 1
+  height: 1
+  format: RGB555
+  data_size: 4
+  cost: 68
+#8 REGISTER_IMAGE op=0x0402 len=14
+  image_id: 4
+  width: 1
+  height: 1
+  format: RGB555
+  data_size: 4
+  cost: 68
+  !! image cache over budget: 204 > 200: the client answers CACHE_OVERFLOW
+#9 IMAGE_DATA op=0x0403 len=12
+  image_id: 3
+  offset: 0
+  data: 4 bytes: ff ff 01 00
+  !! image 3: padding not 0 in row 0
+  !! image 3: RGB555 pixel (0,0) has bit 15 set
+#10 IMAGE_DATA op=0x0403 len=12
+  image_id: 4
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  !! IMAGE_DATA for unregistered image 4
+#11 TEXT op=0x0302 len=35
+  object_id: 1
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  font_id: 1
+  color: #000000
+  x: 0
+  baseline: 10
+  flags: [IMPLICIT]
+  char_count: 3
+  text: "Hi\x07"
+  advances: implicit
+  cost: 35
+  !! text: forbidden byte 0x07
+  !! IMPLICIT used without the IMPLICIT_ADVANCES feature
+#12 DRAW_IMAGE op=0x0303 len=33
+  object_id: 2
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 1
+  dest: x=0 y=0 w=2 h=1
+  cost: 32
+  !! paint_order 1 < previous 2
+  !! image 1 drawn before all its data arrived
+#13 LAYER op=0x0305 len=39
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  bounds: x=0 y=0 w=800 h=20
+  mode: STICKY
+  sticky_top: 0
+  limit_bottom: 100
+  cost: 32
+  !! STICKY layer without the STICKY_LAYERS feature
+#14 INTERACTIVE_REGION op=0x0304 len=39
+  object_id: 4
+  parent_id: 0
+  paint_order: 4
+  clip: none
+  bounds: x=0 y=0 w=10 h=10
+  kind: RESERVED(9)
+  action: REMOTE_CLICK
+  flags: 0
+  target_node: 0
+  href: ""
+  cost: 32
+  !! region kind 9 is not defined in 1.0
+#15 RECT op=0x0301 len=66
+  object_id: 4
+  parent_id: 0
+  paint_order: 5
+  clip: none
+  bounds: x=0 y=0 w=10 h=10
+  fill: none
+  border_top: none
+  border_right: none
+  border_bottom: none
+  border_left: none
+  cost: 32
+  !! object_id 4 used twice
+#16 END_DOCUMENT op=0x0203 len=12
+  revision: 5
+  object_count: 5
+  build_ms: 0
+-- 16 frames, 17 problems

@@ -1,0 +1,7 @@
+#! direction=c2s preamble=no max_message=65536
+# Client errors: refused image, document over budget, allocation failure (all
+# non-fatal), then a fatal MESSAGE_TOO_LARGE.
+frame 0x0106 { u16 8   u8 0 0  u32 10  bstr16 "image cache full" }
+frame 0x0106 { u16 10  u8 0 0  u32 4   bstr16 "document over budget" }
+frame 0x0106 { u16 11  u8 0 0  u32 5   bstr16 "allocation failed" }
+frame 0x0106 { u16 2   u8 1 0  u32 0   bstr16 "frame of 70000 bytes" }

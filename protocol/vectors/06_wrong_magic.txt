@@ -1,0 +1,4 @@
+stream c2s, 18 bytes
+PREAMBLE magic="GET " version=47.32
+!! bad magic: the peer is not a Splitweb peer, connection closed
+-- 0 frames, 1 problems

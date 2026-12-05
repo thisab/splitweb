@@ -1,28 +1,47 @@
-"""Print the canonical description of a W9XB byte stream (a vector or a capture).
+"""Print the canonical description of a Splitweb byte stream (a vector or a capture).
 
 Usage: python3 refclient/decode.py FILE --direction s2c|c2s [--preamble]
-                                   [--max-message N] [--codepage N] [--cache-bytes N]
+           [--max-message N] [--charset ID] [--pixel-format ID] [--palette N]
+           [--features 1,2,...] [--image-cache N] [--document-budget N]
+       python3 refclient/decode.py VECTOR.vec   (parameters from its '#!' line)
 Exit status 1 if the stream has problems.
 """
 import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from w9xb.protocol import describe_stream  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "refclient"))
+sys.path.insert(0, str(ROOT / "protocol" / "tools"))
+from splitweb.protocol import Session, describe_stream  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("file")
-    ap.add_argument("--direction", choices=("s2c", "c2s"), required=True)
+    ap.add_argument("--direction", choices=("s2c", "c2s"))
     ap.add_argument("--preamble", action="store_true")
     ap.add_argument("--max-message", type=int, default=1 << 20)
-    ap.add_argument("--codepage", type=int, default=1252)
-    ap.add_argument("--cache-bytes", type=int)
+    ap.add_argument("--charset", type=int, default=1)
+    ap.add_argument("--pixel-format", type=int, default=1)
+    ap.add_argument("--palette", type=int, default=256)
+    ap.add_argument("--features", default="")
+    ap.add_argument("--image-cache", type=int)
+    ap.add_argument("--document-budget", type=int, default=0)
     a = ap.parse_args()
-    text = describe_stream(Path(a.file).read_bytes(), a.direction, a.preamble,
-                           a.max_message, a.codepage, a.cache_bytes)
+    path = Path(a.file)
+    if path.suffix == ".vec":
+        import vecasm
+        src = path.read_text(encoding="ascii")
+        session, data = Session.from_meta(vecasm.read_meta(src)), vecasm.assemble(src)
+    else:
+        if not a.direction:
+            ap.error("--direction is required for a raw stream")
+        session = Session(a.direction, a.preamble, a.max_message, a.charset, a.pixel_format,
+                          a.palette, [int(x, 0) for x in a.features.split(",") if x],
+                          a.image_cache, a.document_budget)
+        data = path.read_bytes()
+    text = describe_stream(data, session)
     sys.stdout.write(text)
     return 0 if text.rstrip().endswith(" 0 problems") else 1
 

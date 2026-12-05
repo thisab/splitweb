@@ -348,6 +348,8 @@ recognized by its first 8 bytes, and a refusal can always be explained in a form
 version can read. A payload-only length means a frame with an empty payload (`BACK`) has
 length 0, and the maximum message size is simply `6 + length`.
 
+*Superseded in part by D-026 and D-030: the magic is now `"SPWB"`, and the version field is `u8 major`, `u8 minor`.*
+
 ## D-011 · 2026-12-05 · Messages added to the v0 outline
 
 **Decision.** Beyond the minimal message set (handshake, navigate, click, resize, back;
@@ -381,6 +383,8 @@ client sends what it will actually realize, the server and the screen can never 
 To verify in milestone 4: whether `CreateHalftonePalette` exists on the original Windows 95.
 If it does not, the client sends the palette it realizes instead.
 
+*Superseded in part by D-029 and D-035: PROTOCOL.md defines the palette in platform-neutral terms (PALETTE capability, 1–256 entries); the Windows procedure is in `docs/clients/win32.md`.*
+
 ## D-013 · 2026-12-05 · The server manages the image cache
 
 **Decision.** The client keeps every registered image until it receives `FREE_IMAGE`, and
@@ -397,6 +401,8 @@ message and a round trip in the failure path.
 The C client gets simpler: no eviction policy, only a safety check on the limit. The LRU
 limit still comes from the handshake: the LRU runs on the server, against the limit the
 client declared.
+
+*Amended by D-029: the budget is counted in image-cost units, `64 + data_size`.*
 
 ## D-014 · 2026-12-05 · Units, fonts and text runs
 
@@ -425,6 +431,8 @@ client declared.
   (about 2400 runs on Wikipedia).
 - Double-byte codepages would need `lpDx` handling per byte and are out of scope.
 
+*Superseded by D-027 and D-028: coordinates and advances are 26.6 fixed point, and text uses the charset registry instead of Windows code pages.*
+
 ## D-015 · 2026-12-05 · Fixed and sticky layers
 
 **Decision.** A `FIXED_LAYER` object has mode FIXED or STICKY. Children keep document
@@ -439,6 +447,8 @@ Send them as document content (wrong once they stick).
 **Rationale.** Milestone 0 found sticky elements on GitHub and Discourse. LayerTree reports
 exactly these two values (`stickyBoxRect`, `containingBlockRect`), and the client can apply
 them with integer arithmetic on every scroll.
+
+*Amended by D-031: the object is now `LAYER`, and STICKY is only sent when the STICKY_LAYERS feature is enabled.*
 
 ## D-016 · 2026-12-05 · Default bind address
 
@@ -475,6 +485,8 @@ text) catch errors in either. The checker is also the tool that milestone 2 need
 that the server's documents are "valid according to the spec". The codec lives under
 `refclient/`. Whether the server imports it, or it moves to a shared
 package, is decided in milestone 2.
+
+*Amended by D-036: the codec is `refclient/splitweb/protocol.py`, and the 1.0 vectors replace the v0 set.*
 
 ---
 
@@ -570,6 +582,8 @@ the 16-bit GDI heap of Windows 9x.
 cost is defined as the client's real allocation, so the budget the client declares is the
 memory it actually spends. DIBs live in ordinary process memory, not in the GDI heap.
 
+*Superseded in part by D-029: the cost is `64 + data_size` in every format. How a client stores images is described by its profile (D-035).*
+
 ## D-020 · 2026-12-05 · Font ids scoped to the session, with a cap
 
 **Decision (milestone 1 amendment; supersedes the font rule in D-014).**
@@ -589,6 +603,8 @@ and the number of fonts is not bounded.
 client use a fixed table, and reusing ids across documents avoids recreating fonts on every
 navigation.
 
+*Amended by D-032: `DEFINE_FONT` now refers to a face the client declared, and a strike. The 64-id maximum is part of the protocol.*
+
 ## D-021 · 2026-12-05 · The palette the client sends is the realized one
 
 **Decision (milestone 1 amendment).** The client creates the palette with
@@ -599,6 +615,8 @@ colors at 0–9 and 246–255.
 **Rationale.** What the server dithers to must be exactly what the screen shows. The
 logical halftone palette and the realized system palette can differ (static colors,
 drivers). Reading after realization removes that gap.
+
+*Refined by D-035: the client realizes an identity palette built from the system palette, so PAL8 index `i` is system entry `i`.*
 
 ## D-022 · 2026-12-05 · CLIENT_ERROR
 
@@ -611,6 +629,8 @@ the `0x02xx` range is server → client only.
 
 **Rationale.** The client must be able to report a cache overflow (D-019). §4.2 already
 required the client to report `MESSAGE_TOO_LARGE`, but v0 gave it no message to do so.
+
+*Amended by D-033: `ERROR` and `CLIENT_ERROR` carry a `subject` field, and add the codes `UNSUPPORTED_MESSAGE`, `DOCUMENT_OVERFLOW` and `OUT_OF_MEMORY`.*
 
 ## D-023 · 2026-12-05 · Interactive regions replace link regions
 
@@ -662,3 +682,271 @@ for image work in milestone 2, and greenlet, which Playwright requires.
 and they impose no conditions incompatible with MIT. The goal of the rule is a fully free
 dependency tree that never pulls copyleft code into the repository; strict OSI listing is a
 proxy for that, not the goal itself.
+
+---
+
+## D-026 · 2026-12-05 · Protocol 1.0 replaces the v0 draft
+
+**Decision.** The protocol is revised into a platform-neutral version **1.0**, which
+replaces the v0 draft entirely. The magic becomes `"SPWB"` (Splitweb) instead of `"W9XB"`.
+PROTOCOL.md is normative and uses RFC 2119/8174 key words. Nothing in it refers to a
+particular operating system or graphics API. Platform details live in client profiles
+(`docs/clients/`), and a practical guide in `docs/IMPLEMENTING_A_CLIENT.md`. The
+reference codec package is renamed from `w9xb` to `splitweb`.
+
+**Alternatives.** Keep v0 and add the new fields as a v0 amendment. Keep the old magic.
+
+**Rationale.** Splitweb is meant to have clients beyond Windows 9x (DOS, Windows 3.1, X11,
+other legacy systems). v0 defined units, palettes and text in Windows terms (code pages,
+`BITMAPINFOHEADER` sizes, the halftone palette), which a client on another platform could
+not implement from the spec alone. No implementation of v0 exists, so a breaking revision
+costs nothing now. A new magic makes it impossible to confuse a v0 peer with a 1.0 peer.
+
+## D-027 · 2026-12-05 · Units: 26.6 fixed point, rounding of edges and accumulated origins
+
+**Decision.** Coordinates, sizes, font metrics, border widths and advances are `fx`:
+signed 32-bit, 26.6 fixed point (1/64 px). Advances may use `ufx16`, the same meaning in
+16 bits. Clients round with `round(v) = (v + 32) >> 6`. They round edges rather than sizes,
+and text origins accumulated in `fx`. The exact rules are PROTOCOL.md §2.
+
+**Alternatives.**
+- Integer pixels with integer advances (v0). Every client gets the same pixels, but
+  sub-pixel positions are lost before the client could use them. A client that can render
+  at a higher resolution, or scale, cannot recover them.
+- Floating point. It is not available or cheap on every target (486SX), and different
+  implementations round differently.
+- 16.16 fixed point. Its range (±32768 px) is too small for long documents.
+
+**Rationale.** 26.6 is the convention of FreeType and TrueType hinting, it is exact for the
+1/64 px quantization Chromium's layout uses in practice, and its range covers documents
+taller than any seen in milestone 0. Integer arithmetic keeps it cheap on a 486. Rounding
+accumulated origins bounds the error of every character to 1/2 px however long the run.
+Rounding edges guarantees that adjacent boxes neither overlap nor leave gaps.
+Advances in `ufx16` cost 2 bytes per character, the same as v0's `u16` mode. For the
+common text sizes, v0's `u8` advances saved 1 byte per character. That saving is given
+up for precision. The IMPLICIT_ADVANCES feature (D-032) recovers more than that where
+the client's fonts match.
+
+## D-028 · 2026-12-05 · Charset registry
+
+**Decision.** Text is encoded in one session charset, chosen from a registry: windows-1252,
+cp437, cp850, iso-8859-1, iso-8859-15 and utf-8 (ids 1–6). Platform-specific and
+experimental ranges are reserved. In single-byte charsets one byte is one character and
+one advance. In utf-8 one scalar value is one character and one advance. Control
+characters (C0, DEL, C1) and undefined bytes are never sent.
+
+**Alternatives.** Windows code page numbers (v0). Unicode only, converted by the client.
+
+**Rationale.** Code page numbers are a Windows namespace and do not describe DOS or Unix
+clients. Mandatory Unicode would push conversion tables into clients that only have one
+8-bit font. A small registry with explicit mapping references (WHATWG, Unicode Consortium
+tables) covers the targets: Windows ANSI, DOS OEM, ISO Latin-1/9 for X11 and Amiga, and
+utf-8 for modern clients. Tying advances to characters (not bytes) in utf-8 makes the
+advance count independent of encoding. Other code pages (1250, 1251, …) can be added by a
+minor version.
+
+## D-029 · 2026-12-05 · Pixel formats and image cost
+
+**Decision.** Four pixel formats are defined without reference to any platform API: PAL8,
+RGB555 and RGB565 (little-endian 16-bit words), and RGB888 (bytes blue, green, red).
+Rows are top-down, padded to 4 bytes with zeros. MONO1, GRAY8 and RGBA8888 are reserved.
+Every image in a session uses the one session pixel format. The cache cost of an image is
+`64 + data_size`.
+
+**Alternatives.**
+- "BGR24" and "RGB555" defined as Windows DIB formats (v0), with bottom-up rows. The
+  format is then defined by Windows behavior.
+- Per-image formats. They would allow mixing, at the cost of conversion code for every
+  format in every client.
+- Counting the real allocation of the client, as D-019 did: that number differs per
+  platform, so the server could not compute it without knowing the platform.
+
+**Rationale.** Top-down rows are the natural order for streaming, and the order most
+non-Windows APIs use. A Windows client places rows bottom-up as they arrive at no extra
+cost (D-035). The blue-green-red byte order is that of Windows DIBs and of 24-bit VESA
+modes in memory, and the 4-byte stride is that of DIBs, so the commonest clients copy rows
+without conversion. One format per session keeps each client to a single conversion path. A
+fixed 64-unit overhead per image is a simple, platform-independent bound. A client whose
+real per-image overhead is larger declares a smaller budget.
+
+## D-030 · 2026-12-05 · Versioning, frozen preamble and TLV capabilities
+
+**Decision.**
+- The preamble stays 8 bytes and frozen. Its version field becomes `u8 major`, `u8 minor`.
+- The negotiated version is the client's major and the lower of the two minors. A server
+  that does not support the client's major refuses with its own version and a reason.
+- `HELLO` is a list of TLV entries (`u16 type`, `u32 length`, value). Unknown types are
+  ignored, bytes after the known fields of an entry are ignored, and type ranges are
+  reserved for platform-specific and experimental use.
+- Minor versions only add things. Anything a receiver could not skip is guarded by a
+  negotiated feature.
+
+**Alternatives.** A single version number with exact matching (v0): every addition would
+lock out older clients. A fixed `HELLO` structure: every new capability would change its
+layout.
+
+**Rationale.** Old clients will stay deployed for a long time on machines that are hard to
+update, so a newer server must keep talking to them. With a minor version, skippable
+TLVs and features, both sides can add capabilities without breaking each other. The frozen
+preamble guarantees that even incompatible majors can always exchange a readable refusal.
+
+## D-031 · 2026-12-05 · Message classes, extension ranges and features
+
+**Decision.**
+- Bit 15 of the opcode marks a message as optional: a receiver that does not know it skips
+  it. A critical message that is not known ends the connection with `UNSUPPORTED_MESSAGE`.
+- Ranges are reserved for future functions (patches, form controls, scroll events, local
+  interactions, status), for platform-specific and experimental messages, and for both
+  classes.
+- Features (`FEATURES` TLV, ids 1–4 in 1.0): the client lists what it supports, and the
+  server enables a subset. In 1.0 the features gate `SEMANTIC_TEXT`, STICKY layers,
+  stretched images and implicit advances.
+- `FIXED_LAYER` is renamed `LAYER`.
+
+**Alternatives.** A per-message flag inside the payload. A registry of required messages
+per version, with no class bit.
+
+**Rationale.** The class is in the frame header, so a receiver can decide to skip a message
+before parsing it. Information that a client may ignore (semantic text, statistics, hints)
+is sent as optional and costs nothing to clients that do not use it. Features let the
+server avoid sending things a simple client cannot handle (a DOS client without sticky
+layers), with no version change.
+
+## D-032 · 2026-12-05 · Font capabilities, layout authority and compatibility policy
+
+**Decision.**
+- The client may declare font faces (`FONT` TLV): family, style, scalability, charset,
+  and per-size strikes with ascent, descent and an optional advance table (256 entries for
+  single-byte charsets, sparse for utf-8).
+- The server's web engine remains authoritative for layout. Every `TEXT` carries the
+  engine's positions. Client metrics are used only to choose fonts and to assess how
+  faithfully the client can draw a run.
+- With bitmap-only fonts, glyphs may overlap or leave gaps. Per run, the server chooses
+  degraded rendering (send `TEXT` anyway) or bitmap fallback (send an image). That choice
+  is server policy, to be set in milestone 2 from measurements.
+- When the client's advance table matches the engine's advances within 1/2 px, the server
+  may omit advances (IMPLICIT_ADVANCES).
+- No font synthesis: the server does not generate fonts for the client, and no font
+  tooling is added at this stage.
+
+**Alternatives.**
+- Let the client lay out text with its own metrics. Lines would wrap differently from the
+  page, and boxes would no longer fit their text.
+- Send glyph bitmaps or generated fonts. That means large transfers and new tooling, and
+  the fonts would not be native to the client.
+- Always fall back to bitmaps for bitmap-only clients. Text would become images, too
+  heavy for a 486 on a slow LAN.
+
+**Rationale.** Keeping layout on the server means that one engine decides every position,
+so interactive regions, boxes and text always agree. Declared metrics let the server
+measure what a client will actually draw. That turns "will this look right?" into a number
+(the drift of a run), which the policy can use. Implicit advances remove 2 bytes per
+character, the largest part of a document, when they carry no information.
+
+## D-033 · 2026-12-05 · Document memory budget
+
+**Decision.**
+- The client may declare a `document_budget`, separate from the image cache and the
+  message limit. A document's cost is 32 units per object plus its variable data. The
+  server announces the cost in `BEGIN_DOCUMENT` and must stay within the budget, by
+  truncating the page (TRUNCATED flag) or replacing parts with images.
+- The client reports a document over budget with `DOCUMENT_OVERFLOW`, and a failed
+  allocation with `OUT_OF_MEMORY`. Both are non-fatal and refer to the revision. After
+  `OUT_OF_MEMORY` the server halves its budget for the session.
+- `ERROR` and `CLIENT_ERROR` gain a `subject` field (image id, revision or opcode) and the
+  codes `UNSUPPORTED_MESSAGE`, `DOCUMENT_OVERFLOW` and `OUT_OF_MEMORY`.
+
+**Alternatives.**
+- No limit, letting allocation fail on the client. That gives no way to prevent the
+  failure, and no way to report it.
+- A limit in bytes of the wire format. The wire size does not predict the client's memory
+  use: implicit advances, for example, cost wire bytes on one side and memory on the
+  other.
+- A single memory limit shared with the image cache. Images and documents have different
+  lifetimes and different owners: the server manages the cache, the client the document.
+
+**Rationale.** On a machine with 8 MB, a long page can exhaust memory. Milestone 0 measured
+about 2400 text runs on Wikipedia. A budget in abstract units, known to both sides, lets
+the server degrade the page before sending it. The announced cost lets the client allocate
+once and detect a mismatch. Halving the budget after a failure lets the session adapt
+when the declared budget was optimistic.
+
+## D-034 · 2026-12-05 · Semantic text separate from drawing
+
+**Decision.** An optional `SEMANTIC_TEXT` object (`0x8301`, SEMANTIC_TEXT feature) carries
+the text of a region of the page in the session charset. It links to the visual object that
+shows it, and has a LOSSY flag. It draws nothing. Visual objects, interactive regions and
+semantic text are three independent kinds of content.
+
+**Alternatives.** Put the text inside `DRAW_IMAGE` when the image shows text. Let the
+client recover text from `TEXT` objects only.
+
+**Rationale.** When text is drawn as an image (unsupported characters, bitmap fallback),
+the client still needs the text for selection, search, copy or a screen reader. Keeping it
+separate, and optional, costs nothing to clients that do not use it. It also extends the
+principle of D-023 (interaction separate from drawing) to the content.
+
+## D-035 · 2026-12-05 · Win32 profile: image storage, pixel format and palette
+
+**Decision** (`docs/clients/win32.md`):
+- At 15/16 bpp the client offers RGB555 only, stored as a `BI_RGB` 16-bit DIB. RGB565 with
+  `BI_BITFIELDS` is deferred until measured.
+- Images are stored as bottom-up DIBs, writing row `y` at `(height − 1 − y) × stride` as
+  it arrives. Top-down DIBs are not used until verified on Windows 95.
+- In 8-bit modes the client builds an identity palette: it realizes the halftone palette,
+  reads the system palette, and creates and realizes a logical palette with those
+  entries. It sends those entries, and draws PAL8 images with `DIB_PAL_COLORS`.
+- Fonts are created with `ANSI_CHARSET`, so windows-1252 works whatever the system code
+  page.
+
+**Alternatives.**
+- RGB565 by default, closer to the hardware of most 16-bit cards.
+- Top-down DIBs, which match the wire order directly.
+- Sending the logical halftone entries (v0 D-012).
+
+**Rationale.** Each choice takes the path with the fewest assumptions about Windows 95
+drivers: `BI_RGB` needs no masks, and bottom-up DIBs are the original format.
+Each alternative is listed as **to verify** in the profile, with the current choice as
+the fallback. The identity palette makes index `i` of a PAL8 image display as system entry
+`i`, which is exactly the color sent to the server, so dithering and display agree.
+
+## D-036 · 2026-12-05 · Conformance tooling for 1.0
+
+**Decision.**
+- `vecasm.py` gains `fx`/`ufx` directives (decimal pixels, rejected unless exact in 1/64),
+  `fill8`/`fill16`, and `--list`, which prints each frame's offset, opcode and payload
+  length.
+- The 1.0 set has 22 vectors. They cover:
+  - each handshake direction;
+  - version refusal, a newer major, minor negotiation and a wrong magic;
+  - fractional coordinates and text rounding;
+  - one vector per pixel format;
+  - layers, utf-8 text and semantic text, client requests, server and client errors;
+  - unknown optional and critical messages;
+  - document budget, rule violations, a TLV overrun, a truncated stream and an oversized
+    frame.
+- The canonical description prints the device positions that §2.4 gives for each text run.
+- The `.txt` files are written by hand from PROTOCOL.md, using only the frame lengths
+  from `--list`.
+
+**Rationale.** The expected decodings stay independent of the codec, so a codec bug cannot
+validate itself (D-017). The `device:` lines turn the rounding rule into something every
+client implementation can check against fixed numbers.
+
+## D-037 · 2026-12-05 · Incorporated code versus dependencies
+
+**Decision.** THIRD_PARTY.md separates four categories:
+- incorporated code (third-party source in this repository: none);
+- external dependencies;
+- development tools;
+- redistributed runtimes (the OpenWatcom C runtime linked into the Win32 client).
+
+An accepted license, OSI-approved included, permits *use* as a dependency or tool. It does
+not by itself permit copying the component's source into the repository. Incorporation
+requires a license compatible with MIT for that use, kept notices, and an entry in the
+"Incorporated code" section.
+
+**Rationale.** D-025 defined which licenses are acceptable for dependencies. Some of them
+(OFL-1.1, Watcom-1.0) allow use and redistribution but are unsuitable for mixing source into
+MIT-licensed files. Stating the difference explicitly prevents "it's OSI-approved" from
+being read as permission to vendor code.

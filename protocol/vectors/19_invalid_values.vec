@@ -1,0 +1,20 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=2 image_cache=200 faces=1:13
+# A well-framed document full of rule violations a checker must report.
+frame 0x0202 { u32 5  fx 800 600  u8 255 255 255 0  u16 0  u32 163  bstr16 ""
+  bstr16 "bad \x81" }                                  # undefined in windows-1252
+frame 0x0401 { u16 1 1  fx 13  u16 13  u8 0 }
+frame 0x0401 { u16 1 1  fx 13  u16 13  u8 0 }          # redefined
+frame 0x0401 { u16 2 9  fx 13  u16 13  u8 0 }          # face 9 was not declared
+frame 0x0402 { u32 1  u16 2 1  u8 3 0  u32 4 }         # RGB565 in an RGB555 session
+frame 0x0402 { u32 2  u16 1 1  u8 5 0  u32 4 }         # MONO1 is reserved
+frame 0x0402 { u32 3  u16 1 1  u8 2 0  u32 4 }
+frame 0x0402 { u32 4  u16 1 1  u8 2 0  u32 4 }         # over the image cache
+frame 0x0403 { u32 3 0  hex ff ff 01 00 }              # bit 15 set, padding not 0
+frame 0x0403 { u32 4 0  hex 00 00 00 00 }              # image 4 was refused
+frame 0x0302 { u32 1 0 2  u8 0  u16 1  u8 0 0 0 0  fx 0 10
+  u8 1  u16 3 3  raw "Hi\x07" }                        # IMPLICIT, control byte
+frame 0x0303 { u32 2 0 1  u8 0  u32 1  fx 0 0 2 1 }    # paint order, no data yet
+frame 0x0305 { u32 3 0 3  u8 0  fx 0 0 800 20  u8 2 0  fx 0 100 }   # STICKY, not enabled
+frame 0x0304 { u32 4 0 4  u8 0  fx 0 0 10 10  u8 9 1  u16 0  u32 0  bstr16 "" }
+frame 0x0301 { u32 4 0 5  u8 0  fx 0 0 10 10  u8 0  u8 0 0 0 0  fill8 32 0 }   # id reused
+frame 0x0203 { u32 5 5 0 }

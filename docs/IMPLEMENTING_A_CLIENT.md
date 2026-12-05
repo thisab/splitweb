@@ -1,0 +1,142 @@
+# Implementing a Splitweb client
+
+A practical guide to writing a client for protocol 1.0 on a new platform. `PROTOCOL.md` is
+normative: section numbers (§) refer to it, and where this guide and the spec differ, the
+spec wins. `docs/clients/win32.md` is a worked example for one platform.
+
+## 1. What a client does
+
+The server lays out the page and sends a flat list of objects. The client:
+
+- stores the objects of the current document;
+- draws them at the given positions, applying its own scroll offset;
+- turns clicks inside interactive regions into `CLICK` messages;
+- sends navigation requests.
+
+It never lays out text and never runs page scripts.
+
+A minimal client needs: a TCP socket, a way to fill rectangles, draw text at given
+character positions, and draw a pixel array, and enough memory for one document plus an
+image cache.
+
+## 2. Connection and handshake (§6)
+
+1. Connect over TCP (default port 8090) and send the 8-byte preamble
+   `53 50 57 42 01 00 00 00` ("SPWB", major 1, minor 0).
+2. Read 8 bytes. Check the magic. If `status` ≠ 0, read the `bstr16` reason, show it and
+   stop.
+3. Send `HELLO`: a TLV list (§5) with at least VIEWPORT, PIXEL_FORMATS, CHARSETS and LIMITS,
+   plus PALETTE if you offer PAL8. Add FONT entries for the faces you can draw. Without
+   fonts, all text arrives as images.
+4. Read `HELLO_ACK`. It fixes the session charset and pixel format, which are the first of
+   yours that the server supports, and the features enabled. Use only those.
+
+Choose what you offer:
+
+| You have | Offer |
+|---|---|
+| 256-color display | PAL8 with the palette exactly as displayed (§5.4) |
+| 15/16-bit display | RGB555 or RGB565, whichever your graphics API takes without conversion |
+| true color | RGB888 |
+| Latin-1 text engine | windows-1252 or iso-8859-1/-15 |
+| DOS text mode or an OEM font | cp437 or cp850 |
+| Unicode text engine | utf-8 |
+
+## 3. Framing (§7)
+
+Every message is `u32 length`, `u16 opcode`, then `length` bytes of payload, all
+little-endian. Read field by field; never map a C struct onto the bytes.
+
+- Opcode bit 15 set (`0x8000`): an **optional** message. If you do not know it, skip
+  `length` bytes and continue.
+- Bit 15 clear: **critical**. If you do not know it, send
+  `CLIENT_ERROR UNSUPPORTED_MESSAGE` (fatal, subject = opcode) and close.
+- A frame larger than your `max_message`: send `MESSAGE_TOO_LARGE` (fatal) and close.
+- A payload too short for its fields: `PROTOCOL_VIOLATION` (fatal).
+
+Inside TLV entries, ignore unknown types and ignore bytes after the fields you know. That
+is how later minor versions extend the protocol without breaking you.
+
+## 4. Messages you must handle
+
+| From the server | What to do |
+|---|---|
+| PING | answer PONG with the same token |
+| PONG | nothing (it proves the server is alive) |
+| ERROR | show non-fatal ones; close on fatal ones |
+| BEGIN_DOCUMENT | start a new document; allocate from `cost` if you like |
+| DEFINE_FONT | create a font for the id; keep it for the whole session |
+| REGISTER_IMAGE, IMAGE_DATA | allocate and fill the image; refuse it if over budget (§10.5) |
+| FREE_IMAGE | release the image |
+| RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER | append to the document |
+| END_DOCUMENT | switch to the new document and repaint |
+
+| To the server | When |
+|---|---|
+| NAVIGATE | the user enters an address |
+| CLICK | the user clicks inside a region |
+| RESIZE | the drawing area changes size |
+| BACK | the user goes back |
+| PING | you have sent nothing for `ping_interval` seconds |
+| CLIENT_ERROR | cache overflow, document overflow, out of memory, protocol errors |
+
+SEMANTIC_TEXT is optional and only sent if you enable the feature.
+
+## 5. Resources and memory
+
+- **Fonts:** at most 64 ids per session, never redefined (§8.2). Ids 1–64 can index a
+  fixed table.
+- **Images:** the server manages your image cache (§10.5). Keep every image until
+  `FREE_IMAGE`; never evict on your own. If a registration would exceed your declared
+  `image_cache`, or allocation fails, refuse the image, send `CACHE_OVERFLOW` or
+  `OUT_OF_MEMORY`, and draw a placeholder where it is used.
+- **Documents:** declare a `document_budget` if memory is tight (§9.8). The server will
+  truncate pages to fit. If a document still does not fit, send `DOCUMENT_OVERFLOW` or
+  `OUT_OF_MEMORY` and show what you could store.
+- Images use the session pixel format (§4): rows top-down, each padded to a multiple of 4
+  bytes. Convert to your platform's layout while receiving if needed.
+
+## 6. Rendering (§2, §9)
+
+- All positions are `fx` (1/64 px). Convert with `round(v) = (v + 32) >> 6` (arithmetic
+  shift). Round edges, not sizes: a rectangle spans `round(x)` to `round(x + w)`.
+- **Text:** accumulate character origins in `fx`, then round each origin:
+  `o[i+1] = o[i] + a[i]`, character `i` at `round(o[i])`, baseline at `round(y)`. If your
+  API takes per-character distances, use `round(o[i+1]) − round(o[i])`. Never round
+  advances one by one.
+- Draw in the order received; it is already paint order.
+- Clip each object to its clip rectangle, if it has one.
+- Layers (§9.6): children of a FIXED layer ignore the scroll offset. STICKY layers shift by
+  the formula in §9.6.
+- With bitmap-only fonts, your glyphs may be wider or narrower than the page's. Still draw
+  each glyph at the given position; you may clip each glyph to its advance cell to limit
+  overlap (§8.3).
+
+## 7. Input
+
+- Hit-test interactive regions from the highest paint order down. Regions in a fixed or
+  sticky layer are tested at their on-screen position.
+- On a hit, send `CLICK` with the current revision, the region's layer (0 for the
+  document), and the point in document space (§10.3). The server does the rest.
+
+## 8. Errors and reconnection
+
+- On a fatal error from either side, close the connection.
+- After a disconnect, reconnect from the preamble. A new session starts empty: fonts,
+  images and documents from the old session are gone, and the server sends the page again
+  after a `NAVIGATE`.
+
+## 9. Conformance
+
+- `protocol/vectors/` has byte streams (`.bin`) and their expected decoding (`.txt`).
+  Positive vectors show correct streams in both directions; negative ones show what a
+  receiver must detect. Feed the `.bin` files to your parser:
+  - it must accept every positive vector;
+  - on every negative vector it must stop, or report a problem, at the same frame.
+- `refclient/decode.py` prints the canonical decoding of any stream. Use it to inspect
+  captures from your client:
+  `python3 refclient/decode.py capture.bin --direction c2s --preamble`.
+- Useful vectors to start with: `01_client_handshake` (what to send), `02_server_handshake`
+  (what you receive), `07_document` (rounding of text positions; the `device:` lines show
+  the expected pixel positions), `08`–`11` (one per pixel format), `17_unknown_messages`
+  (skipping and failing).
