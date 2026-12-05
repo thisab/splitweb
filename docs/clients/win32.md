@@ -170,7 +170,7 @@ tables whenever `GetCharWidthA` works for it.
 - Display tree: one block per document, allocated from `BEGIN_DOCUMENT.cost`. If the
   block cannot be allocated, the client sends `OUT_OF_MEMORY` (§9.8).
 - The document cost model is provisional and says nothing about real heap use (§9.8).
-  Milestone 2.5 measures the client's actual bytes per cost unit on the reference sites,
+  Milestone 2.5d measures the client's actual bytes per cost unit on the reference sites,
   and the INI defaults for `document_budget` are derived from that measurement.
 - No allocation proportional to page size beyond the display tree and the image cache.
 - Freeing the previous document is deferred until `END_DOCUMENT` of the next one, so the

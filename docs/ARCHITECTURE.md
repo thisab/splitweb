@@ -149,7 +149,7 @@ Rules:
   a document the client cannot hold.
 
 The budget is split between components by the backend configuration; how much goes to
-the image cache versus the display tree is measured in milestone 2.5.
+the image cache versus the display tree is measured in milestone 2.5d.
 
 ## 3. Secure transport layer
 

@@ -3,7 +3,8 @@
 Run on 2026-12-05 with Chromium 159.0.8154.6 (Chrome Headless Shell, Playwright 1.65.3),
 Python 3.14, Liberation fonts 2.1.5 (Ubuntu `fonts-liberation`), 800x600 viewport, on the five reference sites. The
 scripts are in `spikes/m2/`; the raw output (`spikes/out/m2/`) is not versioned. The
-decisions drawn from these results are D-046 to D-049 in `docs/DECISIONS.md`.
+decisions drawn from these results are D-046 to D-049, D-053 and D-054 in
+`docs/DECISIONS.md`.
 
 This milestone answers one question: **server-side positioning accuracy**. Can the server
 derive each character's position, without measuring every character with the JS walker?
@@ -208,10 +209,18 @@ The walker keeps two roles:
 
 ## 5. Headless fingerprint
 
-`spikes/m2/fingerprint.py`, Wikipedia, two configurations. The request headers are those
-Chromium actually sent with the navigation. No third-party echo service was used.
+`spikes/m2/fingerprint.py`, Wikipedia, in two execution modes with two configurations
+each. The request headers are those Chromium actually sent with the navigation. No
+third-party echo service was used.
 
-| What the site sees | Default headless shell | Configured UA (D-007) |
+- **Headless:** Chrome Headless Shell 159.0.8154.6, Playwright's default.
+- **Headed:** the full Chromium 159.0.8154.6 that Playwright also downloads
+  (`chromium-1255`), launched with `headless=False` under Xvfb
+  (`xvfb-run -a .venv/bin/python spikes/m2/fingerprint.py --headed`; Xvfb 21.1.22).
+
+### 5.1 Headless shell
+
+| What the site sees | Default | Configured UA (D-007) |
 |---|---|---|
 | Configured User-Agent | (none) | `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36` |
 | `User-Agent` header | `… HeadlessChrome/159.0.8154.6 …` | `… Chrome/159.0.8154.6 …` |
@@ -222,17 +231,51 @@ Chromium actually sent with the navigation. No third-party echo service was used
 | `userAgentData` high entropy | `fullVersionList` HeadlessChrome 159.0.8154.6; platform Linux; architecture x86, bitness 64; `platformVersion` empty | **same** |
 | `navigator.webdriver` | `true` | `true` |
 
-**Inconsistencies:**
-1. With the configured User-Agent, the `User-Agent` header and `navigator.userAgent` say
-   `Chrome`, while `Sec-CH-UA` and `navigator.userAgentData` still say `HeadlessChrome`.
-   The UA override changes the UA string but not the client hints. A site comparing the
-   two sees a contradiction that a real browser never produces.
-2. `navigator.webdriver` is `true` in both configurations, which identifies an automated
-   browser to any script that checks it.
-3. Nothing claims to be anything other than Chromium on Linux, so the platform is
-   consistent.
+### 5.2 Headed Chromium under Xvfb
 
-No masking is implemented (D-049). The configured UA reduces naive blocking (the reason
-for D-007) but does not hide automation. Sites that check client hints or `webdriver` can
-tell. Any change, such as setting client-hint metadata consistently, needs a separate
-decision.
+The default and configured runs are identical: the UA has no `HeadlessChrome/` token, so
+the D-007 substitution changes nothing.
+
+| What the site sees | Default = configured |
+|---|---|
+| `User-Agent` header and `navigator.userAgent` | `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36` |
+| `Sec-CH-UA` header | `"Chromium";v="159", "Not/A)Brand";v="8"` |
+| `Sec-CH-UA-Platform`, `-Mobile` | `"Linux"`, `?0` |
+| `navigator.userAgentData.brands` | Chromium 159, Not/A)Brand 8 |
+| `userAgentData` high entropy | `fullVersionList` Chromium 159.0.8154.6, Not/A)Brand 8.0.0.0; `uaFullVersion` 159.0.8154.6; platform Linux; architecture x86, bitness 64; `platformVersion` empty |
+| `navigator.webdriver` | `true` |
+
+### 5.3 Findings
+
+1. **Headless shell, configured UA:** the `User-Agent` header and `navigator.userAgent`
+   say `Chrome`, while `Sec-CH-UA` and `navigator.userAgentData` still say
+   `HeadlessChrome`. The UA override changes the UA string but not the client hints, a
+   contradiction that a regular browser never produces.
+2. **Headed under Xvfb: `HeadlessChrome` is no longer exposed** in the UA string, the
+   client hints or `userAgentData`. The brands are those of Chromium (not Google Chrome),
+   which is what this binary is.
+3. **Reduced UA string.** Headed Chromium sends the reduced form `Chrome/159.0.0.0`, as
+   current Chrome releases do, with the full version only in the high-entropy client
+   hints. The headless shell sends the full version `159.0.8154.6` in the UA string, and
+   so does the D-007 configured UA derived from it. A full version in the UA string is
+   itself a difference from a regular browser.
+4. **`navigator.webdriver` is `true` in all four runs.** It comes from the automation
+   (CDP) connection, not from the headless mode, so it identifies an automated browser to
+   any script that checks it.
+5. The platform (Linux, x86, 64-bit) is consistent everywhere.
+
+No masking is implemented (D-049). The execution mode is a server configuration choice
+(D-054). These results alone do not select a default.
+
+## 6. Maintenance
+
+- The walker and the scripts in `spikes/m2/` are kept as a validation tool (D-047).
+- The font size quantization rule of §3.1 is an observation about Chromium 159, not a
+  Chromium contract. **Whenever the Chromium version changes** (a Playwright upgrade),
+  re-run `textval_capture.py` and `textval_analyze.py` and compare with §2 before relying
+  on the server's positions (D-053).
+- Positioning accuracy is only one measure. Future extraction work also measures **native
+  text coverage** (the share of rendered characters sent as `TEXT`) and **bitmap fallback
+  rates** (the share of text runs and page area sent as images, by cause) on the reference
+  sites (D-053).
+

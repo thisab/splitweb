@@ -1,7 +1,10 @@
 """Milestone 2 headless fingerprint assessment (report only, no masking).
 
-Loads one reference site in two configurations:
-  default     the bundled Chromium headless shell, no overrides
+Loads one reference site in two execution modes:
+  headless    the bundled Chrome Headless Shell (Playwright's default)
+  headed      the bundled full Chromium with a window; run under Xvfb (xvfb-run)
+each with two configurations:
+  default     no overrides
   configured  the User-Agent override of D-007 ("HeadlessChrome/" replaced by "Chrome/")
 and records what the site can see:
   - the User-Agent and Sec-CH-UA* request headers actually sent with the navigation
@@ -9,9 +12,13 @@ and records what the site can see:
   - navigator.userAgent, navigator.userAgentData (low- and high-entropy values) and
     navigator.webdriver.
 
-Usage: .venv/bin/python spikes/m2/fingerprint.py   writes spikes/out/m2/fingerprint.json
+Usage:
+  .venv/bin/python spikes/m2/fingerprint.py                          headless only
+  xvfb-run -a .venv/bin/python spikes/m2/fingerprint.py --headed     both modes
+Writes spikes/out/m2/fingerprint.json.
 """
 import json
+import sys
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -33,8 +40,8 @@ JS = """async () => {
 }"""
 
 
-def run(p, override):
-    browser = p.chromium.launch()
+def run(p, override, headless=True):
+    browser = p.chromium.launch(headless=headless)
     kw = {"viewport": {"width": 800, "height": 600}}
     if override:
         probe = browser.new_page()
@@ -51,7 +58,8 @@ def run(p, override):
     page.on("request", on_request)
     page.goto(URL, wait_until="load", timeout=60000)
     js = page.evaluate(JS)
-    out = {"chromium": browser.version, "configured_user_agent": kw.get("user_agent"),
+    out = {"chromium": browser.version, "headless": headless,
+           "configured_user_agent": kw.get("user_agent"),
            "request_headers": sent, "js": js}
     browser.close()
     return out
@@ -61,6 +69,9 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         res = {"default": run(p, False), "configured": run(p, True)}
+        if "--headed" in sys.argv[1:]:
+            res["headed_default"] = run(p, False, headless=False)
+            res["headed_configured"] = run(p, True, headless=False)
     (OUT / "fingerprint.json").write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))
 

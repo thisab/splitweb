@@ -1084,6 +1084,8 @@ after the security evaluation (D-043).
 
 *Amended by D-051: both `psk_ke` and `psk_dhe_ke` are evaluated, and forward secrecy is preferred when it meets the targets.*
 
+*Amended by D-055: Noise with a PSK is evaluated alongside TLS 1.3, after a library survey.*
+
 ## D-042 · 2026-12-05 · Development plaintext channel
 
 **Decision.**
@@ -1123,6 +1125,8 @@ outcome is implemented.
 code size, and speed on a 486. Measuring before choosing avoids committing the client to a
 library that does not fit. Placing the milestone after 2.5 means it can measure inside a
 real client build.
+
+*Amended by D-055: the evaluation begins with a library and protocol survey.*
 
 ## D-044 · 2026-12-05 · The document cost model is provisional
 
@@ -1195,6 +1199,8 @@ confirmed in the Chromium source and may change between versions. The validation
 (`spikes/m2/`) are therefore kept, to be re-run against each new Chromium version, and the
 server should check a sample of runs against the walker at startup or in tests.
 
+*Amended by D-053: the size rule is a version-dependent observation; the validation is re-run whenever the Chromium version changes.*
+
 ## D-047 · 2026-12-05 · No hybrid extractor; the walker as a validation tool
 
 **Decision.** DOMSnapshot remains the only extractor for text positions. The hybrid
@@ -1243,6 +1249,8 @@ needs a separate decision.
 but the server does not attempt to hide automation. The inconsistency is a known
 limitation: sites that compare UA and client hints can detect the server.
 
+*Extended by D-054: headed Chromium under Xvfb does not expose `HeadlessChrome`; `navigator.webdriver` stays `true`.*
+
 ## D-050 · 2026-12-05 · Hardware targets and client memory budget
 
 **Decision.** Resource efficiency is an architectural requirement (`ARCHITECTURE.md`
@@ -1277,3 +1285,105 @@ likely on machines without protected storage. Connections are persistent, so a s
 handshake is acceptable; steady-state memory matters more within the D-050 budgets.
 
 *Amends D-041: `psk_dhe_ke` is preferred when it meets the targets.*
+
+## D-052 · 2026-12-05 · Protocol 1.0 is frozen against speculative changes
+
+**Decision.** `PROTOCOL.md` stays at version 1.0. It is changed only when implementation
+work demonstrates a concrete ambiguity, defect or limitation. Each such correction is
+recorded here first, with the evidence (the input, the implementation behavior, the text
+at issue) and the rationale. Wire semantics never change silently. The expected results
+in `protocol/vectors/` are never adjusted merely to match an implementation: when an
+implementation disagrees with a vector, the specification decides, and the discrepancy
+is reported.
+
+**Alternatives.** Keep revising the protocol as ideas arise; freeze completely, including
+against demonstrated defects.
+
+**Rationale.** Clients are now being implemented against 1.0. A stable target lets each
+implementation be checked against the same specification and vectors, while corrections
+backed by evidence keep the specification honest.
+
+## D-053 · 2026-12-05 · Text validation maintenance and extraction metrics
+
+**Decision.**
+- The JS walker remains a validation tool (D-047).
+- The font size quantization rule of D-046 is treated as an observation about Chromium
+  159, not as a Chromium contract.
+- The `spikes/m2/` validation scripts are re-run whenever the Chromium version changes,
+  and the server relies on its positioning model only for a version that passed.
+- Future extraction work measures **native text coverage** (the share of rendered
+  characters sent as `TEXT`) and **bitmap fallback rates** (text runs and page area sent
+  as images, by cause), not only positioning accuracy.
+
+**Alternatives.** Treat the size rule as stable once validated; measure positioning
+accuracy only.
+
+**Rationale.** The rule was inferred from measurements, not from Chromium's source or
+documentation, and may change in any release. Positioning accuracy says nothing about how
+much text a client actually receives as text: a server that sent everything as images
+would be perfectly accurate.
+
+## D-054 · 2026-12-05 · Chromium execution modes: headless and headed under Xvfb
+
+**Decision.** The server is planned to support two execution modes, selected by
+configuration: the Chrome Headless Shell (current default of the spikes), and headed
+Chromium under Xvfb. No mandatory default is chosen from the fingerprint results alone.
+No additional fingerprint masking is implemented (D-049 stands).
+
+Findings (`docs/m2/README.md` §5), Chromium 159.0.8154.6:
+- **Headless shell:** client hints (`Sec-CH-UA`, `navigator.userAgentData`) report
+  `HeadlessChrome`, also with the D-007 configured User-Agent; the UA string carries the
+  full version.
+- **Headed under Xvfb:** `HeadlessChrome` is not exposed anywhere. The UA string is the
+  reduced form `Chrome/159.0.0.0`, and the brands are Chromium's. The D-007 substitution
+  has no effect.
+- **Both:** `navigator.webdriver` is `true`, because of the automation connection.
+
+**Alternatives.** Headless only; headed only; selecting headed as the default because it
+hides `HeadlessChrome`.
+
+**Rationale.** The modes differ in more than the fingerprint: resource use, rendering
+paths and operational needs (an X server) also matter, and are not yet measured. The
+choice of a default is left to the server's own measurements. Supporting both keeps the
+choice open and gives users an option on sites that block headless browsers.
+
+## D-055 · 2026-12-05 · Security evaluation starts with a survey; Noise alongside TLS 1.3
+
+**Decision.** Milestone 2.6 begins with a library and protocol survey (`SECURITY.md`
+§6.1). It covers at least wolfSSL, Mbed TLS, BearSSL, and the Noise Protocol Framework
+(noise-c, and a Noise layer over Monocypher or TweetNaCl), and it separates complete
+secure transport implementations from cryptographic primitive libraries. Each candidate is
+assessed for licensing and redistribution under the MIT model, OpenWatcom feasibility and
+language level, a 486 without an FPU, PSK authentication and forward secrecy, AEAD
+algorithms, code size, RAM and stack, configurable buffers, maturity and maintenance,
+security review and conformance vectors, and entropy needs on legacy platforms. Noise
+with a PSK is evaluated **alongside** TLS 1.3, not as a fallback. Existing, tested
+implementations are preferred; a new handshake or record protocol is not designed. The
+memory and performance targets of D-051 are kept. This is planning only: no cryptography
+is implemented, no library integrated and no security benchmark run yet.
+
+**Alternatives.** TLS 1.3 first and Noise only if it fails (D-041, D-043 as written);
+choosing a library without a survey.
+
+**Rationale.** The size and language level of the available TLS 1.3 implementations are
+the main risk on OpenWatcom and a 486. Noise needs much less code for the handshake, at
+the cost of a project-defined framing profile. Comparing both on the same criteria
+before building anything avoids committing to either on assumptions.
+
+## D-056 · 2026-12-05 · Milestone 2.5 is split into four stages
+
+**Decision.** Milestone 2.5 is done in four stages, each reviewed before the next:
+- **2.5a**: protocol framing, decoding and validation (`libsplitweb`);
+- **2.5b**: display tree, resource management and memory accounting;
+- **2.5c**: minimal Win32 rendering backend and synthetic workload server;
+- **2.5d**: Windows 95/98 compatibility, client font metrics, rendering performance and
+  resource measurements.
+
+Milestone 2.6 remains the security evaluation. The first test machine is a physical
+Pentium III with Windows 98 SE on the development LAN; binaries keep targeting the 486.
+
+**Alternatives.** One milestone for the library and the client.
+
+**Rationale.** Each stage has its own risks and tests, and the decoder can be verified on
+its own before anything depends on it.
+

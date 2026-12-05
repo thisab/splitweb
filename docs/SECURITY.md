@@ -2,7 +2,7 @@
 
 This document plans how Splitweb connections are protected. `PROTOCOL.md` §6.1 defines the
 boundary between the application protocol and the secure transport. Decisions are recorded
-in `DECISIONS.md` (D-040 to D-043). **Nothing here is implemented.** The cryptographic
+in `DECISIONS.md` (D-040 to D-043, D-051, D-055). **Nothing here is implemented.** The cryptographic
 library and the final channel profile are chosen in the security evaluation milestone
 (`ROADMAP.md`). Until then, every build speaks the development plaintext transport only
 (§5) and must not be used outside an isolated test network.
@@ -44,12 +44,17 @@ The server holds the user's browser profile, with cookies and logged-in sessions
    (libsplitweb) before the channel has authenticated it. The handshake must be complete
    with mutual authentication first.
 
-## 3. First candidate: TLS 1.3 with a PSK and ChaCha20-Poly1305
+## 3. Candidate protocols
 
-To be evaluated first, before any alternative. Two key exchange modes are evaluated side
-by side: `psk_ke` (below) and `psk_dhe_ke`, which adds an X25519 exchange. **Forward
-secrecy is preferred**: `psk_dhe_ke` is chosen if its memory and handshake cost meet the
-targets of §6 (D-051).
+Two protocol families are evaluated **side by side** (D-055), each from existing, tested
+implementations surveyed in §6.1: TLS 1.3 with an external PSK (§3.1) and the Noise
+Protocol Framework with a PSK (§3.2). Neither is a fallback for the other. In both,
+**forward secrecy is preferred**: a mode with an ephemeral X25519 exchange is chosen if its
+memory and handshake cost meet the targets of §6 (D-051).
+
+### 3.1 TLS 1.3 with a PSK and ChaCha20-Poly1305
+
+Two key exchange modes: `psk_ke` (below) and `psk_dhe_ke`, which adds an X25519 exchange.
 
 - **TLS 1.3** (RFC 8446) with an **external PSK**. The PSK mode is `psk_ke` (PSK only,
   no Diffie-Hellman), via the `psk_key_exchange_modes` extension, and the cipher suite is
@@ -67,10 +72,38 @@ targets of §6 (D-051).
 - The guidance of RFC 9257 on external PSKs applies: one key per client, never shared
   between clients or between client and server roles.
 
-**Why TLS first.** It is a widely reviewed protocol with test suites and independent
-implementations. Its PSK-only subset is small, and a standard protocol allows the server
-side to use a mature library. A custom channel would need its own design review, which
-this project cannot provide.
+**Strengths of TLS.** It is a widely reviewed protocol with test suites and independent
+implementations. Its PSK subset is small, and a standard protocol allows the server side
+to use a mature library. Its record layer and handshake are large compared with Noise,
+and the available implementations are large general-purpose libraries (§6.1).
+
+### 3.2 Noise Protocol Framework with a PSK
+
+The Noise Protocol Framework (public-domain specification, revision 34) defines handshake
+patterns built from Diffie-Hellman operations, with a `psk` modifier that mixes a
+pre-shared symmetric key into the handshake. Candidate patterns, to be chosen in the
+evaluation:
+
+- `NNpsk0`: ephemeral X25519 on both sides and the PSK; mutual authentication by the PSK
+  alone, forward secrecy from the ephemeral keys. The closest equivalent of TLS
+  `psk_dhe_ke`.
+- `KKpsk0` or `XXpsk3`: add static X25519 keys, if the evaluation finds a reason to
+  authenticate with key pairs as well as the PSK.
+
+Cipher suite: `25519_ChaChaPoly_SHA256` or `25519_ChaChaPoly_BLAKE2s`, ChaChaPoly being
+the IETF ChaCha20-Poly1305 construction. Every Noise handshake performs at least one DH
+exchange per side, so Noise has no equivalent of the cheaper `psk_ke`.
+
+**Strengths and costs.** The handshake is one round trip, needs no negotiation, no
+certificates, no ASN.1 and no extension parsing, and the transport framing is a 2-byte
+length plus an AEAD message. Noise specifies only the handshake and message encryption:
+the record framing (Noise messages are at most 65535 bytes), message ordering, rekeying
+and the prologue binding (for example to `splitweb/1`) must be specified by this project
+on top of it, and that profile needs its own review. A Noise implementation can be a
+complete library (noise-c) or a thin handshake layer over a primitive library (Monocypher,
+TweetNaCl). The second option means writing the Noise state machine in this project,
+which is only acceptable if no suitable tested implementation exists and the code is
+checked against the official test vectors (§6.1).
 
 ### Known limitations of PSK-only (`psk_ke`)
 
@@ -118,23 +151,70 @@ this project cannot provide.
 - A server in plaintext mode binds to loopback unless an address is given explicitly, logs
   a warning at start and on every connection, and does not load a user browser profile
   with real accounts (a fresh profile per session).
-- Milestone 2.5 uses this mode only, inside the emulator's private network.
+- Milestone 2.5 uses this mode only, on an isolated test network: an emulator's private
+  network, or the LAN segment of the physical test machine while it is isolated.
 
 ## 6. Security evaluation milestone
 
-A dedicated milestone (`ROADMAP.md`) decides the production transport before any client
-is used outside a test network. It answers:
+A dedicated milestone (`ROADMAP.md`, 2.6) decides the production transport before any
+client is used outside a test network. **It begins with a library and protocol survey**
+(§6.1), and only then builds and measures the shortlisted candidates (§6.2). This
+document is a plan: no cryptographic code or library is integrated, and no security
+benchmark is run, before that milestone.
+
+### 6.1 Library and protocol survey
+
+The survey separates two kinds of component:
+
+- **Complete secure transport implementations**: the handshake, key schedule, record
+  layer and state machine of a specified protocol, ready to use. They are preferred.
+- **Cryptographic primitive libraries**: X25519, ChaCha20, Poly1305, hashes. Using one
+  means the handshake and record protocol are implemented by this project on top of it.
+  That is a last resort for a specified protocol (Noise), checked against its official
+  test vectors, and excluded for TLS. A new handshake or record protocol is not designed.
+
+Candidates to assess, at least:
+
+| Candidate | Kind | Protocol | License (as published) | First observations, to verify in the survey |
+|---|---|---|---|---|
+| **wolfSSL** | transport | TLS 1.3 with PSK modes, ChaCha20-Poly1305, X25519 | GPL or commercial | written in ANSI C, with recent C89 compliance work and a TLS 1.3-only footprint profile, per its README. **GPL is incompatible with distributing the client under MIT**, so it is usable only under a commercial license; included as a technical reference point |
+| **Mbed TLS** | transport and primitives | TLS 1.2 and 1.3 | Apache-2.0 OR GPL-2.0-or-later | "mostly written in portable C99" and needs a C99 toolchain, per its README. TLS 1.3 external PSK modes and OpenWatcom's C99 coverage are to be verified |
+| **BearSSL** | transport and primitives | TLS 1.0 to 1.2 only, **no TLS 1.3** | MIT | version 0.6; claims high portability and a minimal footprint (about 20 KB code and 25 KB RAM for a minimal server); PSK cipher suites not listed. Not a TLS 1.3 candidate; its constant-time ChaCha20, Poly1305 and X25519 code is a candidate primitive source |
+| **noise-c** | transport | Noise | MIT | per its documentation: ChaChaPoly and AESGCM, 25519 and 448, BLAKE2s/b and SHA-256/512; specification **revision 30** with the old `NoisePSK` prefix, which predates the `psk` modifiers of the current revision; built with autotools for GNU/Linux first. Maintenance status and compatibility with current-revision peers are to be verified |
+| **Monocypher** | primitives | (for a Noise handshake layer) | CC0-1.0 or BSD-2-Clause | version 4.0.3; X25519, ChaCha20 and XChaCha20, Poly1305, BLAKE2b; compiles as C99. Whether it provides the IETF ChaCha20-Poly1305 construction that Noise's ChaChaPoly needs is to be verified |
+| **TweetNaCl** | primitives | (for a Noise handshake layer) | public domain | very small; Curve25519, XSalsa20-Poly1305 and SHA-512. Its AEAD is not Noise's ChaChaPoly, so it would supply X25519 at most; speed on a 486 is to be measured |
+| **Python server side** | transport | TLS 1.3 PSK; Noise | PSF-2.0 (`ssl`); Noise libraries to survey | Python 3.13 added TLS-PSK callbacks to `ssl.SSLContext`; whether they negotiate TLS 1.3 external PSKs is verified, not assumed. A Python Noise implementation interoperable with the client's is needed for §3.2 |
+
+Others found during the survey are added with the same assessment.
+
+Each candidate is assessed on:
+
+| Criterion | What is recorded |
+|---|---|
+| **Licensing** | license, redistribution in the client binary under the project's MIT model, notices required (D-025, D-037). Copyleft code is not linked into the client |
+| **OpenWatcom feasibility** | C language level required (C89, C99 features used), compiler extensions, 64-bit integer use, build system; whether it builds with OpenWatcom v2 for 32-bit Windows 95, and what a 16-bit build would need |
+| **486 without FPU** | no floating point; integer-only arithmetic; no instructions newer than the 486; no assumption of hardware crypto |
+| **PSK authentication and forward secrecy** | the PSK modes or patterns supported; whether forward secrecy is available with the PSK |
+| **AEAD algorithms** | ChaCha20-Poly1305 (IETF), others |
+| **Code size, RAM and stack** | as published, then measured in §6.2 |
+| **Configurable buffers** | record or message buffer sizes, whether they can be reduced to fit the targets, and copies made per record |
+| **Maturity and maintenance** | age, release history, recent activity, deployment |
+| **Security review** | audits, published vulnerabilities and how they were handled, test suites and conformance vectors (RFC 8448 traces for TLS 1.3, the Noise test vectors) |
+| **Entropy needs** | randomness required per handshake (ephemeral keys, nonces), the interface for supplying it, behavior with weak randomness, and how a Windows 95/98/ME client can seed it |
+
+### 6.2 Evaluation of the shortlist
 
 | Question | Method |
 |---|---|
-| **Library**: which implementation provides TLS 1.3 PSK-only with ChaCha20-Poly1305, in C that builds for 32-bit Windows 9x (and later 16-bit targets) with OpenWatcom? | survey of candidates; build each one; record its language level, dependencies and configuration footprint |
-| **Licensing**: is the library under a license accepted by `THIRD_PARTY.md`, and may it be redistributed in the client binary? | license review per D-025 and D-037. Copyleft (GPL, LGPL) is excluded |
+| **Build**: does the shortlisted implementation build for 32-bit Windows 9x (and later 16-bit targets) with OpenWatcom? | build each one; record its language level, dependencies and configuration footprint |
+| **Licensing** | confirmation of §6.1 for the exact version and files used |
 | **Entropy**: what randomness is available on Windows 95/98/ME (OS APIs, which may be missing on the original Windows 95; timers; input timing), and how is it seeded and tested? | review of the APIs per OS version; statistical sanity checks; a design for seeding from several sources |
 | **Key storage**: file format, transfer, wrapping options | prototype and review |
 | **Memory footprint**: code size, RAM per connection | measured on the client builds |
-| **Performance**: handshake time and throughput on a 486 DX2, a Pentium and a Pentium III, with `psk_ke` and `psk_dhe_ke` | benchmarks in a VM and on real hardware, recorded in `BENCHMARKS.md` |
-| **Server side**: a library for the Python server that supports external PSK in TLS 1.3 | survey; Python's standard `ssl` module is checked for TLS 1.3 external-PSK support first |
-| **Alternatives**, only if TLS 1.3 PSK-only fails the above | a Noise protocol pattern with a pre-shared key, or another reviewed design. A custom construction is the last resort and needs external review |
+| **Performance**: handshake time and throughput on a 486 DX2, a Pentium and a Pentium III, for each mode (TLS `psk_ke` and `psk_dhe_ke`; Noise with a PSK) | benchmarks in a VM and on real hardware, recorded in `BENCHMARKS.md` |
+| **Server side**: interoperable Python support for the chosen protocol | for TLS, Python's standard `ssl` module first; for Noise, a surveyed library |
+
+A custom cryptographic construction is not an option.
 
 **Engineering targets** (D-051), not protocol limits. The client runs in a memory budget
 of 1–32 MiB depending on the machine (`ARCHITECTURE.md` §2.5):
@@ -149,7 +229,8 @@ of 1–32 MiB depending on the machine (`ARCHITECTURE.md` §2.5):
 The CPU baseline has no FPU and no cryptographic instructions. Connections are
 persistent, so a slow handshake costs less than steady-state memory.
 
-**Measured separately**, for `psk_ke` and `psk_dhe_ke`, on each CPU class: executable
+**Measured separately**, for each shortlisted implementation and mode (TLS `psk_ke` and
+`psk_dhe_ke`; Noise with a PSK), on each CPU class: executable
 size; heap and stack use; peak handshake memory; steady-state memory; encryption and
 decryption throughput; CPU utilization and cycles per byte; handshake latency.
 

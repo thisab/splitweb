@@ -2,14 +2,18 @@
 
 Work proceeds one milestone at a time. Each milestone ends with a review before the next
 one starts. `PROTOCOL.md` and `DECISIONS.md` take precedence over this plan, and decisions
-taken along the way are recorded there.
+taken along the way are recorded there. `PROTOCOL.md` 1.0 is frozen against speculative
+changes; corrections need demonstrated evidence (D-052).
 
 | Milestone | Subject | Status |
 |---|---|---|
 | 0 | Extraction spike: choice of the data source | done (D-006) |
 | 1 | Protocol specification, vectors, reference decoder | done; revised to platform-neutral 1.0 (D-026) |
 | 2 | Server | in progress: positioning accuracy and fingerprint done (D-046 to D-049) |
-| 2.5 | libsplitweb, development transport and a minimal Win32 client | planned |
+| 2.5a | libsplitweb: framing, decoding and structural validation | in progress |
+| 2.5b | libsplitweb: display tree, resources and memory accounting | planned |
+| 2.5c | Minimal Win32 backend and synthetic workload server | planned |
+| 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -38,17 +42,25 @@ Text validation is split into two questions, answered in different milestones:
    five reference sites is within 1/32 px of Chromium (p95 1/64 px). The hybrid
    DOMSnapshot/walker approach is not needed; the walker stays as a validation tool
    (D-047).
-2. **Client font compatibility** (milestone 2.5): whether a client's fonts reproduce those
+2. **Client font compatibility** (milestone 2.5d): whether a client's fonts reproduce those
    positions (PROTOCOL.md §8.3). It needs advance tables measured with real Win32 fonts.
 
 Requirements for the extractor found by the validation (D-048): drop text boxes with
 `visibility: hidden`; apply the font mapping inside shadow roots and to content inserted
 later; send as images, or measure separately, the runs the model excludes (shaping,
-fallback fonts, scaling transforms, small caps, `capitalize`, justified text); re-run the
-validation against each new Chromium version.
+fallback fonts, scaling transforms, small caps, `capitalize`, justified text).
 
-The headless fingerprint check is done (D-049): with the configured User-Agent, client
-hints still report `HeadlessChrome` and `navigator.webdriver` is `true`. No masking.
+The walker and the `spikes/m2/` scripts are kept as a validation tool. The font size
+quantization rule is an observation about one Chromium version, not a contract: the
+validation is re-run **whenever the Chromium version changes** (D-053). Extraction work
+also reports **native text coverage** and **bitmap fallback rates** on the reference sites,
+not only positioning accuracy (D-053).
+
+**Execution mode.** The server supports both Chromium modes, as configuration: the
+headless shell, and headed Chromium under Xvfb (D-054). The fingerprint checks are done
+(D-049, D-054): with the headless shell, client hints report `HeadlessChrome` even with the
+configured User-Agent; headed under Xvfb they do not; `navigator.webdriver` is `true` in
+both. No masking, and no default is chosen from the fingerprint alone.
 
 **Document complexity.** The server adapts documents to the client's advertised limits
 (`max_message`, `image_cache`, `document_budget`), falling back to fewer and simpler objects
@@ -59,32 +71,70 @@ checker accepts with 0 problems.
 
 ## Milestone 2.5: libsplitweb, development transport and a minimal Win32 client
 
-Three separate components (`ARCHITECTURE.md`, D-038):
+Three separate components (`ARCHITECTURE.md`, D-038): the portable C89 protocol library
+`libsplitweb/`; a transport layer interface with the **development plaintext**
+implementation only, no cryptography (D-042); and the Win32 backend `client-win32/`.
+Library rules for every stage: no OS calls, caller-provided allocator, graceful allocation
+failure, fixed-width types with compile-time checks, explicit wire decoding, correct on
+little-endian and big-endian hosts, checked arithmetic, no floating point (D-039).
 
-1. **`libsplitweb/`**: the portable C89 protocol library.
-   - Incremental decoding, validation, display tree, resource lifecycle, cache and budget
-     accounting, and encoders for client messages.
-   - No OS calls, caller-provided allocator, graceful allocation failure, fixed-width
-     types with compile-time checks, explicit wire decoding, correct on little-endian and
-     big-endian hosts, checked arithmetic (D-039).
-   - Tests (ARCHITECTURE.md §5): conformance against `protocol/vectors`; fragmented
-     streams; memory limits; allocation-failure injection; malformed input with
-     differential fuzzing against the Python codec; checked arithmetic; portability
-     builds (GCC and Clang `-std=c89 -pedantic`, OpenWatcom 32-bit and 16-bit, a
-     big-endian target under emulation).
-2. **Transport layer interface**, with the **development plaintext** implementation only.
-   No cryptography (D-042).
-3. **`client-win32/`**: a minimal backend. Winsock 1.1, a window, the address bar, scroll,
-   GDI drawing of the display tree, and link clicks, with instrumentation (timestamps at
-   send and at end of drawing, peak memory). It carries the OpenWatcom notice (D-025).
+The milestone is split into four stages, each reviewed before the next (D-056).
 
-Also: `tools/synthetic/`, a synthetic workload server that produces documents of chosen
-size and composition without Chromium, for repeatable tests of the client.
+**Test platform.** A physical Pentium III running Windows 98 SE, on the development LAN,
+replaces the planned VM as the first test machine. It is a test platform, not the minimum:
+all binaries keep targeting the 486 instruction set without an FPU. The plaintext
+development channel is used only while that LAN segment is an isolated test network
+(`SECURITY.md` §5). How executables are deployed to it and run remotely is proposed
+separately and adopted by decision once approved.
 
-The client runs in a Windows 98 SE VM, on the emulator's private network only.
+### 2.5a: protocol framing, decoding and validation
 
-**Client font compatibility** (the second half of the text validation, D-046). In the
-VM, measure the advance tables of the Windows fonts the client would declare (Arial,
+The `libsplitweb` decoder for the client's direction (server to client):
+- preamble and frames, incremental decoding down to one byte at a time;
+- field-by-field decoding of every 1.0 message and TLV, with checked arithmetic and
+  bounded allocations;
+- structural validation, plus the session rules that need only constant state (handshake
+  order, document begin and end, revisions, paint order, cost totals, features);
+- graceful rejection of malformed, truncated and unknown critical messages, and skipping
+  of unknown optional ones.
+
+Checks that need resource or document tables (font ids, the image cache, object ids,
+layers) are deferred to 2.5b and listed.
+
+Tests: conformance against `protocol/vectors` (the applicable ones); byte-at-a-time and
+randomized fragmentation; malformed input, overflow and boundary values; allocation
+failure injection at every allocation point; leak checks; GCC and Clang
+`-std=c89 -pedantic -Wall -Wextra -Werror`; ASan and UBSan; a big-endian run under
+`qemu-user`; an OpenWatcom v2 build for Windows 95 and the 486, run on the test machine;
+a libFuzzer target and differential testing against the Python codec. Resource
+measurements: code size, decoder state, peak heap per message, stack, allocation counts.
+
+### 2.5b: display tree, resource management and memory accounting
+
+The display tree for one document (arena sized from `BEGIN_DOCUMENT.cost`); the font table;
+the image table with `data_size` blocks filled directly from `IMAGE_DATA`, and the row
+callback (`ARCHITECTURE.md` §2.4); image cache and document budget accounting with
+`CACHE_OVERFLOW`, `DOCUMENT_OVERFLOW` and `OUT_OF_MEMORY`; the checks deferred by 2.5a;
+the rounding, layer and hit-testing helpers (`PROTOCOL.md` §2 and §9.6); encoders for
+client messages. Tests extend those of 2.5a with memory-limit runs (`ARCHITECTURE.md` §5).
+
+### 2.5c: minimal Win32 rendering backend and synthetic workload server
+
+- `client-win32/`: Winsock 1.1, a window, the address bar, scroll, GDI drawing of the
+  display tree, and link clicks, with instrumentation (timestamps at send and at end of
+  drawing, peak memory). It carries the OpenWatcom notice (D-025).
+- The transport layer interface and its development plaintext implementation.
+- `tools/synthetic/`: a synthetic workload server that produces documents of chosen size
+  and composition without Chromium, for repeatable tests of the client.
+
+### 2.5d: Windows 95/98 compatibility, client font metrics, rendering performance and resources
+
+**Compatibility.** The client on Windows 95 and 98 (the Pentium III test machine; a 486
+when available): Win32 APIs used and their availability on the original Windows 95, and
+the fallbacks.
+
+**Client font compatibility** (the second half of the text validation, D-046). On the test
+machine, measure the advance tables of the Windows fonts the client would declare (Arial,
 Times New Roman and Courier New TrueType at the strikes in use, and the bitmap faces),
 with GDI on the client, and compare them with the server's positions on the reference
 sites. The output:
@@ -96,27 +146,41 @@ sites. The output:
 Chromium remains authoritative for layout. Font family and size are never taken as
 evidence of compatibility.
 
-**Memory validation.** The document cost model is provisional (D-044). This milestone
+**Rendering performance and resources.** Drawing times and memory on synthetic workloads
+and recorded reference-site streams, against the budgets of `ARCHITECTURE.md` §2.5.
+
+**Memory validation.** The document cost model is provisional (D-044). This stage
 measures the client's real heap use per cost unit, per object type, on synthetic workloads
 and recorded reference-site streams. It records the results in `BENCHMARKS.md`, and
 proposes revised constants if the model is far from reality.
 
-**Acceptance:** the library passes all of its tests on every portability target, and the
-minimal client shows the synthetic documents and the reference sites (captured streams)
-in the VM, with measurements recorded.
+**Acceptance of milestone 2.5:** the library passes all of its tests on every portability
+target, and the minimal client shows the synthetic documents and the reference sites
+(captured streams) on the test machine, with measurements recorded.
 
 ## Milestone 2.6: security evaluation
 
-Decides the production secure channel (`SECURITY.md` §6, D-043): library portability and
-licensing; entropy on Windows 95/98/ME; key format, transfer and storage; memory footprint;
-handshake and throughput performance on a 486, a Pentium and a Pentium III; server-side
-support; alternatives, only if TLS 1.3 PSK-only fails. No cryptographic dependency is added
-before this milestone.
+Decides the production secure channel (`SECURITY.md` §6, D-043, D-055). No cryptographic
+dependency is added before this milestone.
 
-Both TLS 1.3 modes are evaluated, with `TLS_CHACHA20_POLY1305_SHA256` as the primary
-cipher suite: `psk_ke` (PSK only) and `psk_dhe_ke` (PSK plus X25519). **Forward secrecy
-(`psk_dhe_ke`) is preferred** if its cost fits the targets (D-051). Engineering targets,
-not protocol limits:
+1. **Library and protocol survey first** (`SECURITY.md` §6.1). At least wolfSSL, Mbed TLS,
+   BearSSL, the Noise Protocol Framework (noise-c, and a Noise layer over Monocypher or
+   TweetNaCl), and the Python server side. Complete transport implementations are
+   distinguished from primitive libraries, and existing, tested implementations are
+   preferred over writing a handshake or record protocol. Each candidate is assessed for
+   licensing under the project's MIT model, OpenWatcom feasibility and language level, a
+   486 without FPU, PSK authentication and forward secrecy, AEAD algorithms, code size,
+   RAM and stack, configurable buffers, maturity and maintenance, security review and
+   conformance vectors, and entropy needs.
+2. **Evaluation of the shortlist** (`SECURITY.md` §6.2): builds with OpenWatcom; entropy on
+   Windows 95/98/ME; key format, transfer and storage; memory footprint; handshake and
+   throughput performance on a 486, a Pentium and a Pentium III; server-side support.
+
+**Noise is evaluated alongside TLS 1.3**, not as a fallback. For TLS 1.3 both modes are
+evaluated, with `TLS_CHACHA20_POLY1305_SHA256` as the primary cipher suite: `psk_ke` (PSK
+only) and `psk_dhe_ke` (PSK plus X25519). For Noise, a PSK pattern with ephemeral X25519
+(for example `NNpsk0`) and ChaChaPoly. **Forward secrecy is preferred** if its cost fits
+the targets (D-051). Engineering targets, not protocol limits:
 
 | Measure | Target |
 |---|---|
@@ -126,7 +190,8 @@ not protocol limits:
 | Transport buffers | configurable; no duplicate copies of records; no reliance on swapping |
 
 Connections are persistent, so a slower handshake is acceptable; steady-state memory
-weighs more. Measured separately, for each mode and each CPU class: executable size;
+weighs more. Measured separately, for each shortlisted implementation, each mode and each
+CPU class: executable size;
 heap and stack use; peak handshake memory; steady-state memory; encryption and decryption
 throughput; CPU utilization and cycles per byte; handshake latency.
 

@@ -12,6 +12,12 @@ planned in `docs/SECURITY.md`.
 Every protocol change starts in this document and in `protocol/vectors/`, and only then
 goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward for this version).
 
+**Status: version 1.0 is frozen** (D-052). It is not changed for speculative reasons. A
+correction is made only when implementation work demonstrates a concrete ambiguity, defect
+or limitation, and the evidence and rationale are recorded in `docs/DECISIONS.md` first.
+Wire semantics never change silently, and the expected results in `protocol/vectors/` are
+never adjusted merely to match an implementation.
+
 ## 0. Conventions
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT",
@@ -359,9 +365,10 @@ The following rules apply to every secure channel:
   reported by the channel, never with `ERROR` or `CLIENT_ERROR`.
 
 The concrete secure channel is chosen by a security evaluation (`docs/SECURITY.md`). The
-first candidate is TLS 1.3 with an external pre-shared key, `psk_ke` only, and the cipher
-suite `TLS_CHACHA20_POLY1305_SHA256`. Until the evaluation is complete, this version
-defines no secure channel profile, and only the development channel exists.
+candidates are TLS 1.3 with an external pre-shared key and the cipher suite
+`TLS_CHACHA20_POLY1305_SHA256`, and a Noise protocol pattern with a pre-shared key
+(D-055). Until the evaluation is complete, this version defines no secure channel profile,
+and only the development channel exists.
 
 **Development plaintext channel.** Application bytes are sent directly over TCP. This
 channel provides none of the properties above.

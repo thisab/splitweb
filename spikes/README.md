@@ -42,7 +42,8 @@ packages (the TrueType parser in `textval_analyze.py` uses the standard library 
 ```sh
 .venv/bin/python spikes/m2/textval_capture.py     # all sites, or: textval_capture.py hn g1
 .venv/bin/python spikes/m2/textval_analyze.py     # prints tables, writes out/m2/report.json
-.venv/bin/python spikes/m2/fingerprint.py         # writes out/m2/fingerprint.json
+.venv/bin/python spikes/m2/fingerprint.py         # headless only; writes out/m2/fingerprint.json
+xvfb-run -a .venv/bin/python spikes/m2/fingerprint.py --headed   # also headed Chromium
 ```
 
 - `m2/textval_capture.py`: maps fonts to Liberation with kerning and ligatures off, then
@@ -53,7 +54,7 @@ packages (the TrueType parser in `textval_analyze.py` uses the standard library 
   per line and the DOMSnapshot-only pipeline.
 - `m2/fingerprint.py`: the UA and client-hint headers sent with the navigation, and
   `navigator.userAgent`, `userAgentData` and `webdriver`, with and without the configured
-  User-Agent.
+  User-Agent, for the headless shell and (with `--headed`, under Xvfb) headed Chromium.
 
 The scripts are kept as a regression check: the font size model is empirical and must be
 re-validated against each new Chromium version (D-046).
