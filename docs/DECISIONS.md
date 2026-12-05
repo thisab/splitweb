@@ -544,7 +544,8 @@ NumPy) and indirectly by Playwright (greenlet). Options:
 2. Apply the strict rule: replace Pillow and NumPy (needed again in milestone 2 for image
    resizing and dithering), and find a way around greenlet, which Playwright requires.
 
-**Status: open.**
+**Status: resolved by D-025** (accept OSI-approved licenses and well-known permissive
+licenses that are FSF-free and compatible with MIT).
 
 ## D-019 · 2026-12-05 · Image cache accounting, and images held as DIBs
 
@@ -640,3 +641,24 @@ region and its descendants' regions are still sent, as clickable areas over the 
 descendant object would be drawn twice (seen on the Discourse banner in milestone 0).
 Regions draw nothing, so keeping them costs no fidelity, and the bitmapped content stays
 clickable.
+
+## D-025 · 2026-12-05 · Accepted dependency licenses
+
+**Decision.** A dependency is accepted if its license is **OSI-approved**, or a
+**well-known permissive license** that is FSF-free and compatible with MIT, such as
+MIT-CMU, PSF-2.0 or CC0-1.0. Non-free licenses are rejected. Code under licenses
+incompatible with MIT (GPL, LGPL) is never copied into the repository. Pillow (MIT-CMU),
+greenlet (MIT AND PSF-2.0) and NumPy (which bundles CC0-1.0 parts) are accepted.
+
+**OpenWatcom notice.** Milestone 2.5 implements the D-018 conditions for client binaries:
+a notice in the client's About box that the OpenWatcom runtime source is available under
+the OWPL 1.0 (with the Open Watcom v2 URL), the same notice as a line in README.md, and
+the OWPL license text shipped next to the client binary.
+
+**Alternatives.** Strict OSI approval only. That would exclude Pillow and NumPy, both needed
+for image work in milestone 2, and greenlet, which Playwright requires.
+
+**Rationale.** These licenses grant the same freedoms as OSI-approved permissive licenses,
+and they impose no conditions incompatible with MIT. The goal of the rule is a fully free
+dependency tree that never pulls copyleft code into the repository; strict OSI listing is a
+proxy for that, not the goal itself.
