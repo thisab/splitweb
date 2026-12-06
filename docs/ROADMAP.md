@@ -125,6 +125,17 @@ sinks with row spans, memory accounting before allocation, and workloads derived
 reference extractions. Memory tests run with a shared capped allocator at 2, 4 and 8 MiB
 on the development host and on the physical test machine.
 
+**Status (2026-12-06).** Done and reviewed: the session and document storage (D-065 to
+D-069, D-073), the reference correction D-074, the rendering helpers (D-075) and the
+decision to keep exact frame-buffer growth (D-076). Done: the client message encoders
+(D-070), reproducing the client-to-server vectors byte for byte. All 15 server-to-client
+vectors match their complete expected descriptions through the session; the
+differential test against the Python reference, the fragmentation, truncation,
+allocation-failure and budget tests, the sanitizers, the big-endian build and the
+OpenWatcom builds pass, and the Win32 test program passes on the Pentium III. Remaining:
+the memory measurements of the 2, 4 and 8 MiB profiles on the host and the test machine
+(`tests/sw_mem.c`), their record in `docs/BENCHMARKS.md`, and the milestone review.
+
 ### 2.5c: minimal Win32 rendering backend and synthetic workload server
 
 - `client-win32/`: Winsock 1.1, a window, the address bar, scroll, GDI drawing of the
