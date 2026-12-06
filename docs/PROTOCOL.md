@@ -1016,6 +1016,22 @@ interleaved. This bounds the queue but does not remove head-of-line blocking in 
 data already in socket buffers or on the network arrives before a later document, and
 G − R bounds that amount. The client chooses its credit with this in mind.
 
+**Scheduling.** Sending download messages only between documents is a deliberate
+simplification, with these consequences:
+- A document is never held back by a download. Waiting for credit stops only
+  `DOWNLOAD_DATA`; documents, `PING`, `PONG` and `ERROR` are sent regardless.
+- A download pauses while a document is being sent and resumes after its
+  `END_DOCUMENT`. Documents are bounded by the client's limits, so the pause is bounded.
+- Requests (`NAVIGATE`, `CLICK`, `RESIZE`, `BACK`, `FORWARD`, `RELOAD`, `STOP`) are handled
+  while a download is open and do not close it; the download continues across document
+  replacement.
+- `STOP` and `DOWNLOAD_CANCEL` are independent: neither waits for the other, for credit
+  or for a document, and neither withdraws a document already begun. The server waits
+  for the client only for credit, and the client never waits for download data before
+  answering or sending anything, so no circular wait can arise.
+- A larger credit makes a transfer faster and lets more download data sit in the
+  connection ahead of a later document.
+
 **Offers.** The server SHOULD keep an offer that the client has not answered open for at
 least 5 minutes, since the user chooses a destination meanwhile.
 
