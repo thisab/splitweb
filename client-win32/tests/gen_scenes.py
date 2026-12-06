@@ -485,8 +485,22 @@ def main():
         ts += ([] if k == 0 else ["next"]) + ["compare"] + walk + ["scrollby 2000", "compare"] + walk
     ts += ["mem end", "quit"]
     scripts["TS.TXT"] = ts
+    # TA: the address bar's rules (D-078), typed and entered
+    scripts["TA.TXT"] = [
+        "info", f"size {VW} {VH}",
+        "type   http://scene.invalid/rects  ", "status Done: local fixture", "expect ok",
+        "type http://scene.invalid/r\\x81", "status does not define",
+        "type http://scene.invalid/\\x9D", "status does not define",
+        "type http://scene.invalid/a\\x09b", "status control character",
+        "type http://scene.invalid/\\x7F", "status control character",
+        "type http://scene.invalid/caf\\xE9", "status No local fixture for http://scene.invalid/caf\xe9",
+        "typelen 2048", "status No local fixture for http://scene.invalid/aaa",
+        "typelen 2049", "status too long: 2049 bytes",
+        "typelen 4095", "status too long",
+        "type http://scene.invalid/text", "status Done: local fixture",
+        "quit"]
     for name, lines in scripts.items():
-        (out / name).write_text("\r\n".join(lines) + "\r\n")
+        (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     ini = ["[fixtures]"] + [f"f{i + 1}={u} {f}" for i, (u, f) in enumerate(fixtures)]
     (out / "SPLITWEB.INI").write_text("\r\n".join(ini) + "\r\n")
     (out / "PROBES.JSN").write_text(json.dumps(shots.shots, indent=1))

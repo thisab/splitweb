@@ -14,6 +14,9 @@
  *   wshot NAME        the viewport as the window shows it, as NAME: from the
  *                     screen, or from the shadow where the screen cannot be
  *                     read back
+ *   type TEXT         the address bar, then Enter (\xHH: a byte)
+ *   typelen N         an address of N bytes in the address bar, then Enter
+ *   status TEXT       the status strip must contain TEXT
  *   shadow            keep a shadow of the window: every copy to it, and
  *                     every scroll, mirrored in a bitmap (D-083)
  *   scrollmode full|copy  scroll by full repaint, or by ScrollWindowEx
@@ -499,6 +502,17 @@ static char *word(char **p)
     return a;
 }
 
+static int hexval(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
 static long num(char **p)
 {
     char *w = word(p);
@@ -589,6 +603,39 @@ static void run(char *line)
         else
             log_line("wshot: %s from the %s, viewport %dx%d, sy %ld, sx %ld", name,
                      src == SRC_SCREEN ? "screen" : "shadow", G.vw, G.vh, (long)G.sy, (long)G.sx);
+    } else if (!lstrcmpA(cmd, "type") || !lstrcmpA(cmd, "typelen")) {
+        /* the address bar, then Enter: type TEXT (\xHH escapes) or
+         * typelen N (an address of N bytes) */
+        static char text[SWW_EDIT_MAX + 1];
+        int k = 0;
+        if (cmd[4] == 'l') {
+            long len = num(&p);
+            const char *head = "http://scene.invalid/";
+            while (head[k] && k < len && k < SWW_EDIT_MAX - 1) {
+                text[k] = head[k];
+                k++;
+            }
+            while (k < len && k < SWW_EDIT_MAX - 1)
+                text[k++] = 'a';
+        } else {
+            while (*p && k < SWW_EDIT_MAX) {
+                if (p[0] == '\\' && p[1] == 'x' && hexval(p[2]) >= 0 && hexval(p[3]) >= 0) {
+                    text[k++] = (char)(hexval(p[2]) * 16 + hexval(p[3]));
+                    p += 4;
+                } else {
+                    text[k++] = *p++;
+                }
+            }
+        }
+        text[k] = 0;
+        SetWindowTextA(G.addr, text);
+        SendMessageA(G.addr, WM_KEYDOWN, VK_RETURN, 0);
+        doc_feed(1);
+        UpdateWindow(G.view);
+    } else if (!lstrcmpA(cmd, "status")) {
+        /* the status strip must contain TEXT */
+        if (!strstr(G.status_text, p))
+            fail("status: the status strip does not show the expected text");
     } else if (!lstrcmpA(cmd, "shadow")) {
         if (!shadow_make())
             fail("shadow: not created");
