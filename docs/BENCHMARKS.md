@@ -387,8 +387,19 @@ records of each paint (D-084).
 Before D-084, a full repaint under the 2 MiB profile took up to 29 ms (25 bands, each
 walking every record); with it, 4.7 ms for the same page.
 
+**Manual visual check.** On the same machine, the client was used by hand on the
+physical display with the local fixtures: the browser window and address bar, fixture
+navigation, rectangles, borders, the declared fonts and windows-1252 characters, RGB555
+images, FIXED and STICKY layers, and the synthetic page S09 (two columns, headings,
+paragraphs, navigation links, images) rendered correctly, and the address bar showed each
+document's URL (after D-085). This is an observation by a person, not a measurement.
+
+In a later regression run (D-085) the display could be read back, and the 29 window
+checks of T1 compared the real screen, all identical; whether the display can be read
+back depends on its state, which these runs do not control.
+
 **Not established by these runs:** that the display driver's screen copy is right on
-the screen (this display cannot be read back; the window checks compare a shadow of
+the screen in every state (this display cannot be read back; the window checks compare a shadow of
 what the window was given, D-082 and D-083); timings on a 486DX-class CPU or with other
 display drivers and color depths; Windows 95; GDI and USER memory inside Windows;
 memory or timings with a real server.

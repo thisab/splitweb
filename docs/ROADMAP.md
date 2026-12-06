@@ -12,7 +12,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2 | Server | in progress: positioning accuracy and fingerprint done (D-046 to D-049) |
 | 2.5a | libsplitweb: framing, decoding and structural validation | completed (physical Windows 98 SE run and big-endian run passed; `docs/BENCHMARKS.md`) |
 | 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
-| 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | in progress: phase A built, under review |
+| 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | in progress: phase A accepted, phase B |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
@@ -148,8 +148,8 @@ acceptance for the stage (D-078):
   hit testing and link clicks (logged). A test mode that renders synthetic scenes and the
   2.5b workloads, writes screenshots collected through W9xRunner, and records timings,
   memory and GDI object counts. Full repainting first; `ScrollWindowEx` after.
-  *Status:* built and run on the Pentium III test machine (D-082 to D-084,
-  `docs/BENCHMARKS.md`); under review.
+  *Status:* accepted (D-082 to D-085, `docs/BENCHMARKS.md`), including a manual visual
+  check on the physical Windows 98 SE machine.
 - **Phase B, network.** The transport interface and its explicitly selected plaintext
   development implementation (no cryptography, no fallback); Winsock 1.1; `HELLO`,
   `NAVIGATE`, `BACK`, `CLICK`, `RESIZE`, `PING` and `PONG`; `tools/synthetic/`, a
