@@ -233,7 +233,13 @@ host's firewall blocks the port, allow TCP port 8091 from the test machine's add
 
 In network mode every address goes to the server: Enter and Go send `NAVIGATE`, a click
 on a link sends `CLICK`, Back sends `BACK`, and the address bar shows the URL the server
-announces. Forward, Reload and Stop are disabled until protocol 1.1. The status strip
+announces. The client offers protocol 1.1: it sends its preamble, waits for the server's,
+and then sends `HELLO`, listing NAVIGATION_CONTROLS and DOWNLOADS only if the server
+accepted 1.1 (§6.4, D-088). With NAVIGATION_CONTROLS, Forward and Reload are enabled once a
+document has arrived and send `FORWARD` and `RELOAD`; Stop is enabled while a request has
+no answer or a document is arriving, and sends `STOP`. After a `STOP` that has nothing to
+complete, the address bar shows the shown document's URL again. With a 1.0 server the
+session is 1.0 and the three buttons stay disabled. The status strip
 reports connecting, receiving, done, server errors and every disconnection with its
 reason; after a disconnection the last page stays shown and the next navigation
 reconnects with a new session.
@@ -242,12 +248,18 @@ reconnects with a new session.
 
 ## Downloads (protocol 1.1)
 
-*Specified (PROTOCOL.md §10.8, D-087); implemented in phase C of milestone 2.5c.*
+*PROTOCOL.md §10.8 (D-087), implemented in phase C of milestone 2.5c (D-088):
+`client-win32/src/dl.c` and `dlname.c`.*
 
 - **No silent saves.** Every `DOWNLOAD_OFFER` opens the Save dialog
   (`GetSaveFileNameA`, with `OFN_OVERWRITEPROMPT`), after the decoder has returned to the
   message loop, never from inside it. The user chooses the destination; cancelling the
-  dialog declines the offer. A known size of 4 GiB or more is declined without a dialog.
+  dialog declines the offer. A known size of 4 GiB or more is declined without a dialog,
+  and `max_size` is 2³² − 1, so an unknown size ends with TOO_LARGE at that limit.
+  `COMDLG32.DLL` is loaded when first needed; without it offers are declined. Documents
+  and keepalive go on while the dialog is open, and when it closes the offer is checked
+  again: if the server withdrew it meanwhile, the choice is ignored. A navigation answered
+  with an offer instead of a document leaves the shown document and its URL in place.
 - **Suggested name.** The `filename` of the offer is only the dialog's default, cleaned
   as follows:
   1. Keep only what follows the last `\`, `/` or `:` (no path components).
@@ -262,19 +274,23 @@ reconnects with a new session.
 
   If nothing valid remains, the default is `download.bin`. The name the user then types
   is the user's choice. These rules are implemented in Splitweb itself.
-- **Partial file.** Data is written to a new file next to the destination, created with
-  `CREATE_NEW` under a unique name, so no existing file is ever overwritten. Writes are
-  small and synchronous; credit is granted only for bytes written (16 KiB initial, topped
-  up after each 8 KiB).
+- **Partial file.** Data is written to a new file next to the destination, `DEST.part`
+  (or `.part2` … `.part99` if taken), created with `CREATE_NEW`, so no existing file is
+  ever overwritten. Writes are small and synchronous; credit is granted only for bytes
+  written (16 KiB initial, topped up after each 8 KiB).
 - **Completion.** If the destination does not exist, the partial file is renamed to it
   with `MoveFile`. If it exists (the user confirmed overwriting), it is first moved aside
-  to a unique name, the partial file is moved into place and the old file is deleted. If a
+  to `DEST.old` (or `.old2` …), the partial file is moved into place and the old file is
+  deleted. A destination that appeared after the dialog is not replaced. If a
   step fails, what can be undone is undone, and the downloaded data stays in the partial
   file, which is reported. `MoveFileEx` is not implemented on Windows 95 and 98, and
   `ReplaceFile` does not exist there.
 - **Cancellation and failure.** A cancellation by the user deletes the partial file that
-  this download created, and nothing else. A write failure or a lost connection keeps
-  the partial file and reports it as incomplete. There is no resume.
+  this download created, and nothing else. A write failure, a failure on the server or a
+  lost connection keeps the partial file and reports it as incomplete (an empty one is
+  deleted). There is no resume.
+- **Progress.** The status strip shows the file, the bytes received and the percentage,
+  at most every 250 ms, with a Cancel button.
 - Downloaded files are never opened or executed by the client.
 - Memory: the download state is constant in size; data goes from the input buffer to
   the file without another copy, and nothing grows with the size of the file.
@@ -288,6 +304,9 @@ reconnects with a new session.
   Milestone 2.5d measures the client's actual bytes per cost unit on the reference sites,
   and the INI defaults for `document_budget` are derived from that measurement.
 - No allocation proportional to page size beyond the display tree and the image cache.
+- Downloads: about 2 KiB of static state (the cleaned name, the URL shown, three paths)
+  and no heap allocation; a 100 MB transfer on the test machine left the heap and the
+  committed memory unchanged (docs/BENCHMARKS.md).
 - Network buffers are static: 4 KiB of input (shared with fixture input), 8 KiB of
   output, 1 KiB for the name lookup and 2 KiB for a navigation waiting for the session,
   15 KiB in all. The system's socket buffers are not counted.

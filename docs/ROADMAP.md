@@ -12,7 +12,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2 | Server | in progress: positioning accuracy and fingerprint done (D-046 to D-049) |
 | 2.5a | libsplitweb: framing, decoding and structural validation | completed (physical Windows 98 SE run and big-endian run passed; `docs/BENCHMARKS.md`) |
 | 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
-| 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | in progress: phases A and B accepted; phase C specification under review |
+| 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | in progress: phases A and B accepted; phase C implemented, awaiting review |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
@@ -161,6 +161,10 @@ acceptance for the stage (D-078):
   NAVIGATION_CONTROLS feature (Forward, Reload, Stop) and DOWNLOADS (D-081), with the
   save dialog, progress and cancellation, tested against the synthetic server, including
   one transfer much larger than the client's memory budget.
+  *Status:* implemented (D-087, D-088), awaiting review: specification, vectors, Python
+  reference, libsplitweb, synthetic server and Win32 client; validated on the physical
+  Windows 98 SE machine, including one 100 MB download with the client's memory unchanged
+  (`docs/BENCHMARKS.md`).
 
 Real Chromium navigation and downloads are part of the server (milestone 2).
 

@@ -2358,3 +2358,47 @@ Granting credit only for stored bytes bounds memory and queued data on both ends
 the same bound limits how much download data can sit in TCP ahead of a document. The
 rename sequence keeps the old content in at least one file at every step on systems
 without an atomic replace.
+
+## D-088 · 2026-12-06 · Win32 client: protocol 1.1 controls and downloads (2.5c phase C)
+
+**Decision.** Phase C implements D-087 in the Win32 client with these details, which the
+specification and the client profile leave open.
+- **Handshake.** The client sends its preamble alone and sends `HELLO` when the decoder
+  reports the server's preamble, listing NAVIGATION_CONTROLS and DOWNLOADS only when the
+  server accepted minor 1 (§6.4). The decoder's `offered` set is the one actually sent,
+  so `HELLO_ACK` is checked against it. Local fixtures stay 1.0 sessions, and the fixture
+  and workload generators write a 1.0 preamble explicitly.
+- **Buttons.** Forward and Reload are enabled once a document has arrived in a session
+  with NAVIGATION_CONTROLS (the client keeps no history, and a `FORWARD` without a next
+  entry is ignored by the server); Stop while a request has no answer or a document is
+  being received. With a 1.0 server they stay disabled and nothing is sent.
+- **Address bar.** After `STOP` with nothing being received, and when a navigation is
+  answered with `DOWNLOAD_OFFER` instead of a document, the address bar shows the URL of
+  the document shown again, and the request counts as answered.
+- **File names.** The partial file is `DEST.part` (then `.part2` … `.part99`), created
+  with `CREATE_NEW`; an existing destination is moved aside to `DEST.old` (then `.old2`
+  …) during replacement. Names stay visible to the user and next to the destination.
+- **Empty partial files.** A failure keeps the partial file, except an empty one, which
+  is deleted: it holds nothing to keep, and it belongs to the download.
+- **Save dialog.** `COMDLG32.DLL` is loaded when the first offer needs it, like
+  `WSOCK32.DLL` (D-086), and `OPENFILENAMEA` is given at its Windows 95 size of 76 bytes,
+  checked when compiling. If the DLL is missing, offers are declined. A lost connection
+  appends what happened to the download to the "Disconnected" status.
+- **Tests.** In test mode the script answers offers (save, decline, no answer) instead
+  of the dialog, and one mode opens the real dialog and fills it from a timer, so the
+  dialog itself is exercised on the test machine. A write failure is simulated in test
+  mode only; real disk-full conditions are not provoked on the test machine.
+- **Host tools.** The reference gains `StreamDecoder`, an incremental form of
+  `decode_stream`, so the synthetic-server checker validates streams of any length (the
+  100 MB transfer) in bounded memory.
+
+**Alternatives.** One temporary name per directory (`~SWDLnnn.TMP`), hidden from the
+user's view of what the partial file belongs to; `GetTempFileNameA`, which creates the
+file under a name the client does not choose; keeping empty partial files; linking
+`COMDLG32.DLL` statically; driving the dialog only in manual tests.
+
+**Rationale.** The rules follow the client profile and PROTOCOL.md §10.7–10.8; the
+details choose the simplest behaviour that is visible to the user and testable on the
+target. Run-time loading keeps the import table at the three system DLLs the checks
+allow. Driving the real dialog from the script was the only way to check, on Windows 98,
+the structure size and the returned path without an observer.

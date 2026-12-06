@@ -498,3 +498,79 @@ implementation), a 486DX-class CPU (input calls of tens of milliseconds here may
 several times longer there, which the slice size bounds but does not measure), links
 slower than the fragmented case, packet loss, or the secure transport. Screen
 comparisons depend on the display allowing read-back, which these runs do not control.
+
+## Win32 client, phase C (milestone 2.5c), 2026-12-06
+
+Protocol 1.1 in the client (D-087, D-088): Forward, Reload and Stop, and downloads,
+against the synthetic server, on the Pentium III of phases A and B.
+
+### Method
+
+- **Program.** `SPLITWEB.EXE` 0.3-2.5cC, 113 152 bytes, SHA-256
+  `46101e0b1ee7147160b4a8c9cdd1b9a07b924ad2e97ab07c232e1ee020ca863c`. New imports
+  `MoveFileA`, `GetFileAttributesA`, `lstrcatA`, `IsWindowEnabled`, `GetDlgItem` and
+  `GetLastActivePopup`, all on the project's Windows 95 list; `GetSaveFileNameA` is
+  resolved from `COMDLG32.DLL` at run time. Nothing beyond the 486 and 387 instruction
+  sets (`make check`, which also runs the host test of the file-name rules, 36 cases).
+- **Server.** `tools/synthetic/server.py --plaintext --ping-interval 2` on the LAN host;
+  `--minor 0` to act as a 1.0 server. Download content is a pattern of the offset, so
+  each file's CRC-32 is known in advance (`tests/gen_net.py`).
+- **Scripts.** NC: Back, Forward, Reload, the button states, a `FORWARD` with no next
+  entry, `STOP` and `RELOAD` during a 5 s load. NV: the same client against a 1.0 server.
+  ND: downloads complete with a known and an unknown size, declined, two suggested names
+  (path and device), cancelled at 20 000 bytes, failed by the server after 3 000 bytes, a
+  simulated write failure at byte 10 000, replacing an existing file, a partial name
+  already taken, 4 GiB announced, an offer left to expire, a 3 MB download while a page
+  is requested, the real Save dialog answered by the script, and a connection closed
+  during a 30 MB download. NL: one 100 000 000-byte download. N1 and T1 of phases A and B
+  as regressions. Each file is checked by size and CRC-32 on the test machine.
+- **Host checks** of the server (`tools/synthetic/check.py`, loopback): every download
+  kind, cancellation with data in flight, stalled credit, `max_size`, a second offer
+  while one runs, a download across five documents, the navigation controls, a 1.0
+  session, fragmented writes, and one 100 000 000-byte transfer. Peak RSS by
+  `/usr/bin/time`, one process at a time.
+
+### Results
+
+Host: every check reported 0 problems. The 100 MB transfer took 0.4 s on loopback with
+equal CRC-32 at both ends (`1b869dea`); peak RSS was 18.5 MB for the checker and 23 MB
+for the server, the same as for small transfers.
+
+Pentium III, Windows 98 SE: N1, NC, NV, ND, NL and T1 (20 probed shots) ended with 0
+errors, 0 bytes live in the program's heap and 0 GDI objects live; every window
+comparison was identical.
+
+- **Negotiation.** With the 1.1 server: protocol 1.1, features STICKY_LAYERS,
+  IMAGE_STRETCH, NAVIGATION_CONTROLS and DOWNLOADS. With `--minor 0`: protocol 1.0, the
+  two 1.0 features, Forward, Reload and Stop disabled and nothing sent for them.
+- **Navigation controls.** FORWARD and RELOAD brought the expected documents; the
+  ignored FORWARD brought nothing and changed nothing; STOP during the slow load left the
+  shown document and its URL, and RELOAD during it brought the last document again.
+- **Downloads (ND).** Every saved file had the expected size and CRC-32; the cancelled
+  download left no file, the failed one a 3 000-byte partial file with the right
+  content, the write failure a partial file and no destination; replacement left no
+  `.old` file; a taken `.part` name was skipped and left intact; the 4 GiB offer was
+  declined without asking; the expired offer was reported as withdrawn; the page
+  requested during the 3 MB download arrived and the file was complete. The real Save
+  dialog opened with the Windows 95 structure size and returned the typed path. The
+  closed connection kept 1 277 952 bytes in the partial file and said so. The program's
+  heap live after the downloads equalled its value before them.
+- **100 MB (NL).** 100 000 000 bytes in 32.6 s, about 3 000 KiB/s, CRC-32 `1b869dea`.
+
+| | Before | After |
+|---|---|---|
+| Program heap, live / peak | 206 674 / 208 178 B | 206 674 / 208 178 B |
+| Library charged, live / peak | 203 952 / 205 464 B | 203 952 / 205 464 B |
+| Committed private | 1 944 KiB | 1 944 KiB |
+| System available physical (system-wide) | 169 400 KiB | 129 616 KiB |
+
+  The fall in available physical memory is the system's file cache, which holds part
+  of the written file; the process's own memory did not change. During the transfer the
+  longest input call took 7.4 ms over 37 449 calls, and a 50 ms timer was at most 81 ms
+  late (507 probes), so the window stayed responsive.
+
+**Not established by these runs:** Windows 95 and a 486DX-class CPU (compatibility
+targets, not tested on hardware in this phase); a real disk-full condition (simulated
+only); the overwrite confirmation of the Save dialog (the automated run chose a new
+name; replacement was tested through the script's answer); downloads over 4 GiB, which
+this client refuses by design; packet loss and slow links.
