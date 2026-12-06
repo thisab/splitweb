@@ -53,7 +53,7 @@ def px(v):
 class Stream:
     def __init__(self, fmt="rgb555", features=(2, 3)):
         self.fmt = FMT[fmt]
-        self.out = bytearray(P.server_preamble())
+        self.out = bytearray(P.server_preamble(minor=0))   # fixtures are 1.0 sessions
         tl = [P.encode_tlv(P.T_FEATURES, {"features": list(features)})] if features else []
         self.frame({"op": P.HELLO_ACK, "session_id": 1, "max_message": 65536, "ping_interval": 30,
                     "charset": 1, "pixel_format": self.fmt, "tlvs": tl})
