@@ -1043,4 +1043,86 @@ typedef struct sw_hit {
 
 int sw_hit_test(const sw_doc *d, sw_i32 sy, sw_i32 c, sw_i32 r, sw_hit *hit);
 
+/* ============================================================= encoders
+ * Client messages (D-070): the preamble (6.3), HELLO and its capability
+ * TLVs (5, 6.4), NAVIGATE, CLICK, RESIZE, BACK, CLIENT_ERROR, PING and PONG
+ * (10). A writer appends to a caller buffer; it never allocates.
+ *
+ * Every function checks its arguments against the protocol's ranges. On the
+ * first error the writer records it and ignores later calls. When the
+ * buffer is too small, nothing past its end is written but w->len keeps
+ * counting, so after the calls it holds the size needed (SW_W_SPACE). Use
+ * the bytes only when sw_w_status returns SW_OK. */
+
+#define SW_W_SPACE    3   /* the buffer is too small: w->len bytes needed */
+#define SW_W_RANGE    4   /* an argument is outside its protocol range */
+#define SW_W_TOO_BIG  5   /* a frame larger than the peer's max_message, or a
+                             field longer than its length type */
+#define SW_W_STATE    6   /* frame or TLV calls out of order */
+
+typedef struct sw_writer {
+    sw_u8 *p;
+    sw_u32 cap;               /* bytes available at p */
+    sw_u32 len;               /* bytes appended (or needed) so far */
+    sw_u32 max_message;       /* the peer's limit for one frame, header
+                                 included; 8192 until HELLO_ACK (6.4, 5.6) */
+    sw_u32 frame, tlv;        /* offsets of the open frame and TLV */
+    sw_u16 font_charset;      /* open FONT: its charset, strikes still due */
+    sw_u16 strikes_left;
+    sw_u8 in_frame, in_tlv, in_font;
+    sw_u8 err;                /* 0 or SW_W_* */
+} sw_writer;
+
+void sw_w_init(sw_writer *w, sw_u8 *buf, sw_u32 cap, sw_u32 max_message);
+int sw_w_status(const sw_writer *w);      /* SW_OK or SW_W_* */
+
+/* Primitives (little-endian), for TLVs the helpers below do not cover. */
+void sw_w_u8(sw_writer *w, sw_u8 v);
+void sw_w_u16(sw_writer *w, sw_u16 v);
+void sw_w_u32(sw_writer *w, sw_u32 v);
+void sw_w_bytes(sw_writer *w, const sw_u8 *p, sw_u32 n);
+/* A frame: header, payload written in between, length set at the end. */
+void sw_w_frame_begin(sw_writer *w, sw_u16 opcode);
+void sw_w_frame_end(sw_writer *w);
+/* A TLV entry inside a frame (5.1). */
+void sw_w_tlv_begin(sw_writer *w, sw_u16 type);
+void sw_w_tlv_end(sw_writer *w);
+
+/* The client preamble (6.3). */
+void sw_enc_preamble(sw_writer *w, sw_u8 major, sw_u8 minor);
+
+/* HELLO: sw_w_frame_begin(w, SW_OP_HELLO), the TLVs, sw_w_frame_end(w). */
+void sw_tlv_viewport(sw_writer *w, sw_u16 width, sw_u16 height);
+void sw_tlv_pixel_formats(sw_writer *w, const sw_u8 *formats, sw_u16 count);
+void sw_tlv_palette(sw_writer *w, const sw_u8 *rgb, sw_u16 count);   /* count x r,g,b */
+void sw_tlv_charsets(sw_writer *w, const sw_u16 *charsets, sw_u16 count);
+void sw_tlv_limits(sw_writer *w, sw_u32 max_message, sw_u32 image_cache,
+                   sw_u32 document_budget);
+/* FONT (5.7): begin, then strike_count strikes, then sw_w_tlv_end. A strike
+ * table is given as on the wire: table 1, 256 ufx16 (512 bytes); table 2,
+ * entries x (u32 code point, ufx16), ascending. */
+void sw_tlv_font_begin(sw_writer *w, sw_u16 face_id, sw_u8 style, sw_u8 flags,
+                       sw_u16 charset, const char *family, sw_u16 strike_count);
+void sw_tlv_font_strike(sw_writer *w, sw_u16 size, sw_i32 ascent, sw_i32 descent,
+                        sw_u8 table, const sw_u8 *data, sw_u16 entries);
+void sw_tlv_peer_info(sw_writer *w, const char *name, const char *platform);
+void sw_tlv_features(sw_writer *w, const sw_u16 *ids, sw_u16 count);
+/* Already encoded TLV entries, such as the client's FONT list kept for the
+ * session (sw_session_params.fonts): checked as a TLV list, then copied. */
+void sw_tlv_list(sw_writer *w, const sw_u8 *tlvs, sw_u32 len);
+
+/* Session messages (10). NAVIGATE checks the URL against the session
+ * charset (3.1) when the charset is defined. */
+void sw_enc_navigate(sw_writer *w, sw_u16 charset, const sw_u8 *url, sw_u32 len);
+void sw_enc_click(sw_writer *w, sw_u32 revision, const sw_hit *hit);
+void sw_enc_click_at(sw_writer *w, sw_u32 revision, sw_u32 layer_id, sw_i32 x, sw_i32 y,
+                     sw_u8 button);
+void sw_enc_resize(sw_writer *w, sw_u16 width, sw_u16 height);
+void sw_enc_back(sw_writer *w);
+void sw_enc_ping(sw_writer *w, sw_u32 token);
+void sw_enc_pong(sw_writer *w, sw_u32 token);
+/* CLIENT_ERROR (10.6): only the codes a client sends (1, 2, 8, 9, 10, 11);
+ * the fatal flag follows the code. message is ascii, NULL for none. */
+void sw_enc_client_error(sw_writer *w, sw_u16 code, sw_u32 subject, const char *message);
+
 #endif /* SPLITWEB_H */

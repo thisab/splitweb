@@ -1044,6 +1044,270 @@ static void test_render_document(void)
     CHECK(ta.live == 0 && ta.errors == 0, "render document: no leak");
 }
 
+/* ------------------------------------------------------------- encoders */
+
+static const sw_vector *vector_named(const char *prefix)
+{
+    int i;
+    for (i = 0; i < sw_vector_count; i++)
+        if (strncmp(sw_vectors[i].name, prefix, strlen(prefix)) == 0)
+            return &sw_vectors[i];
+    return 0;
+}
+
+/* The writer's bytes equal the vector's, byte for byte. */
+static void check_vector_bytes(const char *prefix, const sw_writer *w)
+{
+    const sw_vector *v = vector_named(prefix);
+    int same = v && sw_w_status(w) == SW_OK && w->len == v->bin_len
+               && memcmp(w->p, v->bin, v->bin_len) == 0;
+    CHECK(same, prefix);
+    if (!same && v) {
+        unsigned long i = 0;
+        while (i < w->len && i < v->bin_len && w->p[i] == v->bin[i])
+            i++;
+        printf("  %s: status %d, %lu bytes (want %lu), first difference at %lu\n", prefix,
+               sw_w_status(w), (unsigned long)w->len, v->bin_len, i);
+    } else if (same && !quiet) {
+        printf("  encoder %-28s ok\n", v->name);
+    }
+}
+
+static void fill_u16(unsigned char *t, int from, int n, unsigned v)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        put16le(t + 2 * (from + i), v);
+}
+
+static void test_encoders(void)
+{
+    static unsigned char buf[4096], tab_a[512], tab_f[512];
+    static const unsigned char pal16[48] = {
+        0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x80, 0x00, 0x80, 0x80, 0x00,
+        0x00, 0x00, 0x80, 0x80, 0x00, 0x80, 0x00, 0x80, 0x80, 0xc0, 0xc0, 0xc0,
+        0x80, 0x80, 0x80, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0xff, 0xff, 0x00,
+        0x00, 0x00, 0xff, 0xff, 0x00, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff };
+    static const unsigned char fmt01[3] = { SW_PF_PAL8, SW_PF_RGB565, SW_PF_RGB555 };
+    static const unsigned char fmt05[1] = { SW_PF_RGB565 };
+    static const sw_u16 cs01[2] = { 1, 4 }, cs05[2] = { 6, 1 };
+    static const sw_u16 ft01[4] = { 1, 2, 3, 4 }, ft05[2] = { 4, 0x8003 };
+    static const unsigned char plat01[3] = { 1, 2, 3 }, plat05[1] = { 5 };
+    static const unsigned char bad_tlv[13] = {
+        1, 0, 4, 0, 0, 0, 0x20, 0x03, 0x58, 0x02,     /* VIEWPORT 800x600 */
+        2, 0, 50 };                                   /* truncated header */
+    static const unsigned char bad_list[9] = { 2, 0, 50, 0, 0, 0, 1, 1, 0 };
+    sw_writer w;
+    sw_hit hit;
+    unsigned long cap;
+    int ok;
+
+    /* 01: preamble 1.0 and a full HELLO */
+    fill_u16(tab_a, 0, 256, 0xFFFF);
+    put16le(tab_a + 2 * 32, 284);              /* 4.4375 */
+    put16le(tab_a + 2 * 65, 683);              /* 10.671875 */
+    fill_u16(tab_f, 0, 256, 0xFFFF);
+    put16le(tab_f + 2 * 32, 512);
+    fill_u16(tab_f, 48, 10, 512);
+    sw_w_init(&w, buf, sizeof(buf), 65536);
+    sw_enc_preamble(&w, 1, 0);
+    sw_w_frame_begin(&w, SW_OP_HELLO);
+    sw_tlv_viewport(&w, 800, 600);
+    sw_tlv_pixel_formats(&w, fmt01, 3);
+    sw_tlv_palette(&w, pal16, 16);
+    sw_tlv_charsets(&w, cs01, 2);
+    sw_tlv_limits(&w, 65536UL, 4194304UL, 262144UL);
+    sw_tlv_font_begin(&w, 1, 0, 1, 1, "Arial", 1);
+    sw_tlv_font_strike(&w, 16, 927, 194, 1, tab_a, 0);
+    sw_w_tlv_end(&w);
+    sw_tlv_font_begin(&w, 2, 1, 0, 1, "Fixedsys", 1);
+    sw_tlv_font_strike(&w, 15, 768, 192, 1, tab_f, 0);
+    sw_w_tlv_end(&w);
+    sw_tlv_peer_info(&w, "splitweb-refclient 0.1", "linux");
+    sw_tlv_features(&w, ft01, 4);
+    sw_w_tlv_begin(&w, 0x7123);
+    sw_w_bytes(&w, plat01, 3);
+    sw_w_tlv_end(&w);
+    sw_w_frame_end(&w);
+    check_vector_bytes("01_", &w);
+
+    /* every smaller buffer: nothing written past it, the size needed kept */
+    ok = 1;
+    for (cap = 0; cap < 1200 && ok; cap += 7) {
+        static unsigned char small[1200];
+        sw_writer s;
+        memset(small, 0xAA, sizeof(small));
+        sw_w_init(&s, small, cap, 65536);
+        sw_enc_preamble(&s, 1, 0);
+        sw_w_frame_begin(&s, SW_OP_HELLO);
+        sw_tlv_palette(&s, pal16, 16);
+        sw_tlv_font_begin(&s, 1, 0, 1, 1, "Arial", 1);
+        sw_tlv_font_strike(&s, 16, 927, 194, 1, tab_a, 0);
+        sw_w_tlv_end(&s);
+        sw_w_frame_end(&s);
+        if (s.len > cap) {
+            if (sw_w_status(&s) != SW_W_SPACE || small[cap] != 0xAA || s.len != 8 + 6 + 56 + 543)
+                ok = 0;
+        } else if (sw_w_status(&s) != SW_OK) {
+            ok = 0;
+        }
+    }
+    CHECK(ok, "encoder: short buffers report the size needed and stay in bounds");
+
+    /* 04: a 2.1 preamble, then an empty HELLO frame */
+    sw_w_init(&w, buf, sizeof(buf), 65536);
+    sw_enc_preamble(&w, 2, 1);
+    sw_w_frame_begin(&w, SW_OP_HELLO);
+    sw_w_frame_end(&w);
+    check_vector_bytes("04_", &w);
+
+    /* 05: a 1.3 client: a longer LIMITS, unknown and non-standard TLVs */
+    sw_w_init(&w, buf, sizeof(buf), 65536);
+    sw_enc_preamble(&w, 1, 3);
+    sw_w_frame_begin(&w, SW_OP_HELLO);
+    sw_tlv_viewport(&w, 640, 480);
+    sw_tlv_pixel_formats(&w, fmt05, 1);
+    sw_tlv_charsets(&w, cs05, 2);
+    sw_w_tlv_begin(&w, SW_TLV_LIMITS);
+    sw_w_u32(&w, 65536UL);
+    sw_w_u32(&w, 1048576UL);
+    sw_w_u32(&w, 0);
+    sw_w_u32(&w, 7);
+    sw_w_tlv_end(&w);
+    sw_w_tlv_begin(&w, 9);
+    sw_w_u16(&w, 0xBEEF);
+    sw_w_tlv_end(&w);
+    sw_w_tlv_begin(&w, 0x7001);
+    sw_w_bytes(&w, plat05, 1);
+    sw_w_tlv_end(&w);
+    sw_w_tlv_begin(&w, 0x8001);
+    sw_w_tlv_end(&w);
+    sw_tlv_features(&w, ft05, 2);
+    sw_w_frame_end(&w);
+    check_vector_bytes("05_", &w);
+
+    /* 14: requests after the handshake */
+    sw_w_init(&w, buf, sizeof(buf), 65536);
+    sw_enc_navigate(&w, SW_CS_WINDOWS_1252, (const sw_u8 *)"example.org/caf\xe9", 16);
+    sw_enc_click_at(&w, 3, 0, 7712, 130576L, 0);   /* 120.5, 2040.25 */
+    hit.region = 0;
+    hit.layer_id = 1;
+    hit.x = 30 * 64;
+    hit.y = 15 * 64;
+    sw_enc_click(&w, 3, &hit);
+    sw_enc_resize(&w, 1024, 768);
+    sw_enc_back(&w);
+    sw_enc_ping(&w, 1);
+    sw_enc_pong(&w, 0x99);
+    check_vector_bytes("14_", &w);
+
+    /* 16: client errors, the fatal flag from the code */
+    sw_w_init(&w, buf, sizeof(buf), 65536);
+    sw_enc_client_error(&w, SW_ERR_CACHE_OVERFLOW, 10, "image cache full");
+    sw_enc_client_error(&w, SW_ERR_DOCUMENT_OVERFLOW, 4, "document over budget");
+    sw_enc_client_error(&w, SW_ERR_OUT_OF_MEMORY, 5, "allocation failed");
+    sw_enc_client_error(&w, SW_ERR_MESSAGE_TOO_LARGE, 0, "frame of 70000 bytes");
+    check_vector_bytes("16_", &w);
+
+    /* 20: the malformed TLV list cannot be produced */
+    sw_w_init(&w, buf, sizeof(buf), 65536);
+    sw_enc_preamble(&w, 1, 0);
+    sw_w_frame_begin(&w, SW_OP_HELLO);
+    sw_tlv_list(&w, bad_tlv, 10);
+    CHECK(sw_w_status(&w) == SW_W_STATE, "encoder: a valid TLV list is copied");
+    sw_tlv_list(&w, bad_list, 9);
+    CHECK(w.err == SW_W_RANGE, "encoder: vector 20's TLV list is refused");
+    sw_w_init(&w, buf, sizeof(buf), 65536);
+    sw_w_frame_begin(&w, SW_OP_HELLO);
+    sw_tlv_list(&w, bad_tlv, 13);
+    CHECK(w.err == SW_W_RANGE, "encoder: a truncated TLV header is refused");
+
+    /* ranges (5.2-5.9, 10) */
+#define REFUSED(call, code, what) do { sw_w_init(&w, buf, sizeof(buf), 65536); \
+        sw_w_frame_begin(&w, SW_OP_HELLO); call; CHECK(w.err == (code), what); } while (0)
+#define REFUSED_TOP(call, code, what) do { sw_w_init(&w, buf, sizeof(buf), 65536); \
+        call; CHECK(w.err == (code), what); } while (0)
+    REFUSED(sw_tlv_viewport(&w, 63, 600), SW_W_RANGE, "viewport width below 64");
+    REFUSED(sw_tlv_viewport(&w, 800, 8193), SW_W_RANGE, "viewport height above 8192");
+    REFUSED(sw_tlv_viewport(&w, 64, 48), 0, "viewport minimum");
+    REFUSED(sw_tlv_pixel_formats(&w, (const sw_u8 *)"\x05", 1), SW_W_RANGE, "reserved pixel format");
+    REFUSED(sw_tlv_pixel_formats(&w, fmt01, 0), SW_W_RANGE, "no pixel format");
+    REFUSED(sw_tlv_palette(&w, pal16, 257), SW_W_RANGE, "palette above 256");
+    REFUSED(sw_tlv_charsets(&w, ft05 + 1, 1), 0, "experimental charset");
+    REFUSED(sw_tlv_charsets(&w, ft01 + 3, 1), 0, "charset 4");
+    {
+        static const sw_u16 c7[1] = { 7 };
+        REFUSED(sw_tlv_charsets(&w, c7, 1), SW_W_RANGE, "reserved charset");
+    }
+    REFUSED(sw_tlv_limits(&w, 8191, 0, 0), SW_W_RANGE, "max_message below 8192");
+    REFUSED(sw_tlv_font_begin(&w, 0, 0, 1, 1, "A", 0), SW_W_RANGE, "face_id 0");
+    REFUSED(sw_tlv_font_begin(&w, 1, 0, 0, 1, "A", 0), SW_W_RANGE, "bitmap face without strikes");
+    REFUSED(sw_tlv_font_begin(&w, 1, 4, 1, 1, "A", 0), SW_W_RANGE, "undefined style bit");
+    REFUSED((sw_tlv_font_begin(&w, 1, 0, 1, 1, "A", 1), sw_w_tlv_end(&w)), SW_W_STATE,
+            "FONT closed before its strikes");
+    REFUSED((sw_tlv_font_begin(&w, 1, 0, 1, 6, "A", 1),
+             sw_tlv_font_strike(&w, 16, 64, 0, 1, tab_a, 0)), SW_W_RANGE,
+            "table 1 in a utf-8 face");
+    REFUSED((sw_tlv_font_begin(&w, 1, 0, 1, 1, "A", 1),
+             sw_tlv_font_strike(&w, 16, 0, 0, 0, 0, 0)), SW_W_RANGE, "ascent 0");
+    {
+        static unsigned char t2[12];
+        t2[0] = 0x41; put16le(t2 + 4, 64);
+        t2[6] = 0x41; put16le(t2 + 10, 64);   /* not ascending */
+        REFUSED((sw_tlv_font_begin(&w, 1, 0, 1, 6, "A", 1),
+                 sw_tlv_font_strike(&w, 16, 64, 0, 2, t2, 2)), SW_W_RANGE,
+                "sparse table not ascending");
+        t2[6] = 0x42;
+        REFUSED((sw_tlv_font_begin(&w, 1, 0, 1, 6, "A", 1),
+                 sw_tlv_font_strike(&w, 16, 64, 0, 2, t2, 2), sw_w_tlv_end(&w)), 0,
+                "sparse table");
+    }
+    REFUSED(sw_tlv_peer_info(&w, "a\nb", "x"), SW_W_RANGE, "control byte in an ascii string");
+    REFUSED(sw_tlv_features(&w, cs01 + 0, 0), 0, "no features");
+    REFUSED(sw_tlv_viewport(&w, 64, 48), 0, "TLV inside a frame");
+    REFUSED_TOP(sw_tlv_viewport(&w, 64, 48), SW_W_STATE, "TLV outside a frame");
+    REFUSED(sw_enc_ping(&w, 1), SW_W_STATE, "frame inside a frame");
+    REFUSED_TOP(sw_enc_resize(&w, 64, 47), SW_W_RANGE, "RESIZE height below 48");
+    REFUSED_TOP(sw_enc_click_at(&w, 1, 0, 0, 0, 1), SW_W_RANGE, "CLICK reserved button");
+    REFUSED_TOP(sw_enc_click_at(&w, 1, 0, (sw_i32)(-0x7FFFFFFFL - 1), 0x7FFFFFFFL, 0), 0,
+                "CLICK at the fx limits");
+    REFUSED_TOP(sw_enc_client_error(&w, SW_ERR_SERVER_BUSY, 0, 0), SW_W_RANGE,
+                "CLIENT_ERROR with a server's code");
+    REFUSED_TOP(sw_enc_client_error(&w, SW_ERR_UNSUPPORTED_MESSAGE, 0x0399, 0), 0,
+                "CLIENT_ERROR without a message");
+    CHECK(w.len == 16 && buf[8] == 1, "CLIENT_ERROR: UNSUPPORTED_MESSAGE is fatal");
+    REFUSED_TOP(sw_enc_navigate(&w, SW_CS_WINDOWS_1252, (const sw_u8 *)"a\x81", 2), SW_W_RANGE,
+                "NAVIGATE: undefined windows-1252 byte");
+    REFUSED_TOP(sw_enc_navigate(&w, SW_CS_UTF8, (const sw_u8 *)"caf\xc3", 4), SW_W_RANGE,
+                "NAVIGATE: truncated UTF-8");
+    REFUSED_TOP(sw_enc_navigate(&w, SW_CS_UTF8, (const sw_u8 *)"caf\xc3\xa9", 5), 0,
+                "NAVIGATE: UTF-8");
+    REFUSED_TOP(sw_enc_navigate(&w, SW_CS_UTF8, buf, 0x10000UL), SW_W_TOO_BIG,
+                "NAVIGATE: URL longer than bstr16");
+    {
+        /* a frame over the peer's max_message: 8192 before HELLO_ACK */
+        static unsigned char url[8200];
+        memset(url, 'a', sizeof(url));
+        sw_w_init(&w, buf, sizeof(buf), 8192);
+        sw_enc_navigate(&w, SW_CS_UTF8, url, 8192 - 6 - 2);
+        CHECK(w.err == 0 && w.len == 8192, "NAVIGATE: frame of exactly max_message");
+        sw_w_init(&w, buf, sizeof(buf), 8192);
+        sw_enc_navigate(&w, SW_CS_UTF8, url, 8192 - 6 - 1);
+        CHECK(w.err == SW_W_TOO_BIG, "NAVIGATE: frame over max_message");
+    }
+#undef REFUSED
+#undef REFUSED_TOP
+    {
+        /* an error is sticky: later calls change nothing */
+        unsigned long len;
+        sw_w_init(&w, buf, sizeof(buf), 65536);
+        sw_enc_resize(&w, 1, 1);
+        len = w.len;
+        sw_enc_ping(&w, 5);
+        CHECK(w.err == SW_W_RANGE && w.len == len && len == 0, "encoder: errors are sticky");
+    }
+}
+
 static void test_lifecycle(void)
 {
     int i;
@@ -1170,6 +1434,8 @@ int main(int argc, char **argv)
     test_render_units();
     test_render_document();
     printf("rendering helpers: checked\n");
+    test_encoders();
+    printf("encoders: c2s vectors byte for byte, ranges and limits\n");
     test_lifecycle();
     if (!quiet)
         measurements();
