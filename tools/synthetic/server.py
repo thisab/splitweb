@@ -17,6 +17,8 @@ Pages (one document each):
                                        pixel format, whatever the name says)
   http://workload.invalid/wikipedia, hn, github, g1, discourse
                                        the 2.5b quantitative workloads (D-072)
+  http://test.invalid/drop             for tests: the first half of the page's document,
+                                       then the connection is closed
 
 Addresses without a scheme are looked up with https://, then http:// (D-085); a query
 or fragment that names no page of its own is kept in the announced URL. The server
@@ -202,8 +204,11 @@ def page_for(url, fmt, palette):
         return _pages[key]
 
 
+DROP_URL = "http://test.invalid/drop"
+
+
 def known(url):
-    return url in SCENES or (url.startswith("http://workload.invalid/")
+    return url == DROP_URL or url in SCENES or (url.startswith("http://workload.invalid/")
                              and url.rsplit("/", 1)[1] in WORKLOADS)
 
 
@@ -423,9 +428,14 @@ class Session:
     def show(self):
         url, announced = self.history[self.at]
         t0 = time.monotonic()
-        page = page_for(url, self.fmt, self.palette)
+        page = page_for("http://scene.invalid/page" if url == DROP_URL else url, self.fmt, self.palette)
         frames, objs, st = self.build(page, announced)
         data = b"".join(frames)
+        if url == DROP_URL:
+            del self.history[self.at]
+            self.at -= 1
+            self.send(data[:len(data) // 2])
+            raise Closed("test page: connection closed inside a document")
         self.send(data)
         self.sent = (self.revision, objs)
         log(self.sid, f"document {self.revision} {announced}: {len(objs)} objects, {len(data)} bytes, "
