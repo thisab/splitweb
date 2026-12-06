@@ -1,0 +1,924 @@
+/* Session: the decoder plus the tables a client keeps (fonts, images, the
+ * display tree), the checks that need them, and memory accounting.
+ * docs/DECISIONS.md D-065 to D-073. */
+#include <string.h>
+#include "sw_internal.h"
+
+/* --------------------------------------------------- memory accounting */
+
+sw_u32 sw_mem_charge(const sw_mem *m, sw_size n)
+{
+    sw_u32 v = (sw_u32)n, g = m->granule ? m->granule : 1, r;
+    if ((sw_size)v != n || n == 0)
+        return 0;
+    r = v % g;
+    if (r && !sw_add_u32(v, g - r, &v))
+        return 0;
+    if (!sw_add_u32(v, m->overhead, &v))
+        return 0;
+    return v;
+}
+
+static void *mem_alloc(void *user, sw_size n)
+{
+    sw_mem *m = (sw_mem *)user;
+    sw_u32 c = sw_mem_charge(m, n);
+    void *p;
+    if (c == 0 || (m->limit && (m->live > m->limit || c > m->limit - m->live))) {
+        m->failures++;
+        return 0;
+    }
+    p = m->base.alloc(m->base.user, n);
+    if (!p) {
+        m->failures++;
+        return 0;
+    }
+    m->live += c;
+    if (m->live > m->peak)
+        m->peak = m->live;
+    m->blocks++;
+    m->allocations++;
+    return p;
+}
+
+static void mem_free(void *user, void *p, sw_size n)
+{
+    sw_mem *m = (sw_mem *)user;
+    if (!p)
+        return;
+    m->base.free(m->base.user, p, n);
+    m->live -= sw_mem_charge(m, n);
+    m->blocks--;
+}
+
+/* -------------------------------------------------------------- sinks */
+
+/* Storage for images of 0 bytes, never written. */
+static const sw_u8 sw_no_pixels[1] = { 0 };
+
+static void *sink_default_create(void *user, const sw_allocator *mem, const sw_image_info *info)
+{
+    (void)user;
+    if (info->data_size == 0)
+        return (void *)sw_no_pixels;
+    if ((sw_u32)(sw_size)info->data_size != info->data_size)
+        return 0;
+    return mem->alloc(mem->user, (sw_size)info->data_size);
+}
+
+static void sink_default_write(void *user, void *image, const sw_image_info *info,
+                               sw_u16 row, sw_u32 x, const sw_u8 *p, sw_u32 n)
+{
+    (void)user;
+    memcpy((sw_u8 *)image + (sw_size)((sw_u32)row * info->stride + x), p, (sw_size)n);
+}
+
+static void sink_default_destroy(void *user, const sw_allocator *mem, void *image,
+                                 const sw_image_info *info)
+{
+    (void)user;
+    if (info->data_size)
+        mem->free(mem->user, image, (sw_size)info->data_size);
+}
+
+void sw_sink_default(sw_image_sink *s)
+{
+    s->create = sink_default_create;
+    s->write = sink_default_write;
+    s->destroy = sink_default_destroy;
+    s->user = 0;
+}
+
+static void *sink_null_create(void *user, const sw_allocator *mem, const sw_image_info *info)
+{
+    (void)user;
+    (void)mem;
+    (void)info;
+    return (void *)sw_no_pixels;
+}
+
+static void sink_null_write(void *user, void *image, const sw_image_info *info,
+                            sw_u16 row, sw_u32 x, const sw_u8 *p, sw_u32 n)
+{
+    (void)user;
+    (void)image;
+    (void)info;
+    (void)row;
+    (void)x;
+    (void)p;
+    (void)n;
+}
+
+static void sink_null_destroy(void *user, const sw_allocator *mem, void *image,
+                              const sw_image_info *info)
+{
+    (void)user;
+    (void)mem;
+    (void)image;
+    (void)info;
+}
+
+void sw_sink_null(sw_image_sink *s)
+{
+    s->create = sink_null_create;
+    s->write = sink_null_write;
+    s->destroy = sink_null_destroy;
+    s->user = 0;
+}
+
+/* ----------------------------------------------------------- problems */
+
+/* Internal image flags. */
+#define IF_LAYOUT_OK 0x01
+#define IF_PAD_FOUND 0x02
+#define IF_BAD_FOUND 0x04
+
+/* What the IMAGE_DATA frame in progress does. */
+#define CUR_IGNORE 0  /* consumed and ignored */
+#define CUR_UNREG  1  /* checker: report an unregistered image at the end */
+#define CUR_LIVE   2  /* written to the image s->cur - 1 */
+
+static int strict(const sw_session *s)
+{
+    return s->prm.dec.strict != 0;
+}
+
+static void s_stop(sw_session *s, sw_u16 code)
+{
+    const sw_decoder *d = &s->dec;
+    s->stopped = 1;
+    s->fatal.reason = SW_STOP_PROTOCOL;
+    s->fatal.problem = code;
+    s->fatal.client_error = SW_ERR_PROTOCOL_VIOLATION;
+    s->fatal.subject = d->msg.op;
+    s->fatal.frame_complete = (sw_u8)(d->msg.op != SW_OP_IMAGE_DATA || d->got == d->length);
+    s->fatal.op = d->msg.op;
+    s->fatal.length = d->msg.length;
+    s->fatal.offset = d->msg.offset;
+}
+
+static void s_report(sw_session *s, sw_u16 code, sw_u8 sev,
+                     sw_u32 a, sw_u32 b, sw_u32 c, sw_u32 e, sw_u32 f)
+{
+    sw_problem p;
+    if (s->stopped)
+        return;
+    p.code = code;
+    p.scope = SW_SCOPE_FRAME;
+    p.severity = sev;
+    p.v[0] = a;
+    p.v[1] = b;
+    p.v[2] = c;
+    p.v[3] = e;
+    p.v[4] = f;
+    p.v[5] = 0;
+    if (s->prm.dec.on_problem)
+        s->prm.dec.on_problem(s->prm.dec.problem_user, &p);
+    if (sev == SW_SEV_VIOLATION && strict(s))
+        s_stop(s, code);
+}
+
+#define VIOL(s, code, a, b) s_report((s), (code), SW_SEV_VIOLATION, (a), (b), 0, 0, 0)
+
+static void s_respond(sw_session *s, sw_u16 code, sw_u32 subject)
+{
+    if (s->nresp < sizeof(s->resp) / sizeof(s->resp[0])) {
+        s->resp[s->nresp].code = code;
+        s->resp[s->nresp].subject = subject;
+        s->nresp++;
+    }
+}
+
+/* -------------------------------------------------------------- setup */
+
+void sw_session_params_default(sw_session_params *p)
+{
+    memset(p, 0, sizeof(*p));
+    sw_params_default(&p->dec);
+    p->image_cache = SW_NO_LIMIT;
+    p->max_images = 1024;
+    p->palette = 256;
+    p->doc_bytes_max = 0;
+    p->block_size = 16384;
+    p->mem_limit = 0;
+    p->mem_granule = 1;
+    p->mem_overhead = 0;
+    p->keep_previous = 1;
+    p->fonts = 0;
+    p->fonts_len = 0;
+}
+
+int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_params *p)
+{
+    sw_u32 n, bytes;
+    int st;
+    memset(s, 0, sizeof(*s));
+    if (!mem || !mem->alloc || !mem->free || !p || p->max_images == 0
+        || p->palette == 0 || p->palette > 256 || p->block_size < 256
+        || p->block_size > 0x40000000UL || p->mem_granule == 0)
+        return SW_E_PARAM;
+    s->prm = *p;
+    if (!s->prm.sink.create || !s->prm.sink.write || !s->prm.sink.destroy)
+        sw_sink_default(&s->prm.sink);
+    s->mem.base = *mem;
+    s->mem.limit = p->mem_limit;
+    s->mem.granule = p->mem_granule;
+    s->mem.overhead = p->mem_overhead;
+    s->alloc.alloc = mem_alloc;
+    s->alloc.free = mem_free;
+    s->alloc.user = &s->mem;
+    n = (sw_u32)p->max_images + SW_REFUSED_SLOTS;
+    if (n > 0xFFFFUL || !sw_mul_u32(n, (sw_u32)sizeof(sw_image), &bytes)
+        || (sw_u32)(sw_size)bytes != bytes)
+        return SW_E_PARAM;
+    s->images = (sw_image *)s->alloc.alloc(s->alloc.user, (sw_size)bytes);
+    if (!s->images)
+        return SW_E_NOMEM;
+    memset(s->images, 0, (sw_size)bytes);
+    s->nslots = (sw_u16)n;
+    st = sw_init(&s->dec, &s->alloc, &p->dec);
+    if (st != SW_OK) {
+        s->alloc.free(s->alloc.user, s->images, (sw_size)bytes);
+        s->images = 0;
+        return st;
+    }
+    return SW_OK;
+}
+
+/* ------------------------------------------------------------- images */
+
+static sw_u32 img_bytes(const sw_session *s)
+{
+    return (sw_u32)s->nslots * (sw_u32)sizeof(sw_image);
+}
+
+static void img_info(const sw_session *s, const sw_image *im, sw_image_info *info)
+{
+    sw_wide st = sw_image_data_size(im->width, 1, im->format);
+    (void)s;
+    info->image_id = im->id;
+    info->width = im->width;
+    info->height = im->height;
+    info->format = im->format;
+    info->stride = st.lo;
+    info->data_size = im->data_size;
+}
+
+static sw_image *img_find(sw_session *s, sw_u32 id)
+{
+    sw_u16 i;
+    if (s->last < s->nslots && s->images[s->last].state != SW_IMG_FREE
+        && s->images[s->last].id == id)
+        return &s->images[s->last];
+    for (i = 0; i < s->nslots; i++) {
+        if (s->images[i].state != SW_IMG_FREE && s->images[i].id == id) {
+            s->last = i;
+            return &s->images[i];
+        }
+    }
+    return 0;
+}
+
+static sw_image *img_free_slot(sw_session *s)
+{
+    sw_u16 i;
+    for (i = 0; i < s->nslots; i++)
+        if (s->images[i].state == SW_IMG_FREE)
+            return &s->images[i];
+    return 0;
+}
+
+static sw_wide img_cost(sw_u16 w, sw_u16 h, sw_u8 fmt)
+{
+    return sw_wide_add(sw_image_data_size(w, h, fmt), 64);
+}
+
+static sw_wide wide_sub(sw_wide a, sw_wide b)
+{
+    sw_wide r;
+    r.lo = (a.lo - b.lo) & 0xFFFFFFFFUL;
+    r.hi = (a.hi - b.hi - (a.lo < b.lo ? 1 : 0)) & 0xFFFFFFFFUL;
+    return r;
+}
+
+static sw_wide wide_plus(sw_wide a, sw_wide b)
+{
+    sw_wide r = sw_wide_add(a, b.lo);
+    r.hi = (r.hi + b.hi) & 0xFFFFFFFFUL;
+    return r;
+}
+
+/* Releases a slot, live or refused. */
+static void img_release(sw_session *s, sw_image *im)
+{
+    if (im->state == SW_IMG_LIVE) {
+        sw_image_info info;
+        img_info(s, im, &info);
+        s->prm.sink.destroy(s->prm.sink.user, &s->alloc, im->handle, &info);
+        s->image_used = wide_sub(s->image_used, img_cost(im->width, im->height, im->format));
+        s->live--;
+    } else if (im->state == SW_IMG_REFUSED) {
+        s->refused--;
+    }
+    if (s->cur && &s->images[s->cur - 1] == im)
+        s->cur = 0;
+    memset(im, 0, sizeof(*im));
+}
+
+/* Keeps a refused image's id, so its data in flight is ignored (D-067). */
+static void img_refuse(sw_session *s, const sw_msg_register_image *g)
+{
+    sw_image *im;
+    if (s->refused >= SW_REFUSED_SLOTS) {
+        sw_u16 i, old = 0;
+        sw_u32 best = 0;
+        int found = 0;
+        for (i = 0; i < s->nslots; i++) {
+            if (s->images[i].state == SW_IMG_REFUSED
+                && (!found || s->refusal_seq - s->images[i].seq > best)) {
+                best = s->refusal_seq - s->images[i].seq;
+                old = i;
+                found = 1;
+            }
+        }
+        img_release(s, &s->images[old]);
+        s->refusals_lost = 1;
+    }
+    im = img_free_slot(s);
+    if (!im)
+        return;   /* cannot happen: live <= max_images, refused < 16 */
+    im->id = g->image_id;
+    im->width = g->width;
+    im->height = g->height;
+    im->data_size = g->data_size;
+    im->format = g->format;
+    im->state = SW_IMG_REFUSED;
+    im->seq = s->refusal_seq++;
+    s->refused++;
+}
+
+static void on_register(sw_session *s, const sw_msg_register_image *g)
+{
+    sw_image *im = img_find(s, g->image_id);
+    sw_image_info info;
+    sw_wide cost, used, want;
+    void *h;
+    if (im && im->state == SW_IMG_LIVE)
+        VIOL(s, SW_P_IMAGE_TWICE, g->image_id, 0);
+    if (s->stopped || !sw_format_bpp(g->format))
+        return;
+    if (im)
+        img_release(s, im);
+    cost = img_cost(g->width, g->height, g->format);
+    if (s->prm.image_cache != SW_NO_LIMIT) {
+        used = wide_plus(s->image_used, cost);
+        if (sw_wide_cmp(used, sw_wide_from(s->prm.image_cache)) > 0) {
+            s_report(s, SW_P_CACHE_OVER, SW_SEV_RESPONSE, used.hi, used.lo,
+                     s->prm.image_cache, 0, 0);
+            s_respond(s, SW_ERR_CACHE_OVERFLOW, g->image_id);
+            img_refuse(s, g);
+            return;
+        }
+    }
+    want = sw_image_data_size(g->width, g->height, g->format);
+    if (s->live >= s->prm.max_images) {
+        h = 0;
+    } else {
+        info.image_id = g->image_id;
+        info.width = g->width;
+        info.height = g->height;
+        info.format = g->format;
+        info.stride = sw_image_data_size(g->width, 1, g->format).lo;
+        info.data_size = g->data_size;
+        h = s->prm.sink.create(s->prm.sink.user, &s->alloc, &info);
+    }
+    if (!h) {
+        s_report(s, SW_P_IMAGE_NOMEM, SW_SEV_RESPONSE, g->image_id, 0, 0, 0, 0);
+        s_respond(s, SW_ERR_OUT_OF_MEMORY, g->image_id);
+        img_refuse(s, g);
+        return;
+    }
+    im = img_free_slot(s);
+    im->id = g->image_id;
+    im->width = g->width;
+    im->height = g->height;
+    im->data_size = g->data_size;
+    im->format = g->format;
+    im->handle = h;
+    im->state = SW_IMG_LIVE;
+    im->flags = (sw_u8)(sw_wide_cmp(want, sw_wide_from(g->data_size)) == 0 ? IF_LAYOUT_OK : 0);
+    im->complete = (sw_u8)(g->data_size == 0);
+    s->live++;
+    s->image_used = wide_plus(s->image_used, cost);
+}
+
+static void on_free_image(sw_session *s, sw_u32 id)
+{
+    sw_image *im = img_find(s, id);
+    if (!im || (im->state == SW_IMG_REFUSED && !strict(s))) {
+        /* unknown; in strict mode, possibly a refused image the session
+           has forgotten (D-067) */
+        s_report(s, SW_P_FREE_UNKNOWN,
+                 (strict(s) && s->refusals_lost) ? SW_SEV_INFO : SW_SEV_VIOLATION, id, 0, 0, 0, 0);
+    }
+    if (im && !s->stopped)
+        img_release(s, im);
+}
+
+static void on_image_data(sw_session *s, const sw_msg_image_data *g)
+{
+    sw_image *im = img_find(s, g->image_id);
+    s->cur = 0;
+    s->cur_mode = CUR_IGNORE;
+    s->cur_offset = g->offset;
+    s->cur_len = g->data_len;
+    if (!im || im->state != SW_IMG_LIVE) {
+        if (!strict(s)) {
+            s->cur_mode = CUR_UNREG;
+        } else if (!im) {
+            s_report(s, SW_P_DATA_UNREGISTERED,
+                     s->refusals_lost ? SW_SEV_INFO : SW_SEV_VIOLATION, g->image_id, 0, 0, 0, 0);
+        }
+        return;   /* a refused image's data is ignored (10.5) */
+    }
+    s->cur = (sw_u16)(im - s->images + 1);
+    s->cur_mode = CUR_LIVE;
+    s->cur_expected = im->filled;
+    s->cur_pos = im->filled;
+    if (strict(s)) {
+        sw_wide end = sw_wide_add(sw_wide_from(im->filled), g->data_len);
+        if (g->offset != im->filled)
+            VIOL(s, SW_P_CHUNK_OFFSET, g->offset, im->filled);
+        else if (sw_wide_cmp(end, sw_wide_from(im->data_size)) > 0)
+            s_report(s, SW_P_DATA_EXCEEDS, SW_SEV_VIOLATION, end.hi, end.lo, im->data_size, 0, 0);
+    }
+}
+
+/* Checks and writes one span of row y (bytes [x, x + n) of the row). The
+ * first problem of each kind is recorded and reported when the image is
+ * complete (on_image_end), in both modes, so that a strict stop falls at the
+ * end of a frame whatever the chunking. Strict mode checks only PAL8 indices:
+ * padding and RGB555 bit 15 do not affect drawing (4.2). */
+static void img_span(sw_session *s, sw_image *im, const sw_image_info *info,
+                     sw_u16 y, sw_u32 x, const sw_u8 *p, sw_u32 n)
+{
+    sw_u8 fmt = info->format;
+    /* pixel bytes of a row; the rest of the stride is padding */
+    sw_u32 rowbytes = (sw_u32)im->width * (fmt == SW_PF_PAL8 ? 1U : fmt == SW_PF_RGB888 ? 3U : 2U);
+    sw_u32 i;
+    if (!strict(s) && !(im->flags & IF_PAD_FOUND) && x + n > rowbytes) {
+        for (i = (x > rowbytes ? x : rowbytes); i < x + n; i++) {
+            if (p[i - x]) {
+                im->flags |= IF_PAD_FOUND;
+                im->pad_row = y;
+                break;
+            }
+        }
+    }
+    if (!(im->flags & IF_BAD_FOUND) && x < rowbytes) {
+        sw_u32 end = x + n < rowbytes ? x + n : rowbytes;
+        if (fmt == SW_PF_PAL8 && s->prm.palette < 256) {
+            for (i = x; i < end; i++) {
+                if (p[i - x] >= s->prm.palette) {
+                    im->flags |= IF_BAD_FOUND;
+                    im->bad_x = (sw_u16)i;
+                    im->bad_y = y;
+                    im->bad_value = p[i - x];
+                    break;
+                }
+            }
+        } else if (fmt == SW_PF_RGB555 && !strict(s)) {
+            for (i = x | 1U; i < end; i += 2) {
+                if (p[i - x] & 0x80) {
+                    im->flags |= IF_BAD_FOUND;
+                    im->bad_x = (sw_u16)(i / 2);
+                    im->bad_y = y;
+                    break;
+                }
+            }
+        }
+    }
+    s->prm.sink.write(s->prm.sink.user, im->handle, info, y, x, p, n);
+}
+
+static void on_chunk(sw_session *s, const sw_u8 *p, sw_u32 n)
+{
+    sw_image *im;
+    sw_image_info info;
+    sw_u32 limit;
+    if (s->cur_mode != CUR_LIVE || !s->cur)
+        return;
+    im = &s->images[s->cur - 1];
+    limit = im->data_size;
+    img_info(s, im, &info);
+    while (n && !s->stopped) {
+        sw_u32 k, row, x;
+        if (s->cur_pos >= limit || !(im->flags & IF_LAYOUT_OK) || info.stride == 0) {
+            /* beyond data_size, or rows of no defined layout: not written */
+            sw_u32 left = 0xFFFFFFFFUL - s->cur_pos;
+            s->cur_pos += n < left ? n : left;
+            return;
+        }
+        row = s->cur_pos / info.stride;
+        x = s->cur_pos % info.stride;
+        k = info.stride - x;
+        if (k > n)
+            k = n;
+        if (k > limit - s->cur_pos)
+            k = limit - s->cur_pos;
+        img_span(s, im, &info, (sw_u16)row, x, p, k);
+        s->cur_pos += k;
+        p += k;
+        n -= k;
+    }
+}
+
+static void on_image_end(sw_session *s, sw_u32 image_id)
+{
+    sw_image *im;
+    sw_u32 newf;
+    int over;
+    if (s->cur_mode == CUR_UNREG) {
+        s_report(s, SW_P_DATA_UNREGISTERED, SW_SEV_VIOLATION, image_id, 0, 0, 0, 0);
+        return;
+    }
+    if (s->cur_mode != CUR_LIVE || !s->cur)
+        return;
+    im = &s->images[s->cur - 1];
+    over = !sw_add_u32(im->filled, s->cur_len, &newf);
+    if (!strict(s)) {
+        if (s->cur_offset != s->cur_expected)
+            VIOL(s, SW_P_CHUNK_OFFSET, s->cur_offset, s->cur_expected);
+        if (over || newf > im->data_size) {
+            sw_wide w = sw_wide_add(sw_wide_from(im->filled), s->cur_len);
+            s_report(s, SW_P_DATA_EXCEEDS, SW_SEV_VIOLATION, w.hi, w.lo, im->data_size, 0, 0);
+        } else if (newf == im->data_size && (im->flags & IF_PAD_FOUND)) {
+            VIOL(s, SW_P_PIXEL_PADDING, im->id, im->pad_row);
+        }
+    }
+    /* recorded only with a defined layout, so complete means checked */
+    if (!over && newf == im->data_size && (im->flags & IF_BAD_FOUND)) {
+        if (im->format == SW_PF_PAL8)
+            s_report(s, SW_P_PIXEL_PAL8, SW_SEV_VIOLATION, im->id, im->bad_value,
+                     im->bad_x, im->bad_y, s->prm.palette);
+        else
+            s_report(s, SW_P_PIXEL_RGB555, SW_SEV_VIOLATION, im->id, im->bad_x,
+                     im->bad_y, 0, 0);
+    }
+    im->filled = over ? 0xFFFFFFFFUL : newf;
+    im->complete = (sw_u8)(im->filled == im->data_size);
+    s->cur = 0;
+}
+
+const sw_image *sw_session_image(const sw_session *s, sw_u32 image_id)
+{
+    sw_u16 i;
+    for (i = 0; i < s->nslots; i++)
+        if (s->images[i].state == SW_IMG_LIVE && s->images[i].id == image_id)
+            return &s->images[i];
+    return 0;
+}
+
+/* -------------------------------------------------------------- fonts */
+
+/* Finds the client's FONT entry for a face (5.7). */
+static int find_face(const sw_session *s, sw_u16 face_id, sw_tlv_value *out)
+{
+    sw_tlv_iter it;
+    sw_u16 t;
+    const sw_u8 *v;
+    sw_u32 n;
+    sw_problem err;
+    sw_tlv_begin(&it, s->prm.fonts, s->prm.fonts_len);
+    while (sw_tlv_next(&it, &t, &v, &n)) {
+        if (t == SW_TLV_FONT && sw_tlv_parse(t, v, n, out, &err)
+            && out->u.font.face_id == face_id)
+            return 1;
+    }
+    return 0;
+}
+
+static void on_define_font(sw_session *s, const sw_msg_define_font *f)
+{
+    sw_font *ft = 0;
+    sw_tlv_value face;
+    int have_face = 0;
+    if (f->font_id >= 1 && f->font_id <= SW_MAX_FONT_IDS) {
+        ft = &s->fonts[f->font_id - 1];
+        if (ft->defined)
+            VIOL(s, SW_P_FONT_REDEFINED, f->font_id, 0);
+    }
+    if (s->prm.fonts) {
+        have_face = find_face(s, f->face_id, &face);
+        if (!have_face)
+            VIOL(s, SW_P_FACE_UNDECLARED, f->face_id, 0);
+        else if (f->strike == 0 && !(face.u.font.flags & 1))
+            VIOL(s, SW_P_STRIKE0_NOT_SCALABLE, 0, 0);
+        else if (f->strike) {
+            const sw_u8 *p = face.u.font.strikes;
+            sw_strike k;
+            sw_u16 i;
+            int found = 0;
+            for (i = 0; i < face.u.font.strike_count; i++) {
+                p = sw_font_strike_next(p, &k);
+                if (k.size == f->strike) {
+                    found = 1;
+                    if (ft && !s->stopped) {
+                        ft->ascent = k.ascent;
+                        ft->descent = k.descent;
+                        ft->table_type = k.table;
+                        ft->entries = k.entries;
+                        ft->table = k.table ? k.data : 0;
+                    }
+                    break;
+                }
+            }
+            if (!found)
+                VIOL(s, SW_P_STRIKE_UNDECLARED, f->strike, f->face_id);
+        }
+    }
+    if (ft && !s->stopped) {
+        if (!have_face || f->strike == 0) {
+            ft->ascent = ft->descent = 0;
+            ft->table = 0;
+            ft->table_type = 0;
+            ft->entries = 0;
+        }
+        ft->size = f->size;
+        ft->face_id = f->face_id;
+        ft->strike = f->strike;
+        ft->decoration = f->decoration;
+        ft->defined = 1;
+    }
+}
+
+/* ---------------------------------------------------------- documents */
+
+static void doc_nomem(sw_session *s)
+{
+    if (!s->doc_nomem_sent) {
+        s->doc_nomem_sent = 1;
+        s_report(s, SW_P_DOC_NOMEM, SW_SEV_RESPONSE, s->doc_revision, 0, 0, 0, 0);
+        s_respond(s, SW_ERR_OUT_OF_MEMORY, s->doc_revision);
+    }
+    if (s->building) {
+        s->building->dropping = 1;
+        s->building->incomplete = 1;
+    }
+}
+
+static void on_begin(sw_session *s, const sw_msg_begin *b)
+{
+    if (s->building) {
+        /* BEGIN inside a document (a violation, checker mode): start over */
+        sw_doc_free(s, s->building);
+        s->building = 0;
+    }
+    if (!s->prm.keep_previous && s->shown) {
+        sw_doc_free(s, s->shown);
+        s->shown = 0;
+    }
+    s->in_doc = 1;
+    s->doc_revision = b->revision;
+    s->doc_nomem_sent = 0;
+    s->changed = 1;
+    s->building = sw_doc_new(s, b);
+    if (!s->building)
+        doc_nomem(s);
+}
+
+static void on_end(sw_session *s)
+{
+    if (!s->in_doc)
+        return;
+    s->in_doc = 0;
+    s->changed = 1;
+    if (s->shown && (s->prm.keep_previous || !s->building)) {
+        sw_doc_free(s, s->shown);
+        s->shown = 0;
+    }
+    if (s->building) {
+        sw_doc_build_done(s, s->building);
+        s->building->complete = 1;
+        s->shown = s->building;
+        s->building = 0;
+    }
+}
+
+static const sw_obj_header *obj_header(const sw_message *m)
+{
+    switch (m->op) {
+    case SW_OP_RECT: return &m->u.rect.h;
+    case SW_OP_TEXT: return &m->u.text.h;
+    case SW_OP_DRAW_IMAGE: return &m->u.draw_image.h;
+    case SW_OP_INTERACTIVE_REGION: return &m->u.region.h;
+    case SW_OP_LAYER: return &m->u.layer.h;
+    default: return &m->u.semantic.h;
+    }
+}
+
+static void on_object(sw_session *s, const sw_message *m)
+{
+    const sw_obj_header *h = obj_header(m);
+    sw_doc *d = s->building;
+    int ids = d && !d->ids_lost;
+    sw_u16 layer = 0, v;
+    if (!m->checked)
+        return;               /* outside a document: no object rules (9.1) */
+    if (ids) {
+        if (sw_idmap_find(&d->ids, h->object_id, 0))
+            VIOL(s, SW_P_OBJECT_ID_TWICE, h->object_id, 0);
+        if (!sw_idmap_put(s, d, &d->ids, h->object_id, 0)) {
+            d->ids_lost = 1;
+            ids = 0;
+            doc_nomem(s);
+        }
+    }
+    if (h->parent_id != 0 && d && !d->ids_lost) {
+        if (!sw_idmap_find(&d->layer_map, h->parent_id, &v))
+            VIOL(s, SW_P_PARENT_NOT_LAYER, h->parent_id, 0);
+        else
+            layer = v;
+    }
+    switch (m->op) {
+    case SW_OP_TEXT: {
+        const sw_msg_text *t = &m->u.text;
+        const sw_font *f = (t->font_id >= 1 && t->font_id <= SW_MAX_FONT_IDS)
+            ? &s->fonts[t->font_id - 1] : 0;
+        if (!f || !f->defined)
+            VIOL(s, SW_P_FONT_UNDEFINED, t->font_id, 0);
+        else if ((t->flags & 1) && f->strike == 0)
+            VIOL(s, SW_P_IMPLICIT_NO_TABLE, 0, 0);
+        break;
+    }
+    case SW_OP_DRAW_IMAGE: {
+        const sw_msg_draw_image *g = &m->u.draw_image;
+        const sw_image *im = img_find(s, g->image_id);
+        if (!im || im->state != SW_IMG_LIVE) {
+            /* not registered, or refused: the client draws a placeholder */
+            s_report(s, SW_P_DRAW_UNREGISTERED, SW_SEV_INFO, g->image_id, 0, 0, 0, 0);
+            break;
+        }
+        if (!im->complete)
+            VIOL(s, SW_P_DRAW_INCOMPLETE, g->image_id, 0);
+        if (!(s->dec.features & SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH))
+            && (g->dest.w != (sw_i32)im->width * 64 || g->dest.h != (sw_i32)im->height * 64))
+            VIOL(s, SW_P_DRAW_STRETCH, 0, 0);
+        break;
+    }
+    case SW_OP_SEMANTIC_TEXT:
+        if (m->u.semantic.visual_id && ids && !sw_idmap_find(&d->ids, m->u.semantic.visual_id, 0))
+            VIOL(s, SW_P_VISUAL_UNKNOWN, m->u.semantic.visual_id, 0);
+        break;
+    default:
+        break;
+    }
+    if (s->stopped || !d)
+        return;
+    /* objects beyond the announced cost: DOCUMENT_OVERFLOW once (9.8) */
+    d->cost_seen = sw_wide_add(d->cost_seen, m->cost);
+    if (!d->dropping && sw_wide_cmp(d->cost_seen, sw_wide_from(d->cost)) > 0) {
+        if (!s->dec.doc_overflow_sent) {
+            s->dec.doc_overflow_sent = 1;
+            s_respond(s, SW_ERR_DOCUMENT_OVERFLOW, s->doc_revision);
+        }
+        d->dropping = 1;
+        d->incomplete = 1;
+    }
+    if (m->op == SW_OP_LAYER) {
+        sw_u16 idx = 0xFFFFU;
+        if (!d->dropping && sw_doc_store(s, d, m, 0))
+            idx = d->nlayers;
+        else if (!d->dropping)
+            doc_nomem(s);
+        if (!d->ids_lost && !sw_idmap_put(s, d, &d->layer_map, h->object_id, idx)) {
+            d->ids_lost = 1;
+            doc_nomem(s);
+        }
+        s->changed = 1;
+        return;
+    }
+    if (layer == 0xFFFFU)
+        return;               /* its layer was not stored */
+    if (!d->dropping) {
+        if (sw_doc_store(s, d, m, layer))
+            s->changed = 1;
+        else
+            doc_nomem(s);
+    }
+}
+
+/* -------------------------------------------------------------- feed */
+
+static void on_message(sw_session *s)
+{
+    const sw_message *m = &s->dec.msg;
+    if (m->response_code)
+        s_respond(s, m->response_code, m->response_subject);
+    switch (m->op) {
+    case SW_OP_BEGIN_DOCUMENT: on_begin(s, &m->u.begin); break;
+    case SW_OP_END_DOCUMENT: on_end(s); break;
+    case SW_OP_DEFINE_FONT: on_define_font(s, &m->u.define_font); break;
+    case SW_OP_REGISTER_IMAGE: on_register(s, &m->u.register_image); break;
+    case SW_OP_IMAGE_DATA: on_image_data(s, &m->u.image_data); break;
+    case SW_OP_FREE_IMAGE: on_free_image(s, m->u.free_image_id); break;
+    case SW_OP_RECT:
+    case SW_OP_TEXT:
+    case SW_OP_DRAW_IMAGE:
+    case SW_OP_INTERACTIVE_REGION:
+    case SW_OP_LAYER:
+    case SW_OP_SEMANTIC_TEXT:
+        on_object(s, m);
+        break;
+    default:
+        break;
+    }
+}
+
+int sw_session_feed(sw_session *s, const sw_u8 *in, sw_size len, sw_size *used)
+{
+    int ev;
+    s->nresp = 0;
+    if (s->stopped) {
+        sw_size left = len;
+        while (left) {
+            /* the whole rest when it fits in 32 bits (always, where size_t
+               is no wider), else 2^31 - 1 at a time */
+            sw_u32 n = (sw_u32)left;
+            if ((sw_size)n != left || n > 0x7FFFFFFFUL)
+                n = 0x7FFFFFFFUL;
+            s->after_stop = sw_wide_add(s->after_stop, n);
+            left -= (sw_size)n;
+        }
+        *used = len;
+        return SW_EV_NEED_INPUT;
+    }
+    ev = sw_feed(&s->dec, in, len, used);
+    switch (ev) {
+    case SW_EV_MESSAGE:
+        on_message(s);
+        break;
+    case SW_EV_IMAGE_CHUNK:
+        on_chunk(s, s->dec.chunk, s->dec.chunk_len);
+        break;
+    case SW_EV_IMAGE_END:
+        on_image_end(s, s->dec.msg.u.image_data.image_id);
+        break;
+    case SW_EV_FATAL:
+        s->fatal = s->dec.fatal;
+        break;
+    default:
+        break;
+    }
+    if (s->stopped && ev != SW_EV_FATAL) {
+        if (ev == SW_EV_IMAGE_CHUNK || ev == SW_EV_MESSAGE) {
+            /* the rest of a stopped IMAGE_DATA frame counts as after the stop */
+            if (s->dec.msg.op == SW_OP_IMAGE_DATA)
+                s->after_stop = sw_wide_add(s->after_stop, s->dec.length - s->dec.got);
+        }
+        return SW_EV_FATAL;
+    }
+    return ev;
+}
+
+int sw_session_finish(sw_session *s)
+{
+    if (s->stopped) {
+        if (s->after_stop.hi || s->after_stop.lo) {
+            sw_problem p;
+            memset(&p, 0, sizeof(p));
+            p.code = SW_P_UNPROCESSED;
+            p.scope = SW_SCOPE_STREAM;
+            p.severity = SW_SEV_END;
+            p.v[0] = s->after_stop.hi;
+            p.v[1] = s->after_stop.lo;
+            if (s->prm.dec.on_problem)
+                s->prm.dec.on_problem(s->prm.dec.problem_user, &p);
+        }
+        return 0;
+    }
+    return sw_finish(&s->dec);
+}
+
+void sw_session_release(sw_session *s)
+{
+    sw_u16 i;
+    sw_doc_free(s, s->building);
+    sw_doc_free(s, s->shown);
+    s->building = s->shown = 0;
+    if (s->images) {
+        for (i = 0; i < s->nslots; i++)
+            if (s->images[i].state != SW_IMG_FREE)
+                img_release(s, &s->images[i]);
+        s->alloc.free(s->alloc.user, s->images, (sw_size)img_bytes(s));
+        s->images = 0;
+    }
+    sw_release(&s->dec);
+}
+
+const sw_doc *sw_session_document(const sw_session *s)
+{
+    if (!s->prm.keep_previous && s->in_doc)
+        return s->building;
+    return s->shown;
+}

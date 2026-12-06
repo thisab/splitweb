@@ -29,6 +29,19 @@ typedef struct sw_feed_plan {
 char *sw_describe(const unsigned char *data, unsigned long n, const sw_params *prm,
                   const sw_allocator *mem, const sw_feed_plan *plan, int *init_status);
 
+/* The same through a session (milestone 2.5b): the decoder plus the tables
+ * and their checks. If keep is not NULL, the session is initialized there
+ * and left for the caller to inspect and release. */
+char *sw_describe_session(const unsigned char *data, unsigned long n,
+                          const sw_session_params *prm, const sw_allocator *mem,
+                          const sw_feed_plan *plan, int *init_status, sw_session *keep);
+
+/* Session parameters from a vector's metadata line, including palette,
+ * image_cache and faces (FONT entries written to fonts[0..cap), which must
+ * outlive the session). Images go to the null sink. Returns as
+ * sw_meta_parse. */
+int sw_meta_session(const char *line, sw_session_params *p, unsigned char *fonts, size_t cap);
+
 /* Removes from an expected description the problem lines that need
  * resource or document tables (deferred to milestone 2.5b), and recomputes
  * the problem count on the last line. Returns a malloc'd string, and the
@@ -39,6 +52,12 @@ char *sw_filter_deferred(const char *expected, int *removed);
  * them (layout in fuzz_decoder.c). Checker mode, max_message 4096. Returns
  * the chunking seed. Also used by sw_describe_main.c and differential.py. */
 unsigned long sw_fuzz_params(const unsigned char hdr[2], sw_params *p);
+
+/* The same for a session: byte 1 bit 6 sets image_cache 4096, bit 5 a
+ * 16-entry palette, bit 4 the faces 1:scalable,2:13/16 (FONT entries written
+ * to fonts[0..cap)). Images go to the null sink. */
+int sw_fuzz_session(const unsigned char hdr[2], sw_session_params *sp, unsigned char *fonts,
+                    size_t cap);
 
 /* A deterministic pseudo-random generator for the tests. */
 unsigned long sw_test_rand(unsigned long *state);

@@ -49,21 +49,38 @@ static void show_diff(const char *name, const char *want, const char *got)
            name, line, a, b);
 }
 
+/* 0: the decoder alone (2.5a); 1: a session (2.5b). */
+static int session_mode = 0;
+static unsigned char meta_fonts[512];
+
+/* Describes data with v's metadata, the given allocator and plan. */
+static char *run(const sw_vector *v, const unsigned char *data, unsigned long n,
+                 const sw_allocator *a, const sw_feed_plan *plan, int *st)
+{
+    if (session_mode) {
+        sw_session_params sp;
+        sw_meta_session(v->meta, &sp, meta_fonts, sizeof(meta_fonts));
+        return sw_describe_session(data, n, &sp, a, plan, st, 0);
+    } else {
+        sw_params p;
+        sw_meta_parse(v->meta, &p);
+        return sw_describe(data, n, &p, a, plan, st);
+    }
+}
+
 static char *describe(const sw_vector *v, const unsigned char *data, unsigned long n,
                       int mode, unsigned long seed, sw_testalloc *ta, int *st)
 {
-    sw_params p;
     sw_allocator a;
     sw_testalloc local;
     sw_feed_plan plan;
-    sw_meta_parse(v->meta, &p);
     if (!ta)
         ta = &local;
     sw_testalloc_init(ta, &a);
     plan.mode = mode;
     plan.seed = seed;
     plan.max_chunk = 1 + (unsigned)(seed % 37);
-    return sw_describe(data, n, &p, &a, &plan, st);
+    return run(v, data, n, &a, &plan, st);
 }
 
 /* ------------------------------------------------------------ unit tests */
@@ -149,6 +166,33 @@ static void test_conformance(int *applicable, int *not_applicable)
     }
 }
 
+/* Session conformance: the complete expected descriptions, nothing deferred. */
+static void test_session_conformance(void)
+{
+    int i, st;
+    for (i = 0; i < sw_vector_count; i++) {
+        const sw_vector *v = &sw_vectors[i];
+        char *got;
+        sw_testalloc ta;
+        if (!is_s2c(v))
+            continue;
+        session_mode = 1;
+        got = describe(v, v->bin, v->bin_len, SW_FEED_WHOLE, 0, &ta, &st);
+        session_mode = 0;
+        CHECK(got != 0, "session conformance: description produced");
+        if (got) {
+            int same = strcmp(v->txt, got) == 0;
+            CHECK(same, v->name);
+            if (!same)
+                show_diff(v->name, v->txt, got);
+            else if (!quiet)
+                printf("  session conformance %-28s ok\n", v->name);
+        }
+        CHECK(ta.live == 0 && ta.errors == 0, "session conformance: no leak");
+        free(got);
+    }
+}
+
 /* Every feeding pattern must give the description of a whole-buffer feed. */
 static void test_fragmentation(int chunkings)
 {
@@ -218,19 +262,25 @@ static void test_alloc_failure(unsigned long *points)
         attempts = ta.attempts;
         free(out);
         for (k = 1; k <= attempts; k++) {
-            sw_params p;
             sw_allocator a;
             sw_feed_plan plan;
-            sw_meta_parse(v->meta, &p);
             sw_testalloc_init(&ta, &a);
             ta.fail_at = k;
             plan.mode = SW_FEED_BYTES;
             plan.seed = 0;
             plan.max_chunk = 1;
-            out = sw_describe(v->bin, v->bin_len, &p, &a, &plan, &st);
+            out = run(v, v->bin, v->bin_len, &a, &plan, &st);
+            if (session_mode && st == SW_E_NOMEM) {
+                /* the session's image table: refused at init */
+                CHECK(out == 0 && ta.live == 0, "alloc failure at init: refused, no leak");
+                (*points)++;
+                continue;
+            }
             CHECK(out != 0, "alloc failure: description produced");
-            CHECK(out && strstr(out, "!! out of memory buffering") != 0,
-                  "alloc failure: reported as out of memory");
+            if (out && !(strstr(out, "out of memory") || strstr(out, "OUT_OF_MEMORY"))) {
+                CHECK(0, "alloc failure: reported as out of memory");
+                printf("  %s: allocation %lu of %lu not reported\n", v->name, k, attempts);
+            }
             CHECK(ta.live == 0 && ta.errors == 0, "alloc failure: no leak");
             free(out);
             (*points)++;
@@ -275,21 +325,23 @@ static void test_budgets(void)
         ref = describe(v, v->bin, v->bin_len, SW_FEED_BYTES, 0, &ta, &st);
         peak = ta.peak;
         for (b = 1; b <= peak + 1; b = next_budget(b, peak)) {
-            sw_params p;
             sw_allocator a;
             sw_feed_plan plan;
             char *out;
-            sw_meta_parse(v->meta, &p);
             sw_testalloc_init(&ta, &a);
             ta.budget = b;
             plan.mode = SW_FEED_BYTES;
             plan.seed = 0;
             plan.max_chunk = 1;
-            out = sw_describe(v->bin, v->bin_len, &p, &a, &plan, &st);
-            CHECK(out != 0, "budget: description produced");
+            out = run(v, v->bin, v->bin_len, &a, &plan, &st);
             CHECK(ta.live == 0 && ta.errors == 0, "budget: no leak");
+            if (session_mode && st == SW_E_NOMEM) {
+                CHECK(out == 0, "budget: init refused");
+                continue;
+            }
+            CHECK(out != 0, "budget: description produced");
             if (b < peak)
-                CHECK(out && strstr(out, "out of memory buffering ") != 0,
+                CHECK(out && (strstr(out, "out of memory") || strstr(out, "OUT_OF_MEMORY")),
                       "budget below peak: out of memory reported");
             if (b >= peak) {
                 CHECK(out && ref && strcmp(out, ref) == 0, "budget at peak: same result");
@@ -442,6 +494,229 @@ static void test_malformed(unsigned long *cases)
 }
 
 /* Repeated initialization and release. */
+/* ------------------------------------------------- session regressions */
+
+/* A stream built in a test. */
+typedef struct sbuf {
+    unsigned char b[1024];
+    unsigned long n, frame;
+} sbuf;
+
+static void sb_u8(sbuf *s, unsigned v)
+{
+    if (s->n < sizeof(s->b))
+        s->b[s->n++] = (unsigned char)(v & 0xFF);
+}
+
+static void sb_u16(sbuf *s, unsigned long v)
+{
+    sb_u8(s, (unsigned)(v & 0xFF));
+    sb_u8(s, (unsigned)((v >> 8) & 0xFF));
+}
+
+static void sb_u32(sbuf *s, unsigned long v)
+{
+    sb_u16(s, v & 0xFFFFUL);
+    sb_u16(s, (v >> 16) & 0xFFFFUL);
+}
+
+static void sb_begin(sbuf *s, unsigned op)
+{
+    s->frame = s->n;
+    sb_u32(s, 0);
+    sb_u16(s, op);
+}
+
+static void sb_end(sbuf *s)
+{
+    unsigned long len = s->n - s->frame - SW_HEADER_SIZE;
+    s->b[s->frame] = (unsigned char)(len & 0xFF);
+    s->b[s->frame + 1] = (unsigned char)((len >> 8) & 0xFF);
+}
+
+static void sb_doc(sbuf *s, unsigned long cost)
+{
+    sb_begin(s, SW_OP_BEGIN_DOCUMENT);
+    sb_u32(s, 1);
+    sb_u32(s, 800UL * 64);
+    sb_u32(s, 600UL * 64);
+    sb_u32(s, 0xFFFFFFUL);
+    sb_u16(s, 0);
+    sb_u32(s, cost);
+    sb_u16(s, 0);
+    sb_u16(s, 0);
+    sb_end(s);
+}
+
+static void sb_enddoc(sbuf *s, unsigned long count)
+{
+    sb_begin(s, SW_OP_END_DOCUMENT);
+    sb_u32(s, 1);
+    sb_u32(s, count);
+    sb_u32(s, 0);
+    sb_end(s);
+}
+
+/* A 3x2 PAL8 image, id 10, with pixel (1,0) = bad, sent in two chunks. */
+static void sb_pal8_image(sbuf *s, unsigned bad)
+{
+    sb_begin(s, SW_OP_REGISTER_IMAGE);
+    sb_u32(s, 10);
+    sb_u16(s, 3);
+    sb_u16(s, 2);
+    sb_u8(s, SW_PF_PAL8);
+    sb_u8(s, 0);
+    sb_u32(s, 8);
+    sb_end(s);
+    sb_begin(s, SW_OP_IMAGE_DATA);
+    sb_u32(s, 10);
+    sb_u32(s, 0);
+    sb_u32(s, 0x00000000UL | ((unsigned long)bad << 8));
+    sb_end(s);
+    sb_begin(s, SW_OP_IMAGE_DATA);
+    sb_u32(s, 10);
+    sb_u32(s, 4);
+    sb_u32(s, 0x00050403UL);
+    sb_end(s);
+}
+
+static char *describe_stream_s(const sbuf *sb, const sw_session_params *sp, int mode)
+{
+    sw_allocator a;
+    sw_testalloc ta;
+    sw_feed_plan plan;
+    int st;
+    char *out;
+    sw_testalloc_init(&ta, &a);
+    plan.mode = mode;
+    plan.seed = 0;
+    plan.max_chunk = 1;
+    out = sw_describe_session(sb->b, sb->n, sp, &a, &plan, &st, 0);
+    CHECK(ta.live == 0 && ta.errors == 0, "session regression: no leak");
+    return out;
+}
+
+/* Strict session over a test stream: the stop offset and the stopping problem. */
+static void strict_problem(void *user, const sw_problem *p)
+{
+    int *code = (int *)user;
+    if (p->severity == SW_SEV_VIOLATION && *code < 0)
+        *code = p->code;
+}
+
+static unsigned long strict_stop(const sbuf *sb, const sw_session_params *sp0, int bytes,
+                                 int *code)
+{
+    sw_session ses;
+    sw_session_params sp = *sp0;
+    sw_allocator a;
+    sw_testalloc ta;
+    unsigned long off = 0;
+    size_t used;
+    int ev = SW_EV_NEED_INPUT;
+    *code = -1;
+    sp.dec.strict = 1;
+    sp.dec.on_problem = strict_problem;
+    sp.dec.problem_user = code;
+    sw_testalloc_init(&ta, &a);
+    if (sw_session_init(&ses, &a, &sp) != SW_OK)
+        return 0;
+    while (off < sb->n) {
+        size_t k = bytes ? 1 : (size_t)(sb->n - off);
+        ev = sw_session_feed(&ses, sb->b + off, k, &used);
+        off += (unsigned long)used;
+        if (ev == SW_EV_FATAL)
+            break;
+    }
+    sw_session_release(&ses);
+    CHECK(ta.live == 0 && ta.errors == 0, "strict regression: no leak");
+    return off;
+}
+
+static void test_session_regressions(void)
+{
+    static unsigned char fonts[256];
+    sw_session_params sp;
+    sbuf sb;
+    char *out;
+    int i, c1, c2;
+    unsigned long o1, o2;
+    static const unsigned long bad_ids[3] = { 0, 65, 0xFFFF };
+
+    /* D-074: a DEFINE_FONT outside 1-64 is reported and defines nothing, so a
+       TEXT with its id uses an undefined font. 64 is defined. */
+    for (i = 0; i < 4; i++) {
+        unsigned long fid = i < 3 ? bad_ids[i] : 64;
+        memset(&sb, 0, sizeof(sb));
+        sb_doc(&sb, 32 + 1 + 4);
+        sb_begin(&sb, SW_OP_DEFINE_FONT);
+        sb_u16(&sb, fid);
+        sb_u16(&sb, 1);
+        sb_u32(&sb, 16UL * 64);
+        sb_u16(&sb, 0);
+        sb_u8(&sb, 0);
+        sb_end(&sb);
+        sb_begin(&sb, SW_OP_TEXT);
+        sb_u32(&sb, 1);
+        sb_u32(&sb, 0);
+        sb_u32(&sb, 1);
+        sb_u8(&sb, 0);
+        sb_u16(&sb, fid);
+        sb_u32(&sb, 0);
+        sb_u32(&sb, 0);
+        sb_u32(&sb, 0);
+        sb_u8(&sb, 0);
+        sb_u16(&sb, 1);
+        sb_u16(&sb, 1);
+        sb_u8(&sb, 'a');
+        sb_u16(&sb, 64);
+        sb_end(&sb);
+        sb_enddoc(&sb, 1);
+        sw_meta_session("faces=1:scalable", &sp, fonts, sizeof(fonts));
+        out = describe_stream_s(&sb, &sp, SW_FEED_WHOLE);
+        if (i < 3) {
+            char want[64];
+            sprintf(want, "!! font_id %lu outside 1-64", fid);
+            CHECK(out && strstr(out, want), "D-074: out-of-range DEFINE_FONT reported");
+            sprintf(want, "!! font_id %lu not defined in this session", fid);
+            CHECK(out && strstr(out, want), "D-074: out-of-range font id not defined");
+        } else {
+            CHECK(out && strstr(out, "-- 4 frames, 0 problems"), "D-074: font id 64 defined");
+        }
+        free(out);
+    }
+
+    /* Rows laid out with the image's own format, not the session format: a
+       PAL8 image (stride 4) in an RGB555 session has no padding problem. */
+    memset(&sb, 0, sizeof(sb));
+    sb_doc(&sb, 0);
+    sb_pal8_image(&sb, 7);
+    sb_enddoc(&sb, 0);
+    sw_meta_session("pixel_format=2", &sp, fonts, sizeof(fonts));
+    out = describe_stream_s(&sb, &sp, SW_FEED_WHOLE);
+    CHECK(out && strstr(out, "is not the session pixel format"), "image format: mismatch reported");
+    CHECK(out && !strstr(out, "padding"), "image format: rows use the image's format");
+    free(out);
+
+    /* A bad PAL8 index stops a strict session at the end of the frame that
+       completes the image, whole or byte at a time, and the checker reports it
+       there too. */
+    memset(&sb, 0, sizeof(sb));
+    sb_doc(&sb, 0);
+    sb_pal8_image(&sb, 0x86);
+    sb_enddoc(&sb, 0);
+    sw_meta_session("palette=16", &sp, fonts, sizeof(fonts));
+    o1 = strict_stop(&sb, &sp, 0, &c1);
+    o2 = strict_stop(&sb, &sp, 1, &c2);
+    CHECK(c1 == SW_P_PIXEL_PAL8 && c2 == SW_P_PIXEL_PAL8, "strict PAL8: the stopping problem");
+    CHECK(o1 == o2 && o1 == sb.n - 18, "strict PAL8: stop at the completing frame's end");
+    out = describe_stream_s(&sb, &sp, SW_FEED_BYTES);
+    CHECK(out && strstr(out, "offset: 4\n  data: 4 bytes: 03 04 05 00\n"
+                             "  !! image 10: PAL8 index 134 at (1,0)"),
+          "checker PAL8: reported on the completing frame");
+    free(out);
+}
+
 static void test_lifecycle(void)
 {
     int i;
@@ -536,7 +811,7 @@ int main(int argc, char **argv)
     /* line buffering: the output so far survives a crash */
     setvbuf(stdout, 0, _IOLBF, BUFSIZ);
     t0 = clock();
-    printf("libsplitweb 2.5a tests\n");
+    printf("libsplitweb 2.5a and 2.5b tests\n");
     printf("platform: int %u, long %u, size_t %u, pointer %u bytes; %s-endian\n",
            (unsigned)sizeof(int), (unsigned)sizeof(long), (unsigned)sizeof(size_t),
            (unsigned)sizeof(void *), *(unsigned char *)&one ? "little" : "big");
@@ -544,18 +819,27 @@ int main(int argc, char **argv)
     test_conformance(&applicable, &not_applicable);
     printf("conformance: %d vectors applicable (s2c), %d not applicable (c2s)\n",
            applicable, not_applicable);
-    test_fragmentation(1000);
-    printf("fragmentation: byte-at-a-time and 1000 random chunkings per vector\n");
-    test_truncation();
-    printf("truncation: every prefix of every vector\n");
-    test_alloc_failure(&points);
-    printf("allocation failure: %lu injected failures\n", points);
-    test_budgets();
-    printf("memory budgets: 1 byte up to each vector's peak\n");
+    test_session_conformance();
+    printf("session conformance: complete descriptions\n");
+    for (session_mode = 0; session_mode < 2; session_mode++) {
+        const char *w = session_mode ? "session" : "decoder";
+        points = 0;
+        test_fragmentation(1000);
+        printf("%s fragmentation: byte-at-a-time and 1000 random chunkings per vector\n", w);
+        test_truncation();
+        printf("%s truncation: every prefix of every vector\n", w);
+        test_alloc_failure(&points);
+        printf("%s allocation failure: %lu injected failures\n", w, points);
+        test_budgets();
+        printf("%s memory budgets: 1 byte up to each vector's peak\n", w);
+    }
+    session_mode = 0;
     test_strict();
     printf("strict mode: checked\n");
     test_malformed(&cases);
     printf("malformed input: %lu synthetic streams, 3 feeding patterns each\n", cases);
+    test_session_regressions();
+    printf("session regressions: checked\n");
     test_lifecycle();
     if (!quiet)
         measurements();

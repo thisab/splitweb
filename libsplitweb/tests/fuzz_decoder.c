@@ -1,4 +1,5 @@
-/* libFuzzer target for the libsplitweb decoder (milestone 2.5a).
+/* libFuzzer target for the libsplitweb decoder (milestone 2.5a) and session
+ * (milestone 2.5b).
  *
  * Input layout: byte 0 selects the session parameters, byte 1 sets the
  * document budget and seeds the chunking, the rest is the server-to-client
@@ -17,6 +18,12 @@
  * same byte. The test allocator checks that every allocation is freed with
  * its own size, and a byte budget bounds the heap.
  *
+ * The same checks are then made through a session (sw_fuzz_session: byte 1
+ * bits 4-6 add faces, a 16-entry palette and a 4096-byte image cache), with
+ * 32 image slots, the default image sink and a 24 KiB session limit, so that
+ * document and image storage run out of memory at varying points. The frame
+ * buffer is reserved at init, so memory use does not depend on chunking.
+ *
  * Build: see the Makefile target "fuzz". Not part of the library. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +33,9 @@
 #include "testalloc.h"
 
 #define FUZZ_BUDGET      8192UL
+#define FUZZ_SES_BUDGET  32768UL
+
+static unsigned char fonts[512];
 
 static void fail(const char *what)
 {
@@ -54,6 +64,81 @@ static char *describe(const unsigned char *d, unsigned long n, const sw_params *
     if (t.live != 0 || t.errors != 0 || t.count != t.frees)
         fail("allocator imbalance");
     return s;
+}
+
+static void session_params(const unsigned char hdr[2], sw_session_params *sp)
+{
+    sw_fuzz_session(hdr, sp, fonts, sizeof(fonts));
+    sp->max_images = 32;
+    sp->block_size = 256;
+    sp->mem_limit = 24576;      /* the session's own limit trips first */
+    /* the frame buffer at init: memory use, and so every OUT_OF_MEMORY,
+       must not depend on how the input is chunked */
+    sp->dec.reserve = sp->dec.max_message - SW_HEADER_SIZE;
+    sw_sink_default(&sp->sink);
+}
+
+static char *describe_session(const unsigned char *d, unsigned long n,
+                              const sw_session_params *sp, int mode, unsigned long seed)
+{
+    sw_testalloc t;
+    sw_allocator a;
+    sw_feed_plan plan;
+    int st;
+    char *s;
+    sw_testalloc_init(&t, &a);
+    t.budget = FUZZ_SES_BUDGET;
+    plan.mode = mode;
+    plan.seed = seed;
+    plan.max_chunk = 64;
+    s = sw_describe_session(d, n, sp, &a, &plan, &st, 0);
+    if (st != SW_OK)
+        fail("sw_session_init failed");
+    if (!s)
+        fail("describe out of memory (session)");
+    if (t.live != 0 || t.errors != 0 || t.count != t.frees)
+        fail("allocator imbalance (session)");
+    return s;
+}
+
+/* Strict session: as strict_run. */
+static unsigned long strict_session(const unsigned char *d, unsigned long n,
+                                    const sw_session_params *sp0, unsigned long seed,
+                                    unsigned max_chunk, int *stop_kind)
+{
+    sw_testalloc t;
+    sw_allocator a;
+    sw_session ses;
+    sw_session_params sp = *sp0;
+    unsigned long off = 0, rs = seed;
+    int ev = SW_EV_NEED_INPUT;
+    sw_testalloc_init(&t, &a);
+    t.budget = FUZZ_SES_BUDGET;
+    sp.dec.strict = 1;
+    if (sw_session_init(&ses, &a, &sp) != SW_OK)
+        fail("sw_session_init failed (strict)");
+    while (off < n) {
+        size_t chunk = n - off, used = 0;
+        if (max_chunk && chunk > max_chunk)
+            chunk = (size_t)(sw_test_rand(&rs) % max_chunk) + 1;
+        if (chunk > n - off)
+            chunk = n - off;
+        ev = sw_session_feed(&ses, d + off, chunk, &used);
+        if (used > chunk)
+            fail("used beyond the chunk (session)");
+        off += (unsigned long)used;
+        if (ev == SW_EV_FATAL)
+            break;
+        if (ev == SW_EV_NEED_INPUT && used != chunk)
+            fail("NEED_INPUT without consuming the chunk (session)");
+    }
+    *stop_kind = ev == SW_EV_FATAL ? -1 : sw_session_finish(&ses);
+    if (ses.mem.live > ses.mem.limit || ses.mem.peak > ses.mem.limit)
+        fail("session accounting over its limit");
+    sw_session_release(&ses);
+    if (t.live != 0 || t.errors != 0)
+        fail("allocator imbalance (strict session)");
+    return off;
 }
 
 /* Strict mode: feed in chunks of at most max_chunk, return the stop offset. */
@@ -97,6 +182,7 @@ static unsigned long strict_run(const unsigned char *d, unsigned long n,
 int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
 {
     sw_params p;
+    sw_session_params sp;
     const unsigned char *s;
     unsigned long n, seed;
     char *whole, *bytes, *chunks;
@@ -124,5 +210,22 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     o2 = strict_run(s, n, &p, seed, 7, &k2);
     if (k1 != k2 || o1 != o2)
         fail("strict mode: different outcome or stop offset when chunked");
+
+    session_params(data, &sp);
+    whole = describe_session(s, n, &sp, SW_FEED_WHOLE, 0);
+    bytes = describe_session(s, n, &sp, SW_FEED_BYTES, 0);
+    chunks = describe_session(s, n, &sp, SW_FEED_RANDOM, seed);
+    if (strcmp(whole, bytes) != 0)
+        fail("session: whole and byte-at-a-time descriptions differ");
+    if (strcmp(whole, chunks) != 0)
+        fail("session: whole and chunked descriptions differ");
+    free(whole);
+    free(bytes);
+    free(chunks);
+
+    o1 = strict_session(s, n, &sp, 0, 0, &k1);
+    o2 = strict_session(s, n, &sp, seed, 7, &k2);
+    if (k1 != k2 || o1 != o2)
+        fail("strict session: different outcome or stop offset when chunked");
     return 0;
 }

@@ -615,6 +615,84 @@ static void ds_problem(ds *s, const sw_problem *p)
         ds_puts(s, "SEMANTIC_TEXT without the SEMANTIC_TEXT feature");
         break;
     case SW_P_SEMANTIC_FLAGS: ds_puts(s, "undefined SEMANTIC_TEXT flags set"); break;
+    /* session (2.5b) */
+    case SW_P_FONT_REDEFINED:
+        ds_fmt(s, "font_id %lu redefined in this session", (unsigned long)v[0]);
+        break;
+    case SW_P_FACE_UNDECLARED:
+        ds_fmt(s, "face_id %lu was not declared by the client", (unsigned long)v[0]);
+        break;
+    case SW_P_STRIKE0_NOT_SCALABLE: ds_puts(s, "strike 0 needs a SCALABLE face"); break;
+    case SW_P_STRIKE_UNDECLARED:
+        ds_fmt(s, "strike %lu was not declared for face %lu", (unsigned long)v[0],
+               (unsigned long)v[1]);
+        break;
+    case SW_P_FONT_UNDEFINED:
+        ds_fmt(s, "font_id %lu not defined in this session", (unsigned long)v[0]);
+        break;
+    case SW_P_IMPLICIT_NO_TABLE:
+        ds_puts(s, "IMPLICIT needs a matched strike with an advance table");
+        break;
+    case SW_P_IMAGE_TWICE:
+        ds_fmt(s, "image %lu registered twice without FREE_IMAGE", (unsigned long)v[0]);
+        break;
+    case SW_P_CACHE_OVER:
+        ds_puts(s, "image cache over budget: ");
+        ds_wide(s, v[0], v[1]);
+        ds_fmt(s, " > %lu: the client answers CACHE_OVERFLOW", (unsigned long)v[2]);
+        break;
+    case SW_P_DATA_UNREGISTERED:
+        ds_fmt(s, "IMAGE_DATA for unregistered image %lu", (unsigned long)v[0]);
+        break;
+    case SW_P_CHUNK_OFFSET:
+        ds_fmt(s, "chunk offset %lu, expected %lu", (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_DATA_EXCEEDS:
+        ds_puts(s, "image data exceeds data_size (");
+        ds_wide(s, v[0], v[1]);
+        ds_fmt(s, " > %lu)", (unsigned long)v[2]);
+        break;
+    case SW_P_PIXEL_PADDING:
+        ds_fmt(s, "image %lu: padding not 0 in row %lu", (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_PIXEL_PAL8:
+        ds_fmt(s, "image %lu: PAL8 index %lu at (%lu,%lu) outside the %lu-entry palette",
+               (unsigned long)v[0], (unsigned long)v[1], (unsigned long)v[2],
+               (unsigned long)v[3], (unsigned long)v[4]);
+        break;
+    case SW_P_PIXEL_RGB555:
+        ds_fmt(s, "image %lu: RGB555 pixel (%lu,%lu) has bit 15 set", (unsigned long)v[0],
+               (unsigned long)v[1], (unsigned long)v[2]);
+        break;
+    case SW_P_FREE_UNKNOWN:
+        ds_fmt(s, "FREE_IMAGE for unknown image %lu", (unsigned long)v[0]);
+        break;
+    case SW_P_DRAW_UNREGISTERED:
+        ds_fmt(s, "image %lu not registered: the client draws a placeholder", (unsigned long)v[0]);
+        break;
+    case SW_P_DRAW_INCOMPLETE:
+        ds_fmt(s, "image %lu drawn before all its data arrived", (unsigned long)v[0]);
+        break;
+    case SW_P_DRAW_STRETCH:
+        ds_puts(s, "dest size differs from the image size without IMAGE_STRETCH");
+        break;
+    case SW_P_OBJECT_ID_TWICE:
+        ds_fmt(s, "object_id %lu used twice", (unsigned long)v[0]);
+        break;
+    case SW_P_PARENT_NOT_LAYER:
+        ds_fmt(s, "parent_id %lu is not a LAYER sent earlier", (unsigned long)v[0]);
+        break;
+    case SW_P_VISUAL_UNKNOWN:
+        ds_fmt(s, "visual_id %lu is not an object sent earlier", (unsigned long)v[0]);
+        break;
+    case SW_P_IMAGE_NOMEM:
+        ds_fmt(s, "image %lu cannot be stored: the client answers OUT_OF_MEMORY",
+               (unsigned long)v[0]);
+        break;
+    case SW_P_DOC_NOMEM:
+        ds_fmt(s, "document %lu cannot be stored completely: the client answers OUT_OF_MEMORY",
+               (unsigned long)v[0]);
+        break;
     default: ds_fmt(s, "problem %u", (unsigned)p->code); break;
     }
 }
@@ -1097,9 +1175,55 @@ static void frame_head(ctx *c, unsigned op, unsigned long len)
     ds_fmt(&c->frames, "#%lu %s op=0x%04x len=%lu\n", c->nframes, name ? name : "UNKNOWN", op, len);
 }
 
+/* The reference checker's order of a frame's problems (D-065). The library
+ * reports the session's problems after the decoder's; each problem code has a
+ * fixed rank, and a stable sort by rank restores the reference order. Codes
+ * of the same rank keep the order in which they were reported. */
+static int rank(unsigned code)
+{
+    switch (code) {
+    case SW_P_RESERVED_BYTE: case SW_P_COLOR_RESERVED: case SW_P_BORDER_RESERVED:
+    case SW_P_TRAILING:
+        return 0;                               /* found while decoding */
+    case SW_P_FONT_REDEFINED: case SW_P_IMAGE_TWICE:
+    case SW_P_OBJECT_ID_TWICE: case SW_P_PARENT_NOT_LAYER:
+        return 2;
+    case SW_P_FONT_SIZE: case SW_P_FONT_DECORATION:
+    case SW_P_IMAGE_ZERO_SIZE: case SW_P_IMAGE_NOT_SESSION_FORMAT:
+    case SW_P_IMAGE_FORMAT_UNDEFINED: case SW_P_IMAGE_DATA_SIZE:
+    case SW_P_HEADER_FLAGS: case SW_P_PAINT_ORDER: case SW_P_NEGATIVE_RECT:
+        return 3;
+    case SW_P_FONT_UNDEFINED:
+        return 4;
+    case SW_P_RECT_FLAGS: case SW_P_BORDER_STYLE: case SW_P_TEXT_FLAGS:
+    case SW_P_TEXT_EMPTY: case SW_P_TEXT_COUNT_BYTES: case SW_P_TEXT_COUNT_CHARS:
+    case SW_P_REGION_KIND: case SW_P_REGION_ACTION: case SW_P_REGION_FLAGS:
+    case SW_P_REGION_HREF_KIND: case SW_P_REGION_HREF_LONG: case SW_P_LAYER_PARENT:
+    case SW_P_LAYER_MODE: case SW_P_LAYER_FIXED_VALUES: case SW_P_LAYER_STICKY_FEATURE:
+    case SW_P_SEMANTIC_FEATURE: case SW_P_SEMANTIC_FLAGS:
+        return 5;
+    case SW_P_VISUAL_UNKNOWN:
+        return 6;
+    case SW_P_STR_INVALID_UTF8: case SW_P_STR_FORBIDDEN_CHAR:
+    case SW_P_STR_UNDEFINED_BYTE: case SW_P_STR_FORBIDDEN_BYTE:
+        return 7;
+    case SW_P_URL_NOT_ASCII: case SW_P_TEXT_IMPLICIT_FEATURE:
+        return 8;
+    default:
+        return code >= SW_P_FONT_REDEFINED ? 9 : 1;
+    }
+}
+
 static void frame_problems(ctx *c)
 {
-    size_t i;
+    size_t i, j;
+    for (i = 1; i < c->frame.n; i++) {          /* stable insertion sort */
+        sw_problem t = c->frame.v[i];
+        int r = rank(t.code);
+        for (j = i; j > 0 && rank(c->frame.v[j - 1].code) > r; j--)
+            c->frame.v[j] = c->frame.v[j - 1];
+        c->frame.v[j] = t;
+    }
     for (i = 0; i < c->frame.n; i++) {
         ds_puts(&c->frames, "  !! ");
         ds_problem(&c->frames, &c->frame.v[i]);
@@ -1109,7 +1233,7 @@ static void frame_problems(ctx *c)
     c->frame.n = 0;
 }
 
-static void handle(ctx *c, const sw_decoder *d, int ev)
+static void handle(ctx *c, const sw_decoder *d, const sw_fatal *fatal, int ev)
 {
     const sw_message *m = &d->msg;
     switch (ev) {
@@ -1148,10 +1272,10 @@ static void handle(ctx *c, const sw_decoder *d, int ev)
         break;
     }
     case SW_EV_FATAL:
-        if (d->fatal.frame_complete) {
-            frame_head(c, d->fatal.op, d->fatal.length);
-            if (d->fatal.reason == SW_STOP_UNSUPPORTED) {
-                const char *r = reserved_op(d->fatal.op);
+        if (fatal->frame_complete) {
+            frame_head(c, fatal->op, fatal->length);
+            if (fatal->reason == SW_STOP_UNSUPPORTED) {
+                const char *r = reserved_op(fatal->op);
                 if (r)
                     ds_fmt(&c->frames, "  rejected (critical, reserved: %s)\n", r);
                 else
@@ -1172,27 +1296,36 @@ unsigned long sw_test_rand(unsigned long *state)
     return *state >> 8;
 }
 
-char *sw_describe(const unsigned char *data, unsigned long n, const sw_params *prm_in,
-                  const sw_allocator *mem, const sw_feed_plan *plan, int *init_status)
+/* Feeds a stream through the decoder or the session, as the plan says. */
+typedef struct runner {
+    sw_decoder *dec;           /* decoder only, or NULL */
+    sw_session *ses;           /* session, or NULL */
+} runner;
+
+static int run_feed(runner *r, const sw_u8 *in, sw_size len, sw_size *used)
 {
-    sw_decoder d;
-    sw_params prm = *prm_in;
-    ctx c;
+    return r->ses ? sw_session_feed(r->ses, in, len, used) : sw_feed(r->dec, in, len, used);
+}
+
+static const sw_decoder *run_dec(const runner *r)
+{
+    return r->ses ? &r->ses->dec : r->dec;
+}
+
+static const sw_fatal *run_fatal(const runner *r)
+{
+    return r->ses ? &r->ses->fatal : &r->dec->fatal;
+}
+
+static char *run_describe(runner *r, ctx *c, const unsigned char *data, unsigned long n,
+                          int preamble, const sw_feed_plan *plan)
+{
     ds out;
     unsigned long pos = 0, rng = plan ? plan->seed : 0;
-    int st, ev;
+    int ev, st;
     size_t i;
-
-    memset(&c, 0, sizeof(c));
+    const sw_decoder *d = run_dec(r);
     memset(&out, 0, sizeof(out));
-    prm.on_problem = on_problem;
-    prm.problem_user = &c;
-    st = sw_init(&d, mem, &prm);
-    if (init_status)
-        *init_status = st;
-    if (st != SW_OK)
-        return 0;
-
     while (pos < n) {
         unsigned long k = n - pos;
         size_t off = 0, used;
@@ -1203,66 +1336,118 @@ char *sw_describe(const unsigned char *data, unsigned long n, const sw_params *p
         if (k > n - pos)
             k = n - pos;
         do {
-            ev = sw_feed(&d, data + pos + off, (sw_size)(k - off), &used);
+            ev = run_feed(r, data + pos + off, (sw_size)(k - off), &used);
             off += used;
-            handle(&c, &d, ev);
+            handle(c, d, run_fatal(r), ev);
         } while (ev != SW_EV_NEED_INPUT);
         pos += k;
     }
     if (n == 0) {
         size_t used;
         do {
-            ev = sw_feed(&d, data, 0, &used);
-            handle(&c, &d, ev);
+            ev = run_feed(r, data, 0, &used);
+            handle(c, d, run_fatal(r), ev);
         } while (ev != SW_EV_NEED_INPUT);
     }
-    sw_finish(&d);
+    if (r->ses)
+        sw_session_finish(r->ses);
+    else
+        sw_finish(r->dec);
 
     ds_fmt(&out, "stream s2c, %lu bytes\n", n);
-    if (prm.preamble && d.pre.have == 8) {
-        int magic_ok = memcmp(d.pre.magic, "SPWB", 4) == 0;
+    if (preamble && d->pre.have == 8) {
+        int magic_ok = memcmp(d->pre.magic, "SPWB", 4) == 0;
         ds_puts(&out, "PREAMBLE magic=");
-        ds_q(&out, d.pre.magic, 4, 0);
-        ds_fmt(&out, " version=%u.%u", (unsigned)d.pre.major, (unsigned)d.pre.minor);
+        ds_q(&out, d->pre.magic, 4, 0);
+        ds_fmt(&out, " version=%u.%u", (unsigned)d->pre.major, (unsigned)d->pre.minor);
         if (magic_ok) {
-            if (d.pre.status == 0)
+            if (d->pre.status == 0)
                 ds_puts(&out, " status=OK");
-            else if (d.pre.status == 1)
+            else if (d->pre.status == 1)
                 ds_puts(&out, " status=VERSION_UNSUPPORTED");
-            else if (d.pre.status == 2)
+            else if (d->pre.status == 2)
                 ds_puts(&out, " status=SERVER_BUSY");
             else
-                ds_fmt(&out, " status=%u", (unsigned)d.pre.status);
+                ds_fmt(&out, " status=%u", (unsigned)d->pre.status);
         }
         ds_puts(&out, "\n");
-        if (magic_ok && d.pre.have_reason_len) {
+        if (magic_ok && d->pre.have_reason_len) {
             ds_puts(&out, "  reason: ");
-            ds_q(&out, d.pre.reason.p, d.pre.reason.n, 0);
+            ds_q(&out, d->pre.reason.p, d->pre.reason.n, 0);
             ds_puts(&out, "\n");
         }
-        if (magic_ok && d.pre.status == 0
-            && d.pre.major == SW_VERSION_MAJOR && !(d.pre.minor > SW_VERSION_MINOR))
-            ds_fmt(&out, "  negotiated: %u.%u\n", (unsigned)d.pre.major, (unsigned)d.pre.minor);
+        if (magic_ok && d->pre.status == 0
+            && d->pre.major == SW_VERSION_MAJOR && !(d->pre.minor > SW_VERSION_MINOR))
+            ds_fmt(&out, "  negotiated: %u.%u\n", (unsigned)d->pre.major, (unsigned)d->pre.minor);
     }
-    if (c.frames.n)
-        ds_add(&out, c.frames.p, c.frames.n);
-    for (i = 0; i < c.stream.n; i++) {
+    if (c->frames.n)
+        ds_add(&out, c->frames.p, c->frames.n);
+    for (i = 0; i < c->stream.n; i++) {
         ds_puts(&out, "!! ");
-        ds_problem(&out, &c.stream.v[i]);
+        ds_problem(&out, &c->stream.v[i]);
         ds_puts(&out, "\n");
     }
-    ds_fmt(&out, "-- %lu frames, %lu problems\n", c.nframes,
-           (unsigned long)(c.nproblems + c.stream.n));
-    sw_release(&d);
-    st = c.frames.oom || c.frame.oom || c.stream.oom || out.oom;
-    free(c.frames.p);
-    free(c.frame.v);
-    free(c.stream.v);
+    ds_fmt(&out, "-- %lu frames, %lu problems\n", c->nframes,
+           (unsigned long)(c->nproblems + c->stream.n));
+    st = c->frames.oom || c->frame.oom || c->stream.oom || out.oom;
+    free(c->frames.p);
+    free(c->frame.v);
+    free(c->stream.v);
     if (st) {
         free(out.p);
         return 0;
     }
     return out.p;
+}
+
+char *sw_describe(const unsigned char *data, unsigned long n, const sw_params *prm_in,
+                  const sw_allocator *mem, const sw_feed_plan *plan, int *init_status)
+{
+    sw_decoder d;
+    sw_params prm = *prm_in;
+    ctx c;
+    runner r;
+    char *out;
+    int st;
+    memset(&c, 0, sizeof(c));
+    prm.on_problem = on_problem;
+    prm.problem_user = &c;
+    st = sw_init(&d, mem, &prm);
+    if (init_status)
+        *init_status = st;
+    if (st != SW_OK)
+        return 0;
+    r.dec = &d;
+    r.ses = 0;
+    out = run_describe(&r, &c, data, n, prm.preamble, plan);
+    sw_release(&d);
+    return out;
+}
+
+char *sw_describe_session(const unsigned char *data, unsigned long n,
+                          const sw_session_params *prm_in, const sw_allocator *mem,
+                          const sw_feed_plan *plan, int *init_status, sw_session *keep)
+{
+    sw_session local, *s = keep ? keep : &local;
+    sw_session_params prm = *prm_in;
+    ctx c;
+    runner r;
+    char *out;
+    int st;
+    memset(&c, 0, sizeof(c));
+    prm.dec.on_problem = on_problem;
+    prm.dec.problem_user = &c;
+    st = sw_session_init(s, mem, &prm);
+    if (init_status)
+        *init_status = st;
+    if (st != SW_OK)
+        return 0;
+    r.dec = 0;
+    r.ses = s;
+    out = run_describe(&r, &c, data, n, prm.dec.preamble, plan);
+    if (!keep)
+        sw_session_release(s);
+    return out;
 }
 
 /* ------------------------------------------------------- metadata, filter */
@@ -1339,7 +1524,104 @@ int sw_meta_parse(const char *line, sw_params *p)
                 v = e + 1;
             }
         }
-        /* palette, image_cache and faces: used by deferred checks only */
+        /* palette, image_cache and faces: session only (sw_meta_session) */
+        while (*s && *s != ' ' && *s != '\t' && *s != '\n' && *s != '\r')
+            s++;
+    }
+    return s2c;
+}
+
+static size_t put16(unsigned char *b, size_t at, size_t cap, unsigned long v)
+{
+    if (at + 2 <= cap) {
+        b[at] = (unsigned char)(v & 0xFF);
+        b[at + 1] = (unsigned char)((v >> 8) & 0xFF);
+    }
+    return at + 2;
+}
+
+static size_t put32(unsigned char *b, size_t at, size_t cap, unsigned long v)
+{
+    at = put16(b, at, cap, v & 0xFFFFUL);
+    return put16(b, at, cap, (v >> 16) & 0xFFFFUL);
+}
+
+int sw_meta_session(const char *line, sw_session_params *p, unsigned char *fonts, size_t cap)
+{
+    const char *s = line, *v, *e;
+    int s2c;
+    sw_session_params_default(p);
+    s2c = sw_meta_parse(line, &p->dec);
+    sw_sink_null(&p->sink);
+    p->keep_previous = 1;
+    if (strncmp(s, "#!", 2) == 0)
+        s += 2;
+    while (*s) {
+        while (*s == ' ' || *s == '\t')
+            s++;
+        if (!*s || *s == '\n' || *s == '\r')
+            break;
+        if (key_is(s, "palette", &v)) {
+            p->palette = (sw_u16)parse_num(v, &e);
+        } else if (key_is(s, "image_cache", &v)) {
+            p->image_cache = (sw_u32)parse_num(v, &e);
+        } else if (key_is(s, "faces", &v)) {
+            /* faces=1:scalable,2:13/16: FONT entries with strikes without
+               advance tables, as the reference's Session.from_meta reads them */
+            size_t at = 0;
+            for (;;) {
+                unsigned long face = parse_num(v, &e), sizes[32];
+                size_t ns = 0, start, k;
+                int scalable = 0;
+                if (*e != ':')
+                    break;
+                v = e + 1;
+                if (strncmp(v, "scalable", 8) == 0) {
+                    scalable = 1;
+                    e = v + 8;
+                } else {
+                    for (;;) {
+                        if (ns < 32)
+                            sizes[ns++] = parse_num(v, &e);
+                        if (*e != '/')
+                            break;
+                        v = e + 1;
+                    }
+                }
+                start = at;
+                at = put16(fonts, at, cap, SW_TLV_FONT);
+                at = put32(fonts, at, cap, 0);              /* length, below */
+                at = put16(fonts, at, cap, face);
+                if (at + 2 <= cap) {
+                    fonts[at] = 0;                          /* style */
+                    fonts[at + 1] = (unsigned char)scalable;
+                }
+                at += 2;
+                at = put16(fonts, at, cap, 1);              /* charset */
+                if (at + 2 <= cap) {
+                    fonts[at] = 1;                          /* family "F" */
+                    fonts[at + 1] = 'F';
+                }
+                at += 2;
+                at = put16(fonts, at, cap, ns);
+                for (k = 0; k < ns; k++) {
+                    at = put16(fonts, at, cap, sizes[k]);
+                    at = put32(fonts, at, cap, sizes[k] * 64UL);   /* ascent */
+                    at = put32(fonts, at, cap, 0);                 /* descent */
+                    if (at < cap)
+                        fonts[at] = 0;                             /* no table */
+                    at++;
+                }
+                put32(fonts, start + 2, cap, (unsigned long)(at - start - 6));
+                if (*e != ',')
+                    break;
+                v = e + 1;
+            }
+            if (at <= cap) {
+                p->fonts = fonts;
+                p->fonts_len = (sw_u32)at;
+            }
+        }
         while (*s && *s != ' ' && *s != '\t' && *s != '\n' && *s != '\r')
             s++;
     }
@@ -1454,4 +1736,19 @@ unsigned long sw_fuzz_params(const unsigned char hdr[2], sw_params *p)
         p->viewport_width = 800;
     }
     return (unsigned long)(hdr[1] & 0x7F);
+}
+
+int sw_fuzz_session(const unsigned char hdr[2], sw_session_params *sp, unsigned char *fonts,
+                    size_t cap)
+{
+    sw_params p;
+    unsigned c = hdr[1];
+    sw_fuzz_params(hdr, &p);
+    sw_meta_session(c & 0x10 ? "faces=1:scalable,2:13/16" : "", sp, fonts, cap);
+    sp->dec = p;
+    if (c & 0x40)
+        sp->image_cache = 4096;
+    if (c & 0x20)
+        sp->palette = 16;
+    return 1;
 }

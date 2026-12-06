@@ -3,6 +3,8 @@
  *
  *   sw_describe FILE      FILE is a fuzz-format input (fuzz_decoder.c):
  *                         prints the C description of its stream
+ *   sw_describe --session FILE
+ *                         the same through a session (sw_fuzz_session)
  *   sw_describe --filter  reads a description on stdin and prints it without
  *                         the checks deferred to milestone 2.5b */
 #include <stdio.h>
@@ -52,8 +54,10 @@ int main(int argc, char **argv)
         free(in);
         return 0;
     }
-    if (argc == 2) {
-        FILE *f = fopen(argv[1], "rb");
+    if (argc == 2 || (argc == 3 && strcmp(argv[1], "--session") == 0)) {
+        FILE *f = fopen(argv[argc - 1], "rb");
+        static unsigned char fonts[512];
+        sw_session_params sp;
         sw_params p;
         sw_testalloc t;
         sw_allocator a;
@@ -65,12 +69,17 @@ int main(int argc, char **argv)
         fclose(f);
         if (!in || n < 2)
             return 2;
-        sw_fuzz_params((const unsigned char *)in, &p);
         sw_testalloc_init(&t, &a);
         plan.mode = SW_FEED_WHOLE;
         plan.seed = 0;
         plan.max_chunk = 0;
-        out = sw_describe((const unsigned char *)in + 2, n - 2, &p, &a, &plan, &st);
+        if (argc == 3) {
+            sw_fuzz_session((const unsigned char *)in, &sp, fonts, sizeof(fonts));
+            out = sw_describe_session((const unsigned char *)in + 2, n - 2, &sp, &a, &plan, &st, 0);
+        } else {
+            sw_fuzz_params((const unsigned char *)in, &p);
+            out = sw_describe((const unsigned char *)in + 2, n - 2, &p, &a, &plan, &st);
+        }
         if (!out)
             return 2;
         fputs(out, stdout);
@@ -78,6 +87,6 @@ int main(int argc, char **argv)
         free(in);
         return 0;
     }
-    fputs("usage: sw_describe FILE | sw_describe --filter\n", stderr);
+    fputs("usage: sw_describe [--session] FILE | sw_describe --filter\n", stderr);
     return 2;
 }

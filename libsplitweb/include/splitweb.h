@@ -259,6 +259,31 @@ enum sw_problem_code {
     SW_P_LAYER_STICKY_FEATURE,
     SW_P_SEMANTIC_FEATURE,
     SW_P_SEMANTIC_FLAGS,
+    /* session (milestone 2.5b): checks that need the tables */
+    SW_P_FONT_REDEFINED,        /* v0 font id                              */
+    SW_P_FACE_UNDECLARED,       /* v0 face id                              */
+    SW_P_STRIKE0_NOT_SCALABLE,
+    SW_P_STRIKE_UNDECLARED,     /* v0 strike, v1 face id                   */
+    SW_P_FONT_UNDEFINED,        /* v0 font id                              */
+    SW_P_IMPLICIT_NO_TABLE,
+    SW_P_IMAGE_TWICE,           /* v0 image id                             */
+    SW_P_CACHE_OVER,            /* v0:v1 cost of the images (wide), v2 image_cache */
+    SW_P_DATA_UNREGISTERED,     /* v0 image id                             */
+    SW_P_CHUNK_OFFSET,          /* v0 offset, v1 expected                  */
+    SW_P_DATA_EXCEEDS,          /* v0:v1 bytes received (wide), v2 data_size */
+    SW_P_PIXEL_PADDING,         /* v0 image id, v1 row                     */
+    SW_P_PIXEL_PAL8,            /* v0 image id, v1 index, v2 x, v3 y, v4 palette */
+    SW_P_PIXEL_RGB555,          /* v0 image id, v1 x, v2 y                 */
+    SW_P_FREE_UNKNOWN,          /* v0 image id                             */
+    SW_P_DRAW_UNREGISTERED,     /* v0 image id                             */
+    SW_P_DRAW_INCOMPLETE,       /* v0 image id                             */
+    SW_P_DRAW_STRETCH,
+    SW_P_OBJECT_ID_TWICE,       /* v0 object id                            */
+    SW_P_PARENT_NOT_LAYER,      /* v0 parent id                            */
+    SW_P_VISUAL_UNKNOWN,        /* v0 visual id                            */
+    /* session: client resource limits (not protocol violations) */
+    SW_P_IMAGE_NOMEM,           /* v0 image id: refused, OUT_OF_MEMORY     */
+    SW_P_DOC_NOMEM,             /* v0 revision: document incomplete, OUT_OF_MEMORY */
     SW_P_COUNT
 };
 
@@ -669,5 +694,281 @@ typedef struct sw_strike {
 
 /* Walks the strikes of a FONT value that sw_tlv_parse accepted. */
 const sw_u8 *sw_font_strike_next(const sw_u8 *p, sw_strike *s);
+
+/* ================================================================ session */
+
+/* Milestone 2.5b. The session owns one decoder, feeds it, and keeps the
+ * tables a client needs: fonts, images and the display tree of the current
+ * document (docs/DECISIONS.md D-065 to D-073). */
+
+/* Memory accounting (D-068). Every heap allocation of the decoder and the
+ * session goes through it. A block of n bytes is charged
+ * round_up(n, granule) + overhead; limits are checked before allocating. */
+typedef struct sw_mem {
+    sw_allocator base;        /* the caller's allocator */
+    sw_u32 limit;             /* most charged bytes live at once; 0 = none */
+    sw_u32 granule;           /* >= 1 */
+    sw_u32 overhead;          /* per block */
+    sw_u32 live, peak;        /* charged bytes */
+    sw_u32 blocks;            /* live blocks */
+    sw_u32 allocations;       /* successful allocations */
+    sw_u32 failures;          /* allocations that failed (limit or allocator) */
+} sw_mem;
+
+/* Charge of an n-byte block; 0 if it does not fit 32 bits. */
+sw_u32 sw_mem_charge(const sw_mem *m, sw_size n);
+
+/* Images. A sink stores pixels (D-067). write() gets n bytes of one row,
+ * starting at byte x of the row: a span never crosses a row, and never
+ * goes beyond data_size. mem is the session's accounting allocator. */
+typedef struct sw_image_info {
+    sw_u32 image_id;
+    sw_u16 width, height;
+    sw_u8 format;
+    sw_u32 stride;
+    sw_u32 data_size;
+} sw_image_info;
+
+typedef struct sw_image_sink {
+    void *(*create)(void *user, const sw_allocator *mem, const sw_image_info *info);
+    void (*write)(void *user, void *image, const sw_image_info *info,
+                  sw_u16 row, sw_u32 x, const sw_u8 *p, sw_u32 n);
+    void (*destroy)(void *user, const sw_allocator *mem, void *image,
+                    const sw_image_info *info);
+    void *user;
+} sw_image_sink;
+
+/* The default sink: one top-down block of data_size bytes (the handle is a
+ * pointer to it). The null sink stores nothing (checker tools). */
+void sw_sink_default(sw_image_sink *s);
+void sw_sink_null(sw_image_sink *s);
+
+#define SW_IMG_FREE    0
+#define SW_IMG_LIVE    1
+#define SW_IMG_REFUSED 2
+
+typedef struct sw_image {
+    sw_u32 id;
+    sw_u16 width, height;
+    sw_u32 filled;            /* bytes received */
+    sw_u32 data_size;         /* as registered */
+    void *handle;             /* the sink's storage */
+    sw_u32 seq;               /* refusal order */
+    sw_u16 pad_row;           /* checker: first row with non-zero padding */
+    sw_u16 bad_x, bad_y;      /* checker: first invalid pixel */
+    sw_u8 bad_value;
+    sw_u8 format;             /* as registered (SW_PF_*) */
+    sw_u8 state;              /* SW_IMG_* */
+    sw_u8 flags;              /* internal */
+    sw_u8 complete;           /* filled == data_size */
+} sw_image;
+
+/* Fonts defined by the server (session scope, ids 1-64). */
+typedef struct sw_font {
+    sw_i32 size;              /* fx */
+    sw_i32 ascent, descent;   /* fx, of the matched strike; 0 if unknown */
+    const sw_u8 *table;       /* matched strike's advance table, in the
+                                 client's FONT capability bytes, or NULL */
+    sw_u16 face_id, strike;
+    sw_u16 entries;           /* table 2: number of pairs */
+    sw_u8 table_type;         /* 0 none, 1 single-byte, 2 sparse */
+    sw_u8 decoration;
+    sw_u8 defined;
+} sw_font;
+
+/* Display tree records (D-066). Records follow each other in blocks; every
+ * record starts with sw_rec, then a clip rectangle if SW_RF_CLIP, then the
+ * body of its type. No pointers: the layout is the same on every 32- and
+ * 64-bit platform. Read them with the accessors below. */
+#define SW_REC_RECT     1
+#define SW_REC_TEXT     2
+#define SW_REC_IMAGE    3
+#define SW_REC_REGION   4
+#define SW_REC_LAYER    5
+#define SW_REC_SEMANTIC 6
+
+#define SW_RF_CLIP    0x01
+#define SW_RF_BORDERS 0x02    /* RECT: borders follow the body */
+#define SW_RF_FILL    0x04    /* RECT: has a fill */
+
+typedef struct sw_rec {
+    sw_u8 type;
+    sw_u8 flags;
+    sw_u16 layer;             /* 0: document; else 1-based layer index */
+    sw_u32 size;              /* bytes of the record, a multiple of 4 */
+} sw_rec;
+
+typedef struct sw_rec_border {
+    sw_u16 width;             /* ufx16 */
+    sw_u8 style;
+    sw_u8 r, g, b;
+    sw_u8 pad[2];
+} sw_rec_border;
+
+typedef struct sw_rec_rect {
+    sw_rect bounds;
+    sw_u8 r, g, b, pad;       /* fill, if SW_RF_FILL */
+    /* then 4 x sw_rec_border if SW_RF_BORDERS */
+} sw_rec_rect;
+
+typedef struct sw_rec_text {
+    sw_i32 x, baseline;       /* fx */
+    sw_u16 font_id, char_count, byte_count;
+    sw_u8 r, g, b;
+    sw_u8 flags;              /* bit 0 IMPLICIT, bit 1 WIDE (as on the wire) */
+    /* then byte_count text bytes, padded to 4, then the advances as on the
+       wire (ufx16 or fx, little-endian) unless IMPLICIT */
+} sw_rec_text;
+
+typedef struct sw_rec_image {
+    sw_u32 image_id;
+    sw_rect dest;
+} sw_rec_image;
+
+typedef struct sw_rec_region {
+    sw_rect bounds;
+    sw_u8 kind, action;
+    sw_u16 href_len;
+    /* then href_len bytes */
+} sw_rec_region;
+
+typedef struct sw_rec_layer {
+    sw_rect bounds;
+    sw_u32 object_id;
+    sw_i32 sticky_top, limit_bottom;
+    sw_u8 mode, pad[3];
+} sw_rec_layer;
+
+typedef struct sw_rec_semantic {
+    sw_rect bounds;
+    sw_u32 visual_id;
+    sw_u8 flags, pad;
+    sw_u16 text_len;
+    /* then text_len bytes */
+} sw_rec_semantic;
+
+const sw_rect *sw_rec_clip(const sw_rec *r);       /* NULL without a clip */
+const void *sw_rec_body(const sw_rec *r);
+const sw_rec_border *sw_rec_borders(const sw_rec *r);   /* NULL without */
+const sw_u8 *sw_rec_bytes(const sw_rec *r);   /* text, href or semantic text */
+
+/* Hash set of 32-bit ids with optional 16-bit values (D-069). */
+typedef struct sw_idmap {
+    sw_u32 *keys;
+    sw_u16 *vals;
+    sw_u32 cap, n;
+    sw_u8 with_vals;
+    sw_u8 has_zero;
+    sw_u16 zero_val;
+} sw_idmap;
+
+typedef struct sw_block {
+    struct sw_block *next;
+    sw_u32 used, cap;         /* bytes of records after the header */
+} sw_block;
+
+typedef struct sw_doc {
+    sw_u32 revision;
+    sw_i32 width, height;     /* fx */
+    sw_color background;
+    sw_u16 flags;
+    sw_u32 cost;              /* as announced */
+    sw_wide cost_seen;        /* cost of the objects received */
+    const sw_u8 *url;         /* stored after this structure */
+    const sw_u8 *title;
+    sw_u16 url_len, title_len;
+    sw_u8 complete;           /* END_DOCUMENT received */
+    sw_u8 incomplete;         /* storage failed or overflow: objects dropped */
+    sw_u8 dropping;           /* no more objects are stored */
+    sw_u8 ids_lost;           /* id checks given up (allocation failed) */
+    sw_u32 records;           /* records stored */
+    sw_u32 charged;           /* bytes charged to this document */
+    sw_block *first, *last;
+    const sw_rec **layers;    /* layer records, by index - 1 */
+    sw_u16 nlayers, layers_cap;
+    sw_idmap ids, layer_map;  /* while receiving */
+} sw_doc;
+
+typedef struct sw_session_params {
+    sw_params dec;            /* decoder parameters; on_problem also gets the
+                                 session's problems (after the decoder's) */
+    sw_u32 image_cache;       /* LIMITS image_cache; SW_NO_LIMIT = no check */
+    sw_u16 max_images;        /* live images in the table (>= 1) */
+    sw_u16 palette;           /* PALETTE entries the client declared, 1-256 */
+    sw_u32 doc_bytes_max;     /* bytes for one document; 0 = no limit */
+    sw_u32 block_size;        /* document block size (>= 256) */
+    sw_u32 mem_limit;         /* all live charged bytes; 0 = no limit */
+    sw_u32 mem_granule, mem_overhead;
+    sw_u8 keep_previous;      /* 1: keep the shown document until the next
+                                 END_DOCUMENT (D-073) */
+    const sw_u8 *fonts;       /* the client's HELLO TLV list, for its FONT
+                                 entries (kept by the caller); NULL: unknown */
+    sw_u32 fonts_len;
+    sw_image_sink sink;       /* create == NULL: the default sink */
+} sw_session_params;
+
+#define SW_NO_LIMIT 0xFFFFFFFFUL
+#define SW_REFUSED_SLOTS 16
+
+void sw_session_params_default(sw_session_params *p);
+
+typedef struct sw_response {
+    sw_u16 code;              /* CLIENT_ERROR code to send (non-fatal) */
+    sw_u32 subject;
+} sw_response;
+
+typedef struct sw_session {
+    sw_session_params prm;
+    sw_mem mem;
+    sw_allocator alloc;       /* the accounting allocator (for sinks) */
+    sw_decoder dec;
+    sw_font fonts[SW_MAX_FONT_IDS];
+    sw_image *images;         /* max_images + SW_REFUSED_SLOTS entries */
+    sw_u16 nslots, live, refused;
+    sw_u16 last;              /* last image found */
+    sw_u32 refusal_seq;
+    sw_u8 refusals_lost;      /* a refused image was forgotten (D-067) */
+    sw_wide image_used;       /* image cost of the live images */
+    sw_doc *shown;            /* last complete document */
+    sw_doc *building;         /* document being received, or NULL */
+    sw_u8 in_doc;             /* inside BEGIN/END (even if building is NULL) */
+    sw_u32 doc_revision;
+    sw_u8 doc_nomem_sent;
+    sw_u8 changed;            /* set when a document changes; the caller clears it */
+    /* IMAGE_DATA frame in progress */
+    sw_u16 cur;               /* image slot + 1, or 0 */
+    sw_u8 cur_mode;           /* internal */
+    sw_u32 cur_offset, cur_expected, cur_len, cur_pos;
+    /* answers for the last event */
+    sw_u8 nresp;
+    sw_response resp[2];
+    /* terminal state of the session's own checks (strict mode) */
+    sw_u8 stopped;
+    sw_fatal fatal;
+    sw_wide after_stop;
+} sw_session;
+
+int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_params *p);
+/* As sw_feed. After each event, s->resp[0..nresp) are the CLIENT_ERROR
+ * answers to send, in order. SW_EV_FATAL: s->fatal says why (the decoder's
+ * or the session's stop). */
+int sw_session_feed(sw_session *s, const sw_u8 *in, sw_size len, sw_size *used);
+int sw_session_finish(sw_session *s);
+void sw_session_release(sw_session *s);
+
+/* The document to draw: the one being received when keep_previous is 0 and
+ * a document is in progress, else the last complete one (may be NULL). */
+const sw_doc *sw_session_document(const sw_session *s);
+/* A live image, or NULL (not registered, refused or freed). */
+const sw_image *sw_session_image(const sw_session *s, sw_u32 image_id);
+
+/* Records of a document, in paint order. */
+typedef struct sw_iter {
+    const sw_block *b;
+    sw_u32 off;
+} sw_iter;
+
+const sw_rec *sw_doc_first(const sw_doc *d, sw_iter *it);
+const sw_rec *sw_doc_next(sw_iter *it);
 
 #endif /* SPLITWEB_H */
