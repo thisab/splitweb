@@ -1,4 +1,4 @@
-"""Splitweb protocol 1.0 codec: framing, message schemas, TLV capabilities, encoder,
+"""Splitweb protocol 1.1 codec: framing, message schemas, TLV capabilities, encoder,
 decoder, a stream checker and the canonical description used by the test vectors.
 docs/PROTOCOL.md is the source of truth; section numbers below refer to it.
 
@@ -13,7 +13,7 @@ import codecs
 import struct
 
 MAGIC = b"SPWB"
-VERSION = (1, 0)
+VERSION = (1, 1)
 HEADER_SIZE = 6
 MIN_MAX_MESSAGE = 8192
 MAX_FONT_IDS = 64
@@ -40,8 +40,16 @@ PAL8, RGB555, RGB565, RGB888 = 1, 2, 3, 4
 
 # §5.9 features
 FEATURES = {1: "SEMANTIC_TEXT", 2: "STICKY_LAYERS", 3: "IMAGE_STRETCH", 4: "IMPLICIT_ADVANCES",
-            5: "DEGRADED_TEXT"}
-F_SEMANTIC, F_STICKY, F_STRETCH, F_IMPLICIT, F_DEGRADED = 1, 2, 3, 4, 5
+            5: "DEGRADED_TEXT", 6: "NAVIGATION_CONTROLS", 7: "DOWNLOADS"}
+F_SEMANTIC, F_STICKY, F_STRETCH, F_IMPLICIT, F_DEGRADED, F_NAV, F_DOWNLOADS = 1, 2, 3, 4, 5, 6, 7
+FEATURE_MINOR = {F_NAV: 1, F_DOWNLOADS: 1}   # features defined after 1.0: the minor that defines them
+
+# §10.8 downloads
+DL_SIZE_KNOWN = 1
+DL_STATUS = {0: "COMPLETE", 1: "CANCELLED", 2: "FAILED", 3: "TOO_LARGE"}
+DL_REASONS = {1: "REJECTED", 2: "USER", 3: "WRITE_FAILED", 4: "TOO_LARGE", 5: "OTHER"}
+DL_FILENAME_MAX, DL_URL_MAX, DL_MESSAGE_MAX = 255, 1024, 256
+U32_MAX, U64_MAX = 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF
 
 # §10.6 error codes: code -> (name, sent by, fatal)
 ERROR_CODES = {1: ("PROTOCOL_VIOLATION", "both", True), 2: ("MESSAGE_TOO_LARGE", "both", True),
@@ -73,6 +81,9 @@ HELLO_ACK, BEGIN_DOCUMENT, END_DOCUMENT, ERROR = 0x0201, 0x0202, 0x0203, 0x0204
 RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER = 0x0301, 0x0302, 0x0303, 0x0304, 0x0305
 DEFINE_FONT, REGISTER_IMAGE, IMAGE_DATA, FREE_IMAGE = 0x0401, 0x0402, 0x0403, 0x0404
 SEMANTIC_TEXT = 0x8301
+FORWARD, RELOAD, STOP = 0x0107, 0x0108, 0x0109                                   # 1.1
+DOWNLOAD_ACCEPT, DOWNLOAD_CREDIT, DOWNLOAD_CANCEL = 0x010A, 0x010B, 0x010C        # 1.1
+DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END = 0x0205, 0x0206, 0x0207              # 1.1
 
 OBJ_HEADER = [("object_id", "u32"), ("parent_id", "u32"), ("paint_order", "u32"),
               ("header_flags", "u8"), ("clip", "optclip")]
@@ -119,11 +130,31 @@ SCHEMAS = {
     SEMANTIC_TEXT: ("SEMANTIC_TEXT", "s2c", OBJ_HEADER + [
         ("bounds", "fxrect"), ("flags", "u8"), (None, "res8"), ("visual_id", "u32"),
         ("text", "bstr16c")]),
+    FORWARD: ("FORWARD", "c2s", []),
+    RELOAD: ("RELOAD", "c2s", []),
+    STOP: ("STOP", "c2s", []),
+    DOWNLOAD_ACCEPT: ("DOWNLOAD_ACCEPT", "c2s", [("download_id", "u32"), ("credit", "u32"),
+                                                 ("max_size", "u64")]),
+    DOWNLOAD_CREDIT: ("DOWNLOAD_CREDIT", "c2s", [("download_id", "u32"), ("credit", "u32")]),
+    DOWNLOAD_CANCEL: ("DOWNLOAD_CANCEL", "c2s", [("download_id", "u32"), ("reason", "u8"),
+                                                 (None, "res8")]),
+    DOWNLOAD_OFFER: ("DOWNLOAD_OFFER", "s2c", [
+        ("download_id", "u32"), ("flags", "u8"), (None, "res8"), ("size", "u64"),
+        ("filename", "bstr16c"), ("url", "bstr16a")]),
+    DOWNLOAD_DATA: ("DOWNLOAD_DATA", "s2c", [("download_id", "u32"), ("offset", "u64"),
+                                             ("data", "rest")]),
+    DOWNLOAD_END: ("DOWNLOAD_END", "s2c", [("download_id", "u32"), ("status", "u8"), (None, "res8"),
+                                           ("total", "u64"), ("message", "bstr16a")]),
 }
+# messages of a feature (§7.1): sent only when it is enabled
+FEATURE_OF = {FORWARD: F_NAV, RELOAD: F_NAV, STOP: F_NAV, DOWNLOAD_ACCEPT: F_DOWNLOADS,
+              DOWNLOAD_CREDIT: F_DOWNLOADS, DOWNLOAD_CANCEL: F_DOWNLOADS, DOWNLOAD_OFFER: F_DOWNLOADS,
+              DOWNLOAD_DATA: F_DOWNLOADS, DOWNLOAD_END: F_DOWNLOADS}
+DOWNLOAD_S2C = {DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END}
 NAMES = {op: s[0] for op, s in SCHEMAS.items()}
 OBJECT_OPS = {RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER, SEMANTIC_TEXT}
 RESOURCE_OPS = {DEFINE_FONT, REGISTER_IMAGE, IMAGE_DATA, FREE_IMAGE}
-INT = {"u8": "<B", "u16": "<H", "u32": "<I", "fx": "<i", "ufx16": "<H"}
+INT = {"u8": "<B", "u16": "<H", "u32": "<I", "u64": "<Q", "fx": "<i", "ufx16": "<H"}
 
 # §5.1 TLV types
 T_VIEWPORT, T_PIXEL_FORMATS, T_PALETTE, T_CHARSETS, T_LIMITS, T_FONT, T_PEER_INFO, T_FEATURES = range(1, 9)
@@ -482,13 +513,21 @@ class Session:
 
     def __init__(self, direction, preamble=False, max_message=65536, charset=1, pixel_format=1,
                  palette=256, features=(), image_cache=None, document_budget=0, faces=None,
-                 viewport=None):
+                 viewport=None, minor=0, offered=None, credit=None, max_size=None, received=None):
         self.direction, self.preamble, self.max_message = direction, preamble, max_message
         self.charset, self.pixel_format, self.palette = charset, pixel_format, palette
         self.features = set(features)
         self.image_cache, self.document_budget = image_cache, document_budget
         self.faces = faces          # None = unknown; else {face_id: (scalable, {size: table})}
         self.viewport = viewport    # None = unknown; else (w, h)
+        # The receiver's own minor version: s2c, the minor the client sent; c2s, the server's.
+        # Without a preamble it is the negotiated minor. 0 keeps the 1.0 vectors as they were.
+        self.minor = minor
+        self.negotiated = minor
+        self.offered = None if offered is None else set(offered)  # s2c: features in HELLO
+        self.credit = dict(credit or {})       # s2c: download_id -> credit granted (G); absent = 0
+        self.max_size = dict(max_size or {})   # s2c: download_id -> max_size; absent = no limit
+        self.received = dict(received or {})   # c2s: download_id -> bytes the server had sent (R)
 
     @classmethod
     def from_meta(cls, meta: dict):
@@ -504,6 +543,13 @@ class Session:
             kw["image_cache"] = int(meta["image_cache"], 0)
         if "features" in meta:
             kw["features"] = ints(meta["features"])
+        if "minor" in meta:
+            kw["minor"] = int(meta["minor"])
+        if "offered" in meta:
+            kw["offered"] = ints(meta["offered"])
+        for k in ("credit", "max_size", "received"):
+            if k in meta:     # credit=1:65536,2:0
+                kw[k] = {int(i, 0): int(v, 0) for i, v in (x.split(":") for x in meta[k].split(","))}
         if "viewport" in meta:
             w, h = meta["viewport"].split("x")
             kw["viewport"] = (int(w), int(h))
@@ -541,6 +587,10 @@ class StreamChecker:
         self.last_revision = None
         self.images = {}             # image_id -> {"w", "h", "fmt", "size", "data", "cost"}
         self.fonts = {}              # font_id -> DEFINE_FONT msg (session scope)
+        self.dl = None               # s2c: the open download {"id", "size", "received"}
+        self.dl_last = 0             # s2c: highest download_id offered
+        self.cdl = {}                # c2s: download_id -> {"accepted", "cancelled", "granted"}
+        self.cdl_last = 0            # c2s: highest download_id used
 
     def check(self, f: Frame):
         p, m, op = f.problems, f.msg, f.op
@@ -555,6 +605,11 @@ class StreamChecker:
             p.append(f"{NAMES[want]} after the handshake")
         if op in OBJECT_OPS | RESOURCE_OPS - {FREE_IMAGE} and self.doc is None:
             p.append("object or resource outside a document")
+        feat = FEATURE_OF.get(op)
+        if feat is not None and feat not in self.s.features:
+            p.append(f"{NAMES[op]} without the {FEATURES[feat]} feature")
+        if op in DOWNLOAD_S2C and self.doc is not None:
+            p.append("download message inside a document")
         getattr(self, "on_" + NAMES[op].lower(), lambda f, m, p: None)(f, m, p)
         if op in OBJECT_OPS:
             self.on_object(f, m, p)
@@ -621,12 +676,22 @@ class StreamChecker:
         for v in fonts:
             self.check_font(v, face_ids, p)
 
-    def check_features(self, v, p):
+    def check_features(self, v, p, ack=False):
+        """Returns the features that the list can enable in this session."""
         if v is None:
-            return
+            return set()
+        usable = set()
         for x in v["features"]:
             if x not in FEATURES and range_kind(x, 0x6FFF) in ("reserved", "invalid"):
                 p.append(f"feature {x} is {range_kind(x, 0x6FFF)}")
+            elif FEATURE_MINOR.get(x, 0) > self.s.negotiated:
+                p.append(f"feature {FEATURES[x]} is defined in 1.{FEATURE_MINOR[x]}, "
+                         f"after the negotiated version 1.{self.s.negotiated}")
+            elif ack and self.s.offered is not None and x not in self.s.offered:
+                p.append(f"feature {feature_name(x)} enabled but not offered by the client")
+            else:
+                usable.add(x)
+        return usable
 
     def check_font(self, v, face_ids, p):
         who = f"FONT face {v['face_id']}"
@@ -666,9 +731,125 @@ class StreamChecker:
             p.append(f"session charset {m['charset']} is not defined in 1.0")
         if m["pixel_format"] not in PIXEL_FORMATS or not PIXEL_FORMATS[m["pixel_format"]][2]:
             p.append(f"session pixel format {format_name(m['pixel_format'])} is not defined in 1.0")
-        self.check_features(caps.get(T_FEATURES), p)
+        self.s.features = self.check_features(caps.get(T_FEATURES), p, ack=True)
         self.s.charset, self.s.pixel_format = m["charset"], m["pixel_format"]
-        self.s.features = set(caps[T_FEATURES]["features"]) if T_FEATURES in caps else set()
+
+    # ------------------------------------------------ downloads, as the client receives them (§10.8)
+    def on_download_offer(self, f, m, p):
+        i = m["download_id"]
+        if i == 0:
+            p.append("download_id 0 is invalid")
+        elif i <= self.dl_last:
+            p.append(f"download_id {i} does not increase (previous {self.dl_last})")
+        if m["flags"] & ~DL_SIZE_KNOWN:
+            p.append("undefined DOWNLOAD_OFFER flags set")
+        if not m["flags"] & DL_SIZE_KNOWN and m["size"]:
+            p.append("size must be 0 without SIZE_KNOWN")
+        if len(m["filename"]) > DL_FILENAME_MAX:
+            p.append(f"filename longer than {DL_FILENAME_MAX} bytes")
+        p += text_problems(m["filename"], self.s.charset, "filename")
+        if len(m["url"]) > DL_URL_MAX:
+            p.append(f"url longer than {DL_URL_MAX} bytes")
+        if any(b > 0x7F or b < 0x20 for b in m["url"]):
+            p.append("url is not printable ascii")
+        self.dl_last = max(self.dl_last, i)
+        if self.dl is not None:
+            p.append(f"DOWNLOAD_OFFER while download {self.dl['id']} is open")
+            return
+        known = m["flags"] & DL_SIZE_KNOWN
+        self.dl = {"id": i, "size": m["size"] if known else None, "received": 0}
+
+    def open_download(self, m, p):
+        d = self.dl
+        if d is None:
+            p.append(f"{NAMES[m['op']]} without an open download")
+        elif m["download_id"] != d["id"]:
+            p.append(f"download_id {m['download_id']} is not the open download {d['id']}")
+            return None
+        return d
+
+    def on_download_data(self, f, m, p):
+        d = self.open_download(m, p)
+        if not m["data"]:
+            p.append("empty DOWNLOAD_DATA chunk")
+        if d is None:
+            return
+        r, n = d["received"], len(m["data"])
+        if m["offset"] != r:
+            p.append(f"download offset {m['offset']}, expected {r}")
+        g = self.s.credit.get(d["id"], 0)
+        if n and r + n > g:
+            p.append(f"download data beyond the credit ({r + n} > {g})")
+        if n and d["size"] is not None and r + n > d["size"]:
+            p.append(f"download data beyond size ({r + n} > {d['size']})")
+        mx = self.s.max_size.get(d["id"])
+        if n and mx is not None and r + n > mx:
+            p.append(f"download data beyond max_size ({r + n} > {mx})")
+        d["received"] = r + n
+
+    def on_download_end(self, f, m, p):
+        d = self.open_download(m, p)
+        if len(m["message"]) > DL_MESSAGE_MAX:
+            p.append(f"message longer than {DL_MESSAGE_MAX} bytes")
+        if d is None:
+            return
+        if m["total"] != d["received"]:
+            p.append(f"total {m['total']} but {d['received']} bytes were sent")
+        if m["status"] == 0 and d["size"] is not None and m["total"] != d["size"]:
+            p.append(f"COMPLETE with total {m['total']} but size {d['size']}")
+        self.dl = None
+
+    # ------------------------------------------------ downloads, as the server receives them
+    def client_download(self, m, p):
+        i = m["download_id"]
+        if i == 0:
+            p.append("download_id 0 is invalid")
+            return None
+        if i < self.cdl_last:
+            p.append(f"download_id {i} after download {self.cdl_last}")
+        self.cdl_last = max(self.cdl_last, i)
+        return self.cdl.setdefault(i, {"accepted": False, "cancelled": False, "granted": 0})
+
+    def grant(self, i, d, credit, p):
+        if credit == 0:
+            p.append("credit must be at least 1")
+        d["granted"] += credit
+        out = d["granted"] - self.s.received.get(i, 0)
+        if d["granted"] > U64_MAX:
+            p.append(f"credit total {d['granted']} above {U64_MAX}")
+        elif out > U32_MAX:
+            p.append(f"outstanding credit {out} above {U32_MAX}")
+
+    def on_download_accept(self, f, m, p):
+        d = self.client_download(m, p)
+        if d is None:
+            return
+        if d["accepted"]:
+            p.append(f"DOWNLOAD_ACCEPT sent twice for download {m['download_id']}")
+        if d["cancelled"]:
+            p.append(f"DOWNLOAD_ACCEPT after DOWNLOAD_CANCEL for download {m['download_id']}")
+        d["accepted"] = True
+        self.grant(m["download_id"], d, m["credit"], p)
+
+    def on_download_credit(self, f, m, p):
+        d = self.client_download(m, p)
+        if d is None:
+            return
+        if not d["accepted"]:
+            p.append(f"DOWNLOAD_CREDIT before DOWNLOAD_ACCEPT for download {m['download_id']}")
+        if d["cancelled"]:
+            p.append(f"DOWNLOAD_CREDIT after DOWNLOAD_CANCEL for download {m['download_id']}")
+        self.grant(m["download_id"], d, m["credit"], p)
+
+    def on_download_cancel(self, f, m, p):
+        if m["reason"] == 0:
+            p.append("cancel reason 0 is invalid")
+        d = self.client_download(m, p)
+        if d is None:
+            return
+        if d["cancelled"]:
+            p.append(f"DOWNLOAD_CANCEL sent twice for download {m['download_id']}")
+        d["cancelled"] = True
 
     # ------------------------------------------------ requests
     def on_navigate(self, f, m, p):
@@ -952,7 +1133,8 @@ def decode_preamble(data, s: Session):
         if major != VERSION[0]:
             return pre, 8, problems + [f"major version {major} not supported: "
                                        "the server answers VERSION_UNSUPPORTED"], False
-        pre["negotiated"] = (major, min(minor, VERSION[1]))
+        s.negotiated = min(minor, s.minor)
+        pre["negotiated"] = (major, s.negotiated)
         return pre, 8, problems, True
     pre["status"] = word
     if word:
@@ -967,8 +1149,9 @@ def decode_preamble(data, s: Session):
         elif len(data) > end:
             problems.append(f"{len(data) - end} bytes after a refusing preamble")
         return pre, end, problems, False
-    if major != VERSION[0] or minor > VERSION[1]:
+    if major != VERSION[0] or minor > s.minor:
         return pre, 8, [f"server accepted version {major}.{minor}, which this client did not offer"], False
+    s.negotiated = minor
     pre["negotiated"] = (major, minor)
     return pre, 8, [], True
 
@@ -1205,6 +1388,12 @@ def describe_fields(m: dict, charset: int):
             add(fname, fmt_bits(v, ["LOSSY"]))
         elif op == CLICK and fname == "button":
             add(fname, "primary" if v == 0 else str(v))
+        elif op == DOWNLOAD_OFFER and fname == "flags":
+            add(fname, fmt_bits(v, ["SIZE_KNOWN"]))
+        elif op == DOWNLOAD_END and fname == "status":
+            add(fname, DL_STATUS.get(v, f"RESERVED({v}), handled as FAILED"))
+        elif op == DOWNLOAD_CANCEL and fname == "reason":
+            add(fname, DL_REASONS.get(v, f"RESERVED({v}), handled as OTHER" if v else "INVALID(0)"))
         else:
             add(fname, str(v))
     return lines

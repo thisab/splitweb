@@ -5,7 +5,7 @@ independent check of the decoder. Syntax: directives separated by whitespace, se
 starts a comment outside strings):
 
     #! direction=s2c preamble=yes max_message=65536   (metadata, first line)
-    u8 1 2 3          u16 / u32 / i8 / i16 / i32 likewise (little-endian); hex or decimal
+    u8 1 2 3          u16 / u32 / u64 / i8 / i16 / i32 likewise (little-endian); hex or decimal
     fx 12.5 -0.25     26.6 fixed point as i32 (value x 64, must be exact)
     ufx 7.015625      26.6 fixed point as u16
     fill16 253 0xffff N copies of a u16 value (fill8 likewise for bytes)
@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\S+')
-INT_FMT = {"u8": "<B", "u16": "<H", "u32": "<I", "i8": "<b", "i16": "<h", "i32": "<i"}
+INT_FMT = {"u8": "<B", "u16": "<H", "u32": "<I", "u64": "<Q", "i8": "<b", "i16": "<h", "i32": "<i"}
 
 
 class AsmError(Exception):

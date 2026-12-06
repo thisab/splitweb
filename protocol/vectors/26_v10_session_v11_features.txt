@@ -1,0 +1,22 @@
+stream s2c, 95 bytes
+PREAMBLE magic="SPWB" version=1.0 status=OK
+  negotiated: 1.0
+#1 HELLO_ACK op=0x0201 len=30
+  session_id: 9
+  max_message: 1048576
+  ping_interval: 10
+  charset: windows-1252
+  pixel_format: RGB555
+  tlv FEATURES (0x0008) len=10
+    features: [STICKY_LAYERS, IMAGE_STRETCH, NAVIGATION_CONTROLS, DOWNLOADS]
+  !! feature IMAGE_STRETCH enabled but not offered by the client
+  !! feature NAVIGATION_CONTROLS is defined in 1.1, after the negotiated version 1.0
+  !! feature DOWNLOADS is defined in 1.1, after the negotiated version 1.0
+#2 DOWNLOAD_OFFER op=0x0205 len=45
+  download_id: 1
+  flags: []
+  size: 0
+  filename: "a.zip"
+  url: "http://a.example/a.zip"
+  !! DOWNLOAD_OFFER without the DOWNLOADS feature
+-- 2 frames, 4 problems

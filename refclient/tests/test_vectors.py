@@ -108,8 +108,9 @@ class FramingTests(unittest.TestCase):
         self.assertEqual(frame, struct.pack("<IH", 4, 0x0001) + bytes([4, 3, 2, 1]))
 
     def test_preambles(self):
-        self.assertEqual(P.client_preamble(), b"SPWB\x01\x00\x00\x00")
-        self.assertEqual(P.server_preamble(1, reason=b"no"), b"SPWB\x01\x00\x01\x00\x02\x00no")
+        self.assertEqual(P.client_preamble(1, 0), b"SPWB\x01\x00\x00\x00")
+        self.assertEqual(P.server_preamble(1, 1, 0, reason=b"no"), b"SPWB\x01\x00\x01\x00\x02\x00no")
+        self.assertEqual(P.client_preamble(), b"SPWB\x01\x01\x00\x00")   # this codec is 1.1
 
     def test_short_payload_is_fatal(self):
         data = struct.pack("<IH", 2, P.PING) + b"\0\0" + P.encode_frame({"op": P.PING, "token": 1})
@@ -299,7 +300,7 @@ class CompatibilityTests(unittest.TestCase):
                "charset": P.UTF8, "pixel_format": P.RGB888,
                "tlvs": [P.encode_tlv(P.T_FEATURES, {"features": [P.F_SEMANTIC]})]}
         s = P.Session("s2c", preamble=True)
-        P.decode_stream(P.server_preamble() + P.encode_frame(ack), s)
+        P.decode_stream(P.server_preamble(0, 1, 0) + P.encode_frame(ack), s)
         self.assertEqual((s.charset, s.pixel_format, s.features), (P.UTF8, P.RGB888, {P.F_SEMANTIC}))
 
     def test_features_gate_messages(self):
@@ -313,8 +314,14 @@ class CompatibilityTests(unittest.TestCase):
     def test_feature_registry(self):
         h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [5]}))
         self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [])
-        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [6]}))
-        self.assertIn("feature 6 is reserved", all_problems(run(P.encode_frame(h), "c2s")))
+        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [8]}))
+        self.assertIn("feature 8 is reserved", all_problems(run(P.encode_frame(h), "c2s")))
+        # 6 and 7 are defined in 1.1: usable only in a session negotiated at 1.1 (§5.9)
+        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [6, 7]}))
+        self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [
+            "feature NAVIGATION_CONTROLS is defined in 1.1, after the negotiated version 1.0",
+            "feature DOWNLOADS is defined in 1.1, after the negotiated version 1.0"])
+        self.assertEqual(all_problems(run(P.encode_frame(h), "c2s", minor=1)), [])
 
     def test_unknown_error_code_follows_fatal_field(self):
         e = {"op": P.ERROR, "code": 99, "fatal": 0, "subject": 0, "message": b""}

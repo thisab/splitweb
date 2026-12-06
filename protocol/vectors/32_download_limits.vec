@@ -1,0 +1,18 @@
+#! direction=s2c preamble=no max_message=65536 minor=1 features=7 credit=5:64,6:8,7:8 max_size=5:16
+# Ends of a download (10.8.3, 10.8.4). 5: unknown size, max_size 16: the server stops at
+# 16 bytes with TOO_LARGE. 6: the client cancelled after 4 bytes; 4 more were already on
+# the way and arrive (the client discards them), then CANCELLED with their total. 7: a
+# COMPLETE that crossed the client's cancellation; it ends the download all the same. An
+# unknown status is handled as FAILED.
+frame 0x0205 { u32 5  u8 0 0  u64 0  bstr16 "log.txt"  bstr16 "http://a.example/log" }
+frame 0x0206 { u32 5  u64 0  raw "0123456789abcdef" }
+frame 0x0207 { u32 5  u8 3 0  u64 16  bstr16 "larger than max_size" }
+frame 0x0205 { u32 6  u8 1 0  u64 100  bstr16 "b.bin"  bstr16 "http://a.example/b" }
+frame 0x0206 { u32 6  u64 0  raw "abcd" }
+frame 0x0206 { u32 6  u64 4  raw "efgh" }
+frame 0x0207 { u32 6  u8 1 0  u64 8  bstr16 "" }
+frame 0x0205 { u32 7  u8 1 0  u64 8  bstr16 "c.bin"  bstr16 "http://a.example/c" }
+frame 0x0206 { u32 7  u64 0  raw "12345678" }
+frame 0x0207 { u32 7  u8 0 0  u64 8  bstr16 "" }
+frame 0x0205 { u32 8  u8 0 0  u64 0  bstr16 "d"  bstr16 "http://a.example/d" }
+frame 0x0207 { u32 8  u8 9 0  u64 0  bstr16 "" }

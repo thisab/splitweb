@@ -1,0 +1,16 @@
+#! direction=c2s preamble=no max_message=65536 minor=1 features=7 received=4:0
+# Negative client messages (10.8.2, 10.8.3): a credit before the accept; a zero
+# credit; a second accept; a credit and a second cancel after the cancel; id 0; an
+# invalid cancel reason; an id lower than one already used; credit that makes the
+# outstanding amount exceed 2^32 - 1.
+frame 0x010b { u32 1  u32 100 }
+frame 0x010a { u32 1  u32 0  u64 100 }
+frame 0x010a { u32 1  u32 10  u64 100 }
+frame 0x010c { u32 1  u8 2 0 }
+frame 0x010b { u32 1  u32 10 }
+frame 0x010c { u32 1  u8 2 0 }
+frame 0x010a { u32 0  u32 1  u64 1 }
+frame 0x010c { u32 3  u8 0 0 }
+frame 0x010a { u32 2  u32 1  u64 1 }
+frame 0x010a { u32 4  u32 0xffffffff  u64 0xffffffffffffffff }
+frame 0x010b { u32 4  u32 1 }

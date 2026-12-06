@@ -1,0 +1,10 @@
+#! direction=s2c preamble=yes max_message=65536 minor=1 offered=2,3
+# A 1.1 client meets a 1.0 server. The server preamble negotiates 1.0, so the client
+# sends its HELLO afterwards with 1.0 features only, and the session is a 1.0 session.
+raw "SPWB"  u8 1 0  u16 0             # negotiated minor 0
+frame 0x0201 {                        # HELLO_ACK
+  u32 9 1048576  u16 10  u16 1  u8 2 0
+  u16 8  u32 4    u16 1  u16 2        # FEATURES: STICKY_LAYERS
+}
+frame 0x0202 { u32 1  fx 640 480  u8 255 255 255 0  u16 0  u32 0  bstr16 "http://a.example/"  bstr16 "" }
+frame 0x0203 { u32 1 0 3 }

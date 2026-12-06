@@ -1,0 +1,9 @@
+stream c2s, 19 bytes
+#1 FORWARD op=0x0107 len=0
+  !! FORWARD without the NAVIGATION_CONTROLS feature
+#2 RELOAD op=0x0108 len=1
+  !! 1 trailing bytes in payload
+  !! RELOAD without the NAVIGATION_CONTROLS feature
+#3 STOP op=0x0109 len=0
+  !! STOP without the NAVIGATION_CONTROLS feature
+-- 3 frames, 4 problems

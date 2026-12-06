@@ -1,0 +1,10 @@
+#! direction=s2c preamble=yes max_message=65536 minor=1 offered=2,6,7
+# Negative. The session negotiates 1.0, yet the server enables the 1.1 features, and a
+# feature the client did not offer. None of them is enabled, so the download offer that
+# follows is a message of a feature the session does not have.
+raw "SPWB"  u8 1 0  u16 0
+frame 0x0201 {
+  u32 9 1048576  u16 10  u16 1  u8 2 0
+  u16 8  u32 10   u16 4  u16 2 3 6 7
+}
+frame 0x0205 { u32 1  u8 0 0  u64 0  bstr16 "a.zip"  bstr16 "http://a.example/a.zip" }
