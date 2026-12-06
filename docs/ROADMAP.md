@@ -125,16 +125,14 @@ sinks with row spans, memory accounting before allocation, and workloads derived
 reference extractions. Memory tests run with a shared capped allocator at 2, 4 and 8 MiB
 on the development host and on the physical test machine.
 
-**Status (2026-12-06).** Done and reviewed: the session and document storage (D-065 to
-D-069, D-073), the reference correction D-074, the rendering helpers (D-075) and the
-decision to keep exact frame-buffer growth (D-076). Done: the client message encoders
-(D-070), reproducing the client-to-server vectors byte for byte. All 15 server-to-client
-vectors match their complete expected descriptions through the session; the
-differential test against the Python reference, the fragmentation, truncation,
-allocation-failure and budget tests, the sanitizers, the big-endian build and the
-OpenWatcom builds pass, and the Win32 test program passes on the Pentium III. Remaining:
-the memory measurements of the 2, 4 and 8 MiB profiles on the host and the test machine
-(`tests/sw_mem.c`), their record in `docs/BENCHMARKS.md`, and the milestone review.
+**Status (2026-12-06).** All six steps are implemented and awaiting the milestone review:
+the session and document storage (D-065 to D-069, D-073), the reference correction D-074,
+the rendering helpers (D-075), exact frame-buffer growth kept (D-076) and the client
+message encoders (D-070). Tests pass on the host (GCC, Clang, sanitizers), on s390x
+under qemu-user and on the Pentium III (Windows 98 SE). The 2, 4 and 8 MiB memory
+measurements are in `docs/BENCHMARKS.md`: every peak stays within its allotment. Open
+limitations: the Windows 98 heap overhead is modelled, not measured; the workloads are
+synthetic; no 486DX-class, Windows 95, 16-bit or low-memory run.
 
 ### 2.5c: minimal Win32 rendering backend and synthetic workload server
 

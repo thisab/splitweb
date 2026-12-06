@@ -178,3 +178,139 @@ After the reference corrections of D-063, with no normalization:
 |---|---|---|---|---|
 | 15 seeds and 200 seeded mutations each | 3 015 | 3 015 | 0 | 0 |
 | fuzz corpus and 30 mutations each | 42 997 | 42 997 | 0 | 0 |
+
+## libsplitweb session (milestone 2.5b), 2026-12-06
+
+Library sources: `libsplitweb/src` (decoder, session, document store, rendering helpers,
+encoders). Measurement program: `libsplitweb/tests/sw_mem.c` (`make memory` on the host,
+the OpenWatcom build `sw_mem.exe` on the test machine).
+
+### Method
+
+- **Profiles.** The provisional allotments of D-068 for the components built in 2.5b.
+  Memory for components not built yet (drawing buffer, UI and GDI objects, network,
+  cryptography, code, allocator fragmentation) stays outside the allotment, and its
+  allowance is not used:
+
+  | | 2 MiB | 4 MiB | 8 MiB |
+  |---|---|---|---|
+  | Pixel format, `keep_previous` | PAL8, 0 | RGB555, 1 | RGB555, 1 |
+  | `max_message` | 16 KiB | 64 KiB | 64 KiB |
+  | `doc_bytes_max` (LIMITS `document_budget` = 0.8 of it) | 384 KiB | 448 KiB | 1 024 KiB |
+  | `max_images` | 256 | 1 024 | 1 024 |
+  | `image_cache` (cost units, §4.3) | 640 KiB | 896 KiB | 3 072 KiB |
+  | **Allotment** (`mem_limit` + the caller-placed `sw_session`) | **1 048 KiB** | **1 882 KiB** | **5 210 KiB** |
+  | Allowance for components not built yet (design estimate) | 553 KiB | 1 546 KiB | 1 546 KiB |
+
+- **Heap model.** Every allocation of the decoder, the session and the default image sink
+  goes through the session's accounting: its size rounded up to 8 bytes, plus 8 bytes per
+  block. This is a model of the platform heap, not a measurement of the Windows 98 heap.
+  "Overhead" below is the modelled per-block part.
+- **Ceiling.** The host allocator under the session refuses anything beyond the profile
+  size (2, 4 or 8 MiB). The session's own limit is lower, so a refusal at the ceiling
+  would mean the accounting is wrong; it would make the run invalid. There was none.
+- **Workloads.** Synthetic streams from the numeric profiles of the five reference sites
+  (D-072), generated for each profile's limits by `gen_workload.py`. They are not
+  streams from a real server, which does not exist yet. Three streams per profile: the
+  five sites once (wikipedia, hn, github, g1, discourse); seven navigations with revisits
+  (g1, wikipedia, g1, discourse, github, hn, wikipedia); and the five sites from a server
+  that does not adapt its images or document cost to the client's limits.
+- **Input.** Read from the file in 1 460-byte pieces (one TCP segment), so the frame
+  buffer is used as over a network. With `-p` the frame buffer is preallocated at
+  `max_message − 6` (deterministic runs); otherwise it grows on demand (D-076).
+- **Steady** is the largest live charged memory at the end of a document; **peak** is
+  the largest at any time, which with `keep_previous` 1 includes the old document while
+  the new one arrives.
+
+### Physical runs on Windows 98 SE (Pentium III)
+
+`sw_mem.exe` SHA-256 `ea34097f80d4b8fe4b28b4020db2857d06a20c89544560c1d03ae3b3c9a42441`,
+run through W9xRunner from a local directory, with the streams as input files. Same
+machine as for 2.5a. Values in KiB of charged memory:
+
+| Profile, stream | Docs | Peak | Steady | After the last document | Allocations | Answers | Time |
+|---|---|---|---|---|---|---|---|
+| 2 MiB, five sites | 5 | 840.6 | 808.2 | 672.3 | 375 | none | 55 ms |
+| 2 MiB, revisits | 7 | 916.8 | 884.4 | 884.4 | 441 | none | 87 ms |
+| 2 MiB, not adapting | 5 | 828.9 | 796.5 | 687.9 | 336 | 49 CACHE_OVERFLOW, 1 DOCUMENT_OVERFLOW | 55 ms |
+| 2 MiB, five sites, buffer preallocated | 5 | 856.2 | 823.8 | 687.9 | 318 | none | 56 ms |
+| 4 MiB, five sites | 5 | 1 233.9 | 1 105.3 | 959.3 | 378 | none | 68 ms |
+| 4 MiB, revisits | 7 | 1 394.0 | 1 174.6 | 1 174.6 | 442 | none | 187 ms |
+| 4 MiB, not adapting | 5 | 1 150.9 | 1 022.3 | 964.3 | 371 | 17 CACHE_OVERFLOW | 72 ms |
+| 4 MiB, five sites, buffer preallocated | 5 | 1 297.4 | 1 168.8 | 1 022.9 | 315 | none | 68 ms |
+| 8 MiB, five sites | 5 | 3 137.1 | 3 008.5 | 2 950.5 | 388 | none | 92 ms |
+| 8 MiB, revisits | 7 | 3 239.2 | 3 158.6 | 3 158.6 | 396 | none | 112 ms |
+| 8 MiB, not adapting | 5 | 3 137.1 | 3 008.5 | 2 950.5 | 388 | none | 85 ms |
+| 8 MiB, five sites, buffer preallocated | 5 | 3 200.8 | 3 072.1 | 3 014.1 | 326 | none | 92 ms |
+
+In every run: no refusal by the session limit or at the ceiling, no fatal stop, and
+after release 0 bytes live in the host allocator and 0 charged. The times are `clock()`
+around the whole run, reading the file included, so they mix decoding with disk reads
+(the 187 ms of one run is not reproduced by the others); they are not decoder
+throughput. The `sw_session` structure is 2.7 KiB on this platform.
+
+Live memory by component at the end of each document, 4 MiB profile, five sites
+(Pentium III, KiB):
+
+| Document | Records | Frame buffer | Documents | Image table | Images (live, cost) | Modelled overhead |
+|---|---|---|---|---|---|---|
+| wikipedia | 3 259 | 0.4 | 256.3 | 36.6 | 628.2 (27, 644 736) | 0.4 |
+| hn | 567 | 0.4 | 48.2 | 36.6 | 629.0 (28, 645 600) | 0.3 |
+| github | 908 | 0.4 | 96.2 | 36.6 | 694.9 (113, 717 872) | 1.0 |
+| g1 | 2 111 | 0.4 | 176.3 | 36.6 | 892.0 (25, 914 744) | 0.3 |
+| discourse | 524 | 0.4 | 48.2 | 36.6 | 874.1 (113, 901 252) | 0.9 |
+
+Documents are whole 16 KiB blocks plus the document structure; the id maps are freed at
+`END_DOCUMENT`. Images are kept across documents and fill the cache the server manages.
+At 8 MiB the same sites keep up to 2 865 KiB of images (238 live) by the last document.
+
+The frame buffer held 365–446 bytes in 22–64 allocations on demand, against 16 378 or
+65 530 bytes in one allocation when preallocated. Preallocation raises the peak by
+about 16 KiB (2 MiB profile) or 64 KiB (4 and 8 MiB).
+
+### Host runs (Linux x86-64, GCC)
+
+`make memory`. The same streams give the same documents, records, answers, allocation
+counts and frame-buffer figures as on the Pentium III. Charged memory is slightly higher
+because some structures hold 8-byte pointers: `sw_session` 3.6 KiB against 2.7 KiB,
+`sw_image` 40 bytes against 36 (image table 10.6 against 9.6 KiB at 2 MiB, 40.6 against
+36.6 KiB at 4 and 8 MiB), and the document structure. Peaks: 841.8, 918.0 and 830.0 KiB
+(2 MiB); 1 238.1, 1 398.2 and 1 155.2 KiB (4 MiB); 3 141.4, 3 243.4 and 3 141.4 KiB
+(8 MiB), for the three streams in the order above. The 2.5b test program also passed on
+the Pentium III with the final build (`sw_test.exe` SHA-256
+`2b7bb76bc3ceba2b884be0b97cb60e90d98c23d85534586cea66a5334299528e`): 54 046 passed,
+0 failed, 6.8 s; on the host 54 076 passed. The count differs because the budget sweep
+takes a number of steps that depends on each vector's peak, which depends on pointer size.
+
+### Workloads beyond a profile
+
+- **A server that does not adapt** (table above): at 2 MiB the client refuses 49 images
+  with `CACHE_OVERFLOW`, and answers `DOCUMENT_OVERFLOW` once for the wikipedia page,
+  whose cost exceeds the declared budget; the page's objects still fit `doc_bytes_max`
+  and are kept, which §9.8 allows. At 4 MiB 17 images are refused. At 8 MiB the stream
+  fits. These answers are the intended degradation, not defects.
+- **The 8 MiB stream on smaller profiles** (host): at 4 MiB the client refuses 17 images
+  with `CACHE_OVERFLOW` and keeps working. At 2 MiB the first 64 KiB frame exceeds the
+  client's 16 KiB `max_message`: the decoder stops with `MESSAGE_TOO_LARGE`, as §7.1
+  requires, and everything is released.
+
+### Comparison with the design estimates
+
+- **Documents.** The design estimated 256, 48, 96, 176 and 48 KiB for the five sites'
+  display trees; measured 256.3, 48.2, 96.2, 176.3 and 48.2 KiB (Pentium III).
+- **Images.** Estimated 630 KiB (RGB555) and 318 KiB (PAL8) for wikipedia; measured
+  628.2 and 316.0 KiB. Estimated 2 102 KiB for g1 in RGB555, which the 4 MiB cache
+  cannot hold; the adapting server keeps the cache at 892 KiB instead.
+- **Image table and session.** Estimated 8 KiB (2 MiB) and 26 KiB (4 and 8 MiB);
+  measured 9.6 + 2.7 = 12.3 KiB and 36.6 + 2.7 = 39.3 KiB on the Pentium III. The
+  estimate assumed 24 bytes per image slot; a slot is 36 bytes on this platform. The
+  difference (4 to 13 KiB) is absorbed by the allotment.
+- **Peaks.** All peaks stay below the allotment: at most 917 of 1 048 KiB (2 MiB),
+  1 394 of 1 882 KiB (4 MiB) and 3 239 of 5 210 KiB (8 MiB). The configured bound
+  (frame buffer + documents + image cache + table) is reached only if the server fills
+  every budget at once.
+
+**Not established by these runs:** the real Windows 98 heap overhead and fragmentation
+(modelled only); memory with streams from a real server; the components not built yet;
+a 486DX-class CPU, Windows 95, a 16-bit runtime, or an operating system with little
+memory (the test machine has 150 MB available).

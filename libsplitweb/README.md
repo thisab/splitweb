@@ -167,6 +167,7 @@ object that crosses the total needs the 2.5b display tree.
 
 | Target | What runs |
 |---|---|
+| `make memory` | `build/sw_mem`: generates the workload streams and measures the 2, 4 and 8 MiB profiles (`docs/BENCHMARKS.md`) |
 | `make test` (GCC), `make clang` | `build/sw_test`: unit tests for arithmetic and helpers; conformance of the 15 vectors against their filtered `.txt`; every vector fed whole, one byte at a time and in 1 000 random chunkings each; every prefix of every vector (truncation); allocation failure injected at every allocation point; heap budgets from 1 byte up to each vector's peak; strict mode; 3 025 synthetic malformed streams fed three ways each; limit and boundary cases; 1 000 init/release cycles with a leak check (every other run also checks that all memory is freed); resource measurements |
 | `make sanitize` | the same under AddressSanitizer and UndefinedBehaviorSanitizer (Clang), and with GCC's sanitizers |
 | `make fuzz` | builds `build/fuzz_decoder` (libFuzzer, ASan, UBSan) and its seeds. Each input is decoded in checker mode whole, one byte at a time and in random chunks, and the three descriptions must be identical. Strict mode, whole and chunked, must stop at the same byte. The allocator checks that everything is freed with the right size. Run with `build/fuzz_decoder -max_total_time=N build/corpus build/seeds` |

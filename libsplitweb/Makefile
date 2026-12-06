@@ -11,6 +11,8 @@
 #                    for a manual run on Windows 98 (see README.md)
 #   make measure     code size and stack usage (GCC)
 #   make differential  compare with the Python reference on the vectors and mutations
+#   make memory      generate the workload streams and measure the 2, 4 and 8 MiB
+#                    profiles (build/sw_mem; see docs/BENCHMARKS.md)
 #   make clean
 
 CC      ?= gcc
@@ -23,7 +25,7 @@ TESTSRC  = $(TESTSUP) tests/test_main.c $(B)/vectors_data.c
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt)
 PYTHON  ?= python3
 
-.PHONY: all test clang sanitize fuzz s390x s390x-run watcom w98 measure differential clean
+.PHONY: all test clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
 
 all: test
 
@@ -57,6 +59,35 @@ fuzz: | $(B)
 $(B)/sw_describe: $(LIB) $(TESTSUP) tests/sw_describe_main.c | $(B)
 	$(CC) $(WARN) $(INC) -O2 -o $@ $(LIB) $(TESTSUP) tests/sw_describe_main.c
 
+$(B)/sw_mem: $(LIB) tests/sw_mem.c include/splitweb.h src/sw_internal.h | $(B)
+	$(CC) $(WARN) $(INC) -O2 -o $@ $(LIB) tests/sw_mem.c
+
+# Workload streams for each profile (D-072): an adapting server, the five
+# sites once and a sequence with revisits, and a server that does not adapt.
+SITES   = wikipedia,hn,github,g1,discourse
+REVISIT = g1,wikipedia,g1,discourse,github,hn,wikipedia
+GEN     = $(PYTHON) tests/workloads/gen_workload.py
+W       = $(B)/workloads
+GEN2    = --format pal8 --max-message 16384 --image-cache 655360 --document-budget 314572
+GEN4    = --format rgb555 --max-message 65536 --image-cache 917504 --document-budget 367001
+GEN8    = --format rgb555 --max-message 65536 --image-cache 3145728 --document-budget 838860
+
+$(W)/stamp: tests/workloads/gen_workload.py tests/workloads/profiles.json
+	mkdir -p $(W)
+	for p in 2 4 8; do \
+	    case $$p in 2) g="$(GEN2)";; 4) g="$(GEN4)";; 8) g="$(GEN8)";; esac; \
+	    $(GEN) -o $(W)/SITES$$p.BIN --sequence $(SITES) $$g || exit 1; \
+	    $(GEN) -o $(W)/REVIS$$p.BIN --sequence $(REVISIT) $$g || exit 1; \
+	    $(GEN) -o $(W)/NOADP$$p.BIN --sequence $(SITES) --no-adapt $$g || exit 1; \
+	done
+	touch $@
+
+memory: $(B)/sw_mem $(W)/stamp
+	for p in 2 4 8; do \
+	    $(B)/sw_mem $$p $(W)/SITES$$p.BIN $(W)/REVIS$$p.BIN $(W)/NOADP$$p.BIN; \
+	    $(B)/sw_mem $$p -p $(W)/SITES$$p.BIN; \
+	done
+
 differential: $(B)/sw_describe
 	$(PYTHON) tests/make_seeds.py $(B)/seeds
 	$(PYTHON) tests/differential.py $(B)/sw_describe $(B)/seeds --mutations 200 --decoder
@@ -83,6 +114,9 @@ watcom: $(B)/vectors_data.c
 	done
 	cd $(B)/ow && wlink option quiet system nt option map=sw_test.map name sw_test.exe \
 	    file { $(addsuffix .obj,$(OWOBJ)) }
+	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWFLAGS) -fo=$(B)/ow/sw_mem.obj tests/sw_mem.c
+	cd $(B)/ow && wlink option quiet system nt name sw_mem.exe \
+	    file { sw_decode.obj sw_tlv.obj sw_util.obj sw_doc.obj sw_session.obj sw_render.obj sw_encode.obj sw_mem.obj }
 	for m in ms mc ml; do for f in $(LIB); do \
 	    INCLUDE=$(WATCOM)/h wcc $(OW16) -$$m -fo=$(B)/ow/16/$$(basename $$f .c)_$$m.obj $$f || exit 1; \
 	done; done
