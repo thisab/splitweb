@@ -314,3 +314,81 @@ takes a number of steps that depends on each vector's peak, which depends on poi
 (modelled only); memory with streams from a real server; the components not built yet;
 a 486DX-class CPU, Windows 95, a 16-bit runtime, or an operating system with little
 memory (the test machine has 150 MB available).
+
+## Win32 client, phase A (milestone 2.5c), 2026-12-06
+
+Client sources: `client-win32/` (OpenWatcom v2, `wlink system win95`). Fixtures and
+scripts: `make fixtures` (`tests/gen_scenes.py`). All runs use local fixtures; there is
+no network yet.
+
+### Method
+
+- **Program.** `SPLITWEB.EXE`, 83 968 bytes, SHA-256
+  `1916785f6aa55f47b478da2de547de3382abf7e6bc741607c803d41296e2b445`. It imports only
+  KERNEL32, USER32 and GDI32 functions on the project's list of Windows 95 functions
+  (two OpenWatcom runtime imports excepted, as in 2.5a), and contains nothing beyond
+  the 486 and 387 instruction sets (`make check`).
+- **Machine.** The Pentium III of 2.5a and 2.5b, Windows 98 SE (4.10.2222), screen
+  1280 × 1024 at 32 bits per pixel (not a palette device), 96 dpi, code page 1252, the 12
+  declared faces present. Run through W9xRunner from a local directory, viewport
+  640 × 400.
+- **Scripts.** T1: the eight scenes (rectangles and borders, text, images in RGB555,
+  PAL8 and RGB888, FIXED and STICKY layers, a 100 000-row document with tall images, a
+  malformed stream), 20 offscreen screenshots checked against expected pixels on the
+  host (`tests/check_shots.py`), clicks, and 20 open-and-release cycles. TS: scrolling
+  and panning in odd steps, 192 comparisons of the window with an offscreen rendering,
+  and scroll timings. TA: the address-bar rules of D-078. T2, T4, T8: the synthetic
+  workloads of 2.5b (five sites; seven navigations with revisits) under each profile.
+- **Memory categories**, kept apart:
+  - *library charged*: the session's accounting model (8-byte granule + 8 per block),
+    as in 2.5b;
+  - *program heap requested*: bytes this program requested from its private heap
+    (`HeapCreate`), the library's included; not the heap's own overhead;
+  - *GDI*: objects this program holds, counted; the band bitmap's size is computed
+    (width × height × bytes per pixel), not measured. Font and other GDI memory inside
+    Windows is not measured;
+  - *committed private*: pages of the process's private address space below 2 GiB
+    committed according to `VirtualQuery`. It is neither the working set nor the
+    system's memory use, and on Windows 9x it excludes the shared arena where GDI and
+    USER keep their objects;
+  - operating system consumption is not measured. `GlobalMemoryStatus` is
+    system-wide and moved by 100 MB between runs for reasons outside this program.
+- **Times** are `QueryPerformanceCounter` around repeated operations, each followed by
+  `UpdateWindow`, so they include GDI and the display driver.
+
+### Results (Pentium III)
+
+Every script ended with 0 errors, 0 bytes live in the program's heap and 0 GDI objects
+live; after the open-and-release cycles the committed private pages were within 8 KiB
+of their level at the start (316 KiB at the start, 316 to 324 KiB after).
+
+| Profile (cap) | Band | Library charged, peak | Program heap, peak | GDI objects, peak | Committed private, max | Full repaint | Scroll of 300 rows |
+|---|---|---|---|---|---|---|---|
+| 2 MiB (64 KiB) | 1 024 × 16 | 917 KiB | 963 KiB | 35 | 1 212 KiB | 2.2–7.1 ms | 1.3–7.9 ms |
+| 4 MiB (256 KiB) | 1 280 × 51 | 1 394 KiB | 1 462 KiB | 35 | 1 520 KiB | 2.1–6.3 ms | 1.0–7.5 ms |
+| 8 MiB (1 MiB) | 1 280 × 204 | 3 239 KiB | 3 519 KiB | 35 | 3 500 KiB | 4.2–8.2 ms | 1.3–11.1 ms |
+
+Ranges are over the documents of the workloads. The program heap's peak above the
+library's is this program's own buffers, chiefly the screenshot buffers of the test
+mode. GDI objects are the band, its DC, a clip region and up to 32 fonts (the workloads
+use that many font ids at once).
+
+Scrolling the layers scene by 13 rows and the five-sites workload by 20 rows (TS,
+8 MiB profile, per scroll):
+
+| | Full repaint | By copy (`ScrollWindowEx`, D-083) |
+|---|---|---|
+| Layers scene, 13 rows down / up | 5.3 / 5.1 ms | 0.37 / 0.34 ms |
+| Workload, 20 rows down / up | 5.3 / 5.3 ms | 3.5 / 2.4 ms |
+
+On the workload the copy is dominated by the walk of the whole document that finds the
+records of each paint (D-084).
+
+Before D-084, a full repaint under the 2 MiB profile took up to 29 ms (25 bands, each
+walking every record); with it, 4.7 ms for the same page.
+
+**Not established by these runs:** that the display driver's screen copy is right on
+the screen (this display cannot be read back; the window checks compare a shadow of
+what the window was given, D-082 and D-083); timings on a 486DX-class CPU or with other
+display drivers and color depths; Windows 95; GDI and USER memory inside Windows;
+memory or timings with a real server.

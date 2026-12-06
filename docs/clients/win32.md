@@ -156,11 +156,14 @@ tables whenever `GetCharWidthA` works for it.
 
 ## Drawing and GDI limits
 
-- **Bands** (D-079): one compatible bitmap of the screen width in a memory DC, with a
-  band height that keeps it within the profile's drawing-buffer cap (provisionally
-  64 KiB, 256 KiB, 1 MiB, 2 MiB and 4 MiB for the 2 to 32 MiB profiles). `WM_PAINT`
-  draws only the update rectangle, band by band, and copies each band to the viewport.
-  A band as tall as the viewport is a full back buffer. `WM_ERASEBKGND` erases nothing.
+- **Bands** (D-079, D-082): one compatible bitmap in a memory DC, of the screen width
+  and as many rows as the profile's drawing-buffer cap allows (provisionally 64 KiB,
+  256 KiB, 1 MiB, 2 MiB and 4 MiB for the 2 to 32 MiB profiles). When the cap holds fewer
+  than 16 rows, the band is 16 rows tall and narrower than the screen, and paints tile
+  horizontally too. `WM_PAINT` draws each rectangle of the update region band by band
+  and copies each band to the viewport; the records a rectangle can reach are listed
+  once, then drawn in every band (D-084). A band as tall as the viewport is a full back
+  buffer. `WM_ERASEBKGND` erases nothing.
 - **Order:** records in send order, which is paint order. Each record is moved by its
   layer's offset (§9.6, `sw_layer_offset`) and by the local horizontal pan.
 - **16-bit coordinates:** GDI on Windows 9x uses 16-bit device coordinates (±32767), while
@@ -173,12 +176,24 @@ tables whenever `GetCharWidthA` works for it.
 - **Text:** pieces of at most 256 characters from the text cursor (D-077), each drawn at
   its own rounded origin, which also keeps below the `ExtTextOutA` length limit. Rows
   are culled with the font's real metrics (`sw_text_rows`).
-- **Scrolling:** the viewport's own vertical scrollbar, in whole pixels; a horizontal
-  scrollbar pans the whole drawing when the viewport is narrower than the document.
-  Every scroll repaints the viewport in the first version. `ScrollWindowEx` comes after
-  basic rendering works: it moves the document pixels and invalidates the exposed strip
-  and the screen area of every visible fixed or sticky layer at its old and new
-  positions.
+- **Scrolling** (D-083): the viewport's own scrollbars, in whole pixels (scaled to stay
+  within 16-bit scrollbar positions); a horizontal scrollbar pans the whole drawing when
+  the viewport is narrower than the document. A move of less than a viewport copies the
+  pixels with `ScrollWindowEx` and repaints the uncovered strip and every record of a
+  FIXED or STICKY layer that did not move with the document, where its copy landed and
+  where it now belongs. Larger moves repaint the viewport.
+
+Rendered by the client on the test machine (Windows 98 SE, offscreen test screenshots of
+synthetic scenes, 640 × 400): rectangles and borders; text in the declared faces; a
+PAL8 image drawn 1:1, scaled and clipped; a FIXED header under a STICKY bar near its limit.
+The text's spacing comes from the advances in the test stream, which the generator
+computes from approximate metrics, not from the Windows fonts: the client draws each
+glyph where the stream places it.
+
+![Rectangles and borders](img/win32-rects.png)
+![Text](img/win32-text.png)
+![PAL8 images](img/win32-images-pal8.png)
+![FIXED and STICKY layers](img/win32-layers.png)
 
 ## Browser window
 
