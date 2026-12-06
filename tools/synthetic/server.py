@@ -1,10 +1,11 @@
-"""Synthetic Splitweb server for development and integration tests (2.5c phase B, D-086).
+"""Synthetic Splitweb server for development and integration tests (2.5c, D-086, D-087).
 
 Usage:
   python3 tools/synthetic/server.py --plaintext [--host 127.0.0.1] [--port 8091]
          [--ping-interval S] [--write-chunk N] [--write-delay MS] [--max-sessions N]
+         [--minor 0|1] [--offer-timeout S]
 
-It speaks protocol 1.0 over the development plaintext channel only (PROTOCOL.md 6.1),
+It speaks protocol 1.1 (1.0 with --minor 0) over the development plaintext channel only (PROTOCOL.md 6.1),
 which must be selected explicitly with --plaintext. It listens on 127.0.0.1 unless
 --host names another address; clients on other machines need the host's LAN address
 there. It has no Chromium, HTML, CSS, JavaScript or website access: it serves the
@@ -36,8 +37,26 @@ a width over the viewport clamped (WIDTH_CLAMPED).
 
 --write-chunk and --write-delay send in small pieces with pauses, so the client
 receives fragmented frames as over a slow link.
+
+Protocol 1.1, when the client offers the features (PROTOCOL.md 10.7, 10.8):
+  NAVIGATION_CONTROLS  FORWARD moves forward in the history; RELOAD sends the entry of the
+                       last document again (a new revision); STOP abandons a page that is
+                       still loading. http://test.invalid/slow takes 5 s to "load" (the S09
+                       page then follows), so that STOP and RELOAD have something to stop.
+  DOWNLOADS            navigating to an address under http://download.invalid/ offers a
+                       file instead of showing a page; the document and the history stay.
+                       One download at a time; the client's credit is respected and checked,
+                       at most 8 KiB of data per frame, sent only when nothing else waits.
+      /size/N          N bytes, size announced          /100mb  100 000 000 bytes
+      /unknown/N       N bytes, size not announced      /huge   5 GiB announced
+      /fail/N          fails (FAILED) after N bytes     /expire the offer expires after 3 s
+      /name/TEXT       100 bytes, TEXT (percent-decoded) suggested as the file name
+  The content is a deterministic pattern of the offset; the server logs its CRC-32 and
+  throughput when a transfer ends. Unanswered offers expire after --offer-timeout seconds
+  (default 300).
 """
 import argparse
+import select
 import socket
 import socketserver
 import struct
@@ -48,7 +67,8 @@ import traceback
 from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 for d in ("refclient", "client-win32/tests", "libsplitweb/tests/workloads"):
@@ -61,6 +81,12 @@ SERVER_MAX_MESSAGE = 65536
 CHARSET = 1                                  # windows-1252
 FORMATS = {P.PAL8: "pal8", P.RGB555: "rgb555", P.RGB565: "rgb565", P.RGB888: "rgb888"}
 FEATURES = {P.F_STICKY, P.F_STRETCH}
+FEATURES_11 = {P.F_NAV, P.F_DOWNLOADS}
+SLOW_URL = "http://test.invalid/slow"
+SLOW_SECONDS = 5
+DL_PREFIX = "http://download.invalid/"
+DL_CHUNK = 8192
+U32_MAX = 0xFFFFFFFF
 DOC_OPS = {P.RECT, P.TEXT, P.DRAW_IMAGE, P.INTERACTIVE_REGION, P.LAYER}
 SCENES = {
     "http://scene.invalid/page": lambda s: GS.scene_page(s=s),
@@ -208,7 +234,7 @@ DROP_URL = "http://test.invalid/drop"
 
 
 def known(url):
-    return url == DROP_URL or url in SCENES or (url.startswith("http://workload.invalid/")
+    return url in (DROP_URL, SLOW_URL) or url.startswith(DL_PREFIX) or url in SCENES or (url.startswith("http://workload.invalid/")
                              and url.rsplit("/", 1)[1] in WORKLOADS)
 
 
@@ -224,6 +250,54 @@ def resolve(typed):
         if known(q):
             return q, cand
     return None
+
+
+# ----------------------------------------------------------------- downloads
+
+# byte i of every file: a pattern of the offset that changes every 64 KiB, so that
+# misplaced data changes the CRC-32 (built from a 64 KiB block and a translation table)
+_BASE = bytes(((i * 7 + 1) ^ (i >> 8)) & 0xFF for i in range(65536))
+_SHIFT = [bytes((b + 5 * k) & 0xFF for b in range(256)) for k in range(256)]
+
+
+def pattern(offset, n):
+    """n bytes of the content at offset, n <= the distance to the next 64 KiB boundary."""
+    i = offset & 0xFFFF
+    return _BASE[i:i + n].translate(_SHIFT[(offset >> 16) & 0xFF])
+
+
+def download_for(url):
+    """(file name, size, size announced, fail after, offer expiry) for a download URL, or None."""
+    path = url[len(DL_PREFIX):].split("?", 1)[0].split("#", 1)[0]
+    kind, _, arg = path.partition("/")
+    num = int(arg) if arg.isdigit() else None
+    if kind == "size" and num is not None:
+        return (f"file-{num}.bin", num, True, None, None)
+    if kind == "unknown" and num is not None:
+        return (f"stream-{num}.bin", num, False, None, None)
+    if kind == "fail" and num is not None:
+        return ("broken.bin", num * 2, True, num, None)
+    if kind == "100mb":
+        return ("synthetic-100mb.bin", 100_000_000, True, None, None)
+    if kind == "huge":
+        return ("huge.bin", 5 << 30, True, None, None)
+    if kind == "expire":
+        return ("expire.bin", 1000, True, None, 3)
+    if kind == "name":
+        return (unquote(arg, encoding="latin-1"), 100, True, None, None)
+    return None
+
+
+class Download:
+    def __init__(self, i, url, spec, timeout):
+        self.id, self.url = i, url
+        self.name, self.size, self.known, self.fail_at, expiry = spec
+        self.state = "offered"
+        self.expires = time.monotonic() + (expiry or timeout)
+        self.granted = self.sent = 0
+        self.max_size = P.U64_MAX
+        self.crc = 0
+        self.t0 = None
 
 
 # ----------------------------------------------------------------- session
@@ -244,7 +318,13 @@ class Session:
         self.next_image = 1
         self.history, self.at = [], -1
         self.sent = None                # (revision, objects sent) of the last document
+        self.shown = -1                 # history entry of the last document sent
+        self.pending = None             # (deadline, entry) of a page still loading
+        self.dl = None                  # the open download
+        self.dl_last = 0
         self.ping_token = 0
+        self.minor = 0
+        self.features = []
 
     # transport
     def send(self, data):
@@ -261,22 +341,38 @@ class Session:
             raise AssertionError(f"frame of {len(b)} bytes over the client's max_message")
         return b
 
-    def read(self, n, deadline=None):
-        while len(self.inbuf) < n:
-            if deadline and time.monotonic() > deadline:
-                raise Closed("preamble timeout")
-            try:
-                got = self.sock.recv(65536)
-            except socket.timeout:
-                self.idle()
-                continue
+    def poll(self, timeout):
+        """Reads what has arrived, waiting at most timeout seconds."""
+        r, _, _ = select.select([self.sock], [], [], timeout)
+        if r:
+            got = self.sock.recv(65536)
             if not got:
                 raise Closed("connection closed by the client")
             self.inbuf += got
             self.last_recv = time.monotonic()
+        self.idle()
+
+    def read(self, n, deadline=None):
+        while len(self.inbuf) < n:
+            if deadline and time.monotonic() > deadline:
+                raise Closed("preamble timeout")
+            self.poll(1.0)
         out = bytes(self.inbuf[:n])
         del self.inbuf[:n]
         return out
+
+    def next_frame(self):
+        """A complete frame from the input, or None."""
+        if len(self.inbuf) < 6:
+            return None
+        n, op = struct.unpack_from("<IH", self.inbuf)
+        if n + 6 > SERVER_MAX_MESSAGE:
+            self.error(2, 1, op, f"frame of {n + 6} bytes")
+        if len(self.inbuf) < 6 + n:
+            return None
+        payload = bytes(self.inbuf[6:6 + n])
+        del self.inbuf[:6 + n]
+        return op, payload
 
     def idle(self):
         if not hasattr(self, "ping"):
@@ -304,13 +400,22 @@ class Session:
         if major != P.VERSION[0]:
             self.send(P.server_preamble(1, P.VERSION[0], P.VERSION[1], b"only protocol 1.x"))
             raise Closed(f"client version {major}.{minor} refused")
-        self.send(P.server_preamble(0, major, min(minor, P.VERSION[1])))
+        self.minor = min(minor, self.a.minor)
+        self.send(P.server_preamble(0, major, self.minor))
         first = True
         while True:
-            n, op = struct.unpack("<IH", self.read(6))
-            if n + 6 > SERVER_MAX_MESSAGE:
-                self.error(2, 1, op, f"frame of {n + 6} bytes")
-            payload = self.read(n)
+            f = self.next_frame()
+            if f is None:
+                self.tick()
+                if self.dl_ready():
+                    self.dl_send()
+                    self.poll(0)
+                else:
+                    self.poll(0.2)
+                continue
+            op, payload = f
+            if op in P.FEATURE_OF and self.minor < 1:
+                self.error(9, 1, op, f"unsupported message 0x{op:04x}")     # as a 1.0 server
             if op not in P.SCHEMAS or op & 0xFF00 not in (0x0000, 0x0100):
                 if op & P.OPTIONAL_BIT:
                     continue
@@ -324,6 +429,8 @@ class Session:
             if first != (op == P.HELLO):
                 self.error(1, 1, op, "HELLO must be the first frame, and only the first")
             first = False
+            if op in P.FEATURE_OF and P.FEATURE_OF[op] not in self.features:
+                self.error(1, 1, op, f"{P.NAMES[op]} without the {P.FEATURES[P.FEATURE_OF[op]]} feature")
             getattr(self, "on_" + P.NAMES[op].lower(), self.unexpected)(msg)
 
     def unexpected(self, msg):
@@ -353,10 +460,11 @@ class Session:
         self.vw, self.vh = vp["width"], vp["height"]
         self.faces = {f["face_id"] for f in caps.get(P.T_FONT, []) if f["charset"] == CHARSET}
         offered = set(caps[P.T_FEATURES][0]["features"]) if P.T_FEATURES in caps else set()
-        self.features = sorted(offered & FEATURES)
+        # 5.9: never a feature defined after the negotiated version
+        self.features = sorted(offered & (FEATURES | (FEATURES_11 if self.minor >= 1 else set())))
         self.ping = self.a.ping_interval
         peer = caps.get(P.T_PEER_INFO, [{"name": b"?", "platform": b"?"}])[0]
-        log(self.sid, f"HELLO from {peer['name'].decode('ascii', 'replace')} "
+        log(self.sid, f"protocol 1.{self.minor}; HELLO from {peer['name'].decode('ascii', 'replace')} "
                       f"({peer['platform'].decode('ascii', 'replace')}): viewport {self.vw}x{self.vh}, "
                       f"format {FORMATS[self.fmt]}, max_message {self.cmax}, image_cache {self.image_cache}, "
                       f"document_budget {self.budget}, faces {sorted(self.faces)}, features {self.features}")
@@ -391,15 +499,159 @@ class Session:
         if not r:
             self.error(4, 0, 0, f"synthetic server: no page for {typed}")
             return
+        if r[0].startswith(DL_PREFIX):
+            self.offer(r[1])
+            return
+        self.abandon()
         del self.history[self.at + 1:]
         self.history.append(r)
         self.at = len(self.history) - 1
+        if r[0] == SLOW_URL:
+            self.pending = (time.monotonic() + SLOW_SECONDS, self.at)
+            log(self.sid, f"loading {r[1]} ({SLOW_SECONDS} s)")
+            return
         self.show()
 
+    def abandon(self):
+        """Abandons a page still loading: it never became the current entry."""
+        if self.pending:
+            log(self.sid, f"abandoned loading {self.history[self.pending[1]][1]}")
+            del self.history[self.pending[1]:]
+            self.at = self.shown if self.shown < len(self.history) else len(self.history) - 1
+            self.pending = None
+
+    def tick(self):
+        if self.pending and time.monotonic() >= self.pending[0]:
+            self.pending = None
+            self.show()
+        if self.dl and self.dl.state == "offered" and time.monotonic() >= self.dl.expires:
+            self.dl_end(2, "the offer expired")
+
     def on_back(self, msg):
+        self.abandon()
         if self.at > 0:
             self.at -= 1
             self.show()
+
+    def on_forward(self, msg):
+        self.abandon()
+        if self.at < len(self.history) - 1:
+            self.at += 1
+            self.show()
+
+    def on_reload(self, msg):
+        self.abandon()
+        if self.shown >= 0:
+            self.at = self.shown
+            log(self.sid, "RELOAD")
+            self.show()
+
+    def on_stop(self, msg):
+        log(self.sid, "STOP" + (" (a page was loading)" if self.pending else ": nothing in progress"))
+        self.abandon()     # nothing was committed, so no document follows
+
+    # downloads (10.8)
+    def offer(self, url):
+        spec = download_for(url)
+        if spec is None:
+            self.error(4, 0, 0, f"synthetic server: no file at {url}")
+            return
+        if P.F_DOWNLOADS not in self.features:
+            self.error(4, 0, 0, "the client did not enable DOWNLOADS: the file cannot be sent")
+            return
+        if self.dl:
+            self.error(4, 0, 0, "a download is already in progress")
+            return
+        self.dl_last += 1
+        d = self.dl = Download(self.dl_last, url, spec, self.a.offer_timeout)
+        name = d.name.encode("cp1252", "replace")[:P.DL_FILENAME_MAX]
+        name = bytes(b if b >= 0x20 and not 0x7F <= b <= 0x9F else 0x3F for b in name)
+        log(self.sid, f"DOWNLOAD_OFFER {d.id} {url}: {d.name!r}, {d.size} bytes"
+                      f"{'' if d.known else ' (size not announced)'}")
+        self.send(self.frame({"op": P.DOWNLOAD_OFFER, "download_id": d.id,
+                              "flags": P.DL_SIZE_KNOWN if d.known else 0,
+                              "size": d.size if d.known else 0, "filename": name,
+                              "url": url.encode("ascii", "replace")[:P.DL_URL_MAX]}))
+
+    def dl_get(self, msg):
+        """The open download a client message names, or None when it is closed (ignored)."""
+        i = msg["download_id"]
+        if i == 0 or i > self.dl_last:
+            self.error(1, 1, msg["op"], f"download_id {i} was never offered")
+        if self.dl is None or self.dl.id != i:
+            log(self.sid, f"{P.NAMES[msg['op']]} for closed download {i}: ignored")
+            return None
+        return self.dl
+
+    def on_download_accept(self, msg):
+        d = self.dl_get(msg)
+        if d is None:
+            return
+        if d.state != "offered":
+            self.error(1, 1, msg["op"], "DOWNLOAD_ACCEPT twice")
+        if msg["credit"] == 0:
+            self.error(1, 1, msg["op"], "credit 0")
+        d.state, d.granted, d.max_size, d.t0 = "active", msg["credit"], msg["max_size"], time.monotonic()
+        log(self.sid, f"DOWNLOAD_ACCEPT {d.id}: credit {d.granted}, max_size {d.max_size}")
+        if d.known and d.size > d.max_size:
+            self.dl_end(3, "larger than max_size")
+        elif d.size == 0:
+            self.dl_end(0, "")
+
+    def on_download_credit(self, msg):
+        d = self.dl_get(msg)
+        if d is None:
+            return
+        if d.state != "active":
+            self.error(1, 1, msg["op"], "DOWNLOAD_CREDIT before DOWNLOAD_ACCEPT")
+        if msg["credit"] == 0:
+            self.error(1, 1, msg["op"], "credit 0")
+        d.granted += msg["credit"]
+        if d.granted - d.sent > U32_MAX or d.granted > P.U64_MAX:
+            self.error(1, 1, msg["op"], f"outstanding credit {d.granted - d.sent}")
+
+    def on_download_cancel(self, msg):
+        d = self.dl_get(msg)
+        if d is None:
+            return
+        log(self.sid, f"DOWNLOAD_CANCEL {d.id}, reason {P.DL_REASONS.get(msg['reason'], msg['reason'])}")
+        self.dl_end(1, "cancelled")
+
+    def dl_ready(self):
+        d = self.dl
+        return d is not None and d.state == "active" and d.granted > d.sent
+
+    def dl_send(self):
+        """One DOWNLOAD_DATA frame, or the end of the download."""
+        d = self.dl
+        limit = d.fail_at if d.fail_at is not None else d.size
+        if d.sent >= limit:
+            if d.fail_at is not None:
+                self.dl_end(2, "synthetic source failure")
+            else:
+                self.dl_end(0, "")
+            return
+        if d.sent >= d.max_size:
+            self.dl_end(3, "larger than max_size")
+            return
+        n = min(DL_CHUNK, self.cmax - 18, d.granted - d.sent, limit - d.sent, d.max_size - d.sent,
+                0x10000 - (d.sent & 0xFFFF))
+        data = pattern(d.sent, n)
+        self.send(self.frame({"op": P.DOWNLOAD_DATA, "download_id": d.id, "offset": d.sent, "data": data}))
+        d.crc = zlib.crc32(data, d.crc)
+        d.sent += n
+        if d.sent >= limit and d.fail_at is None:
+            self.dl_end(0, "")
+
+    def dl_end(self, status, text):
+        d = self.dl
+        self.send(self.frame({"op": P.DOWNLOAD_END, "download_id": d.id, "status": status,
+                              "total": d.sent, "message": text.encode("ascii")}))
+        secs = time.monotonic() - d.t0 if d.t0 else 0
+        rate = f", {d.sent / secs / 1024:.0f} KiB/s" if secs > 0 else ""
+        log(self.sid, f"DOWNLOAD_END {d.id} {P.DL_STATUS[status]}: {d.sent} bytes, "
+                      f"CRC-32 {d.crc:08x}, {secs:.1f} s{rate}")
+        self.dl = None
 
     def on_resize(self, msg):
         self.vw, self.vh = msg["width"], msg["height"]
@@ -427,8 +679,10 @@ class Session:
     # documents
     def show(self):
         url, announced = self.history[self.at]
+        self.shown = self.at
         t0 = time.monotonic()
-        page = page_for("http://scene.invalid/page" if url == DROP_URL else url, self.fmt, self.palette)
+        page = page_for("http://scene.invalid/page" if url in (DROP_URL, SLOW_URL) else url,
+                        self.fmt, self.palette)
         frames, objs, st = self.build(page, announced)
         data = b"".join(frames)
         if url == DROP_URL:
@@ -573,7 +827,7 @@ class Handler(socketserver.BaseRequestHandler):
                 srv.live += 1
         sock = self.request
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        sock.settimeout(1.0)
+        sock.settimeout(30.0)          # reads wait in select(); this bounds a stalled write
         log(sid, f"connection from {self.client_address[0]}")
         if busy:
             try:
@@ -611,6 +865,10 @@ def main():
     ap.add_argument("--write-chunk", type=int, default=0, help="send in pieces of N bytes")
     ap.add_argument("--write-delay", type=int, default=0, help="pause N ms after each piece")
     ap.add_argument("--max-sessions", type=int, default=4)
+    ap.add_argument("--minor", type=int, choices=(0, 1), default=P.VERSION[1],
+                    help="highest minor version offered (0 emulates a 1.0 server)")
+    ap.add_argument("--offer-timeout", type=int, default=300,
+                    help="seconds an unanswered download offer stays open (default 300)")
     a = ap.parse_args()
     if not a.plaintext:
         raise SystemExit("only the development plaintext channel exists: pass --plaintext explicitly "

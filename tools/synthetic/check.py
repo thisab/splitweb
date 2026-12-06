@@ -3,19 +3,36 @@
 Usage:
   python3 tools/synthetic/check.py [--host 127.0.0.1] [--port 8091] [--format rgb555]
          [--max-message N] [--image-cache N] [--document-budget N] [--viewport WxH]
-         [--no-sticky] [--no-stretch] [--faces 1,2,...] ACTION...
+         [--no-sticky] [--no-stretch] [--faces 1,2,...] [--minor 0|1] [--no-nav]
+         [--no-downloads] [--credit N] [--max-size N] ACTION...
 
 Actions: go:URL, back, resize:WxH, click:X,Y[,LAYER] (document coordinates, pixels),
-ping:TOKEN. After each action but ping the client waits for END_DOCUMENT or ERROR.
+ping:TOKEN; with protocol 1.1: forward, reload, stop, wait:SECONDS (read what arrives
+meanwhile), and dl:URL[,MODE] which navigates to a download address and answers the offer:
+MODE accept (default; credit after every frame, as for data written), reject, ignore
+(leave the offer unanswered), cancel@N
+(cancel after N bytes), or stall@N (stop granting credit after N bytes, then cancel).
+After go, back, forward, reload, resize and click the client waits for END_DOCUMENT or
+ERROR; after dl for DOWNLOAD_END or ERROR. stop waits for nothing, and so does any action
+written with a leading "_" (_forward, for a message the server must ignore: follow it with
+ping or wait to see that nothing arrives). _dl starts a download without waiting for its
+end, so that documents can be requested while it runs; dlend then waits for that end.
 
-The whole server-to-client stream is then checked by the reference decoder against the
-declared capabilities (refclient/splitweb/protocol.py): every problem it finds is
-printed, and the exit status is 1 if there is any.
+The client offers its own minor version (--minor, default 1) in the preamble, and sends
+HELLO after the server's preamble, with the 1.1 features only when 1.1 was negotiated.
+
+The server-to-client stream is checked as it arrives by the reference decoder against the
+declared capabilities (refclient/splitweb/protocol.py, StreamDecoder). Download data is
+also checked here (offsets, credit, totals, and the synthetic content byte for byte), its
+CRC-32 computed, and then discarded: memory does not depend on the length of a download.
+The first 30 problems are printed, and the exit status is 1 if there is any.
 """
 import argparse
 import socket
-import struct
+import time
+import zlib
 import sys
+from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +41,27 @@ from splitweb import protocol as P  # noqa: E402
 from splitweb.palette import standin_palette  # noqa: E402
 
 FMT = {"pal8": 1, "rgb555": 2, "rgb565": 3, "rgb888": 4}
+
+# The content of every synthetic download, written again here rather than imported from
+# server.py so that the check is independent of the server: byte i depends on i and on
+# i >> 16 (built from a 64 KiB block and a translation table per 64 KiB).
+_BASE = bytes(((i * 7 + 1) ^ (i >> 8)) & 0xFF for i in range(65536))
+_SHIFT = [bytes((b + 5 * k) & 0xFF for b in range(256)) for k in range(256)]
+
+
+def content(offset, n):
+    """n bytes of a synthetic download from offset."""
+    out = []
+    while n > 0:
+        k = min(n, 0x10000 - (offset & 0xFFFF))
+        i = offset & 0xFFFF
+        out.append(_BASE[i:i + k].translate(_SHIFT[(offset >> 16) & 0xFF]))
+        offset, n = offset + k, n - k
+    return b"".join(out)
+
+
+class Closed(Exception):
+    pass
 
 
 def main():
@@ -38,6 +76,11 @@ def main():
     ap.add_argument("--no-sticky", action="store_true")
     ap.add_argument("--no-stretch", action="store_true")
     ap.add_argument("--faces", default=",".join(str(i) for i in range(1, 13)))
+    ap.add_argument("--minor", type=int, choices=(0, 1), default=1)
+    ap.add_argument("--no-nav", action="store_true")
+    ap.add_argument("--no-downloads", action="store_true")
+    ap.add_argument("--credit", type=int, default=16384, help="initial download credit")
+    ap.add_argument("--max-size", type=int, default=P.U64_MAX)
     ap.add_argument("actions", nargs="+")
     a = ap.parse_args()
     vw, vh = (int(x) for x in a.viewport.split("x"))
@@ -55,31 +98,134 @@ def main():
         fam = (b"Arial", b"Times New Roman", b"Courier New")[(f - 1) // 4]
         tl.append(P.encode_tlv(P.T_FONT, {"face_id": f, "style": (f - 1) % 4, "flags": 1, "charset": 1,
                                           "family": fam, "strikes": []}))
-    tl.append(P.encode_tlv(P.T_FEATURES, {"features": feats}))
 
     s = socket.create_connection((a.host, a.port), timeout=30)
-    s.sendall(P.client_preamble() + P.encode_frame({"op": P.HELLO, "tlvs": tl}))
-    got = bytearray()
-    pos = 8
+    s.sendall(P.client_preamble(minor=a.minor))
+    pre = b""
+    while len(pre) < 8:
+        b = s.recv(8 - len(pre))
+        if not b:
+            raise SystemExit("connection closed by the server")
+        pre += b
+    if pre[:4] != P.MAGIC or pre[6] != 0:
+        raise SystemExit(f"server refused: {pre!r}")
+    if pre[5] > a.minor:
+        raise SystemExit(f"server answered 1.{pre[5]} to 1.{a.minor}")
+    print(f"protocol 1.{pre[5]}")
+    if pre[5] >= 1:
+        feats += [f for f, off in ((P.F_NAV, a.no_nav), (P.F_DOWNLOADS, a.no_downloads)) if not off]
+
+    # Everything the server sends is decoded and checked as it arrives by the reference
+    # (StreamDecoder); each frame is dropped once handled, so memory does not grow with the
+    # length of the session or of a download.
+    sess = P.Session("s2c", preamble=True, max_message=a.max_message, image_cache=a.image_cache,
+                     document_budget=a.document_budget, palette=256,
+                     faces={f: (True, {}) for f in faces}, viewport=None, minor=a.minor, offered=feats)
+    dec = P.StreamDecoder(sess)
+    pending = deque(dec.feed(pre))
+    count = {"bytes": len(pre), "frames": 0, "problems": 0}
+    shown = []
     revision = 0
 
-    def need(n):
-        while len(got) < n:
-            b = s.recv(65536)
-            if not b:
-                raise SystemExit("connection closed by the server")
-            got.extend(b)
+    def problem(text):
+        count["problems"] += 1
+        if len(shown) < 30:
+            shown.append(text)
+
+    dl = {}            # the current download: id, mode, limit, size, received, crc, state
+    mode = {"mode": "accept", "limit": None}
+
+    def grant(i, n):
+        sess.credit[i] = sess.credit.get(i, 0) + n      # before the data it allows can arrive
+
+    def on_download(op, m):
+        i = m["download_id"]
+        if op == P.DOWNLOAD_OFFER:
+            dl.clear()
+            dl.update(id=i, received=0, crc=0, t0=time.monotonic(), state="offered",
+                      size=m["size"] if m["flags"] & 1 else None, **mode)
+            print(f"  offer {i}: {m['filename']!r}, " + (f"{m['size']} bytes" if m["flags"] & 1 else "size unknown"))
+            if dl["mode"] == "ignore":
+                return                       # unanswered: the offer expires
+            if dl["mode"] == "reject":
+                s.sendall(P.encode_frame({"op": P.DOWNLOAD_CANCEL, "download_id": i, "reason": 1, "reserved": 0}))
+                dl["state"] = "cancelling"
+            else:
+                sess.max_size[i] = a.max_size
+                grant(i, a.credit)
+                s.sendall(P.encode_frame({"op": P.DOWNLOAD_ACCEPT, "download_id": i, "credit": a.credit,
+                                          "max_size": a.max_size}))
+                dl["state"] = "active"
+            return
+        if dl.get("id") != i:
+            problem(f"{P.NAMES[op]} for download {i}, which was not offered")
+            return
+        if op == P.DOWNLOAD_DATA:
+            data, off = m["data"], m["offset"]
+            n = len(data)
+            if off != dl["received"]:
+                problem(f"download {i}: offset {off}, expected {dl['received']}")
+            if off + n > sess.credit.get(i, 0):
+                problem(f"download {i}: {off + n} bytes sent, {sess.credit.get(i, 0)} granted")
+            if data != content(off, n):
+                problem(f"download {i}: {n} bytes at offset {off} differ from the synthetic content")
+            dl["received"] = off + n
+            dl["crc"] = zlib.crc32(data, dl["crc"])
+            if dl["state"] != "active":
+                return                       # cancelling: discarded
+            lim = dl.get("limit")
+            if lim is not None and dl["received"] >= lim:
+                if dl["mode"] == "cancel":
+                    s.sendall(P.encode_frame({"op": P.DOWNLOAD_CANCEL, "download_id": i, "reason": 2,
+                                              "reserved": 0}))
+                    dl["state"] = "cancelling"
+                    return
+                if dl["mode"] == "stall":
+                    return                   # no more credit: the server must stop
+            grant(i, n)                      # as a client does once the bytes are written
+            s.sendall(P.encode_frame({"op": P.DOWNLOAD_CREDIT, "download_id": i, "credit": n}))
+            return
+        t = time.monotonic() - dl["t0"]
+        rate = f", {dl['received'] / t / 1024:.0f} KiB/s" if t > 0 else ""
+        st = P.DL_STATUS.get(m["status"], m["status"])
+        print(f"  end {i}: {st}, total {m['total']}, received {dl['received']}, "
+              f"CRC-32 {dl['crc']:08x}, {t:.1f} s{rate}" + (f": {m['message'].decode()}" if m["message"] else ""))
+        if m["total"] != dl["received"]:
+            problem(f"download {i}: total {m['total']}, {dl['received']} bytes received")
+        if m["status"] == 0 and dl["size"] is not None and m["total"] != dl["size"]:
+            problem(f"download {i}: complete at {m['total']} bytes, {dl['size']} announced")
+        dl.clear()
+
+    deadline = None
 
     def frames_until(stop):
-        nonlocal pos, revision
+        nonlocal revision
         while True:
-            need(pos + 6)
-            n, op = struct.unpack_from("<IH", got, pos)
-            need(pos + 6 + n)
-            msg = None
-            if op in P.SCHEMAS:
-                msg, _ = P.decode_payload(op, bytes(got[pos + 6:pos + 6 + n]))
-            pos += 6 + n
+            while not pending:
+                if deadline:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        return None
+                    s.settimeout(max(0.01, left))
+                try:
+                    b = s.recv(65536)
+                except socket.timeout:
+                    if deadline:
+                        return None
+                    raise Closed("nothing received for 30 s")
+                finally:
+                    s.settimeout(30)
+                if not b:
+                    raise Closed("connection closed by the server")
+                count["bytes"] += len(b)
+                pending.extend(dec.feed(b))
+            f = pending.popleft()
+            count["frames"] += 1
+            for p in f.problems:
+                problem(f"frame at {f.offset} ({P.NAMES.get(f.op, hex(f.op))}): {p}")
+            op, msg = f.op, f.msg
+            if msg is None:
+                continue
             if op == P.PING:
                 s.sendall(P.encode_frame({"op": P.PONG, "token": msg["token"]}))
             if op == P.BEGIN_DOCUMENT:
@@ -88,41 +234,82 @@ def main():
                       f"{msg['height'] / 64:.0f} flags {msg['flags']} cost {msg['cost']}")
             if op == P.ERROR:
                 print(f"  ERROR {msg['code']}: {msg['message'].decode()}")
+            if op in (P.DOWNLOAD_OFFER, P.DOWNLOAD_DATA, P.DOWNLOAD_END):
+                on_download(op, msg)
             if op in stop:
                 return op
+            if deadline and time.monotonic() > deadline:
+                return None
 
-    need(8)
-    frames_until({P.HELLO_ACK})
-    for act in a.actions:
-        kind, _, arg = act.partition(":")
-        print(act)
-        if kind == "go":
-            s.sendall(P.encode_frame({"op": P.NAVIGATE, "url": arg.encode("cp1252")}))
-        elif kind == "back":
-            s.sendall(P.encode_frame({"op": P.BACK}))
-        elif kind == "resize":
-            w, h = (int(x) for x in arg.split("x"))
-            vw = w
-            s.sendall(P.encode_frame({"op": P.RESIZE, "width": w, "height": h}))
-        elif kind == "click":
-            v = [float(x) for x in arg.split(",")]
-            s.sendall(P.encode_frame({"op": P.CLICK, "revision": revision, "layer_id": int(v[2]) if len(v) > 2 else 0,
-                                      "x": int(v[0] * 64), "y": int(v[1] * 64), "button": 0}))
-        elif kind == "ping":
-            s.sendall(P.encode_frame({"op": P.PING, "token": int(arg)}))
-            frames_until({P.PONG})
-            continue
-        frames_until({P.END_DOCUMENT, P.ERROR})
+    tl.append(P.encode_tlv(P.T_FEATURES, {"features": feats}))
+    s.sendall(P.encode_frame({"op": P.HELLO, "tlvs": tl}))
+    try:
+        frames_until({P.HELLO_ACK})
+        for act in a.actions:
+            kind, _, arg = act.partition(":")
+            print(act)
+            nowait = kind.startswith("_")
+            kind = kind.lstrip("_")
+            if kind == "go":
+                s.sendall(P.encode_frame({"op": P.NAVIGATE, "url": arg.encode("cp1252")}))
+            elif kind == "back":
+                s.sendall(P.encode_frame({"op": P.BACK}))
+            elif kind == "resize":
+                w, h = (int(x) for x in arg.split("x"))
+                s.sendall(P.encode_frame({"op": P.RESIZE, "width": w, "height": h}))
+            elif kind == "click":
+                v = [float(x) for x in arg.split(",")]
+                s.sendall(P.encode_frame({"op": P.CLICK, "revision": revision,
+                                          "layer_id": int(v[2]) if len(v) > 2 else 0,
+                                          "x": int(v[0] * 64), "y": int(v[1] * 64), "button": 0}))
+            elif kind in ("forward", "reload"):
+                s.sendall(P.encode_frame({"op": P.FORWARD if kind == "forward" else P.RELOAD}))
+            elif kind == "stop":
+                s.sendall(P.encode_frame({"op": P.STOP}))
+                continue
+            elif kind == "wait":
+                deadline = time.monotonic() + float(arg)
+                frames_until(set())
+                deadline = None
+                continue
+            elif kind == "dl":
+                url, _, how = arg.partition(",")
+                m, _, lim = (how or "accept").partition("@")
+                mode.update(mode=m, limit=int(lim) if lim else None)
+                s.sendall(P.encode_frame({"op": P.NAVIGATE, "url": url.encode("cp1252")}))
+                if m == "stall":
+                    deadline = time.monotonic() + 3
+                    end = frames_until({P.DOWNLOAD_END, P.ERROR})
+                    deadline = None
+                    if end is not None or not dl:
+                        continue
+                    print(f"  stalled at {dl['received']} bytes for 3 s; cancelling")
+                    s.sendall(P.encode_frame({"op": P.DOWNLOAD_CANCEL, "download_id": dl["id"],
+                                              "reason": 2, "reserved": 0}))
+                    dl["state"] = "cancelling"
+                if not nowait:
+                    frames_until({P.DOWNLOAD_END, P.ERROR})
+                continue
+            elif kind == "dlend":
+                frames_until({P.DOWNLOAD_END, P.ERROR})
+                continue
+            elif kind == "ping":
+                s.sendall(P.encode_frame({"op": P.PING, "token": int(arg)}))
+                frames_until({P.PONG})
+                continue
+            else:
+                raise SystemExit(f"unknown action {act!r}")
+            if not nowait:
+                frames_until({P.END_DOCUMENT, P.ERROR})
+    except Closed as e:
+        print(f"  {e}")
     s.close()
-    sess = P.Session("s2c", preamble=True, max_message=a.max_message, image_cache=a.image_cache,
-                     document_budget=a.document_budget, palette=256,
-                     faces={f: (True, {}) for f in faces}, viewport=None)
-    _, frames, problems = P.decode_stream(bytes(got), sess)
-    problems += [f"frame at {f.offset} ({P.NAMES.get(f.op, hex(f.op))}): {p}" for f in frames for p in f.problems]
-    print(f"{len(got)} bytes, {len(frames)} frames, {len(problems)} problems")
-    for p in problems[:30]:
+    for p in dec.finish():
+        problem(p)
+    print(f"{count['bytes']} bytes, {count['frames']} frames, {count['problems']} problems")
+    for p in shown:
         print("  ", p)
-    return 1 if problems else 0
+    return 1 if count["problems"] else 0
 
 
 if __name__ == "__main__":
