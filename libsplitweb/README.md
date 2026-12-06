@@ -93,9 +93,11 @@ sw_release(&d);
   OpenWatcom (large model).
 - **Payloads are not copied when they arrive whole.** If a frame's payload is contiguous
   in one `sw_feed` input, it is decoded in place, with no allocation.
-- **A fragmented payload is copied once** into the frame buffer. The buffer is allocated
-  on first need and only grows, to the largest fragmented payload seen (at most
-  `max_message − 6`). Growing frees the old block first and copies nothing, so the peak
+- **A fragmented payload is copied once** into the frame buffer. When a payload is not
+  complete within the input, the buffer is allocated at the length announced in the
+  frame header (checked first against `max_message − 6`), even if the stream then ends:
+  a truncated payload holds that buffer until `sw_release`. The buffer only grows, to
+  the largest such payload seen. Growing frees the old block first and copies nothing, so the peak
   is one block. `params.reserve` allocates it at `sw_init` instead, for a client that
   wants all memory fixed at session start.
 - **`IMAGE_DATA` pixel bytes are never buffered.** After the 8-byte chunk header they are
@@ -165,11 +167,28 @@ object that crosses the total needs the 2.5b display tree.
 | `make fuzz` | builds `build/fuzz_decoder` (libFuzzer, ASan, UBSan) and its seeds. Each input is decoded in checker mode whole, one byte at a time and in random chunks, and the three descriptions must be identical. Strict mode, whole and chunked, must stop at the same byte. The allocator checks that everything is freed with the right size. Run with `build/fuzz_decoder -max_total_time=N build/corpus build/seeds` |
 | `make differential` | `tests/differential.py`: the C description against the Python reference's (deferred lines removed from the Python side; otherwise identical) on the vectors and seeded mutations. Also accepts a fuzz corpus directory |
 | `make s390x`, `make s390x-run` | static big-endian build of `sw_test`, run under `qemu-s390x` |
+| `make w98` | packages the OpenWatcom test executable and `tests/run98.bat` for a manual Windows 98 run (below) |
 | `make watcom` | OpenWatcom v2: `build/ow/sw_test.exe` (Win32 console, 486, no inline x87) and a 16-bit compile of the library in the small, compact and large models |
 
 `sw_test.exe` embeds the vectors (`tests/gen_vectors.py`), so it needs no files on the
-test machine. It writes its results to standard output, and its exit code is 0 only if
-every test passed.
+test machine. Its exit code is 0 only if every test passed, 1 if any failed and 2 for a
+usage error. `-o FILE` and `-e FILE` send standard output and standard error to files,
+because the Windows 98 command interpreter cannot redirect standard error. The output
+starts with a `platform:` line (type sizes and byte order) and ends with the run time
+measured by `clock()`, computed without floating point.
+
+### Manual run on Windows 98
+
+`make w98` puts `SW_TEST.EXE`, `RUN.BAT` (from `tests/run98.bat`) and `SHA256.TXT` in
+`build/w98`. On the test machine, copy the first two to a local directory such as
+`C:\SPLITWEB`, never a network drive, and run `RUN.BAT` from an MS-DOS Prompt in that
+directory. It writes:
+- `INFO.TXT`: the `ver` output, start and end date and time, and the exit code;
+- `OUT.TXT` and `ERR.TXT`: standard output and standard error.
+
+Record the CPU and installed RAM from Control Panel, System, General tab; the command
+interpreter does not report them. Automated runs are the subject of a separate project,
+W9xRunner.
 
 ## Toolchain settings (OpenWatcom)
 

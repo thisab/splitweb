@@ -10,7 +10,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 0 | Extraction spike: choice of the data source | done (D-006) |
 | 1 | Protocol specification, vectors, reference decoder | done; revised to platform-neutral 1.0 (D-026) |
 | 2 | Server | in progress: positioning accuracy and fingerprint done (D-046 to D-049) |
-| 2.5a | libsplitweb: framing, decoding and structural validation | done, awaiting review; Windows 98 and big-endian runs pending (see `libsplitweb/README.md`) |
+| 2.5a | libsplitweb: framing, decoding and structural validation | completed (physical Windows 98 SE run and big-endian run passed; `docs/BENCHMARKS.md`) |
 | 2.5b | libsplitweb: display tree, resources and memory accounting | planned |
 | 2.5c | Minimal Win32 backend and synthetic workload server | planned |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |

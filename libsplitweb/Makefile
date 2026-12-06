@@ -7,6 +7,8 @@
 #   make s390x       static big-endian build; make s390x-run runs it under qemu-user
 #   make watcom      OpenWatcom v2: Win32 console sw_test.exe (486, no FPU) and a
 #                    16-bit compile of the library (WATCOM must point to the install)
+#   make w98         package build/ow/sw_test.exe and tests/run98.bat in build/w98
+#                    for a manual run on Windows 98 (see README.md)
 #   make measure     code size and stack usage (GCC)
 #   make differential  compare with the Python reference on the vectors and mutations
 #   make clean
@@ -21,7 +23,7 @@ TESTSRC  = $(TESTSUP) tests/test_main.c $(B)/vectors_data.c
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt)
 PYTHON  ?= python3
 
-.PHONY: all test clang sanitize fuzz s390x s390x-run watcom measure differential clean
+.PHONY: all test clang sanitize fuzz s390x s390x-run watcom w98 measure differential clean
 
 all: test
 
@@ -83,6 +85,12 @@ watcom: $(B)/vectors_data.c
 	for m in ms mc ml; do for f in $(LIB); do \
 	    INCLUDE=$(WATCOM)/h wcc $(OW16) -$$m -fo=$(B)/ow/16/$$(basename $$f .c)_$$m.obj $$f || exit 1; \
 	done; done
+
+w98: watcom
+	mkdir -p $(B)/w98
+	cp $(B)/ow/sw_test.exe $(B)/w98/SW_TEST.EXE
+	cp tests/run98.bat $(B)/w98/RUN.BAT
+	cd $(B)/w98 && sha256sum SW_TEST.EXE RUN.BAT > SHA256.TXT
 
 measure: | $(B)
 	mkdir -p $(B)/gcc

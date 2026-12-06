@@ -2,10 +2,14 @@
  * embedded), so the same program runs on the development host, under
  * qemu-user and on Windows 98. Exit status 0 when every test passes.
  *
- * Usage: sw_test [-q]      -q prints only failures and the summary */
+ * Usage: sw_test [-q] [-o OUTFILE] [-e ERRFILE]
+ *   -q          print only failures and the summary
+ *   -o, -e      write standard output or standard error to a file (the
+ *               Windows 98 command interpreter cannot redirect stderr) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "splitweb.h"
 #include "describe.h"
 #include "testalloc.h"
@@ -505,13 +509,37 @@ static void measurements(void)
     }
 }
 
+static int usage(void)
+{
+    fputs("usage: sw_test [-q] [-o OUTFILE] [-e ERRFILE]\n", stderr);
+    return 2;
+}
+
 int main(int argc, char **argv)
 {
-    int applicable = 0, not_applicable = 0;
-    unsigned long points = 0, cases = 0;
-    if (argc > 1 && strcmp(argv[1], "-q") == 0)
-        quiet = 1;
+    int applicable = 0, not_applicable = 0, i;
+    unsigned long points = 0, cases = 0, one = 1;
+    clock_t t0;
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-q") == 0) {
+            quiet = 1;
+        } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
+            if (!freopen(argv[++i], "w", stdout))
+                return usage();
+        } else if (strcmp(argv[i], "-e") == 0 && i + 1 < argc) {
+            if (!freopen(argv[++i], "w", stderr))
+                return usage();
+        } else {
+            return usage();
+        }
+    }
+    /* line buffering: the output so far survives a crash */
+    setvbuf(stdout, 0, _IOLBF, BUFSIZ);
+    t0 = clock();
     printf("libsplitweb 2.5a tests\n");
+    printf("platform: int %u, long %u, size_t %u, pointer %u bytes; %s-endian\n",
+           (unsigned)sizeof(int), (unsigned)sizeof(long), (unsigned)sizeof(size_t),
+           (unsigned)sizeof(void *), *(unsigned char *)&one ? "little" : "big");
     test_units();
     test_conformance(&applicable, &not_applicable);
     printf("conformance: %d vectors applicable (s2c), %d not applicable (c2s)\n",
@@ -531,6 +559,15 @@ int main(int argc, char **argv)
     test_lifecycle();
     if (!quiet)
         measurements();
+    if (t0 != (clock_t)-1) {
+        /* integer only: the test program, like the library, needs no FPU */
+        unsigned long ticks = (unsigned long)(clock() - t0), ms;
+        if ((unsigned long)CLOCKS_PER_SEC >= 1000UL)
+            ms = ticks / ((unsigned long)CLOCKS_PER_SEC / 1000UL);
+        else
+            ms = ticks * (1000UL / (unsigned long)CLOCKS_PER_SEC);
+        printf("time: %lu ms (clock)\n", ms);
+    }
     printf("RESULT: %lu passed, %lu failed\n", passed, failed);
     return failed ? 1 : 0;
 }

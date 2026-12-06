@@ -54,13 +54,12 @@ None. No third-party source code is copied into this repository.
 | GNU C library for s390x (`libc6-dev-s390x-cross`) | 2.43 | LGPL-2.1-or-later | yes | OSI | linked statically into the big-endian test executable, which stays on the development host and is never distributed |
 | Clang and LLVM (`clang-21`, `llvm-21`) | 21.1.8 | Apache-2.0 WITH LLVM-exception | yes | OSI | second compiler for libsplitweb; libFuzzer |
 | LLVM compiler-rt (`libclang-rt-21-dev`) | 21.1.8 | Apache-2.0 WITH LLVM-exception | yes | OSI | AddressSanitizer, UndefinedBehaviorSanitizer and libFuzzer runtimes, in test builds only |
+| QEMU user-mode emulation (system package `qemu-user`) | 10.2.1 | GPL-2.0-only (and other licenses for some parts) | yes | OSI | runs the big-endian (s390x) libsplitweb tests on the development host. A tool only; no QEMU code enters the repository |
 | Open Watcom v2 | `Current-build` snapshot of 2026-12-05, archive SHA-256 `04dad87fb4193e697cdfb6ad3a32c92c8ea58ae1e4aa2dddddfedd52b25753d5` | Watcom-1.0 (Sybase Open Watcom Public License 1.0) | yes (not FSF-free) | OSI | C compiler, linker and disassembler for the Windows 95 and 16-bit builds of libsplitweb (D-062). Installed under the developer's home directory; not part of this repository |
 
 ## Planned development tools (not used yet)
 
-| Component | Version | License | OSI | Accepted under | Use |
-|---|---|---|---|---|---|
-| QEMU user-mode emulation (system package `qemu-user`) | not installed yet | GPL-2.0-only (and other licenses for some parts) | yes | OSI | runs the big-endian (s390x) test executable on the development host. A tool only; no QEMU code enters the repository |
+None.
 
 ## Redistributed runtimes (planned)
 
