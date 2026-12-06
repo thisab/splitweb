@@ -2205,3 +2205,88 @@ synthetic, and copyrighted).
 choose between schemes and follow redirects. A fixture that advertises another URL made
 the address bar and Reload disagree. The workloads measure memory and drawing load; a
 legible page is a separate need, met by one small fixture.
+
+## D-086 · 2026-12-06 · Win32 client: network mode over the development plaintext channel
+
+**Decision.**
+- **Transport interface.** The client reaches the server through `sww_transport`
+  (`client-win32/src/sw_win.h`): open, read, write, close and a window-message handler,
+  delivering an ordered, reliable byte stream. Phase B implements it once, for the
+  development plaintext channel (PROTOCOL.md §6.1) over Winsock 1.1. The secure channel of
+  milestone 2.6 implements the same interface and hands the layers above only
+  authenticated plaintext; nothing above the interface knows which channel it uses.
+- **Selection.** `[network]` in the INI file: `transport=plaintext` with `server`, `port`
+  (default 8091) and an optional `home` address. Without the section the client is in
+  local fixture mode, unchanged. Any other `transport` value leaves the client without a
+  connection, with an error in the status strip; there is no fallback. The plaintext code
+  is compiled into the one executable rather than behind a build option, and in network
+  mode the window title and status strip always say "development plaintext (not
+  encrypted)". The server must be started with `--plaintext` too, so the channel is
+  enabled explicitly at both ends.
+- **Winsock 1.1, loaded at run time.** `WSOCK32.DLL` is loaded with `LoadLibraryA` in
+  network mode only, and 14 Windows Sockets 1.1 functions are resolved with
+  `GetProcAddress`, so that the program still starts, in local fixture mode, on a
+  Windows 95 installation without TCP/IP. The socket is non-blocking and driven by
+  `WSAAsyncSelect` (`FD_CONNECT`, `FD_READ`, `FD_WRITE`, `FD_CLOSE`) on the window thread;
+  the server's name, if not a dotted address, is looked up with `WSAAsyncGetHostByName`.
+  No threads. The client never resolves or contacts a website.
+- **Bounded work per message.** Input goes through one 4 KiB buffer (shared with fixture
+  input), one `recv` at a time, decoded in place; one call reads at most 16 KiB and then
+  returns to the message loop, resuming through a 1 ms timer. If user input is waiting
+  (`GetQueueStatus(QS_INPUT)`), the call yields once to it first. Client frames are
+  encoded directly into one 8 KiB output buffer; a partial `send` resumes on `FD_WRITE`.
+  Back-pressure: no input is read while the output buffer has less than 1 KiB free,
+  because decoding can produce answers (`CLIENT_ERROR`, `PONG`).
+- **Connection behaviour.** The first navigation connects; each connection is a new
+  session (preamble, `HELLO`, `HELLO_ACK`), and a navigation made while connecting waits
+  for `HELLO_ACK`. Connection and handshake together time out after 15 s. With the
+  `ping_interval` of `HELLO_ACK`, the client sends `PING` after an interval without
+  sending, and closes after three intervals without receiving. When the server closes,
+  what it sent before is still read, within 5 s. A refusing preamble, a fatal `ERROR`, a
+  protocol violation (after its `CLIENT_ERROR`), a lost connection and a timeout all close
+  the connection with the reason in the status strip. The last document stays shown;
+  there is no automatic reconnection, and the next navigation opens a new session.
+- **Capabilities.** `VIEWPORT` from the viewport window; `PIXEL_FORMATS` PAL8 (with the
+  stand-in palette, D-079) under the 2 MiB profile or on a display of 8 bits or fewer,
+  RGB555 otherwise; `LIMITS` from the memory profile (`max_message`, `image_cache`,
+  `document_budget`); the 12 `FONT` entries of phase A; `FEATURES` STICKY_LAYERS and
+  IMAGE_STRETCH. Not offered: RGB888 (the phase A image path stores 16 bits per pixel,
+  and RGB888 doubles the cache charge of each image), IMPLICIT_ADVANCES (the client has
+  no advance tables yet; 2.5d) and the second charset.
+- **Viewport width and RESIZE.** The decoder checks a document's width against the
+  widest width declared in the session (`HELLO` or a later `RESIZE`), because a document
+  laid out for an earlier, wider viewport may still arrive after a `RESIZE` that narrows
+  it. `RESIZE` is sent 300 ms after the window stops changing size.
+- **Browser integration.** Enter and Go send `NAVIGATE` with the address as typed (D-078,
+  D-085); the address bar then shows the URL of each `BEGIN_DOCUMENT`, which Esc
+  restores. A click on a region sends `CLICK`; the server follows the link. Back sends
+  `BACK` and is enabled once a document has arrived; the history is the server's.
+  Forward, Reload, Stop and F8 are disabled in network mode until protocol 1.1 (phase C)
+  and keep their local fixture behaviour.
+- **Progressive redraw.** In network mode a document in progress is redrawn at most
+  every 300 ms, and at once when it ends. Redrawing after every read, as local fixture
+  mode does after every 4 KiB, made about 3 000 full repaints of one 2 MB workload
+  received in 113-byte pieces, and delayed the window's timers by up to 1 s on the test
+  machine.
+- **Synthetic server** (`tools/synthetic/server.py`). Development plaintext only, on
+  127.0.0.1 unless another address is given; serves the scenes, the page S09, the 2.5b
+  workloads and a test page that closes the connection inside a document, each built per
+  session from what the client negotiated (format and palette, faces, features, limits,
+  `max_message`, image cache with `FREE_IMAGE`, budget truncation, width clamp). It keeps
+  the history and hit-tests `CLICK`. It does not lay out: a page wider than the viewport
+  is clamped (`WIDTH_CLAMPED`), so its right part cannot be reached.
+
+**Alternatives.** Blocking sockets on a second thread (the client has no threads, and the
+library and GDI state would need locking); polling with `select` on a timer (latency and
+idle work); importing `WSOCK32.DLL` (the program would not start without TCP/IP);
+reading until `WSAEWOULDBLOCK` in one call (unbounded); automatic reconnection (hides
+failures and can loop against a refusing server); a separate build for the plaintext
+channel (two executables to test on the hardware; 2.6 can still exclude the channel from
+release builds); redrawing after every read (measured above).
+
+**Rationale.** The interface keeps the channel replaceable without touching decoding,
+drawing or the browser window. Message-driven sockets on the window thread keep all state
+single-threaded and leave the message loop in control of how much work one message does;
+yielding to waiting input and bounding each call keep the window responsive on slow
+links. Reporting every failure and never falling back keeps the security property of
+§6.1: the plaintext channel is used only when both ends were told to use it.

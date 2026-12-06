@@ -473,6 +473,7 @@ def landscape(w, h, hue):
 
 
 PAGE_URL = b"http://scene.invalid/page"
+PAGE_LINKS = {}     # label: (x, y, w, h) of the page's navigation links (network scripts)
 PAGE_TEXT = [
     (b"h2", b"About this page"),
     (b"p", b"This page is synthetic. It was written for the visual check of the Windows 98 "
@@ -610,6 +611,7 @@ def scene_page(s=None):
                         (b"Layers", b"http://scene.invalid/layers"), (b"Long page", b"http://scene.invalid/tall")):
         w = line(2, 14, x, 84, label, LINK, parent=nav)
         objs.append(region(x - 4, 66, w + 8, 26, href, parent=nav))
+        PAGE_LINKS[label.decode()] = (x - 4, 66, w + 8, 26)
         x += w + 28
     s.document(W, fy + 90, pre + objs, url=PAGE_URL, title=b"The Splitweb Gazette (synthetic page)")
     return s.out

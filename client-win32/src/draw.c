@@ -23,6 +23,12 @@ static struct {
 
 static RGBQUAD pal8[256];
 
+/* The stand-in palette of PAL8 images, as declared in HELLO (D-079). */
+const RGBQUAD *draw_palette(void)
+{
+    return pal8;
+}
+
 /* ------------------------------------------------------------ GDI objects */
 
 HGDIOBJ gdi_new(HGDIOBJ o)

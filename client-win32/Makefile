@@ -2,7 +2,9 @@
 #
 #   make            build/SPLITWEB.EXE (WATCOM must point to the install,
 #                   and its binl64 directory be on PATH)
-#   make fixtures   generate the local test fixtures and scripts (Python)
+#   make fixtures   generate the local test fixtures and scripts (Python), and
+#                   the network-mode files for the server at SW_SERVER
+#                   (default 127.0.0.1; given on the command line, never stored)
 #   make package    build/pkg: the program, its INI, fixtures and scripts
 #   make check      import and instruction checks of the executable
 #   make clean
@@ -14,8 +16,9 @@
 LIBDIR  = ../libsplitweb
 B       = build
 PYTHON ?= python3
+SW_SERVER ?= 127.0.0.1
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode
-APPSRC  = main doc view draw test
+APPSRC  = main doc view draw test net
 LIBFL   = -q -bt=nt -4r -fpc -ox -za -wx -we -I$(LIBDIR)/include
 APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc
 OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
@@ -39,6 +42,7 @@ $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h \
 fixtures:
 	mkdir -p $(B)/fix
 	$(PYTHON) tests/gen_scenes.py $(B)/fix
+	$(PYTHON) tests/gen_net.py $(B)/fix --server $(SW_SERVER)
 
 package: all fixtures
 	rm -rf $(B)/pkg

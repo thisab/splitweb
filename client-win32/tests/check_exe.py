@@ -28,22 +28,22 @@ WIN95 = {
         GetACP GetCPInfo GetCommandLineA GetConsoleMode GetCurrentDirectoryA GetCurrentProcess
         GetCurrentThreadId GetEnvironmentStrings GetEnvironmentStringsA GetFileType
         GetFullPathNameA GetLastError GetModuleFileNameA GetModuleHandleA GetOEMCP
-        GetPrivateProfileSectionA GetPrivateProfileStringA GetProcAddress GetStartupInfoA
+        FreeLibrary GetPrivateProfileIntA GetPrivateProfileSectionA GetPrivateProfileStringA GetProcAddress GetStartupInfoA
         GetStdHandle GetTickCount GetVersion GetVersionExA GlobalMemoryStatus HeapAlloc
         HeapCreate HeapDestroy HeapFree HeapReAlloc HeapSize HeapValidate LoadLibraryA
         LocalAlloc LocalFree MulDiv MultiByteToWideChar QueryPerformanceCounter
         QueryPerformanceFrequency ReadFile RtlUnwind SetConsoleCtrlHandler SetEnvironmentVariableA
         SetFilePointer SetHandleCount SetLastError SetStdHandle SetUnhandledExceptionFilter
         UnhandledExceptionFilter VirtualAlloc VirtualFree VirtualQuery WideCharToMultiByte
-        WriteConsoleA WriteFile lstrcmpA lstrcpyA lstrlenA
+        WriteConsoleA WriteFile lstrcmpA lstrcmpiA lstrcpyA lstrlenA
     """,
     "USER32.DLL": """
-        BeginPaint CallWindowProcA CharUpperA CreateAcceleratorTableA CreateWindowExA
+        BeginPaint CallWindowProcA CharUpperA ClientToScreen CreateAcceleratorTableA CreateWindowExA
         DefWindowProcA DestroyAcceleratorTable DestroyWindow DispatchMessageA EnableWindow
-        EndPaint GetClientRect GetDC GetForegroundWindow GetMessageA GetUpdateRect GetUpdateRgn GetScrollInfo
+        EndPaint GetClientRect GetDC GetForegroundWindow GetMessageA GetQueueStatus GetUpdateRect GetUpdateRgn GetScrollInfo
         GetSystemMetrics GetWindowRect GetWindowTextA IntersectRect InvalidateRect IsWindowVisible KillTimer
         LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
-        RegisterClassA ReleaseDC ScrollDC ScrollWindowEx SendMessageA SetFocus SetScrollInfo SetTimer
+        RegisterClassA ReleaseDC ScrollDC ScrollWindowEx SendMessageA SetFocus SetCursorPos SetScrollInfo SetTimer
         SetWindowLongA SetWindowPos SetWindowTextA ShowWindow TranslateAcceleratorA
         TranslateMessage UpdateWindow wvsprintfA wsprintfA
     """,
@@ -56,6 +56,15 @@ WIN95 = {
     """,
 }
 WIN95 = {k: set(v.split()) for k, v in WIN95.items()}
+
+# Not imported: network mode loads WSOCK32.DLL with LoadLibraryA and resolves these
+# Windows Sockets 1.1 functions with GetProcAddress (src/net.c, D-086), so that the
+# program starts without TCP/IP. All are in the Windows Sockets 1.1 specification and
+# implemented by the WSOCK32.DLL of Windows 95 and 98; the strings must match.
+WSOCK32_DYNAMIC = set("""
+    WSAAsyncGetHostByName WSAAsyncSelect WSACancelAsyncRequest WSACleanup WSAGetLastError
+    WSAStartup closesocket connect htons inet_addr recv send setsockopt socket
+""".split())
 
 # Exported by Windows 9x KERNEL32 but not implemented there (they fail). Imported by
 # the OpenWatcom C runtime, not called by this program; the same runtime, with the same
@@ -135,6 +144,13 @@ def main():
               + (f"; runtime imports not implemented on 9x (not called): {' '.join(stubs)}" if stubs else ""))
         if bad:
             ok = False
+    data = open(path, "rb").read()
+    missing = [f for f in sorted(WSOCK32_DYNAMIC) if b"\0" + f.encode() + b"\0" not in data]
+    if b"WSOCK32.DLL\0" not in data or missing:
+        print("FAIL: the dynamically loaded Winsock functions differ from the list:", missing)
+        ok = False
+    else:
+        print(f"WSOCK32.DLL (loaded at run time): {len(WSOCK32_DYNAMIC)} functions, all on the Windows Sockets 1.1 list")
     dis = subprocess.run(["objdump", "-d", path], capture_output=True, text=True,
                          env={"LC_ALL": "C"}).stdout
     found = {}

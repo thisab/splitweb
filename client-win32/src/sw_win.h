@@ -10,10 +10,29 @@
 #include "splitweb.h"
 
 #define SWW_NAME    "Splitweb"
-#define SWW_VERSION "0.1-2.5cA"
+#define SWW_VERSION "0.2-2.5cB"
 
 #define WM_APP_FEED   (WM_APP + 1)   /* read and decode the next piece of input */
 #define WM_APP_SCRIPT (WM_APP + 2)   /* run the next test-script command */
+#define WM_APP_SOCKET (WM_APP + 3)   /* WSAAsyncSelect: a socket event */
+#define WM_APP_LOOKUP (WM_APP + 4)   /* WSAAsyncGetHostByName: the server's address */
+
+/* timers of the frame window */
+#define TIMER_WATCHDOG 1   /* test mode: the script's time limit */
+#define TIMER_NET      2   /* connection timeouts, keepalive, RESIZE */
+#define TIMER_INPUT    3   /* network input resumed after the user's input */
+#define TIMER_WAIT     4   /* test mode: limit of a "wait" */
+#define TIMER_PROBE    5   /* test mode: the message loop's gaps */
+
+/* connection states (net.c) */
+#define NET_IDLE       0   /* no connection */
+#define NET_CONNECTING 1   /* name lookup and TCP connection */
+#define NET_HANDSHAKE  2   /* preamble and HELLO sent, waiting for HELLO_ACK */
+#define NET_READY      3   /* session open */
+
+/* input waits while less than this is free in the output buffer, so that the
+ * answers it causes (PONG, CLIENT_ERROR) always fit */
+#define NET_OUT_RESERVE 1024UL
 
 #define ID_BACK     101
 #define ID_FWD      102
@@ -47,6 +66,20 @@ typedef struct sww_font {
     int margin;          /* columns they can reach beyond their advances */
     int stock;           /* CreateFont failed: a stock font, not deleted */
 } sww_font;
+
+/* A transport (D-086): an ordered, reliable byte stream to the server. The
+ * development plaintext channel implements it over Winsock 1.1; the secure
+ * channel of milestone 2.6 will implement the same functions, giving the
+ * layers above only authenticated plaintext. Events reach net.c through
+ * net_transport_connected, _readable, _writable and _closed. */
+typedef struct sww_transport {
+    const char *name;
+    int (*open)(const char *host, unsigned short port);  /* starts connecting */
+    long (*read)(sw_u8 *p, long cap);          /* > 0 bytes; 0 none now; < 0 closed */
+    long (*write)(const sw_u8 *p, long n);     /* bytes taken; 0 would block; < 0 failed */
+    void (*close)(void);
+    void (*event)(UINT msg, WPARAM w, LPARAM l);   /* its window messages */
+} sww_transport;
 
 typedef struct sww_app {
     HINSTANCE inst;
@@ -82,6 +115,19 @@ typedef struct sww_app {
     char file_name[MAX_PATH];
     int fixture_index;
 
+    /* network mode (D-086): [network] of the INI file */
+    int net;                    /* transport=plaintext: network mode */
+    int net_refused;            /* another transport was named: none is used */
+    const sww_transport *tr;
+    char server[256];           /* the Splitweb server, not a website */
+    unsigned short port;
+    char home[SWW_URL_MAX + 1]; /* address requested at start, if any */
+    int net_state;              /* NET_* */
+    sw_u16 declared_w;          /* widest VIEWPORT width declared (D-086) */
+    unsigned long net_events;   /* documents ended, errors, closes: test waits */
+    unsigned long net_sent, net_recv;
+    unsigned long net_calls, net_yields, net_max_us; /* input handling */
+
     /* viewport */
     int vw, vh;
     sw_i32 sx, sy, doc_w, doc_h;
@@ -115,6 +161,27 @@ typedef struct sww_app {
 
 extern sww_app G;
 
+/* net.c */
+int net_init(void);
+void net_shutdown(void);
+void net_navigate(const char *url);
+void net_back(void);
+void net_click(const sw_hit *hit, sw_u32 revision);
+void net_resized(void);
+void net_pong(sw_u32 token);
+void net_client_error(sw_u16 code, sw_u32 subject);
+void net_ready(sw_u32 max_message, sw_u16 ping_interval);
+void net_close(const char *why);
+unsigned long net_out_free(void);
+unsigned long net_static_bytes(void);
+void net_tick(void);
+void net_event(UINT msg, WPARAM w, LPARAM l);
+void net_transport_connected(void);
+void net_transport_readable(void);
+void net_transport_writable(void);
+void net_transport_eof(void);
+void net_transport_closed(const char *why);
+
 /* main.c */
 void sww_status(const char *fmt, ...);
 void sww_title(void);
@@ -130,6 +197,11 @@ int doc_open(const char *file, const char *url);
 void doc_feed(int whole_document);
 void doc_next(void);
 void doc_stop(void);
+int doc_open_net(void);
+void doc_net_input(void);
+void doc_net_closed(void);
+void doc_net_tick(void);
+unsigned long doc_budget_units(void);
 const char *doc_face_family(sw_u16 face_id, sw_u8 *style);
 void *mem_alloc(void *user, sw_size n);
 void mem_free(void *user, void *p, sw_size n);
@@ -149,6 +221,7 @@ void draw_fonts_release(void);
 void draw_area(const RECT *r);
 void draw_paint(HDC hdc, const RECT *r);
 int draw_rec_rows(const sw_rec *rec, sw_i32 *top, sw_i32 *bottom);
+const RGBQUAD *draw_palette(void);
 HGDIOBJ gdi_new(HGDIOBJ o);
 void gdi_delete(HGDIOBJ o);
 
@@ -162,6 +235,9 @@ void test_info(void);
 void test_mem(const char *label);
 void test_mirror_scroll(int dx, int dy);
 void test_release(void);
+void script_kick(void);
+void script_timer(UINT id);
+void test_input_seen(void);
 LONGLONG clock_now(void);
 unsigned long clock_us(LONGLONG since);   /* microseconds since a clock_now() */
 

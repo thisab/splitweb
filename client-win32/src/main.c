@@ -4,8 +4,11 @@
  * bar and Go), the viewport (a child window, view.c) and a status strip with
  * a download area. Every document coordinate belongs to the viewport.
  *
- * Phase A navigates among local stream fixtures only: an INI section maps
- * URLs to stream files, and the window always says that a fixture is shown.
+ * Two modes. Local fixture mode navigates among local stream fixtures: an
+ * INI section maps URLs to stream files, and the window always says that a
+ * fixture is shown. Network mode ([network] transport=plaintext, D-086)
+ * sends every address to a Splitweb server, which owns the history; the
+ * window always says that the channel is not encrypted.
  *
  * Usage: SPLITWEB [-i INI] [-m 2|4|8] [-b BYTES] [-t SCRIPT] [-l] [URL]
  *   -i INI     configuration (default SPLITWEB.INI next to the program)
@@ -54,7 +57,13 @@ void sww_title(void)
         n = 200;
     memcpy(name, src, (size_t)n);
     name[n] = 0;
-    if (G.file_name[0])
+    if (G.net && d)
+        wsprintfA(t, "[DEVELOPMENT PLAINTEXT] %s - %s", name, SWW_NAME);
+    else if (G.net)
+        wsprintfA(t, "%s %s (development plaintext, not encrypted)", SWW_NAME, SWW_VERSION);
+    else if (G.net_refused)
+        wsprintfA(t, "%s %s (no connection: transport not available)", SWW_NAME, SWW_VERSION);
+    else if (G.file_name[0])
         wsprintfA(t, "[LOCAL FIXTURE] %s - %s", name, SWW_NAME);
     else
         wsprintfA(t, "%s %s (local fixture mode)", SWW_NAME, SWW_VERSION);
@@ -72,6 +81,15 @@ void sww_set_address(const char *url)
 
 void sww_nav_buttons(void)
 {
+    if (G.net) {
+        /* the server owns the history; Forward, Reload and Stop belong to
+           protocol 1.1 (phase C) */
+        EnableWindow(G.back, G.net_state == NET_READY && G.docs > 0);
+        EnableWindow(G.fwd, FALSE);
+        EnableWindow(G.reload, FALSE);
+        EnableWindow(G.stop, FALSE);
+        return;
+    }
     /* local fixture mode: no server history (D-078) */
     EnableWindow(G.back, FALSE);
     EnableWindow(G.fwd, FALSE);
@@ -195,6 +213,16 @@ int sww_navigate(const char *url)
     static char full[SWW_URL_MAX + 9];
     char file[MAX_PATH];
     const char *found = 0;
+    if (G.net_refused) {
+        sww_status("No connection: the transport named in the INI file is not available (no fallback).");
+        return 0;
+    }
+    if (G.net) {
+        /* sent as typed: the server resolves it (D-085, D-086) */
+        net_navigate(url);
+        sww_set_address(url);
+        return 1;
+    }
     if (find_fixture(url, file) >= 0) {
         found = url;
     } else if (!has_scheme(url) && lstrlenA(url) <= SWW_URL_MAX) {
@@ -363,6 +391,8 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             go();
             return 0;
         case ID_RELOAD:
+            if (G.net)
+                return 0;
             if (G.file_name[0])
                 doc_open(G.file_name, G.url);
             SetFocus(G.view);
@@ -372,7 +402,16 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             SetFocus(G.view);
             return 0;
         case ID_BACK:
+            if (G.net) {
+                net_back();
+                SetFocus(G.view);
+                return 0;
+            }
+            sww_status("Back and Forward need the server (local fixture mode).");
+            return 0;
         case ID_FWD:
+            if (G.net)
+                return 0;
             sww_status("Back and Forward need the server (local fixture mode).");
             return 0;
         case ID_NEXTDOC:
@@ -390,9 +429,21 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_APP_SCRIPT:
         script_step();
         return 0;
+    case WM_APP_SOCKET:
+    case WM_APP_LOOKUP:
+        if (G.net)
+            net_event(m, w, l);
+        return 0;
     case WM_TIMER:
-        if (w == 1) {
-            KillTimer(h, 1);
+        if (w == TIMER_NET) {
+            net_tick();
+        } else if (w == TIMER_INPUT) {
+            KillTimer(h, TIMER_INPUT);
+            doc_net_input();
+        } else if (w == TIMER_WAIT || w == TIMER_PROBE) {
+            script_timer((UINT)w);
+        } else if (w == TIMER_WATCHDOG) {
+            KillTimer(h, TIMER_WATCHDOG);
             log_line("FAIL: watchdog: the script did not finish in time");
             G.errors++;
             DestroyWindow(h);
@@ -522,6 +573,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 
     if (!doc_init() || !draw_init())
         return 3;
+    net_init();
 
     if (!CreateWindowExA(G.test ? WS_EX_TOPMOST : 0, "SwFrame", SWW_NAME,
                          WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
@@ -539,7 +591,12 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 
     sww_title();
     sww_nav_buttons();
-    sww_status("Local fixture mode: enter an address listed in the fixtures of the INI file.");
+    if (G.net)
+        sww_status("Network mode: Splitweb server %s:%u, %s.", G.server, (unsigned)G.port, G.tr->name);
+    else if (G.net_refused)
+        sww_status("No connection: the transport named in the INI file is not available (no fallback).");
+    else
+        sww_status("Local fixture mode: enter an address listed in the fixtures of the INI file.");
     ShowWindow(G.frame, G.test ? SW_SHOWNORMAL : show);
     UpdateWindow(G.frame);
     SetFocus(G.view);
@@ -550,8 +607,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             G.errors++;
             DestroyWindow(G.frame);
         }
-    } else if (start_url) {
-        SetWindowTextA(G.addr, start_url);
+    } else if (start_url || (G.net && G.home[0])) {
+        SetWindowTextA(G.addr, start_url ? start_url : G.home);
         go();
     }
 
@@ -564,6 +621,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         DispatchMessageA(&msg);
     }
 
+    net_shutdown();
     doc_release();
     test_release();
     draw_free();

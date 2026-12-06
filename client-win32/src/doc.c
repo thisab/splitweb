@@ -1,10 +1,10 @@
 /* Splitweb Win32 client: the session, its memory and its input.
  *
- * In phase A the input is a local stream fixture: a server-to-client stream
- * with its preamble, read in 4 KiB pieces, one piece per posted message so
- * that the window stays responsive (the shape the socket's FD_READ will have
- * in phase B). Each fixture is a new session, as a reconnection would be.
- * Answers the client would send (CLIENT_ERROR) are encoded and logged. */
+ * The input is either a local stream fixture (a server-to-client stream with
+ * its preamble, read in 4 KiB pieces; each fixture is a new session, and the
+ * answers the client would send are encoded and logged), or the connection
+ * to a server (net.c; each connection is a new session, and answers are
+ * sent). */
 #include <string.h>
 #include "sw_win.h"
 
@@ -125,8 +125,14 @@ int doc_init(void)
 
 /* --------------------------------------------------------------- input */
 
+/* Input from either source passes through inbuf: the fixture file is read
+ * into it, and so is the socket (one recv of at most 4 KiB at a time); the
+ * decoder copies frames only into its own frame buffer, and image rows go
+ * straight from inbuf to the image sink. */
 static sw_u8 inbuf[4096];
 static DWORD in_len, in_pos;
+
+#define NET_SLICE_BYTES 16384UL  /* network input per call, then the queue */
 
 static void close_file(void)
 {
@@ -148,40 +154,25 @@ void doc_release(void)
     draw_fonts_release();
 }
 
-int doc_open(const char *file, const char *url)
+/* LIMITS document_budget as the client declares it: the cost units its
+   byte cap holds at about 1.25 bytes per unit (as in 2.5b) */
+unsigned long doc_budget_units(void)
+{
+    return G.prof->doc_kib * 1024UL / 5UL * 4UL;
+}
+
+static int session_new(sw_u16 viewport_width)
 {
     sw_session_params p;
     const sww_profile *pf = G.prof;
-    char name[MAX_PATH];
-    lstrcpyA(name, file);
-    doc_release();
-    G.file_name[0] = 0;
-    G.docs = G.fed = 0;
-    G.paused = G.eof = G.fatal = 0;
-    G.charset_ok = 1;
-    view_document_changed();
-    G.file = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                         FILE_ATTRIBUTE_NORMAL, NULL);
-    if (G.file == INVALID_HANDLE_VALUE) {
-        G.file = 0;
-        sww_status("Cannot open the local fixture for %s.", url);
-        sww_title();
-        sww_nav_buttons();
-        return 0;
-    }
     G.s = (sw_session *)mem_alloc(0, sizeof(sw_session));
-    if (!G.s) {
-        close_file();
-        sww_status("Out of memory.");
+    if (!G.s)
         return 0;
-    }
     sw_session_params_default(&p);
     p.dec.preamble = 1;
     p.dec.max_message = pf->max_message;
-    /* LIMITS document_budget as the client declares it: the cost units its
-       byte cap holds at about 1.25 bytes per unit (as in 2.5b) */
-    p.dec.document_budget = pf->doc_kib * 1024UL / 5UL * 4UL;
-    p.dec.viewport_width = 0;   /* a fixture's viewport is the stream's */
+    p.dec.document_budget = doc_budget_units();
+    p.dec.viewport_width = viewport_width;
     p.image_cache = pf->cache_kib * 1024UL;
     p.max_images = (sw_u16)pf->max_images;
     p.doc_bytes_max = pf->doc_kib * 1024UL;
@@ -198,6 +189,37 @@ int doc_open(const char *file, const char *url)
     if (sw_session_init(G.s, &G.alloc, &p) != SW_OK) {
         mem_free(0, G.s, sizeof(sw_session));
         G.s = 0;
+        return 0;
+    }
+    return 1;
+}
+
+static void session_reset(void)
+{
+    doc_release();
+    G.file_name[0] = 0;
+    G.docs = G.fed = 0;
+    G.paused = G.eof = G.fatal = 0;
+    G.charset_ok = 1;
+    view_document_changed();
+}
+
+int doc_open(const char *file, const char *url)
+{
+    char name[MAX_PATH];
+    lstrcpyA(name, file);
+    session_reset();
+    G.file = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+    if (G.file == INVALID_HANDLE_VALUE) {
+        G.file = 0;
+        sww_status("Cannot open the local fixture for %s.", url);
+        sww_title();
+        sww_nav_buttons();
+        return 0;
+    }
+    /* a fixture's viewport is the stream's: no width check */
+    if (!session_new(0)) {
         close_file();
         sww_status("The session could not start.");
         return 0;
@@ -213,14 +235,51 @@ int doc_open(const char *file, const char *url)
     return 1;
 }
 
-static void log_answer(sw_u16 code, sw_u32 subject)
+/* A new session for a new connection: nothing survives a reconnection
+ * (6.1). The document shown so far is released with the old session. */
+int doc_open_net(void)
+{
+    session_reset();
+    in_len = in_pos = 0;
+    if (!session_new(G.declared_w ? G.declared_w : (sw_u16)G.vw))
+        return 0;
+    G.feeding = 1;
+    G.step = 0;
+    return 1;
+}
+
+/* The connection closed: what arrived stays shown, nothing more is read. */
+void doc_net_closed(void)
+{
+    G.feeding = 0;
+    in_len = in_pos = 0;
+    if (G.s && G.s->in_doc)
+        log_line("network: the connection closed inside a document; it stays incomplete");
+}
+
+static void answer(sw_u16 code, sw_u32 subject)
 {
     sw_u8 b[64];
     sw_writer w;
+    if (G.net) {
+        net_client_error(code, subject);
+        return;
+    }
     sw_w_init(&w, b, sizeof(b), 65536UL);
     sw_enc_client_error(&w, code, subject, 0);
     log_line("answer (not sent, local fixture): CLIENT_ERROR code %u subject %lu, %lu bytes",
              (unsigned)code, (unsigned long)subject, (unsigned long)w.len);
+}
+
+static void doc_url(char *u)
+{
+    const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
+    int n = 0;
+    if (d && d->url_len) {
+        n = d->url_len < SWW_URL_MAX ? d->url_len : SWW_URL_MAX;
+        memcpy(u, d->url, (size_t)n);
+    }
+    u[n] = 0;
 }
 
 static void message(void)
@@ -229,21 +288,43 @@ static void message(void)
     switch (m->op) {
     case SW_OP_HELLO_ACK:
         G.charset_ok = (m->u.hello_ack.charset == SW_CS_WINDOWS_1252);
-        log_line("session: charset %u, pixel format %u", (unsigned)m->u.hello_ack.charset,
-                 (unsigned)m->u.hello_ack.pixel_format);
+        log_line("session: charset %u, pixel format %u, max_message %lu, ping interval %u s",
+                 (unsigned)m->u.hello_ack.charset, (unsigned)m->u.hello_ack.pixel_format,
+                 (unsigned long)m->u.hello_ack.max_message, (unsigned)m->u.hello_ack.ping_interval);
         if (!G.charset_ok)
-            sww_status("This fixture's charset (%u) is not one this client declares: its text is not drawn.",
+            sww_status("The session's charset (%u) is not one this client declares: its text is not drawn.",
                        (unsigned)m->u.hello_ack.charset);
+        if (G.net)
+            net_ready(m->u.hello_ack.max_message, m->u.hello_ack.ping_interval);
+        break;
+    case SW_OP_PING:
+        if (G.net)
+            net_pong(m->u.token);
         break;
     case SW_OP_BEGIN_DOCUMENT:
-        sww_status("Receiving document %lu of the local fixture ...", G.docs + 1);
+        if (G.net)
+            sww_status("Receiving a document from the server ...");
+        else
+            sww_status("Receiving document %lu of the local fixture ...", G.docs + 1);
         break;
     case SW_OP_END_DOCUMENT:
         G.docs++;
-        if (G.step)
-            G.paused = 1;
-        sww_status("Done: local fixture, document %lu%s.", G.docs,
-                   G.step ? " (F8: next document of the stream, if any)" : "");
+        if (G.net) {
+            char u[SWW_URL_MAX + 1];
+            const sw_doc *d = sw_session_document(G.s);
+            doc_url(u);
+            sww_status("Done: %s%s", u, d && d->incomplete ? " (incomplete: over this client's limits)"
+                       : d && (d->flags & 2) ? " (shortened by the server to fit this client)" : "");
+            log_line("network: document %lu, revision %lu, %s, %lu records", G.docs,
+                     (unsigned long)m->u.end.revision, u, d ? (unsigned long)d->records : 0UL);
+            G.net_events++;
+            script_kick();
+        } else {
+            if (G.step)
+                G.paused = 1;
+            sww_status("Done: local fixture, document %lu%s.", G.docs,
+                       G.step ? " (F8: next document of the stream, if any)" : "");
+        }
         break;
     case SW_OP_ERROR: {
         char t[201];
@@ -251,9 +332,109 @@ static void message(void)
         memcpy(t, m->u.error.message.p, (size_t)n);
         t[n] = 0;
         sww_status("Server error %u: %s", (unsigned)m->u.error.code, t);
+        log_line("server ERROR %u%s: %s", (unsigned)m->u.error.code, m->u.error.fatal ? " (fatal)" : "", t);
+        if (G.net) {
+            G.net_events++;
+            script_kick();
+        }
         break;
     }
     }
+}
+
+static void stream_stopped(void)
+{
+    G.fatal = 1;
+    log_line("stream stopped: reason %u, problem %u, CLIENT_ERROR %u", (unsigned)G.s->fatal.reason,
+             (unsigned)G.s->fatal.problem, (unsigned)G.s->fatal.client_error);
+    if (G.s->fatal.client_error)
+        answer(G.s->fatal.client_error, G.s->fatal.subject);
+    if (G.net) {
+        char why[160];
+        if (G.s->fatal.reason == SW_STOP_PREAMBLE && G.s->fatal.problem == SW_P_BAD_MAGIC) {
+            lstrcpyA(why, "the peer is not a Splitweb server");
+        } else if (G.s->fatal.reason == SW_STOP_PREAMBLE) {
+            lstrcpyA(why, "the server does not offer protocol 1.0");
+        } else if (G.s->fatal.reason == SW_STOP_CLOSED) {
+            lstrcpyA(why, "the server ended the session with a fatal error");
+        } else {
+            wsprintfA(why, "the server's stream broke the protocol (reason %u, problem %u)",
+                      (unsigned)G.s->fatal.reason, (unsigned)G.s->fatal.problem);
+        }
+        net_close(why);
+    } else {
+        close_file();
+        sww_status("The local fixture's stream stopped (reason %u, problem %u); what arrived is shown.",
+                   (unsigned)G.s->fatal.reason, (unsigned)G.s->fatal.problem);
+    }
+}
+
+/* Decodes what is in inbuf. Returns 0 if the stream stopped. */
+static int decode_input(void)
+{
+    int i;
+    while (in_pos < in_len && G.feeding && !G.paused) {
+        sw_size used = 0;
+        int ev = sw_session_feed(G.s, inbuf + in_pos, (sw_size)(in_len - in_pos), &used);
+        in_pos += (DWORD)used;
+        for (i = 0; i < G.s->nresp; i++)
+            answer(G.s->resp[i].code, G.s->resp[i].subject);
+        if (ev == SW_EV_MESSAGE) {
+            message();
+        } else if (ev == SW_EV_PREAMBLE && G.s->dec.pre.status != 0) {
+            /* the server refused the session (6.3); the reason is valid now */
+            char r[101], why[200];
+            int k = G.s->dec.pre.reason.n < 100 ? (int)G.s->dec.pre.reason.n : 100;
+            memcpy(r, G.s->dec.pre.reason.p, (size_t)k);
+            r[k] = 0;
+            for (i = 0; i < k; i++)
+                if ((unsigned char)r[i] < 0x20)
+                    r[i] = '?';
+            wsprintfA(why, "the server refused the session (status %u%s%s)", (unsigned)G.s->dec.pre.status,
+                      k ? ": " : "", r);
+            G.fatal = 1;
+            if (G.net) {
+                net_close(why);
+            } else {
+                close_file();
+                sww_status("The local fixture's stream: %s.", why);
+            }
+            return 0;
+        } else if (ev == SW_EV_FATAL) {
+            stream_stopped();
+            return 0;
+        } else if (ev == SW_EV_NEED_INPUT) {
+            break;
+        }
+    }
+    return 1;
+}
+
+#define PROGRESS_MS 300UL   /* network: a document in progress is redrawn at most this often */
+
+static void after_input(void)
+{
+    static DWORD t_shown;
+    /* Over the network a document can arrive in many small reads: redrawing
+       it after each one starved the window's timers on the test machine
+       (D-086). While it is in progress it is redrawn every PROGRESS_MS
+       (doc_net_tick); its end, at once. */
+    if (G.s && G.s->changed && G.net && G.s->in_doc && GetTickCount() - t_shown < PROGRESS_MS)
+        return;
+    if (G.s && G.s->changed) {
+        char u[SWW_URL_MAX + 1];
+        t_shown = GetTickCount();
+        G.s->changed = 0;
+        view_document_changed();
+        sww_title();
+        doc_url(u);
+        if (u[0]) {
+            if (G.net)
+                lstrcpyA(G.url, u);    /* the effective URL, as the server says */
+            sww_set_address(u);
+        }
+    }
+    sww_nav_buttons();
 }
 
 static void end_of_stream(void)
@@ -265,11 +446,15 @@ static void end_of_stream(void)
         sww_status("Local fixture complete: %lu document%s.", G.docs, G.docs == 1 ? "" : "s");
 }
 
-/* Decodes input until the next document ends (step mode), the input ends or
- * the stream stops. One 4 KiB piece per call unless whole_document. */
+/* Local fixture: decodes until the next document ends (step mode), the
+ * input ends or the stream stops. One 4 KiB piece per call unless
+ * whole_document. */
 void doc_feed(int whole_document)
 {
-    int i;
+    if (G.net) {
+        doc_net_input();
+        return;
+    }
     while (G.feeding && !G.paused) {
         if (in_pos >= in_len) {
             DWORD got = 0;
@@ -281,53 +466,80 @@ void doc_feed(int whole_document)
             in_pos = 0;
             G.fed += got;
         }
-        while (in_pos < in_len && G.feeding && !G.paused) {
-            sw_size used = 0;
-            int ev = sw_session_feed(G.s, inbuf + in_pos, (sw_size)(in_len - in_pos), &used);
-            in_pos += (DWORD)used;
-            for (i = 0; i < G.s->nresp; i++)
-                log_answer(G.s->resp[i].code, G.s->resp[i].subject);
-            if (ev == SW_EV_MESSAGE) {
-                message();
-            } else if (ev == SW_EV_FATAL) {
-                G.fatal = 1;
-                log_line("stream stopped: reason %u, problem %u, CLIENT_ERROR %u", (unsigned)G.s->fatal.reason,
-                         (unsigned)G.s->fatal.problem, (unsigned)G.s->fatal.client_error);
-                if (G.s->fatal.client_error)
-                    log_answer(G.s->fatal.client_error, G.s->fatal.subject);
-                close_file();
-                sww_status("The local fixture's stream stopped (reason %u, problem %u); what arrived is shown.",
-                           (unsigned)G.s->fatal.reason, (unsigned)G.s->fatal.problem);
-            } else if (ev == SW_EV_NEED_INPUT) {
-                break;
-            }
-        }
+        if (!decode_input())
+            break;
         if (!whole_document)
             break;
     }
-    if (G.s && G.s->changed) {
-        G.s->changed = 0;
-        view_document_changed();
-        sww_title();
-        {
-            const sw_doc *d = sw_session_document(G.s);
-            if (d && d->url_len) {
-                char u[SWW_URL_MAX + 1];
-                int n = d->url_len < SWW_URL_MAX ? d->url_len : SWW_URL_MAX;
-                memcpy(u, d->url, (size_t)n);
-                u[n] = 0;
-                sww_set_address(u);
-            }
-        }
-    }
-    sww_nav_buttons();
+    after_input();
     if (G.feeding && !G.paused && !whole_document)
         PostMessageA(G.frame, WM_APP_FEED, 0, 0);
 }
 
+/* Network: reads and decodes at most NET_SLICE_BYTES, then returns to the
+ * message loop (D-086). It reads nothing while the user's input waits in
+ * the queue (a timer resumes it after that input, which posted socket
+ * events would otherwise overtake), or while the output buffer lacks room
+ * for the answers that decoding may cause (FD_WRITE resumes it). */
+void doc_net_input(void)
+{
+    static int yielded;
+    unsigned long done = 0;
+    LONGLONG t0;
+    unsigned long us;
+    if (!G.net || !G.feeding || !G.s || G.net_state == NET_IDLE)
+        return;
+    /* at most one yield in a row: input that keeps arriving (the mouse
+       moving) cannot stop the reading */
+    if (!yielded && (GetQueueStatus(QS_INPUT) >> 16)) {
+        yielded = 1;
+        G.net_yields++;
+        SetTimer(G.frame, TIMER_INPUT, 1, NULL);
+        return;
+    }
+    yielded = 0;
+    t0 = clock_now();
+    G.net_calls++;
+    while (done < NET_SLICE_BYTES && G.feeding && G.net_state != NET_IDLE) {
+        if (net_out_free() < NET_OUT_RESERVE)
+            break;
+        if (in_pos >= in_len) {
+            long n = G.tr->read(inbuf, (long)sizeof(inbuf));
+            if (n == 0)
+                break;              /* FD_READ comes with more */
+            if (n < 0) {
+                net_close("the server closed the connection");
+                break;
+            }
+            in_len = (DWORD)n;
+            in_pos = 0;
+            G.net_recv += (unsigned long)n;
+            done += (unsigned long)n;
+        }
+        if (!decode_input())
+            break;
+    }
+    after_input();
+    us = clock_us(t0);
+    if (us > G.net_max_us)
+        G.net_max_us = us;
+    /* bytes left in inbuf, or a slice used up with more maybe waiting:
+       continue after what the queue holds */
+    if (G.feeding && G.net_state != NET_IDLE && net_out_free() >= NET_OUT_RESERVE
+        && (in_pos < in_len || done >= NET_SLICE_BYTES))
+        SetTimer(G.frame, TIMER_INPUT, 1, NULL);
+}
+
+/* TIMER_NET: shows the progress of a document whose input has paused. */
+void doc_net_tick(void)
+{
+    if (G.net && G.s)
+        after_input();
+}
+
 void doc_next(void)
 {
-    if (!G.feeding || !G.paused)
+    if (G.net || !G.feeding || !G.paused)
         return;
     G.paused = 0;
     sww_status("Reading the next document of the local fixture ...");
@@ -337,7 +549,7 @@ void doc_next(void)
 
 void doc_stop(void)
 {
-    if (!G.feeding)
+    if (G.net || !G.feeding)
         return;
     close_file();
     sww_status("Stopped: the rest of the local fixture is not read.");

@@ -1,0 +1,143 @@
+"""Network-mode test files for the Win32 client (2.5c phase B, D-086).
+
+Usage: python3 gen_net.py OUTDIR [--server ADDRESS] [--port 8091]
+
+Writes, next to the fixtures of gen_scenes.py:
+- NET.INI   [network] transport=plaintext, the server's address and port;
+- NETR.INI  the same address, a port where nothing listens (connection refused or
+            unanswered);
+- NETX.INI  a transport this version does not have (refused, no fallback);
+- N1.TXT    connection, negotiation, the synthetic page, address bar, links (CLICK),
+            BACK, RESIZE, a server ERROR, keepalive, a connection closed inside a
+            document, disconnection and reconnection, resource release;
+- NS.TXT    the rendering scenes over the network: shots with the probes of
+            NPROBES.JSN, and compares;
+- NW.TXT    the 2.5b workloads, with memory and timing (run with -m 2, 4 or 8);
+- NE.TXT    no server: run with -i NETR.INI;
+- NX.TXT    no transport: run with -i NETX.INI (nothing is sent, no fallback);
+- NB.TXT    SERVER_BUSY: against a server started with --max-sessions 0.
+
+The server's address is given at generation time (default 127.0.0.1) and is written
+only into these generated files, never into the repository. N1 expects a server
+started with --ping-interval 2.
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gen_scenes as GS  # noqa: E402
+
+
+def wait_after_go(script, sec=30):
+    """A scene script of gen_scenes for the network: each go is followed by a wait;
+    horizontal panning, clicks and stepping are left out (a document wider than the
+    viewport is clamped by the server, and a click would navigate)."""
+    out, panned = [], False
+    for line in script:
+        cmd = line.split()[0]
+        if cmd == "pan":
+            panned = line != "pan 0"
+            continue
+        if panned or cmd in ("click", "next"):
+            continue
+        out.append(line)
+        if cmd == "go":
+            out.append(f"wait {sec}")
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out")
+    ap.add_argument("--server", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8091)
+    a = ap.parse_args()
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    def ini(name, transport, port):
+        (out / name).write_text("\r\n".join([
+            "[network]", f"transport={transport}", f"server={a.server}", f"port={port}", ""]))
+    ini("NET.INI", "plaintext", a.port)
+    ini("NETR.INI", "plaintext", 8099)
+    ini("NETX.INI", "tls", a.port)
+
+    shots = GS.Shots()
+    _, sc_r = GS.scene_rects(shots)
+    _, sc_t = GS.scene_text(shots)
+    _, sc_i = GS.scene_images(shots, "rgb555", "A")
+    _, sc_l = GS.scene_layers(shots)
+    _, sc_h = GS.scene_tall(shots)
+    GS.scene_page()
+    VW, VH = GS.VW, GS.VH
+
+    def centre(label):
+        x, y, w, h = GS.PAGE_LINKS[label]
+        return f"click {int(x + w / 2)} {int(y + h / 2)}"
+
+    page = "http://scene.invalid/page"
+    n1 = ["info", f"size {VW} {VH}", "mem start", "shadow", "inputprobe on", "netstate idle",
+          # connection and negotiation on the first address; typed without a scheme,
+          # the address bar then shows the URL the server announces
+          "type scene.invalid/page", "wait 30", "netstate ready",
+          f"address {page}", f"status Done: {page}", "compare", "wshot NP0.BMP", "shot NP1.BMP",
+          "scrollby 300", "compare", "scroll 0",
+          # links: CLICK, the server follows them; BACK
+          centre("Text"), "wait 30", "address http://scene.invalid/text", "compare",
+          "back", "wait 30", f"address {page}", "compare",
+          centre("Pictures"), "wait 30", "address http://scene.invalid/images-rgb555", "compare",
+          "back", "wait 30", f"address {page}",
+          # a query and a fragment are kept in the announced URL
+          "type scene.invalid/page?q=1#top", "wait 30", f"address {page}?q=1#top",
+          # an address the server has no page for: a non-fatal ERROR
+          "type http://scene.invalid/nothing", "wait 30", "status Server error 4", "netstate ready",
+          # RESIZE: the server sends the page again for the new viewport
+          "go http://scene.invalid/rects", "wait 30", "size 500 360", "wait 30", "compare",
+          f"size {VW} {VH}", "wait 30", "compare",
+          # keepalive (server --ping-interval 2): idle for 7 s, still connected
+          "sleep 7000", "netstate ready",
+          # the connection closed inside a document: what was shown stays shown
+          "go http://test.invalid/drop", "wait 30", "netstate idle", "status Disconnected",
+          "compare",
+          # reconnection: a new session
+          "type scene.invalid/page", "wait 30", "netstate ready", f"address {page}", "compare",
+          # disconnection by the client, then reconnection five times
+          "mem before-cycles"]
+    for _ in range(5):
+        n1 += ["disconnect", "netstate idle", "go http://scene.invalid/images-rgb555", "wait 30",
+               "netstate ready"]
+    n1 += ["compare", "mem after-cycles", "netstats", "disconnect", "mem end", "quit"]
+
+    ns = (["info", f"size {VW} {VH}", "mem start", "shadow"]
+          + wait_after_go(sc_r) + wait_after_go(sc_t) + wait_after_go(sc_i)
+          + wait_after_go(sc_l) + wait_after_go(sc_h)
+          + ["go http://scene.invalid/page", "wait 30", "compare", "scrollby 37", "compare",
+             "scrollby 300", "compare", "mem scenes", "netstats", "quit"])
+    names = {l.split()[1][:-4] for l in ns if l.startswith("shot ")}
+    nprobes = {k: v for k, v in shots.shots.items() if k in names}
+
+    nw = ["info", f"size {VW} {VH}", "mem start", "shadow", "inputprobe on"]
+    for k, site in enumerate(("wikipedia", "hn", "github", "g1", "discourse"), 1):
+        nw += [f"go http://workload.invalid/{site}", "wait 120", f"mem doc{k}", "paint 3",
+               "scrolltime 10 300", "scroll 0", "compare"]
+    nw += ["back", "wait 120", "compare", "back", "wait 120", "compare", "mem end", "netstats",
+           "wshot NW.BMP", "disconnect", "mem closed", "quit"]
+
+    ne = ["info", f"size {VW} {VH}", "netstate idle", "type scene.invalid/page", "wait 40",
+          "netstate idle", "status Disconnected", "mem end", "quit"]
+    nx = ["info", f"size {VW} {VH}", "type scene.invalid/page", "status no fallback", "netstate idle",
+          "mem end", "quit"]
+    nb = ["info", f"size {VW} {VH}", "type scene.invalid/page", "wait 40", "netstate idle",
+          "status refused the session (status 2", "type scene.invalid/page", "wait 40",
+          "netstate idle", "mem end", "quit"]
+
+    for name, lines in (("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx), ("NB.TXT", nb)):
+        (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
+    (out / "NPROBES.JSN").write_text(json.dumps(nprobes, indent=1))
+    print(f"network files in {out}: server {a.server}:{a.port}; {len(nprobes)} probed shots")
+
+
+if __name__ == "__main__":
+    main()

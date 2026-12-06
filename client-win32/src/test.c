@@ -33,6 +33,23 @@
  *   timeout S         the watchdog (default 300 s)
  *   quit
  *
+ * Network mode (D-086): go, type, click, back and size only send (size: a
+ * RESIZE after 300 ms, if the size changed); the
+ * script then waits for what the server's answer causes:
+ *   wait S [N]        until N (default 1) network events (a document ended,
+ *                     a server ERROR, a connection closed or not opened)
+ *                     since the last request; more than S seconds: failure
+ *   sleep MS          let the message loop run MS milliseconds
+ *   back              the Back button
+ *   disconnect        close the connection from this side
+ *   netstate idle|ready  the connection state; a mismatch is a failure
+ *   netstats          bytes, input calls, yields, longest input call, the
+ *                     longest message-loop gap seen during waits and the
+ *                     input latency measured with "inputprobe on"
+ *   inputprobe on|off during waits, move the pointer by one pixel inside the
+ *                     viewport every 50 ms (SetCursorPos) and time how long
+ *                     the WM_MOUSEMOVE it causes takes to reach the viewport
+ *
  * Memory figures are kept apart (D-068, D-081): library charges (a model of
  * the heap), bytes this program requested from its heap, GDI objects it
  * holds and the computed size of its band bitmap, committed pages of the
@@ -48,6 +65,14 @@ static char script[16384];
 static char *line_at;
 static LARGE_INTEGER freq;
 static int have_qpc = -1;
+static int waiting;             /* 1 events, 2 sleep */
+static unsigned long wait_target;
+static unsigned long mark;      /* net_events at the last request */
+static LONGLONG probe_last;
+static unsigned long gap_max, probes;
+static int input_probe, input_flip;
+static LONGLONG input_t;            /* pointer moved, its message not seen yet */
+static unsigned long input_max, input_sum, input_n;
 
 /* ------------------------------------------------------------------ log */
 
@@ -167,6 +192,9 @@ void test_mem(const char *label)
                  (unsigned long)G.s->mem.allocations);
     log_line("mem %s: program heap requested live %lu peak %lu bytes, %lu allocations, %lu failures",
              label, G.heap_live, G.heap_peak, G.heap_count, G.heap_fail);
+    if (G.net)
+        log_line("mem %s: network buffers %lu bytes, static (input 4096 shared with fixture input, output, name lookup, queued address); the system's socket buffers not included",
+                 label, 4096UL + net_static_bytes());
     log_line("mem %s: GDI objects live %ld peak %ld created %ld; fonts created %lu; band bitmap %lu bytes (computed)",
              label, G.gdi_live, G.gdi_peak, G.gdi_created, G.fonts_created, band);
     committed(&priv, &all);
@@ -537,6 +565,11 @@ static void fail(const char *what)
 
 static void open_fixture(const char *url)
 {
+    if (G.net) {
+        mark = G.net_events;
+        sww_navigate(url);
+        return;
+    }
     if (!sww_navigate(url)) {
         fail("fixture could not be opened");
         return;
@@ -570,6 +603,7 @@ static void run(char *line)
     log_line("> %s %s", cmd, p);
     if (!lstrcmpA(cmd, "size")) {
         long w = num(&p);
+        mark = G.net_events;
         size_viewport((int)w, (int)num(&p));
     } else if (!lstrcmpA(cmd, "go")) {
         char *u = word(&p);
@@ -629,10 +663,13 @@ static void run(char *line)
             }
         }
         text[k] = 0;
+        mark = G.net_events;
         SetWindowTextA(G.addr, text);
         SendMessageA(G.addr, WM_KEYDOWN, VK_RETURN, 0);
-        doc_feed(1);
-        UpdateWindow(G.view);
+        if (!G.net) {
+            doc_feed(1);
+            UpdateWindow(G.view);
+        }
     } else if (!lstrcmpA(cmd, "address")) {
         /* the address bar must show exactly TEXT */
         static char shown[SWW_EDIT_MAX + 1];
@@ -698,9 +735,12 @@ static void run(char *line)
                  G.scroll_full_paints - f0, G.scroll_full ? "full repaint" : "copy");
     } else if (!lstrcmpA(cmd, "click")) {
         long x = num(&p);
+        mark = G.net_events;
         view_click((int)x, (int)num(&p));
-        doc_feed(1);
-        UpdateWindow(G.view);
+        if (!G.net) {
+            doc_feed(1);
+            UpdateWindow(G.view);
+        }
     } else if (!lstrcmpA(cmd, "expect")) {
         char *w = word(&p);
         int want_fatal = w && !lstrcmpA(w, "fatal");
@@ -735,6 +775,45 @@ static void run(char *line)
         test_info();
     } else if (!lstrcmpA(cmd, "timeout")) {
         SetTimer(G.frame, 1, (UINT)num(&p) * 1000U, NULL);
+    } else if (!lstrcmpA(cmd, "wait")) {
+        long sec = num(&p), k = num(&p);
+        wait_target = mark + (unsigned long)(k > 0 ? k : 1);
+        mark = wait_target;
+        if (G.net_events < wait_target) {
+            waiting = 1;
+            SetTimer(G.frame, TIMER_WAIT, (UINT)(sec > 0 ? sec : 30) * 1000U, NULL);
+            SetTimer(G.frame, TIMER_PROBE, 50, NULL);
+            probe_last = clock_now();
+        }
+        UpdateWindow(G.view);
+    } else if (!lstrcmpA(cmd, "sleep")) {
+        waiting = 2;
+        SetTimer(G.frame, TIMER_WAIT, (UINT)num(&p), NULL);
+        SetTimer(G.frame, TIMER_PROBE, 50, NULL);
+        probe_last = clock_now();
+    } else if (!lstrcmpA(cmd, "back")) {
+        mark = G.net_events;
+        SendMessageA(G.frame, WM_COMMAND, ID_BACK, 0);
+    } else if (!lstrcmpA(cmd, "disconnect")) {
+        mark = G.net_events + 1;   /* its own close is not awaited */
+        net_close("closed by the test script");
+    } else if (!lstrcmpA(cmd, "netstate")) {
+        char *w = word(&p);
+        int want = w && !lstrcmpA(w, "ready") ? NET_READY : NET_IDLE;
+        if (G.net_state != want) {
+            log_line("netstate: %d", G.net_state);
+            fail("netstate: not the expected connection state");
+        }
+    } else if (!lstrcmpA(cmd, "inputprobe")) {
+        char *w = word(&p);
+        input_probe = w && !lstrcmpA(w, "on");
+        input_t = 0;
+    } else if (!lstrcmpA(cmd, "netstats")) {
+        log_line("netstats: sent %lu, received %lu bytes; %lu input calls, %lu yields to user input, longest input call %lu us; message-loop gap at most %lu us over %lu probes",
+                 G.net_sent, G.net_recv, G.net_calls, G.net_yields, G.net_max_us, gap_max, probes);
+        if (input_n)
+            log_line("netstats: pointer input latency: %lu moves, mean %lu us, max %lu us",
+                     input_n, input_sum / input_n, input_max);
     } else if (!lstrcmpA(cmd, "quit")) {
         line_at = 0;
         DestroyWindow(G.frame);
@@ -762,6 +841,70 @@ void script_step(void)
         line_at++;
     *end = 0;
     run(line);
+    if (line_at && !waiting)
+        PostMessageA(G.frame, WM_APP_SCRIPT, 0, 0);
+}
+
+static void wait_done(void)
+{
+    waiting = 0;
+    input_t = 0;    /* a move not yet seen would count the script's own work */
+    KillTimer(G.frame, TIMER_WAIT);
+    KillTimer(G.frame, TIMER_PROBE);
     if (line_at)
         PostMessageA(G.frame, WM_APP_SCRIPT, 0, 0);
+}
+
+/* The viewport received WM_MOUSEMOVE: the latency of a probe's move. */
+void test_input_seen(void)
+{
+    unsigned long us;
+    if (!input_t)
+        return;
+    us = clock_us(input_t);
+    input_t = 0;
+    input_n++;
+    input_sum += us;
+    if (us > input_max)
+        input_max = us;
+}
+
+/* A network event happened: a "wait" may be over. */
+void script_kick(void)
+{
+    if (waiting == 1 && G.net_events >= wait_target)
+        wait_done();
+}
+
+void script_timer(UINT id)
+{
+    if (id == TIMER_PROBE) {
+        /* how late the timer comes: the message loop's longest gap, an
+           upper bound on how long user input waits (WM_TIMER has the
+           lowest priority) */
+        LONGLONG now = clock_now();
+        unsigned long us = clock_us(probe_last);
+        if (us > 50000UL && us - 50000UL > gap_max)
+            gap_max = us - 50000UL;
+        if (us > 250000UL)
+            log_line("probe: timer %lu us late (received %lu bytes, %lu input calls, %lu paints, state %d)",
+                     us - 50000UL, G.net_recv, G.net_calls, G.paints, G.net_state);
+        probes++;
+        probe_last = now;
+        if (input_probe && !input_t) {
+            POINT pt;
+            pt.x = G.vw / 2 + (input_flip ^= 1);
+            pt.y = G.vh / 2;
+            ClientToScreen(G.view, &pt);
+            input_t = clock_now();
+            SetCursorPos(pt.x, pt.y);
+        }
+        return;
+    }
+    if (waiting == 1) {
+        log_line("wait: network events %lu, awaited %lu", G.net_events, wait_target);
+        fail("wait: the server's answer did not come in time");
+        mark = G.net_events;
+    }
+    wait_done();
 }

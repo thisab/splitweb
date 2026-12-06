@@ -228,6 +228,16 @@ void view_click(int c, int r)
         return;
     }
     href_text(&hit, href, sizeof(href));
+    if (G.net) {
+        /* the server follows the link (CLICK, 10.3): its href is shown only */
+        log_line("click %d,%d: layer %lu, point %ld,%ld fx, href \"%s\"", c, r,
+                 (unsigned long)hit.layer_id, (long)hit.x, (long)hit.y, href);
+        if (G.net_state == NET_READY) {
+            net_click(&hit, d->revision);
+            sww_status("Following %s ...", href[0] ? href : "the link");
+        }
+        return;
+    }
     sw_w_init(&w, b, sizeof(b), 65536UL);
     sw_enc_click(&w, d->revision, &hit);
     log_line("click %d,%d: layer %lu, point %ld,%ld fx, href \"%s\"; CLICK %lu bytes (not sent, local fixture)",
@@ -320,6 +330,8 @@ LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             G.sx = max_x();
         bars();
         InvalidateRect(h, NULL, FALSE);
+        if (G.net)
+            net_resized();
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -349,6 +361,8 @@ LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         break;
     case WM_MOUSEMOVE:
+        if (G.test)
+            test_input_seen();
         hover((short)LOWORD(l), (short)HIWORD(l));
         return 0;
     case WM_LBUTTONDOWN:

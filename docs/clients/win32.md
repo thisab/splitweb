@@ -12,19 +12,25 @@ work with the fallback alone.
   the top of blocks, no VLAs, no C99 library functions.
 - Only APIs present in the original Windows 95. Anything newer is looked up at run time with
   `GetProcAddress` and has a fallback, or is not used.
-- Networking: Winsock 1.1 (`wsock32.dll`, `WSAStartup(MAKEWORD(1, 1))`). The socket is
-  non-blocking and driven by `WSAAsyncSelect` (`FD_CONNECT`, `FD_READ`, `FD_WRITE`,
-  `FD_CLOSE`) from the window's message loop. `TCP_NODELAY` is set with `setsockopt`. The
-  keepalive (§10.1) uses `SetTimer`.
-- Configuration: `splitweb.ini` next to the executable (`GetPrivateProfileString`): server
-  address, port, image cache budget, document budget, text policy.
+- Networking: Winsock 1.1 (`wsock32.dll`, `WSAStartup(MAKEWORD(1, 1))`), loaded with
+  `LoadLibraryA` in network mode only, so that the program starts without TCP/IP (D-086).
+  The socket is non-blocking and driven by `WSAAsyncSelect` (`FD_CONNECT`, `FD_READ`,
+  `FD_WRITE`, `FD_CLOSE`) from the window's message loop. `TCP_NODELAY` is set with
+  `setsockopt`. The keepalive (§10.1) uses `SetTimer`.
+- Configuration: `SPLITWEB.INI` next to the executable, or `-i FILE`
+  (`GetPrivateProfileString`): `[fixtures]` for local fixture mode, `[network]` for
+  network mode (below). Memory budgets come from the profile chosen with `-m 2|4|8`;
+  INI settings for them, and defaults scaled to `GlobalMemoryStatus`, are planned with
+  2.5d.
 - Structure: the client is the platform backend of `docs/ARCHITECTURE.md`. Protocol
   decoding, the display tree and resource accounting are in `libsplitweb`. Encryption is
   in the secure transport layer, between Winsock and the library. The client never
   passes bytes to the library that the transport has not authenticated.
 - Transport: until the security evaluation is complete, only the development plaintext
-  channel exists (PROTOCOL.md §6.1, port 8091). It is compiled in only by a build option
-  and enabled by an INI setting, and is for the emulator's private network only. The key
+  channel exists (PROTOCOL.md §6.1, port 8091), behind the transport interface of D-086.
+  It is enabled by `transport=plaintext` in the INI file (and by `--plaintext` on the
+  server); there is no build option in phase B, and the window always says that the
+  channel is not encrypted. It is for an isolated development network only. The key
   file and its handling are specified with the secure channel (`docs/SECURITY.md` §4).
 - No DLLs beyond those of a clean Windows 95 install. The OpenWatcom runtime is linked
   statically. The About box, README.md and a license file next to the binary carry the
@@ -35,13 +41,13 @@ work with the fallback alone.
 | TLV | Value |
 |---|---|
 | VIEWPORT | client area of the main window, below the address bar |
-| PIXEL_FORMATS | from `GetDeviceCaps(BITSPIXEL × PLANES)`: 8 → `[PAL8]`; 15 or 16 → `[RGB555]`; 24 or 32 → `[RGB888, RGB555]`; 4 or fewer → `[PAL8]` with a 16-entry palette |
-| PALETTE | only for PAL8: the realized identity palette (below) |
-| CHARSETS | `[windows-1252]`; `[windows-1252, cp437]` if an OEM font is declared |
-| LIMITS | `max_message` 65536; `image_cache` and `document_budget` from the INI file, with defaults scaled to `GlobalMemoryStatus` |
+| PIXEL_FORMATS | phase B (D-086): `[PAL8]` under the 2 MiB profile or at 8 bits or fewer, `[RGB555]` otherwise. Planned: 24 or 32 → `[RGB888, RGB555]`; 4 or fewer → `[PAL8]` with a 16-entry palette |
+| PALETTE | only for PAL8: phase B sends the stand-in palette (D-079); planned, the realized identity palette (below) |
+| CHARSETS | `[windows-1252]`; planned, `[windows-1252, cp437]` if an OEM font is declared |
+| LIMITS | phase B: `max_message`, `image_cache` and `document_budget` of the memory profile. Planned: from the INI file, with defaults scaled to `GlobalMemoryStatus` |
 | FONT | one entry per usable face (below) |
 | PEER_INFO | `"splitweb-win32 <version>"`, platform `"windows-95"`, `"windows-98"` or `"windows-me"` from `GetVersionEx` |
-| FEATURES | STICKY_LAYERS, IMAGE_STRETCH, IMPLICIT_ADVANCES. SEMANTIC_TEXT once text selection exists. DEGRADED_TEXT only if the user chooses it in the INI file (off by default) |
+| FEATURES | phase B: STICKY_LAYERS, IMAGE_STRETCH. Planned: IMPLICIT_ADVANCES once the client has advance tables (2.5d); SEMANTIC_TEXT once text selection exists; DEGRADED_TEXT only if the user chooses it in the INI file (off by default) |
 
 The client defines no platform-specific TLVs or messages.
 
@@ -208,6 +214,32 @@ without a scheme is accepted and sent as typed; the server adds the scheme, `htt
 first (D-085). In local fixture mode it is looked up as typed, then with `https://`, then
 with `http://`.
 
+## Network mode
+
+Selected in the INI file (D-086); the address below is a documentation example:
+
+```ini
+[network]
+transport=plaintext     ; the only channel in this version; anything else: no connection
+server=192.0.2.10       ; the Splitweb server (a dotted address or a host name)
+port=8091               ; the development plaintext port
+home=scene.invalid/page ; optional: requested at start
+```
+
+The server for development is `tools/synthetic/server.py`, started with `--plaintext`
+and `--host` set to an address of the host that the client can reach (it listens on
+127.0.0.1 otherwise). Use it on an isolated network only: nothing is encrypted. If the
+host's firewall blocks the port, allow TCP port 8091 from the test machine's address only.
+
+In network mode every address goes to the server: Enter and Go send `NAVIGATE`, a click
+on a link sends `CLICK`, Back sends `BACK`, and the address bar shows the URL the server
+announces. Forward, Reload and Stop are disabled until protocol 1.1. The status strip
+reports connecting, receiving, done, server errors and every disconnection with its
+reason; after a disconnection the last page stays shown and the next navigation
+reconnects with a new session.
+
+![The synthetic page over TCP](img/win32-network-page.png)
+
 ## Memory
 
 - Display tree: records in blocks allocated as the document grows, within the
@@ -217,6 +249,9 @@ with `http://`.
   Milestone 2.5d measures the client's actual bytes per cost unit on the reference sites,
   and the INI defaults for `document_budget` are derived from that measurement.
 - No allocation proportional to page size beyond the display tree and the image cache.
+- Network buffers are static: 4 KiB of input (shared with fixture input), 8 KiB of
+  output, 1 KiB for the name lookup and 2 KiB for a navigation waiting for the session,
+  15 KiB in all. The system's socket buffers are not counted.
 - With `keep_previous` (D-073), freeing the previous document is deferred until
   `END_DOCUMENT` of the next one, so the old page stays on screen while the new one
   arrives, and peak memory holds two documents. Without it (the 2 MiB profile), the old
