@@ -759,7 +759,8 @@ class StreamChecker:
                 p.append(f"strike 0 needs a SCALABLE face")
             elif m["strike"] and m["strike"] not in face[1]:
                 p.append(f"strike {m['strike']} was not declared for face {m['face_id']}")
-        self.fonts[fid] = m
+        if 1 <= fid <= MAX_FONT_IDS:     # a client keeps 64 fonts: no other id is defined
+            self.fonts[fid] = m
 
     def on_register_image(self, f, m, p):
         i, fmt = m["image_id"], m["format"]

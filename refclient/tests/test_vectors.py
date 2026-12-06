@@ -355,7 +355,7 @@ class LimitTests(unittest.TestCase):
 
 class ReferenceFixTests(unittest.TestCase):
     """Regressions for the reference defects found by differential testing against
-    libsplitweb (D-061, D-063)."""
+    libsplitweb (D-061, D-063, D-074)."""
 
     def register(self, data_size, w=2, h=2, fmt=P.RGB555):
         return {"op": P.REGISTER_IMAGE, "image_id": 1, "width": w, "height": h, "format": fmt,
@@ -392,6 +392,27 @@ class ReferenceFixTests(unittest.TestCase):
         text = P.describe_stream(data, P.Session("s2c", charset=P.UTF8))
         titles = [l for l in text.splitlines() if l.startswith("  title: ")]
         self.assertEqual(titles, ['  title: "\u00e7"', '  title: "\u00e7"'])
+
+    def test_font_outside_1_64_is_not_defined(self):
+        # D-074: an out-of-range DEFINE_FONT is reported and defines nothing (§8.2), so
+        # a TEXT that uses its id has an undefined font (§9.3).
+        for fid in (0, 65, 0xFFFF):
+            f = {"op": P.DEFINE_FONT, "font_id": fid, "face_id": 1, "size": 1024, "strike": 0,
+                 "decoration": 0}
+            t = {"op": P.TEXT, "object_id": 1, "parent_id": 0, "paint_order": 1,
+                 "header_flags": 0, "clip": None, "font_id": fid, "color": (0, 0, 0), "x": 0,
+                 "baseline": 0, "flags": 0, "char_count": 1, "text": b"a", "advances": [64]}
+            probs = all_problems(run(stream(doc(32 + 1 + 4), f, t, end(1))))
+            self.assertIn(f"font_id {fid} outside 1-64", probs)
+            self.assertIn(f"font_id {fid} not defined in this session", probs)
+
+    def test_font_inside_1_64_is_defined(self):
+        f = {"op": P.DEFINE_FONT, "font_id": 64, "face_id": 1, "size": 1024, "strike": 0,
+             "decoration": 0}
+        t = {"op": P.TEXT, "object_id": 1, "parent_id": 0, "paint_order": 1, "header_flags": 0,
+             "clip": None, "font_id": 64, "color": (0, 0, 0), "x": 0, "baseline": 0, "flags": 0,
+             "char_count": 1, "text": b"a", "advances": [64]}
+        self.assertEqual(all_problems(run(stream(doc(32 + 1 + 4), f, t, end(1)))), [])
 
     def test_empty_chunk_reported_without_registration(self):
         chunk = {"op": P.IMAGE_DATA, "image_id": 7, "offset": 0, "data": b""}

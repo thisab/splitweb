@@ -1796,3 +1796,25 @@ it.
 **Rationale.** At 2 MiB, a second document competes with the image cache for the same
 memory. Above that, keeping the old page on screen is affordable, and avoids a blank or
 partial page during navigation.
+
+## D-074 · 2026-12-06 · Further corrections to the Python reference checker
+
+**Decision.** Two differences between the Python reference checker
+(`refclient/splitweb/protocol.py`) and the libsplitweb session, found by differential
+testing, are resolved:
+1. **Font ids outside 1–64.** A `DEFINE_FONT` whose `font_id` is outside 1–64 is still
+   reported, and no longer defines a font: a later `TEXT` with that id is reported as
+   using an undefined font. The reference is corrected.
+2. **Image row layout.** Rows of an image are laid out with the image's own registered
+   format, not the session pixel format, when the two differ (the difference itself is
+   reported at `REGISTER_IMAGE`). The reference already did this; libsplitweb is
+   corrected, and records the format of each image.
+
+**Alternatives.** For item 1, keep fonts with any id in the checker, which a client with
+a 64-entry font table cannot do; or reproduce the reference's behavior in the
+library's checker mode only.
+
+**Rationale.** §8.2 limits `font_id` to 1–64, and `TEXT` (§9.3) requires a defined font
+id. A receiver that keeps a font it cannot hold would accept runs that no client can
+draw. Differences between strict and checker mode are kept to those the protocol
+requires (D-065), so the reference changes, not the library.
