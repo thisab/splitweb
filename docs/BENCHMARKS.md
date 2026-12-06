@@ -403,3 +403,98 @@ the screen in every state (this display cannot be read back; the window checks c
 what the window was given, D-082 and D-083); timings on a 486DX-class CPU or with other
 display drivers and color depths; Windows 95; GDI and USER memory inside Windows;
 memory or timings with a real server.
+
+## Win32 client, phase B (milestone 2.5c), 2026-12-06
+
+The client over TCP against the synthetic server (D-086): the development plaintext
+channel, Winsock 1.1, on the Pentium III of phase A. Network scripts: `make fixtures
+SW_SERVER=ADDRESS` (`tests/gen_net.py`); the address is written only into the generated,
+untracked files.
+
+### Method
+
+- **Program.** `SPLITWEB.EXE`, 97 280 bytes, SHA-256
+  `17bbef9efa9ce9b06ccb1a3937567c5e683ae15efb1a4ef777b656cac1d11086`. Imports as in phase
+  A plus `FreeLibrary`, `GetPrivateProfileIntA`, `lstrcmpiA`, `GetQueueStatus`,
+  `ClientToScreen` and `SetCursorPos`, all on the project's Windows 95 list;
+  `WSOCK32.DLL` is not imported but loaded at run time, and its 14 functions are Windows
+  Sockets 1.1 functions (`make check`). Nothing beyond the 486 and 387 instruction sets.
+- **Machine and network.** The Windows 98 SE machine of phase A (Microsoft `wsock32.dll`
+  of Windows 98 SE, Winsock 1.1 requested); the server on a Linux host on the same
+  local network, started with `--plaintext --ping-interval 2`. Two link
+  conditions: *normal*, and *fragmented*, where the server sends in 113-byte pieces with
+  a 2 ms pause after each (`--write-chunk 113 --write-delay 2`), so frames arrive split at
+  arbitrary points.
+- **Scripts.** N1: connection and negotiation, the page S09, the address bar (an address
+  without a scheme, a query and fragment), two link clicks and two BACKs, a server
+  `ERROR`, `RESIZE` both ways, 7 s idle with a 2 s keepalive, a connection closed by the
+  server inside a document, reconnection, and five disconnect-and-reconnect cycles. NS:
+  the scenes of T1 over the network, 14 screenshots with 99 pixel probes checked on the
+  host. NW: the five 2.5b workloads, then two BACKs, under each memory profile. NE, NX,
+  NB: no server on the port, a transport this version does not have, and a server that
+  refuses with `SERVER_BUSY`.
+- **Responsiveness**, measured only while a script waits for the server: the *input
+  call* is one handling of network input (read, decode, store); the *timer gap* is how
+  late a 50 ms timer arrives (WM_TIMER has the lowest priority, so this bounds every
+  stall of the message loop); the *pointer latency* is the time from `SetCursorPos`
+  moving the pointer one pixel inside the viewport to the `WM_MOUSEMOVE` reaching it,
+  every 50 ms (`inputprobe`). Times are `QueryPerformanceCounter`.
+- **Memory categories** as in phase A; the network buffers are static (15 361 bytes)
+  and counted separately; the system's socket buffers are not measured.
+- **Comparisons**: in these runs the display could be read back, and every window check
+  compared the real screen; in one earlier run of the development series the last check
+  fell back to the shadow (D-083). The two are reported separately.
+
+### Results (Pentium III)
+
+Every script ended with 0 errors, 0 bytes live in the program's heap and 0 GDI objects
+live, and every window comparison was identical (N1 10, NS 26, NW 7 per profile, all
+against the screen). All 14 NS shots passed their probes.
+
+Workloads, normal link:
+
+| Profile | Format | Received | Library charged, peak | Program heap, peak | Committed private, max | Longest input call | Pointer latency, max |
+|---|---|---|---|---|---|---|---|
+| 2 MiB | PAL8 | 2 085 280 B | 841 KiB | 907 KiB | 2 540 KiB | 1.5 ms | 0.16 ms |
+| 4 MiB | RGB555 | 2 830 122 B | 1 234 KiB | 1 236 KiB | 2 840 KiB | 25.7 ms | 0.13 ms |
+| 8 MiB | RGB555 | 3 907 344 B | 3 183 KiB | 3 199 KiB | 4 744 KiB | 37.2 ms | 0.30 ms |
+
+Fragmented link:
+
+| Script | Input calls | Longest input call | Timer gap, max | Pointer latency, mean / max (moves) |
+|---|---|---|---|---|
+| N1 | 4 325 | 1.3 ms | 102 ms | 0.05 / 0.11 ms (261) |
+| NW, 2 MiB | 17 616 | 1.3 ms | 68 ms | 0.05 / 0.14 ms (539) |
+| NW, 8 MiB | 28 048 | 1.4 ms | 85 ms | 0.05 / 0.23 ms (1 035) |
+
+The longest input calls of the normal link are 16 KiB slices that store large images; the
+pointer never waited longer than 0.3 ms, because a call yields once to waiting input and
+the next slice runs after it. Before the progressive redraw was limited to one every
+300 ms (D-086), the fragmented 2 MiB run made a full repaint after almost every read and
+the timer gap reached 1 047 ms.
+
+Connection behaviour:
+- negotiation: PAL8 with the stand-in palette under 2 MiB, RGB555 otherwise, the
+  profile's limits, 12 faces, STICKY_LAYERS and IMAGE_STRETCH; the synthetic page,
+  `640 × 2 174` with `WIDTH_CLAMPED`, in 166 528 bytes on first load;
+- `scene.invalid/page` typed: the address bar shows `http://scene.invalid/page` as
+  announced; a query and fragment are kept; clicks reached the server's hit test and
+  BACK returned to the page each time;
+- keepalive: still connected after 7 s idle with a 2 s interval, so `PING` and `PONG`
+  passed both ways (either side closes after 6 s without receiving);
+- the server closing inside a document: the status says so, the previous page stays
+  shown, and the next navigation opens a new session;
+- five disconnect-and-reconnect cycles: library and heap figures fall with the smaller
+  page shown, committed private pages 1 920 → 1 792 KiB, nothing left at exit;
+- no server on the port: "the server refused the connection" within 1.5 s; a transport
+  this version does not have: nothing sent, no fallback; `SERVER_BUSY`: "the server
+  refused the session (status 2: too many sessions)".
+
+Local fixture mode, rerun with the same program: T1 (33 screen comparisons, 20 probed
+shots), TA and T2 passed.
+
+**Not established by these runs:** Windows 95 (its Winsock 1.1 is a different
+implementation), a 486DX-class CPU (input calls of tens of milliseconds here may take
+several times longer there, which the slice size bounds but does not measure), links
+slower than the fragmented case, packet loss, or the secure transport. Screen
+comparisons depend on the display allowing read-back, which these runs do not control.
