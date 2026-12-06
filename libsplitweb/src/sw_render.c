@@ -191,29 +191,41 @@ static int sparse_find(const sw_u8 *t, sw_u16 n, sw_u32 cp, sw_i32 *adv)
     return 0;
 }
 
-int sw_text_dx(const sw_rec *r, const sw_font *font, sw_i32 *x0, sw_i32 *dx)
+void sw_text_begin(sw_text_cursor *c, const sw_rec *r, const sw_font *font)
 {
     const sw_rec_text *t = (const sw_rec_text *)sw_rec_body(r);
-    const sw_u8 *text = sw_rec_bytes(r);
-    const sw_u8 *adv = text + SW_ALIGN4((sw_u32)t->byte_count);
-    sw_i32 q, rem, prev, cur, a = 0, qa, ra;
-    sw_u16 i, at = 0;
-    int flags = 0, implicit = (t->flags & 1) != 0;
-    if (implicit && (!font || !font->table || font->table_type < 1 || font->table_type > 2))
-        flags |= SW_TEXT_NO_TABLE;
-    fx_split(t->x, &q, &rem);
-    prev = q + (rem + 32) / 64;
-    *x0 = prev;
-    for (i = 0; i < t->char_count; i++) {
-        if (!implicit) {
-            a = (t->flags & 2) ? sw_get_i32(adv + 4UL * i) : (sw_i32)sw_get_u16(adv + 2UL * i);
+    c->t = t;
+    c->font = font;
+    c->text = sw_rec_bytes(r);
+    c->adv = c->text + SW_ALIGN4((sw_u32)t->byte_count);
+    c->i = 0;
+    c->at = 0;
+    c->flags = 0;
+    c->implicit = (sw_u8)((t->flags & 1) != 0);
+    if (c->implicit && (!font || !font->table || font->table_type < 1 || font->table_type > 2))
+        c->flags |= SW_TEXT_NO_TABLE;
+    fx_split(t->x, &c->q, &c->rem);
+    c->x = c->q + (c->rem + 32) / 64;
+}
+
+sw_u16 sw_text_next(sw_text_cursor *c, sw_i32 *dx, sw_u16 max)
+{
+    const sw_rec_text *t = c->t;
+    const sw_font *font = c->font;
+    sw_i32 q = c->q, rem = c->rem, prev = c->x, cur, a = 0, qa, ra;
+    sw_u16 n = 0, at = c->at;
+    int flags = c->flags;
+    while (n < max && c->i < t->char_count) {
+        if (!c->implicit) {
+            a = (t->flags & 2) ? sw_get_i32(c->adv + 4UL * c->i)
+                               : (sw_i32)sw_get_u16(c->adv + 2UL * c->i);
         } else if (flags & SW_TEXT_NO_TABLE) {
             a = 0;
         } else if (at >= t->byte_count) {
             a = 0;
             flags |= SW_TEXT_NO_GLYPH;
         } else if (font->table_type == 1) {
-            sw_u16 v = sw_get_u16(font->table + 2UL * text[at]);
+            sw_u16 v = sw_get_u16(font->table + 2UL * c->text[at]);
             at++;
             if (v == 0xFFFFU) {
                 a = 0;
@@ -222,7 +234,7 @@ int sw_text_dx(const sw_rec *r, const sw_font *font, sw_i32 *x0, sw_i32 *dx)
                 a = (sw_i32)v;
             }
         } else {
-            sw_u32 cp = utf8_next(text, t->byte_count, &at);
+            sw_u32 cp = utf8_next(c->text, t->byte_count, &at);
             if (!sparse_find(font->table, font->entries, cp, &a)) {
                 a = 0;
                 flags |= SW_TEXT_NO_GLYPH;
@@ -239,10 +251,26 @@ int sw_text_dx(const sw_rec *r, const sw_font *font, sw_i32 *x0, sw_i32 *dx)
         if (q == I32_MAX || q == I32_MIN)
             flags |= SW_TEXT_SATURATED;
         cur = sw_sat_add(q, (rem + 32) / 64);
-        dx[i] = sw_sat_sub(cur, prev);
+        dx[n++] = sw_sat_sub(cur, prev);
         prev = cur;
+        c->i++;
     }
-    return flags;
+    c->q = q;
+    c->rem = rem;
+    c->x = prev;
+    c->at = at;
+    c->flags = (sw_u8)flags;
+    return n;
+}
+
+int sw_text_dx(const sw_rec *r, const sw_font *font, sw_i32 *x0, sw_i32 *dx)
+{
+    sw_text_cursor c;
+    sw_u16 n = ((const sw_rec_text *)sw_rec_body(r))->char_count;
+    sw_text_begin(&c, r, font);
+    *x0 = c.x;
+    sw_text_next(&c, dx, n);
+    return c.flags;
 }
 
 /* ------------------------------------------------------------ extents */

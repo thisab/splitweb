@@ -1015,6 +1015,26 @@ sw_i32 sw_layer_offset(const sw_doc *d, sw_u16 layer, sw_i32 sy);
 #define SW_TEXT_SATURATED  4  /* an origin left the sw_i32 pixel range */
 int sw_text_dx(const sw_rec *r, const sw_font *font, sw_i32 *x0, sw_i32 *dx);
 
+/* The same positions in pieces, with no array of char_count values (D-077).
+ * sw_text_begin sets c->x = round(o[0]). Each sw_text_next writes the device
+ * advances of up to max following characters into dx and returns how many
+ * (0 at the end); before the call c->x is the device x of the first of them,
+ * after it the device x of the next character. c->flags gathers the flags
+ * above. The pieces together equal sw_text_dx exactly. */
+typedef struct sw_text_cursor {
+    const sw_rec_text *t;
+    const sw_font *font;
+    const sw_u8 *text, *adv;
+    sw_i32 x;                 /* device x of the next character */
+    sw_i32 q, rem;            /* its exact origin: 64 * q + rem */
+    sw_u16 i, at;             /* next character; its byte (IMPLICIT) */
+    sw_u8 flags;
+    sw_u8 implicit;
+} sw_text_cursor;
+
+void sw_text_begin(sw_text_cursor *c, const sw_rec *r, const sw_font *font);
+sw_u16 sw_text_next(sw_text_cursor *c, sw_i32 *dx, sw_u16 max);
+
 /* Device rows [*top, *bottom) of a record in document space (before
  * sw_layer_offset), within its clip; returns 0 if it covers no row. A record
  * outside the viewport by these rows can be skipped. For TEXT the protocol

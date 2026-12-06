@@ -83,7 +83,8 @@ sw_release(&d);
   `SW_EV_NEED_INPUT`.
 - Rendering helpers (2.5b, D-075): device edges and clipping (`sw_rect_device`,
   `sw_drect_intersect`, `sw_border_px`), layer and scroll mapping (`sw_layer_offset`),
-  device advances of a stored text run (`sw_text_dx`), the rows of a record for culling
+  device advances of a stored text run (`sw_text_dx`, or in pieces with the cursor
+  `sw_text_begin` and `sw_text_next`, D-077), the rows of a record for culling
   (`sw_rec_rows`; text from the backend's metrics with `sw_text_rows`) and hit testing
   with the `CLICK` point (`sw_hit_test`, D-071).
 - Helpers: `sw_text_advance` (the `fx` advance of a decoded text run), `sw_object_cost`,

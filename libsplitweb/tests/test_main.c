@@ -866,6 +866,57 @@ static void test_render_units(void)
     fl = sw_text_dx(r, &f, &x0, dx);
     CHECK(fl == SW_TEXT_NO_GLYPH && x0 == 1 && dx[0] == 7 && dx[1] == 12 && dx[2] == 0,
           "text: IMPLICIT from a sparse table, UTF-8, truncated last character");
+    {
+        /* the cursor (D-077): every piece size gives sw_text_dx exactly, and
+           c.x before each piece plus its advances is c.x after it */
+        static long st[5][160];
+        static sw_i32 big[70], whole[70], part[70];
+        static char t70[71];
+        static const sw_i32 neg[3] = { 640, -96, 33 };
+        const sw_rec *runs[5];
+        const sw_font *fonts[5];
+        sw_font f1;
+        int k, ok = 1;
+        sw_u16 max, n, got, m, j;
+        sw_text_cursor c;
+        memset(&f1, 0, sizeof(f1));
+        f1.table = tab1;
+        f1.table_type = 1;
+        for (i = 0; i < 70; i++) {
+            big[i] = (i % 7 == 3) ? imax : 0x123 + 17 * i;
+            t70[i] = (char)('A' + i % 3);
+        }
+        runs[0] = make_text(st[0], -32, 0, 2, "abc", 3, neg);
+        runs[1] = make_text(st[1], imax, 0, 2, t70, 70, big);
+        runs[2] = make_text(st[2], 0, 0, 0, "Hello", 5, adv5);
+        runs[3] = make_text(st[3], 5, 0, 1, t70, 70, 0);
+        runs[4] = make_text(st[4], 64, 0, 1, "\xC3\xA7\xE2\x82\xAC\xC3", 3, 0);
+        fonts[0] = 0; fonts[1] = 0; fonts[2] = 0; fonts[3] = &f1; fonts[4] = &f;
+        for (k = 0; k < 5; k++) {
+            int fl0 = sw_text_dx(runs[k], fonts[k], &x0, whole);
+            n = ((const sw_rec_text *)sw_rec_body(runs[k]))->char_count;
+            for (max = 1; max <= n + 1; max++) {
+                sw_text_begin(&c, runs[k], fonts[k]);
+                if (c.x != x0)
+                    ok = 0;
+                got = 0;
+                for (;;) {
+                    sw_i32 x = c.x;
+                    m = sw_text_next(&c, part + got, max);
+                    if (m == 0)
+                        break;
+                    for (j = 0; j < m; j++)
+                        x = sw_sat_add(x, part[got + j]);
+                    if (m > max || (!(c.flags & SW_TEXT_SATURATED) && x != c.x))
+                        ok = 0;
+                    got = (sw_u16)(got + m);
+                }
+                if (got != n || c.flags != fl0 || memcmp(part, whole, n * sizeof(sw_i32)) != 0)
+                    ok = 0;
+            }
+        }
+        CHECK(ok, "text cursor: pieces of every size equal sw_text_dx");
+    }
 
     /* rows of text: unbounded without a clip (no estimate, D-075); from the
        backend's metrics with sw_text_rows */
