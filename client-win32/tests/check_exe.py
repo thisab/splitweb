@@ -1,0 +1,157 @@
+"""Static checks of the Win32 client executable (milestone 2.5c).
+
+Usage: python3 check_exe.py SPLITWEB.EXE
+
+1. Imports: every DLL is one of a clean Windows 95 installation's that this phase
+   allows, and every imported function is on the list below of functions present in
+   the original Windows 95. The list is this project's record of what was checked,
+   not a general reference: a new import fails the check until it is reviewed and added.
+2. Instructions: objdump's disassembly contains nothing beyond the 486 integer set and
+   the 387 floating-point set (D-064). OpenWatcom merges code and data into one
+   section, so data is disassembled too; a match there is a false alarm to examine,
+   never a pass.
+
+Exit status 0 if both checks pass, 1 otherwise.
+"""
+import re
+import struct
+import subprocess
+import sys
+
+ALLOWED_DLLS = {"KERNEL32.DLL", "USER32.DLL", "GDI32.DLL"}
+
+# Functions checked as present in the original Windows 95 (Win32 API as shipped in
+# 1995). Grouped by DLL; keep sorted.
+WIN95 = {
+    "KERNEL32.DLL": """
+        CloseHandle CreateEventA CreateFileA DeleteFileA ExitProcess FlushFileBuffers FreeEnvironmentStringsA
+        GetACP GetCPInfo GetCommandLineA GetConsoleMode GetCurrentDirectoryA GetCurrentProcess
+        GetCurrentThreadId GetEnvironmentStrings GetEnvironmentStringsA GetFileType
+        GetFullPathNameA GetLastError GetModuleFileNameA GetModuleHandleA GetOEMCP
+        GetPrivateProfileSectionA GetPrivateProfileStringA GetProcAddress GetStartupInfoA
+        GetStdHandle GetTickCount GetVersion GetVersionExA GlobalMemoryStatus HeapAlloc
+        HeapCreate HeapDestroy HeapFree HeapReAlloc HeapSize HeapValidate LoadLibraryA
+        LocalAlloc LocalFree MulDiv MultiByteToWideChar QueryPerformanceCounter
+        QueryPerformanceFrequency ReadFile RtlUnwind SetConsoleCtrlHandler SetEnvironmentVariableA
+        SetFilePointer SetHandleCount SetLastError SetStdHandle SetUnhandledExceptionFilter
+        UnhandledExceptionFilter VirtualAlloc VirtualFree VirtualQuery WideCharToMultiByte
+        WriteConsoleA WriteFile lstrcmpA lstrcpyA lstrlenA
+    """,
+    "USER32.DLL": """
+        BeginPaint CallWindowProcA CharUpperA CreateAcceleratorTableA CreateWindowExA
+        DefWindowProcA DestroyAcceleratorTable DestroyWindow DispatchMessageA EnableWindow
+        EndPaint GetClientRect GetDC GetForegroundWindow GetMessageA GetScrollInfo
+        GetSystemMetrics GetWindowRect GetWindowTextA InvalidateRect IsWindowVisible KillTimer
+        LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
+        RegisterClassA ReleaseDC SendMessageA SetFocus SetScrollInfo SetTimer
+        SetWindowLongA SetWindowPos SetWindowTextA ShowWindow TranslateAcceleratorA
+        TranslateMessage UpdateWindow wvsprintfA wsprintfA
+    """,
+    "GDI32.DLL": """
+        BitBlt CreateCompatibleBitmap CreateCompatibleDC CreateFontA CreateRectRgn DeleteDC
+        DeleteObject EnumFontFamiliesA ExtTextOutA GetDIBits GetDeviceCaps GetPixel GetStockObject
+        GetTextExtentPoint32A GetTextMetricsA SelectClipRgn SelectObject SetBkColor SetBkMode
+        SetDIBitsToDevice SetPixel SetRectRgn SetStretchBltMode SetTextAlign SetTextColor
+        SetViewportOrgEx StretchDIBits
+    """,
+}
+WIN95 = {k: set(v.split()) for k, v in WIN95.items()}
+
+# Exported by Windows 9x KERNEL32 but not implemented there (they fail). Imported by
+# the OpenWatcom C runtime, not called by this program; the same runtime, with the same
+# imports, ran on Windows 98 SE in sw_test.exe (milestones 2.5a and 2.5b). Reported,
+# not failed. Windows 95: not verified on hardware.
+RUNTIME_STUBS_9X = {"KERNEL32.DLL": {"GetCommandLineW", "GetModuleFileNameW"}}
+
+# Beyond the 486 and 387: Pentium and later integer and x87 additions, MMX, SSE.
+FORBIDDEN = re.compile(
+    r"^(cpuid|rdtsc|rdmsr|wrmsr|rdpmc|cmpxchg8b|cmov\w+|fcmov\w+|fcomip?|fucomip?|fisttp\w*|"
+    r"sysenter|sysexit|syscall|sysret|ud2|emms|femms|movd|movq|pmov\w*|padd\w*|psub\w*|"
+    r"pmul\w*|pand\w*|por|pxor|punpck\w*|pack\w*|pcmp\w*|psll\w*|psrl\w*|psra\w*|"
+    r"\w+ps|\w+pd|\w+ss|\w+sd|ldmxcsr|stmxcsr|fxsave|fxrstor|prefetch\w*|lfence|sfence|"
+    r"mfence|clflush|pause|popcnt|lzcnt|tzcnt|movbe|crc32)$")
+# names that the pattern above would catch but are 486 instructions
+NOT_FORBIDDEN = {"cmpsd", "movsd", "insd", "outsd", "lodsd", "stosd", "scasd", "cmps", "movs",
+                 "lods", "stos", "scas", "ins", "outs", "addr16", "data16", "les", "lds", "lss",
+                 "lfs", "lgs", "bts", "btr", "btc", "bt", "bsf", "bsr", "jps", "jnps", "rep",
+                 "repz", "repnz", "fs", "gs", "ds", "es", "ss", "cs"}
+
+
+def imports(path):
+    data = open(path, "rb").read()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise SystemExit("not a PE file")
+    nsec = struct.unpack_from("<H", data, pe + 6)[0]
+    opt = pe + 24
+    optsize = struct.unpack_from("<H", data, pe + 20)[0]
+    imp_rva = struct.unpack_from("<I", data, opt + 104)[0]
+    secs = []
+    for i in range(nsec):
+        s = opt + optsize + 40 * i
+        va, raw_size, raw = struct.unpack_from("<III", data, s + 12)
+        vsize = struct.unpack_from("<I", data, s + 8)[0]
+        secs.append((va, max(vsize, raw_size), raw))
+
+    def off(rva):
+        for va, size, raw in secs:
+            if va <= rva < va + size:
+                return raw + rva - va
+        raise SystemExit(f"rva {rva:#x} outside the sections")
+
+    def cstr(o):
+        return data[o:data.index(b"\0", o)].decode("ascii")
+
+    out = {}
+    d = off(imp_rva)
+    while True:
+        ilt, _, _, name, iat = struct.unpack_from("<IIIII", data, d)
+        if name == 0:
+            break
+        dll = cstr(off(name)).upper()
+        funcs = []
+        t = off(ilt or iat)
+        while True:
+            e = struct.unpack_from("<I", data, t)[0]
+            if e == 0:
+                break
+            funcs.append(f"#{e & 0xFFFF}" if e & 0x80000000 else cstr(off(e) + 2))
+            t += 4
+        out[dll] = funcs
+        d += 20
+    return out
+
+
+def main():
+    path = sys.argv[1]
+    ok = True
+    for dll, funcs in sorted(imports(path).items()):
+        if dll not in ALLOWED_DLLS:
+            print(f"FAIL: {dll} is not an allowed DLL")
+            ok = False
+        stubs = [f for f in funcs if f in RUNTIME_STUBS_9X.get(dll, set())]
+        bad = [f for f in funcs if f not in WIN95.get(dll, set()) and f not in stubs]
+        print(f"{dll}: {len(funcs)} functions" + (f"; not on the Windows 95 list: {' '.join(bad)}" if bad else "")
+              + (f"; runtime imports not implemented on 9x (not called): {' '.join(stubs)}" if stubs else ""))
+        if bad:
+            ok = False
+    dis = subprocess.run(["objdump", "-d", path], capture_output=True, text=True,
+                         env={"LC_ALL": "C"}).stdout
+    found = {}
+    for line in dis.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 3 and parts[2].strip():
+            m = parts[2].split()[0]
+            if FORBIDDEN.match(m) and m not in NOT_FORBIDDEN:
+                found[m] = found.get(m, 0) + 1
+    if found:
+        print("FAIL: instructions beyond the 486/387:", found)
+        ok = False
+    else:
+        print("instructions: nothing beyond the 486 and 387 sets")
+    print("RESULT:", "ok" if ok else "FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

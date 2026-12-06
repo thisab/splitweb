@@ -1,0 +1,53 @@
+# Splitweb Win32 client (milestone 2.5c): OpenWatcom v2 cross-build.
+#
+#   make            build/SPLITWEB.EXE (WATCOM must point to the install,
+#                   and its binl64 directory be on PATH)
+#   make fixtures   generate the local test fixtures and scripts (Python)
+#   make package    build/pkg: the program, its INI, fixtures and scripts
+#   make check      import and instruction checks of the executable
+#   make clean
+#
+# The library is compiled with its own strict flags (-za); the backend needs
+# the OpenWatcom extensions of windows.h. -4r: 486 instruction set; -fpc: no
+# inline x87 (the client uses no floating point).
+
+LIBDIR  = ../libsplitweb
+B       = build
+PYTHON ?= python3
+LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode
+APPSRC  = main doc view draw test
+LIBFL   = -q -bt=nt -4r -fpc -ox -za -wx -we -I$(LIBDIR)/include
+APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc
+OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
+
+.PHONY: all fixtures package check clean
+
+all: $(B)/SPLITWEB.EXE
+
+$(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h \
+                   $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) $(LIBDIR)/include/splitweb.h
+	mkdir -p $(B)/obj
+	for f in $(LIBSRC); do \
+	    $(OWINC) wcc386 $(LIBFL) -fo=$(B)/obj/$$f.obj $(LIBDIR)/src/$$f.c || exit 1; \
+	done
+	for f in $(APPSRC); do \
+	    $(OWINC) wcc386 $(APPFL) -fo=$(B)/obj/$$f.obj src/$$f.c || exit 1; \
+	done
+	cd $(B)/obj && wlink option quiet system win95 option map=../splitweb.map \
+	    name ../SPLITWEB.EXE file { $(addsuffix .obj,$(LIBSRC) $(APPSRC)) }
+
+fixtures:
+	mkdir -p $(B)/fix
+	$(PYTHON) tests/gen_scenes.py $(B)/fix
+
+package: all fixtures
+	rm -rf $(B)/pkg
+	mkdir -p $(B)/pkg
+	cp $(B)/SPLITWEB.EXE $(B)/fix/* $(B)/pkg/
+	cd $(B)/pkg && sha256sum * > ../SHA256.TXT
+
+check: all
+	$(PYTHON) tests/check_exe.py $(B)/SPLITWEB.EXE
+
+clean:
+	rm -rf $(B)

@@ -1,0 +1,547 @@
+/* Splitweb Win32 client: the browser window (D-078).
+ *
+ * The main window holds a toolbar (Back, Forward, Reload, Stop, the address
+ * bar and Go), the viewport (a child window, view.c) and a status strip with
+ * a download area. Every document coordinate belongs to the viewport.
+ *
+ * Phase A navigates among local stream fixtures only: an INI section maps
+ * URLs to stream files, and the window always says that a fixture is shown.
+ *
+ * Usage: SPLITWEB [-i INI] [-m 2|4|8] [-b BYTES] [-t SCRIPT] [-l] [URL]
+ *   -i INI     configuration (default SPLITWEB.INI next to the program)
+ *   -m MIB     memory profile (default 8)
+ *   -b BYTES   drawing-buffer cap instead of the profile's
+ *   -t SCRIPT  test mode: run the script, write SPLITWEB.LOG, exit
+ *   -l         write SPLITWEB.LOG
+ *   URL        an address to open at start */
+#include <string.h>
+#include <stdarg.h>
+#include "sw_win.h"
+
+sww_app G;
+
+static const sww_profile profiles[3] = {
+    { 2, 16384UL, 384, 640, 1048, 256, 0, 64UL * 1024 },
+    { 4, 65536UL, 448, 896, 1882, 1024, 1, 256UL * 1024 },
+    { 8, 65536UL, 1024, 3072, 5210, 1024, 1, 1024UL * 1024 },
+};
+
+static char section[8192];      /* the [fixtures] section */
+
+/* ------------------------------------------------------------- status */
+
+void sww_status(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    wvsprintfA(G.status_text, fmt, ap);
+    va_end(ap);
+    if (G.status && !G.hover)
+        SetWindowTextA(G.status, G.status_text);
+    log_line("status: %s", G.status_text);
+}
+
+void sww_title(void)
+{
+    char t[300], name[201];
+    const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
+    const char *src = G.url;
+    int n;
+    if (d && d->title_len)
+        src = (const char *)d->title;
+    n = (src == G.url) ? lstrlenA(G.url) : (int)d->title_len;
+    if (n > 200)
+        n = 200;
+    memcpy(name, src, (size_t)n);
+    name[n] = 0;
+    if (G.file_name[0])
+        wsprintfA(t, "[LOCAL FIXTURE] %s - %s", name, SWW_NAME);
+    else
+        wsprintfA(t, "%s %s (local fixture mode)", SWW_NAME, SWW_VERSION);
+    SetWindowTextA(G.frame, t);
+}
+
+void sww_set_address(const char *url)
+{
+    /* the address shown follows the document, unless the user is editing */
+    if (G.addr_focus && G.addr_dirty)
+        return;
+    SetWindowTextA(G.addr, url);
+    G.addr_dirty = 0;
+}
+
+void sww_nav_buttons(void)
+{
+    /* local fixture mode: no server history (D-078) */
+    EnableWindow(G.back, FALSE);
+    EnableWindow(G.fwd, FALSE);
+    EnableWindow(G.reload, G.file_name[0] != 0);
+    EnableWindow(G.stop, G.feeding);
+}
+
+/* ------------------------------------------------------------ addresses */
+
+/* The address bar's text as windows-1252 bytes for NAVIGATE (D-078):
+ * converted from the ANSI code page, trimmed, and rejected, never truncated
+ * or replaced, when it cannot be sent. Returns the length, 0 for an empty
+ * address, or -1 with a message in why. */
+static int address_bytes(char *out, char *why)
+{
+    static char text[SWW_EDIT_MAX + 1];
+    static WCHAR wide[SWW_EDIT_MAX + 1];
+    static char conv[2 * SWW_EDIT_MAX + 1];
+    int n, i, a, b;
+    const char *p;
+    n = GetWindowTextA(G.addr, text, sizeof(text));
+    if (n >= SWW_EDIT_MAX - 1) {
+        lstrcpyA(why, "The address is too long (the limit is 2048 bytes).");
+        return -1;
+    }
+    p = text;
+    if (GetACP() != 1252) {
+        BOOL lost = FALSE;
+        int k = MultiByteToWideChar(CP_ACP, 0, text, n, wide, SWW_EDIT_MAX);
+        if (n && k <= 0) {
+            lstrcpyA(why, "The address cannot be read in the system code page.");
+            return -1;
+        }
+        n = WideCharToMultiByte(1252, 0, wide, k, conv, sizeof(conv), NULL, &lost);
+        if ((k && n <= 0) || lost) {
+            lstrcpyA(why, "The address has characters that windows-1252 cannot represent.");
+            return -1;
+        }
+        p = conv;
+    }
+    a = 0;
+    b = n;
+    while (a < b && p[a] == ' ')
+        a++;
+    while (b > a && p[b - 1] == ' ')
+        b--;
+    for (i = a; i < b; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (c < 0x20 || c == 0x7F) {
+            lstrcpyA(why, "The address contains a control character.");
+            return -1;
+        }
+        if (c == 0x81 || c == 0x8D || c == 0x8F || c == 0x90 || c == 0x9D) {
+            lstrcpyA(why, "The address contains a byte that windows-1252 does not define.");
+            return -1;
+        }
+    }
+    if (b - a > SWW_URL_MAX) {
+        wsprintfA(why, "The address is too long: %d bytes (the limit is 2048).", b - a);
+        return -1;
+    }
+    memcpy(out, p + a, (size_t)(b - a));
+    out[b - a] = 0;
+    return b - a;
+}
+
+/* Looks up a fixture: lines "name=URL FILE" of the [fixtures] section. The
+ * file is relative to the INI file's directory. */
+static int find_fixture(const char *url, char *file)
+{
+    const char *line = section;
+    DWORD n = GetPrivateProfileSectionA("fixtures", section, sizeof(section), G.ini);
+    int index = 0;
+    if (n == 0)
+        return -1;
+    while (*line) {
+        const char *eq = strchr(line, '='), *v, *sp;
+        size_t len = strlen(line);
+        index++;
+        if (eq) {
+            v = eq + 1;
+            while (*v == ' ')
+                v++;
+            sp = strrchr(v, ' ');
+            if (sp && (size_t)(sp - v) == strlen(url) && memcmp(v, url, (size_t)(sp - v)) == 0) {
+                const char *slash = strrchr(G.ini, '\\');
+                size_t dir = slash ? (size_t)(slash - G.ini) + 1 : 0;
+                const char *f = sp + 1;
+                if (dir + strlen(f) >= MAX_PATH)
+                    return -1;
+                memcpy(file, G.ini, dir);
+                lstrcpyA(file + dir, f);
+                return index;
+            }
+        }
+        line += len + 1;
+    }
+    return -1;
+}
+
+int sww_navigate(const char *url)
+{
+    char file[MAX_PATH];
+    if (find_fixture(url, file) < 0) {
+        sww_status("No local fixture for %s (local fixture mode).", url);
+        return 0;
+    }
+    lstrcpyA(G.url, url);
+    if (!doc_open(file, url))
+        return 0;
+    sww_set_address(url);
+    return 1;
+}
+
+static void go(void)
+{
+    static char url[SWW_URL_MAX + 1];
+    char why[128];
+    int n = address_bytes(url, why);
+    if (n < 0) {
+        sww_status("%s", why);
+        return;
+    }
+    if (n == 0)
+        return;
+    G.addr_dirty = 0;
+    if (sww_navigate(url))
+        SetFocus(G.view);
+}
+
+/* --------------------------------------------------------------- window */
+
+static LRESULT CALLBACK addr_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m == WM_KEYDOWN && w == VK_RETURN) {
+        go();
+        return 0;
+    }
+    if (m == WM_KEYDOWN && w == VK_ESCAPE) {
+        G.addr_dirty = 0;
+        SetWindowTextA(G.addr, G.url);
+        SetFocus(G.view);
+        return 0;
+    }
+    if (m == WM_CHAR && (w == '\r' || w == '\n' || w == 27))
+        return 0;
+    return CallWindowProcA(G.addr_proc, h, m, w, l);
+}
+
+static HWND control(const char *cls, const char *text, DWORD style, int id)
+{
+    HWND h = CreateWindowExA(0, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10,
+                             G.frame, (HMENU)id, G.inst, NULL);
+    if (h)
+        SendMessageA(h, WM_SETFONT, (WPARAM)G.ui_font, 0);
+    return h;
+}
+
+static int text_width(const char *s)
+{
+    HDC dc = GetDC(G.frame);
+    HGDIOBJ old = SelectObject(dc, G.ui_font);
+    SIZE sz;
+    GetTextExtentPoint32A(dc, s, lstrlenA(s), &sz);
+    SelectObject(dc, old);
+    ReleaseDC(G.frame, dc);
+    return sz.cx;
+}
+
+void sww_layout(void)
+{
+    RECT rc;
+    int x = 4, y = 3, h, wgo, cw, ch, i, dlw;
+    HWND btn[4];
+    const char *lbl[4] = { "Back", "Forward", "Reload", "Stop" };
+    GetClientRect(G.frame, &rc);
+    cw = rc.right;
+    ch = rc.bottom;
+    h = G.bar_h - 6;
+    btn[0] = G.back;
+    btn[1] = G.fwd;
+    btn[2] = G.reload;
+    btn[3] = G.stop;
+    for (i = 0; i < 4; i++) {
+        int w = text_width(lbl[i]) + 16;
+        MoveWindow(btn[i], x, y, w, h, TRUE);
+        x += w + 2;
+    }
+    wgo = text_width("Go") + 20;
+    MoveWindow(G.addr, x + 4, y, cw - x - wgo - 12 > 40 ? cw - x - wgo - 12 : 40, h, TRUE);
+    MoveWindow(G.go, cw - wgo - 4, y, wgo, h, TRUE);
+    MoveWindow(G.view, 0, G.bar_h, cw, ch - G.bar_h - G.status_h > 1 ? ch - G.bar_h - G.status_h : 1,
+               TRUE);
+    dlw = IsWindowVisible(G.dltext) ? 240 : 0;
+    MoveWindow(G.status, 4, ch - G.status_h + 2, cw - 8 - dlw, G.status_h - 4, TRUE);
+    if (dlw) {
+        int cancel = text_width("Cancel") + 16;
+        MoveWindow(G.dltext, cw - dlw, ch - G.status_h + 2, dlw - cancel - 8, G.status_h - 4, TRUE);
+        MoveWindow(G.dlcancel, cw - cancel - 4, ch - G.status_h + 1, cancel, G.status_h - 2, TRUE);
+    }
+}
+
+static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    switch (m) {
+    case WM_CREATE:
+        G.frame = h;
+        G.back = control("BUTTON", "Back", BS_PUSHBUTTON, ID_BACK);
+        G.fwd = control("BUTTON", "Forward", BS_PUSHBUTTON, ID_FWD);
+        G.reload = control("BUTTON", "Reload", BS_PUSHBUTTON, ID_RELOAD);
+        G.stop = control("BUTTON", "Stop", BS_PUSHBUTTON, ID_STOP);
+        G.addr = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 10, 10,
+                                 h, (HMENU)ID_ADDR, G.inst, NULL);
+        SendMessageA(G.addr, WM_SETFONT, (WPARAM)G.ui_font, 0);
+        SendMessageA(G.addr, EM_LIMITTEXT, SWW_EDIT_MAX - 1, 0);
+        G.addr_proc = (WNDPROC)SetWindowLongA(G.addr, GWL_WNDPROC, (LONG)addr_proc);
+        G.go = control("BUTTON", "Go", BS_PUSHBUTTON, ID_GO);
+        G.view = CreateWindowExA(WS_EX_CLIENTEDGE, "SwView", "",
+                                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | WS_CLIPSIBLINGS,
+                                 0, 0, 10, 10, h, NULL, G.inst, NULL);
+        G.status = control("STATIC", "", SS_LEFTNOWORDWRAP | SS_NOPREFIX, ID_STATUS);
+        /* the download area of phase C: present, hidden */
+        G.dltext = CreateWindowExA(0, "STATIC", "", WS_CHILD | SS_LEFTNOWORDWRAP | SS_NOPREFIX,
+                                   0, 0, 10, 10, h, (HMENU)ID_DLTEXT, G.inst, NULL);
+        G.dlcancel = CreateWindowExA(0, "BUTTON", "Cancel", WS_CHILD | BS_PUSHBUTTON,
+                                     0, 0, 10, 10, h, (HMENU)ID_DLCANCEL, G.inst, NULL);
+        SendMessageA(G.dltext, WM_SETFONT, (WPARAM)G.ui_font, 0);
+        SendMessageA(G.dlcancel, WM_SETFONT, (WPARAM)G.ui_font, 0);
+        if (!G.back || !G.addr || !G.view || !G.status)
+            return -1;
+        return 0;
+    case WM_SIZE:
+        sww_layout();
+        return 0;
+    case WM_GETMINMAXINFO:
+        ((MINMAXINFO *)l)->ptMinTrackSize.x = 320;
+        ((MINMAXINFO *)l)->ptMinTrackSize.y = 200;
+        return 0;
+    case WM_SETFOCUS:
+        SetFocus(G.view);
+        return 0;
+    case WM_COMMAND:
+        switch (LOWORD(w)) {
+        case ID_ADDR:
+            if (HIWORD(w) == EN_SETFOCUS)
+                G.addr_focus = 1;
+            else if (HIWORD(w) == EN_KILLFOCUS)
+                G.addr_focus = 0;
+            else if (HIWORD(w) == EN_CHANGE && G.addr_focus)
+                G.addr_dirty = 1;
+            return 0;
+        case ID_GO:
+            go();
+            return 0;
+        case ID_RELOAD:
+            if (G.file_name[0])
+                doc_open(G.file_name, G.url);
+            SetFocus(G.view);
+            return 0;
+        case ID_STOP:
+            doc_stop();
+            SetFocus(G.view);
+            return 0;
+        case ID_BACK:
+        case ID_FWD:
+            sww_status("Back and Forward need the server (local fixture mode).");
+            return 0;
+        case ID_NEXTDOC:
+            doc_next();
+            return 0;
+        case ID_FOCUS:
+            SetFocus(G.addr);
+            SendMessageA(G.addr, EM_SETSEL, 0, -1);
+            return 0;
+        }
+        break;
+    case WM_APP_FEED:
+        doc_feed(0);
+        return 0;
+    case WM_APP_SCRIPT:
+        script_step();
+        return 0;
+    case WM_TIMER:
+        if (w == 1) {
+            KillTimer(h, 1);
+            log_line("FAIL: watchdog: the script did not finish in time");
+            G.errors++;
+            DestroyWindow(h);
+        }
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcA(h, m, w, l);
+}
+
+/* ------------------------------------------------------------ start-up */
+
+static char *next_arg(char **p)
+{
+    char *s = *p, *a;
+    while (*s == ' ' || *s == '\t')
+        s++;
+    if (!*s)
+        return 0;
+    a = s;
+    if (*s == '"') {
+        a = ++s;
+        while (*s && *s != '"')
+            s++;
+    } else {
+        while (*s && *s != ' ' && *s != '\t')
+            s++;
+    }
+    if (*s)
+        *s++ = 0;
+    *p = s;
+    return a;
+}
+
+static void full_path(const char *name, char *out)
+{
+    char *part;
+    if (!GetFullPathNameA(name, MAX_PATH, out, &part))
+        lstrcpyA(out, name);
+}
+
+int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
+{
+    WNDCLASSA wc;
+    MSG msg;
+    ACCEL acc[7];
+    char *p = cmd, *a, *start_url = 0;
+    int log = 0, mib = 8, i, code;
+    unsigned long cap = 0;
+    (void)prev;
+    memset(&G, 0, sizeof(G));
+    G.inst = inst;
+    while ((a = next_arg(&p)) != 0) {
+        if (a[0] == '-' && a[1] && !a[2]) {
+            char *v = (a[1] == 'l') ? 0 : next_arg(&p);
+            if (a[1] != 'l' && !v)
+                return 2;
+            switch (a[1]) {
+            case 'i': full_path(v, G.ini); break;
+            case 'm': mib = v[0] - '0'; break;
+            case 'b': cap = 0; while (*v >= '0' && *v <= '9') cap = cap * 10 + (unsigned long)(*v++ - '0'); break;
+            case 't': full_path(v, G.script); G.test = 1; log = 1; break;
+            case 'l': log = 1; break;
+            default: return 2;
+            }
+        } else {
+            start_url = a;
+        }
+    }
+    for (i = 0; i < 3; i++)
+        if (profiles[i].mib == (unsigned)mib)
+            G.prof = &profiles[i];
+    if (!G.prof)
+        return 2;
+    G.draw_cap = cap ? cap : G.prof->draw_cap;
+    if (!G.ini[0]) {
+        char *slash;
+        GetModuleFileNameA(inst, G.ini, MAX_PATH);
+        slash = strrchr(G.ini, '\\');
+        lstrcpyA(slash ? slash + 1 : G.ini, "SPLITWEB.INI");
+    }
+    if (log)
+        log_open();
+    log_line("%s %s, profile %u MiB, drawing-buffer cap %lu bytes", SWW_NAME, SWW_VERSION,
+             G.prof->mib, G.draw_cap);
+
+    G.heap = HeapCreate(0, 64UL * 1024, 0);
+    if (!G.heap)
+        return 3;
+    G.alloc.alloc = mem_alloc;
+    G.alloc.free = mem_free;
+    G.alloc.user = &G;
+
+    G.ui_font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    if (!G.ui_font)
+        G.ui_font = (HFONT)GetStockObject(ANSI_VAR_FONT);
+    {
+        HDC dc = GetDC(NULL);
+        TEXTMETRICA tm;
+        HGDIOBJ old = SelectObject(dc, G.ui_font);
+        GetTextMetricsA(dc, &tm);
+        SelectObject(dc, old);
+        ReleaseDC(NULL, dc);
+        G.ui_h = tm.tmHeight;
+        G.bar_h = G.ui_h + 14;
+        G.status_h = G.ui_h + 8;
+    }
+
+    memset(&wc, 0, sizeof(wc));
+    wc.lpfnWndProc = frame_proc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    wc.hIcon = LoadIcon(NULL, IDI_APPLICATION);
+    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wc.lpszClassName = "SwFrame";
+    if (!RegisterClassA(&wc))
+        return 3;
+    wc.lpfnWndProc = view_proc;
+    wc.hbrBackground = NULL;           /* the viewport erases nothing */
+    wc.hIcon = NULL;
+    wc.style = CS_DBLCLKS;
+    wc.lpszClassName = "SwView";
+    if (!RegisterClassA(&wc))
+        return 3;
+
+    if (!doc_init() || !draw_init())
+        return 3;
+
+    if (!CreateWindowExA(G.test ? WS_EX_TOPMOST : 0, "SwFrame", SWW_NAME,
+                         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
+                         640, 480, NULL, NULL, inst, NULL))
+        return 3;
+
+    acc[0].fVirt = FVIRTKEY; acc[0].key = VK_F5; acc[0].cmd = ID_RELOAD;
+    acc[1].fVirt = FVIRTKEY; acc[1].key = VK_ESCAPE; acc[1].cmd = ID_STOP;
+    acc[2].fVirt = FVIRTKEY | FALT; acc[2].key = VK_LEFT; acc[2].cmd = ID_BACK;
+    acc[3].fVirt = FVIRTKEY | FALT; acc[3].key = VK_RIGHT; acc[3].cmd = ID_FWD;
+    acc[4].fVirt = FVIRTKEY | FALT; acc[4].key = 'D'; acc[4].cmd = ID_FOCUS;
+    acc[5].fVirt = FVIRTKEY; acc[5].key = VK_F6; acc[5].cmd = ID_FOCUS;
+    acc[6].fVirt = FVIRTKEY; acc[6].key = VK_F8; acc[6].cmd = ID_NEXTDOC;
+    G.acc = CreateAcceleratorTableA(acc, 7);
+
+    sww_title();
+    sww_nav_buttons();
+    sww_status("Local fixture mode: enter an address listed in the fixtures of the INI file.");
+    ShowWindow(G.frame, G.test ? SW_SHOWNORMAL : show);
+    UpdateWindow(G.frame);
+    SetFocus(G.view);
+
+    if (G.test) {
+        if (!script_start(G.script)) {
+            log_line("error: cannot read the script");
+            G.errors++;
+            DestroyWindow(G.frame);
+        }
+    } else if (start_url) {
+        SetWindowTextA(G.addr, start_url);
+        go();
+    }
+
+    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+        /* Esc belongs to the address bar while it has the focus */
+        if (G.acc && !(msg.hwnd == G.addr && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE)
+            && TranslateAcceleratorA(G.frame, G.acc, &msg))
+            continue;
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+
+    doc_release();
+    draw_free();
+    if (G.acc)
+        DestroyAcceleratorTable(G.acc);
+    log_line("exit: heap live %lu bytes in this program's heap, GDI objects live %ld (peak %ld, created %ld)",
+             G.heap_live, G.gdi_live, G.gdi_peak, G.gdi_created);
+    if (G.gdi_live != 0 || G.heap_live != 0) {
+        log_line("error: resources still live at exit");
+        G.errors++;
+    }
+    code = G.errors ? 1 : 0;
+    log_line("RESULT: %s (%d errors, %d checks skipped)", code ? "FAILED" : "ok", G.errors, G.skipped);
+    log_close();
+    HeapDestroy(G.heap);
+    return code;
+}

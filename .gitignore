@@ -8,3 +8,6 @@ docs/m0/*.png
 
 # libsplitweb build output (make, fuzzing corpus, OpenWatcom objects)
 libsplitweb/build/
+
+# Win32 client build output and generated fixtures
+client-win32/build/

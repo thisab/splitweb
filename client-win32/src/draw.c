@@ -1,0 +1,519 @@
+/* Splitweb Win32 client: banded GDI drawing (D-079).
+ *
+ * One compatible bitmap of the screen width, in a memory DC, with a band
+ * height chosen so that it fits the profile's drawing-buffer cap. A paint
+ * draws the update rectangle band by band and copies each band to the
+ * viewport, so every pixel reaches the screen once.
+ *
+ * Within a band, GDI coordinates are viewport coordinates (the memory DC's
+ * origin is moved to the band). Every rectangle is intersected with the band
+ * before a GDI call, so device coordinates stay far within the 16 bits of
+ * Windows 9x GDI. Fills use ExtTextOut(ETO_OPAQUE): no brushes. Text goes
+ * through the library's text cursor in pieces of SWW_TEXT_PIECE characters
+ * (D-077). Images are the sink's bottom-up DIBs, drawn by row slices. */
+#include <string.h>
+#include "sw_win.h"
+
+typedef char sww_check_int[(sizeof(sw_i32) == sizeof(INT)) ? 1 : -1];
+
+static struct {
+    BITMAPINFOHEADER h;
+    RGBQUAD pal[256];
+} bmi;
+
+static RGBQUAD pal8[256];
+
+/* ------------------------------------------------------------ GDI objects */
+
+HGDIOBJ gdi_new(HGDIOBJ o)
+{
+    if (o) {
+        G.gdi_live++;
+        G.gdi_created++;
+        if (G.gdi_live > G.gdi_peak)
+            G.gdi_peak = G.gdi_live;
+    }
+    return o;
+}
+
+void gdi_delete(HGDIOBJ o)
+{
+    if (o && DeleteObject(o))
+        G.gdi_live--;
+}
+
+/* The stand-in PAL8 palette of the reference client (refclient/splitweb/
+ * palette.py): 10 static colors, a 6x6x6 cube, 20 grays, 10 static colors.
+ * Local fixtures are generated for it; PAL8 images are drawn with it as RGB
+ * colors (the identity palette is deferred, D-079). */
+static void make_palette(void)
+{
+    static const unsigned char lo[10][3] = {
+        { 0, 0, 0 }, { 128, 0, 0 }, { 0, 128, 0 }, { 128, 128, 0 }, { 0, 0, 128 },
+        { 128, 0, 128 }, { 0, 128, 128 }, { 192, 192, 192 }, { 192, 220, 192 }, { 166, 202, 240 } };
+    static const unsigned char hi[10][3] = {
+        { 255, 251, 240 }, { 160, 160, 164 }, { 128, 128, 128 }, { 255, 0, 0 }, { 0, 255, 0 },
+        { 255, 255, 0 }, { 0, 0, 255 }, { 255, 0, 255 }, { 0, 255, 255 }, { 255, 255, 255 } };
+    int i, n = 0, r, g, b;
+    for (i = 0; i < 10; i++, n++) {
+        pal8[n].rgbRed = lo[i][0];
+        pal8[n].rgbGreen = lo[i][1];
+        pal8[n].rgbBlue = lo[i][2];
+    }
+    for (r = 0; r < 6; r++)
+        for (g = 0; g < 6; g++)
+            for (b = 0; b < 6; b++, n++) {
+                pal8[n].rgbRed = (BYTE)(51 * r);
+                pal8[n].rgbGreen = (BYTE)(51 * g);
+                pal8[n].rgbBlue = (BYTE)(51 * b);
+            }
+    for (i = 1; i <= 20; i++, n++) {
+        BYTE v = (BYTE)((i * 512 + 21) / 42);   /* round(i * 256 / 21) */
+        pal8[n].rgbRed = pal8[n].rgbGreen = pal8[n].rgbBlue = v;
+    }
+    for (i = 0; i < 10; i++, n++) {
+        pal8[n].rgbRed = hi[i][0];
+        pal8[n].rgbGreen = hi[i][1];
+        pal8[n].rgbBlue = hi[i][2];
+    }
+}
+
+int draw_init(void)
+{
+    HDC screen = GetDC(NULL);
+    unsigned long bytes;
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    G.bpp = GetDeviceCaps(screen, BITSPIXEL) * GetDeviceCaps(screen, PLANES);
+    G.band_w = GetSystemMetrics(SM_CXSCREEN);
+    bytes = (unsigned long)G.band_w * (unsigned long)((G.bpp + 7) / 8);
+    G.band_h = (int)(G.draw_cap / (bytes ? bytes : 1));
+    if (G.band_h > sh)
+        G.band_h = sh;
+    if (G.band_h < 16) {
+        /* a small cap: 16 rows, narrower than the screen; draw_paint tiles
+         * horizontally (D-079) */
+        G.band_h = 16;
+        G.band_w = (int)(G.draw_cap / (16UL * (unsigned long)((G.bpp + 7) / 8)));
+        G.band_w &= ~7;
+        if (G.band_w < 64)
+            G.band_w = 64;
+        bytes = (unsigned long)G.band_w * (unsigned long)((G.bpp + 7) / 8);
+    }
+    G.memdc = CreateCompatibleDC(screen);
+    if (G.memdc) {
+        G.gdi_live++;
+        G.gdi_created++;
+    }
+    G.band = (HBITMAP)gdi_new(CreateCompatibleBitmap(screen, G.band_w, G.band_h));
+    ReleaseDC(NULL, screen);
+    G.rgn = (HRGN)gdi_new(CreateRectRgn(0, 0, 1, 1));
+    if (!G.memdc || !G.band || !G.rgn) {
+        log_line("error: drawing resources could not be created");
+        return 0;
+    }
+    G.band_old = (HBITMAP)SelectObject(G.memdc, G.band);
+    G.font_old = SelectObject(G.memdc, GetStockObject(SYSTEM_FONT));
+    SetBkMode(G.memdc, TRANSPARENT);
+    SetTextAlign(G.memdc, TA_BASELINE | TA_LEFT | TA_NOUPDATECP);
+    SetStretchBltMode(G.memdc, COLORONCOLOR);
+    make_palette();
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.h.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.h.biPlanes = 1;
+    bmi.h.biCompression = BI_RGB;
+    log_line("drawing: screen %dx%d at %d bits, band %dx%d (%lu bytes, cap %lu)",
+             GetSystemMetrics(SM_CXSCREEN), sh, G.bpp, G.band_w, G.band_h,
+             (unsigned long)G.band_h * bytes, G.draw_cap);
+    return 1;
+}
+
+void draw_fonts_release(void)
+{
+    int i;
+    if (G.memdc)
+        SelectObject(G.memdc, GetStockObject(SYSTEM_FONT));
+    for (i = 0; i < SW_MAX_FONT_IDS; i++) {
+        if (G.fonts[i].h && !G.fonts[i].stock)
+            gdi_delete(G.fonts[i].h);
+        memset(&G.fonts[i], 0, sizeof(G.fonts[i]));
+    }
+}
+
+void draw_free(void)
+{
+    draw_fonts_release();
+    if (G.memdc) {
+        SelectObject(G.memdc, G.font_old);
+        SelectObject(G.memdc, G.band_old);
+        if (DeleteDC(G.memdc))
+            G.gdi_live--;
+        G.memdc = 0;
+    }
+    gdi_delete(G.band);
+    gdi_delete(G.rgn);
+    G.band = 0;
+    G.rgn = 0;
+}
+
+/* ----------------------------------------------------------------- fonts */
+
+static sww_font *font_get(sw_u16 id, const sw_font *f)
+{
+    sww_font *wf = &G.fonts[id - 1];
+    TEXTMETRICA tm;
+    HGDIOBJ old;
+    const char *family;
+    sw_u8 style = 0;
+    sw_i32 px;
+    if (wf->h)
+        return wf;
+    family = doc_face_family(f->face_id, &style);
+    px = f->strike ? (sw_i32)f->strike : sw_fx_round(f->size);
+    if (px < 1)
+        px = 1;
+    if (px > 2048)
+        px = 2048;
+    if (family)
+        wf->h = (HFONT)gdi_new(CreateFontA(-(int)px, 0, 0, 0, (style & 1) ? FW_BOLD : FW_NORMAL,
+                                           (style & 2) ? TRUE : FALSE, (f->decoration & 1) ? TRUE : FALSE,
+                                           (f->decoration & 2) ? TRUE : FALSE, ANSI_CHARSET,
+                                           OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                           NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                                           family));
+    if (wf->h) {
+        G.fonts_created++;
+    } else {
+        /* the run is still drawn at the server's positions */
+        wf->h = (HFONT)GetStockObject(ANSI_VAR_FONT);
+        wf->stock = 1;
+        log_line("font %u: CreateFont failed; a stock font is used", (unsigned)id);
+    }
+    old = SelectObject(G.memdc, wf->h);
+    GetTextMetricsA(G.memdc, &tm);
+    SelectObject(G.memdc, old);
+    /* rows and columns glyphs can reach, with a margin: culling only */
+    wf->above = tm.tmAscent + tm.tmHeight / 4 + 1;
+    wf->below = tm.tmDescent + tm.tmHeight / 4 + 1;
+    wf->margin = tm.tmMaxCharWidth + tm.tmOverhang + 2;
+    return wf;
+}
+
+/* --------------------------------------------------------------- helpers */
+
+static sw_drect band;   /* the viewport area being drawn */
+
+static void shift(sw_drect *d, sw_i32 ox, sw_i32 oy)
+{
+    d->x0 = sw_sat_add(d->x0, ox);
+    d->x1 = sw_sat_add(d->x1, ox);
+    sw_drect_offset(d, oy);
+}
+
+static void fill(const sw_drect *d, sw_u8 r, sw_u8 g, sw_u8 b)
+{
+    RECT rc;
+    rc.left = d->x0;
+    rc.top = d->y0;
+    rc.right = d->x1;
+    rc.bottom = d->y1;
+    SetBkColor(G.memdc, RGB(r, g, b));
+    ExtTextOutA(G.memdc, 0, 0, ETO_OPAQUE, &rc, "", 0, NULL);
+}
+
+static void fill_in(const sw_drect *d, const sw_drect *clip, sw_u8 r, sw_u8 g, sw_u8 b)
+{
+    sw_drect v;
+    if (sw_drect_intersect(d, clip, &v))
+        fill(&v, r, g, b);
+}
+
+/* The record's clip in viewport coordinates, within the band. */
+static int clip_of(const sw_rec *rec, sw_i32 ox, sw_i32 oy, sw_drect *out)
+{
+    const sw_rect *c = sw_rec_clip(rec);
+    sw_drect d;
+    if (!c) {
+        *out = band;
+        return 1;
+    }
+    sw_rect_device(c, &d);
+    shift(&d, ox, oy);
+    return sw_drect_intersect(&d, &band, out);
+}
+
+static int rows_visible(sw_i32 top, sw_i32 bottom, sw_i32 oy)
+{
+    return sw_sat_add(top, oy) < band.y1 && sw_sat_add(bottom, oy) > band.y0;
+}
+
+/* ---------------------------------------------------------------- records */
+
+static void draw_rect(const sw_rec *rec, sw_i32 ox, sw_i32 oy)
+{
+    const sw_rec_rect *b = (const sw_rec_rect *)sw_rec_body(rec);
+    sw_drect d, cl, s;
+    sw_rect_device(&b->bounds, &d);
+    shift(&d, ox, oy);
+    if (sw_drect_empty(&d) || !clip_of(rec, ox, oy, &cl))
+        return;
+    if (rec->flags & SW_RF_FILL)
+        fill_in(&d, &cl, b->r, b->g, b->b);
+    if (rec->flags & SW_RF_BORDERS) {
+        /* top, right, bottom, left (§9.3), inside the bounds */
+        const sw_rec_border *bd = sw_rec_borders(rec);
+        sw_i32 w[4];
+        int i;
+        for (i = 0; i < 4; i++)
+            w[i] = bd[i].style ? sw_border_px(bd[i].width) : 0;
+        if (w[0]) {
+            s = d;
+            s.y1 = sw_sat_add(d.y0, w[0]) < d.y1 ? sw_sat_add(d.y0, w[0]) : d.y1;
+            fill_in(&s, &cl, bd[0].r, bd[0].g, bd[0].b);
+        }
+        if (w[1]) {
+            s = d;
+            s.x0 = sw_sat_sub(d.x1, w[1]) > d.x0 ? sw_sat_sub(d.x1, w[1]) : d.x0;
+            fill_in(&s, &cl, bd[1].r, bd[1].g, bd[1].b);
+        }
+        if (w[2]) {
+            s = d;
+            s.y0 = sw_sat_sub(d.y1, w[2]) > d.y0 ? sw_sat_sub(d.y1, w[2]) : d.y0;
+            fill_in(&s, &cl, bd[2].r, bd[2].g, bd[2].b);
+        }
+        if (w[3]) {
+            s = d;
+            s.x1 = sw_sat_add(d.x0, w[3]) < d.x1 ? sw_sat_add(d.x0, w[3]) : d.x1;
+            fill_in(&s, &cl, bd[3].r, bd[3].g, bd[3].b);
+        }
+    }
+}
+
+static void draw_text(const sw_rec *rec, sw_i32 ox, sw_i32 oy)
+{
+    static INT dx[SWW_TEXT_PIECE];
+    const sw_rec_text *t = (const sw_rec_text *)sw_rec_body(rec);
+    const sw_font *f;
+    sww_font *wf;
+    sw_text_cursor c;
+    sw_drect cl;
+    sw_i32 top, bottom, base;
+    const sw_u8 *bytes = sw_rec_bytes(rec);
+    sw_u16 n, at = 0, i;
+    RECT rc;
+    UINT opt;
+    if (!G.charset_ok || t->font_id < 1 || t->font_id > SW_MAX_FONT_IDS)
+        return;
+    f = &G.s->fonts[t->font_id - 1];
+    if (!f->defined || !(wf = font_get(t->font_id, f)))
+        return;
+    if (!sw_text_rows(rec, wf->above, wf->below, &top, &bottom) || !rows_visible(top, bottom, oy)
+        || !clip_of(rec, ox, oy, &cl)) {
+        G.culled_records++;
+        return;
+    }
+    G.drawn_records++;
+    base = sw_sat_add(sw_fx_round(t->baseline), oy);
+    SelectObject(G.memdc, wf->h);
+    SetTextColor(G.memdc, RGB(t->r, t->g, t->b));
+    rc.left = cl.x0;
+    rc.top = cl.y0;
+    rc.right = cl.x1;
+    rc.bottom = cl.y1;
+    opt = sw_rec_clip(rec) ? ETO_CLIPPED : 0;
+    sw_text_begin(&c, rec, f);
+    for (;;) {
+        sw_i32 x = sw_sat_add(c.x, ox), pos = 0, lo = 0, hi = 0;
+        n = sw_text_next(&c, (sw_i32 *)dx, SWW_TEXT_PIECE);
+        if (n == 0)
+            break;
+        for (i = 0; i < n; i++) {
+            pos = sw_sat_add(pos, dx[i]);
+            if (pos < lo)
+                lo = pos;
+            if (pos > hi)
+                hi = pos;
+        }
+        /* draw the piece if its glyphs can reach the band; its own extent
+           and its origin stay well within 16-bit GDI coordinates */
+        if (sw_sat_add(x, sw_sat_add(hi, wf->margin)) > cl.x0
+            && sw_sat_sub(sw_sat_add(x, lo), wf->margin) < cl.x1
+            && x > -30000L && x < 30000L && hi - lo < 30000L) {
+            ExtTextOutA(G.memdc, (int)x, (int)base, opt, opt ? &rc : NULL,
+                        (LPCSTR)(bytes + at), n, dx);
+            G.text_pieces++;
+        }
+        at = (sw_u16)(at + n);   /* single-byte charset: one byte per character */
+    }
+}
+
+static void placeholder(const sw_drect *d, const sw_drect *v)
+{
+    sw_drect s;
+    fill(v, 192, 192, 192);
+    s = *d;
+    s.y1 = d->y0 + 1;
+    fill_in(&s, v, 128, 128, 128);
+    s = *d;
+    s.y0 = d->y1 - 1;
+    fill_in(&s, v, 128, 128, 128);
+    s = *d;
+    s.x1 = d->x0 + 1;
+    fill_in(&s, v, 128, 128, 128);
+    s = *d;
+    s.x0 = d->x1 - 1;
+    fill_in(&s, v, 128, 128, 128);
+}
+
+static int image_bits(sw_u8 format)
+{
+    switch (format) {
+    case SW_PF_PAL8: return 8;
+    case SW_PF_RGB555: return 16;   /* a 16-bit BI_RGB DIB is 5-5-5 (D-035) */
+    case SW_PF_RGB888: return 24;
+    }
+    return 0;   /* RGB565 is not declared by this client: placeholder */
+}
+
+/* floor(a * b / c) for a, b >= 0 and c > 0, without overflow */
+static int muldiv_floor(sw_i32 a, sw_i32 b, sw_i32 c)
+{
+    int q = MulDiv((int)a, (int)b, (int)c);
+    if (q < 0)
+        return 0;
+    while (q > 0 && (sw_i32)MulDiv(q, (int)c, (int)b) > a)
+        q--;
+    return q;
+}
+
+static int muldiv_ceil(sw_i32 a, sw_i32 b, sw_i32 c, int max)
+{
+    int q = MulDiv((int)a, (int)b, (int)c);
+    if (q < 0 || q > max)
+        return max;
+    while (q < max && (sw_i32)MulDiv(q, (int)c, (int)b) < a)
+        q++;
+    return q;
+}
+
+static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area)
+{
+    const sw_rec_image *b = (const sw_rec_image *)sw_rec_body(rec);
+    const sw_image *im;
+    sw_drect d, cl, v;
+    sw_i32 dw, dh, iw, ih;
+    sw_u32 stride;
+    int bits;
+    const sw_u8 *pix;
+    sw_rect_device(&b->dest, &d);
+    shift(&d, ox, oy);
+    if (sw_drect_empty(&d) || !clip_of(rec, ox, oy, &cl) || !sw_drect_intersect(&d, &cl, &v)) {
+        G.culled_records++;
+        return;
+    }
+    G.drawn_records++;
+    im = sw_session_image(G.s, b->image_id);
+    bits = im ? image_bits(im->format) : 0;
+    dw = sw_sat_sub(d.x1, d.x0);
+    dh = sw_sat_sub(d.y1, d.y0);
+    if (!im || !im->complete || !im->handle || !bits || dw <= 0 || dh <= 0
+        || dw == 0x7FFFFFFFL || dh == 0x7FFFFFFFL) {
+        placeholder(&d, &v);
+        return;
+    }
+    iw = im->width;
+    ih = im->height;
+    stride = ((sw_u32)iw * (sw_u32)bits + 31) / 32 * 4;
+    pix = (const sw_u8 *)im->handle;
+    bmi.h.biWidth = iw;
+    bmi.h.biBitCount = (WORD)bits;
+    bmi.h.biClrUsed = bits == 8 ? 256 : 0;
+    if (bits == 8)
+        memcpy(bmi.pal, pal8, sizeof(pal8));
+    if (dw == iw && dh == ih) {
+        /* 1:1: the visible rows, as a slice of the bottom-up block */
+        sw_i32 ty0 = v.y0 - d.y0, ty1 = v.y1 - d.y0;
+        bmi.h.biHeight = ty1 - ty0;
+        SetDIBitsToDevice(G.memdc, (int)v.x0, (int)v.y0, (DWORD)(v.x1 - v.x0), (DWORD)(ty1 - ty0),
+                          (int)(v.x0 - d.x0), 0, 0, (UINT)(ty1 - ty0),
+                          pix + (sw_u32)(ih - ty1) * stride, (BITMAPINFO *)&bmi, DIB_RGB_COLORS);
+    } else {
+        /* stretched: the source rows and columns that cover the visible part,
+           to their place in the destination, clipped to it */
+        int sx0 = muldiv_floor(v.x0 - d.x0, iw, dw), sx1 = muldiv_ceil(v.x1 - d.x0, iw, dw, iw);
+        int sy0 = muldiv_floor(v.y0 - d.y0, ih, dh), sy1 = muldiv_ceil(v.y1 - d.y0, ih, dh, ih);
+        sw_i32 ex0 = d.x0 + MulDiv(sx0, (int)dw, (int)iw), ex1 = d.x0 + MulDiv(sx1, (int)dw, (int)iw);
+        sw_i32 ey0 = d.y0 + MulDiv(sy0, (int)dh, (int)ih), ey1 = d.y0 + MulDiv(sy1, (int)dh, (int)ih);
+        if (sx1 <= sx0 || sy1 <= sy0)
+            return;
+        bmi.h.biHeight = sy1 - sy0;
+        SetRectRgn(G.rgn, (int)(v.x0 - area->left), (int)(v.y0 - area->top),
+                   (int)(v.x1 - area->left), (int)(v.y1 - area->top));
+        SelectClipRgn(G.memdc, G.rgn);
+        StretchDIBits(G.memdc, (int)ex0, (int)ey0, (int)(ex1 - ex0), (int)(ey1 - ey0), sx0, 0,
+                      sx1 - sx0, sy1 - sy0, pix + (sw_u32)(ih - sy1) * stride,
+                      (BITMAPINFO *)&bmi, DIB_RGB_COLORS, SRCCOPY);
+        SelectClipRgn(G.memdc, NULL);
+    }
+}
+
+/* ----------------------------------------------------------------- paint */
+
+/* Draws the viewport area *r (at most one band) into the memory DC, whose
+ * origin is moved so that GDI coordinates are viewport coordinates. */
+void draw_area(const RECT *r)
+{
+    const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
+    const sw_rec *rec;
+    sw_iter it;
+    sw_i32 top, bottom;
+    SetViewportOrgEx(G.memdc, -r->left, -r->top, NULL);
+    band.x0 = r->left;
+    band.y0 = r->top;
+    band.x1 = r->right;
+    band.y1 = r->bottom;
+    if (!d) {
+        fill(&band, 128, 128, 128);
+        return;
+    }
+    /* the canvas color covers the viewport (§9.1) */
+    fill(&band, d->background.r, d->background.g, d->background.b);
+    for (rec = sw_doc_first(d, &it); rec; rec = sw_doc_next(&it)) {
+        sw_i32 oy, ox = -G.sx;
+        if (rec->type != SW_REC_RECT && rec->type != SW_REC_TEXT && rec->type != SW_REC_IMAGE)
+            continue;
+        oy = sw_layer_offset(d, rec->layer, G.sy);
+        if (rec->type == SW_REC_TEXT) {
+            draw_text(rec, ox, oy);
+            continue;
+        }
+        if (!sw_rec_rows(rec, &top, &bottom) || !rows_visible(top, bottom, oy)) {
+            G.culled_records++;
+            continue;
+        }
+        if (rec->type == SW_REC_RECT) {
+            G.drawn_records++;
+            draw_rect(rec, ox, oy);
+        } else {
+            draw_image(rec, ox, oy, r);
+        }
+    }
+}
+
+void draw_paint(HDC hdc, const RECT *rc)
+{
+    RECT a;
+    int x, y;
+    G.drawn_records = G.culled_records = G.text_pieces = G.bands = 0;
+    for (y = rc->top; y < rc->bottom; y += G.band_h) {
+        for (x = rc->left; x < rc->right; x += G.band_w) {
+            a.left = x;
+            a.top = y;
+            a.right = x + G.band_w < rc->right ? x + G.band_w : rc->right;
+            a.bottom = y + G.band_h < rc->bottom ? y + G.band_h : rc->bottom;
+            draw_area(&a);
+            BitBlt(hdc, a.left, a.top, a.right - a.left, a.bottom - a.top, G.memdc, a.left, a.top,
+                   SRCCOPY);
+            G.bands++;
+        }
+    }
+}
