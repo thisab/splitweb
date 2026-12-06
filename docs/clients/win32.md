@@ -240,6 +240,45 @@ reconnects with a new session.
 
 ![The synthetic page over TCP](img/win32-network-page.png)
 
+## Downloads (protocol 1.1)
+
+*Specified (PROTOCOL.md §10.8, D-087); implemented in phase C of milestone 2.5c.*
+
+- **No silent saves.** Every `DOWNLOAD_OFFER` opens the Save dialog
+  (`GetSaveFileNameA`, with `OFN_OVERWRITEPROMPT`), after the decoder has returned to the
+  message loop, never from inside it. The user chooses the destination; cancelling the
+  dialog declines the offer. A known size of 4 GiB or more is declined without a dialog.
+- **Suggested name.** The `filename` of the offer is only the dialog's default, cleaned
+  as follows:
+  1. Keep only what follows the last `\`, `/` or `:` (no path components).
+  2. Replace control characters and `" * < > ? |` with `_`; keep bytes 0x80–0xFF only
+     when the system's ANSI code page is 1252, the session charset, and replace them
+     otherwise.
+  3. Remove leading spaces and trailing dots and spaces.
+  4. Reject reserved device names: `CON`, `PRN`, `AUX`, `NUL`, `CLOCK$`, `COM1`–`COM9`
+     and `LPT1`–`LPT9`, in any case, alone or with an extension (the part before the
+     first dot is compared).
+  5. Shorten to at most 200 bytes, keeping the extension.
+
+  If nothing valid remains, the default is `download.bin`. The name the user then types
+  is the user's choice. These rules are implemented in Splitweb itself.
+- **Partial file.** Data is written to a new file next to the destination, created with
+  `CREATE_NEW` under a unique name, so no existing file is ever overwritten. Writes are
+  small and synchronous; credit is granted only for bytes written (16 KiB initial, topped
+  up after each 8 KiB).
+- **Completion.** If the destination does not exist, the partial file is renamed to it
+  with `MoveFile`. If it exists (the user confirmed overwriting), it is first moved aside
+  to a unique name, the partial file is moved into place and the old file is deleted. If a
+  step fails, what can be undone is undone, and the downloaded data stays in the partial
+  file, which is reported. `MoveFileEx` is not implemented on Windows 95 and 98, and
+  `ReplaceFile` does not exist there.
+- **Cancellation and failure.** A cancellation by the user deletes the partial file that
+  this download created, and nothing else. A write failure or a lost connection keeps
+  the partial file and reports it as incomplete. There is no resume.
+- Downloaded files are never opened or executed by the client.
+- Memory: the download state is constant in size; data goes from the input buffer to
+  the file without another copy, and nothing grows with the size of the file.
+
 ## Memory
 
 - Display tree: records in blocks allocated as the document grows, within the

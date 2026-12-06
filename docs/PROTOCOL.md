@@ -1,4 +1,4 @@
-# Splitweb display protocol, version 1.0
+# Splitweb display protocol, version 1.1
 
 This document is the normative specification of the wire protocol between a Splitweb
 server, which runs a web engine and owns page state, and a Splitweb client, which draws a
@@ -18,6 +18,12 @@ or limitation, and the evidence and rationale are recorded in `docs/DECISIONS.md
 Wire semantics never change silently, and the expected results in `protocol/vectors/` are
 never adjusted merely to match an implementation.
 
+**Version 1.1** (D-080, D-087) adds two negotiated features under the minor-version rules
+of §6.2: NAVIGATION_CONTROLS (`FORWARD`, `RELOAD`, `STOP`, §10.7) and DOWNLOADS
+(server-mediated file transfers, §10.8). Nothing defined in 1.0 changes. A session that
+negotiates 1.0, or 1.1 without these features, behaves exactly as 1.0. Additions of 1.1
+are marked **(1.1)**; everything else is 1.0.
+
 ## 0. Conventions
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT",
@@ -28,7 +34,8 @@ all capitals, as shown here.
 "Peer" means either end of the connection. Hexadecimal numbers are written `0x…`. Sizes are
 in bytes unless stated otherwise.
 
-Primitive types: `u8`, `u16`, `u32` (unsigned), `i32` (two's complement); all multi-byte
+Primitive types: `u8`, `u16`, `u32`, `u64` (unsigned; `u64` from 1.1), `i32` (two's
+complement); all multi-byte
 integers are **little-endian**. Messages are serialized field by field, with no implicit
 padding. `bstr8` is a `u8` length followed by that many bytes; `bstr16` likewise with a
 `u16` length. `fx` and `ufx16` are defined in §2.2, `color` and `fxrect` in §9.2.
@@ -321,9 +328,17 @@ NOT use a feature that is not enabled.
 | 3 | IMAGE_STRETCH | a `DRAW_IMAGE` destination may differ from the image size (§9.3) |
 | 4 | IMPLICIT_ADVANCES | `TEXT` may omit advances and refer to the client's advance table (§9.3) |
 | 5 | DEGRADED_TEXT | the client accepts degraded rendering of incompatible text (§8.3) |
-| 6–0x6FFF | reserved | |
+| 6 | NAVIGATION_CONTROLS (1.1) | the client may send `FORWARD`, `RELOAD` and `STOP` (§10.7) |
+| 7 | DOWNLOADS (1.1) | the server may offer downloads; both peers send the download messages (§10.8) |
+| 8–0x6FFF | reserved | |
 | 0x7000–0x7FFF | platform-specific | |
 | 0x8000–0xFFFE | experimental | |
+
+- A `HELLO_ACK` that enables a feature the client did not list in `HELLO` is a
+  `PROTOCOL_VIOLATION`. A server MUST NOT enable a feature defined after the negotiated
+  version (§6.2).
+- (1.1) A client MUST NOT list a feature defined in 1.1 in `HELLO` unless it has
+  received a server preamble with status 0 and minor ≥ 1 (§6.4).
 
 ## 6. Connection, versions and handshake
 
@@ -391,7 +406,8 @@ channel provides none of the properties above.
 
 ### 6.2 Versions
 
-The protocol version is `major.minor`. This document defines **1.0**.
+The protocol version is `major.minor`. This document defines **1.1**; what it does not
+mark (1.1) is 1.0.
 
 - A **minor** version MAY add optional messages, TLV types, TLV fields at the end of an
   entry, features, error codes and values in ranges marked reserved. It MUST NOT change the
@@ -431,6 +447,9 @@ Server → client, 8 bytes, plus a reason when refusing:
   It SHOULD close a connection whose preamble has not arrived within 10 seconds.
 - A client that receives a wrong magic MUST close the connection and report that the peer
   is not a Splitweb server.
+- A client that receives status 0 with a major other than its own, or with a minor
+  greater than the one it sent, MUST close the connection: the server accepted a version
+  the client did not offer.
 - After both preambles with status 0, each direction carries only frames.
 
 ### 6.4 HELLO and HELLO_ACK
@@ -440,6 +459,13 @@ The first frame from the client MUST be `HELLO`. The server answers `HELLO_ACK`,
 example, no charset or pixel format in common).
 
 **HELLO** (`0x0101`, C → S): the payload is a TLV list (§5).
+
+The client MAY send `HELLO` right after its preamble, before the server preamble arrives,
+or wait for the server preamble. (1.1) Before the server preamble the client does not
+know the negotiated version, and a 1.0 server does not know the features of 1.1, so a
+client that sends `HELLO` first MUST list only features defined in 1.0. A client that
+wants a 1.1 feature sends `HELLO` after a server preamble with status 0 and minor ≥ 1,
+which costs one round trip when connecting.
 
 **HELLO_ACK** (`0x0201`, S → C):
 
@@ -477,6 +503,9 @@ u8  payload[length]
   extends to the end of the payload), is a `PROTOCOL_VIOLATION` (fatal).
 - A known message sent in the wrong direction, or in the wrong state (§9.1), is a
   `PROTOCOL_VIOLATION`.
+- (1.1) A message of a feature that the session has not enabled is a message in the
+  wrong state: `PROTOCOL_VIOLATION`. A peer that does not implement the version that
+  defines it reports `UNSUPPORTED_MESSAGE` instead. Both are fatal.
 
 ### 7.2 Opcode ranges
 
@@ -507,10 +536,19 @@ u8  payload[length]
 | 0x0104 | RESIZE | C → S | §10.4 |
 | 0x0105 | BACK | C → S | §10.4 |
 | 0x0106 | CLIENT_ERROR | C → S | §10.6 |
+| 0x0107 | FORWARD | C → S, feature 6 (1.1) | §10.7 |
+| 0x0108 | RELOAD | C → S, feature 6 (1.1) | §10.7 |
+| 0x0109 | STOP | C → S, feature 6 (1.1) | §10.7 |
+| 0x010A | DOWNLOAD_ACCEPT | C → S, feature 7 (1.1) | §10.8 |
+| 0x010B | DOWNLOAD_CREDIT | C → S, feature 7 (1.1) | §10.8 |
+| 0x010C | DOWNLOAD_CANCEL | C → S, feature 7 (1.1) | §10.8 |
 | 0x0201 | HELLO_ACK | S → C | §6.4 |
 | 0x0202 | BEGIN_DOCUMENT | S → C | §9.1 |
 | 0x0203 | END_DOCUMENT | S → C | §9.1 |
 | 0x0204 | ERROR | S → C | §10.6 |
+| 0x0205 | DOWNLOAD_OFFER | S → C, feature 7 (1.1) | §10.8 |
+| 0x0206 | DOWNLOAD_DATA | S → C, feature 7 (1.1) | §10.8 |
+| 0x0207 | DOWNLOAD_END | S → C, feature 7 (1.1) | §10.8 |
 | 0x0301 | RECT | S → C | §9.3 |
 | 0x0302 | TEXT | S → C | §9.3 |
 | 0x0303 | DRAW_IMAGE | S → C | §9.3 |
@@ -597,7 +635,8 @@ END_DOCUMENT
 - Objects (`0x03xx` and `0x83xx`) MUST be sent in non-decreasing `paint_order`; clients MAY
   rely on this and append without sorting.
 - Outside a document the server sends only `HELLO_ACK`, `ERROR`, `PING`, `PONG`,
-  `FREE_IMAGE` and optional messages. Inside a document only the frames above, `PING`,
+  `FREE_IMAGE`, optional messages and, (1.1) with DOWNLOADS, `DOWNLOAD_OFFER`,
+  `DOWNLOAD_DATA` and `DOWNLOAD_END`. Download messages never appear inside a document. Inside a document only the frames above, `PING`,
   `PONG`, optional messages and a fatal `ERROR` may appear. Documents do not nest.
 - The client MAY keep showing the previous document until `END_DOCUMENT`, or render
   progressively; after `END_DOCUMENT` it MUST show exactly the new document. A connection
@@ -852,6 +891,195 @@ The server manages the client's image cache:
 A non-fatal `ERROR` MUST NOT appear inside a document. Receivers MUST handle unknown codes
 according to `fatal`.
 
+### 10.7 Navigation controls (1.1)
+
+Only with the NAVIGATION_CONTROLS feature. All three messages have an empty payload.
+
+The server owns the session history. `NAVIGATE`, and navigations that follow a `CLICK` or
+that the page starts itself, create entries; a new entry made from an entry that is not
+the last drops the entries after it. The client keeps no history.
+
+- **FORWARD** (`0x0107`): session history forward, the counterpart of `BACK` (§10.4). The
+  answer is a new document or a non-fatal `ERROR`. It is ignored when there is no next
+  entry. `BACK` keeps its 1.0 meaning.
+- **RELOAD** (`0x0108`): the server loads and lays out again the history entry of the
+  latest document it has sent, without creating an entry. A navigation in progress is
+  abandoned first. The answer is a new document, whose `url` is the effective URL (it
+  may differ after a redirect), or a non-fatal `ERROR`. It is ignored when no document
+  has been sent.
+- **STOP** (`0x0109`): the server stops loading and abandons every request it has not
+  yet answered.
+  - A document whose `BEGIN_DOCUMENT` has been sent is always completed with
+    `END_DOCUMENT`: its cost is announced and its frames cannot be withdrawn.
+  - A document not yet begun is not sent, with one exception: if the state the server
+    would display now differs from the last document it sent (a navigation committed and
+    partly loaded, or a layout for another viewport width), it sends one document of
+    that state, as after `LOAD_TIMEOUT`. Otherwise `STOP` has no answer.
+  - It is ignored when nothing is in progress.
+
+The client processes every frame that arrives after `STOP`, `RELOAD` or a navigation
+request; nothing in transit is discarded. A `CLICK` on a document that has since been
+replaced is ignored by its revision (§10.3). The URL a client shows as the current one is
+the `url` of the document it shows; a client MUST NOT present a URL it requested as the
+current one before a document with that URL arrives.
+
+None of the navigation messages, nor the replacement of a document, affects a download
+(§10.8).
+
+### 10.8 Downloads (1.1)
+
+Only with the DOWNLOADS feature. The server's browser obtains the file; the client never
+contacts the web site. The transfer shares the session's connection with documents, and
+the client controls it with byte credits.
+
+#### 10.8.1 Messages
+
+**DOWNLOAD_OFFER** (`0x0205`, S → C):
+
+| Field | Type | Meaning |
+|---|---|---|
+| download_id | `u32` | ≠ 0, greater than every earlier `download_id` of the session |
+| flags | `u8` | bit 0 SIZE_KNOWN; others 0 |
+| reserved | `u8` | 0 |
+| size | `u64` | the file size in bytes if SIZE_KNOWN, else 0 |
+| filename | `bstr16` (charset) | suggested file name, at most 255 bytes, may be empty; unrepresentable characters replaced by `?` |
+| url | `bstr16` (ascii) | the file's URL, for display only, at most 1024 bytes, encoded as `BEGIN_DOCUMENT.url` |
+
+**DOWNLOAD_ACCEPT** (`0x010A`, C → S): `u32 download_id`, `u32 credit` (≥ 1),
+`u64 max_size` (the largest file the client accepts).
+
+**DOWNLOAD_CREDIT** (`0x010B`, C → S): `u32 download_id`, `u32 credit` (≥ 1).
+
+**DOWNLOAD_CANCEL** (`0x010C`, C → S): `u32 download_id`, `u8 reason`, `u8 reserved`.
+Reasons: 1 REJECTED (the offer was declined), 2 USER (cancelled by the user),
+3 WRITE_FAILED, 4 TOO_LARGE, 5 OTHER; 0 is invalid; 6–0xFF are reserved and are treated
+as OTHER. The reason is for logs; the server acts the same for every reason.
+
+**DOWNLOAD_DATA** (`0x0206`, S → C): `u32 download_id`, `u64 offset`, then data to the
+end of the payload (at least 1 byte). A frame holds at most `max_message − 18` bytes of
+data (§7.1); the server SHOULD send at most 8192.
+
+**DOWNLOAD_END** (`0x0207`, S → C):
+
+| Field | Type | Meaning |
+|---|---|---|
+| download_id | `u32` | the open download |
+| status | `u8` | 0 COMPLETE, 1 CANCELLED, 2 FAILED, 3 TOO_LARGE; 4–0xFF reserved, treated as FAILED |
+| reserved | `u8` | 0 |
+| total | `u64` | bytes sent in `DOWNLOAD_DATA` for this download |
+| message | `bstr16` (ascii) | human-readable reason, at most 256 bytes, may be empty |
+
+FAILED covers every failure on the server's side, including an offer that expired.
+TOO_LARGE means the file would exceed `max_size`.
+
+#### 10.8.2 Ordering
+
+- A download is **open** from its `DOWNLOAD_OFFER` until its `DOWNLOAD_END`. At most one
+  download is open at a time: the server sends an offer only after the `DOWNLOAD_END` of
+  the previous one. Every offer is closed by exactly one `DOWNLOAD_END`, also when the
+  client declines it.
+- Download messages from the server appear only outside documents (§9.1). The client may
+  send its download messages at any time after `HELLO_ACK`.
+- `DOWNLOAD_DATA` frames of a download arrive in order and contiguous from offset 0, and
+  all of them before its `DOWNLOAD_END`. `download_id` values are never reused in a
+  session, so no frame of a closed download can be taken for a later one.
+- The client sends `DOWNLOAD_ACCEPT` at most once per download, before any
+  `DOWNLOAD_CREDIT`, and `DOWNLOAD_CANCEL` at most once. It sends nothing for a download
+  after receiving its `DOWNLOAD_END`, and no `DOWNLOAD_CREDIT` after its
+  `DOWNLOAD_CANCEL`.
+- A lost connection ends the download on both sides. There is no resume; a new session
+  starts with no download.
+
+#### 10.8.3 Flow control
+
+For the open download, let **G** be the sum of the credits granted (`DOWNLOAD_ACCEPT` and
+every `DOWNLOAD_CREDIT`) and **R** the number of data bytes sent in `DOWNLOAD_DATA`, as
+seen by each peer. Both are 64-bit quantities, computed exactly.
+
+- The server MUST NOT send data beyond the credit: always R ≤ G.
+- The client MUST NOT grant a credit that makes G − R exceed 2³² − 1, or G exceed
+  2⁶⁴ − 1. The server MUST treat such a credit as a `PROTOCOL_VIOLATION`.
+- The credit of `DOWNLOAD_ACCEPT` is the only credit not backed by data. The client
+  grants `DOWNLOAD_CREDIT` only for bytes it has stored (for example, written to disk), so
+  G − R never exceeds the initial credit.
+- R never exceeds `size` when SIZE_KNOWN is set, nor `max_size`. The client MUST NOT
+  accept an offer whose known `size` exceeds its `max_size`. When the file turns out
+  larger than `max_size` (its size unknown, or wrongly announced), the server sends no
+  data beyond `max_size` and closes the download with TOO_LARGE. When the data differs
+  from a known `size` in any other way, it closes it with FAILED.
+
+**Transmission.** The server gives interactive frames (documents, `PING`, `PONG`,
+`ERROR`) priority over download data: it builds a `DOWNLOAD_DATA` frame only when no
+other frame is waiting to be sent, so a document waits behind at most one queued data
+frame. The data it holds queued is bounded by G − R. Frames are never split or
+interleaved. This bounds the queue but does not remove head-of-line blocking in TCP:
+data already in socket buffers or on the network arrives before a later document, and
+G − R bounds that amount. The client chooses its credit with this in mind.
+
+**Offers.** The server SHOULD keep an offer that the client has not answered open for at
+least 5 minutes, since the user chooses a destination meanwhile.
+
+#### 10.8.4 States
+
+The client's state for the open download:
+
+| State | Event | Next state |
+|---|---|---|
+| IDLE | `DOWNLOAD_OFFER` | OFFERED |
+| OFFERED | `DOWNLOAD_ACCEPT` sent | ACTIVE |
+| OFFERED | `DOWNLOAD_CANCEL` sent | CANCELLING |
+| OFFERED | `DOWNLOAD_END`, any status, `total` = 0 (the server withdrew the offer) | IDLE |
+| ACTIVE | `DOWNLOAD_DATA` | ACTIVE: the data is stored, then credit is granted |
+| ACTIVE | `DOWNLOAD_CANCEL` sent (by the user, after a write failure, or at a limit) | CANCELLING |
+| ACTIVE | `DOWNLOAD_END` COMPLETE | IDLE: the file is complete |
+| ACTIVE | `DOWNLOAD_END`, other status | IDLE: the transfer failed |
+| CANCELLING | `DOWNLOAD_DATA` | CANCELLING: checked, then discarded; no credit |
+| CANCELLING | `DOWNLOAD_END`, **any status** | IDLE: the cancellation is complete |
+| any | connection lost | IDLE: the transfer failed |
+
+A `DOWNLOAD_END` that crosses a `DOWNLOAD_CANCEL` is a valid end, whatever its status:
+the server may have finished, failed or cancelled before the cancellation reached it. The
+client completes its cancellation in every case, because it discarded the data that
+arrived after it.
+
+The server's state for a download is OFFERED, ACTIVE or CLOSED:
+- `DOWNLOAD_ACCEPT` for the open offer makes it ACTIVE. If SIZE_KNOWN is set and `size`
+  exceeds `max_size`, the server closes it with TOO_LARGE.
+- `DOWNLOAD_CANCEL` for the open download closes it: the server stops, discards the
+  download frames queued and not yet written to the connection, and sends
+  `DOWNLOAD_END` CANCELLED with the bytes actually sent as `total`.
+- The server may close a download with FAILED at any time.
+- `DOWNLOAD_ACCEPT`, `DOWNLOAD_CREDIT` and `DOWNLOAD_CANCEL` for a closed download are
+  ignored: they crossed its `DOWNLOAD_END`. A `download_id` that is 0 or was never
+  offered, a second `DOWNLOAD_ACCEPT`, and a `DOWNLOAD_CREDIT` before `DOWNLOAD_ACCEPT`
+  are `PROTOCOL_VIOLATION`s.
+
+#### 10.8.5 Validation by the client
+
+Each of these is a `PROTOCOL_VIOLATION`:
+- `DOWNLOAD_OFFER` while a download is open, or with a `download_id` that is 0 or not
+  greater than every earlier one; reserved bits set; SIZE_KNOWN clear and `size` ≠ 0;
+  `filename` or `url` over its length limit;
+- `DOWNLOAD_DATA` when no download is ACTIVE or CANCELLING, with another `download_id`,
+  with `offset` ≠ R, or that would make R exceed G, `size` (if known) or `max_size`;
+- `DOWNLOAD_END` when no download is open, with another `download_id`, with `total` ≠ R,
+  or with status COMPLETE, SIZE_KNOWN and `total` ≠ `size`; in OFFERED, `total` ≠ 0.
+
+Because all data of a download precedes its `DOWNLOAD_END` on one ordered stream,
+`total` equals R in every state, including CANCELLING.
+
+A client MAY decline any offer, for example one whose known `size` it cannot store
+(`DOWNLOAD_CANCEL` TOO_LARGE); that is not an error.
+
+#### 10.8.6 Files
+
+- The suggested `filename` is untrusted. A client MUST NOT use it as a path, and MUST let
+  the user choose or confirm the destination before it stores anything.
+- A client MUST NOT open or execute a file because it was downloaded.
+- The server passes the file on as it obtained it, and does not inspect its content.
+
+How a client stores files is described in its profile (`docs/clients/`).
+
 ## 11. Conformance
 
 `protocol/vectors/` holds byte streams with their expected decoding. Each vector `NN_name`
@@ -859,6 +1087,10 @@ has a source (`.vec`, assembled by `protocol/tools/vecasm.py`, which knows only 
 encodings), the bytes (`.bin`) and the expected canonical description (`.txt`). The source's
 first line gives the direction, whether the stream starts with a preamble, and the
 receiver's session parameters (limits, charset, pixel format, features, palette size).
+
+(1.1) The metadata of a 1.1 vector also gives the negotiated version and, for a download
+vector in the server-to-client direction, the credit the client granted, which the stream
+itself does not carry.
 
 A decoder conforms when its canonical description of every `.bin` equals the `.txt`.
 Negative vectors list the problems a conforming checker reports. A conforming client also

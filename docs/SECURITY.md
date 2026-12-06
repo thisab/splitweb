@@ -241,3 +241,15 @@ evaluation, not assumed.
 
 The outcome is recorded in `DECISIONS.md`, and `PROTOCOL.md` then names the channel
 profile in §6.1.
+
+## 7. Downloaded files
+
+Protocol 1.1 lets the server pass files to the client (PROTOCOL.md §10.8, D-081, D-087).
+The secure channel protects a file in transit and nothing more:
+- **The server does not inspect downloaded content.** It obtains the file with the
+  user's browser session and passes the bytes on unchanged: no scanning, filtering or
+  conversion. A downloaded file is as trustworthy as the web site it came from.
+- The suggested file name comes from the web site and the server, and is untrusted. The
+  client never uses it as a path; it only proposes a cleaned-up name in the save dialog.
+- Nothing is saved without the user: every offer asks for a destination, and the client
+  never opens or executes a downloaded file.

@@ -2290,3 +2290,71 @@ single-threaded and leave the message loop in control of how much work one messa
 yielding to waiting input and bounding each call keep the window responsive on slow
 links. Reporting every failure and never falling back keeps the security property of
 §6.1: the plaintext channel is used only when both ends were told to use it.
+
+## D-087 · 2026-12-06 · Protocol 1.1 specification: navigation controls and downloads
+
+**Decision.** `PROTOCOL.md` becomes version 1.1, which specifies D-080 and D-081 without
+changing anything defined in 1.0:
+- **Negotiation.** Features 6 NAVIGATION_CONTROLS and 7 DOWNLOADS, independent of each
+  other. A client lists a 1.1 feature in `HELLO` only after a server preamble that
+  negotiates minor ≥ 1, so a client that wants 1.1 sends `HELLO` after the server
+  preamble rather than with its own. A server never enables a feature the client did not
+  offer or one defined after the negotiated version. A client closes a connection whose
+  server preamble accepts a minor higher than the one it sent. A message of a feature
+  that is not enabled is a `PROTOCOL_VIOLATION`. No new error codes, TLV types or limits;
+  a `u64` primitive type.
+- **Opcodes**, all critical, in the existing ranges: `FORWARD` 0x0107, `RELOAD` 0x0108,
+  `STOP` 0x0109, `DOWNLOAD_ACCEPT` 0x010A, `DOWNLOAD_CREDIT` 0x010B, `DOWNLOAD_CANCEL`
+  0x010C; `DOWNLOAD_OFFER` 0x0205, `DOWNLOAD_DATA` 0x0206, `DOWNLOAD_END` 0x0207.
+- **Navigation.** No history-state message and no navigation identifiers. `FORWARD`
+  mirrors `BACK`, which keeps its 1.0 meaning: both are ignored without an entry.
+  `RELOAD` reloads the entry of the latest document sent. `STOP` abandons unanswered
+  requests; a document already begun is always completed, and one document of the
+  current state follows only if it differs from the last one sent. The URL shown as
+  current is always that of the document shown. Navigation never affects a download.
+- **Downloads.** One open download, from offer to end; every offer, also a declined one,
+  is closed by exactly one `DOWNLOAD_END`; ids increase and are never reused. Server
+  download messages appear only between documents. `DOWNLOAD_DATA` carries a 64-bit
+  offset and is streamed through the decoder as chunk events, like `IMAGE_DATA`, with no
+  frame-sized buffer, and independently of the image cache. The client's `max_size` in
+  `DOWNLOAD_ACCEPT` bounds a file of unknown size: the server stops at it with TOO_LARGE,
+  so a transfer cannot stall waiting for credit.
+- **Flow control.** G (credits granted) and R (bytes sent), 64-bit and exact: R ≤ G,
+  G − R ≤ 2³² − 1. Only the initial credit is not backed by stored data. The server
+  builds a data frame only when no interactive frame is waiting, and should send at most
+  8 KiB of data per frame.
+- **Races.** In CANCELLING every `DOWNLOAD_END` status is a valid end, and data that
+  arrives is checked and discarded. Client messages for a closed download are ignored by
+  the server. `total` equals the bytes received in every state.
+- **Win32 client.** Initial credit 16 KiB, topped up after each 8 KiB written;
+  `max_size` 2³² − 1, and a known size above it is declined without a dialog. Every
+  offer opens the Save dialog; the suggested name is only its default, cleaned by the
+  rules in `docs/clients/win32.md` (implemented in Splitweb, not taken from another
+  project). The server keeps an unanswered offer open for at least 5 minutes. An
+  existing destination is replaced by moving it aside to a unique name, moving the
+  partial file into place and deleting the old file; a failed step is undone where
+  possible, and the partial file is kept and reported. `MoveFileEx` is exported by
+  Windows 95 and 98 but not implemented there, and `ReplaceFile` does not exist, so
+  `MoveFile`, which fails when the target exists, is the only primitive used.
+- **Security.** The server does not inspect downloaded content (`docs/SECURITY.md` §7).
+
+**Alternatives.** `HELLO` sent with the preamble, with 1.0 servers required to ignore
+unknown feature ids (the frozen 1.0 checker reports them, and §6.2 forbids using later
+definitions in a 1.0 session); an optional history-state message (deferred: it can be
+added later as an optional message without breaking peers); answering `FORWARD` without
+an entry with an `ERROR` (`BACK` could not match it without changing its 1.0 meaning);
+download frames interleaved inside documents (a document is bounded and would delay a
+download only briefly, and §9.1 stays as it is); a new opcode range for transfers;
+`CANCELLED` as the only valid answer to a cancellation (it cannot be guaranteed when the
+end crosses the cancellation); keeping a completed file under its partial name whenever
+the destination exists.
+
+**Rationale.** Each rule closes a case that 1.0's machinery leaves open, and nothing
+else is added. Waiting for the server preamble is the only way to offer 1.1 features
+without sending a 1.0 server values it is entitled to reject, and it costs one round
+trip per connection. Closing every offer with one `DOWNLOAD_END` and never reusing ids
+makes the end of a download unambiguous on both sides without extra acknowledgements.
+Granting credit only for stored bytes bounds memory and queued data on both ends, and
+the same bound limits how much download data can sit in TCP ahead of a document. The
+rename sequence keeps the old content in at least one file at every step on systems
+without an atomic replace.
