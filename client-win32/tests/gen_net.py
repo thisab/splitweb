@@ -19,19 +19,42 @@ Writes, next to the fixtures of gen_scenes.py:
 - NC.TXT    protocol 1.1 navigation controls: Back, Forward, Reload and Stop, their
             buttons, an ignored FORWARD, STOP and RELOAD during a slow load;
 - NV.TXT    a 1.0 server (started with --minor 0): Forward, Reload and Stop stay
-            disabled and are not sent, Back and navigation work.
+            disabled and are not sent, Back and navigation work;
+- ND.TXT    protocol 1.1 downloads: complete (size known and unknown), declined,
+            suggested names, cancelled by the user, failed on the server, a simulated
+            write failure, replacing a file, a partial name already taken, 4 GiB,
+            an expired offer, a download across documents, the real Save dialog, a
+            lost connection;
+- NL.TXT    one 100 000 000-byte download, with memory before and after; the file is
+            checked, then deleted.
 
 The server's address is given at generation time (default 127.0.0.1) and is written
 only into these generated files, never into the repository. N1 expects a server
 started with --ping-interval 2.
 """
 import argparse
+import importlib.util
 import json
 import sys
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_scenes as GS  # noqa: E402
+
+
+def synthetic_crc(n):
+    """CRC-32 of the first n bytes of a synthetic download (tools/synthetic/check.py)."""
+    path = Path(__file__).resolve().parents[2] / "tools" / "synthetic" / "check.py"
+    spec = importlib.util.spec_from_file_location("synthetic_check", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    crc, off = 0, 0
+    while off < n:
+        k = min(1 << 16, n - off)
+        crc = zlib.crc32(mod.content(off, k), crc)
+        off += k
+    return f"{crc:08x}"
 
 
 def wait_after_go(script, sec=30):
@@ -160,8 +183,59 @@ def main():
           f"go {rects}", "wait 30", f"address {rects}", "back", "wait 30", f"address {page}",
           "buttons 1 0 0 0", "disconnect", "mem end", "quit"]
 
+    dl = "http://download.invalid"
+
+    def got(name, n):
+        return f"fileinfo {name} {n} {synthetic_crc(n)}"
+
+    nd = ["info", f"size {VW} {VH}", "mem start", "type scene.invalid/page", "wait 30", "netstate ready",
+          "mem session",
+          # complete, size known: saved under the chosen name, the page stays shown
+          "dl save F1.BIN", f"go {dl}/size/100000", "wait 60", got("F1.BIN", 100000), "nofile F1.BIN.part",
+          "status Downloaded", f"address {page}",
+          # complete, size unknown
+          "dl save F2.BIN", f"go {dl}/unknown/50000", "wait 60", got("F2.BIN", 50000),
+          # declined
+          "dl decline", f"go {dl}/size/5000", "wait 60", "status is declined",
+          # the server's suggested names are cleaned for the Save dialog
+          "dl decline", f"go {dl}/name/..%5Cevil%3A%22name%22.exe", "wait 60", "dlname _name_.exe",
+          "dl decline", f"go {dl}/name/CON.txt", "wait 60", "dlname download.bin",
+          # cancelled by the user: the partial file is deleted
+          "dl save F3.BIN cancelat 20000", f"go {dl}/size/300000", "wait 60", "nofile F3.BIN",
+          "nofile F3.BIN.part", "status was cancelled",
+          # failed on the server: the partial file is kept
+          "dl save F4.BIN", f"go {dl}/fail/3000", "wait 60", "nofile F4.BIN", got("F4.BIN.part", 3000),
+          "status failed",
+          # a write failure (simulated at byte 10000): the bytes written before are kept
+          "dl save F5.BIN failat 10000", f"go {dl}/size/100000", "wait 60", "nofile F5.BIN",
+          "exists F5.BIN.part", "status could not be written",
+          # replacing an existing file, as confirmed in the Save dialog
+          "dl save F1.BIN", f"go {dl}/size/2000", "wait 60", got("F1.BIN", 2000), "nofile F1.BIN.old",
+          "nofile F1.BIN.part",
+          # the partial name is taken (F4.BIN.part): the next one is used, the old one untouched
+          "dl save F4.BIN", f"go {dl}/size/1000", "wait 60", got("F4.BIN", 1000), got("F4.BIN.part", 3000),
+          "nofile F4.BIN.part2",
+          # 4 GiB announced: declined without asking
+          "dl save F6.BIN", f"go {dl}/huge", "wait 60", "nofile F6.BIN", "nofile F6.BIN.part", "status 4 GiB",
+          # unanswered: the server's offer expires after 3 s
+          "dl none", f"go {dl}/expire", "wait 30", "status withdrew",
+          # a download across documents: a page is requested while it runs
+          "dl save F7.BIN", f"go {dl}/size/3000000", f"go {rects}", "wait 120 2", got("F7.BIN", 3000000),
+          f"address {rects}",
+          # the real Save dialog, answered by the script
+          "dl dialog F9.BIN", f"go {dl}/size/7000", "wait 60", got("F9.BIN", 7000),
+          # the connection is lost during a download: the partial file is kept
+          "mem downloads", "dl save F8.BIN", f"go {dl}/size/30000000", "sleep 400", "disconnect",
+          "nofile F8.BIN", "exists F8.BIN.part", "status Disconnected", "status bytes received are kept",
+          "netstate idle",
+          "mem end", "netstats", "quit"]
+    nl = ["info", f"size {VW} {VH}", "mem start", "type scene.invalid/page", "wait 30", "netstate ready",
+          "mem before", "dl save BIG.BIN", f"go {dl}/100mb", "wait 900", "mem after",
+          got("BIG.BIN", 100000000), "delete BIG.BIN", "nofile BIG.BIN.part", "netstats", "disconnect",
+          "mem end", "quit"]
+
     for name, lines in (("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
-                        ("NB.TXT", nb), ("NC.TXT", nc), ("NV.TXT", nv)):
+                        ("NB.TXT", nb), ("NC.TXT", nc), ("NV.TXT", nv), ("ND.TXT", nd), ("NL.TXT", nl)):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     (out / "NPROBES.JSN").write_text(json.dumps(nprobes, indent=1))
     print(f"network files in {out}: server {a.server}:{a.port}; {len(nprobes)} probed shots")

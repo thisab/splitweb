@@ -196,6 +196,7 @@ static int session_new(sw_u16 viewport_width)
         G.s = 0;
         return 0;
     }
+    G.session_serial++;
     return 1;
 }
 
@@ -256,6 +257,7 @@ int doc_open_net(void)
 /* The connection closed: what arrived stays shown, nothing more is read. */
 void doc_net_closed(void)
 {
+    dl_closed();
     G.feeding = 0;
     in_len = in_pos = 0;
     if (G.s && G.s->in_doc)
@@ -306,6 +308,12 @@ static void message(void)
     case SW_OP_PING:
         if (G.net)
             net_pong(m->u.token);
+        break;
+    case SW_OP_DOWNLOAD_OFFER:
+        dl_offer(&m->u.download_offer);
+        break;
+    case SW_OP_DOWNLOAD_END:
+        dl_end(&m->u.download_end);
         break;
     case SW_OP_BEGIN_DOCUMENT:
         if (G.net)
@@ -389,6 +397,8 @@ static int decode_input(void)
             answer(G.s->resp[i].code, G.s->resp[i].subject);
         if (ev == SW_EV_MESSAGE) {
             message();
+        } else if (ev == SW_EV_DOWNLOAD_CHUNK) {
+            dl_chunk(G.s->dec.chunk, G.s->dec.chunk_len);
         } else if (ev == SW_EV_PREAMBLE && G.s->dec.pre.status == 0) {
             if (G.net)
                 net_preamble();

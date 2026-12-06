@@ -563,6 +563,118 @@ static void fail(const char *what)
     log_line("FAIL: %s", what);
 }
 
+/* ------------------------------------------------------- downloads
+ * "dl save NAME [cancelat N] [failat N]" answers the next offers with NAME
+ * in the working directory (the Save dialog is not shown in test mode),
+ * "dl dialog NAME" opens the real Save dialog and types NAME into it,
+ * "dl decline" declines them, "dl none" leaves them unanswered. cancelat:
+ * the user's Cancel once N bytes are written; failat: a simulated write
+ * failure at byte N. */
+static int dl_mode;                 /* 0 none, 1 save, 2 decline, 3 dialog */
+static int dialog_tries;
+static char dl_name[MAX_PATH];
+static unsigned long dl_cancel_at, dl_fail_at;
+
+int test_dl_choice(char *path)
+{
+    char *f;
+    if (dl_mode == 2)
+        return 0;
+    if (dl_mode == 3) {
+        dialog_tries = 0;
+        SetTimer(G.frame, TIMER_DIALOG, 300, NULL);
+        return 2;
+    }
+    if (dl_mode != 1)
+        return -1;
+    if (!GetFullPathNameA(dl_name, MAX_PATH, path, &f))
+        return 0;
+    log_line("download: the script saves to %s", dl_name);
+    return 1;
+}
+
+/* The Save dialog is open (its own message loop dispatches this timer):
+   the name goes into its file-name field (edt1 in the Windows 95 and 98
+   Explorer-style dialog, cmb13 in later ones), then OK. */
+void test_dialog_timer(void)
+{
+    char full[MAX_PATH], *f;
+    HWND d = GetLastActivePopup(G.frame), e;
+    KillTimer(G.frame, TIMER_DIALOG);
+    if (d == G.frame || !d) {
+        if (++dialog_tries < 40)
+            SetTimer(G.frame, TIMER_DIALOG, 300, NULL);
+        else
+            fail("dialog: the Save dialog did not open");
+        return;
+    }
+    e = GetDlgItem(d, 0x47C);
+    if (!e)
+        e = GetDlgItem(d, 0x480);
+    if (!e || !GetFullPathNameA(dl_name, MAX_PATH, full, &f)) {
+        fail("dialog: no file-name field");
+        PostMessageA(d, WM_COMMAND, IDCANCEL, 0);
+        return;
+    }
+    SetWindowTextA(e, full);
+    log_line("dialog: the Save dialog is open; typing the name and pressing OK");
+    PostMessageA(d, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), (LPARAM)GetDlgItem(d, IDOK));
+}
+
+int test_dl_fail_due(unsigned long written, unsigned long n)
+{
+    return dl_fail_at && written + n > dl_fail_at - 1;
+}
+
+int test_dl_cancel_due(unsigned long written)
+{
+    return dl_cancel_at && written >= dl_cancel_at;
+}
+
+static unsigned long crc_table[256];
+
+/* CRC-32 (the zlib polynomial) and length of a file, read 4 KiB at a time:
+   0 if it cannot be opened */
+static int file_crc(const char *name, unsigned long *len, unsigned long *crc)
+{
+    static unsigned char b[4096];
+    HANDLE h;
+    DWORD got;
+    unsigned long c = 0xFFFFFFFFUL, i;
+    if (!crc_table[1]) {
+        for (i = 0; i < 256; i++) {
+            unsigned long v = i;
+            int k;
+            for (k = 0; k < 8; k++)
+                v = v & 1 ? 0xEDB88320UL ^ (v >> 1) : v >> 1;
+            crc_table[i] = v;
+        }
+    }
+    h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    *len = 0;
+    while (ReadFile(h, b, sizeof(b), &got, NULL) && got) {
+        for (i = 0; i < got; i++)
+            c = crc_table[(c ^ b[i]) & 0xFF] ^ (c >> 8);
+        *len += got;
+    }
+    CloseHandle(h);
+    *crc = c ^ 0xFFFFFFFFUL;
+    return 1;
+}
+
+static unsigned long hexnum(char **p)
+{
+    char *w = word(p);
+    unsigned long v = 0;
+    while (w && *w) {
+        int c = *w++;
+        v = v * 16 + (unsigned long)(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+    }
+    return v;
+}
+
 static void open_fixture(const char *url)
 {
     if (G.net) {
@@ -817,6 +929,50 @@ static void run(char *line)
             log_line("buttons: %d %d %d %d", IsWindowEnabled(b[0]) != 0, IsWindowEnabled(b[1]) != 0,
                      IsWindowEnabled(b[2]) != 0, IsWindowEnabled(b[3]) != 0);
             fail("buttons: not in the expected state");
+        }
+    } else if (!lstrcmpA(cmd, "dl")) {
+        char *w = word(&p), *k;
+        dl_mode = w && !lstrcmpA(w, "save") ? 1 : w && !lstrcmpA(w, "decline") ? 2
+                  : w && !lstrcmpA(w, "dialog") ? 3 : 0;
+        dl_cancel_at = dl_fail_at = 0;
+        if (dl_mode == 1 || dl_mode == 3) {
+            w = word(&p);
+            lstrcpyA(dl_name, w ? w : "DL.BIN");
+            while ((k = word(&p)) != 0) {
+                if (!lstrcmpA(k, "cancelat"))
+                    dl_cancel_at = (unsigned long)num(&p);
+                else if (!lstrcmpA(k, "failat"))
+                    dl_fail_at = (unsigned long)num(&p);
+            }
+        }
+        mark = G.net_events;
+    } else if (!lstrcmpA(cmd, "fileinfo")) {
+        /* fileinfo NAME SIZE CRC32 (hex): the file exists with this content */
+        char *f = word(&p);
+        unsigned long want = (unsigned long)num(&p), wcrc = hexnum(&p), len = 0, crc = 0;
+        if (!f || !file_crc(f, &len, &crc)) {
+            fail("fileinfo: the file cannot be opened");
+        } else if (len != want || crc != wcrc) {
+            log_line("fileinfo: %s is %lu bytes, CRC-32 %08lx", f, len, crc);
+            fail("fileinfo: not the expected content");
+        } else {
+            log_line("fileinfo: %s, %lu bytes, CRC-32 %08lx as expected", f, len, crc);
+        }
+    } else if (!lstrcmpA(cmd, "exists") || !lstrcmpA(cmd, "nofile")) {
+        char *f = word(&p);
+        int there = f && GetFileAttributesA(f) != 0xFFFFFFFFUL;
+        if (there != (cmd[0] == 'e'))
+            fail(there ? "nofile: the file exists" : "exists: the file does not exist");
+    } else if (!lstrcmpA(cmd, "delete")) {
+        /* a file this script made (a large download, after its check) */
+        char *f = word(&p);
+        if (!f || !DeleteFileA(f))
+            fail("delete: not deleted");
+    } else if (!lstrcmpA(cmd, "dlname")) {
+        /* the default name the last offer would get in the Save dialog */
+        if (lstrcmpA(dl_suggested(), p)) {
+            log_line("dlname: %s", dl_suggested());
+            fail("dlname: not the expected name");
         }
     } else if (!lstrcmpA(cmd, "disconnect")) {
         mark = G.net_events + 1;   /* its own close is not awaited */

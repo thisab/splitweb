@@ -428,6 +428,10 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         case ID_NEXTDOC:
             doc_next();
             return 0;
+        case ID_DLCANCEL:
+            dl_cancel_user();
+            SetFocus(G.view);
+            return 0;
         case ID_FOCUS:
             SetFocus(G.addr);
             SendMessageA(G.addr, EM_SETSEL, 0, -1);
@@ -440,6 +444,9 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_APP_SCRIPT:
         script_step();
         return 0;
+    case WM_APP_DLOFFER:
+        dl_choose();
+        return 0;
     case WM_APP_SOCKET:
     case WM_APP_LOOKUP:
         if (G.net)
@@ -451,6 +458,8 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         } else if (w == TIMER_INPUT) {
             KillTimer(h, TIMER_INPUT);
             doc_net_input();
+        } else if (w == TIMER_DIALOG) {
+            test_dialog_timer();
         } else if (w == TIMER_WAIT || w == TIMER_PROBE) {
             script_timer((UINT)w);
         } else if (w == TIMER_WATCHDOG) {
@@ -633,6 +642,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     }
 
     net_shutdown();
+    dl_shutdown();
     doc_release();
     test_release();
     draw_free();

@@ -16,6 +16,7 @@
 #define WM_APP_SCRIPT (WM_APP + 2)   /* run the next test-script command */
 #define WM_APP_SOCKET (WM_APP + 3)   /* WSAAsyncSelect: a socket event */
 #define WM_APP_LOOKUP (WM_APP + 4)   /* WSAAsyncGetHostByName: the server's address */
+#define WM_APP_DLOFFER (WM_APP + 5)  /* a download offer waits for the user's choice */
 
 /* timers of the frame window */
 #define TIMER_WATCHDOG 1   /* test mode: the script's time limit */
@@ -23,6 +24,7 @@
 #define TIMER_INPUT    3   /* network input resumed after the user's input */
 #define TIMER_WAIT     4   /* test mode: limit of a "wait" */
 #define TIMER_PROBE    5   /* test mode: the message loop's gaps */
+#define TIMER_DIALOG   6   /* test mode: answers the real Save dialog */
 
 /* connection states (net.c) */
 #define NET_IDLE       0   /* no connection */
@@ -124,6 +126,7 @@ typedef struct sww_app {
     char home[SWW_URL_MAX + 1]; /* address requested at start, if any */
     int net_state;              /* NET_* */
     int loading;                /* a navigation request has no answer yet */
+    unsigned long session_serial; /* sessions started: a download belongs to one */
     sw_u16 declared_w;          /* widest VIEWPORT width declared (D-086) */
     unsigned long net_events;   /* documents ended, errors, closes: test waits */
     unsigned long net_sent, net_recv;
@@ -172,6 +175,21 @@ void net_reload(void);
 void net_stop(void);
 void net_preamble(void);
 int net_feature(int id);
+void net_writer_begin(sw_writer *w);
+int net_writer_end(sw_writer *w, const char *what);
+
+/* dl.c */
+void dl_offer(const sw_msg_download_offer *m);
+void dl_choose(void);
+void dl_chunk(const sw_u8 *p, sw_u32 n);
+void dl_end(const sw_msg_download_end *m);
+void dl_closed(void);
+void dl_cancel_user(void);
+void dl_flush(void);
+void dl_tick(void);
+void dl_shutdown(void);
+const char *dl_suggested(void);
+const char *dl_lost_note(void);
 void net_click(const sw_hit *hit, sw_u32 revision);
 void net_resized(void);
 void net_pong(sw_u32 token);
@@ -244,6 +262,10 @@ void test_release(void);
 void script_kick(void);
 void script_timer(UINT id);
 void test_input_seen(void);
+int test_dl_choice(char *path);
+void test_dialog_timer(void);
+int test_dl_fail_due(unsigned long written, unsigned long n);
+int test_dl_cancel_due(unsigned long written);
 LONGLONG clock_now(void);
 unsigned long clock_us(LONGLONG since);   /* microseconds since a clock_now() */
 

@@ -27,20 +27,20 @@ WIN95 = {
         CloseHandle CreateEventA CreateFileA DeleteFileA ExitProcess FlushFileBuffers FreeEnvironmentStringsA
         GetACP GetCPInfo GetCommandLineA GetConsoleMode GetCurrentDirectoryA GetCurrentProcess
         GetCurrentThreadId GetEnvironmentStrings GetEnvironmentStringsA GetFileType
-        GetFullPathNameA GetLastError GetModuleFileNameA GetModuleHandleA GetOEMCP
+        GetFileAttributesA GetFullPathNameA GetLastError GetModuleFileNameA GetModuleHandleA GetOEMCP
         FreeLibrary GetPrivateProfileIntA GetPrivateProfileSectionA GetPrivateProfileStringA GetProcAddress GetStartupInfoA
         GetStdHandle GetTickCount GetVersion GetVersionExA GlobalMemoryStatus HeapAlloc
         HeapCreate HeapDestroy HeapFree HeapReAlloc HeapSize HeapValidate LoadLibraryA
-        LocalAlloc LocalFree MulDiv MultiByteToWideChar QueryPerformanceCounter
+        LocalAlloc LocalFree MoveFileA MulDiv MultiByteToWideChar QueryPerformanceCounter
         QueryPerformanceFrequency ReadFile RtlUnwind SetConsoleCtrlHandler SetEnvironmentVariableA
         SetFilePointer SetHandleCount SetLastError SetStdHandle SetUnhandledExceptionFilter
         UnhandledExceptionFilter VirtualAlloc VirtualFree VirtualQuery WideCharToMultiByte
-        WriteConsoleA WriteFile lstrcmpA lstrcmpiA lstrcpyA lstrlenA
+        WriteConsoleA WriteFile lstrcatA lstrcmpA lstrcmpiA lstrcpyA lstrlenA
     """,
     "USER32.DLL": """
         BeginPaint CallWindowProcA CharUpperA ClientToScreen CreateAcceleratorTableA CreateWindowExA
         DefWindowProcA DestroyAcceleratorTable DestroyWindow DispatchMessageA EnableWindow
-        EndPaint GetClientRect GetDC GetForegroundWindow GetMessageA GetQueueStatus GetUpdateRect GetUpdateRgn GetScrollInfo
+        EndPaint GetClientRect GetDC GetDlgItem GetForegroundWindow GetLastActivePopup GetMessageA GetQueueStatus GetUpdateRect GetUpdateRgn GetScrollInfo
         GetSystemMetrics GetWindowRect GetWindowTextA IntersectRect InvalidateRect IsWindowEnabled IsWindowVisible KillTimer
         LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
         RegisterClassA ReleaseDC ScrollDC ScrollWindowEx SendMessageA SetFocus SetCursorPos SetScrollInfo SetTimer
@@ -65,6 +65,11 @@ WSOCK32_DYNAMIC = set("""
     WSAAsyncGetHostByName WSAAsyncSelect WSACancelAsyncRequest WSACleanup WSAGetLastError
     WSAStartup closesocket connect htons inet_addr recv send setsockopt socket
 """.split())
+
+# Not imported either: the Save dialog of downloads (src/dl.c) loads COMDLG32.DLL when
+# first needed and resolves GetSaveFileNameA, present in the COMDLG32.DLL of Windows 95
+# (OPENFILENAME given with its Windows 95 size).
+COMDLG32_DYNAMIC = {"GetSaveFileNameA"}
 
 # Exported by Windows 9x KERNEL32 but not implemented there (they fail). Imported by
 # the OpenWatcom C runtime, not called by this program; the same runtime, with the same
@@ -151,6 +156,12 @@ def main():
         ok = False
     else:
         print(f"WSOCK32.DLL (loaded at run time): {len(WSOCK32_DYNAMIC)} functions, all on the Windows Sockets 1.1 list")
+    missing = [f for f in sorted(COMDLG32_DYNAMIC) if b"\0" + f.encode() + b"\0" not in data]
+    if b"COMDLG32.DLL\0" not in data or missing:
+        print("FAIL: the dynamically loaded common-dialog functions differ from the list:", missing)
+        ok = False
+    else:
+        print(f"COMDLG32.DLL (loaded at run time): {' '.join(sorted(COMDLG32_DYNAMIC))}")
     dis = subprocess.run(["objdump", "-d", path], capture_output=True, text=True,
                          env={"LC_ALL": "C"}).stdout
     found = {}

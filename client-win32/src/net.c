@@ -323,6 +323,19 @@ static int out_end(sw_writer *w, const char *what)
     return 1;
 }
 
+/* For dl.c: a download message (sw_dl_*) written into the output buffer.
+   The caller checks net_out_free() first; the library changes the download
+   only when the message was encoded. */
+void net_writer_begin(sw_writer *w)
+{
+    out_begin(w);
+}
+
+int net_writer_end(sw_writer *w, const char *what)
+{
+    return out_end(w, what);
+}
+
 /* this file's buffers (doc.c's input buffer is counted by the caller) */
 unsigned long net_static_bytes(void)
 {
@@ -345,7 +358,7 @@ static sw_u16 offered(void)
 {
     sw_u16 f = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH));
     if (G.s && G.s->dec.minor >= 1)
-        f = (sw_u16)(f | SW_FEATURE_BIT(SW_FEAT_NAVIGATION_CONTROLS));
+        f = (sw_u16)(f | SW_FEATURE_BIT(SW_FEAT_NAVIGATION_CONTROLS) | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS));
     return f;
 }
 
@@ -637,8 +650,11 @@ void net_close(const char *why)
     resize_due = 0;
     doc_net_closed();
     if (why) {
+        const char *dl = dl_lost_note();
         log_line("network: closed: %s", why);
-        sww_status("Disconnected: %s.", why);
+        sww_status("Disconnected: %s.%s%s", why, dl[0] ? " " : "", dl);
+    } else {
+        dl_lost_note();
     }
     G.net_events++;
     sww_title();
@@ -666,6 +682,7 @@ void net_transport_readable(void)
 void net_transport_writable(void)
 {
     flush();
+    dl_flush();         /* download messages that waited for room */
     /* input waits while the output buffer is nearly full */
     if (G.net_state != NET_IDLE && net_out_free() >= NET_OUT_RESERVE)
         doc_net_input();
@@ -701,6 +718,8 @@ void net_tick(void)
     if (G.net_state != NET_READY)
         return;
     doc_net_tick();
+    dl_flush();
+    dl_tick();
     if (resize_due && now - t_resize >= RESIZE_MS)
         send_resize();
     if (ping_ms && now - t_recv > 3 * ping_ms) {
