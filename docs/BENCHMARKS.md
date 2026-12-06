@@ -107,3 +107,10 @@ checks removed from the Python side:
 
 Both Python exceptions are the reference defect recorded in D-061 item 3 (`IndexError` in
 `pixel_problems`, short `data_size`).
+
+After the reference corrections of D-063, with no normalization:
+
+| Input set | Inputs | Equal | Mismatch | Python exception |
+|---|---|---|---|---|
+| 15 seeds and 200 seeded mutations each | 3 015 | 3 015 | 0 | 0 |
+| fuzz corpus and 30 mutations each | 42 997 | 42 997 | 0 | 0 |

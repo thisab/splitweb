@@ -527,6 +527,7 @@ class Frame:
         self.offset, self.op, self.length = offset, op, length
         self.msg, self.problems, self.skipped = msg, problems or [], skipped
         self.notes = []     # informative lines for the description (not problems)
+        self.charset = None  # session charset when the frame arrived (for its strings)
 
 
 class StreamChecker:
@@ -777,10 +778,11 @@ class StreamChecker:
         want = image_stride(m["width"], fmt) * m["height"]
         if m["data_size"] != want:
             p.append(f"data_size {m['data_size']} != stride*height {want}")
+        layout_ok = m["data_size"] == want
         cost = image_cost(m["width"], m["height"], fmt)
         f.notes.append(f"cost: {cost}")
         self.images[i] = {"w": m["width"], "h": m["height"], "fmt": fmt, "size": m["data_size"],
-                          "data": bytearray(), "cost": cost}
+                          "data": bytearray(), "cost": cost, "layout_ok": layout_ok}
         if self.s.image_cache is not None:
             used = sum(v["cost"] for v in self.images.values())
             if used > self.s.image_cache:
@@ -789,12 +791,12 @@ class StreamChecker:
                 del self.images[i]     # the client refuses it (§10.5)
 
     def on_image_data(self, f, m, p):
+        if not m["data"]:
+            p.append("empty IMAGE_DATA chunk")      # §9.4: structural, registered or not
         im = self.images.get(m["image_id"])
         if im is None:
             p.append(f"IMAGE_DATA for unregistered image {m['image_id']}")
             return
-        if not m["data"]:
-            p.append("empty IMAGE_DATA chunk")
         if m["offset"] != len(im["data"]):
             p.append(f"chunk offset {m['offset']}, expected {len(im['data'])}")
         im["data"] += m["data"]
@@ -804,8 +806,12 @@ class StreamChecker:
             p += self.pixel_problems(m["image_id"], im)
 
     def pixel_problems(self, image_id, im):
-        """§4.2: zero padding, RGB555 bit 15, PAL8 indices within the palette."""
+        """§4.2: zero padding, RGB555 bit 15, PAL8 indices within the palette. Not checked
+        when data_size differs from stride*height (already reported at REGISTER_IMAGE):
+        the rows of such data have no defined layout."""
         out = []
+        if not im["layout_ok"]:
+            return out
         fmt, w, data = im["fmt"], im["w"], im["data"]
         bpp = PIXEL_FORMATS[fmt][1] // 8
         stride = image_stride(w, fmt)
@@ -990,6 +996,7 @@ def decode_stream(data: bytes, session: Session):
             break
         payload = data[pos + 6:pos + 6 + length]
         f = Frame(pos, op, length)
+        f.charset = session.charset     # before a HELLO_ACK in this frame changes it
         frames.append(f)
         pos += HEADER_SIZE + length
         if op not in SCHEMAS:
@@ -1221,7 +1228,7 @@ def describe_stream(data: bytes, session: Session) -> str:
         if f.skipped:
             out.append(f"  {f.skipped}")
         if f.msg is not None:
-            out += describe_fields(f.msg, session.charset)
+            out += describe_fields(f.msg, f.charset if f.charset is not None else session.charset)
             if f.op in OBJECT_OPS:
                 out.append(f"  cost: {document_cost(f.msg)}")
         for n in f.notes:

@@ -145,26 +145,16 @@ the others) belongs to 2.5c.
 
 ## Differences from the Python reference
 
-The protocol specification is authoritative. Where the Python codec
-(`refclient/splitweb/protocol.py`) differs from it, the C library follows the
-specification. Differences found:
+The protocol specification is authoritative. Differential testing found three defects
+in the Python codec (`refclient/splitweb/protocol.py`): the charset used to describe
+frames that arrived before a HELLO_ACK, empty `IMAGE_DATA` chunks for unregistered
+images, and an `IndexError` on images whose `data_size` differs from
+`stride × height`. They are corrected in the reference (D-061, D-063), and the two
+descriptions are now identical on every input tried.
 
-1. **Charset of quoted text.** The Python describer formats every frame's text with the
-   session's *final* charset, even frames that arrived before a HELLO_ACK changed it.
-   The C test tool uses the charset in force when each frame arrived. No vector
-   exercises this.
-2. **Empty `IMAGE_DATA` chunk.** The Python checker reports an empty chunk only for a
-   registered image. libsplitweb reports it structurally, always (PROTOCOL.md §8.3
-   forbids empty chunks regardless of registration).
-3. **Pixel checks on a short image (Python defect).** When `REGISTER_IMAGE` has a
-   `data_size` smaller than `stride × height`, the Python checker reports the mismatch,
-   registers the image anyway, and its pixel check then reads past the data
-   (`IndexError` in `pixel_problems`). Found by the differential test. libsplitweb
-   reports the mismatch. The pixel checks themselves are 2.5b. The reference is not
-   changed in this stage.
-4. **Object cost totals** are checked at `END_DOCUMENT` in both implementations.
-   PROTOCOL.md says the client detects an excess. Detecting it at the object that
-   crosses the total needs the 2.5b display tree.
+One known limitation remains, and is shared by both: object cost totals are checked at
+`END_DOCUMENT`. PROTOCOL.md says the client detects an excess. Detecting it at the
+object that crosses the total needs the 2.5b display tree.
 
 ## Tests
 
@@ -173,7 +163,7 @@ specification. Differences found:
 | `make test` (GCC), `make clang` | `build/sw_test`: unit tests for arithmetic and helpers; conformance of the 15 vectors against their filtered `.txt`; every vector fed whole, one byte at a time and in 1 000 random chunkings each; every prefix of every vector (truncation); allocation failure injected at every allocation point; heap budgets from 1 byte up to each vector's peak; strict mode; 3 025 synthetic malformed streams fed three ways each; limit and boundary cases; 1 000 init/release cycles with a leak check (every other run also checks that all memory is freed); resource measurements |
 | `make sanitize` | the same under AddressSanitizer and UndefinedBehaviorSanitizer (Clang), and with GCC's sanitizers |
 | `make fuzz` | builds `build/fuzz_decoder` (libFuzzer, ASan, UBSan) and its seeds. Each input is decoded in checker mode whole, one byte at a time and in random chunks, and the three descriptions must be identical. Strict mode, whole and chunked, must stop at the same byte. The allocator checks that everything is freed with the right size. Run with `build/fuzz_decoder -max_total_time=N build/corpus build/seeds` |
-| `make differential` | `tests/differential.py`: the C description against the Python reference's (deferred lines removed, known differences normalized) on the vectors and seeded mutations. Also accepts a fuzz corpus directory |
+| `make differential` | `tests/differential.py`: the C description against the Python reference's (deferred lines removed from the Python side; otherwise identical) on the vectors and seeded mutations. Also accepts a fuzz corpus directory |
 | `make s390x`, `make s390x-run` | static big-endian build of `sw_test`, run under `qemu-s390x` |
 | `make watcom` | OpenWatcom v2: `build/ow/sw_test.exe` (Win32 console, 486, no inline x87) and a 16-bit compile of the library in the small, compact and large models |
 

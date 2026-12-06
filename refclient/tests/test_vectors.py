@@ -353,5 +353,54 @@ class LimitTests(unittest.TestCase):
         self.assertIn("font_id 65 outside 1-64", all_problems(run(stream(doc(), f, end(0)))))
 
 
+class ReferenceFixTests(unittest.TestCase):
+    """Regressions for the reference defects found by differential testing against
+    libsplitweb (D-061, D-063)."""
+
+    def register(self, data_size, w=2, h=2, fmt=P.RGB555):
+        return {"op": P.REGISTER_IMAGE, "image_id": 1, "width": w, "height": h, "format": fmt,
+                "data_size": data_size}
+
+    def image_run(self, data_size, data):
+        chunk = {"op": P.IMAGE_DATA, "image_id": 1, "offset": 0, "data": data}
+        return all_problems(run(stream(doc(), self.register(data_size), chunk, end(0)),
+                                pixel_format=P.RGB555))
+
+    def test_short_data_size_does_not_crash(self):
+        # 2x2 RGB555: stride 4, so stride*height is 8. A 2-byte image used to raise
+        # IndexError in the pixel check.
+        probs = self.image_run(2, b"\x00\x00")
+        self.assertIn("data_size 2 != stride*height 8", probs)
+        self.assertFalse(any("bit 15" in p or "padding" in p for p in probs))
+
+    def test_long_data_size_skips_pixel_checks(self):
+        probs = self.image_run(12, b"\xff\xff" * 6)
+        self.assertIn("data_size 12 != stride*height 8", probs)
+        self.assertFalse(any("bit 15" in p or "padding" in p for p in probs))
+
+    def test_pixel_checks_still_run_on_a_consistent_image(self):
+        probs = self.image_run(8, b"\x00\x80\x00\x00" * 2)
+        self.assertIn("image 1: RGB555 pixel (0,0) has bit 15 set", probs)
+
+    def test_text_uses_the_charset_in_force_on_arrival(self):
+        ack = {"op": P.HELLO_ACK, "session_id": 1, "max_message": 65536, "ping_interval": 10,
+               "charset": 1,          # windows-1252
+               "pixel_format": P.PAL8, "tlvs": []}
+        before = dict(doc(), title="\u00e7".encode("utf-8"))
+        after = dict(doc(revision=2), title=b"\xe7")
+        data = stream(before, end(0), ack, after, end(0, revision=2))
+        text = P.describe_stream(data, P.Session("s2c", charset=P.UTF8))
+        titles = [l for l in text.splitlines() if l.startswith("  title: ")]
+        self.assertEqual(titles, ['  title: "\u00e7"', '  title: "\u00e7"'])
+
+    def test_empty_chunk_reported_without_registration(self):
+        chunk = {"op": P.IMAGE_DATA, "image_id": 7, "offset": 0, "data": b""}
+        probs = all_problems(run(stream(doc(), chunk, end(0))))
+        self.assertIn("empty IMAGE_DATA chunk", probs)
+        self.assertIn("IMAGE_DATA for unregistered image 7", probs)
+        self.assertLess(probs.index("empty IMAGE_DATA chunk"),
+                        probs.index("IMAGE_DATA for unregistered image 7"))
+
+
 if __name__ == "__main__":
     unittest.main()

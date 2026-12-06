@@ -1469,7 +1469,7 @@ the differential test normalizes the first two:
 1. The Python describer formats quoted text with the session's final charset. The C tool
    uses the charset in force when the frame arrived.
 2. The Python checker reports an empty `IMAGE_DATA` chunk only for a registered image.
-   libsplitweb reports it always (§8.3).
+   libsplitweb reports it always (§9.4: at least 1 byte).
 3. With a `REGISTER_IMAGE` whose `data_size` is below `stride × height`, the Python
    checker raises `IndexError` in its pixel check (a defect, found by differential
    testing). libsplitweb reports the size mismatch.
@@ -1482,6 +1482,8 @@ stage.
 **Rationale.** The specification takes precedence (D-052). The vectors do not exercise
 these cases, so no expected result changes. Fixing the reference is a separate change,
 to be reviewed on its own.
+
+*Amended by D-063: items 1 to 3 are fixed in the reference; item 4 is unchanged.*
 
 ## D-062 · 2026-12-05 · Toolchain and verification for libsplitweb
 
@@ -1504,3 +1506,36 @@ release OpenWatcom 1.9 (unmaintained since 2010).
 errors, undefined behavior, unexpected inputs, byte order, and the real target compiler
 with its 16-bit `int` and `size_t`. Pinning the snapshot by hash makes the Windows
 build reproducible.
+
+## D-063 · 2026-12-05 · Corrections to the Python reference decoder
+
+**Decision.** Three defects of the Python codec (`refclient/splitweb/protocol.py`),
+found by differential testing against libsplitweb and listed in D-061, are corrected:
+1. **Charset of quoted text.** Each frame records the session charset in force when
+   it arrived, and its strings are described with that charset. A HELLO_ACK sets the
+   session charset (§6.4) from that point on; it does not reinterpret frames already
+   received. Validation already used the charset in force; only the description was
+   wrong.
+2. **Empty `IMAGE_DATA` chunk.** It is reported whether or not the image is registered
+   (§9.4 requires at least 1 byte, without condition). For an unregistered image, the empty
+   chunk is reported before the registration problem.
+3. **`data_size` different from `stride × height`.** The mismatch is still reported at
+   `REGISTER_IMAGE`, but the pixel checks (padding, PAL8 index, RGB555 bit 15) are not
+   applied to such an image: its rows have no defined layout. Previously a short image
+   raised `IndexError`, and a long one was checked against a wrong layout.
+
+Each fix has a regression test in `refclient/tests/test_vectors.py`
+(`ReferenceFixTests`), and each test fails on the previous code. No vector or expected
+`.txt` changes: the vectors do not exercise these cases, and all of them still pass.
+The differential test no longer normalizes any difference. After the fix, C and Python
+descriptions are identical on every input tried: 3 015 mutated vectors and 42 997
+corpus-derived inputs, with no Python exception.
+
+**Alternatives.** Keep the reference as is and normalize the differences in the
+differential test (D-061); change the C library to match the reference.
+
+**Rationale.** The reference codec defines the expected outputs that implementations
+are compared against, so its defects would mislead later tests. The evidence (inputs,
+tracebacks and the C behavior per the specification) is in D-061 and the regression
+tests. This is a correction of the reference implementation, not a protocol change:
+PROTOCOL.md and the wire format are unchanged (D-052).

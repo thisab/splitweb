@@ -6,8 +6,8 @@ Each file in DIR is a fuzz-format input (tests/fuzz_decoder.c): byte 0 and byte 
 select the session, the rest is a server-to-client stream. For every input, and for
 N random mutations of each (seeded, reproducible), the Python description is reduced
 with the C filter for checks deferred to milestone 2.5b, and compared with the C
-description. Known, documented differences (libsplitweb/README.md, "Differences from
-the Python reference") are normalized before comparing and counted separately.
+description, which must be identical. A Python exception is reported as a defect of
+the reference.
 """
 import argparse
 import random
@@ -69,26 +69,6 @@ def run_py(exe, data):
     return r.stdout.decode("utf-8", "surrogateescape")
 
 
-def known_difference(c_text, p_text):
-    """Return the name of a documented difference that explains the mismatch, or None."""
-    cl, pl = c_text.splitlines(), p_text.splitlines()
-    # 1. Python formats every frame with the session's final charset; libsplitweb uses
-    #    the charset in force when the frame arrived. Only frames after a HELLO_ACK that
-    #    changes the charset, or before it, can differ, and only in quoted text.
-    if any(" HELLO_ACK " in l for l in cl) and len(cl) == len(pl):
-        if all(a == b or ('"' in a and '"' in b and a.split('"')[0] == b.split('"')[0])
-               for a, b in zip(cl, pl)):
-            return "charset-at-arrival"
-    # 2. libsplitweb reports an empty IMAGE_DATA chunk structurally; Python only for a
-    #    registered image (registration is a 2.5b check).
-    extra = [l for l in cl if l not in pl]
-    missing = [l for l in pl if l not in cl]
-    if extra and all("empty IMAGE_DATA chunk" in l or l.startswith("-- ") for l in extra) \
-            and all(l.startswith("-- ") for l in missing):
-        return "empty-chunk"
-    return None
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("exe")
@@ -98,7 +78,7 @@ def main():
     a = ap.parse_args()
     rng = random.Random(20261205)
     files = sorted(p for d in a.dirs for p in Path(d).iterdir() if p.is_file())
-    stats = {"inputs": 0, "equal": 0, "known": {}, "mismatch": 0, "py_exception": 0}
+    stats = {"inputs": 0, "equal": 0, "mismatch": 0, "py_exception": 0}
     shown = 0
     for path in files:
         base = path.read_bytes()
@@ -125,10 +105,6 @@ def main():
                 continue
             if c_text == p_text:
                 stats["equal"] += 1
-                continue
-            k = known_difference(c_text, p_text)
-            if k:
-                stats["known"][k] = stats["known"].get(k, 0) + 1
                 continue
             stats["mismatch"] += 1
             if shown < a.show:
