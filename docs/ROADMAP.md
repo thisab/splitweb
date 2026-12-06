@@ -11,7 +11,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 1 | Protocol specification, vectors, reference decoder | done; revised to platform-neutral 1.0 (D-026) |
 | 2 | Server | in progress: positioning accuracy and fingerprint done (D-046 to D-049) |
 | 2.5a | libsplitweb: framing, decoding and structural validation | completed (physical Windows 98 SE run and big-endian run passed; `docs/BENCHMARKS.md`) |
-| 2.5b | libsplitweb: display tree, resources and memory accounting | in progress |
+| 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
 | 2.5c | Minimal Win32 backend and synthetic workload server | planned |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.6 | Security evaluation | planned |
@@ -125,14 +125,15 @@ sinks with row spans, memory accounting before allocation, and workloads derived
 reference extractions. Memory tests run with a shared capped allocator at 2, 4 and 8 MiB
 on the development host and on the physical test machine.
 
-**Status (2026-12-06).** All six steps are implemented and awaiting the milestone review:
+**Status (2026-12-06): completed and accepted.** All six steps are implemented:
 the session and document storage (D-065 to D-069, D-073), the reference correction D-074,
 the rendering helpers (D-075), exact frame-buffer growth kept (D-076) and the client
 message encoders (D-070). Tests pass on the host (GCC, Clang, sanitizers), on s390x
 under qemu-user and on the Pentium III (Windows 98 SE). The 2, 4 and 8 MiB memory
 measurements are in `docs/BENCHMARKS.md`: every peak stays within its allotment. Open
 limitations: the Windows 98 heap overhead is modelled, not measured; the workloads are
-synthetic; no 486DX-class, Windows 95, 16-bit or low-memory run.
+synthetic; no 486DX-class, Windows 95, 16-bit or low-memory run. Deferred to future
+work: minor encoder checks, such as the uniqueness of strike sizes within a FONT entry.
 
 ### 2.5c: minimal Win32 rendering backend and synthetic workload server
 
