@@ -79,6 +79,22 @@ class VectorTests(unittest.TestCase):
                 want = vec.with_suffix(".txt").read_text(encoding="utf-8")
                 self.assertEqual(want, got)
 
+    def test_incremental_decoding(self):
+        """StreamDecoder fed in pieces finds the same frames and problems as one feed."""
+        def summary(pre, frames, problems):
+            return (pre, problems, [(f.offset, f.op, f.msg, f.problems, f.skipped) for f in frames])
+        for vec in VECTORS:
+            data = vec.with_suffix(".bin").read_bytes()
+            want = summary(*P.decode_stream(data, session_of(vec)))
+            for step in (1, 5, 64):
+                with self.subTest(vector=vec.name, step=step):
+                    d = P.StreamDecoder(session_of(vec))
+                    frames = []
+                    for i in range(0, len(data), step):
+                        frames += d.feed(data[i:i + step])
+                    problems = d.finish()
+                    self.assertEqual(want, summary(d.pre, frames, problems))
+
     def test_reencode_roundtrip(self):
         """Decoding a valid stream and encoding it again gives the same bytes."""
         checked = 0

@@ -1158,56 +1158,134 @@ def decode_preamble(data, s: Session):
 
 def decode_stream(data: bytes, session: Session):
     """Decode a byte stream as received by one side. Returns (preamble, frames, problems)."""
-    pos, pre, problems = 0, None, []
-    checker = StreamChecker(session)
-    if session.preamble:
-        pre, pos, problems, go_on = decode_preamble(data, session)
-        if not go_on:
-            return pre, [], problems
-    frames, failed = [], None
-    while pos < len(data):
-        if len(data) - pos < HEADER_SIZE:
-            problems.append(f"truncated frame header at offset {pos}")
-            break
-        length, op = struct.unpack("<IH", data[pos:pos + 6])
-        if HEADER_SIZE + length > session.max_message:
-            problems.append(f"frame at offset {pos} is {HEADER_SIZE + length} bytes, above "
-                            f"max_message {session.max_message}: MESSAGE_TOO_LARGE, connection closed")
-            break
-        if len(data) - pos - HEADER_SIZE < length:
-            problems.append(f"truncated frame at offset {pos}: {length} bytes announced, "
-                            f"{len(data) - pos - HEADER_SIZE} present")
-            break
-        payload = data[pos + 6:pos + 6 + length]
-        f = Frame(pos, op, length)
-        f.charset = session.charset     # before a HELLO_ACK in this frame changes it
-        frames.append(f)
-        pos += HEADER_SIZE + length
-        if op not in SCHEMAS:
-            rr = reserved_op(op)
-            what = f"reserved: {rr}" if rr else "unknown"
-            if op & OPTIONAL_BIT:
-                f.skipped = f"skipped (optional, {what})"
-                if checker.closed:
-                    f.problems.append("frame after a fatal error (the connection is closed)")
-                continue
-            f.skipped = f"rejected (critical, {what})"
-            failed = "unknown critical message: UNSUPPORTED_MESSAGE"
-        elif SCHEMAS[op][1] not in ("both", session.direction):
-            failed = f"{NAMES[op]} is not valid in direction {session.direction}: PROTOCOL_VIOLATION"
+    d = StreamDecoder(session)
+    frames = d.feed(data)
+    problems = d.finish()
+    return d.pre, frames, problems
+
+
+class StreamDecoder:
+    """decode_stream, incrementally: feed() the bytes as they arrive and it returns the
+    frames completed by them, decoded and checked; finish() at the end of the stream returns
+    every problem found. Only the incomplete frame at the end of the input is kept (at most
+    max_message bytes), so a stream of any length is checked in bounded memory as long as
+    the caller does not keep the frames."""
+
+    REFUSAL_MAX = 10 + 0xFFFF + 1    # a refusing preamble and one byte to see that more follow
+
+    def __init__(self, session: Session):
+        self.s = session
+        self.buf = bytearray()       # unprocessed input; buf[0] is at stream offset self.base
+        self.base = 0
+        self.pre = None
+        self.need_pre = session.preamble
+        self.refused = False         # a refusing preamble: kept until finish()
+        self.dropped = 0             # bytes not kept after a refusal
+        self.checker = StreamChecker(session)
+        self.problems = []
+        self.failed = False          # a fatal error: nothing more is processed
+        self.stopped = False         # the preamble or a frame ended the stream
+        self.ignored = 0             # bytes received after it
+        self.pre_ended = False       # the preamble ended the stream (no frames were checked)
+
+    def feed(self, data) -> list:
+        frames = []
+        if self.stopped:
+            self.ignored += len(data)
+            return frames
+        if self.refused:
+            room = self.REFUSAL_MAX - len(self.buf)
+            self.buf += data[:max(room, 0)]
+            self.dropped += max(len(data) - max(room, 0), 0)
+            return frames
+        self.buf += data
+        if self.need_pre:
+            if len(self.buf) < 8:
+                return frames
+            if self.s.direction == "s2c" and struct.unpack_from("<H", self.buf, 6)[0]:
+                self.refused = True
+                del self.buf[self.REFUSAL_MAX:]
+                return frames
+            self.pre, end, problems, go_on = decode_preamble(bytes(self.buf[:8]), self.s)
+            self.problems += problems
+            self.need_pre = False
+            if not go_on:
+                self.stopped = self.pre_ended = True
+                self.ignored = len(self.buf) - end
+                self.buf.clear()
+                return frames
+            self.base = end
+            del self.buf[:end]
+        off, mv = 0, self.buf
+        while True:
+            if len(mv) - off < HEADER_SIZE:
+                break
+            length, op = struct.unpack_from("<IH", mv, off)
+            at = self.base + off
+            if HEADER_SIZE + length > self.s.max_message:
+                self.problems.append(f"frame at offset {at} is {HEADER_SIZE + length} bytes, above "
+                                     f"max_message {self.s.max_message}: MESSAGE_TOO_LARGE, connection closed")
+                self.stopped = True
+                break
+            if len(mv) - off - HEADER_SIZE < length:
+                break
+            payload = bytes(mv[off + HEADER_SIZE:off + HEADER_SIZE + length])
+            off += HEADER_SIZE + length
+            f = Frame(at, op, length)
+            f.charset = self.s.charset    # before a HELLO_ACK in this frame changes it
+            frames.append(f)
+            failed = None
+            if op not in SCHEMAS:
+                rr = reserved_op(op)
+                what = f"reserved: {rr}" if rr else "unknown"
+                if op & OPTIONAL_BIT:
+                    f.skipped = f"skipped (optional, {what})"
+                    if self.checker.closed:
+                        f.problems.append("frame after a fatal error (the connection is closed)")
+                    continue
+                f.skipped = f"rejected (critical, {what})"
+                failed = "unknown critical message: UNSUPPORTED_MESSAGE"
+            elif SCHEMAS[op][1] not in ("both", self.s.direction):
+                failed = f"{NAMES[op]} is not valid in direction {self.s.direction}: PROTOCOL_VIOLATION"
+            else:
+                try:
+                    f.msg, f.problems = decode_payload(op, payload)
+                except ProtocolError as e:
+                    failed = f"{e}: PROTOCOL_VIOLATION"
+            if failed:
+                f.problems.append(failed + ", connection closed")
+                self.failed = self.stopped = True
+                break
+            self.checker.check(f)
+        if self.stopped:
+            self.ignored = len(mv) - off
+            self.buf.clear()
         else:
-            try:
-                f.msg, f.problems = decode_payload(op, payload)
-            except ProtocolError as e:
-                failed = f"{e}: PROTOCOL_VIOLATION"
-        if failed:
-            f.problems.append(failed + ", connection closed")
-            break
-        checker.check(f)
-    if failed and pos < len(data):
-        problems.append(f"{len(data) - pos} bytes after the failure were not processed")
-    problems += checker.finish()
-    return pre, frames, problems
+            del self.buf[:off]
+            self.base += off
+        return frames
+
+    def finish(self) -> list:
+        """The problems of the whole stream (once: the decoder is not used afterwards)."""
+        p = self.problems
+        if self.need_pre:
+            self.pre, _, problems, _ = decode_preamble(bytes(self.buf), self.s)
+            p += problems
+            if self.dropped:
+                p.append(f"{self.dropped} further bytes after the refusing preamble were not kept")
+            return p
+        if not self.stopped and self.buf:
+            if len(self.buf) < HEADER_SIZE:
+                p.append(f"truncated frame header at offset {self.base}")
+            else:
+                length = struct.unpack_from("<I", self.buf, 0)[0]
+                p.append(f"truncated frame at offset {self.base}: {length} bytes announced, "
+                         f"{len(self.buf) - HEADER_SIZE} present")
+        if self.failed and self.ignored:
+            p.append(f"{self.ignored} bytes after the failure were not processed")
+        if self.pre_ended:
+            return p
+        return p + self.checker.finish()
 
 
 # ---------------------------------------------------------------- canonical description
