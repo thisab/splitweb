@@ -242,6 +242,15 @@ static const char *op_name(unsigned op)
     case 0x0403: return "IMAGE_DATA";
     case 0x0404: return "FREE_IMAGE";
     case 0x8301: return "SEMANTIC_TEXT";
+    case 0x0107: return "FORWARD";
+    case 0x0108: return "RELOAD";
+    case 0x0109: return "STOP";
+    case 0x010A: return "DOWNLOAD_ACCEPT";
+    case 0x010B: return "DOWNLOAD_CREDIT";
+    case 0x010C: return "DOWNLOAD_CANCEL";
+    case 0x0205: return "DOWNLOAD_OFFER";
+    case 0x0206: return "DOWNLOAD_DATA";
+    case 0x0207: return "DOWNLOAD_END";
     default: return 0;
     }
 }
@@ -277,8 +286,11 @@ static const char *const FORMAT_NAMES[] = {
     0, "PAL8", "RGB555", "RGB565", "RGB888", "MONO1", "GRAY8", "RGBA8888"
 };
 static const char *const FEATURE_NAMES[] = {
-    0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT"
+    0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT",
+    "NAVIGATION_CONTROLS", "DOWNLOADS"
 };
+static const char *const DL_STATUS[] = { "COMPLETE", "CANCELLED", "FAILED", "TOO_LARGE" };
+static const char *const SIZE_KNOWN[] = { "SIZE_KNOWN" };
 static const char *const ERROR_NAMES[] = {
     0, "PROTOCOL_VIOLATION", "MESSAGE_TOO_LARGE", "UNSUPPORTED_CAPABILITY", "NAVIGATION_FAILED",
     "LOAD_TIMEOUT", "SERVER_BUSY", "INTERNAL", "CACHE_OVERFLOW", "UNSUPPORTED_MESSAGE",
@@ -315,7 +327,7 @@ static void ds_format_name(ds *s, unsigned long f)
 
 static void ds_feature_name(ds *s, unsigned long f)
 {
-    if (f >= 1 && f <= 5)
+    if (f >= 1 && f <= SW_FEAT_LAST)
         ds_puts(s, FEATURE_NAMES[f]);
     else
         ds_fmt(s, "%s(%lu)", range_kind(f, 0x6FFF, 0x7000, 0x7FFF, 0x8000, 0xFFFE, 1), f);
@@ -404,6 +416,7 @@ static const char *field_name(unsigned long f)
     case SW_FIELD_CLIP: return "clip";
     case SW_FIELD_BOUNDS: return "bounds";
     case SW_FIELD_DEST: return "dest";
+    case SW_FIELD_FILENAME: return "filename";
     default: return "?";
     }
 }
@@ -615,6 +628,72 @@ static void ds_problem(ds *s, const sw_problem *p)
         ds_puts(s, "SEMANTIC_TEXT without the SEMANTIC_TEXT feature");
         break;
     case SW_P_SEMANTIC_FLAGS: ds_puts(s, "undefined SEMANTIC_TEXT flags set"); break;
+    /* 1.1 */
+    case SW_P_FEATURE_LATER:
+        ds_puts(s, "feature ");
+        ds_feature_name(s, v[0]);
+        ds_fmt(s, " is defined in 1.%lu, after the negotiated version 1.%lu",
+               (unsigned long)v[1], (unsigned long)v[2]);
+        break;
+    case SW_P_FEATURE_NOT_OFFERED:
+        ds_puts(s, "feature ");
+        ds_feature_name(s, v[0]);
+        ds_puts(s, " enabled but not offered by the client");
+        break;
+    case SW_P_FEATURE_MISSING:
+        ds_fmt(s, "%s without the ", op_name((unsigned)v[0]));
+        ds_feature_name(s, v[1]);
+        ds_puts(s, " feature");
+        break;
+    case SW_P_DL_IN_DOCUMENT: ds_puts(s, "download message inside a document"); break;
+    case SW_P_DL_ID_ZERO: ds_puts(s, "download_id 0 is invalid"); break;
+    case SW_P_DL_ID_NOT_INCREASING:
+        ds_fmt(s, "download_id %lu does not increase (previous %lu)", (unsigned long)v[0],
+               (unsigned long)v[1]);
+        break;
+    case SW_P_DL_OFFER_FLAGS: ds_puts(s, "undefined DOWNLOAD_OFFER flags set"); break;
+    case SW_P_DL_SIZE_UNKNOWN: ds_puts(s, "size must be 0 without SIZE_KNOWN"); break;
+    case SW_P_DL_FILENAME_LONG: ds_puts(s, "filename longer than 255 bytes"); break;
+    case SW_P_DL_URL_LONG: ds_puts(s, "url longer than 1024 bytes"); break;
+    case SW_P_DL_OFFER_OPEN:
+        ds_fmt(s, "DOWNLOAD_OFFER while download %lu is open", (unsigned long)v[0]);
+        break;
+    case SW_P_DL_NONE: ds_fmt(s, "%s without an open download", op_name((unsigned)v[0])); break;
+    case SW_P_DL_WRONG_ID:
+        ds_fmt(s, "download_id %lu is not the open download %lu", (unsigned long)v[0],
+               (unsigned long)v[1]);
+        break;
+    case SW_P_DL_EMPTY: ds_puts(s, "empty DOWNLOAD_DATA chunk"); break;
+    case SW_P_DL_OFFSET:
+        ds_puts(s, "download offset ");
+        ds_wide(s, v[0], v[1]);
+        ds_puts(s, ", expected ");
+        ds_wide(s, v[2], v[3]);
+        break;
+    case SW_P_DL_CREDIT:
+    case SW_P_DL_SIZE:
+    case SW_P_DL_MAX_SIZE:
+        ds_fmt(s, "download data beyond %s (", p->code == SW_P_DL_CREDIT ? "the credit"
+               : p->code == SW_P_DL_SIZE ? "size" : "max_size");
+        ds_wide(s, v[0], v[1]);
+        ds_puts(s, " > ");
+        ds_wide(s, v[2], v[3]);
+        ds_puts(s, ")");
+        break;
+    case SW_P_DL_MESSAGE_LONG: ds_puts(s, "message longer than 256 bytes"); break;
+    case SW_P_DL_TOTAL:
+        ds_puts(s, "total ");
+        ds_wide(s, v[0], v[1]);
+        ds_puts(s, " but ");
+        ds_wide(s, v[2], v[3]);
+        ds_puts(s, " bytes were sent");
+        break;
+    case SW_P_DL_COMPLETE_SIZE:
+        ds_puts(s, "COMPLETE with total ");
+        ds_wide(s, v[0], v[1]);
+        ds_puts(s, " but size ");
+        ds_wide(s, v[2], v[3]);
+        break;
     /* session (2.5b) */
     case SW_P_FONT_REDEFINED:
         ds_fmt(s, "font_id %lu redefined in this session", (unsigned long)v[0]);
@@ -1110,6 +1189,48 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
     case SW_OP_FREE_IMAGE:
         ds_fmt(s, "  image_id: %lu\n", (unsigned long)m->u.free_image_id);
         break;
+    case SW_OP_DOWNLOAD_OFFER: {
+        const sw_msg_download_offer *o = &m->u.download_offer;
+        ds_fmt(s, "  download_id: %lu\n  flags: ", (unsigned long)o->download_id);
+        ds_bits(s, o->flags, SIZE_KNOWN, 1);
+        ds_puts(s, "\n  size: ");
+        ds_wide(s, o->size.hi, o->size.lo);
+        ds_puts(s, "\n  filename: ");
+        ds_q(s, o->filename.p, o->filename.n, cs);
+        ds_puts(s, "\n  url: ");
+        ds_q(s, o->url.p, o->url.n, 0);
+        ds_puts(s, "\n");
+        break;
+    }
+    case SW_OP_DOWNLOAD_DATA: {
+        unsigned long k, shown = data_len < 16 ? data_len : 16;
+        ds_fmt(s, "  download_id: %lu\n  offset: ", (unsigned long)m->u.download_data.download_id);
+        ds_wide(s, m->u.download_data.offset.hi, m->u.download_data.offset.lo);
+        ds_puts(s, "\n");
+        if (!data_len) {
+            ds_puts(s, "  data: 0 bytes\n");
+            break;
+        }
+        ds_fmt(s, "  data: %lu bytes: ", data_len);
+        for (k = 0; k < shown; k++)
+            ds_fmt(s, k ? " %02x" : "%02x", data16[k]);
+        ds_puts(s, data_len > 16 ? " ...\n" : "\n");
+        break;
+    }
+    case SW_OP_DOWNLOAD_END: {
+        const sw_msg_download_end *e = &m->u.download_end;
+        ds_fmt(s, "  download_id: %lu\n  status: ", (unsigned long)e->download_id);
+        if (e->status <= 3)
+            ds_puts(s, DL_STATUS[e->status]);
+        else
+            ds_fmt(s, "RESERVED(%u), handled as FAILED", (unsigned)e->status);
+        ds_puts(s, "\n  total: ");
+        ds_wide(s, e->total.hi, e->total.lo);
+        ds_puts(s, "\n  message: ");
+        ds_q(s, e->message.p, e->message.n, 0);
+        ds_puts(s, "\n");
+        break;
+    }
     case SW_OP_SEMANTIC_TEXT: {
         const sw_msg_semantic *t = &m->u.semantic;
         ds_header(s, &t->h);
@@ -1209,6 +1330,10 @@ static int rank(unsigned code)
         return 7;
     case SW_P_URL_NOT_ASCII: case SW_P_TEXT_IMPLICIT_FEATURE:
         return 8;
+    case SW_P_DL_URL_LONG:                      /* after the filename's string checks */
+        return 7;
+    case SW_P_DL_OFFER_OPEN:                    /* after the url's checks */
+        return 9;
     default:
         return code >= SW_P_FONT_REDEFINED ? 9 : 1;
     }
@@ -1233,12 +1358,53 @@ static void frame_problems(ctx *c)
     c->frame.n = 0;
 }
 
+/* Credits and limits the client granted, from the vector's metadata
+ * (credit=ID:G,... max_size=ID:N,...): the client accepts an offer whose id
+ * has a credit, as the reference checker assumes. Test tool state. */
+#define META_DL 16
+static struct {
+    sw_u32 id, credit;
+    sw_wide max_size;
+    int have_max;
+} meta_dl[META_DL];
+static int meta_ndl;
+
+static void meta_accept(sw_decoder *d)
+{
+    int i;
+    sw_wide mx = sw_wide_max();
+    if (d->dl.state != SW_DLS_OFFERED)
+        return;
+    for (i = 0; i < meta_ndl; i++)
+        if (meta_dl[i].id == d->dl.id && meta_dl[i].have_max)
+            mx = meta_dl[i].max_size;
+    for (i = 0; i < meta_ndl; i++)
+        if (meta_dl[i].id == d->dl.id && meta_dl[i].credit)
+            sw_dl_accept(d, 0, meta_dl[i].credit, mx);
+}
+
+static int meta_slot(sw_u32 id)
+{
+    int i;
+    for (i = 0; i < meta_ndl; i++)
+        if (meta_dl[i].id == id)
+            return i;
+    if (meta_ndl == META_DL)
+        return -1;
+    meta_dl[meta_ndl].id = id;
+    meta_dl[meta_ndl].credit = 0;
+    meta_dl[meta_ndl].have_max = 0;
+    return meta_ndl++;
+}
+
 static void handle(ctx *c, const sw_decoder *d, const sw_fatal *fatal, int ev)
 {
     const sw_message *m = &d->msg;
     switch (ev) {
     case SW_EV_MESSAGE:
-        if (m->op == SW_OP_IMAGE_DATA) {
+        if (m->op == SW_OP_DOWNLOAD_OFFER)
+            meta_accept((sw_decoder *)d);
+        if (m->op == SW_OP_IMAGE_DATA || m->op == SW_OP_DOWNLOAD_DATA) {
             c->img = 1;
             c->img_msg = *m;
             c->img_len = 0;
@@ -1248,7 +1414,8 @@ static void handle(ctx *c, const sw_decoder *d, const sw_fatal *fatal, int ev)
         ds_message(&c->frames, m, d->charset, 0, 0);
         frame_problems(c);
         break;
-    case SW_EV_IMAGE_CHUNK: {
+    case SW_EV_IMAGE_CHUNK:
+    case SW_EV_DOWNLOAD_CHUNK: {
         unsigned long k;
         for (k = 0; k < d->chunk_len && c->img_len + k < 16; k++)
             c->img16[c->img_len + k] = d->chunk[k];
@@ -1256,6 +1423,7 @@ static void handle(ctx *c, const sw_decoder *d, const sw_fatal *fatal, int ev)
         break;
     }
     case SW_EV_IMAGE_END:
+    case SW_EV_DOWNLOAD_END:
         frame_head(c, c->img_msg.op, c->img_msg.length);
         ds_message(&c->frames, &c->img_msg, d->charset, c->img16, c->img_len);
         frame_problems(c);
@@ -1377,7 +1545,7 @@ static char *run_describe(runner *r, ctx *c, const unsigned char *data, unsigned
             ds_puts(&out, "\n");
         }
         if (magic_ok && d->pre.status == 0
-            && d->pre.major == SW_VERSION_MAJOR && !(d->pre.minor > SW_VERSION_MINOR))
+            && d->pre.major == SW_VERSION_MAJOR && !(d->pre.minor > d->prm.minor))
             ds_fmt(&out, "  negotiated: %u.%u\n", (unsigned)d->pre.major, (unsigned)d->pre.minor);
     }
     if (c->frames.n)
@@ -1493,6 +1661,7 @@ int sw_meta_parse(const char *line, sw_params *p)
     sw_params_default(p);
     p->preamble = 0;
     p->strict = 0;
+    meta_ndl = 0;
     if (strncmp(s, "#!", 2) == 0)
         s += 2;
     while (*s) {
@@ -1517,8 +1686,42 @@ int sw_meta_parse(const char *line, sw_params *p)
         } else if (key_is(s, "features", &v)) {
             for (;;) {
                 unsigned long f = parse_num(v, &e);
-                if (f >= 1 && f <= 5)
+                if (f >= 1 && f <= SW_FEAT_LAST)
                     p->features = (sw_u16)(p->features | SW_FEATURE_BIT(f));
+                if (*e != ',')
+                    break;
+                v = e + 1;
+            }
+        } else if (key_is(s, "minor", &v)) {
+            p->minor = (sw_u8)parse_num(v, &e);
+        } else if (key_is(s, "offered", &v)) {
+            p->offered = 0;
+            for (;;) {
+                unsigned long f = parse_num(v, &e);
+                if (f >= 1 && f <= 16)
+                    p->offered = (sw_u16)(p->offered | SW_FEATURE_BIT(f));
+                if (*e != ',')
+                    break;
+                v = e + 1;
+            }
+        } else if (key_is(s, "credit", &v) || key_is(s, "max_size", &v)) {
+            int is_credit = s[0] == 'c';
+            for (;;) {   /* ID:N,... */
+                int k = meta_slot((sw_u32)parse_num(v, &e));
+                unsigned long hi = 0, lo;
+                if (*e != ':')
+                    break;
+                v = e + 1;
+                lo = parse_num(v, &e);
+                if (k >= 0) {
+                    if (is_credit) {
+                        meta_dl[k].credit = (sw_u32)lo;
+                    } else {
+                        meta_dl[k].max_size.hi = (sw_u32)hi;
+                        meta_dl[k].max_size.lo = (sw_u32)lo;
+                        meta_dl[k].have_max = 1;
+                    }
+                }
                 if (*e != ',')
                     break;
                 v = e + 1;
@@ -1720,6 +1923,7 @@ unsigned long sw_fuzz_params(const unsigned char hdr[2], sw_params *p)
 {
     unsigned c = hdr[0], fs = (c >> 6) & 3;
     sw_params_default(p);
+    meta_ndl = 0;
     p->max_message = 4096UL;
     p->preamble = (sw_u8)(c & 1);
     p->strict = 0;
@@ -1727,8 +1931,10 @@ unsigned long sw_fuzz_params(const unsigned char hdr[2], sw_params *p)
     p->pixel_format = (sw_u8)(((c >> 4) & 3) + 1);
     if (fs == 1)
         p->features = (sw_u16)(SW_FEATURE_BIT(1) | SW_FEATURE_BIT(2));
-    else if (fs == 2)
-        p->features = 0x1F;
+    else if (fs == 2) {
+        p->features = 0x7F;      /* all seven, in a 1.1 session */
+        p->minor = 1;
+    }
     else if (fs == 3)
         p->features = (sw_u16)SW_FEATURE_BIT(3);
     if (hdr[1] & 0x80) {

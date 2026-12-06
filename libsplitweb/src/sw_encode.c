@@ -512,3 +512,61 @@ void sw_enc_client_error(sw_writer *w, sw_u16 code, sw_u32 subject, const char *
     put(w, (const sw_u8 *)message, n);
     sw_w_frame_end(w);
 }
+
+/* ------------------------------------------------------------- 1.1 (10.7, 10.8) */
+
+void sw_w_u64(sw_writer *w, sw_wide v)
+{
+    sw_w_u32(w, v.lo);
+    sw_w_u32(w, v.hi);
+}
+
+void sw_enc_forward(sw_writer *w)
+{
+    sw_w_frame_begin(w, SW_OP_FORWARD);
+    sw_w_frame_end(w);
+}
+
+void sw_enc_reload(sw_writer *w)
+{
+    sw_w_frame_begin(w, SW_OP_RELOAD);
+    sw_w_frame_end(w);
+}
+
+void sw_enc_stop(sw_writer *w)
+{
+    sw_w_frame_begin(w, SW_OP_STOP);
+    sw_w_frame_end(w);
+}
+
+void sw_enc_download_accept(sw_writer *w, sw_u32 id, sw_u32 credit, sw_wide max_size)
+{
+    if (id == 0 || credit == 0)
+        fail(w, SW_W_RANGE);
+    sw_w_frame_begin(w, SW_OP_DOWNLOAD_ACCEPT);
+    sw_w_u32(w, id);
+    sw_w_u32(w, credit);
+    sw_w_u64(w, max_size);
+    sw_w_frame_end(w);
+}
+
+void sw_enc_download_credit(sw_writer *w, sw_u32 id, sw_u32 credit)
+{
+    if (id == 0 || credit == 0)
+        fail(w, SW_W_RANGE);
+    sw_w_frame_begin(w, SW_OP_DOWNLOAD_CREDIT);
+    sw_w_u32(w, id);
+    sw_w_u32(w, credit);
+    sw_w_frame_end(w);
+}
+
+void sw_enc_download_cancel(sw_writer *w, sw_u32 id, sw_u8 reason)
+{
+    if (id == 0 || reason < SW_DL_REJECTED || reason > SW_DL_OTHER)
+        fail(w, SW_W_RANGE);
+    sw_w_frame_begin(w, SW_OP_DOWNLOAD_CANCEL);
+    sw_w_u32(w, id);
+    sw_w_u8(w, reason);
+    sw_w_u8(w, 0);
+    sw_w_frame_end(w);
+}

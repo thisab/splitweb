@@ -62,6 +62,7 @@ sw_u8 sw_rd_u8(sw_rd *r) { return sw_rd_take(r, 1)[0]; }
 sw_u16 sw_rd_u16(sw_rd *r) { return sw_get_u16(sw_rd_take(r, 2)); }
 sw_u32 sw_rd_u32(sw_rd *r) { return sw_get_u32(sw_rd_take(r, 4)); }
 sw_i32 sw_rd_i32(sw_rd *r) { return sw_get_i32(sw_rd_take(r, 4)); }
+sw_wide sw_rd_u64(sw_rd *r) { return sw_get_u64(sw_rd_take(r, 8)); }
 
 /* ---------------------------------------------------- checked arithmetic */
 
@@ -145,6 +146,46 @@ int sw_wide_cmp(sw_wide a, sw_wide b)
     if (a.lo != b.lo)
         return a.lo < b.lo ? -1 : 1;
     return 0;
+}
+
+int sw_wide_add_ok(sw_wide a, sw_wide b, sw_wide *out)
+{
+    sw_wide r;
+    sw_u32 carry;
+    r.lo = (a.lo + b.lo) & 0xFFFFFFFFUL;
+    carry = r.lo < a.lo ? 1U : 0U;
+    if (b.hi > 0xFFFFFFFFUL - a.hi || (carry && a.hi + b.hi == 0xFFFFFFFFUL))
+        return 0;
+    r.hi = (a.hi + b.hi + carry) & 0xFFFFFFFFUL;
+    *out = r;
+    return 1;
+}
+
+int sw_wide_sub_ok(sw_wide a, sw_wide b, sw_wide *out)
+{
+    sw_wide r;
+    if (sw_wide_cmp(a, b) < 0)
+        return 0;
+    r.lo = (a.lo - b.lo) & 0xFFFFFFFFUL;
+    r.hi = (a.hi - b.hi - (a.lo < b.lo ? 1U : 0U)) & 0xFFFFFFFFUL;
+    *out = r;
+    return 1;
+}
+
+sw_wide sw_wide_max(void)
+{
+    sw_wide w;
+    w.hi = 0xFFFFFFFFUL;
+    w.lo = 0xFFFFFFFFUL;
+    return w;
+}
+
+sw_wide sw_get_u64(const sw_u8 *p)
+{
+    sw_wide w;
+    w.lo = sw_get_u32(p);
+    w.hi = sw_get_u32(p + 4);
+    return w;
 }
 
 /* ---------------------------------------------------------------- strings */

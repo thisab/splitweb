@@ -13,8 +13,8 @@ enum {
     ST_REFUSED,    /* refused: counting what follows                  */
     ST_HEADER,     /* collecting a 6-byte frame header                */
     ST_BODY,       /* collecting a payload to decode                  */
-    ST_IMGHDR,     /* IMAGE_DATA: collecting image_id and offset      */
-    ST_IMGDATA,    /* IMAGE_DATA: passing data through                */
+    ST_IMGHDR,     /* IMAGE_DATA, DOWNLOAD_DATA: collecting the fields */
+    ST_IMGDATA,    /* IMAGE_DATA, DOWNLOAD_DATA: passing data through  */
     ST_SKIP,       /* unknown optional frame                          */
     ST_DISCARD,    /* unknown critical or wrong-direction frame       */
     ST_STOPPED     /* terminal                                        */
@@ -30,6 +30,8 @@ void sw_params_default(sw_params *p)
     p->charset = SW_CS_WINDOWS_1252;
     p->pixel_format = SW_PF_PAL8;
     p->features = 0;
+    p->minor = 0;
+    p->offered = SW_OFFERED_ANY;
     p->document_budget = 0;
     p->viewport_width = 0;
     p->reserve = 0;
@@ -136,6 +138,8 @@ int sw_init(sw_decoder *d, const sw_allocator *mem, const sw_params *prm)
     d->charset = prm->charset;
     d->pixel_format = prm->pixel_format;
     d->features = prm->features;
+    d->minor = prm->minor;
+    d->dl.max_size = sw_wide_max();
     d->expect_ack = prm->preamble ? 1 : 0;
     if (prm->reserve) {
         sw_size n = (sw_size)prm->reserve;
@@ -219,6 +223,7 @@ static int sw_is_s2c(sw_u16 op)
     case SW_OP_LAYER:
     case SW_OP_DEFINE_FONT: case SW_OP_REGISTER_IMAGE: case SW_OP_IMAGE_DATA: case SW_OP_FREE_IMAGE:
     case SW_OP_SEMANTIC_TEXT:
+    case SW_OP_DOWNLOAD_OFFER: case SW_OP_DOWNLOAD_DATA: case SW_OP_DOWNLOAD_END:
         return 1;
     default:
         return 0;
@@ -227,7 +232,18 @@ static int sw_is_s2c(sw_u16 op)
 
 static int sw_is_c2s(sw_u16 op)
 {
-    return op >= SW_OP_HELLO && op <= SW_OP_CLIENT_ERROR;
+    return op >= SW_OP_HELLO && op <= SW_OP_DOWNLOAD_CANCEL;
+}
+
+/* The feature a 1.1 message belongs to (7.1), or 0. */
+static sw_u16 sw_feature_of(sw_u16 op)
+{
+    if (op >= SW_OP_FORWARD && op <= SW_OP_STOP)
+        return SW_FEAT_NAVIGATION_CONTROLS;
+    if ((op >= SW_OP_DOWNLOAD_ACCEPT && op <= SW_OP_DOWNLOAD_CANCEL)
+        || (op >= SW_OP_DOWNLOAD_OFFER && op <= SW_OP_DOWNLOAD_END))
+        return SW_FEAT_DOWNLOADS;
+    return 0;
 }
 
 static int sw_is_object(sw_u16 op)
@@ -439,6 +455,26 @@ static int sw_decode_payload(sw_decoder *d, const sw_u8 *p, sw_u32 len, sw_probl
         sw_rd_bstr16(&r, &s->text);
         break;
     }
+    case SW_OP_DOWNLOAD_OFFER: {
+        sw_msg_download_offer *o = &m->u.download_offer;
+        o->download_id = sw_rd_u32(&r);
+        o->flags = sw_rd_u8(&r);
+        sw_rd_res8(d, &r);
+        o->size = sw_rd_u64(&r);
+        sw_rd_bstr16(&r, &o->filename);
+        sw_rd_bstr16(&r, &o->url);
+        break;
+    }
+    case SW_OP_DOWNLOAD_END: {
+        sw_msg_download_end *e = &m->u.download_end;
+        e->download_id = sw_rd_u32(&r);
+        e->status = sw_rd_u8(&r);
+        sw_rd_res8(d, &r);
+        e->total = sw_rd_u64(&r);
+        sw_rd_bstr16(&r, &e->message);
+        e->state = SW_DLS_IDLE;
+        break;
+    }
     default:
         break;
     }
@@ -536,9 +572,15 @@ static void sw_check_hello_ack(sw_decoder *d)
     if (have_features) {
         for (i = 0; i < feat.u.features.count; i++) {
             sw_u16 x = sw_get_u16(feat.u.features.raw + 2 * i);
-            if (x >= 1 && x <= 5)
-                features = (sw_u16)(features | SW_FEATURE_BIT(x));
-            else if (x < 0x7000 || x == 0xFFFF)
+            if (x >= 1 && x <= SW_FEAT_LAST) {
+                sw_u8 defined = (sw_u8)(x >= SW_FEAT_NAVIGATION_CONTROLS ? 1 : 0);
+                if (defined > d->minor)
+                    sw_report(d, SW_SCOPE_FRAME, SW_P_FEATURE_LATER, x, defined, d->minor, 0);
+                else if (!(d->prm.offered & SW_FEATURE_BIT(x)))
+                    FRAME_P1(d, SW_P_FEATURE_NOT_OFFERED, x);
+                else
+                    features = (sw_u16)(features | SW_FEATURE_BIT(x));
+            } else if (x < 0x7000 || x == 0xFFFF)
                 FRAME_P1(d, SW_P_FEATURE_RANGE, x);   /* reserved or invalid */
         }
     }
@@ -760,6 +802,10 @@ static void sw_check_object(sw_decoder *d)
 }
 
 /* The session rules for a decoded message, in the reference checker's order. */
+static void sw_check_offer(sw_decoder *d);
+static void sw_check_data(sw_decoder *d);
+static void sw_check_dl_end(sw_decoder *d);
+
 static void sw_check(sw_decoder *d)
 {
     sw_message *m = &d->msg;
@@ -775,7 +821,14 @@ static void sw_check(sw_decoder *d)
     }
     if ((sw_is_object(op) || (op >= SW_OP_DEFINE_FONT && op <= SW_OP_IMAGE_DATA)) && !d->in_doc)
         FRAME_P(d, SW_P_OUTSIDE_DOCUMENT);
+    if (sw_feature_of(op) && !(d->features & SW_FEATURE_BIT(sw_feature_of(op))))
+        FRAME_P2(d, SW_P_FEATURE_MISSING, op, sw_feature_of(op));
+    if (op >= SW_OP_DOWNLOAD_OFFER && op <= SW_OP_DOWNLOAD_END && d->in_doc)
+        FRAME_P(d, SW_P_DL_IN_DOCUMENT);
     switch (op) {
+    case SW_OP_DOWNLOAD_OFFER: sw_check_offer(d); break;
+    case SW_OP_DOWNLOAD_DATA: sw_check_data(d); break;
+    case SW_OP_DOWNLOAD_END: sw_check_dl_end(d); break;
     case SW_OP_HELLO_ACK: sw_check_hello_ack(d); break;
     case SW_OP_ERROR: sw_check_error(d); break;
     case SW_OP_BEGIN_DOCUMENT: sw_check_begin(d); break;
@@ -801,6 +854,171 @@ static void sw_check(sw_decoder *d)
         sw_check_object(d);
 }
 
+/* ------------------------------------------------------------ downloads */
+
+static void sw_check_url(sw_decoder *d, const sw_str *u)
+{
+    sw_u32 i;
+    for (i = 0; i < u->n; i++)
+        if (u->p[i] < 0x20 || u->p[i] > 0x7F) {
+            FRAME_P(d, SW_P_URL_NOT_ASCII);
+            return;
+        }
+}
+
+static void sw_check_offer(sw_decoder *d)
+{
+    const sw_msg_download_offer *o = &d->msg.u.download_offer;
+    sw_download *dl = &d->dl;
+    if (o->download_id == 0)
+        FRAME_P(d, SW_P_DL_ID_ZERO);
+    else if (o->download_id <= dl->last_id)
+        FRAME_P2(d, SW_P_DL_ID_NOT_INCREASING, o->download_id, dl->last_id);
+    if (o->flags & ~SW_DL_SIZE_KNOWN)
+        FRAME_P(d, SW_P_DL_OFFER_FLAGS);
+    if (!(o->flags & SW_DL_SIZE_KNOWN) && (o->size.hi || o->size.lo))
+        FRAME_P(d, SW_P_DL_SIZE_UNKNOWN);
+    if (o->filename.n > SW_DL_FILENAME_MAX)
+        FRAME_P(d, SW_P_DL_FILENAME_LONG);
+    sw_check_string(d, SW_FIELD_FILENAME, &o->filename);
+    if (o->url.n > SW_DL_URL_MAX)
+        FRAME_P(d, SW_P_DL_URL_LONG);
+    sw_check_url(d, &o->url);
+    if (o->download_id > dl->last_id)
+        dl->last_id = o->download_id;
+    if (dl->state != SW_DLS_IDLE) {
+        FRAME_P1(d, SW_P_DL_OFFER_OPEN, dl->id);
+        return;
+    }
+    dl->state = SW_DLS_OFFERED;
+    dl->id = o->download_id;
+    dl->size_known = (sw_u8)(o->flags & SW_DL_SIZE_KNOWN);
+    dl->size = dl->size_known ? o->size : sw_wide_from(0);
+    dl->max_size = sw_wide_max();
+    dl->granted = sw_wide_from(0);
+    dl->received = sw_wide_from(0);
+}
+
+/* The open download a DOWNLOAD_DATA or DOWNLOAD_END refers to: 1, or 0 after
+ * reporting why there is none. */
+static int sw_dl_open(sw_decoder *d, sw_u32 id)
+{
+    if (d->dl.state == SW_DLS_IDLE) {
+        FRAME_P1(d, SW_P_DL_NONE, d->msg.op);
+        return 0;
+    }
+    if (id != d->dl.id) {
+        FRAME_P2(d, SW_P_DL_WRONG_ID, id, d->dl.id);
+        return 0;
+    }
+    return 1;
+}
+
+static void sw_report_wide2(sw_decoder *d, sw_u16 code, sw_wide a, sw_wide b)
+{
+    sw_report(d, SW_SCOPE_FRAME, code, a.hi, a.lo, b.hi, b.lo);
+}
+
+static void sw_check_data(sw_decoder *d)
+{
+    const sw_msg_download_data *g = &d->msg.u.download_data;
+    sw_download *dl = &d->dl;
+    sw_wide end;
+    int open = sw_dl_open(d, g->download_id);
+    if (g->data_len == 0)
+        FRAME_P(d, SW_P_DL_EMPTY);
+    if (!open)
+        return;
+    if (sw_wide_cmp(g->offset, dl->received) != 0)
+        sw_report_wide2(d, SW_P_DL_OFFSET, g->offset, dl->received);
+    if (!sw_wide_add_ok(dl->received, sw_wide_from(g->data_len), &end))
+        end = sw_wide_max();     /* beyond every limit */
+    if (g->data_len) {
+        if (sw_wide_cmp(end, dl->granted) > 0)
+            sw_report_wide2(d, SW_P_DL_CREDIT, end, dl->granted);
+        if (dl->size_known && sw_wide_cmp(end, dl->size) > 0)
+            sw_report_wide2(d, SW_P_DL_SIZE, end, dl->size);
+        if (sw_wide_cmp(end, dl->max_size) > 0)
+            sw_report_wide2(d, SW_P_DL_MAX_SIZE, end, dl->max_size);
+    }
+    dl->received = end;
+}
+
+static void sw_check_dl_end(sw_decoder *d)
+{
+    sw_msg_download_end *e = &d->msg.u.download_end;
+    sw_download *dl = &d->dl;
+    int open = sw_dl_open(d, e->download_id);
+    if (e->message.n > SW_DL_MESSAGE_MAX)
+        FRAME_P(d, SW_P_DL_MESSAGE_LONG);
+    if (!open)
+        return;
+    if (sw_wide_cmp(e->total, dl->received) != 0)
+        sw_report_wide2(d, SW_P_DL_TOTAL, e->total, dl->received);
+    if (e->status == SW_DL_COMPLETE && dl->size_known && sw_wide_cmp(e->total, dl->size) != 0)
+        sw_report_wide2(d, SW_P_DL_COMPLETE_SIZE, e->total, dl->size);
+    e->state = dl->state;
+    dl->state = SW_DLS_IDLE;
+}
+
+int sw_dl_accept(sw_decoder *d, sw_writer *w, sw_u32 credit, sw_wide max_size)
+{
+    sw_download *dl = &d->dl;
+    if (dl->state != SW_DLS_OFFERED || credit == 0
+        || (dl->size_known && sw_wide_cmp(dl->size, max_size) > 0))
+        return SW_E_PARAM;
+    if (w) {
+        sw_enc_download_accept(w, dl->id, credit, max_size);
+        if (sw_w_status(w) != SW_OK)
+            return sw_w_status(w);
+    }
+    dl->state = SW_DLS_ACTIVE;
+    dl->granted = sw_wide_from(credit);
+    dl->max_size = max_size;
+    return SW_OK;
+}
+
+int sw_dl_credit(sw_decoder *d, sw_writer *w, sw_u32 credit)
+{
+    sw_download *dl = &d->dl;
+    sw_wide g, out;
+    if (dl->state != SW_DLS_ACTIVE || credit == 0
+        || !sw_wide_add_ok(dl->granted, sw_wide_from(credit), &g)
+        || !sw_wide_sub_ok(g, dl->received, &out) || out.hi != 0)
+        return SW_E_PARAM;
+    if (w) {
+        sw_enc_download_credit(w, dl->id, credit);
+        if (sw_w_status(w) != SW_OK)
+            return sw_w_status(w);
+    }
+    dl->granted = g;
+    return SW_OK;
+}
+
+int sw_dl_cancel(sw_decoder *d, sw_writer *w, sw_u8 reason)
+{
+    sw_download *dl = &d->dl;
+    if (dl->state != SW_DLS_OFFERED && dl->state != SW_DLS_ACTIVE)
+        return SW_E_PARAM;
+    if (reason < SW_DL_REJECTED || reason > SW_DL_OTHER)
+        return SW_E_PARAM;
+    if (w) {
+        sw_enc_download_cancel(w, dl->id, reason);
+        if (sw_w_status(w) != SW_OK)
+            return sw_w_status(w);
+    }
+    dl->state = SW_DLS_CANCELLING;
+    return SW_OK;
+}
+
+sw_wide sw_dl_outstanding(const sw_decoder *d)
+{
+    sw_wide out;
+    if (d->dl.state == SW_DLS_IDLE || !sw_wide_sub_ok(d->dl.granted, d->dl.received, &out))
+        return sw_wide_from(0);
+    return out;
+}
+
 /* ----------------------------------------------------- frame completion */
 
 static void sw_begin_message(sw_decoder *d)
@@ -821,7 +1039,8 @@ static int sw_deliver(sw_decoder *d)
 {
     if (d->prm.strict && d->frame_violation)
         return sw_stop(d, SW_STOP_PROTOCOL, d->first_violation, SW_ERR_PROTOCOL_VIOLATION,
-                       d->op, d->msg.op != SW_OP_IMAGE_DATA || d->got == d->length);
+                       d->op, (d->msg.op != SW_OP_IMAGE_DATA && d->msg.op != SW_OP_DOWNLOAD_DATA)
+                       || d->got == d->length);
     if (d->prm.strict && d->msg.op == SW_OP_ERROR && d->msg.u.error.fatal) {
         /* the server closes after a fatal ERROR (10.6) */
         d->state = ST_STOPPED;
@@ -905,12 +1124,13 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
                 d->hdr_have = 0;
                 break;
             }
-            if (d->pre.major != SW_VERSION_MAJOR || d->pre.minor > SW_VERSION_MINOR) {
+            if (d->pre.major != SW_VERSION_MAJOR || d->pre.minor > d->prm.minor) {
                 sw_report(d, SW_SCOPE_STREAM, SW_P_VERSION_NOT_OFFERED,
                           d->pre.major, d->pre.minor, 0, 0);
                 ev = sw_stop(d, SW_STOP_PREAMBLE, SW_P_VERSION_NOT_OFFERED, 0, 0, 0);
                 break;
             }
+            d->minor = d->pre.minor;
             d->state = ST_HEADER;
             ev = SW_EV_PREAMBLE;
             break;
@@ -1010,7 +1230,7 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
                 ev = sw_stop(d, SW_STOP_TOO_LARGE, SW_P_TOO_LARGE, SW_ERR_MESSAGE_TOO_LARGE, 0, 0);
                 break;
             }
-            if (d->op == SW_OP_IMAGE_DATA)
+            if (d->op == SW_OP_IMAGE_DATA || d->op == SW_OP_DOWNLOAD_DATA)
                 d->state = ST_IMGHDR;
             else if (sw_is_s2c(d->op))
                 d->state = ST_BODY;
@@ -1047,7 +1267,10 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
             break;
 
         case ST_IMGHDR: {
-            sw_u32 want = d->length < 8 ? d->length : 8;
+            /* IMAGE_DATA: u32 image_id, u32 offset; DOWNLOAD_DATA: u32
+             * download_id, u64 offset. The data is never buffered. */
+            sw_u32 hlen = d->op == SW_OP_DOWNLOAD_DATA ? 12U : 8U;
+            sw_u32 want = d->length < hlen ? d->length : hlen;
             if (d->got < want) {
                 if (!avail)
                     goto out;
@@ -1059,14 +1282,14 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
                 if (d->got < want)
                     break;
             }
-            if (d->length < 8) {
-                /* the reference reads image_id, then offset */
+            if (d->length < hlen) {
+                /* the reference reads the id, then the offset */
                 sw_problem p;
                 sw_count_frame(d);
                 p.code = SW_P_SHORT;
                 p.scope = SW_SCOPE_FRAME;
                 p.severity = SW_SEV_FATAL;
-                p.v[0] = 4;
+                p.v[0] = d->length < 4 ? 4 : hlen - 4;
                 p.v[1] = d->length < 4 ? 0 : 4;
                 p.v[2] = d->length < 4 ? d->length : d->length - 4;
                 p.v[3] = p.v[4] = p.v[5] = 0;
@@ -1075,9 +1298,15 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
                 break;
             }
             sw_begin_message(d);
-            d->msg.u.image_data.image_id = sw_get_u32(d->hdr);
-            d->msg.u.image_data.offset = sw_get_u32(d->hdr + 4);
-            d->msg.u.image_data.data_len = d->length - 8;
+            if (d->op == SW_OP_DOWNLOAD_DATA) {
+                d->msg.u.download_data.download_id = sw_get_u32(d->hdr);
+                d->msg.u.download_data.offset = sw_get_u64(d->hdr + 4);
+                d->msg.u.download_data.data_len = d->length - 12;
+            } else {
+                d->msg.u.image_data.image_id = sw_get_u32(d->hdr);
+                d->msg.u.image_data.offset = sw_get_u32(d->hdr + 4);
+                d->msg.u.image_data.data_len = d->length - 8;
+            }
             d->state = ST_IMGDATA;
             sw_check(d);
             ev = sw_deliver(d);
@@ -1088,7 +1317,7 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
             if (d->got == d->length) {
                 sw_count_frame(d);
                 d->state = ST_HEADER;
-                ev = SW_EV_IMAGE_END;
+                ev = d->op == SW_OP_DOWNLOAD_DATA ? SW_EV_DOWNLOAD_END : SW_EV_IMAGE_END;
                 break;
             }
             if (!avail)
@@ -1099,7 +1328,7 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
             i += n;
             d->pos = sw_wide_add(d->pos, n);
             d->got += n;
-            ev = SW_EV_IMAGE_CHUNK;
+            ev = d->op == SW_OP_DOWNLOAD_DATA ? SW_EV_DOWNLOAD_CHUNK : SW_EV_IMAGE_CHUNK;
             break;
 
         case ST_SKIP:

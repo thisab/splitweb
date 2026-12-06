@@ -1432,6 +1432,313 @@ static int usage(void)
     return 2;
 }
 
+/* ------------------------------------------------------------- downloads (1.1) */
+
+static unsigned long put_le(sw_u8 *b, unsigned long at, unsigned long v, int n)
+{
+    int k;
+    for (k = 0; k < n; k++)
+        b[at + (unsigned long)k] = (sw_u8)((v >> (8 * k)) & 0xFF);
+    return at + (unsigned long)n;
+}
+
+/* Frame header for a payload of len bytes at b[at]; returns the payload offset. */
+static unsigned long put_hdr(sw_u8 *b, unsigned long at, unsigned op, unsigned long len)
+{
+    at = put_le(b, at, len, 4);
+    return put_le(b, at, op, 2);
+}
+
+static unsigned long put_offer(sw_u8 *b, unsigned long at, unsigned long id, int known,
+                               unsigned long size)
+{
+    at = put_hdr(b, at, SW_OP_DOWNLOAD_OFFER, 4 + 2 + 8 + 2 + 5 + 2 + 0);
+    at = put_le(b, at, id, 4);
+    at = put_le(b, at, known ? 1 : 0, 1);
+    at = put_le(b, at, 0, 1);
+    at = put_le(b, at, size, 4);
+    at = put_le(b, at, 0, 4);
+    at = put_le(b, at, 5, 2);
+    memcpy(b + at, "a.bin", 5);
+    at += 5;
+    return put_le(b, at, 0, 2);
+}
+
+static unsigned long put_data(sw_u8 *b, unsigned long at, unsigned long id, sw_wide off,
+                              unsigned long n)
+{
+    unsigned long k;
+    at = put_hdr(b, at, SW_OP_DOWNLOAD_DATA, 12 + n);
+    at = put_le(b, at, id, 4);
+    at = put_le(b, at, off.lo, 4);
+    at = put_le(b, at, off.hi, 4);
+    for (k = 0; k < n; k++)
+        b[at + k] = (sw_u8)((off.lo + k) * 7 + 1);   /* the byte's own offset */
+    return at + n;
+}
+
+static unsigned long put_end(sw_u8 *b, unsigned long at, unsigned long id, int status,
+                             unsigned long total)
+{
+    at = put_hdr(b, at, SW_OP_DOWNLOAD_END, 4 + 2 + 8 + 2);
+    at = put_le(b, at, id, 4);
+    at = put_le(b, at, (unsigned long)status, 1);
+    at = put_le(b, at, 0, 1);
+    at = put_le(b, at, total, 4);
+    at = put_le(b, at, 0, 4);
+    return put_le(b, at, 0, 2);
+}
+
+static void dl_params(sw_params *p, sw_u16 features)
+{
+    sw_params_default(p);
+    p->preamble = 0;
+    p->strict = 1;
+    p->minor = 1;
+    p->features = features;
+}
+
+/* Feeds b[0..n) in pieces of step bytes; returns the last event and counts the
+ * download bytes delivered. Stops at SW_EV_FATAL. */
+typedef struct dl_run {
+    unsigned long bytes, bad, chunks, ends, msgs;
+    sw_u8 end_state, end_status;
+    int fatal;
+    sw_u32 credit_after;      /* > 0: grant this much after each DATA frame */
+    sw_u8 cancel_at_msg;      /* > 0: cancel after this many messages */
+    sw_u8 cancel_reason;
+} dl_run;
+
+static void dl_feed(sw_decoder *d, const sw_u8 *b, unsigned long n, unsigned long step, dl_run *r)
+{
+    unsigned long pos = 0;
+    while (pos < n && !r->fatal) {
+        unsigned long k = n - pos < step ? n - pos : step;
+        size_t off = 0, used;
+        int ev;
+        do {
+            ev = sw_feed(d, b + pos + off, (sw_size)(k - off), &used);
+            off += used;
+            if (ev == SW_EV_FATAL) {
+                r->fatal = 1;
+                return;
+            }
+            if (ev == SW_EV_MESSAGE) {
+                r->msgs++;
+                if (d->msg.op == SW_OP_DOWNLOAD_END) {
+                    r->end_state = d->msg.u.download_end.state;
+                    r->end_status = d->msg.u.download_end.status;
+                }
+                if (r->cancel_at_msg && r->msgs == r->cancel_at_msg)
+                    sw_dl_cancel(d, 0, r->cancel_reason);
+            } else if (ev == SW_EV_DOWNLOAD_CHUNK) {
+                unsigned long j;
+                if (d->dl.state != SW_DLS_ACTIVE)
+                    continue;        /* CANCELLING: discarded */
+                for (j = 0; j < d->chunk_len; j++)
+                    if (d->chunk[j] != (sw_u8)((r->bytes + j) * 7 + 1))
+                        r->bad++;
+                r->bytes += d->chunk_len;
+                r->chunks++;
+            } else if (ev == SW_EV_DOWNLOAD_END) {
+                r->ends++;
+                if (r->credit_after && d->dl.state == SW_DLS_ACTIVE)
+                    sw_dl_credit(d, 0, r->credit_after);
+            }
+        } while (ev != SW_EV_NEED_INPUT);
+        pos += k;
+    }
+}
+
+static void test_downloads(void)
+{
+    static sw_u8 b[140000];
+    sw_u8 wb[64];
+    sw_writer w;
+    sw_decoder d;
+    sw_params p;
+    sw_allocator a;
+    sw_testalloc ta;
+    dl_run r;
+    sw_wide x, y, z;
+    unsigned long at, total, k;
+    size_t used;
+    const sw_u16 DL = SW_FEATURE_BIT(SW_FEAT_DOWNLOADS);
+
+    /* 64-bit arithmetic in halves */
+    x.hi = 0; x.lo = 0xFFFFFFFFUL;
+    CHECK(sw_wide_add_ok(x, sw_wide_from(1), &y) && y.hi == 1 && y.lo == 0, "wide add carry");
+    CHECK(!sw_wide_add_ok(sw_wide_max(), sw_wide_from(1), &y), "wide add overflow");
+    x.hi = 0xFFFFFFFFUL; x.lo = 0;
+    y.hi = 0; y.lo = 0xFFFFFFFFUL;
+    CHECK(sw_wide_add_ok(x, y, &z) && z.hi == 0xFFFFFFFFUL && z.lo == 0xFFFFFFFFUL, "wide add max");
+    x.hi = 1; x.lo = 0;
+    CHECK(sw_wide_sub_ok(x, sw_wide_from(1), &z) && z.hi == 0 && z.lo == 0xFFFFFFFFUL, "wide sub borrow");
+    CHECK(!sw_wide_sub_ok(sw_wide_from(1), x, &z), "wide sub underflow");
+    {
+        static const sw_u8 q[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+        z = sw_get_u64(q);
+        CHECK(z.lo == 0x04030201UL && z.hi == 0x08070605UL, "get_u64 little-endian");
+    }
+
+    /* 100 000 bytes, known size, 16 KiB credit topped up by 8 KiB after each frame
+       of 8 KiB: delivered in place, fed in pieces of 1, 7 and 4096 bytes, with
+       no buffer for the data. */
+    at = put_offer(b, 0, 1, 1, 100000UL);
+    for (total = 0; total < 100000UL; total += k) {
+        k = 100000UL - total < 8192 ? 100000UL - total : 8192;
+        at = put_data(b, at, 1, sw_wide_from(total), k);
+    }
+    at = put_end(b, at, 1, SW_DL_COMPLETE, 100000UL);
+    {
+        static const unsigned long steps[3] = { 1, 7, 4096 };
+        int i;
+        for (i = 0; i < 3; i++) {
+            unsigned long off_end;
+            dl_params(&p, DL);
+            sw_testalloc_init(&ta, &a);
+            CHECK(sw_init(&d, &a, &p) == SW_OK, "download: init");
+            memset(&r, 0, sizeof(r));
+            r.credit_after = 8192;
+            /* the offer alone, then the accept */
+            off_end = 6 + 4 + 2 + 8 + 2 + 5 + 2;
+            dl_feed(&d, b, off_end, steps[i], &r);
+            CHECK(d.dl.state == SW_DLS_OFFERED, "download: offered");
+            sw_w_init(&w, wb, sizeof(wb), 65536);
+            CHECK(sw_dl_accept(&d, &w, 16384, sw_wide_from(0xFFFFFFFFUL)) == SW_OK
+                  && w.len == 6 + 16, "download: accepted, ACCEPT encoded");
+            dl_feed(&d, b + off_end, at - off_end, steps[i], &r);
+            CHECK(!r.fatal && r.bytes == 100000UL && r.bad == 0, "download: every byte in order");
+            CHECK(r.end_state == SW_DLS_ACTIVE && r.end_status == SW_DL_COMPLETE
+                  && d.dl.state == SW_DLS_IDLE, "download: complete");
+            CHECK(ta.peak < 256, "download: no buffer for the data");
+            sw_release(&d);
+            CHECK(ta.live == 0, "download: no leak");
+        }
+    }
+
+    /* credit violation: 9 bytes against 8 granted */
+    at = put_offer(b, 0, 1, 0, 0);
+    at = put_data(b, at, 1, sw_wide_from(0), 9);
+    dl_params(&p, DL);
+    sw_testalloc_init(&ta, &a);
+    sw_init(&d, &a, &p);
+    sw_feed(&d, b, at, &used);
+    CHECK(sw_dl_accept(&d, 0, 8, sw_wide_max()) == SW_OK, "credit: accept 8");
+    CHECK(sw_feed(&d, b + used, at - used, &used) == SW_EV_FATAL
+          && d.fatal.problem == SW_P_DL_CREDIT && d.fatal.client_error == SW_ERR_PROTOCOL_VIOLATION,
+          "credit: data beyond the credit stops the decoder");
+    sw_release(&d);
+
+    /* offset gap */
+    at = put_offer(b, 0, 1, 0, 0);
+    at = put_data(b, at, 1, sw_wide_from(4), 4);
+    sw_init(&d, &a, &p);
+    sw_feed(&d, b, at, &used);
+    sw_dl_accept(&d, 0, 64, sw_wide_max());
+    CHECK(sw_feed(&d, b + used, at - used, &used) == SW_EV_FATAL && d.fatal.problem == SW_P_DL_OFFSET,
+          "offset: a gap stops the decoder");
+    sw_release(&d);
+
+    /* cancellation race: data in flight is discarded, a crossing COMPLETE ends it */
+    at = put_offer(b, 0, 1, 1, 16);
+    at = put_data(b, at, 1, sw_wide_from(0), 8);
+    at = put_data(b, at, 1, sw_wide_from(8), 8);
+    at = put_end(b, at, 1, SW_DL_COMPLETE, 16);
+    sw_init(&d, &a, &p);
+    memset(&r, 0, sizeof(r));
+    dl_feed(&d, b, 6 + 23, 4096, &r);
+    sw_dl_accept(&d, 0, 16, sw_wide_max());
+    r.cancel_at_msg = 2;            /* after the first DATA frame's header */
+    r.cancel_reason = SW_DL_USER;
+    dl_feed(&d, b + 29, at - 29, 3, &r);
+    CHECK(!r.fatal && r.bytes == 0 && r.end_state == SW_DLS_CANCELLING
+          && r.end_status == SW_DL_COMPLETE && d.dl.state == SW_DLS_IDLE,
+          "race: COMPLETE after CANCEL ends the download");
+    sw_release(&d);
+
+    /* the client's side: states and the bound on outstanding credit */
+    at = put_offer(b, 0, 7, 1, 100);
+    sw_init(&d, &a, &p);
+    CHECK(sw_dl_accept(&d, 0, 1, sw_wide_max()) == SW_E_PARAM, "api: accept without an offer");
+    sw_feed(&d, b, at, &used);
+    CHECK(sw_dl_credit(&d, 0, 1) == SW_E_PARAM, "api: credit before accept");
+    CHECK(sw_dl_accept(&d, 0, 0, sw_wide_max()) == SW_E_PARAM, "api: zero credit");
+    CHECK(sw_dl_accept(&d, 0, 10, sw_wide_from(99)) == SW_E_PARAM, "api: size above max_size");
+    CHECK(sw_dl_accept(&d, 0, 0xFFFFFFFFUL, sw_wide_from(100)) == SW_OK, "api: accept");
+    CHECK(sw_dl_credit(&d, 0, 1) == SW_E_PARAM, "api: outstanding above 2^32 - 1");
+    d.dl.received = sw_wide_from(0xFFFFFFFFUL);      /* as if all of it had arrived */
+    CHECK(sw_dl_credit(&d, 0, 2) == SW_OK && d.dl.granted.hi == 1 && d.dl.granted.lo == 1,
+          "api: credit across 2^32");
+    x = sw_dl_outstanding(&d);
+    CHECK(x.hi == 0 && x.lo == 2, "api: outstanding G - R");
+    sw_w_init(&w, wb, sizeof(wb), 65536);
+    CHECK(sw_dl_cancel(&d, &w, 0) == SW_E_PARAM, "api: cancel reason 0");
+    CHECK(sw_dl_cancel(&d, &w, SW_DL_USER) == SW_OK && d.dl.state == SW_DLS_CANCELLING
+          && w.len == 6 + 6, "api: cancel");
+    CHECK(sw_dl_credit(&d, 0, 1) == SW_E_PARAM && sw_dl_cancel(&d, 0, SW_DL_USER) == SW_E_PARAM,
+          "api: nothing after cancel");
+    sw_release(&d);
+
+    /* offsets beyond 32 bits */
+    sw_init(&d, &a, &p);
+    sw_feed(&d, b, put_offer(b, 0, 1, 0, 0), &used);
+    sw_dl_accept(&d, 0, 100, sw_wide_max());
+    d.dl.received.hi = 1; d.dl.received.lo = 0;
+    d.dl.granted.hi = 1; d.dl.granted.lo = 100;
+    x.hi = 1; x.lo = 0;
+    at = put_data(b, 0, 1, x, 10);
+    memset(&r, 0, sizeof(r));
+    dl_feed(&d, b, at, 5, &r);
+    CHECK(!r.fatal && d.dl.received.hi == 1 && d.dl.received.lo == 10, "offset above 2^32");
+    sw_release(&d);
+
+    /* without the feature, and in a 1.0 session */
+    at = put_offer(b, 0, 1, 0, 0);
+    dl_params(&p, 0);
+    sw_init(&d, &a, &p);
+    CHECK(sw_feed(&d, b, at, &used) == SW_EV_FATAL && d.fatal.problem == SW_P_FEATURE_MISSING,
+          "feature: an offer without DOWNLOADS stops the decoder");
+    sw_release(&d);
+    {
+        static const sw_u8 pre11[8] = { 'S', 'P', 'W', 'B', 1, 1, 0, 0 };
+        sw_params_default(&p);
+        sw_init(&d, &a, &p);                          /* minor 0 offered */
+        CHECK(sw_feed(&d, pre11, 8, &used) == SW_EV_FATAL
+              && d.fatal.problem == SW_P_VERSION_NOT_OFFERED, "version: 1.1 not offered");
+        sw_release(&d);
+        p.minor = 1;
+        sw_init(&d, &a, &p);
+        CHECK(sw_feed(&d, pre11, 8, &used) == SW_EV_PREAMBLE && d.minor == 1, "version: 1.1");
+        sw_release(&d);
+    }
+    CHECK(ta.live == 0 && ta.errors == 0, "downloads: no leak");
+
+    /* encoders against vectors 29 and 35 */
+    sw_w_init(&w, b, 4096, 65536);
+    sw_enc_navigate(&w, SW_CS_WINDOWS_1252, (const sw_u8 *)"http://a.example/", 17);
+    sw_enc_back(&w);
+    sw_enc_forward(&w);
+    sw_enc_reload(&w);
+    sw_enc_stop(&w);
+    check_vector_bytes("29_", &w);
+    sw_w_init(&w, b, 4096, 65536);
+    sw_enc_download_accept(&w, 1, 16384, sw_wide_from(0xFFFFFFFFUL));
+    sw_enc_download_credit(&w, 1, 8192);
+    sw_enc_download_cancel(&w, 1, SW_DL_USER);
+    sw_enc_download_cancel(&w, 2, SW_DL_REJECTED);
+    sw_enc_download_accept(&w, 3, 16384, sw_wide_from(0xFFFFFFFFUL));
+    sw_enc_download_credit(&w, 3, 8192);
+    sw_enc_download_credit(&w, 3, 8192);
+    check_vector_bytes("35_", &w);
+    sw_w_init(&w, b, 4096, 65536);
+    sw_enc_download_cancel(&w, 1, 0);
+    CHECK(w.err == SW_W_RANGE, "encoder: cancel reason 0 refused");
+    sw_w_init(&w, b, 4096, 65536);
+    sw_enc_download_credit(&w, 1, 0);
+    CHECK(w.err == SW_W_RANGE, "encoder: zero credit refused");
+}
+
 int main(int argc, char **argv)
 {
     int applicable = 0, not_applicable = 0, i;
@@ -1487,6 +1794,8 @@ int main(int argc, char **argv)
     printf("rendering helpers: checked\n");
     test_encoders();
     printf("encoders: c2s vectors byte for byte, ranges and limits\n");
+    test_downloads();
+    printf("downloads (1.1): streaming, credit, races, version and feature negotiation\n");
     test_lifecycle();
     if (!quiet)
         measurements();

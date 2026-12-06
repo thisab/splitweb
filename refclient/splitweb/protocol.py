@@ -687,7 +687,7 @@ class StreamChecker:
             elif FEATURE_MINOR.get(x, 0) > self.s.negotiated:
                 p.append(f"feature {FEATURES[x]} is defined in 1.{FEATURE_MINOR[x]}, "
                          f"after the negotiated version 1.{self.s.negotiated}")
-            elif ack and self.s.offered is not None and x not in self.s.offered:
+            elif ack and self.s.offered is not None and x in FEATURES and x not in self.s.offered:
                 p.append(f"feature {feature_name(x)} enabled but not offered by the client")
             else:
                 usable.add(x)

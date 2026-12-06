@@ -1,5 +1,5 @@
 /*
- * libsplitweb: portable C89 library for the Splitweb display protocol 1.0.
+ * libsplitweb: portable C89 library for the Splitweb display protocol 1.1.
  *
  * Milestone 2.5a: the decoder for the client's direction (server to client):
  * preamble, framing, field-by-field decoding of every message and capability,
@@ -61,7 +61,7 @@ typedef struct sw_wide {
 /* ------------------------------------------------------------- constants */
 
 #define SW_VERSION_MAJOR 1
-#define SW_VERSION_MINOR 0
+#define SW_VERSION_MINOR 1
 #define SW_HEADER_SIZE 6
 #define SW_MIN_MAX_MESSAGE 8192UL
 #define SW_MAX_FONT_IDS 64
@@ -90,6 +90,16 @@ typedef struct sw_wide {
 #define SW_OP_IMAGE_DATA         0x0403U
 #define SW_OP_FREE_IMAGE         0x0404U
 #define SW_OP_SEMANTIC_TEXT      0x8301U
+/* 1.1 (10.7, 10.8) */
+#define SW_OP_FORWARD            0x0107U
+#define SW_OP_RELOAD             0x0108U
+#define SW_OP_STOP               0x0109U
+#define SW_OP_DOWNLOAD_ACCEPT    0x010AU
+#define SW_OP_DOWNLOAD_CREDIT    0x010BU
+#define SW_OP_DOWNLOAD_CANCEL    0x010CU
+#define SW_OP_DOWNLOAD_OFFER     0x0205U
+#define SW_OP_DOWNLOAD_DATA      0x0206U
+#define SW_OP_DOWNLOAD_END       0x0207U
 
 /* Charsets (3.1), pixel formats (4.1), features (5.9), TLV types (5.1). */
 #define SW_CS_WINDOWS_1252 1
@@ -109,6 +119,9 @@ typedef struct sw_wide {
 #define SW_FEAT_IMAGE_STRETCH     3
 #define SW_FEAT_IMPLICIT_ADVANCES 4
 #define SW_FEAT_DEGRADED_TEXT     5
+#define SW_FEAT_NAVIGATION_CONTROLS 6   /* 1.1 */
+#define SW_FEAT_DOWNLOADS         7     /* 1.1 */
+#define SW_FEAT_LAST              7
 /* Bit for a known feature id in sw_params.features. */
 #define SW_FEATURE_BIT(id) ((sw_u16)(1U << ((id) - 1)))
 
@@ -259,6 +272,28 @@ enum sw_problem_code {
     SW_P_LAYER_STICKY_FEATURE,
     SW_P_SEMANTIC_FEATURE,
     SW_P_SEMANTIC_FLAGS,
+    /* frame scope: 1.1 negotiation and downloads (10.8.5) */
+    SW_P_FEATURE_LATER,         /* v0 feature, v1 minor defining it, v2 negotiated minor */
+    SW_P_FEATURE_NOT_OFFERED,   /* v0 feature                              */
+    SW_P_FEATURE_MISSING,       /* v0 opcode, v1 feature                   */
+    SW_P_DL_IN_DOCUMENT,
+    SW_P_DL_ID_ZERO,
+    SW_P_DL_ID_NOT_INCREASING,  /* v0 id, v1 previous                      */
+    SW_P_DL_OFFER_FLAGS,
+    SW_P_DL_SIZE_UNKNOWN,       /* size != 0 without SIZE_KNOWN            */
+    SW_P_DL_FILENAME_LONG,
+    SW_P_DL_URL_LONG,
+    SW_P_DL_OFFER_OPEN,         /* v0 open id                              */
+    SW_P_DL_NONE,               /* v0 opcode                               */
+    SW_P_DL_WRONG_ID,           /* v0 id, v1 open id                       */
+    SW_P_DL_EMPTY,
+    SW_P_DL_OFFSET,             /* v0:v1 offset, v2:v3 expected            */
+    SW_P_DL_CREDIT,             /* v0:v1 end of the data, v2:v3 credit     */
+    SW_P_DL_SIZE,               /* v0:v1 end of the data, v2:v3 size       */
+    SW_P_DL_MAX_SIZE,           /* v0:v1 end of the data, v2:v3 max_size   */
+    SW_P_DL_MESSAGE_LONG,
+    SW_P_DL_TOTAL,              /* v0:v1 total, v2:v3 bytes received       */
+    SW_P_DL_COMPLETE_SIZE,      /* v0:v1 total, v2:v3 size                 */
     /* session (milestone 2.5b): checks that need the tables */
     SW_P_FONT_REDEFINED,        /* v0 font id                              */
     SW_P_FACE_UNDECLARED,       /* v0 face id                              */
@@ -293,6 +328,7 @@ enum sw_problem_code {
 #define SW_FIELD_CLIP   3
 #define SW_FIELD_BOUNDS 4
 #define SW_FIELD_DEST   5
+#define SW_FIELD_FILENAME 6
 
 typedef struct sw_problem {
     sw_u16 code;     /* enum sw_problem_code */
@@ -435,6 +471,43 @@ typedef struct sw_msg_image_data {
     sw_u32 data_len;    /* bytes that follow as SW_EV_IMAGE_CHUNK events */
 } sw_msg_image_data;
 
+/* 1.1 downloads (10.8). 64-bit fields are sw_wide. */
+#define SW_DL_SIZE_KNOWN 1
+#define SW_DL_COMPLETE   0
+#define SW_DL_CANCELLED  1
+#define SW_DL_FAILED     2
+#define SW_DL_TOO_LARGE  3
+#define SW_DL_REJECTED     1   /* DOWNLOAD_CANCEL reasons */
+#define SW_DL_USER         2
+#define SW_DL_WRITE_FAILED 3
+#define SW_DL_REASON_TOO_LARGE 4
+#define SW_DL_OTHER        5
+#define SW_DL_FILENAME_MAX 255
+#define SW_DL_URL_MAX      1024
+#define SW_DL_MESSAGE_MAX  256
+
+typedef struct sw_msg_download_offer {
+    sw_u32 download_id;
+    sw_u8 flags;
+    sw_wide size;
+    sw_str filename;     /* session charset; untrusted */
+    sw_str url;          /* ascii */
+} sw_msg_download_offer;
+
+typedef struct sw_msg_download_data {
+    sw_u32 download_id;
+    sw_wide offset;
+    sw_u32 data_len;     /* bytes that follow as SW_EV_DOWNLOAD_CHUNK events */
+} sw_msg_download_data;
+
+typedef struct sw_msg_download_end {
+    sw_u32 download_id;
+    sw_u8 status;        /* SW_DL_COMPLETE..; others are handled as FAILED */
+    sw_wide total;
+    sw_str message;
+    sw_u8 state;         /* the client's state of the download before it: SW_DLS_* */
+} sw_msg_download_end;
+
 typedef struct sw_message {
     sw_u16 op;
     sw_u32 length;       /* payload length */
@@ -460,6 +533,9 @@ typedef struct sw_message {
         sw_msg_register_image register_image;
         sw_msg_image_data image_data;
         sw_u32 free_image_id;            /* FREE_IMAGE */
+        sw_msg_download_offer download_offer;
+        sw_msg_download_data download_data;
+        sw_msg_download_end download_end;
     } u;
 } sw_message;
 
@@ -483,6 +559,8 @@ typedef struct sw_preamble {
 #define SW_EV_IMAGE_END   4 /* the current IMAGE_DATA frame is complete     */
 #define SW_EV_SKIPPED     5 /* an unknown optional frame was skipped        */
 #define SW_EV_FATAL       6 /* terminal: d->fatal says why                  */
+#define SW_EV_DOWNLOAD_CHUNK 7 /* d->chunk: DOWNLOAD_DATA bytes (in the input) */
+#define SW_EV_DOWNLOAD_END   8 /* the current DOWNLOAD_DATA frame is complete */
 
 /* Why the decoder stopped (d->fatal.reason). */
 #define SW_STOP_NONE        0
@@ -515,7 +593,11 @@ typedef struct sw_params {
                                 0: checker mode, report and continue         */
     sw_u16 charset;          /* session charset (before HELLO_ACK)           */
     sw_u8 pixel_format;      /* session pixel format (before HELLO_ACK)      */
-    sw_u16 features;         /* enabled features: SW_FEATURE_BIT(id), ids 1-5 */
+    sw_u16 features;         /* enabled features: SW_FEATURE_BIT(id), ids 1-7 */
+    sw_u8 minor;             /* the minor version the client sent (the
+                                negotiated one without a preamble); default 0 */
+    sw_u16 offered;          /* features the client offered in HELLO, as
+                                SW_FEATURE_BIT; SW_OFFERED_ANY = not checked */
     sw_u32 document_budget;  /* the client's LIMITS document_budget, 0 = none */
     sw_u16 viewport_width;   /* the client's VIEWPORT width, 0 = unknown      */
     sw_u32 reserve;          /* frame buffer bytes to allocate at init, 0 = on
@@ -524,7 +606,27 @@ typedef struct sw_params {
     void *problem_user;
 } sw_params;
 
+#define SW_OFFERED_ANY 0xFFFFU
+
 void sw_params_default(sw_params *p);
+
+/* The client's state of the open download (10.8.4). */
+#define SW_DLS_IDLE       0
+#define SW_DLS_OFFERED    1
+#define SW_DLS_ACTIVE     2
+#define SW_DLS_CANCELLING 3
+
+/* The download state, constant in size. G = granted, R = received. */
+typedef struct sw_download {
+    sw_u8 state;             /* SW_DLS_* */
+    sw_u8 size_known;
+    sw_u32 id;               /* the open download (state != IDLE) */
+    sw_u32 last_id;          /* highest download_id offered */
+    sw_wide size;            /* if size_known */
+    sw_wide max_size;        /* from DOWNLOAD_ACCEPT; all ones before it */
+    sw_wide granted;         /* G */
+    sw_wide received;        /* R */
+} sw_download;
 
 /* ---------------------------------------------------------------- decoder */
 
@@ -541,7 +643,7 @@ typedef struct sw_decoder {
 
     /* preamble and frame header */
     sw_preamble pre;
-    sw_u8 hdr[8];
+    sw_u8 hdr[12];
     sw_u8 hdr_have;
     sw_u16 op;
     sw_u32 length;
@@ -559,6 +661,7 @@ typedef struct sw_decoder {
     sw_u16 charset;
     sw_u8 pixel_format;
     sw_u16 features;
+    sw_u8 minor;             /* negotiated minor version */
     sw_u8 expect_ack;
     sw_u8 closed;            /* a fatal ERROR was received */
     sw_u8 in_doc;
@@ -571,6 +674,7 @@ typedef struct sw_decoder {
     sw_u8 doc_have_order;
     sw_u32 doc_order;
     sw_u8 doc_overflow_sent;
+    sw_download dl;
 
     /* per-frame */
     sw_u8 frame_violation;
@@ -599,6 +703,21 @@ int sw_init(sw_decoder *d, const sw_allocator *mem, const sw_params *prm);
  * state every byte is consumed and counted, and SW_EV_NEED_INPUT returned. */
 int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used);
 
+typedef struct sw_writer sw_writer;   /* encoders, below */
+
+/* The client's side of the open download (10.8). Each checks the state and
+ * the arithmetic of 10.8.3, updates the download and, if w is not NULL,
+ * appends the message to w. They return SW_OK, SW_E_PARAM (wrong state or a
+ * value out of range; nothing changes) or the writer's error. */
+int sw_dl_accept(sw_decoder *d, sw_writer *w, sw_u32 credit, sw_wide max_size);
+/* Grants credit for bytes stored; the outstanding credit G - R may not exceed
+ * 2^32 - 1. */
+int sw_dl_credit(sw_decoder *d, sw_writer *w, sw_u32 credit);
+/* Declines (OFFERED) or cancels (ACTIVE) the open download: CANCELLING. */
+int sw_dl_cancel(sw_decoder *d, sw_writer *w, sw_u8 reason);
+/* G - R, the credit the server may still use (0 if none is open). */
+sw_wide sw_dl_outstanding(const sw_decoder *d);
+
 /* Ends the stream: reports truncation and an unfinished document through the
  * problem callback. Returns 1 if the stream ended cleanly, 0 otherwise. */
 int sw_finish(sw_decoder *d);
@@ -610,6 +729,7 @@ void sw_release(sw_decoder *d);
 
 sw_u16 sw_get_u16(const sw_u8 *b);
 sw_u32 sw_get_u32(const sw_u8 *b);
+sw_wide sw_get_u64(const sw_u8 *b);   /* 1.1: u64 as two halves */
 sw_i32 sw_get_i32(const sw_u8 *b);
 
 /* Advance i of a TEXT run (fx). The run must not be IMPLICIT. */
@@ -628,6 +748,10 @@ sw_wide sw_wide_from(sw_u32 v);
 sw_wide sw_wide_add(sw_wide a, sw_u32 b);
 sw_wide sw_wide_mul(sw_u32 a, sw_u32 b);
 int sw_wide_cmp(sw_wide a, sw_wide b);   /* -1, 0, 1 */
+/* a + b, a - b (a >= b): return 0 on overflow or underflow, *out unchanged. */
+int sw_wide_add_ok(sw_wide a, sw_wide b, sw_wide *out);
+int sw_wide_sub_ok(sw_wide a, sw_wide b, sw_wide *out);
+sw_wide sw_wide_max(void);               /* 2^64 - 1 */
 
 /* Checked 32-bit arithmetic: return 0 and leave *r unchanged on overflow. */
 int sw_add_u32(sw_u32 a, sw_u32 b, sw_u32 *r);
@@ -1080,7 +1204,7 @@ int sw_hit_test(const sw_doc *d, sw_i32 sy, sw_i32 c, sw_i32 r, sw_hit *hit);
                              field longer than its length type */
 #define SW_W_STATE    6   /* frame or TLV calls out of order */
 
-typedef struct sw_writer {
+struct sw_writer {
     sw_u8 *p;
     sw_u32 cap;               /* bytes available at p */
     sw_u32 len;               /* bytes appended (or needed) so far */
@@ -1091,7 +1215,7 @@ typedef struct sw_writer {
     sw_u16 strikes_left;
     sw_u8 in_frame, in_tlv, in_font;
     sw_u8 err;                /* 0 or SW_W_* */
-} sw_writer;
+};
 
 void sw_w_init(sw_writer *w, sw_u8 *buf, sw_u32 cap, sw_u32 max_message);
 int sw_w_status(const sw_writer *w);      /* SW_OK or SW_W_* */
@@ -1139,6 +1263,14 @@ void sw_enc_click_at(sw_writer *w, sw_u32 revision, sw_u32 layer_id, sw_i32 x, s
                      sw_u8 button);
 void sw_enc_resize(sw_writer *w, sw_u16 width, sw_u16 height);
 void sw_enc_back(sw_writer *w);
+/* 1.1 (10.7, 10.8): only when the feature is enabled. */
+void sw_enc_forward(sw_writer *w);
+void sw_enc_reload(sw_writer *w);
+void sw_enc_stop(sw_writer *w);
+void sw_enc_download_accept(sw_writer *w, sw_u32 id, sw_u32 credit, sw_wide max_size);
+void sw_enc_download_credit(sw_writer *w, sw_u32 id, sw_u32 credit);
+void sw_enc_download_cancel(sw_writer *w, sw_u32 id, sw_u8 reason);
+void sw_w_u64(sw_writer *w, sw_wide v);
 void sw_enc_ping(sw_writer *w, sw_u32 token);
 void sw_enc_pong(sw_writer *w, sw_u32 token);
 /* CLIENT_ERROR (10.6): only the codes a client sends (1, 2, 8, 9, 10, 11);

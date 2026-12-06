@@ -22,6 +22,7 @@ sw_u8 sw_rd_u8(sw_rd *r);
 sw_u16 sw_rd_u16(sw_rd *r);
 sw_u32 sw_rd_u32(sw_rd *r);
 sw_i32 sw_rd_i32(sw_rd *r);
+sw_wide sw_rd_u64(sw_rd *r);
 sw_u32 sw_rd_left(const sw_rd *r);
 
 /* Splits a TLV list (5.1). Returns 1, or 0 with *err set to
