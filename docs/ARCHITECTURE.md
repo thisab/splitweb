@@ -2,8 +2,9 @@
 
 This document describes how Splitweb clients are structured. The wire protocol is defined
 in `PROTOCOL.md`, transport security in `SECURITY.md`, and the decisions behind both in
-`DECISIONS.md` (D-038 onward), all of which take precedence over this document. Nothing
-here is implemented yet. It is the plan for milestone 2.5 (`ROADMAP.md`).
+`DECISIONS.md` (D-038 onward), all of which take precedence over this document. libsplitweb
+is implemented (milestones 2.5a and 2.5b); the Win32 backend is in progress (2.5c,
+`ROADMAP.md`).
 
 ## 1. Components
 
@@ -189,9 +190,10 @@ libsplitweb, so the application library never links cryptographic code.
 
 ## 4. Win32 backend (`client-win32/`)
 
-Owns: `WinMain` and the message loop; the main window, address bar (`EDIT`), Back button
-and scrollbar; Winsock 1.1 with `WSAAsyncSelect`; timers for keepalive; `HFONT`s for font
-ids; DIB storage via the row callback; the back buffer and GDI drawing; hit testing via
+Owns: `WinMain` and the message loop; the main window with its toolbar (Back, Forward,
+Reload, Stop, address bar, Go), the viewport child window with its scrollbars, and the
+status strip (D-078); Winsock 1.1 with `WSAAsyncSelect`; timers for keepalive; `HFONT`s for font
+ids; DIB storage via the image sink; banded GDI drawing (D-079); hit testing via
 the library's helpers; the INI file and the key file. Details are in
 `docs/clients/win32.md`.
 

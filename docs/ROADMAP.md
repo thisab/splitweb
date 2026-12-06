@@ -12,7 +12,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2 | Server | in progress: positioning accuracy and fingerprint done (D-046 to D-049) |
 | 2.5a | libsplitweb: framing, decoding and structural validation | completed (physical Windows 98 SE run and big-endian run passed; `docs/BENCHMARKS.md`) |
 | 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
-| 2.5c | Minimal Win32 backend and synthetic workload server | planned |
+| 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | in progress: phase A |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
@@ -113,7 +113,7 @@ measurements: code size, decoder state, peak heap per message, stack, allocation
 
 ### 2.5b: display tree, resource management and memory accounting
 
-The display tree for one document (arena sized from `BEGIN_DOCUMENT.cost`); the font table;
+The display tree for one document (records in blocks, D-066); the font table;
 the image table with `data_size` blocks filled directly from `IMAGE_DATA`, and the row
 callback (`ARCHITECTURE.md` §2.4); image cache and document budget accounting with
 `CACHE_OVERFLOW`, `DOCUMENT_OVERFLOW` and `OUT_OF_MEMORY`; the checks deferred by 2.5a;
@@ -135,14 +135,34 @@ limitations: the Windows 98 heap overhead is modelled, not measured; the workloa
 synthetic; no 486DX-class, Windows 95, 16-bit or low-memory run. Deferred to future
 work: minor encoder checks, such as the uniqueness of strike sizes within a FONT entry.
 
-### 2.5c: minimal Win32 rendering backend and synthetic workload server
+### 2.5c: Win32 browser client
 
-- `client-win32/`: Winsock 1.1, a window, the address bar, scroll, GDI drawing of the
-  display tree, and link clicks, with instrumentation (timestamps at send and at end of
-  drawing, peak memory). It carries the OpenWatcom notice (D-025).
-- The transport layer interface and its development plaintext implementation.
-- `tools/synthetic/`: a synthetic workload server that produces documents of chosen size
-  and composition without Chromium, for repeatable tests of the client.
+`client-win32/`, a native Windows 95/98 browser window over libsplitweb, carrying the
+OpenWatcom notice (D-025). Three phases, each reviewed before the next, with one
+acceptance for the stage (D-078):
+
+- **Phase A, local rendering.** The browser window: toolbar (Back, Forward, Reload,
+  Stop, address bar, Go), viewport child window, status strip. Navigation among local
+  stream fixtures, always labelled as such. GDI drawing of the display tree in bands
+  (D-079), vertical scrolling and local horizontal panning, FIXED and STICKY layers,
+  hit testing and link clicks (logged). A test mode that renders synthetic scenes and the
+  2.5b workloads, writes screenshots collected through W9xRunner, and records timings,
+  memory and GDI object counts. Full repainting first; `ScrollWindowEx` after.
+- **Phase B, network.** The transport interface and its explicitly selected plaintext
+  development implementation (no cryptography, no fallback); Winsock 1.1; `HELLO`,
+  `NAVIGATE`, `BACK`, `CLICK`, `RESIZE`, `PING` and `PONG`; `tools/synthetic/`, a
+  synthetic workload server that produces documents of chosen size and composition
+  without Chromium.
+- **Phase C, protocol 1.1.** Once its specification is reviewed (D-080): the
+  NAVIGATION_CONTROLS feature (Forward, Reload, Stop) and DOWNLOADS (D-081), with the
+  save dialog, progress and cancellation, tested against the synthetic server, including
+  one transfer much larger than the client's memory budget.
+
+Real Chromium navigation and downloads are part of the server (milestone 2).
+
+**Planned protocol evolution.** Protocol 1.1 adds NAVIGATION_CONTROLS and DOWNLOADS as
+negotiated features (D-080). `PROTOCOL.md`, the vectors and the Python reference change
+first; peers that negotiate 1.0 are unaffected.
 
 ### 2.5d: Windows 95/98 compatibility, client font metrics, rendering performance and resources
 

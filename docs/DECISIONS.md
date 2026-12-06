@@ -1891,3 +1891,197 @@ is pending, and data passed with an event is valid only until the next call; the
 measured allocator peak equals the buffer peak. The saving of a hybrid policy, a few
 dozen small allocations per five pages, does not justify a new parameter. It is to be
 reconsidered only if measurements show allocation cost or heap fragmentation to matter.
+
+## D-077 · 2026-12-06 · Text advances in pieces
+
+**Decision.** libsplitweb adds a text cursor (`sw_text_begin`, `sw_text_next`) that
+returns the device advances of a `TEXT` record in pieces of a caller-chosen size, with
+the device x of each piece's first character. It accumulates origins exactly as
+`sw_text_dx` does, which is now a wrapper over it. The pieces together equal
+`sw_text_dx` exactly; a test checks every piece size on explicit, WIDE, saturating and
+IMPLICIT runs.
+
+**Alternatives.** A scratch array of `char_count` values in the backend, sized from
+`max_message` (about 87 KiB with explicit advances at 64 KiB, about 256 KiB with
+IMPLICIT runs); a function taking a start index (quadratic for long runs).
+
+**Rationale.** A Win32 client draws text in pieces anyway (bounded `ExtTextOut` length,
+16-bit coordinates on Windows 9x, horizontal culling). A cursor keeps its buffer at a
+few hundred bytes with linear work, with no change to existing behavior.
+
+## D-078 · 2026-12-06 · Milestone 2.5c in three phases; the browser interface
+
+**Decision.** Milestone 2.5c is implemented in three phases, reviewed at the end of
+each, with one acceptance for the milestone:
+- **A**: the native browser window and address bar, navigation among local stream
+  fixtures, GDI rendering, scrolling, layers, hit testing, screenshots and a basic
+  physical validation;
+- **B**: the transport interface, the explicit plaintext development transport,
+  Winsock 1.1, the synthetic workload server, and navigation and interaction with
+  protocol 1.0 messages;
+- **C**: the protocol 1.1 navigation controls and downloads (D-080, D-081), the save
+  dialog, progress and cancellation, with synthetic file-transfer tests.
+
+Real Chromium navigation and downloads belong to the server (milestone 2). The client
+window has three parts built from USER32 controls only (`BUTTON`, `EDIT`, `STATIC`): a
+toolbar (Back, Forward, Reload, Stop, the address bar, Go), the **viewport**, a separate
+child window that holds the document, and a status strip with a download area. Every
+document coordinate (VIEWPORT capability, scrolling, clipping, layers, hit testing,
+invalidation) is relative to the viewport's client area, never to the main window.
+
+Address bar:
+- An address is at most **2 048 bytes** after conversion. A longer one is rejected with
+  a message, never truncated. The control's own limit is set far above it, and text that
+  reaches the control's limit is treated as too long.
+- `NAVIGATE.url` is in the session charset (§10.2), windows-1252 for this client. The
+  text is converted from the system ANSI code page to windows-1252; leading and trailing
+  spaces are removed. An address containing a character that windows-1252 cannot
+  represent, a byte that windows-1252 leaves undefined (0x81, 0x8D, 0x8F, 0x90, 0x9D) or
+  a control character is rejected with a message, never replaced. When the system code
+  page is windows-1252 no conversion is needed.
+- The address shown after a document arrives is `BEGIN_DOCUMENT.url` (ASCII), unless
+  the user is editing the address bar.
+
+The SplitWeb server endpoint (address, port, channel) is client configuration in the
+INI file. It is never entered in or shown by the address bar, which holds only website
+URLs. The client never fetches a website itself. Navigation history belongs to the
+server's browser: the client keeps none.
+
+**Local fixture mode** (phase A, and kept for tests): an INI section maps URLs to local
+stream files. The window title and the status strip always say that a local fixture is
+shown. An address without a mapping is reported as such. A link click loads a fixture
+only if its href is mapped; otherwise the encoded `CLICK` is logged. Back and Forward are
+disabled in this mode; Reload replays the fixture and Stop stops reading it.
+
+**Alternatives.** A display-list viewer without browser controls until milestone 4;
+separate milestones for local rendering, networking and downloads; the common controls
+library (`comctl32`) for a toolbar, status bar and progress bar.
+
+**Rationale.** Splitweb is meant to become a usable browser, so the window is laid out
+for navigation and downloads from the start, while each phase stays testable alone.
+USER32 controls exist on every Windows 95 installation and cost little. A separate
+viewport window keeps the browser controls out of every document coordinate.
+
+*Amends D-056 (the content of stage 2.5c).*
+
+## D-079 · 2026-12-06 · Win32 rendering: bands, fonts, images and panning
+
+**Decision.**
+- **Bands.** The viewport is drawn through one compatible bitmap of the screen width and
+  a band height chosen so that the bitmap stays within a **drawing-buffer cap** per
+  memory profile: provisionally 64 KiB (2 MiB profile), 256 KiB (4 MiB), 1 MiB (8 MiB),
+  2 MiB (16 MiB) and 4 MiB (32 MiB). A band as tall as the viewport is a full back
+  buffer. `WM_PAINT` draws only the update rectangle, band by band, each band then
+  copied to the screen. Full repainting is the correctness baseline and stays available
+  as a fallback; `ScrollWindowEx` with invalidation of fixed and sticky layer content,
+  at its old and new positions, is added only after basic rendering works.
+- **Fills** use `ExtTextOut` with `ETO_OPAQUE` and the background color: no brushes are
+  created. Borders are filled strips; dashed and dotted borders are drawn solid.
+- **Text** is drawn with `ExtTextOutA` in pieces of at most 256 characters through the
+  text cursor (D-077), each at its own rounded origin. Pieces wholly outside the viewport,
+  with a margin for overhang, are skipped.
+- **Fonts.** The client declares a fixed table of 12 faces (Arial, Times New Roman and
+  Courier New in four styles each, SCALABLE, windows-1252, no advance tables until
+  milestone 2.5d), omitting faces not installed. An `HFONT` is created on the first
+  draw of a font id and deleted at the end of the session.
+- **Images** are stored by the client's image sink as bottom-up DIBs written at their
+  final place, one block per image, with no `HBITMAP` and no second copy (D-067).
+- **Horizontal panning.** When the viewport is narrower than the document, the whole
+  drawing, layers included, is shifted by a local horizontal offset. Hit testing adds
+  the same offset to the pointer column. Layer mapping is unchanged (§9.6: horizontal
+  positions never scroll in 1.0), and no protocol message carries the offset.
+- **Deferred:** the identity palette for 8-bit displays and a custom hand cursor, unless
+  hardware observations show a need. PAL8 images are drawn with their palette as RGB
+  colors.
+
+**Alternatives.** A full-window back buffer in every profile (438 to 1 750 KiB at
+800×560, beyond the 2 MiB profile once the secure transport is counted); direct drawing
+to the window (flicker); a brush per color or a brush cache.
+
+**Rationale.** The measured 2.5b peaks leave about 1 000 KiB at the 2 MiB profile for
+everything outside the library, including code, fonts, network buffers and the secure
+transport. A band bounds the drawing buffer at any screen size, and a band as tall as the
+viewport is the same code. `ETO_OPAQUE` fills are the cheapest solid fill available on
+Windows 95 and create no GDI objects.
+
+*Amends the Win32 profile (one compatible bitmap the size of the client area; every
+scroll repaints the whole client area).*
+
+## D-080 · 2026-12-06 · Protocol 1.1: a requirement-driven extension
+
+**Decision.** Protocol 1.0 is extended to **1.1** under the minor-version rules of §6.2,
+for two requirements of a usable browser that 1.0 cannot meet:
+- **NAVIGATION_CONTROLS** (a feature): the client requests `FORWARD`, `RELOAD` and
+  `STOP`. 1.0 offers only `NAVIGATE` and `BACK`.
+- **DOWNLOADS** (a feature): server-mediated file downloads, multiplexed on the existing
+  connection with byte credits granted by the client, one outstanding download per
+  session, 64-bit sizes and offsets, in six messages (offer, accept, credit, cancel,
+  data, end). 1.0 has no way to transfer a file, and images are not one.
+
+Every new message is guarded by its feature. A peer never sends a message of a feature
+the session has not enabled. Peers that negotiate 1.0 are unaffected. The message
+definitions, state transitions (including `STOP` against document frames already in
+flight, and cancellation races), validation rules and compatibility behavior are
+written in `PROTOCOL.md` and the vectors, and reviewed, **before** any implementation of
+1.1. 64-bit fields are handled in the portable library with 32-bit halves (`sw_wide`),
+in C89. Nothing else in the protocol is redesigned.
+
+**Alternatives.** Keep 1.0 frozen and emulate the controls (Reload as `NAVIGATE` of the
+current URL changes history; Forward and Stop have no equivalent); downloads over a
+separate connection (a second secure channel and handshake per client, and a binding of
+the two connections); downloads as images.
+
+**Rationale.** D-052 froze 1.0 against speculative changes, so that implementations
+have a stable target; it allowed corrections backed by evidence. These additions are
+neither speculative nor corrections: they come from requirements of the product that
+the frozen version cannot satisfy, and the version rules of §6.2 exist for exactly this
+kind of addition. Features keep 1.0 implementations valid.
+
+*Amends D-052: a requirement-driven extension through a minor version is permitted when
+it is recorded as a decision and approved before the specification is changed.*
+
+## D-081 · 2026-12-06 · Server-mediated downloads
+
+**Decision.** The principles that the protocol 1.1 specification of downloads must
+follow:
+- **Server side.** The server's browser obtains the file, with the session's cookies,
+  authentication and redirects. The server spools it within a bounded quota, sends it
+  in chunks no larger than the client's `max_message` allows and its memory profile
+  suits, gives interactive messages priority, and bounds the data it queues. The legacy
+  client never speaks HTTP or HTTPS.
+- **Flow control.** The client grants byte credits, and grants more only after the bytes
+  have been written to disk. Credits, offsets, sizes and received counts use checked
+  arithmetic, and data already granted or in transit is accounted for. Multiplexing
+  shares one TCP stream: it bounds how long a document can wait behind download data,
+  but does not remove TCP head-of-line blocking.
+- **Memory.** No buffer proportional to the file: bytes go from the transport's input
+  to the file in small synchronous writes. The memory that remains (socket buffers,
+  transport queues, protocol and download state, operating system file caching) is
+  accounted for separately and is not claimed to be zero.
+- **Files.** Server filenames are untrusted suggestions, sanitized to a valid Windows 9x
+  name; the user chooses the destination and confirms overwriting. Data is written to a
+  new partial file that never overwrites an existing one. An existing destination is
+  replaced only when the download is complete, and never deleted before replacement is
+  assured; where Windows 9x offers no safe replacement, the partial file is kept and the
+  problem reported. Only partial files created by the current download are ever deleted:
+  on user cancellation it is removed where possible; on failure it is kept and reported
+  as incomplete. Downloaded files are never opened or executed. No resume.
+- **Limits.** One download at a time. The Win32 client refuses files of 4 GiB or more,
+  checked cumulatively when the size is not announced. The final length is checked
+  against the announced size, if any, and against the terminal message.
+- **States.** Offer, acceptance, refusal, cancellation, completion, write failure and
+  connection loss have bounded, unambiguous transitions. A completion or failure that
+  crosses a cancellation is a valid end, and data of a finished or cancelled download is
+  never taken for a new one.
+- **Responsiveness.** No worker threads or asynchronous disk I/O unless measurements
+  show a need. The save dialog is never opened from inside the decoder loop.
+
+Downloads are independent of documents and navigation: a download continues across
+document replacement.
+
+**Alternatives.** A separate connection for transfers (D-080); downloads stored in the
+image cache; HTTP in the client.
+
+**Rationale.** The server already holds the browser session, so it is the only place
+that can fetch a file the way the page would. Credits let documents keep flowing while
+the disk or the user is slow, and bound what is in flight without a client buffer.

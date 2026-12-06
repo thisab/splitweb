@@ -116,7 +116,8 @@ renegotiation in 1.0.
 
 ## Text
 
-- One `HFONT` per `font_id`, created when `DEFINE_FONT` arrives with `CreateFont`:
+- One `HFONT` per `font_id`, created with `CreateFont` the first time the font is drawn
+  (D-079):
   - `height` = `−strike`, or `−round(size)` for a scalable face (a negative height is the
     em size in pixels);
   - weight and italic from the declared face style, underline and strikeout from
@@ -139,6 +140,9 @@ renegotiation in 1.0.
 The client enumerates faces with `EnumFontFamilies` and declares a useful subset: the core
 TrueType faces (Arial, Times New Roman, Courier New) when present, and the bitmap faces
 (MS Sans Serif, Courier, Fixedsys).
+Until milestone 2.5d measures advance tables, the client declares a fixed table of 12
+SCALABLE faces without tables: Arial, Times New Roman and Courier New, each regular,
+bold, italic and bold italic, omitting those not installed (D-079).
 
 - TrueType faces are SCALABLE, with sample strikes at 13 and 16 px.
 - Bitmap faces are declared with one strike per size they really have.
@@ -152,20 +156,39 @@ tables whenever `GetCharWidthA` works for it.
 
 ## Drawing and GDI limits
 
-- **Back buffer:** one compatible bitmap the size of the client area, in a memory DC,
-  created once and recreated on resize. `WM_PAINT` draws the visible part of the display
-  tree into it, then `BitBlt`s it to the window.
-- **Order:** document objects in send order (it is already paint order), then each layer
-  with its children.
+- **Bands** (D-079): one compatible bitmap of the screen width in a memory DC, with a
+  band height that keeps it within the profile's drawing-buffer cap (provisionally
+  64 KiB, 256 KiB, 1 MiB, 2 MiB and 4 MiB for the 2 to 32 MiB profiles). `WM_PAINT`
+  draws only the update rectangle, band by band, and copies each band to the viewport.
+  A band as tall as the viewport is a full back buffer. `WM_ERASEBKGND` erases nothing.
+- **Order:** records in send order, which is paint order. Each record is moved by its
+  layer's offset (§9.6, `sw_layer_offset`) and by the local horizontal pan.
 - **16-bit coordinates:** GDI on Windows 9x uses 16-bit device coordinates (±32767), while
-  documents can be taller. The client subtracts the scroll offset before any GDI call and
-  skips objects outside the viewport. Objects that cross it (a tall rectangle) are
-  intersected with the viewport first.
-- **Borders:** each side is one filled rectangle of `max(1, round(width))` px. Dashed and
-  dotted borders are drawn solid in the first version.
-- **Scrolling:** the native vertical scrollbar of the window, in whole pixels. Fixed layers
-  are drawn at screen positions and sticky layers with the §9.6 formula, so a scroll
-  repaints the whole client area.
+  documents can be taller. Every rectangle is intersected with the band before any GDI
+  call, records outside it are skipped, and text is drawn in pieces whose origins stay
+  near the viewport.
+- **Fills and borders:** `SetBkColor` and `ExtTextOut(ETO_OPAQUE)`, no brushes. Each
+  border side is one filled strip of `max(1, round(width))` px. Dashed and dotted
+  borders are drawn solid.
+- **Text:** pieces of at most 256 characters from the text cursor (D-077), each drawn at
+  its own rounded origin, which also keeps below the `ExtTextOutA` length limit. Rows
+  are culled with the font's real metrics (`sw_text_rows`).
+- **Scrolling:** the viewport's own vertical scrollbar, in whole pixels; a horizontal
+  scrollbar pans the whole drawing when the viewport is narrower than the document.
+  Every scroll repaints the viewport in the first version. `ScrollWindowEx` comes after
+  basic rendering works: it moves the document pixels and invalidates the exposed strip
+  and the screen area of every visible fixed or sticky layer at its old and new
+  positions.
+
+## Browser window
+
+Three parts, USER32 controls only (D-078): a toolbar with Back, Forward, Reload, Stop,
+the address bar (`EDIT`) and Go; the viewport, a child window with its own class and
+scrollbars; a status strip with the load state, the link under the cursor, errors and a
+download area. Every document coordinate is relative to the viewport. Keyboard:
+Alt+D or F6 for the address bar, F5 Reload, Esc Stop, Alt+Left and Alt+Right for Back
+and Forward. The address bar accepts at most 2 048 bytes after conversion to
+windows-1252, and rejects, never truncates or replaces, what it cannot send.
 
 ## Memory
 
@@ -186,8 +209,8 @@ tables whenever `GetCharWidthA` works for it.
 
 - Hit testing walks interactive regions (§9.5) from the highest paint order. A region in
   a layer is tested in screen coordinates and converted back with the layer's formula. The
-  cursor is the hand (`IDC_HAND` does not exist on Windows 95: the client ships its own
-  cursor resource).
+  cursor is the hand (`IDC_HAND` does not exist on Windows 95). Until a need is shown,
+  the client keeps the arrow and shows the link in the status strip (D-079).
 - A click inside a REMOTE_CLICK region sends `CLICK` with the region's layer and the point
   in document space (§10.3). A click elsewhere does nothing in 1.0.
 - The address bar is a native `EDIT` control. Enter sends `NAVIGATE`, with the text
