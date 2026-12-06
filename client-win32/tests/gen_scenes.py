@@ -14,6 +14,10 @@ Writes into OUTDIR (flat, 8.3 names, for the test runner):
 - PROBES.JSN: the expected pixels of every screenshot the scripts take, for
   check_shots.py.
 
+Scene functions take an optional stream object `s` with the methods of Stream
+(document, font, image); the synthetic server (tools/synthetic) passes its own, to
+serve the same scenes over a session it negotiated.
+
 Scenes are synthetic: they test drawing rules (rounding, borders, clipping, text pieces,
 image formats and orientation, layers, scrolling, large coordinates); only S09 imitates a page.
 Expected colors use only 0 and 255 components or static grays, so that they survive the
@@ -189,8 +193,8 @@ def P_ink(x0, y0, x1, y1, bg, minimum):
 
 # ------------------------------------------------------------------ scenes
 
-def scene_rects(shots):
-    s = Stream()
+def scene_rects(shots, s=None):
+    s = s or Stream()
     bd = lambda t, r, b, l: [(px(t[0]), t[1], t[2]), (px(r[0]), r[1], r[2]), (px(b[0]), b[1], b[2]),
                              (px(l[0]), l[1], l[2])]
     objs = [
@@ -229,8 +233,8 @@ def scene_rects(shots):
     return s.out, script
 
 
-def scene_text(shots):
-    s = Stream()
+def scene_text(shots, s=None):
+    s = s or Stream()
     objs = []
     lines = [(1, 13, b"Arial 13: The quick brown fox jumps over the lazy dog 0123456789"),
              (2, 16, b"Arial bold 16: Sphinx of black quartz, judge my vow"),
@@ -272,8 +276,8 @@ def scene_text(shots):
     return s.out, script
 
 
-def scene_images(shots, fmt, tag):
-    s = Stream(fmt)
+def scene_images(shots, fmt, tag, s=None):
+    s = s or Stream(fmt)
     q = quadrants(64, 48)
     iid, frames = s.image(64, 48, q)
     objs = frames + [
@@ -306,8 +310,8 @@ def scene_images(shots, fmt, tag):
     return s.out, script
 
 
-def scene_layers(shots):
-    s = Stream()
+def scene_layers(shots, s=None):
+    s = s or Stream()
     objs = []
     for k in range(30):                       # stripes every 100 px
         objs.append(rect(0, 100 * k, 800, 100, WHITE if k % 2 == 0 else (255, 255, 0)))
@@ -353,8 +357,8 @@ def scene_layers(shots):
     return s.out, script
 
 
-def scene_tall(shots):
-    s = Stream()
+def scene_tall(shots, s=None):
+    s = s or Stream()
     objs = [rect(0, y, 800, 50, c) for y, c in ((100, RED), (32700, GREEN), (32760, BLUE),
                                                  (40000, MAGENTA), (65600, CYAN), (99900, BLACK))]
     iid, frames = s.image(8, 40000, lambda x, y: RED if y < 20000 else BLUE)
@@ -508,8 +512,8 @@ PAGE_TEXT = [
      for k in range(1, 9)]
 
 
-def scene_page():
-    s = Stream()
+def scene_page(s=None):
+    s = s or Stream()
     objs, pre = [], []
 
     def font(face, size, deco=0):
