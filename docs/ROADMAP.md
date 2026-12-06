@@ -11,7 +11,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 1 | Protocol specification, vectors, reference decoder | done; revised to platform-neutral 1.0 (D-026) |
 | 2 | Server | in progress: positioning accuracy and fingerprint done (D-046 to D-049) |
 | 2.5a | libsplitweb: framing, decoding and structural validation | completed (physical Windows 98 SE run and big-endian run passed; `docs/BENCHMARKS.md`) |
-| 2.5b | libsplitweb: display tree, resources and memory accounting | planned |
+| 2.5b | libsplitweb: display tree, resources and memory accounting | in progress |
 | 2.5c | Minimal Win32 backend and synthetic workload server | planned |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.6 | Security evaluation | planned |
@@ -76,16 +76,18 @@ Three separate components (`ARCHITECTURE.md`, D-038): the portable C89 protocol 
 implementation only, no cryptography (D-042); and the Win32 backend `client-win32/`.
 Library rules for every stage: no OS calls, caller-provided allocator, graceful allocation
 failure, fixed-width types with compile-time checks, explicit wire decoding, correct on
-little-endian and big-endian hosts, checked arithmetic, no floating point (D-039).
+little-endian and big-endian hosts, checked arithmetic (D-039), integer arithmetic only
+(D-064).
 
 The milestone is split into four stages, each reviewed before the next (D-056).
 
 **Test platform.** A physical Pentium III running Windows 98 SE, on the development LAN,
 replaces the planned VM as the first test machine. It is a test platform, not the minimum:
-all binaries keep targeting the 486 instruction set without an FPU. The plaintext
+x86 binaries target the 486 instruction set, and the minimum CPU is a 486DX-class
+processor with an x87 FPU (D-064). The plaintext
 development channel is used only while that LAN segment is an isolated test network
-(`SECURITY.md` §5). How executables are deployed to it and run remotely is proposed
-separately and adopted by decision once approved.
+(`SECURITY.md` §5). Executables run on it from a local directory, by hand or through a
+remote test runner (the separate W9xRunner project).
 
 ### 2.5a: protocol framing, decoding and validation
 
@@ -116,7 +118,12 @@ the image table with `data_size` blocks filled directly from `IMAGE_DATA`, and t
 callback (`ARCHITECTURE.md` §2.4); image cache and document budget accounting with
 `CACHE_OVERFLOW`, `DOCUMENT_OVERFLOW` and `OUT_OF_MEMORY`; the checks deferred by 2.5a;
 the rounding, layer and hit-testing helpers (`PROTOCOL.md` §2 and §9.6); encoders for
-client messages. Tests extend those of 2.5a with memory-limit runs (`ARCHITECTURE.md` §5).
+client messages (D-070). Tests extend those of 2.5a with memory-limit runs (`ARCHITECTURE.md` §5).
+The design decisions are D-065 to D-073: a session layer over the unchanged decoder, a
+document store in blocks, an image table with bounded memory of refused images and image
+sinks with row spans, memory accounting before allocation, and workloads derived from the
+reference extractions. Memory tests run with a shared capped allocator at 2, 4 and 8 MiB
+on the development host and on the physical test machine.
 
 ### 2.5c: minimal Win32 rendering backend and synthetic workload server
 
@@ -129,7 +136,7 @@ client messages. Tests extend those of 2.5a with memory-limit runs (`ARCHITECTUR
 
 ### 2.5d: Windows 95/98 compatibility, client font metrics, rendering performance and resources
 
-**Compatibility.** The client on Windows 95 and 98 (the Pentium III test machine; a 486
+**Compatibility.** The client on Windows 95 and 98 (the Pentium III test machine; a 486DX-class machine
 when available): Win32 APIs used and their availability on the original Windows 95, and
 the fallbacks.
 
@@ -169,7 +176,7 @@ dependency is added before this milestone.
    distinguished from primitive libraries, and existing, tested implementations are
    preferred over writing a handshake or record protocol. Each candidate is assessed for
    licensing under the project's MIT model, OpenWatcom feasibility and language level, a
-   486 without FPU, PSK authentication and forward secrecy, AEAD algorithms, code size,
+   486DX-class CPU (D-064), PSK authentication and forward secrecy, AEAD algorithms, code size,
    RAM and stack, configurable buffers, maturity and maintenance, security review and
    conformance vectors, and entropy needs.
 2. **Evaluation of the shortlist** (`SECURITY.md` §6.2): builds with OpenWatcom; entropy on

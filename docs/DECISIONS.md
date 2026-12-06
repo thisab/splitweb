@@ -1539,3 +1539,260 @@ are compared against, so its defects would mislead later tests. The evidence (in
 tracebacks and the C behavior per the specification) is in D-061 and the regression
 tests. This is a correction of the reference implementation, not a protocol change:
 PROTOCOL.md and the wire format are unchanged (D-052).
+
+## D-064 · 2026-12-06 · x86 baseline: 486DX-class CPU with an x87 FPU
+
+**Decision.** The minimum x86 target is a 486DX-class processor. A hardware x87 FPU may be
+assumed. The 486SX and other machines without an FPU are no longer mandatory targets.
+MMX, SSE, SSE2 and later instruction sets, and hardware cryptography, must not be required.
+The wire protocol is unchanged: coordinates remain 26.6 fixed point (D-027), whose purpose
+is identical results on every platform. The portable library (libsplitweb) stays
+integer-only: its arithmetic is defined by the protocol in integers, its results must be
+bit-identical across platforms, and its 16-bit and non-x86 targets keep working. It
+therefore keeps running on a CPU without an FPU, which is no longer a requirement.
+Backends and tools may use x87 floating point where it is the natural choice. Integer
+arithmetic remains preferred where it is natural or faster. Fixed point is not introduced
+only to avoid floating point. With OpenWatcom, x86 binaries keep `-4r` (486 instruction
+set). Code that uses floating point may be built with `-fp3` (387 instruction set, which
+the 486DX's integrated FPU executes). `-fp5` and `-fp6` are not used. The static check of
+a binary accepts the 387 instruction set and rejects later x87 additions, MMX and SSE.
+
+**Alternatives.** Keep the FPU-less 486 baseline (every component integer-only, fixed
+point wherever arithmetic needs fractions); move to a Pentium baseline.
+
+**Rationale.** The 486SX was the only FPU-less part of the target range, and supporting it
+would force fixed-point code into components where floating point is simpler, such as
+timing statistics, scaling and future measurement code. Keeping the library integer-only
+costs nothing, because its arithmetic is fixed point by protocol. This changes only the
+x86 hardware baseline. It adds no x86-specific dependency to the portable library.
+
+*Amends D-050 (CPU baseline), D-056 (binaries target the 486) and D-062 (the floating-point
+flag of the 486 build).*
+
+## D-065 · 2026-12-06 · Session layer over the unchanged decoder
+
+**Decision.** Milestone 2.5b adds a session layer to libsplitweb (`sw_session`). It owns
+one `sw_decoder` (2.5a, unchanged), feeds it, and applies each event to the font table,
+the image table and the document store. It passes the decoder's events through to the
+caller and adds the checks that need tables (D-060). Strict and checker modes share all
+parsing, storage and protocol checks. They differ only in what a problem does: in strict
+mode a violation stops the session, a resource answer becomes a `CLIENT_ERROR` to send,
+and data that the protocol tells the receiver to ignore is not scanned. In checker mode
+every problem is reported and processing continues. When the session finds a violation
+in strict mode, it enters its own terminal state: it consumes and counts further input,
+as the decoder does, and does not feed the decoder again. The session reports its
+problems for a frame after the decoder's problems for that frame. The test describer
+orders the problems of each frame by a fixed rank per problem code, which reproduces
+the reference checker's order. The library keeps no text and does not sort.
+
+**Alternatives.** Add the table checks to the decoder (a redesign of the completed
+stage); buffer and merge problems inside the library to reproduce the reference order
+(code and memory in every client, for the benefit of a test tool); stop the decoder
+through a new decoder function (a decoder change with no technical need).
+
+**Rationale.** The decoder is complete and verified on three platforms, so the session
+builds on its public interface. Problem order matters only for the canonical text
+description, so it is handled by the test tool.
+
+## D-066 · 2026-12-06 · Document store in blocks
+
+**Decision.** A document's display tree is stored as records in a list of blocks, by
+default 16 KiB each (a parameter, not an architectural constant). Blocks are allocated
+as the document grows. A record never spans two blocks. A record larger than the block
+size gets a block of its own, sized for it. Records are variable-length structures with
+only 8-, 16- and 32-bit fields and no pointers. Their size is rounded up to a multiple
+of 4, so they have the same layout on every platform. Fixed fields are decoded to native
+integers. Text and advances are kept in wire encoding and read with the byte readers.
+Iteration walks each block from its start up to its used length, then the next block. Every size is
+computed with checked 32-bit arithmetic, then checked to fit `size_t` before any
+allocation. A record whose block would not fit `size_t` cannot be stored. On a 16-bit
+target this happens when a `TEXT` payload comes close to 65 535 bytes. The record is then
+handled as an allocation failure of the document (`OUT_OF_MEMORY`, §9.8). The
+document keeps what it stored and is marked incomplete. Objects after the first storage
+failure in a document are not stored. `BEGIN_DOCUMENT.cost` is checked against the
+budget as before, but does not size the storage.
+
+**Alternatives.** One arena sized from the announced cost (ARCHITECTURE §2.2 until now);
+an arena sized for the worst ratio of record bytes to cost units; one allocation per
+object.
+
+**Rationale.** Record bytes per cost unit range from about 0.8 to 1.0 on the reference
+sites, and up to about 2.4 for a rectangle with borders and a clip. One arena sized from
+the cost must either reserve the worst case or risk being too small. On 16-bit targets
+it could also not exceed 64 KiB. Blocks bound the waste to one partial block, keep the
+allocation count low, and fail gracefully at any point. Dropping the objects after the
+first failure keeps paint order meaningful: no later object is drawn over a missing one.
+
+*Amends ARCHITECTURE §2.2 and the Win32 profile's single document block.*
+
+## D-067 · 2026-12-06 · Image table, refused images and image sinks
+
+**Decision.**
+- **Table.** The image table has a fixed capacity set at session start: `max_images`
+  live images, plus 16 entries reserved for refused images. It is one allocation, searched
+  linearly with a last-hit cache. An entry holds the id, the size, the bytes received and
+  the sink's handle.
+- **Refusals.** A `REGISTER_IMAGE` over the `image_cache` budget is refused with
+  `CACHE_OVERFLOW`. One the client cannot store (the table is full or the sink fails) is
+  refused with `OUT_OF_MEMORY`. Either way the image is kept as a REFUSED entry with no
+  storage. Its `IMAGE_DATA` is consumed and ignored, `DRAW_IMAGE` of it draws a
+  placeholder, and `FREE_IMAGE` of it or a new `REGISTER_IMAGE` with its id releases the
+  entry. When a refusal finds all 16 reserved entries in use, the oldest is released
+  and the session records that refusals were forgotten. From then on, in strict mode,
+  `IMAGE_DATA` and `FREE_IMAGE` for an unknown image are ignored and reported as
+  information, not as violations, for the rest of the session.
+- **Sinks.** Pixels are written through an image sink: `create`, `write` and `destroy`.
+  `write` receives a span of one row, with its row number and its byte offset in the row.
+  The library splits chunks at row ends. The default sink stores one top-down block from
+  the session's allocator. A backend sink (for example the Win32 bottom-up DIB) receives
+  the same allocator, so all memory stays accounted. A null sink stores nothing and is
+  used by the checker tools. `IMAGE_DATA` beyond `data_size` is never written.
+- **Pixel checks.** In checker mode, padding, PAL8 indices and RGB555 bit 15 are checked
+  as the data streams, with no staging. In strict mode, padding and bit 15 are not
+  scanned, because the receiver ignores them (§4.2). PAL8 indices are scanned only when
+  the palette has fewer than 256 entries, and an index outside the palette is a
+  violation. In both modes the first problem of each kind is recorded as the data
+  streams and reported at the end of the `IMAGE_DATA` frame that completes the image,
+  as the reference reports it. A strict stop therefore falls at a frame boundary,
+  whatever the chunking of the input.
+
+**Alternatives.** Forget refused images at once (a conforming server's data still in
+flight would become a violation); keep every refused id (unbounded); release a refused
+entry when its data completes (a `FREE_IMAGE` sent before the server read the
+`CLIENT_ERROR` would become a violation); synchronize with an extra `PING` after each
+refusal (sound only if the server handles client messages in order, which the protocol
+does not state); a one-row staging buffer for whole-row callbacks (up to 196 608 bytes
+for a 65 535-pixel RGB888 row).
+
+**Rationale.** After a refusal, the server keeps treating the image as registered until it
+reads the client's error. Until then it may legitimately send data for it or free it, and
+the client cannot know when that has happened. A bounded memory of recent refusals keeps
+error detection in the common case. Once that memory overflows, the client gives up
+detecting errors about unknown images rather than ever rejecting a conforming stream.
+Ignoring such data is harmless. Spans let a backend write rows in any layout without a
+staging copy.
+
+*Amends ARCHITECTURE §2.4 (row callback) and the Win32 profile's one-row buffer.*
+
+## D-068 · 2026-12-06 · Memory accounting and limits
+
+**Decision.**
+- **Accounting.** All heap memory of the decoder and the session goes through one
+  accounting layer over the caller's allocator. That covers the frame buffer, the image
+  table, image pixels from the default or a backend sink, document blocks, and the
+  temporary id and layer structures. Each allocation is charged its size rounded up
+  to a granule, plus a fixed per-block overhead. Both are session parameters that model
+  the platform heap (defaults: granule 1, overhead 0).
+- **Limits are checked before allocating.** `mem_limit` caps all live charged bytes.
+  `doc_bytes_max` caps one document: its blocks, its id set and its layer structures,
+  including the old and new tables while a table grows. `image_cache` caps images in
+  protocol units (§4.3). `max_images` caps the table.
+- **Growth.** While a table grows, the old and new allocations are both live and both
+  charged. The frame buffer frees its old block before allocating (D-059). A retained
+  previous document stays charged until it is released.
+- **Not on the heap.** The `sw_session` structure, with the decoder state and the font
+  table, is placed by the caller, and the memory tests count it explicitly.
+- **Profiles and allotments.** The per-RAM profiles (ARCHITECTURE §2.5) are split between
+  components by configuration. These splits are provisional until measured in 2.5d. The
+  library's share of a profile (its allotment) includes its modelled per-block overhead.
+  The overhead line of a profile covers only the other components, so nothing is counted
+  twice. The 2, 4 and 8 MiB allocator ceilings of the tests are ceilings. They do not
+  enlarge the allotment, and memory reserved for components not yet built (rendering,
+  network, cryptography, code and the operating system's per-process overhead) stays
+  outside it.
+
+**Alternatives.** Count only document and image bytes; check limits after allocating;
+leave the overhead out.
+
+**Rationale.** The budgets apply to everything the client holds at once. Peaks come from
+overlapping lifetimes: a retained document, table growth, the frame buffer. One charge
+function, used by both the library and the tests' capped allocator, makes the library's
+limits and the ceilings agree.
+
+## D-069 · 2026-12-06 · Object ids and layers during document construction
+
+**Decision.** While a document is being received, a hash set of object ids
+(open addressing, 32-bit keys, doubling at half load) detects duplicate ids and resolves
+`visual_id`. A second instance of the same structure maps layer ids to indices in the
+document's layer array, so `parent_id` is resolved in constant time. Both are charged to
+the document and freed at `END_DOCUMENT`. The layer array (pointers to the layer records,
+used for drawing and hit testing) stays with the document and is charged to it.
+
+**Alternatives.** Linear search of the layers (quadratic for documents with many
+layers); keeping an id in every record (4 bytes per object, kept after the document
+completes).
+
+**Rationale.** The structures cost 4 to 8 bytes per object, and about 6 bytes per layer,
+only while the document is being received. A hostile document with thousands of layers
+then costs neither quadratic time nor significant memory. The set reuses one small piece
+of code.
+
+## D-070 · 2026-12-06 · Client message encoders in milestone 2.5b
+
+**Decision.** libsplitweb includes encoders for every message the client sends: the
+client preamble, `HELLO` with its capability TLVs, `NAVIGATE`, `CLICK`, `RESIZE`, `BACK`,
+`CLIENT_ERROR`, `PING` and `PONG`. They write into a caller buffer and report the length
+needed. They are tested byte for byte against the client-to-server vectors and through
+the Python reference decoder.
+
+**Alternatives.** Encoders in the Win32 client in 2.5c (D-058, README until now).
+
+**Rationale.** The session produces the `CLIENT_ERROR` answers, and the encoders are
+portable and small. Placing them in the library lets every backend share them and lets
+them be tested without a client. ROADMAP already listed them in 2.5b.
+
+*Amends D-058.*
+
+## D-071 · 2026-12-06 · Hit testing and the CLICK point
+
+**Decision.** Hit testing uses the edges the client draws. A device pixel `(c, r)` is
+inside a region when `round(x) ≤ c < round(x + w)` and `round(y) ≤ r' < round(y + h)`, where
+`r'` is the row mapped through the region's layer (§2.3, §9.6). The `CLICK` point is the
+**centre** of the device pixel in document space: `x = 64·c + 32`, and
+`y = 64·r_doc + 32`, where `r_doc` is the device row converted to document space through
+the layer (`r + sy` for the document, `r` for FIXED, `r + sy − shift` for STICKY). The
+point is clamped to the `fx` range. When regions overlap, the topmost hit wins: a region
+in the layer with the highest paint order whose screen bounds contain the point, and
+within that, the region sent last.
+
+**Alternatives.** The pixel's top-left corner (`64·c`).
+
+**Rationale.** The centre of a pixel that passes the rounded-edge test always lies within
+the region's `fx` bounds: `round(x) ≤ c` implies `x ≤ c + ½`, and `c < round(x + w)`
+implies `c + ½ ≤ x + w`. The server, replaying the click with exact coordinates, then
+lands inside the element the user saw.
+
+## D-072 · 2026-12-06 · Memory workloads derived from the reference extractions
+
+**Decision.** The memory tests use five workload profiles derived from the milestone 0
+extractions of the reference sites. A script reduces the git-ignored extraction output to
+numbers only: object counts, the distributions of run lengths and href lengths, rectangle
+kinds, image dimensions and document height. The profiles are committed. A generator
+turns each profile into a 1.0 stream with synthetic text and pixels, behaving as a server
+that adapts to the client's limits (§9.8, §10.5). It also produces synthetic boundary and
+stress streams, including streams from a server that does not adapt. Generated streams
+are build outputs and are not committed. Results are labelled by origin: values measured
+from extractions, estimates calculated from them, synthetic streams, and (later) real
+protocol streams from the server.
+
+**Alternatives.** Committing captured page content (third-party text and images);
+synthetic streams with arbitrary sizes only; waiting for the milestone 2 server.
+
+**Rationale.** No server produces 1.0 streams yet. Profiles carry the dimensions that
+determine memory use without any third-party content, and keep the link to the reference
+sites explicit.
+
+## D-073 · 2026-12-06 · Retained previous document
+
+**Decision.** The session parameter `keep_previous` selects what happens to the shown
+document when a new one begins. With 1, the old document stays drawable until the new
+one's `END_DOCUMENT`, so the peak holds two documents. With 0, the old document is freed
+at `BEGIN_DOCUMENT` and the new one is drawn as it arrives (§9.1). The provisional
+profiles use 0 at 2 MiB and 1 above.
+
+**Alternatives.** Always keep the old document (the Win32 profile until now); never keep
+it.
+
+**Rationale.** At 2 MiB, a second document competes with the image cache for the same
+memory. Above that, keeping the old page on screen is affordable, and avoids a blank or
+partial page during navigation.

@@ -34,7 +34,7 @@ The server holds the user's browser profile, with cookies and logged-in sessions
    bits of entropy. Keys are independent of each other and can be revoked one at a time.
    No passwords, certificates or public-key infrastructure are required.
 4. **Suitable for 486-class hardware**: the handshake and the bulk cipher must run in
-   acceptable time on a 486 without an FPU, and fit in its memory.
+   acceptable time on a 486DX-class CPU (D-064), and fit in its memory.
 5. **No dependency on the operating system's TLS** (Schannel on Windows, and its
    equivalents): legacy systems have obsolete or no TLS. The cryptographic code ships with
    the client.
@@ -193,7 +193,7 @@ Each candidate is assessed on:
 |---|---|
 | **Licensing** | license, redistribution in the client binary under the project's MIT model, notices required (D-025, D-037). Copyleft code is not linked into the client |
 | **OpenWatcom feasibility** | C language level required (C89, C99 features used), compiler extensions, 64-bit integer use, build system; whether it builds with OpenWatcom v2 for 32-bit Windows 95, and what a 16-bit build would need |
-| **486 without FPU** | no floating point; integer-only arithmetic; no instructions newer than the 486; no assumption of hardware crypto |
+| **486DX-class CPU** | no instructions newer than the 486 (x87 allowed, D-064; no MMX or SSE); no assumption of hardware crypto. Cryptographic code is integer code in practice; floating point in it is recorded |
 | **PSK authentication and forward secrecy** | the PSK modes or patterns supported; whether forward secrecy is available with the PSK |
 | **AEAD algorithms** | ChaCha20-Poly1305 (IETF), others |
 | **Code size, RAM and stack** | as published, then measured in §6.2 |
@@ -226,7 +226,7 @@ of 1–32 MiB depending on the machine (`ARCHITECTURE.md` §2.5):
 | Handshake latency on a 486 | preferably < 2 s |
 | Transport buffers | configurable size; no duplicate copies of records; no reliance on swapping |
 
-The CPU baseline has no FPU and no cryptographic instructions. Connections are
+The CPU baseline is a 486DX-class processor, with no cryptographic instructions. Connections are
 persistent, so a slow handshake costs less than steady-state memory.
 
 **Measured separately**, for each shortlisted implementation and mode (TLS `psk_ke` and

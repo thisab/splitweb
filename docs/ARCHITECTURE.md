@@ -78,15 +78,23 @@ uses the Python codec, or a binding to libsplitweb.
   never corrupts state. The library reports it as an event (`OUT_OF_MEMORY` for the
   document or image concerned, §9.8 and §10.5 of PROTOCOL.md), keeps what it already
   stored, and gives the backend the `CLIENT_ERROR` to send.
-- **Bounded allocations.** Fixed at session start: the font table (64 entries) and the
-  image table. One frame buffer, at most `max_message − 6` bytes: allocated on demand
+- **Bounded allocations.** Fixed at session start: the font table (64 entries, inside the
+  session structure) and the image table (`max_images` entries plus 16 for refused images,
+  D-067). One frame buffer, at most `max_message − 6` bytes: allocated on demand
   for fragmented payloads and grown without copying, or reserved at session start
-  (D-059). Payloads that arrive whole are decoded in place. Per document: one display tree
-  arena, sized from `BEGIN_DOCUMENT.cost`. Per image: one pixel block of `data_size`.
-  `IMAGE_DATA` payloads are copied straight into the image block, never through the frame
-  buffer. Nothing else grows with page size.
+  (D-059). Payloads that arrive whole are decoded in place. Per document: records in
+  blocks of a configurable size (16 KiB by default), allocated as the document grows,
+  within `doc_bytes_max` (D-066), and, while it is received, an id set and a layer map
+  (D-069). Per image: storage of `data_size` through the image sink. `IMAGE_DATA` bytes
+  go straight from the input to the sink, never through the frame buffer. Nothing else
+  grows with page size.
+- **Accounting before allocation.** Every allocation of the library goes through one
+  accounting layer that charges its size and a modelled heap overhead, and checks the
+  session's limits before calling the caller's allocator (D-068).
 - **No hidden ownership.** Each allocation has one owner and one release point: images on
-  `FREE_IMAGE` or session end, a document on its replacement, all of it on session end.
+  `FREE_IMAGE` or session end, a document on its replacement (at `BEGIN_DOCUMENT` or at
+  the next `END_DOCUMENT`, depending on `keep_previous`, D-073), the build-time id
+  structures at `END_DOCUMENT`, all of it on session end.
 
 ### 2.3 Incremental decoding
 
@@ -105,10 +113,13 @@ uses the Python codec, or a binding to libsplitweb.
 
 ### 2.4 Platform-specific images
 
-The library stores pixels exactly as received (top-down rows, session format). A backend
-that needs another layout supplies a row callback, used as each row completes, to place
-or convert the row in its own buffer instead. The Win32 backend uses it to write rows
-bottom-up (`docs/clients/win32.md`), with no second copy of the image.
+Pixels are written through an image sink (D-067): `create` allocates storage for a
+registered image, `write` receives spans of one row with their row number and byte offset
+in the row, and `destroy` releases it. Spans never cross a row, so a backend can place
+them in any row order without a staging buffer. The default sink stores pixels exactly as
+received (top-down rows, session format). The Win32 backend supplies a sink that writes
+rows bottom-up (`docs/clients/win32.md`), with no second copy of the image. Sinks
+allocate through the session's accounting allocator.
 
 ### 2.5 Hardware targets and memory budget
 
@@ -120,8 +131,12 @@ Resource efficiency is an architectural requirement, not an optimization (D-050)
 | Secondary | 16 MiB of RAM |
 | Experimental | 8 MiB of RAM or less |
 
-The CPU baseline is a 486-class processor with **no FPU** and no hardware cryptography.
-The library and the backend use integer arithmetic only (fixed point where needed).
+The x86 CPU baseline is a **486DX-class** processor: a hardware x87 FPU may be assumed;
+MMX, SSE and later instruction sets, and hardware cryptography, are not (D-064). The
+486SX and other FPU-less machines are no longer mandatory targets. The portable library
+stays integer-only (its arithmetic is fixed point by protocol, and its results must be
+identical on every platform), so it still runs without an FPU. Backends may use floating
+point where it is natural; fixed point is not introduced only to avoid it.
 
 The whole client, Splitweb included, must fit a memory budget chosen by the system's RAM.
 These are configurable engineering targets, not protocol limits:
@@ -151,7 +166,8 @@ Rules:
   a document the client cannot hold.
 
 The budget is split between components by the backend configuration; how much goes to
-the image cache versus the display tree is measured in milestone 2.5d.
+the image cache versus the display tree is measured in milestone 2.5d. The provisional
+splits, and how the library's share is enforced, are in `docs/BENCHMARKS.md` and D-068.
 
 ## 3. Secure transport layer
 

@@ -103,8 +103,8 @@ lines that only this build prints.
 
 | Item | Value |
 |---|---|
-| Machine | Pentium III (initial test platform, not the minimum CPU), on the development LAN |
-| CPU frequency, installed RAM | not confirmed; left unspecified |
+| Machine | Intel Pentium III, 933 MHz (initial test platform, not the minimum CPU), on the development LAN |
+| Memory | 512 MB installed; Windows configured to use 150 MB |
 | Windows | Windows 98 SE, `ver`: 4.10.2222 (Portuguese edition) |
 | Result | 30 168 passed, 0 failed; exit code 0; standard error empty |
 | Platform line | `int` 4, `long` 4, `size_t` 4, pointer 4 bytes; little-endian |
@@ -124,14 +124,21 @@ table. Only these lines differ, as expected:
 | `sizeof(sw_decoder)` | 660 | 736 | 736 |
 | `time:` | 2 780 ms | 174 ms | 3 605 ms (emulated) |
 
-**Not verified by this run**, and still open:
-- execution on a 486, with or without an FPU. 486 compatibility rests on the compiler
-  target (`-4r -fpc`) and the disassembly check of D-062. The program uses no floating
-  point, and the link map contains no floating-point runtime;
+The same executable (SHA-256 checked) was later run through the remote test runner
+W9xRunner, as part of that project's hardware validation: exit code 0,
+`RESULT: 30168 passed, 0 failed`, empty standard error, 2 742 ms of execution, and the
+same differences from the Linux output as above.
+
+**Not verified by these runs**, and still open:
+- execution on a 486DX-class CPU, the minimum x86 target (D-064). Compatibility with the
+  486 instruction set rests on the compiler target (`-4r -fpc`) and the disassembly check
+  of D-062, a static assessment. The program uses no floating point, and the link map
+  contains no floating-point runtime, so it would also run without an FPU, which is no
+  longer required;
 - Windows 95 compatibility (no Windows 95 run yet);
 - any 16-bit runtime: the 16-bit builds are compiled, never run;
 - stack use measured on the machine (planned for 2.5d);
-- the CPU frequency and installed RAM of the test machine.
+- behavior with less memory available to the operating system than on the test machine.
 
 ### Big-endian run
 

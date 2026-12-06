@@ -74,13 +74,15 @@ is that of a 24-bit DIB.
 
 ### Storage
 
-- Each image is one block from the process heap (`HeapAlloc`) of `data_size` bytes. No
+- Each image is one block of `data_size` bytes, allocated through the library's
+  accounting allocator, which the client backs with the process heap (`HeapAlloc`). No
   `HBITMAP` is created per image: GDI resources on Windows 9x come from small 16-bit heaps.
 - The protocol sends rows top-down. The client stores row `y` at offset
   `(height − 1 − y) × stride`, so the block is a standard **bottom-up** DIB and is drawn
   with a positive `biHeight`. Top-down DIBs (negative `biHeight`) are **to verify** on
-  Windows 95 and are not used. Chunks arrive in order, so the client places each row as
-  it completes. A row split across two chunks is completed in a one-row buffer.
+  Windows 95 and are not used. The client's image sink (D-067) receives spans of one row
+  with their row number and byte offset, and writes each span directly at its place in
+  the bottom-up block: no row buffer is needed.
 - Padding: the protocol stride is the DIB stride (rows padded to 4 bytes), so the data
   needs no repacking.
 - One shared `BITMAPINFOHEADER` per session format. Width, height and image size are
@@ -167,15 +169,18 @@ tables whenever `GetCharWidthA` works for it.
 
 ## Memory
 
-- Display tree: one block per document, allocated from `BEGIN_DOCUMENT.cost`. If the
-  block cannot be allocated, the client sends `OUT_OF_MEMORY` (§9.8).
+- Display tree: records in blocks allocated as the document grows, within the
+  configured `doc_bytes_max` (D-066). If a block cannot be allocated, the client sends
+  `OUT_OF_MEMORY` (§9.8), keeps what it stored and shows the document as incomplete.
 - The document cost model is provisional and says nothing about real heap use (§9.8).
   Milestone 2.5d measures the client's actual bytes per cost unit on the reference sites,
   and the INI defaults for `document_budget` are derived from that measurement.
 - No allocation proportional to page size beyond the display tree and the image cache.
-- Freeing the previous document is deferred until `END_DOCUMENT` of the next one, so the
-  old page stays on screen while the new one arrives. Peak memory is therefore two
-  documents, and the INI defaults for `document_budget` take this into account.
+- With `keep_previous` (D-073), freeing the previous document is deferred until
+  `END_DOCUMENT` of the next one, so the old page stays on screen while the new one
+  arrives, and peak memory holds two documents. Without it (the 2 MiB profile), the old
+  document is freed at `BEGIN_DOCUMENT` and the new one is drawn as it arrives. The INI
+  defaults for `document_budget` take the setting into account.
 
 ## Input
 
