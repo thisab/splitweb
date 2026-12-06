@@ -480,12 +480,46 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
 
 /* Draws the viewport area *r (at most one band) into the memory DC, whose
  * origin is moved so that GDI coordinates are viewport coordinates. */
+/* Records that can reach the rows of the current paint, in paint order:
+ * found once per paint, then drawn band by band. vis_n < 0: no list, every
+ * band walks the whole document. */
+#define VIS_MAX 1024
+static const sw_rec *vis[VIS_MAX];
+static int vis_n = -1;
+
+static void visible_list(const RECT *rc)
+{
+    const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
+    const sw_rec *rec;
+    sw_iter it;
+    sw_i32 top, bottom, oy;
+    vis_n = -1;
+    if (!d)
+        return;
+    vis_n = 0;
+    for (rec = sw_doc_first(d, &it); rec; rec = sw_doc_next(&it)) {
+        if (!draw_rec_rows(rec, &top, &bottom))
+            continue;
+        oy = sw_layer_offset(d, rec->layer, G.sy);
+        if (sw_sat_add(top, oy) >= rc->bottom || sw_sat_add(bottom, oy) <= rc->top) {
+            G.culled_records++;
+            continue;
+        }
+        if (vis_n == VIS_MAX) {
+            vis_n = -1; /* too many: the bands walk the document */
+            return;
+        }
+        vis[vis_n++] = rec;
+    }
+}
+
 void draw_area(const RECT *r)
 {
     const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
     const sw_rec *rec;
     sw_iter it;
     sw_i32 top, bottom;
+    int i;
     SetViewportOrgEx(G.memdc, -r->left, -r->top, NULL);
     band.x0 = r->left;
     band.y0 = r->top;
@@ -497,7 +531,8 @@ void draw_area(const RECT *r)
     }
     /* the canvas color covers the viewport (§9.1) */
     fill(&band, d->background.r, d->background.g, d->background.b);
-    for (rec = sw_doc_first(d, &it); rec; rec = sw_doc_next(&it)) {
+    for (i = 0, rec = vis_n >= 0 ? (vis_n ? vis[0] : 0) : sw_doc_first(d, &it); rec;
+         rec = vis_n >= 0 ? (++i < vis_n ? vis[i] : 0) : sw_doc_next(&it)) {
         sw_i32 oy, ox = -G.sx;
         if (rec->type != SW_REC_RECT && rec->type != SW_REC_TEXT && rec->type != SW_REC_IMAGE)
             continue;
@@ -523,6 +558,7 @@ void draw_paint(HDC hdc, const RECT *rc)
 {
     RECT a;
     int x, y;
+    visible_list(rc);
     for (y = rc->top; y < rc->bottom; y += G.band_h) {
         for (x = rc->left; x < rc->right; x += G.band_w) {
             a.left = x;
@@ -538,4 +574,5 @@ void draw_paint(HDC hdc, const RECT *rc)
             G.bands++;
         }
     }
+    vis_n = -1;
 }

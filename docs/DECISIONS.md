@@ -2149,3 +2149,22 @@ the header made a bounding box of the whole viewport. The shadow checks the clie
 logic (what it invalidates, paints and copies) against the same rendering code; it does
 not check the display driver's copy on the screen, which only a display that can be read
 back, or an observer, can confirm.
+
+## D-084 · 2026-12-06 · Win32 client: records of a paint found once
+
+**Decision.** Each paint rectangle first walks the document once and lists, in paint
+order, the drawn records whose rows (text with its font margins, at its layer's offset)
+reach the rectangle; its bands then draw only that list. The list holds up to 1 024
+records (4 KiB of static pointers); a paint that would need more walks the whole
+document in every band, as before. Offscreen test renderings keep walking the whole
+document, so window checks compare the two paths.
+
+**Alternatives.** A spatial index of the document (memory per document, built at
+`END_DOCUMENT`); taller bands (the cap is the profile's memory bound, D-079).
+
+**Rationale.** Under the 2 MiB profile the 64 KiB band is 16 rows tall, and a 400-row
+paint is 25 bands. On the physical test machine a full repaint of the densest synthetic
+workload page walked about 2 400 records per band, 59 770 culled per paint, and took 29 ms;
+with the list it culls 3 850 and takes 4.7 ms. A walk of the whole document per paint
+remains, about 2 to 3 ms for the densest page; an index would remove it, and is left
+until a measurement on slower hardware asks for it.
