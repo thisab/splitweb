@@ -1387,3 +1387,120 @@ Pentium III with Windows 98 SE on the development LAN; binaries keep targeting t
 **Rationale.** Each stage has its own risks and tests, and the decoder can be verified on
 its own before anything depends on it.
 
+
+## D-057 · 2026-12-05 · libsplitweb decoder: pull events, problem callback, two modes
+
+**Decision.** The decoder is a state machine driven by `sw_feed(decoder, bytes, len,
+&used)`. Each call consumes input until one event is ready (preamble, message, image
+chunk, end of image data, skipped frame, fatal stop) or the input runs out, and returns
+the event. Decoded messages are exposed in the decoder structure until the next call.
+Protocol problems go to an optional callback as numeric records (code, scope, severity,
+parameters); the library holds no message text. There are two modes. In strict mode, for
+the client, the first violation stops the decoder in a terminal state that consumes and
+counts further input. In checker mode, for tests and tools, every problem is reported and
+decoding continues wherever the protocol defines how to resynchronize, matching the
+Python `StreamChecker`. Problems found inside a payload are reported only after the whole
+payload has decoded, as the reference does.
+
+**Alternatives.** Callbacks for messages (re-entrancy and stack depth inside the
+caller's handler); a decoder that needs whole frames (the transport delivers arbitrary
+chunks); separate code for the checker (two implementations of the same rules).
+
+**Rationale.** Returning events keeps control in the caller, with no re-entrant calls,
+which is what ARCHITECTURE §2.3 requires. Numeric problem records keep text out of the
+client binary. One code path for both modes lets the vector descriptions, which list
+every problem, test the client's rules.
+
+## D-058 · 2026-12-05 · Stage 2.5a covers the server-to-client direction only
+
+**Decision.** The 2.5a decoder handles what a client receives. The 15 server-to-client
+vectors (02, 03, 07–13, 15, 17, 18, 19, 21, 22) are its conformance tests. The 7
+client-to-server vectors (01, 04, 05, 06, 14, 16, 20) do not apply to a client decoder.
+Messages the client sends are encoded by code that comes with the client in 2.5c.
+Receiving a client-to-server message id is a direction violation.
+
+**Alternatives.** A decoder for both directions in the C library.
+
+**Rationale.** Only the server decodes client-to-server streams, and the server is
+Python. Decoding them in C would add code to a size-constrained client with no use.
+
+## D-059 · 2026-12-05 · Frame buffer allocated on demand; payloads used in place
+
+**Decision.** A payload that arrives whole within one input chunk is decoded in place,
+with no copy and no allocation. A fragmented payload is copied once into a frame buffer.
+The buffer is allocated when first needed and grows only to the largest fragmented
+payload, never beyond `max_message − 6`. When it grows, the old block is freed before
+the new one is allocated, and nothing is copied. `IMAGE_DATA` pixel bytes are never
+buffered: they are passed on as chunk events that point into the input. Skipped frames
+are discarded as they arrive. Setting `params.reserve` allocates the buffer at
+`sw_init`, for a client that fixes all memory at session start. This amends
+ARCHITECTURE §2.2, which fixed one `max_message` buffer at session start.
+
+**Alternatives.** Always allocate `max_message` at session start (the original text);
+always copy payloads into the buffer.
+
+**Rationale.** Most payloads arrive whole in a network read, so a fixed buffer would be
+mostly idle memory on a 4–8 MB machine. Growing without copying keeps the peak at one
+block. The reserve option keeps the original behavior available where predictability
+matters more than memory.
+
+## D-060 · 2026-12-05 · Checks that need resource tables are deferred to 2.5b
+
+**Decision.** The 2.5a decoder implements every check that needs only constant state.
+Checks that need the font table, the image table or the display tree are done in 2.5b,
+which builds those tables. They are listed in `libsplitweb/README.md`: font, face and
+strike references; image registration, cache budget, chunk offsets and pixel content;
+object, parent and visual ids; and the overflow answers. The conformance test removes
+the expected problem lines for those checks from each vector's `.txt`, using a fixed
+pattern list, and recomputes the problem count. The vectors themselves are not edited.
+
+**Alternatives.** Implement the tables in 2.5a (not in the stage's scope); edit the
+expected files (forbidden by D-052).
+
+**Rationale.** The tables are the display tree and resource stages' subject, with their
+own memory accounting. Filtering at test time keeps the vectors untouched, and makes
+the deferred set explicit and reviewable.
+
+## D-061 · 2026-12-05 · Differences from the Python reference
+
+**Decision.** Where the Python codec differs from PROTOCOL.md, libsplitweb follows the
+specification. The differences are recorded, the reference is not changed in 2.5a, and
+the differential test normalizes the first two:
+1. The Python describer formats quoted text with the session's final charset. The C tool
+   uses the charset in force when the frame arrived.
+2. The Python checker reports an empty `IMAGE_DATA` chunk only for a registered image.
+   libsplitweb reports it always (§8.3).
+3. With a `REGISTER_IMAGE` whose `data_size` is below `stride × height`, the Python
+   checker raises `IndexError` in its pixel check (a defect, found by differential
+   testing). libsplitweb reports the size mismatch.
+4. Both check object cost totals at `END_DOCUMENT`. Per-object detection needs the
+   display tree (2.5b).
+
+**Alternatives.** Reproduce the reference's behavior in C; fix the reference in this
+stage.
+
+**Rationale.** The specification takes precedence (D-052). The vectors do not exercise
+these cases, so no expected result changes. Fixing the reference is a separate change,
+to be reviewed on its own.
+
+## D-062 · 2026-12-05 · Toolchain and verification for libsplitweb
+
+**Decision.** The library is built and tested with GCC 15.2 and Clang 21.1.8
+(`-std=c89 -pedantic -Wall -Wextra -Werror`), AddressSanitizer and
+UndefinedBehaviorSanitizer, and libFuzzer (LLVM 21). It is built for s390x with
+`gcc-s390x-linux-gnu` 15.2 and run under `qemu-user` (big-endian). It is built with
+OpenWatcom v2, using the `Current-build` snapshot of 2026-12-05 (archive SHA-256
+`04dad87fb4193e697cdfb6ad3a32c92c8ea58ae1e4aa2dddddfedd52b25753d5`) installed in the
+developer's home directory. Settings are `wcc386 -bt=nt -4r -fpc -ox -za -wx -we`,
+`wlink system nt`, and `wcc` in the 16-bit small, compact and large models. 486
+compatibility is established from the compiler target and a disassembly check of the
+objects, not from running on the Pentium III test machine. The test executable embeds
+the vectors, so it runs on the test machine without files.
+
+**Alternatives.** A C99 toolchain baseline; a big-endian check by inspection only; a
+release OpenWatcom 1.9 (unmaintained since 2010).
+
+**Rationale.** Each tool covers a different failure class: language level, memory
+errors, undefined behavior, unexpected inputs, byte order, and the real target compiler
+with its 16-bit `int` and `size_t`. Pinning the snapshot by hash makes the Windows
+build reproducible.

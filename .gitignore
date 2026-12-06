@@ -5,3 +5,6 @@ spikes/out/
 
 # Third-party website screenshots: copyrighted, kept local only
 docs/m0/*.png
+
+# libsplitweb build output (make, fuzzing corpus, OpenWatcom objects)
+libsplitweb/build/

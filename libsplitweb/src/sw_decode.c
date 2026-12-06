@@ -1,0 +1,1218 @@
+/* The decoder: preamble, framing, message decoding and the checks of
+ * PROTOCOL.md that need only constant session state. The rules and their
+ * order follow the reference checker (StreamChecker in
+ * refclient/splitweb/protocol.py); checks that need the font table, the image
+ * table or the display tree are deferred to milestone 2.5b. */
+#include <string.h>
+#include "sw_internal.h"
+
+enum {
+    ST_PREAMBLE,   /* collecting the 8-byte server preamble          */
+    ST_REASON_LEN, /* refusing preamble: collecting the reason length */
+    ST_REASON,     /* refusing preamble: collecting the reason        */
+    ST_REFUSED,    /* refused: counting what follows                  */
+    ST_HEADER,     /* collecting a 6-byte frame header                */
+    ST_BODY,       /* collecting a payload to decode                  */
+    ST_IMGHDR,     /* IMAGE_DATA: collecting image_id and offset      */
+    ST_IMGDATA,    /* IMAGE_DATA: passing data through                */
+    ST_SKIP,       /* unknown optional frame                          */
+    ST_DISCARD,    /* unknown critical or wrong-direction frame       */
+    ST_STOPPED     /* terminal                                        */
+};
+
+/* ------------------------------------------------------------ parameters */
+
+void sw_params_default(sw_params *p)
+{
+    p->max_message = 65536UL;
+    p->preamble = 1;
+    p->strict = 1;
+    p->charset = SW_CS_WINDOWS_1252;
+    p->pixel_format = SW_PF_PAL8;
+    p->features = 0;
+    p->document_budget = 0;
+    p->viewport_width = 0;
+    p->reserve = 0;
+    p->on_problem = 0;
+    p->problem_user = 0;
+}
+
+/* -------------------------------------------------------------- problems */
+
+static sw_u8 sw_severity(sw_u16 code, const sw_u32 *v)
+{
+    switch (code) {
+    case SW_P_TRUNC_PREAMBLE:
+    case SW_P_TRUNC_REASON:
+    case SW_P_AFTER_REFUSAL:
+    case SW_P_TRUNC_HEADER:
+    case SW_P_TRUNC_FRAME:
+    case SW_P_UNPROCESSED:
+    case SW_P_ENDS_IN_DOCUMENT:
+        return SW_SEV_END;
+    case SW_P_BAD_MAGIC:
+    case SW_P_VERSION_NOT_OFFERED:
+    case SW_P_TOO_LARGE:
+    case SW_P_NOMEM:
+    case SW_P_UNKNOWN_CRITICAL:
+    case SW_P_WRONG_DIRECTION:
+    case SW_P_SHORT:
+    case SW_P_TLV_HEADER_TRUNC:
+    case SW_P_TLV_OVERRUN:
+        return SW_SEV_FATAL;
+    case SW_P_UNKNOWN_STATUS:
+    case SW_P_ERROR_UNKNOWN_CODE:
+        return SW_SEV_INFO;
+    case SW_P_DOC_OVER_BUDGET:
+        return SW_SEV_RESPONSE;
+    case SW_P_END_COST:
+        /* more than announced: DOCUMENT_OVERFLOW (9.8); less: a violation */
+        return (v[0] != 0 || v[1] > v[2]) ? SW_SEV_RESPONSE : SW_SEV_VIOLATION;
+    default:
+        return SW_SEV_VIOLATION;
+    }
+}
+
+static void sw_emit(sw_decoder *d, const sw_problem *p)
+{
+    if (p->severity == SW_SEV_VIOLATION && !d->frame_violation) {
+        d->frame_violation = 1;
+        d->first_violation = p->code;
+    }
+    if (d->prm.on_problem)
+        d->prm.on_problem(d->prm.problem_user, p);
+}
+
+static void sw_report(sw_decoder *d, sw_u8 scope, sw_u16 code,
+                      sw_u32 a, sw_u32 b, sw_u32 c, sw_u32 e)
+{
+    sw_problem p;
+    p.code = code;
+    p.scope = scope;
+    p.v[0] = a;
+    p.v[1] = b;
+    p.v[2] = c;
+    p.v[3] = e;
+    p.v[4] = 0;
+    p.v[5] = 0;
+    p.severity = sw_severity(code, p.v);
+    sw_emit(d, &p);
+}
+
+#define FRAME_P(d, code) sw_report((d), SW_SCOPE_FRAME, (code), 0, 0, 0, 0)
+#define FRAME_P1(d, code, a) sw_report((d), SW_SCOPE_FRAME, (code), (a), 0, 0, 0)
+#define FRAME_P2(d, code, a, b) sw_report((d), SW_SCOPE_FRAME, (code), (a), (b), 0, 0)
+
+/* Problems found while decoding a payload are held until the payload has
+ * decoded completely: if a later field fails, they are dropped, as the
+ * reference checker does. At most 10 can occur in one payload (RECT). */
+static void sw_queue(sw_decoder *d, sw_u16 code, sw_u32 a)
+{
+    sw_problem *p;
+    if (d->nqueued >= sizeof(d->queued) / sizeof(d->queued[0]))
+        return;
+    p = &d->queued[d->nqueued++];
+    p->code = code;
+    p->scope = SW_SCOPE_FRAME;
+    p->v[0] = a;
+    p->v[1] = p->v[2] = p->v[3] = p->v[4] = p->v[5] = 0;
+    p->severity = sw_severity(code, p->v);
+}
+
+/* ------------------------------------------------------------- lifecycle */
+
+int sw_init(sw_decoder *d, const sw_allocator *mem, const sw_params *prm)
+{
+    memset(d, 0, sizeof(*d));
+    if (!mem || !mem->alloc || !mem->free || !prm)
+        return SW_E_PARAM;
+    if (prm->max_message < SW_HEADER_SIZE)
+        return SW_E_PARAM;
+    if (prm->reserve > prm->max_message - SW_HEADER_SIZE)
+        return SW_E_PARAM;
+    d->prm = *prm;
+    d->mem = *mem;
+    d->state = prm->preamble ? ST_PREAMBLE : ST_HEADER;
+    d->charset = prm->charset;
+    d->pixel_format = prm->pixel_format;
+    d->features = prm->features;
+    d->expect_ack = prm->preamble ? 1 : 0;
+    if (prm->reserve) {
+        sw_size n = (sw_size)prm->reserve;
+        if ((sw_u32)n != prm->reserve)
+            return SW_E_NOMEM;
+        d->buf = (sw_u8 *)mem->alloc(mem->user, n);
+        if (!d->buf)
+            return SW_E_NOMEM;
+        d->buf_cap = n;
+        d->buf_peak = n;
+        d->allocations = 1;
+    }
+    return SW_OK;
+}
+
+void sw_release(sw_decoder *d)
+{
+    if (d->buf)
+        d->mem.free(d->mem.user, d->buf, d->buf_cap);
+    d->buf = 0;
+    d->buf_cap = 0;
+    d->state = ST_STOPPED;
+}
+
+/* Makes room for n bytes in the frame buffer. The buffer only grows; its old
+ * content is never needed when it grows, so nothing is copied. */
+static int sw_ensure(sw_decoder *d, sw_u32 n)
+{
+    sw_size sz = (sw_size)n;
+    if (n == 0 || sz <= d->buf_cap)
+        return 1;
+    if ((sw_u32)sz != n)        /* does not fit size_t (16-bit targets) */
+        return 0;
+    if (d->buf) {
+        d->mem.free(d->mem.user, d->buf, d->buf_cap);
+        d->buf = 0;
+        d->buf_cap = 0;
+    }
+    d->buf = (sw_u8 *)d->mem.alloc(d->mem.user, sz);
+    if (!d->buf)
+        return 0;
+    d->buf_cap = sz;
+    if (sz > d->buf_peak)
+        d->buf_peak = sz;
+    d->allocations++;
+    return 1;
+}
+
+/* --------------------------------------------------------- stop handling */
+
+static int sw_stop(sw_decoder *d, sw_u8 reason, sw_u16 problem, sw_u16 client_error,
+                   sw_u32 subject, sw_u8 frame_complete)
+{
+    d->state = ST_STOPPED;
+    d->fatal.reason = reason;
+    d->fatal.problem = problem;
+    d->fatal.client_error = client_error;
+    d->fatal.subject = subject;
+    d->fatal.frame_complete = frame_complete;
+    d->fatal.op = d->op;
+    d->fatal.length = d->length;
+    d->fatal.offset = d->frame_offset;
+    d->failed_frame = frame_complete;
+    return SW_EV_FATAL;
+}
+
+static void sw_count_frame(sw_decoder *d)
+{
+    if (d->frames != 0xFFFFFFFFUL)
+        d->frames++;
+}
+
+/* --------------------------------------------------------- opcode tables */
+
+static int sw_is_s2c(sw_u16 op)
+{
+    switch (op) {
+    case SW_OP_PING: case SW_OP_PONG:
+    case SW_OP_HELLO_ACK: case SW_OP_BEGIN_DOCUMENT: case SW_OP_END_DOCUMENT: case SW_OP_ERROR:
+    case SW_OP_RECT: case SW_OP_TEXT: case SW_OP_DRAW_IMAGE: case SW_OP_INTERACTIVE_REGION:
+    case SW_OP_LAYER:
+    case SW_OP_DEFINE_FONT: case SW_OP_REGISTER_IMAGE: case SW_OP_IMAGE_DATA: case SW_OP_FREE_IMAGE:
+    case SW_OP_SEMANTIC_TEXT:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int sw_is_c2s(sw_u16 op)
+{
+    return op >= SW_OP_HELLO && op <= SW_OP_CLIENT_ERROR;
+}
+
+static int sw_is_object(sw_u16 op)
+{
+    return (op >= SW_OP_RECT && op <= SW_OP_LAYER) || op == SW_OP_SEMANTIC_TEXT;
+}
+
+/* -------------------------------------------------------------- decoding */
+
+static void sw_rd_color(sw_decoder *d, sw_rd *r, sw_color *c)
+{
+    const sw_u8 *b = sw_rd_take(r, 4);
+    c->r = b[0];
+    c->g = b[1];
+    c->b = b[2];
+    if (b[3] && !r->bad)
+        sw_queue(d, SW_P_COLOR_RESERVED, 0);
+}
+
+static void sw_rd_res8(sw_decoder *d, sw_rd *r)
+{
+    if (sw_rd_u8(r) && !r->bad)
+        sw_queue(d, SW_P_RESERVED_BYTE, 0);
+}
+
+static void sw_rd_rect(sw_rd *r, sw_rect *x)
+{
+    const sw_u8 *b = sw_rd_take(r, 16);
+    x->x = sw_get_i32(b);
+    x->y = sw_get_i32(b + 4);
+    x->w = sw_get_i32(b + 8);
+    x->h = sw_get_i32(b + 12);
+}
+
+static void sw_rd_bstr16(sw_rd *r, sw_str *s)
+{
+    s->n = sw_rd_u16(r);
+    s->p = sw_rd_take(r, s->n);
+}
+
+static void sw_rd_header(sw_rd *r, sw_obj_header *h)
+{
+    h->object_id = sw_rd_u32(r);
+    h->parent_id = sw_rd_u32(r);
+    h->paint_order = sw_rd_u32(r);
+    h->header_flags = sw_rd_u8(r);
+    h->has_clip = (sw_u8)(h->header_flags & 1);
+    if (h->has_clip)
+        sw_rd_rect(r, &h->clip);
+    else
+        h->clip.x = h->clip.y = h->clip.w = h->clip.h = 0;
+}
+
+/* Decodes the payload of a known server-to-client message other than
+ * IMAGE_DATA into d->msg. Returns 1, or 0 with *err set. */
+static int sw_decode_payload(sw_decoder *d, const sw_u8 *p, sw_u32 len, sw_problem *err)
+{
+    sw_message *m = &d->msg;
+    sw_rd r;
+    int i;
+    sw_rd_init(&r, p, len);
+    d->nqueued = 0;
+    switch (m->op) {
+    case SW_OP_PING:
+    case SW_OP_PONG:
+        m->u.token = sw_rd_u32(&r);
+        break;
+    case SW_OP_HELLO_ACK: {
+        sw_msg_hello_ack *a = &m->u.hello_ack;
+        a->session_id = sw_rd_u32(&r);
+        a->max_message = sw_rd_u32(&r);
+        a->ping_interval = sw_rd_u16(&r);
+        a->charset = sw_rd_u16(&r);
+        a->pixel_format = sw_rd_u8(&r);
+        sw_rd_res8(d, &r);
+        if (r.bad)
+            break;
+        a->tlvs = r.p + r.pos;
+        a->tlvs_len = sw_rd_left(&r);
+        if (!sw_tlv_validate_list(a->tlvs, a->tlvs_len, err))
+            return 0;
+        r.pos = r.len;
+        break;
+    }
+    case SW_OP_BEGIN_DOCUMENT: {
+        sw_msg_begin *b = &m->u.begin;
+        b->revision = sw_rd_u32(&r);
+        b->width = sw_rd_i32(&r);
+        b->height = sw_rd_i32(&r);
+        sw_rd_color(d, &r, &b->background);
+        b->flags = sw_rd_u16(&r);
+        b->cost = sw_rd_u32(&r);
+        sw_rd_bstr16(&r, &b->url);
+        sw_rd_bstr16(&r, &b->title);
+        break;
+    }
+    case SW_OP_END_DOCUMENT:
+        m->u.end.revision = sw_rd_u32(&r);
+        m->u.end.object_count = sw_rd_u32(&r);
+        m->u.end.build_ms = sw_rd_u32(&r);
+        break;
+    case SW_OP_ERROR:
+        m->u.error.code = sw_rd_u16(&r);
+        m->u.error.fatal = sw_rd_u8(&r);
+        sw_rd_res8(d, &r);
+        m->u.error.subject = sw_rd_u32(&r);
+        sw_rd_bstr16(&r, &m->u.error.message);
+        break;
+    case SW_OP_RECT: {
+        sw_msg_rect *x = &m->u.rect;
+        sw_rd_header(&r, &x->h);
+        sw_rd_rect(&r, &x->bounds);
+        x->flags = sw_rd_u8(&r);
+        sw_rd_color(d, &r, &x->fill);
+        for (i = 0; i < 4; i++) {
+            x->borders[i].width = sw_rd_u16(&r);
+            x->borders[i].style = sw_rd_u8(&r);
+            if (sw_rd_u8(&r) && !r.bad)
+                sw_queue(d, SW_P_BORDER_RESERVED, 0);
+            sw_rd_color(d, &r, &x->borders[i].color);
+        }
+        break;
+    }
+    case SW_OP_TEXT: {
+        sw_msg_text *t = &m->u.text;
+        sw_u32 size, total, left;
+        sw_rd_header(&r, &t->h);
+        t->font_id = sw_rd_u16(&r);
+        sw_rd_color(d, &r, &t->color);
+        t->x = sw_rd_i32(&r);
+        t->baseline = sw_rd_i32(&r);
+        t->flags = sw_rd_u8(&r);
+        t->char_count = sw_rd_u16(&r);
+        sw_rd_bstr16(&r, &t->text);
+        t->advances = 0;
+        if (r.bad || (t->flags & 1))
+            break;
+        /* char_count advances of 2 or 4 bytes; the reference reads them one
+         * by one, so a short payload fails at the first missing advance */
+        size = (t->flags & 2) ? 4 : 2;
+        total = size * (sw_u32)t->char_count;   /* at most 262140 */
+        left = sw_rd_left(&r);
+        if (total > left) {
+            sw_u32 k = left / size;
+            r.bad = 1;
+            r.need = size;
+            r.at = r.pos + k * size;
+            r.have = left - k * size;
+            break;
+        }
+        t->advances = sw_rd_take(&r, total);
+        break;
+    }
+    case SW_OP_DRAW_IMAGE:
+        sw_rd_header(&r, &m->u.draw_image.h);
+        m->u.draw_image.image_id = sw_rd_u32(&r);
+        sw_rd_rect(&r, &m->u.draw_image.dest);
+        break;
+    case SW_OP_INTERACTIVE_REGION: {
+        sw_msg_region *g = &m->u.region;
+        sw_rd_header(&r, &g->h);
+        sw_rd_rect(&r, &g->bounds);
+        g->kind = sw_rd_u8(&r);
+        g->action = sw_rd_u8(&r);
+        g->flags = sw_rd_u16(&r);
+        g->target_node = sw_rd_u32(&r);
+        sw_rd_bstr16(&r, &g->href);
+        break;
+    }
+    case SW_OP_LAYER: {
+        sw_msg_layer *l = &m->u.layer;
+        sw_rd_header(&r, &l->h);
+        sw_rd_rect(&r, &l->bounds);
+        l->mode = sw_rd_u8(&r);
+        sw_rd_res8(d, &r);
+        l->sticky_top = sw_rd_i32(&r);
+        l->limit_bottom = sw_rd_i32(&r);
+        break;
+    }
+    case SW_OP_DEFINE_FONT: {
+        sw_msg_define_font *f = &m->u.define_font;
+        f->font_id = sw_rd_u16(&r);
+        f->face_id = sw_rd_u16(&r);
+        f->size = sw_rd_i32(&r);
+        f->strike = sw_rd_u16(&r);
+        f->decoration = sw_rd_u8(&r);
+        break;
+    }
+    case SW_OP_REGISTER_IMAGE: {
+        sw_msg_register_image *g = &m->u.register_image;
+        g->image_id = sw_rd_u32(&r);
+        g->width = sw_rd_u16(&r);
+        g->height = sw_rd_u16(&r);
+        g->format = sw_rd_u8(&r);
+        sw_rd_res8(d, &r);
+        g->data_size = sw_rd_u32(&r);
+        break;
+    }
+    case SW_OP_FREE_IMAGE:
+        m->u.free_image_id = sw_rd_u32(&r);
+        break;
+    case SW_OP_SEMANTIC_TEXT: {
+        sw_msg_semantic *s = &m->u.semantic;
+        sw_rd_header(&r, &s->h);
+        sw_rd_rect(&r, &s->bounds);
+        s->flags = sw_rd_u8(&r);
+        sw_rd_res8(d, &r);
+        s->visual_id = sw_rd_u32(&r);
+        sw_rd_bstr16(&r, &s->text);
+        break;
+    }
+    default:
+        break;
+    }
+    if (r.bad) {
+        err->code = SW_P_SHORT;
+        err->v[0] = r.need;
+        err->v[1] = r.at;
+        err->v[2] = r.have;
+        return 0;
+    }
+    if (sw_rd_left(&r))
+        sw_queue(d, SW_P_TRAILING, sw_rd_left(&r));
+    return 1;
+}
+
+/* ---------------------------------------------------------------- checks */
+
+static void sw_check_string(sw_decoder *d, sw_u32 field, const sw_str *s)
+{
+    sw_u32 i, count, bad, cp;
+    if (!sw_charset_defined(d->charset))
+        return;
+    if (d->charset == SW_CS_UTF8) {
+        if (!sw_utf8_count(s->p, s->n, &count, &bad)) {
+            FRAME_P2(d, SW_P_STR_INVALID_UTF8, field, bad);
+            return;
+        }
+        for (i = 0; i < s->n;) {
+            int l = sw_utf8_decode(s->p + i, s->n - i, &cp);
+            if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) {
+                FRAME_P2(d, SW_P_STR_FORBIDDEN_CHAR, field, cp);
+                return;
+            }
+            i += (sw_u32)l;
+        }
+        return;
+    }
+    for (i = 0; i < s->n; i++) {
+        int k = sw_sb_byte_class(d->charset, s->p[i]);
+        if (k == 1) {
+            sw_report(d, SW_SCOPE_FRAME, SW_P_STR_UNDEFINED_BYTE, field, s->p[i], d->charset, 0);
+            return;
+        }
+        if (k == 2) {
+            FRAME_P2(d, SW_P_STR_FORBIDDEN_BYTE, field, s->p[i]);
+            return;
+        }
+    }
+}
+
+static void sw_check_hello_ack(sw_decoder *d)
+{
+    const sw_msg_hello_ack *a = &d->msg.u.hello_ack;
+    sw_tlv_iter it;
+    sw_u16 type, seen = 0, features = 0;
+    const sw_u8 *v;
+    sw_u32 n, i;
+    sw_tlv_value val, feat;
+    sw_problem err;
+    int have_features = 0;
+
+    memset(&feat, 0, sizeof(feat));
+
+    sw_tlv_begin(&it, a->tlvs, a->tlvs_len);
+    while (sw_tlv_next(&it, &type, &v, &n)) {
+        if (type == 0 || type == 0xFFFF) {
+            FRAME_P1(d, SW_P_TLV_INVALID_TYPE, type);
+            continue;
+        }
+        if (type > SW_TLV_FEATURES)
+            continue;
+        if ((seen & (1U << type)) && type != SW_TLV_FONT)
+            FRAME_P1(d, SW_P_TLV_REPEATED, type);
+        seen = (sw_u16)(seen | (1U << type));
+        if (type != SW_TLV_PEER_INFO && type != SW_TLV_FEATURES)
+            FRAME_P1(d, SW_P_TLV_NOT_ALLOWED, type);
+        if (!sw_tlv_parse(type, v, n, &val, &err)) {
+            err.severity = sw_severity(err.code, err.v);
+            sw_emit(d, &err);
+            continue;
+        }
+        if (type == SW_TLV_FEATURES) {
+            feat = val;
+            have_features = 1;
+        }
+    }
+    if (a->max_message < SW_MIN_MAX_MESSAGE)
+        FRAME_P(d, SW_P_ACK_MAX_MESSAGE);
+    if (a->ping_interval == 0)
+        FRAME_P(d, SW_P_ACK_PING_INTERVAL);
+    if (!sw_charset_defined(a->charset))
+        FRAME_P1(d, SW_P_ACK_CHARSET, a->charset);
+    if (!sw_format_bpp(a->pixel_format))
+        FRAME_P1(d, SW_P_ACK_PIXEL_FORMAT, a->pixel_format);
+    if (have_features) {
+        for (i = 0; i < feat.u.features.count; i++) {
+            sw_u16 x = sw_get_u16(feat.u.features.raw + 2 * i);
+            if (x >= 1 && x <= 5)
+                features = (sw_u16)(features | SW_FEATURE_BIT(x));
+            else if (x < 0x7000 || x == 0xFFFF)
+                FRAME_P1(d, SW_P_FEATURE_RANGE, x);   /* reserved or invalid */
+        }
+    }
+    d->charset = a->charset;
+    d->pixel_format = a->pixel_format;
+    d->features = features;
+}
+
+static void sw_check_error(sw_decoder *d)
+{
+    const sw_msg_error *e = &d->msg.u.error;
+    if (e->code >= 1 && e->code <= 11) {
+        sw_u8 expect = (sw_u8)(e->code == 1 || e->code == 2 || e->code == 3
+                               || e->code == 6 || e->code == 9);
+        if (e->code == SW_ERR_CACHE_OVERFLOW || e->code == SW_ERR_DOCUMENT_OVERFLOW
+            || e->code == SW_ERR_OUT_OF_MEMORY)
+            FRAME_P1(d, SW_P_ERROR_SENDER, e->code);
+        if (e->fatal <= 1 && e->fatal != expect)
+            FRAME_P2(d, SW_P_ERROR_FATAL_MISMATCH, e->code, expect);
+    } else {
+        FRAME_P2(d, SW_P_ERROR_UNKNOWN_CODE, e->code, e->fatal);
+    }
+    if (e->fatal > 1)
+        FRAME_P(d, SW_P_ERROR_FATAL_VALUE);
+    if (e->fatal)
+        d->closed = 1;
+    if (d->in_doc && !e->fatal)
+        FRAME_P(d, SW_P_ERROR_INSIDE_DOCUMENT);
+}
+
+static void sw_check_begin(sw_decoder *d)
+{
+    const sw_msg_begin *b = &d->msg.u.begin;
+    sw_u16 i;
+    if (d->in_doc)
+        FRAME_P(d, SW_P_BEGIN_INSIDE_DOCUMENT);
+    if (d->have_revision && b->revision <= d->last_revision)
+        FRAME_P2(d, SW_P_REVISION_NOT_INCREASING, b->revision, d->last_revision);
+    if (b->flags & ~3U)
+        FRAME_P(d, SW_P_DOC_FLAGS);
+    if (b->width < 0 || b->height < 0)
+        FRAME_P(d, SW_P_DOC_NEGATIVE_SIZE);
+    if (d->prm.viewport_width && b->width > (sw_i32)d->prm.viewport_width * 64)
+        FRAME_P(d, SW_P_DOC_WIDER_THAN_VIEWPORT);
+    d->doc_overflow_sent = 0;
+    if (d->prm.document_budget && b->cost > d->prm.document_budget) {
+        FRAME_P2(d, SW_P_DOC_OVER_BUDGET, b->cost, d->prm.document_budget);
+        d->msg.response_code = SW_ERR_DOCUMENT_OVERFLOW;
+        d->msg.response_subject = b->revision;
+        d->doc_overflow_sent = 1;
+    }
+    sw_check_string(d, SW_FIELD_TITLE, &b->title);
+    for (i = 0; i < b->url.n; i++) {
+        if (b->url.p[i] > 0x7F || b->url.p[i] < 0x20) {
+            FRAME_P(d, SW_P_URL_NOT_ASCII);
+            break;
+        }
+    }
+    d->last_revision = b->revision;
+    d->have_revision = 1;
+    d->in_doc = 1;
+    d->doc_revision = b->revision;
+    d->doc_objects = 0;
+    d->doc_cost = sw_wide_from(0);
+    d->doc_announced = b->cost;
+    d->doc_have_order = 0;
+    d->doc_order = 0;
+}
+
+static void sw_check_end(sw_decoder *d)
+{
+    const sw_msg_end *e = &d->msg.u.end;
+    if (!d->in_doc) {
+        FRAME_P(d, SW_P_END_WITHOUT_BEGIN);
+        return;
+    }
+    if (e->revision != d->doc_revision)
+        FRAME_P2(d, SW_P_END_REVISION, e->revision, d->doc_revision);
+    if (e->object_count != d->doc_objects)
+        FRAME_P2(d, SW_P_END_OBJECT_COUNT, e->object_count, d->doc_objects);
+    if (sw_wide_cmp(d->doc_cost, sw_wide_from(d->doc_announced)) != 0) {
+        sw_report(d, SW_SCOPE_FRAME, SW_P_END_COST, d->doc_cost.hi, d->doc_cost.lo,
+                  d->doc_announced, 0);
+        if (sw_wide_cmp(d->doc_cost, sw_wide_from(d->doc_announced)) > 0
+            && !d->doc_overflow_sent) {
+            d->msg.response_code = SW_ERR_DOCUMENT_OVERFLOW;
+            d->msg.response_subject = d->doc_revision;
+            d->doc_overflow_sent = 1;
+        }
+    }
+    d->in_doc = 0;
+}
+
+static void sw_check_register_image(sw_decoder *d)
+{
+    const sw_msg_register_image *g = &d->msg.u.register_image;
+    sw_wide want;
+    if (g->image_id == 0)
+        FRAME_P(d, SW_P_IMAGE_ID_ZERO);
+    if (g->width == 0 || g->height == 0)
+        FRAME_P(d, SW_P_IMAGE_ZERO_SIZE);
+    if (g->format != d->pixel_format)
+        FRAME_P2(d, SW_P_IMAGE_NOT_SESSION_FORMAT, g->format, d->pixel_format);
+    if (!sw_format_bpp(g->format)) {
+        FRAME_P1(d, SW_P_IMAGE_FORMAT_UNDEFINED, g->format);
+        return;
+    }
+    want = sw_image_data_size(g->width, g->height, g->format);
+    if (sw_wide_cmp(want, sw_wide_from(g->data_size)) != 0)
+        sw_report(d, SW_SCOPE_FRAME, SW_P_IMAGE_DATA_SIZE, g->data_size, want.hi, want.lo, 0);
+}
+
+static void sw_check_negative(sw_decoder *d, const sw_rect *r, sw_u32 field)
+{
+    if (r->w < 0 || r->h < 0)
+        FRAME_P1(d, SW_P_NEGATIVE_RECT, field);
+}
+
+static void sw_check_object(sw_decoder *d)
+{
+    sw_message *m = &d->msg;
+    const sw_obj_header *h;
+    int i;
+    switch (m->op) {
+    case SW_OP_RECT: h = &m->u.rect.h; break;
+    case SW_OP_TEXT: h = &m->u.text.h; break;
+    case SW_OP_DRAW_IMAGE: h = &m->u.draw_image.h; break;
+    case SW_OP_INTERACTIVE_REGION: h = &m->u.region.h; break;
+    case SW_OP_LAYER: h = &m->u.layer.h; break;
+    default: h = &m->u.semantic.h; break;
+    }
+    if (!d->in_doc)
+        return;
+    m->checked = 1;
+    if (d->doc_objects != 0xFFFFFFFFUL)
+        d->doc_objects++;
+    d->doc_cost = sw_wide_add(d->doc_cost, m->cost);
+    if (h->object_id == 0)
+        FRAME_P(d, SW_P_OBJECT_ID_ZERO);
+    if (h->header_flags & ~1U)
+        FRAME_P(d, SW_P_HEADER_FLAGS);
+    if (d->doc_have_order && h->paint_order < d->doc_order)
+        FRAME_P2(d, SW_P_PAINT_ORDER, h->paint_order, d->doc_order);
+    d->doc_order = h->paint_order;
+    d->doc_have_order = 1;
+    if (h->has_clip)
+        sw_check_negative(d, &h->clip, SW_FIELD_CLIP);
+    switch (m->op) {
+    case SW_OP_RECT:
+        sw_check_negative(d, &m->u.rect.bounds, SW_FIELD_BOUNDS);
+        if (m->u.rect.flags & ~1U)
+            FRAME_P(d, SW_P_RECT_FLAGS);
+        for (i = 0; i < 4; i++) {
+            if (m->u.rect.borders[i].style > 3) {
+                FRAME_P(d, SW_P_BORDER_STYLE);
+                break;
+            }
+        }
+        break;
+    case SW_OP_TEXT: {
+        const sw_msg_text *t = &m->u.text;
+        sw_u32 count, bad;
+        if (t->flags & ~3U)
+            FRAME_P(d, SW_P_TEXT_FLAGS);
+        if (t->char_count == 0)
+            FRAME_P(d, SW_P_TEXT_EMPTY);
+        if (d->charset != SW_CS_UTF8 && t->char_count != t->text.n)
+            FRAME_P2(d, SW_P_TEXT_COUNT_BYTES, t->char_count, t->text.n);
+        if (d->charset == SW_CS_UTF8 && sw_utf8_count(t->text.p, t->text.n, &count, &bad)
+            && count != t->char_count)
+            FRAME_P2(d, SW_P_TEXT_COUNT_CHARS, t->char_count, count);
+        sw_check_string(d, SW_FIELD_TEXT, &t->text);
+        if ((t->flags & 1) && !(d->features & SW_FEATURE_BIT(SW_FEAT_IMPLICIT_ADVANCES)))
+            FRAME_P(d, SW_P_TEXT_IMPLICIT_FEATURE);
+        break;
+    }
+    case SW_OP_DRAW_IMAGE:
+        sw_check_negative(d, &m->u.draw_image.dest, SW_FIELD_DEST);
+        break;
+    case SW_OP_INTERACTIVE_REGION: {
+        const sw_msg_region *g = &m->u.region;
+        sw_check_negative(d, &g->bounds, SW_FIELD_BOUNDS);
+        if (g->kind < 1 || g->kind > 5)
+            FRAME_P1(d, SW_P_REGION_KIND, g->kind);
+        if (g->action != 1)
+            FRAME_P1(d, SW_P_REGION_ACTION, g->action);
+        if (g->flags)
+            FRAME_P(d, SW_P_REGION_FLAGS);
+        if (g->kind != 1 && g->href.n)
+            FRAME_P(d, SW_P_REGION_HREF_KIND);
+        if (g->href.n > 1024)
+            FRAME_P(d, SW_P_REGION_HREF_LONG);
+        break;
+    }
+    case SW_OP_LAYER: {
+        const sw_msg_layer *l = &m->u.layer;
+        sw_check_negative(d, &l->bounds, SW_FIELD_BOUNDS);
+        if (l->h.parent_id != 0)
+            FRAME_P(d, SW_P_LAYER_PARENT);
+        if (l->mode != 1 && l->mode != 2)
+            FRAME_P1(d, SW_P_LAYER_MODE, l->mode);
+        else if (l->mode == 1 && (l->sticky_top || l->limit_bottom))
+            FRAME_P(d, SW_P_LAYER_FIXED_VALUES);
+        else if (l->mode == 2 && !(d->features & SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS)))
+            FRAME_P(d, SW_P_LAYER_STICKY_FEATURE);
+        break;
+    }
+    default: {
+        const sw_msg_semantic *s = &m->u.semantic;
+        sw_check_negative(d, &s->bounds, SW_FIELD_BOUNDS);
+        if (!(d->features & SW_FEATURE_BIT(SW_FEAT_SEMANTIC_TEXT)))
+            FRAME_P(d, SW_P_SEMANTIC_FEATURE);
+        if (s->flags & ~1U)
+            FRAME_P(d, SW_P_SEMANTIC_FLAGS);
+        sw_check_string(d, SW_FIELD_TEXT, &s->text);
+        break;
+    }
+    }
+}
+
+/* The session rules for a decoded message, in the reference checker's order. */
+static void sw_check(sw_decoder *d)
+{
+    sw_message *m = &d->msg;
+    sw_u16 op = m->op;
+    if (d->closed)
+        FRAME_P(d, SW_P_AFTER_FATAL);
+    if (d->expect_ack) {
+        if (op != SW_OP_HELLO_ACK)
+            FRAME_P(d, SW_P_FIRST_NOT_ACK);
+        d->expect_ack = 0;
+    } else if (op == SW_OP_HELLO_ACK && d->prm.preamble) {
+        FRAME_P(d, SW_P_ACK_AFTER_HANDSHAKE);
+    }
+    if ((sw_is_object(op) || (op >= SW_OP_DEFINE_FONT && op <= SW_OP_IMAGE_DATA)) && !d->in_doc)
+        FRAME_P(d, SW_P_OUTSIDE_DOCUMENT);
+    switch (op) {
+    case SW_OP_HELLO_ACK: sw_check_hello_ack(d); break;
+    case SW_OP_ERROR: sw_check_error(d); break;
+    case SW_OP_BEGIN_DOCUMENT: sw_check_begin(d); break;
+    case SW_OP_END_DOCUMENT: sw_check_end(d); break;
+    case SW_OP_DEFINE_FONT: {
+        const sw_msg_define_font *f = &m->u.define_font;
+        if (f->font_id < 1 || f->font_id > SW_MAX_FONT_IDS)
+            FRAME_P1(d, SW_P_FONT_ID_RANGE, f->font_id);
+        if (f->size <= 0)
+            FRAME_P(d, SW_P_FONT_SIZE);
+        if (f->decoration & ~3U)
+            FRAME_P(d, SW_P_FONT_DECORATION);
+        break;
+    }
+    case SW_OP_REGISTER_IMAGE: sw_check_register_image(d); break;
+    case SW_OP_IMAGE_DATA:
+        if (m->u.image_data.data_len == 0)
+            FRAME_P(d, SW_P_IMAGE_EMPTY_CHUNK);
+        break;
+    default: break;
+    }
+    if (sw_is_object(op))
+        sw_check_object(d);
+}
+
+/* ----------------------------------------------------- frame completion */
+
+static void sw_begin_message(sw_decoder *d)
+{
+    d->msg.op = d->op;
+    d->msg.length = d->length;
+    d->msg.offset = d->frame_offset;
+    d->msg.cost = 0;
+    d->msg.checked = 0;
+    d->msg.response_code = 0;
+    d->msg.response_subject = 0;
+    d->frame_violation = 0;
+    d->first_violation = 0;
+}
+
+/* After the checks: strict mode stops on a violation. */
+static int sw_deliver(sw_decoder *d)
+{
+    if (d->prm.strict && d->frame_violation)
+        return sw_stop(d, SW_STOP_PROTOCOL, d->first_violation, SW_ERR_PROTOCOL_VIOLATION,
+                       d->op, d->msg.op != SW_OP_IMAGE_DATA || d->got == d->length);
+    if (d->prm.strict && d->msg.op == SW_OP_ERROR && d->msg.u.error.fatal) {
+        /* the server closes after a fatal ERROR (10.6) */
+        d->state = ST_STOPPED;
+        d->fatal.reason = SW_STOP_CLOSED;
+        d->fatal.problem = 0;
+        d->fatal.client_error = 0;
+    }
+    return SW_EV_MESSAGE;
+}
+
+/* A complete payload of a known message (not IMAGE_DATA). */
+static int sw_frame_complete(sw_decoder *d, const sw_u8 *payload)
+{
+    sw_problem err;
+    sw_u8 i;
+    d->state = ST_HEADER;
+    sw_count_frame(d);
+    sw_begin_message(d);
+    memset(&err, 0, sizeof(err));
+    if (!sw_decode_payload(d, payload, d->length, &err)) {
+        err.scope = SW_SCOPE_FRAME;
+        err.severity = SW_SEV_FATAL;
+        sw_emit(d, &err);
+        return sw_stop(d, SW_STOP_PROTOCOL, err.code, SW_ERR_PROTOCOL_VIOLATION, d->op, 1);
+    }
+    for (i = 0; i < d->nqueued; i++)
+        sw_emit(d, &d->queued[i]);
+    if (sw_is_object(d->op))
+        d->msg.cost = sw_object_cost(&d->msg);
+    sw_check(d);
+    return sw_deliver(d);
+}
+
+/* ------------------------------------------------------------------ feed */
+
+static sw_u32 sw_min_avail(sw_u32 want, sw_size avail)
+{
+    if ((sw_size)want <= avail && (sw_u32)(sw_size)want == want)
+        return want;
+    return (sw_u32)avail;
+}
+
+static void sw_header_done(sw_decoder *d)
+{
+    d->length = sw_get_u32(d->hdr);
+    d->op = sw_get_u16(d->hdr + 4);
+    d->got = 0;
+    d->hdr_have = 0;
+}
+
+int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
+{
+    sw_size i = 0;
+    int ev = SW_EV_NEED_INPUT;
+    sw_u32 n;
+
+    while (ev == SW_EV_NEED_INPUT) {
+        sw_size avail = len - i;
+        switch (d->state) {
+        case ST_PREAMBLE:
+            if (!avail)
+                goto out;
+            n = sw_min_avail(8U - d->pre.have, avail);
+            memcpy(d->hdr + d->pre.have, in + i, (sw_size)n);
+            i += n;
+            d->pos = sw_wide_add(d->pos, n);
+            d->pre.have = (sw_u8)(d->pre.have + n);
+            if (d->pre.have < 8)
+                break;
+            memcpy(d->pre.magic, d->hdr, 4);
+            d->pre.major = d->hdr[4];
+            d->pre.minor = d->hdr[5];
+            d->pre.status = sw_get_u16(d->hdr + 6);
+            if (memcmp(d->hdr, "SPWB", 4) != 0) {
+                sw_report(d, SW_SCOPE_STREAM, SW_P_BAD_MAGIC, 0, 0, 0, 0);
+                ev = sw_stop(d, SW_STOP_PREAMBLE, SW_P_BAD_MAGIC, 0, 0, 0);
+                break;
+            }
+            if (d->pre.status != 0) {
+                d->state = ST_REASON_LEN;
+                d->hdr_have = 0;
+                break;
+            }
+            if (d->pre.major != SW_VERSION_MAJOR || d->pre.minor > SW_VERSION_MINOR) {
+                sw_report(d, SW_SCOPE_STREAM, SW_P_VERSION_NOT_OFFERED,
+                          d->pre.major, d->pre.minor, 0, 0);
+                ev = sw_stop(d, SW_STOP_PREAMBLE, SW_P_VERSION_NOT_OFFERED, 0, 0, 0);
+                break;
+            }
+            d->state = ST_HEADER;
+            ev = SW_EV_PREAMBLE;
+            break;
+
+        case ST_REASON_LEN:
+            if (!avail)
+                goto out;
+            n = sw_min_avail(2U - d->hdr_have, avail);
+            memcpy(d->hdr + d->hdr_have, in + i, (sw_size)n);
+            i += n;
+            d->pos = sw_wide_add(d->pos, n);
+            d->hdr_have = (sw_u8)(d->hdr_have + n);
+            if (d->hdr_have < 2)
+                break;
+            d->hdr_have = 0;
+            d->pre.reason_len = sw_get_u16(d->hdr);
+            d->pre.have_reason_len = 1;
+            d->pre.reason.p = 0;
+            d->pre.reason.n = 0;
+            if (d->pre.status != 1 && d->pre.status != 2)
+                sw_report(d, SW_SCOPE_STREAM, SW_P_UNKNOWN_STATUS, d->pre.status, 0, 0, 0);
+            d->got = 0;
+            d->state = ST_REASON;
+            break;
+
+        case ST_REASON:
+            if (d->got == 0 && avail >= (sw_size)d->pre.reason_len) {
+                /* complete in this input: no copy */
+                d->pre.reason.p = d->pre.reason_len ? in + i : 0;
+                d->pre.reason.n = d->pre.reason_len;
+                i += d->pre.reason_len;
+                d->pos = sw_wide_add(d->pos, d->pre.reason_len);
+                d->state = ST_REFUSED;
+                ev = SW_EV_PREAMBLE;
+                break;
+            }
+            if (!avail)
+                goto out;
+            if (!sw_ensure(d, d->pre.reason_len)) {
+                sw_report(d, SW_SCOPE_STREAM, SW_P_NOMEM, d->pre.reason_len, 0, 0, 0);
+                ev = sw_stop(d, SW_STOP_NOMEM, SW_P_NOMEM, 0, 0, 0);
+                break;
+            }
+            n = sw_min_avail(d->pre.reason_len - d->got, avail);
+            memcpy(d->buf + d->got, in + i, (sw_size)n);
+            i += n;
+            d->pos = sw_wide_add(d->pos, n);
+            d->got += n;
+            d->pre.reason.p = d->buf;
+            d->pre.reason.n = (sw_u16)d->got;
+            if (d->got == d->pre.reason_len) {
+                d->state = ST_REFUSED;
+                ev = SW_EV_PREAMBLE;
+            }
+            break;
+
+        case ST_REFUSED:
+        case ST_STOPPED:
+            if (!avail)
+                goto out;
+            while (avail) {
+                /* size_t may be wider than 32 bits */
+                n = sw_min_avail(0x7FFFFFFFUL, avail);
+                d->after_stop = sw_wide_add(d->after_stop, n);
+                d->pos = sw_wide_add(d->pos, n);
+                avail -= (sw_size)n;
+            }
+            i = len;
+            goto out;
+
+        case ST_HEADER:
+            if (!avail)
+                goto out;
+            if (d->hdr_have == 0)
+                d->frame_offset = d->pos;
+            n = sw_min_avail(6U - d->hdr_have, avail);
+            memcpy(d->hdr + d->hdr_have, in + i, (sw_size)n);
+            i += n;
+            d->pos = sw_wide_add(d->pos, n);
+            d->hdr_have = (sw_u8)(d->hdr_have + n);
+            if (d->hdr_have < 6)
+                break;
+            sw_header_done(d);
+            if (d->length > d->prm.max_message - SW_HEADER_SIZE) {
+                sw_wide size = sw_wide_add(sw_wide_from(d->length), SW_HEADER_SIZE);
+                sw_problem p;
+                p.code = SW_P_TOO_LARGE;
+                p.scope = SW_SCOPE_STREAM;
+                p.severity = SW_SEV_FATAL;
+                p.v[0] = d->frame_offset.hi;
+                p.v[1] = d->frame_offset.lo;
+                p.v[2] = size.hi;
+                p.v[3] = size.lo;
+                p.v[4] = d->prm.max_message;
+                p.v[5] = 0;
+                sw_emit(d, &p);
+                ev = sw_stop(d, SW_STOP_TOO_LARGE, SW_P_TOO_LARGE, SW_ERR_MESSAGE_TOO_LARGE, 0, 0);
+                break;
+            }
+            if (d->op == SW_OP_IMAGE_DATA)
+                d->state = ST_IMGHDR;
+            else if (sw_is_s2c(d->op))
+                d->state = ST_BODY;
+            else if (sw_is_c2s(d->op) || !(d->op & SW_OPTIONAL_BIT))
+                d->state = ST_DISCARD;
+            else
+                d->state = ST_SKIP;
+            break;
+
+        case ST_BODY:
+            if (d->got == 0 && avail >= (sw_size)d->length
+                && (sw_u32)(sw_size)d->length == d->length) {
+                /* the whole payload is in this input: decode it in place */
+                const sw_u8 *p = d->length ? in + i : 0;
+                i += (sw_size)d->length;
+                d->pos = sw_wide_add(d->pos, d->length);
+                ev = sw_frame_complete(d, p);
+                break;
+            }
+            if (!avail)
+                goto out;
+            if (!sw_ensure(d, d->length)) {
+                sw_report(d, SW_SCOPE_STREAM, SW_P_NOMEM, d->length, 0, 0, 0);
+                ev = sw_stop(d, SW_STOP_NOMEM, SW_P_NOMEM, 0, 0, 0);
+                break;
+            }
+            n = sw_min_avail(d->length - d->got, avail);
+            memcpy(d->buf + d->got, in + i, (sw_size)n);
+            i += n;
+            d->pos = sw_wide_add(d->pos, n);
+            d->got += n;
+            if (d->got == d->length)
+                ev = sw_frame_complete(d, d->buf);
+            break;
+
+        case ST_IMGHDR: {
+            sw_u32 want = d->length < 8 ? d->length : 8;
+            if (d->got < want) {
+                if (!avail)
+                    goto out;
+                n = sw_min_avail(want - d->got, avail);
+                memcpy(d->hdr + d->got, in + i, (sw_size)n);
+                i += n;
+                d->pos = sw_wide_add(d->pos, n);
+                d->got += n;
+                if (d->got < want)
+                    break;
+            }
+            if (d->length < 8) {
+                /* the reference reads image_id, then offset */
+                sw_problem p;
+                sw_count_frame(d);
+                p.code = SW_P_SHORT;
+                p.scope = SW_SCOPE_FRAME;
+                p.severity = SW_SEV_FATAL;
+                p.v[0] = 4;
+                p.v[1] = d->length < 4 ? 0 : 4;
+                p.v[2] = d->length < 4 ? d->length : d->length - 4;
+                p.v[3] = p.v[4] = p.v[5] = 0;
+                sw_emit(d, &p);
+                ev = sw_stop(d, SW_STOP_PROTOCOL, SW_P_SHORT, SW_ERR_PROTOCOL_VIOLATION, d->op, 1);
+                break;
+            }
+            sw_begin_message(d);
+            d->msg.u.image_data.image_id = sw_get_u32(d->hdr);
+            d->msg.u.image_data.offset = sw_get_u32(d->hdr + 4);
+            d->msg.u.image_data.data_len = d->length - 8;
+            d->state = ST_IMGDATA;
+            sw_check(d);
+            ev = sw_deliver(d);
+            break;
+        }
+
+        case ST_IMGDATA:
+            if (d->got == d->length) {
+                sw_count_frame(d);
+                d->state = ST_HEADER;
+                ev = SW_EV_IMAGE_END;
+                break;
+            }
+            if (!avail)
+                goto out;
+            n = sw_min_avail(d->length - d->got, avail);
+            d->chunk = in + i;
+            d->chunk_len = n;
+            i += n;
+            d->pos = sw_wide_add(d->pos, n);
+            d->got += n;
+            ev = SW_EV_IMAGE_CHUNK;
+            break;
+
+        case ST_SKIP:
+        case ST_DISCARD:
+            if (d->got < d->length) {
+                if (!avail)
+                    goto out;
+                n = sw_min_avail(d->length - d->got, avail);
+                i += n;
+                d->pos = sw_wide_add(d->pos, n);
+                d->got += n;
+                if (d->got < d->length)
+                    break;
+            }
+            sw_count_frame(d);
+            sw_begin_message(d);
+            if (d->state == ST_SKIP) {
+                d->state = ST_HEADER;
+                if (d->closed)
+                    FRAME_P(d, SW_P_AFTER_FATAL);
+                if (d->prm.strict && d->frame_violation)
+                    ev = sw_stop(d, SW_STOP_PROTOCOL, d->first_violation,
+                                 SW_ERR_PROTOCOL_VIOLATION, d->op, 1);
+                else
+                    ev = SW_EV_SKIPPED;
+                break;
+            }
+            if (sw_is_c2s(d->op)) {
+                FRAME_P1(d, SW_P_WRONG_DIRECTION, d->op);
+                ev = sw_stop(d, SW_STOP_PROTOCOL, SW_P_WRONG_DIRECTION,
+                             SW_ERR_PROTOCOL_VIOLATION, d->op, 1);
+            } else {
+                FRAME_P1(d, SW_P_UNKNOWN_CRITICAL, d->op);
+                ev = sw_stop(d, SW_STOP_UNSUPPORTED, SW_P_UNKNOWN_CRITICAL,
+                             SW_ERR_UNSUPPORTED_MESSAGE, d->op, 1);
+            }
+            break;
+
+        default:
+            goto out;
+        }
+    }
+out:
+    *used = i;
+    return ev;
+}
+
+int sw_finish(sw_decoder *d)
+{
+    int clean = 1;
+    sw_wide w;
+    switch (d->state) {
+    case ST_PREAMBLE:
+        sw_report(d, SW_SCOPE_STREAM, SW_P_TRUNC_PREAMBLE, 0, 0, 0, 0);
+        return 0;
+    case ST_REASON_LEN:
+    case ST_REASON:
+        sw_report(d, SW_SCOPE_STREAM, SW_P_TRUNC_REASON, 0, 0, 0, 0);
+        return 0;
+    case ST_REFUSED:
+        if (d->after_stop.hi || d->after_stop.lo) {
+            sw_report(d, SW_SCOPE_STREAM, SW_P_AFTER_REFUSAL,
+                      d->after_stop.hi, d->after_stop.lo, 0, 0);
+            return 0;
+        }
+        return 1;
+    case ST_HEADER:
+        if (d->hdr_have) {
+            w = d->frame_offset;
+            sw_report(d, SW_SCOPE_STREAM, SW_P_TRUNC_HEADER, w.hi, w.lo, 0, 0);
+            clean = 0;
+        }
+        break;
+    case ST_IMGDATA:
+        if (d->got == d->length) {
+            sw_count_frame(d);
+            d->state = ST_HEADER;
+            break;
+        }
+        /* fall through */
+    case ST_BODY:
+    case ST_IMGHDR:
+    case ST_SKIP:
+    case ST_DISCARD: {
+        sw_problem p;
+        p.code = SW_P_TRUNC_FRAME;
+        p.scope = SW_SCOPE_STREAM;
+        p.severity = SW_SEV_END;
+        p.v[0] = d->frame_offset.hi;
+        p.v[1] = d->frame_offset.lo;
+        p.v[2] = d->length;
+        p.v[3] = d->got;
+        p.v[4] = p.v[5] = 0;
+        sw_emit(d, &p);
+        clean = 0;
+        break;
+    }
+    case ST_STOPPED:
+        clean = 0;
+        if (d->fatal.reason == SW_STOP_PREAMBLE)
+            return 0;
+        if (d->fatal.reason == SW_STOP_CLOSED)
+            clean = 1;
+        if (d->failed_frame && (d->after_stop.hi || d->after_stop.lo))
+            sw_report(d, SW_SCOPE_STREAM, SW_P_UNPROCESSED,
+                      d->after_stop.hi, d->after_stop.lo, 0, 0);
+        break;
+    default:
+        break;
+    }
+    if (d->in_doc) {
+        sw_report(d, SW_SCOPE_STREAM, SW_P_ENDS_IN_DOCUMENT, 0, 0, 0, 0);
+        clean = 0;
+    }
+    return clean;
+}

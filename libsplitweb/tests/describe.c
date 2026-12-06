@@ -1,0 +1,1457 @@
+/* Canonical description of a server-to-client stream (PROTOCOL.md section
+ * 11), produced from libsplitweb's events. It reproduces the text of
+ * describe_stream in refclient/splitweb/protocol.py for everything the
+ * library decodes and checks. Test tool only. */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "describe.h"
+
+extern const unsigned short sw_cp_high[6][128];
+
+/* ------------------------------------------------------- dynamic strings */
+
+typedef struct ds {
+    char *p;
+    size_t n, cap;
+    int oom;
+} ds;
+
+static void ds_add(ds *s, const char *t, size_t k)
+{
+    if (s->oom)
+        return;
+    if (s->n + k + 1 > s->cap) {
+        size_t cap = s->cap ? s->cap : 256;
+        char *q;
+        while (cap < s->n + k + 1)
+            cap *= 2;
+        q = (char *)realloc(s->p, cap);
+        if (!q) {
+            s->oom = 1;
+            return;
+        }
+        s->p = q;
+        s->cap = cap;
+    }
+    memcpy(s->p + s->n, t, k);
+    s->n += k;
+    s->p[s->n] = 0;
+}
+
+static void ds_puts(ds *s, const char *t) { ds_add(s, t, strlen(t)); }
+
+/* Bounded formats only (numbers and short names). */
+static void ds_fmt(ds *s, const char *fmt, ...)
+{
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsprintf(buf, fmt, ap);
+    va_end(ap);
+    ds_puts(s, buf);
+}
+
+static void ds_utf8(ds *s, unsigned long cp)
+{
+    char b[4];
+    if (cp < 0x80) {
+        b[0] = (char)cp;
+        ds_add(s, b, 1);
+    } else if (cp < 0x800) {
+        b[0] = (char)(0xC0 | (cp >> 6));
+        b[1] = (char)(0x80 | (cp & 0x3F));
+        ds_add(s, b, 2);
+    } else if (cp < 0x10000UL) {
+        b[0] = (char)(0xE0 | (cp >> 12));
+        b[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        b[2] = (char)(0x80 | (cp & 0x3F));
+        ds_add(s, b, 3);
+    } else {
+        b[0] = (char)(0xF0 | (cp >> 18));
+        b[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        b[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        b[3] = (char)(0x80 | (cp & 0x3F));
+        ds_add(s, b, 4);
+    }
+}
+
+/* ---------------------------------------------------------------- numbers */
+
+/* Unsigned 64-bit value (two halves) to decimal. */
+static void wide_dec(char *out, sw_u32 hi, sw_u32 lo)
+{
+    unsigned long limb[4];
+    char tmp[24];
+    int k = 0, i;
+    limb[0] = (unsigned long)(hi >> 16);
+    limb[1] = (unsigned long)(hi & 0xFFFFUL);
+    limb[2] = (unsigned long)(lo >> 16);
+    limb[3] = (unsigned long)(lo & 0xFFFFUL);
+    do {
+        unsigned long rem = 0;
+        int nz = 0;
+        for (i = 0; i < 4; i++) {
+            unsigned long cur = (rem << 16) | limb[i];
+            limb[i] = cur / 10;
+            rem = cur % 10;
+            if (limb[i])
+                nz = 1;
+        }
+        tmp[k++] = (char)('0' + rem);
+        if (!nz)
+            break;
+    } while (1);
+    for (i = 0; i < k; i++)
+        out[i] = tmp[k - 1 - i];
+    out[k] = 0;
+}
+
+static void ds_wide(ds *s, sw_u32 hi, sw_u32 lo)
+{
+    char b[24];
+    wide_dec(b, hi, lo);
+    ds_puts(s, b);
+}
+
+/* Signed 64-bit two's complement in two halves, for text device positions
+ * (the reference accumulates them in unbounded integers). */
+typedef struct s64 {
+    sw_u32 hi, lo;
+} s64;
+
+static s64 s64_from(sw_i32 v)
+{
+    s64 r;
+    r.lo = (sw_u32)v;
+    r.hi = v < 0 ? 0xFFFFFFFFUL : 0;
+    return r;
+}
+
+static s64 s64_add(s64 a, s64 b)
+{
+    s64 r;
+    r.lo = (a.lo + b.lo) & 0xFFFFFFFFUL;
+    r.hi = (a.hi + b.hi + (r.lo < a.lo ? 1 : 0)) & 0xFFFFFFFFUL;
+    return r;
+}
+
+static s64 s64_neg(s64 a)
+{
+    s64 one;
+    a.lo = ~a.lo & 0xFFFFFFFFUL;
+    a.hi = ~a.hi & 0xFFFFFFFFUL;
+    one.hi = 0;
+    one.lo = 1;
+    return s64_add(a, one);
+}
+
+/* floor((v + 32) / 64): add 32, arithmetic shift right by 6 */
+static s64 s64_round(s64 v)
+{
+    s64 r;
+    v = s64_add(v, s64_from(32));
+    r.lo = ((v.lo >> 6) | (v.hi << 26)) & 0xFFFFFFFFUL;
+    r.hi = (v.hi >> 6) | ((v.hi & 0x80000000UL) ? 0xFC000000UL : 0);
+    return r;
+}
+
+static void ds_s64(ds *s, s64 v)
+{
+    if (v.hi & 0x80000000UL) {
+        ds_puts(s, "-");
+        v = s64_neg(v);
+    }
+    ds_wide(s, v.hi, v.lo);
+}
+
+/* fx value in its exact decimal form (1/64 px has at most six decimals). */
+static void ds_fx(ds *s, sw_i32 v)
+{
+    sw_u32 a = v < 0 ? (0UL - (sw_u32)v) & 0xFFFFFFFFUL : (sw_u32)v;
+    sw_u32 whole = a >> 6, frac = a & 63;
+    char b[16];
+    int k;
+    ds_fmt(s, "%s%lu", v < 0 ? "-" : "", (unsigned long)whole);
+    if (!frac)
+        return;
+    sprintf(b, "%06lu", (unsigned long)(frac * 15625UL));
+    for (k = 5; k > 0 && b[k] == '0'; k--)
+        b[k] = 0;
+    ds_puts(s, ".");
+    ds_puts(s, b);
+}
+
+static void ds_rect(ds *s, const sw_rect *r)
+{
+    ds_puts(s, "x=");
+    ds_fx(s, r->x);
+    ds_puts(s, " y=");
+    ds_fx(s, r->y);
+    ds_puts(s, " w=");
+    ds_fx(s, r->w);
+    ds_puts(s, " h=");
+    ds_fx(s, r->h);
+}
+
+static void ds_color(ds *s, const sw_color *c)
+{
+    ds_fmt(s, "#%02x%02x%02x", c->r, c->g, c->b);
+}
+
+static void ds_bits(ds *s, unsigned long v, const char *const *names, int n)
+{
+    int i, first = 1;
+    ds_puts(s, "[");
+    for (i = 0; i < n; i++) {
+        if ((v >> i) & 1) {
+            if (!first)
+                ds_puts(s, ", ");
+            ds_puts(s, names[i]);
+            first = 0;
+        }
+    }
+    ds_puts(s, "]");
+}
+
+/* ------------------------------------------------------------------ names */
+
+static const char *op_name(unsigned op)
+{
+    switch (op) {
+    case 0x0001: return "PING";
+    case 0x0002: return "PONG";
+    case 0x0101: return "HELLO";
+    case 0x0102: return "NAVIGATE";
+    case 0x0103: return "CLICK";
+    case 0x0104: return "RESIZE";
+    case 0x0105: return "BACK";
+    case 0x0106: return "CLIENT_ERROR";
+    case 0x0201: return "HELLO_ACK";
+    case 0x0202: return "BEGIN_DOCUMENT";
+    case 0x0203: return "END_DOCUMENT";
+    case 0x0204: return "ERROR";
+    case 0x0301: return "RECT";
+    case 0x0302: return "TEXT";
+    case 0x0303: return "DRAW_IMAGE";
+    case 0x0304: return "INTERACTIVE_REGION";
+    case 0x0305: return "LAYER";
+    case 0x0401: return "DEFINE_FONT";
+    case 0x0402: return "REGISTER_IMAGE";
+    case 0x0403: return "IMAGE_DATA";
+    case 0x0404: return "FREE_IMAGE";
+    case 0x8301: return "SEMANTIC_TEXT";
+    default: return 0;
+    }
+}
+
+static const char *reserved_op(unsigned op)
+{
+    switch ((op & 0x7FFFU) >> 8) {
+    case 5: return "patches";
+    case 6: return "form controls";
+    case 7: return "scroll events";
+    case 8: return "local interactions";
+    case 9: return "status";
+    default: return 0;
+    }
+}
+
+static const char *range_kind(unsigned long v, unsigned long std_hi, unsigned long plo,
+                              unsigned long phi, unsigned long elo, unsigned long ehi, int upper)
+{
+    if (v >= plo && v <= phi)
+        return upper ? "PLATFORM-SPECIFIC" : "platform-specific";
+    if (v >= elo && v <= ehi)
+        return upper ? "EXPERIMENTAL" : "experimental";
+    if (v > 0 && v <= std_hi)
+        return upper ? "RESERVED" : "reserved";
+    return upper ? "INVALID" : "invalid";
+}
+
+static const char *const CHARSET_NAMES[] = {
+    0, "windows-1252", "cp437", "cp850", "iso-8859-1", "iso-8859-15", "utf-8"
+};
+static const char *const FORMAT_NAMES[] = {
+    0, "PAL8", "RGB555", "RGB565", "RGB888", "MONO1", "GRAY8", "RGBA8888"
+};
+static const char *const FEATURE_NAMES[] = {
+    0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT"
+};
+static const char *const ERROR_NAMES[] = {
+    0, "PROTOCOL_VIOLATION", "MESSAGE_TOO_LARGE", "UNSUPPORTED_CAPABILITY", "NAVIGATION_FAILED",
+    "LOAD_TIMEOUT", "SERVER_BUSY", "INTERNAL", "CACHE_OVERFLOW", "UNSUPPORTED_MESSAGE",
+    "DOCUMENT_OVERFLOW", "OUT_OF_MEMORY"
+};
+static const char *const TLV_NAMES[] = {
+    0, "VIEWPORT", "PIXEL_FORMATS", "PALETTE", "CHARSETS", "LIMITS", "FONT", "PEER_INFO", "FEATURES"
+};
+static const char *const DOC_FLAGS[] = { "WIDTH_CLAMPED", "TRUNCATED" };
+static const char *const TEXT_FLAGS[] = { "IMPLICIT", "WIDE" };
+static const char *const DECORATION[] = { "underline", "strikeout" };
+static const char *const FONT_STYLE[] = { "bold", "italic" };
+static const char *const SCALABLE[] = { "SCALABLE" };
+static const char *const LOSSY[] = { "LOSSY" };
+static const char *const BORDER_STYLES[] = { "none", "solid", "dashed", "dotted" };
+static const char *const REGION_KINDS[] = { 0, "LINK", "BUTTON", "TEXT_INPUT", "CHECKBOX", "SELECT" };
+static const char *const SIDES[] = { "top", "right", "bottom", "left" };
+
+static void ds_charset_name(ds *s, unsigned long c)
+{
+    if (c >= 1 && c <= 6)
+        ds_puts(s, CHARSET_NAMES[c]);
+    else
+        ds_fmt(s, "%s(%lu)", range_kind(c, 0x6FFF, 0x7000, 0x7FFF, 0x8000, 0xFFFE, 1), c);
+}
+
+static void ds_format_name(ds *s, unsigned long f)
+{
+    if (f >= 1 && f <= 7)
+        ds_puts(s, FORMAT_NAMES[f]);
+    else
+        ds_fmt(s, "%s(%lu)", range_kind(f, 0x6F, 0x70, 0x7F, 0x80, 0xFE, 1), f);
+}
+
+static void ds_feature_name(ds *s, unsigned long f)
+{
+    if (f >= 1 && f <= 5)
+        ds_puts(s, FEATURE_NAMES[f]);
+    else
+        ds_fmt(s, "%s(%lu)", range_kind(f, 0x6FFF, 0x7000, 0x7FFF, 0x8000, 0xFFFE, 1), f);
+}
+
+/* ---------------------------------------------------------------- quoting */
+
+/* charset 0 = ascii */
+static void ds_q(ds *s, const sw_u8 *p, unsigned long n, unsigned cs)
+{
+    unsigned long i = 0;
+    ds_puts(s, "\"");
+    if (cs == SW_CS_UTF8) {
+        while (i < n) {
+            sw_u32 cp;
+            int l = sw_utf8_decode(p + i, n - i, &cp);
+            if (l == 0) {
+                ds_fmt(s, "\\x%02x", p[i]);
+                i++;
+                continue;
+            }
+            if (cp == '\\' || cp == '"') {
+                ds_puts(s, "\\");
+                ds_add(s, (const char *)p + i, 1);
+            } else if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) {
+                ds_fmt(s, "\\u{%04lx}", (unsigned long)cp);
+            } else {
+                ds_add(s, (const char *)p + i, (size_t)l);
+            }
+            i += (unsigned long)l;
+        }
+    } else {
+        int known = cs >= 1 && cs <= 5;
+        for (i = 0; i < n; i++) {
+            sw_u8 b = p[i];
+            if (b == '\\' || b == '"') {
+                ds_puts(s, "\\");
+                ds_add(s, (const char *)&b, 1);
+            } else if (b < 0x20 || b == 0x7F
+                       || (cs == SW_CS_WINDOWS_1252 && b >= 0x80 && sw_cp_high[1][b - 0x80] == 0)
+                       || (!known && b > 0x7F)) {
+                ds_fmt(s, "\\x%02x", b);
+            } else if (b > 0x7F) {
+                ds_utf8(s, sw_cp_high[cs][b - 0x80]);
+            } else {
+                ds_add(s, (const char *)&b, 1);
+            }
+        }
+    }
+    ds_puts(s, "\"");
+}
+
+static unsigned quote_cs(unsigned charset)
+{
+    return (charset >= 1 && charset <= 6) ? charset : 0;
+}
+
+/* --------------------------------------------------------------- problems */
+
+typedef struct plist {
+    sw_problem *v;
+    size_t n, cap;
+    int oom;
+} plist;
+
+static void pl_add(plist *l, const sw_problem *p)
+{
+    if (l->n == l->cap) {
+        size_t cap = l->cap ? l->cap * 2 : 16;
+        sw_problem *q = (sw_problem *)realloc(l->v, cap * sizeof(*q));
+        if (!q) {
+            l->oom = 1;
+            return;
+        }
+        l->v = q;
+        l->cap = cap;
+    }
+    l->v[l->n++] = *p;
+}
+
+static const char *field_name(unsigned long f)
+{
+    switch (f) {
+    case SW_FIELD_TITLE: return "title";
+    case SW_FIELD_TEXT: return "text";
+    case SW_FIELD_CLIP: return "clip";
+    case SW_FIELD_BOUNDS: return "bounds";
+    case SW_FIELD_DEST: return "dest";
+    default: return "?";
+    }
+}
+
+static void ds_problem(ds *s, const sw_problem *p)
+{
+    const sw_u32 *v = p->v;
+    switch (p->code) {
+    case SW_P_TRUNC_PREAMBLE: ds_puts(s, "truncated preamble"); break;
+    case SW_P_BAD_MAGIC: ds_puts(s, "bad magic: the peer is not a Splitweb peer, connection closed"); break;
+    case SW_P_TRUNC_REASON: ds_puts(s, "truncated refusal reason"); break;
+    case SW_P_UNKNOWN_STATUS: ds_fmt(s, "unknown preamble status %lu", (unsigned long)v[0]); break;
+    case SW_P_AFTER_REFUSAL:
+        ds_wide(s, v[0], v[1]);
+        ds_puts(s, " bytes after a refusing preamble");
+        break;
+    case SW_P_VERSION_NOT_OFFERED:
+        ds_fmt(s, "server accepted version %lu.%lu, which this client did not offer",
+               (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_TRUNC_HEADER:
+        ds_puts(s, "truncated frame header at offset ");
+        ds_wide(s, v[0], v[1]);
+        break;
+    case SW_P_TOO_LARGE:
+        ds_puts(s, "frame at offset ");
+        ds_wide(s, v[0], v[1]);
+        ds_puts(s, " is ");
+        ds_wide(s, v[2], v[3]);
+        ds_fmt(s, " bytes, above max_message %lu: MESSAGE_TOO_LARGE, connection closed",
+               (unsigned long)v[4]);
+        break;
+    case SW_P_TRUNC_FRAME:
+        ds_puts(s, "truncated frame at offset ");
+        ds_wide(s, v[0], v[1]);
+        ds_fmt(s, ": %lu bytes announced, %lu present", (unsigned long)v[2], (unsigned long)v[3]);
+        break;
+    case SW_P_UNPROCESSED:
+        ds_wide(s, v[0], v[1]);
+        ds_puts(s, " bytes after the failure were not processed");
+        break;
+    case SW_P_ENDS_IN_DOCUMENT: ds_puts(s, "stream ends inside a document"); break;
+    case SW_P_NOMEM: ds_fmt(s, "out of memory buffering %lu bytes", (unsigned long)v[0]); break;
+    case SW_P_UNKNOWN_CRITICAL:
+        ds_puts(s, "unknown critical message: UNSUPPORTED_MESSAGE, connection closed");
+        break;
+    case SW_P_WRONG_DIRECTION:
+        ds_fmt(s, "%s is not valid in direction s2c: PROTOCOL_VIOLATION, connection closed",
+               op_name((unsigned)v[0]));
+        break;
+    case SW_P_SHORT:
+        ds_fmt(s, "payload too short: need %lu bytes at offset %lu, have %lu: "
+               "PROTOCOL_VIOLATION, connection closed",
+               (unsigned long)v[0], (unsigned long)v[1], (unsigned long)v[2]);
+        break;
+    case SW_P_TLV_HEADER_TRUNC:
+        ds_fmt(s, "TLV header truncated at offset %lu: PROTOCOL_VIOLATION, connection closed",
+               (unsigned long)v[0]);
+        break;
+    case SW_P_TLV_OVERRUN:
+        ds_fmt(s, "TLV 0x%04lx at offset %lu has length %lu, only %lu bytes left: "
+               "PROTOCOL_VIOLATION, connection closed", (unsigned long)v[0],
+               (unsigned long)v[1], (unsigned long)v[2], (unsigned long)v[3]);
+        break;
+    case SW_P_RESERVED_BYTE: ds_puts(s, "reserved byte is not 0"); break;
+    case SW_P_COLOR_RESERVED: ds_puts(s, "color reserved byte is not 0"); break;
+    case SW_P_BORDER_RESERVED: ds_puts(s, "border reserved byte is not 0"); break;
+    case SW_P_TRAILING: ds_fmt(s, "%lu trailing bytes in payload", (unsigned long)v[0]); break;
+    case SW_P_AFTER_FATAL: ds_puts(s, "frame after a fatal error (the connection is closed)"); break;
+    case SW_P_FIRST_NOT_ACK: ds_puts(s, "first frame must be HELLO_ACK"); break;
+    case SW_P_ACK_AFTER_HANDSHAKE: ds_puts(s, "HELLO_ACK after the handshake"); break;
+    case SW_P_OUTSIDE_DOCUMENT: ds_puts(s, "object or resource outside a document"); break;
+    case SW_P_TLV_INVALID_TYPE: ds_fmt(s, "TLV type 0x%04lx is invalid", (unsigned long)v[0]); break;
+    case SW_P_TLV_REPEATED: ds_fmt(s, "TLV %s appears more than once", TLV_NAMES[v[0]]); break;
+    case SW_P_TLV_NOT_ALLOWED: ds_fmt(s, "TLV %s is not valid in HELLO_ACK", TLV_NAMES[v[0]]); break;
+    case SW_P_TLV_SHORT:
+        ds_fmt(s, "TLV %s too short: need %lu bytes at offset %lu, have %lu", TLV_NAMES[v[0]],
+               (unsigned long)v[1], (unsigned long)v[2], (unsigned long)v[3]);
+        break;
+    case SW_P_TLV_BAD_TABLE:
+        ds_fmt(s, "FONT strike %lu: unknown advance table type %lu",
+               (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_ACK_MAX_MESSAGE: ds_puts(s, "max_message below 8192"); break;
+    case SW_P_ACK_PING_INTERVAL: ds_puts(s, "ping_interval must be at least 1"); break;
+    case SW_P_ACK_CHARSET:
+        ds_fmt(s, "session charset %lu is not defined in 1.0", (unsigned long)v[0]);
+        break;
+    case SW_P_ACK_PIXEL_FORMAT:
+        ds_puts(s, "session pixel format ");
+        ds_format_name(s, v[0]);
+        ds_puts(s, " is not defined in 1.0");
+        break;
+    case SW_P_FEATURE_RANGE:
+        ds_fmt(s, "feature %lu is %s", (unsigned long)v[0],
+               range_kind(v[0], 0x6FFF, 0x7000, 0x7FFF, 0x8000, 0xFFFE, 0));
+        break;
+    case SW_P_ERROR_UNKNOWN_CODE:
+        ds_fmt(s, "error code %lu is not defined in 1.0 (handled as fatal=%lu)",
+               (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_ERROR_SENDER: ds_fmt(s, "%s is not sent by the server", ERROR_NAMES[v[0]]); break;
+    case SW_P_ERROR_FATAL_MISMATCH:
+        ds_fmt(s, "%s must have fatal=%lu", ERROR_NAMES[v[0]], (unsigned long)v[1]);
+        break;
+    case SW_P_ERROR_FATAL_VALUE: ds_puts(s, "fatal must be 0 or 1"); break;
+    case SW_P_ERROR_INSIDE_DOCUMENT: ds_puts(s, "non-fatal ERROR inside a document"); break;
+    case SW_P_STR_INVALID_UTF8:
+        ds_fmt(s, "%s: invalid utf-8 at byte %lu", field_name(v[0]), (unsigned long)v[1]);
+        break;
+    case SW_P_STR_FORBIDDEN_CHAR:
+        ds_fmt(s, "%s: forbidden character U+%04lX", field_name(v[0]), (unsigned long)v[1]);
+        break;
+    case SW_P_STR_UNDEFINED_BYTE:
+        ds_fmt(s, "%s: byte 0x%02lx is undefined in ", field_name(v[0]), (unsigned long)v[1]);
+        ds_charset_name(s, v[2]);
+        break;
+    case SW_P_STR_FORBIDDEN_BYTE:
+        ds_fmt(s, "%s: forbidden byte 0x%02lx", field_name(v[0]), (unsigned long)v[1]);
+        break;
+    case SW_P_BEGIN_INSIDE_DOCUMENT: ds_puts(s, "BEGIN_DOCUMENT inside a document"); break;
+    case SW_P_REVISION_NOT_INCREASING:
+        ds_fmt(s, "revision %lu does not increase (previous %lu)",
+               (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_DOC_FLAGS: ds_puts(s, "undefined BEGIN_DOCUMENT flags set"); break;
+    case SW_P_DOC_NEGATIVE_SIZE: ds_puts(s, "negative document size"); break;
+    case SW_P_DOC_WIDER_THAN_VIEWPORT: ds_puts(s, "document wider than the viewport"); break;
+    case SW_P_DOC_OVER_BUDGET:
+        ds_fmt(s, "document cost %lu exceeds document_budget %lu: the client answers "
+               "DOCUMENT_OVERFLOW", (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_URL_NOT_ASCII: ds_puts(s, "url is not printable ascii"); break;
+    case SW_P_END_WITHOUT_BEGIN: ds_puts(s, "END_DOCUMENT without BEGIN_DOCUMENT"); break;
+    case SW_P_END_REVISION:
+        ds_fmt(s, "revision %lu does not match BEGIN_DOCUMENT %lu",
+               (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_END_OBJECT_COUNT:
+        ds_fmt(s, "object_count %lu but %lu objects were sent",
+               (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_END_COST:
+        ds_puts(s, "objects cost ");
+        ds_wide(s, v[0], v[1]);
+        ds_fmt(s, " but BEGIN_DOCUMENT announced %lu", (unsigned long)v[2]);
+        break;
+    case SW_P_FONT_ID_RANGE: ds_fmt(s, "font_id %lu outside 1-64", (unsigned long)v[0]); break;
+    case SW_P_FONT_SIZE: ds_puts(s, "font size must be positive"); break;
+    case SW_P_FONT_DECORATION: ds_puts(s, "undefined decoration bits set"); break;
+    case SW_P_IMAGE_ID_ZERO: ds_puts(s, "image_id 0 is invalid"); break;
+    case SW_P_IMAGE_ZERO_SIZE: ds_puts(s, "image has zero width or height"); break;
+    case SW_P_IMAGE_NOT_SESSION_FORMAT:
+        ds_puts(s, "format ");
+        ds_format_name(s, v[0]);
+        ds_puts(s, " is not the session pixel format ");
+        ds_format_name(s, v[1]);
+        break;
+    case SW_P_IMAGE_FORMAT_UNDEFINED:
+        ds_puts(s, "pixel format ");
+        ds_format_name(s, v[0]);
+        ds_puts(s, " is not defined in 1.0: image not registered");
+        break;
+    case SW_P_IMAGE_DATA_SIZE:
+        ds_fmt(s, "data_size %lu != stride*height ", (unsigned long)v[0]);
+        ds_wide(s, v[1], v[2]);
+        break;
+    case SW_P_IMAGE_EMPTY_CHUNK: ds_puts(s, "empty IMAGE_DATA chunk"); break;
+    case SW_P_OBJECT_ID_ZERO: ds_puts(s, "object_id 0 is invalid"); break;
+    case SW_P_HEADER_FLAGS: ds_puts(s, "undefined header_flags set"); break;
+    case SW_P_PAINT_ORDER:
+        ds_fmt(s, "paint_order %lu < previous %lu", (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_NEGATIVE_RECT: ds_fmt(s, "%s has negative size", field_name(v[0])); break;
+    case SW_P_RECT_FLAGS: ds_puts(s, "undefined RECT flags set"); break;
+    case SW_P_BORDER_STYLE: ds_puts(s, "unknown border style"); break;
+    case SW_P_TEXT_FLAGS: ds_puts(s, "undefined TEXT flags set"); break;
+    case SW_P_TEXT_EMPTY: ds_puts(s, "empty text run"); break;
+    case SW_P_TEXT_COUNT_BYTES:
+        ds_fmt(s, "char_count %lu != byte_count %lu in a single-byte charset",
+               (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_TEXT_COUNT_CHARS:
+        ds_fmt(s, "char_count %lu but the text has %lu characters",
+               (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_TEXT_IMPLICIT_FEATURE:
+        ds_puts(s, "IMPLICIT used without the IMPLICIT_ADVANCES feature");
+        break;
+    case SW_P_REGION_KIND:
+        ds_fmt(s, "region kind %lu is %s", (unsigned long)v[0],
+               v[0] ? "not defined in 1.0" : "invalid");
+        break;
+    case SW_P_REGION_ACTION:
+        ds_fmt(s, "region action %lu is %s", (unsigned long)v[0], v[0] ? "reserved" : "invalid");
+        break;
+    case SW_P_REGION_FLAGS: ds_puts(s, "region flags must be 0 in 1.0"); break;
+    case SW_P_REGION_HREF_KIND: ds_puts(s, "href is only for LINK regions"); break;
+    case SW_P_REGION_HREF_LONG: ds_puts(s, "href longer than 1024 bytes"); break;
+    case SW_P_LAYER_PARENT: ds_puts(s, "LAYER must have parent_id 0"); break;
+    case SW_P_LAYER_MODE: ds_fmt(s, "unknown layer mode %lu", (unsigned long)v[0]); break;
+    case SW_P_LAYER_FIXED_VALUES:
+        ds_puts(s, "FIXED layer must have sticky_top = limit_bottom = 0");
+        break;
+    case SW_P_LAYER_STICKY_FEATURE:
+        ds_puts(s, "STICKY layer without the STICKY_LAYERS feature");
+        break;
+    case SW_P_SEMANTIC_FEATURE:
+        ds_puts(s, "SEMANTIC_TEXT without the SEMANTIC_TEXT feature");
+        break;
+    case SW_P_SEMANTIC_FLAGS: ds_puts(s, "undefined SEMANTIC_TEXT flags set"); break;
+    default: ds_fmt(s, "problem %u", (unsigned)p->code); break;
+    }
+}
+
+/* ------------------------------------------------------------------- TLVs */
+
+typedef struct pair {
+    sw_u32 cp;
+    sw_u16 adv;
+} pair;
+
+static void ds_strike(ds *s, const sw_strike *k)
+{
+    unsigned long i, count = 0;
+    ds_fmt(s, "    strike %u: ascent=", (unsigned)k->size);
+    ds_fx(s, k->ascent);
+    ds_puts(s, " descent=");
+    ds_fx(s, k->descent);
+    if (k->table == 0) {
+        ds_puts(s, " advances=none\n");
+        return;
+    }
+    if (k->table == 1) {
+        for (i = 0; i < 256; i++)
+            if (sw_get_u16(k->data + 2 * i) != 0xFFFF)
+                count++;
+        ds_fmt(s, " advances=single-byte, %lu glyphs: ", count);
+        count = 0;
+        for (i = 0; i < 256; i++) {
+            sw_u16 a = sw_get_u16(k->data + 2 * i);
+            if (a == 0xFFFF)
+                continue;
+            if (count++)
+                ds_puts(s, " ");
+            ds_fmt(s, "0x%02lx=", i);
+            ds_fx(s, a);
+        }
+        ds_puts(s, "\n");
+        return;
+    }
+    {
+        /* a dictionary in the reference: the last of equal code points wins */
+        pair *v = (pair *)malloc((k->entries ? k->entries : 1) * sizeof(pair));
+        unsigned long n = 0, j;
+        if (!v) {
+            s->oom = 1;
+            return;
+        }
+        for (i = 0; i < k->entries; i++) {
+            v[i].cp = sw_get_u32(k->data + 6 * i);
+            v[i].adv = sw_get_u16(k->data + 6 * i + 4);
+        }
+        /* stable "last wins": sort indexes by code point, keep the last */
+        for (i = 1; i < k->entries; i++) {
+            pair t = v[i];
+            j = i;
+            while (j > 0 && v[j - 1].cp > t.cp) {
+                v[j] = v[j - 1];
+                j--;
+            }
+            v[j] = t;
+        }
+        for (i = 0; i < k->entries; i++)
+            if (i + 1 == k->entries || v[i + 1].cp != v[i].cp)
+                v[n++] = v[i];
+        ds_fmt(s, " advances=sparse, %lu glyphs: ", n);
+        for (i = 0; i < n; i++) {
+            if (i)
+                ds_puts(s, " ");
+            ds_fmt(s, "U+%04lX=", (unsigned long)v[i].cp);
+            ds_fx(s, v[i].adv);
+        }
+        ds_puts(s, "\n");
+        free(v);
+    }
+}
+
+static void ds_tlv(ds *s, sw_u16 t, const sw_u8 *val, sw_u32 n)
+{
+    sw_tlv_value v;
+    sw_problem err;
+    unsigned long i;
+    const char *name = (t >= 1 && t <= 8) ? TLV_NAMES[t] : 0;
+    ds_fmt(s, "  tlv %s (0x%04x) len=%lu", name ? name : "UNKNOWN", (unsigned)t, (unsigned long)n);
+    if (!name) {
+        ds_fmt(s, ": %s, ignored\n", (t == 0 || t == 0xFFFF) ? "invalid"
+               : range_kind(t, 0x6FFF, 0x7000, 0x7FFF, 0x8000, 0xFFFE, 0));
+        return;
+    }
+    if (!sw_tlv_parse(t, val, n, &v, &err)) {
+        ds_puts(s, ": not decoded\n");
+        return;
+    }
+    ds_puts(s, "\n");
+    switch (t) {
+    case SW_TLV_VIEWPORT:
+        ds_fmt(s, "    size: %ux%u\n", (unsigned)v.u.viewport.width, (unsigned)v.u.viewport.height);
+        break;
+    case SW_TLV_PIXEL_FORMATS:
+        ds_puts(s, "    formats: [");
+        for (i = 0; i < v.u.pixel_formats.count; i++) {
+            if (i)
+                ds_puts(s, ", ");
+            ds_format_name(s, v.u.pixel_formats.formats[i]);
+        }
+        ds_puts(s, "]\n");
+        break;
+    case SW_TLV_PALETTE: {
+        const sw_u8 *c = v.u.palette.rgb;
+        unsigned long k = v.u.palette.count;
+        ds_fmt(s, "    colors: %lu entries", k);
+        if (k)
+            ds_fmt(s, ", [0]=(%u,%u,%u) [%lu]=(%u,%u,%u)", c[0], c[1], c[2], k - 1,
+                   c[3 * (k - 1)], c[3 * (k - 1) + 1], c[3 * (k - 1) + 2]);
+        ds_puts(s, "\n");
+        break;
+    }
+    case SW_TLV_CHARSETS:
+        ds_puts(s, "    charsets: [");
+        for (i = 0; i < v.u.charsets.count; i++) {
+            if (i)
+                ds_puts(s, ", ");
+            ds_charset_name(s, sw_get_u16(v.u.charsets.raw + 2 * i));
+        }
+        ds_puts(s, "]\n");
+        break;
+    case SW_TLV_LIMITS:
+        ds_fmt(s, "    max_message: %lu\n    image_cache: %lu\n",
+               (unsigned long)v.u.limits.max_message, (unsigned long)v.u.limits.image_cache);
+        if (v.u.limits.document_budget)
+            ds_fmt(s, "    document_budget: %lu\n", (unsigned long)v.u.limits.document_budget);
+        else
+            ds_puts(s, "    document_budget: none\n");
+        break;
+    case SW_TLV_FONT: {
+        const sw_u8 *p = v.u.font.strikes;
+        sw_strike k;
+        ds_fmt(s, "    face_id: %u\n    family: ", (unsigned)v.u.font.face_id);
+        ds_q(s, v.u.font.family.p, v.u.font.family.n, 0);
+        ds_puts(s, "\n    style: ");
+        ds_bits(s, v.u.font.style, FONT_STYLE, 2);
+        ds_puts(s, "\n    flags: ");
+        ds_bits(s, v.u.font.flags, SCALABLE, 1);
+        ds_puts(s, "\n    charset: ");
+        ds_charset_name(s, v.u.font.charset);
+        ds_puts(s, "\n");
+        for (i = 0; i < v.u.font.strike_count; i++) {
+            p = sw_font_strike_next(p, &k);
+            ds_strike(s, &k);
+        }
+        break;
+    }
+    case SW_TLV_PEER_INFO:
+        ds_puts(s, "    name: ");
+        ds_q(s, v.u.peer_info.name.p, v.u.peer_info.name.n, 0);
+        ds_puts(s, "\n    platform: ");
+        ds_q(s, v.u.peer_info.platform.p, v.u.peer_info.platform.n, 0);
+        ds_puts(s, "\n");
+        break;
+    case SW_TLV_FEATURES:
+        ds_puts(s, "    features: [");
+        for (i = 0; i < v.u.features.count; i++) {
+            if (i)
+                ds_puts(s, ", ");
+            ds_feature_name(s, sw_get_u16(v.u.features.raw + 2 * i));
+        }
+        ds_puts(s, "]\n");
+        break;
+    default:
+        break;
+    }
+    if (v.extra)
+        ds_fmt(s, "    (+%lu bytes from a later minor version, ignored)\n", (unsigned long)v.extra);
+}
+
+/* --------------------------------------------------------------- messages */
+
+static void ds_header(ds *s, const sw_obj_header *h)
+{
+    ds_fmt(s, "  object_id: %lu\n  parent_id: %lu\n  paint_order: %lu\n  clip: ",
+           (unsigned long)h->object_id, (unsigned long)h->parent_id,
+           (unsigned long)h->paint_order);
+    if (h->has_clip)
+        ds_rect(s, &h->clip);
+    else
+        ds_puts(s, "none");
+    ds_puts(s, "\n");
+}
+
+static void ds_line_fx(ds *s, const char *name, sw_i32 v)
+{
+    ds_fmt(s, "  %s: ", name);
+    ds_fx(s, v);
+    ds_puts(s, "\n");
+}
+
+static void ds_line_rect(ds *s, const char *name, const sw_rect *r)
+{
+    ds_fmt(s, "  %s: ", name);
+    ds_rect(s, r);
+    ds_puts(s, "\n");
+}
+
+static void ds_line_str(ds *s, const char *name, const sw_str *v, unsigned cs)
+{
+    ds_fmt(s, "  %s: ", name);
+    ds_q(s, v->p, v->n, cs);
+    ds_puts(s, "\n");
+}
+
+static void ds_text(ds *s, const sw_msg_text *t, unsigned cs)
+{
+    unsigned long i;
+    s64 o, prev, cur;
+    ds_puts(s, "  flags: ");
+    ds_bits(s, t->flags, TEXT_FLAGS, 2);
+    ds_fmt(s, "\n  char_count: %u\n", (unsigned)t->char_count);
+    ds_line_str(s, "text", &t->text, cs);
+    if (t->flags & 1) {
+        ds_puts(s, "  advances: implicit\n");
+        return;
+    }
+    ds_puts(s, "  advances: [");
+    for (i = 0; i < t->char_count; i++) {
+        if (i)
+            ds_puts(s, ", ");
+        ds_fx(s, sw_text_advance(t, (sw_u16)i));
+    }
+    ds_puts(s, "]\n  device: x=");
+    o = s64_from(t->x);
+    prev = s64_round(o);
+    ds_s64(s, prev);
+    ds_fmt(s, " y=%ld dx=[", (long)sw_fx_round(t->baseline));
+    for (i = 0; i < t->char_count; i++) {
+        o = s64_add(o, s64_from(sw_text_advance(t, (sw_u16)i)));
+        cur = s64_round(o);
+        if (i)
+            ds_puts(s, ", ");
+        ds_s64(s, s64_add(cur, s64_neg(prev)));
+        prev = cur;
+    }
+    ds_puts(s, "]\n");
+}
+
+static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8 *data16,
+                       unsigned long data_len)
+{
+    unsigned cs = quote_cs(charset);
+    int i;
+    switch (m->op) {
+    case SW_OP_PING:
+    case SW_OP_PONG:
+        ds_fmt(s, "  token: %lu\n", (unsigned long)m->u.token);
+        break;
+    case SW_OP_HELLO_ACK: {
+        const sw_msg_hello_ack *a = &m->u.hello_ack;
+        sw_tlv_iter it;
+        sw_u16 t;
+        const sw_u8 *v;
+        sw_u32 n;
+        ds_fmt(s, "  session_id: %lu\n  max_message: %lu\n  ping_interval: %u\n  charset: ",
+               (unsigned long)a->session_id, (unsigned long)a->max_message,
+               (unsigned)a->ping_interval);
+        ds_charset_name(s, a->charset);
+        ds_puts(s, "\n  pixel_format: ");
+        ds_format_name(s, a->pixel_format);
+        ds_puts(s, "\n");
+        sw_tlv_begin(&it, a->tlvs, a->tlvs_len);
+        while (sw_tlv_next(&it, &t, &v, &n))
+            ds_tlv(s, t, v, n);
+        break;
+    }
+    case SW_OP_BEGIN_DOCUMENT: {
+        const sw_msg_begin *b = &m->u.begin;
+        ds_fmt(s, "  revision: %lu\n", (unsigned long)b->revision);
+        ds_line_fx(s, "width", b->width);
+        ds_line_fx(s, "height", b->height);
+        ds_puts(s, "  background: ");
+        ds_color(s, &b->background);
+        ds_puts(s, "\n  flags: ");
+        ds_bits(s, b->flags, DOC_FLAGS, 2);
+        ds_fmt(s, "\n  cost: %lu\n", (unsigned long)b->cost);
+        ds_line_str(s, "url", &b->url, 0);
+        ds_line_str(s, "title", &b->title, cs);
+        break;
+    }
+    case SW_OP_END_DOCUMENT:
+        ds_fmt(s, "  revision: %lu\n  object_count: %lu\n  build_ms: %lu\n",
+               (unsigned long)m->u.end.revision, (unsigned long)m->u.end.object_count,
+               (unsigned long)m->u.end.build_ms);
+        break;
+    case SW_OP_ERROR: {
+        const sw_msg_error *e = &m->u.error;
+        ds_fmt(s, "  code: %s (%u)\n  fatal: %s\n  subject: %lu\n",
+               (e->code >= 1 && e->code <= 11) ? ERROR_NAMES[e->code] : "UNKNOWN",
+               (unsigned)e->code, e->fatal ? "yes" : "no", (unsigned long)e->subject);
+        ds_line_str(s, "message", &e->message, 0);
+        break;
+    }
+    case SW_OP_RECT: {
+        const sw_msg_rect *r = &m->u.rect;
+        ds_header(s, &r->h);
+        ds_line_rect(s, "bounds", &r->bounds);
+        ds_puts(s, "  fill: ");
+        if (r->flags & 1)
+            ds_color(s, &r->fill);
+        else
+            ds_puts(s, "none");
+        ds_puts(s, "\n");
+        for (i = 0; i < 4; i++) {
+            const sw_border *b = &r->borders[i];
+            ds_fmt(s, "  border_%s: ", SIDES[i]);
+            if (b->width == 0 || b->style == 0) {
+                ds_puts(s, "none");
+            } else {
+                ds_fx(s, b->width);
+                if (b->style <= 3)
+                    ds_fmt(s, " %s ", BORDER_STYLES[b->style]);
+                else
+                    ds_fmt(s, " style%u ", (unsigned)b->style);
+                ds_color(s, &b->color);
+            }
+            ds_puts(s, "\n");
+        }
+        break;
+    }
+    case SW_OP_TEXT: {
+        const sw_msg_text *t = &m->u.text;
+        ds_header(s, &t->h);
+        ds_fmt(s, "  font_id: %u\n  color: ", (unsigned)t->font_id);
+        ds_color(s, &t->color);
+        ds_puts(s, "\n");
+        ds_line_fx(s, "x", t->x);
+        ds_line_fx(s, "baseline", t->baseline);
+        ds_text(s, t, cs);
+        break;
+    }
+    case SW_OP_DRAW_IMAGE:
+        ds_header(s, &m->u.draw_image.h);
+        ds_fmt(s, "  image_id: %lu\n", (unsigned long)m->u.draw_image.image_id);
+        ds_line_rect(s, "dest", &m->u.draw_image.dest);
+        break;
+    case SW_OP_INTERACTIVE_REGION: {
+        const sw_msg_region *g = &m->u.region;
+        ds_header(s, &g->h);
+        ds_line_rect(s, "bounds", &g->bounds);
+        ds_puts(s, "  kind: ");
+        if (g->kind >= 1 && g->kind <= 5)
+            ds_puts(s, REGION_KINDS[g->kind]);
+        else if (g->kind)
+            ds_fmt(s, "RESERVED(%u)", (unsigned)g->kind);
+        else
+            ds_puts(s, "INVALID(0)");
+        ds_puts(s, "\n  action: ");
+        if (g->action == 1)
+            ds_puts(s, "REMOTE_CLICK");
+        else if (g->action)
+            ds_fmt(s, "RESERVED(%u)", (unsigned)g->action);
+        else
+            ds_puts(s, "INVALID(0)");
+        ds_fmt(s, "\n  flags: %u\n  target_node: %lu\n", (unsigned)g->flags,
+               (unsigned long)g->target_node);
+        ds_line_str(s, "href", &g->href, 0);
+        break;
+    }
+    case SW_OP_LAYER: {
+        const sw_msg_layer *l = &m->u.layer;
+        ds_header(s, &l->h);
+        ds_line_rect(s, "bounds", &l->bounds);
+        if (l->mode == 1)
+            ds_puts(s, "  mode: FIXED\n");
+        else if (l->mode == 2)
+            ds_puts(s, "  mode: STICKY\n");
+        else
+            ds_fmt(s, "  mode: UNKNOWN(%u)\n", (unsigned)l->mode);
+        ds_line_fx(s, "sticky_top", l->sticky_top);
+        ds_line_fx(s, "limit_bottom", l->limit_bottom);
+        break;
+    }
+    case SW_OP_DEFINE_FONT: {
+        const sw_msg_define_font *f = &m->u.define_font;
+        ds_fmt(s, "  font_id: %u\n  face_id: %u\n", (unsigned)f->font_id, (unsigned)f->face_id);
+        ds_line_fx(s, "size", f->size);
+        if (f->strike)
+            ds_fmt(s, "  strike: %u\n", (unsigned)f->strike);
+        else
+            ds_puts(s, "  strike: scalable\n");
+        ds_puts(s, "  decoration: ");
+        ds_bits(s, f->decoration, DECORATION, 2);
+        ds_puts(s, "\n");
+        break;
+    }
+    case SW_OP_REGISTER_IMAGE: {
+        const sw_msg_register_image *g = &m->u.register_image;
+        ds_fmt(s, "  image_id: %lu\n  width: %u\n  height: %u\n  format: ",
+               (unsigned long)g->image_id, (unsigned)g->width, (unsigned)g->height);
+        ds_format_name(s, g->format);
+        ds_fmt(s, "\n  data_size: %lu\n", (unsigned long)g->data_size);
+        break;
+    }
+    case SW_OP_IMAGE_DATA: {
+        unsigned long k, shown = data_len < 16 ? data_len : 16;
+        ds_fmt(s, "  image_id: %lu\n  offset: %lu\n",
+               (unsigned long)m->u.image_data.image_id, (unsigned long)m->u.image_data.offset);
+        if (!data_len) {
+            ds_puts(s, "  data: 0 bytes\n");
+            break;
+        }
+        ds_fmt(s, "  data: %lu bytes: ", data_len);
+        for (k = 0; k < shown; k++)
+            ds_fmt(s, k ? " %02x" : "%02x", data16[k]);
+        ds_puts(s, data_len > 16 ? " ...\n" : "\n");
+        break;
+    }
+    case SW_OP_FREE_IMAGE:
+        ds_fmt(s, "  image_id: %lu\n", (unsigned long)m->u.free_image_id);
+        break;
+    case SW_OP_SEMANTIC_TEXT: {
+        const sw_msg_semantic *t = &m->u.semantic;
+        ds_header(s, &t->h);
+        ds_line_rect(s, "bounds", &t->bounds);
+        ds_puts(s, "  flags: ");
+        ds_bits(s, t->flags, LOSSY, 1);
+        ds_fmt(s, "\n  visual_id: %lu\n", (unsigned long)t->visual_id);
+        ds_line_str(s, "text", &t->text, cs);
+        break;
+    }
+    default:
+        break;
+    }
+    if (m->op >= SW_OP_RECT && (m->op <= SW_OP_LAYER || m->op == SW_OP_SEMANTIC_TEXT))
+        ds_fmt(s, "  cost: %lu\n", (unsigned long)m->cost);
+    /* notes, as the reference checker adds them */
+    if (m->op == SW_OP_REGISTER_IMAGE && sw_format_bpp(m->u.register_image.format)) {
+        const sw_msg_register_image *g = &m->u.register_image;
+        sw_wide c = sw_image_data_size(g->width, g->height, g->format);
+        sw_wide c2 = sw_wide_add(c, 64);
+        ds_puts(s, "  cost: ");
+        ds_wide(s, c2.hi, c2.lo);
+        ds_puts(s, "\n");
+    }
+    if (m->op == SW_OP_TEXT && m->checked && (m->u.text.flags & 3) == 2) {
+        unsigned long k;
+        int fits = 1;
+        for (k = 0; k < m->u.text.char_count; k++) {
+            sw_i32 a = sw_text_advance(&m->u.text, (sw_u16)k);
+            if (a < 0 || a > 0xFFFFL)
+                fits = 0;
+        }
+        if (fits)
+            ds_puts(s, "  note: WIDE although every advance fits ufx16 (SHOULD use ufx16)\n");
+    }
+}
+
+/* ----------------------------------------------------------------- driver */
+
+typedef struct ctx {
+    plist frame;     /* problems of the frame in progress */
+    plist stream;    /* stream problems */
+    ds frames;       /* described frames */
+    unsigned long nframes;
+    unsigned long nproblems;
+    /* IMAGE_DATA in progress */
+    int img;
+    sw_message img_msg;
+    sw_u8 img16[16];
+    unsigned long img_len;
+} ctx;
+
+static void on_problem(void *user, const sw_problem *p)
+{
+    ctx *c = (ctx *)user;
+    pl_add(p->scope == SW_SCOPE_STREAM ? &c->stream : &c->frame, p);
+}
+
+static void frame_head(ctx *c, unsigned op, unsigned long len)
+{
+    const char *name = op_name(op);
+    c->nframes++;
+    ds_fmt(&c->frames, "#%lu %s op=0x%04x len=%lu\n", c->nframes, name ? name : "UNKNOWN", op, len);
+}
+
+static void frame_problems(ctx *c)
+{
+    size_t i;
+    for (i = 0; i < c->frame.n; i++) {
+        ds_puts(&c->frames, "  !! ");
+        ds_problem(&c->frames, &c->frame.v[i]);
+        ds_puts(&c->frames, "\n");
+    }
+    c->nproblems += c->frame.n;
+    c->frame.n = 0;
+}
+
+static void handle(ctx *c, const sw_decoder *d, int ev)
+{
+    const sw_message *m = &d->msg;
+    switch (ev) {
+    case SW_EV_MESSAGE:
+        if (m->op == SW_OP_IMAGE_DATA) {
+            c->img = 1;
+            c->img_msg = *m;
+            c->img_len = 0;
+            break;
+        }
+        frame_head(c, m->op, m->length);
+        ds_message(&c->frames, m, d->charset, 0, 0);
+        frame_problems(c);
+        break;
+    case SW_EV_IMAGE_CHUNK: {
+        unsigned long k;
+        for (k = 0; k < d->chunk_len && c->img_len + k < 16; k++)
+            c->img16[c->img_len + k] = d->chunk[k];
+        c->img_len += d->chunk_len;
+        break;
+    }
+    case SW_EV_IMAGE_END:
+        frame_head(c, c->img_msg.op, c->img_msg.length);
+        ds_message(&c->frames, &c->img_msg, d->charset, c->img16, c->img_len);
+        frame_problems(c);
+        c->img = 0;
+        break;
+    case SW_EV_SKIPPED: {
+        const char *r = reserved_op(m->op);
+        frame_head(c, m->op, m->length);
+        if (r)
+            ds_fmt(&c->frames, "  skipped (optional, reserved: %s)\n", r);
+        else
+            ds_puts(&c->frames, "  skipped (optional, unknown)\n");
+        frame_problems(c);
+        break;
+    }
+    case SW_EV_FATAL:
+        if (d->fatal.frame_complete) {
+            frame_head(c, d->fatal.op, d->fatal.length);
+            if (d->fatal.reason == SW_STOP_UNSUPPORTED) {
+                const char *r = reserved_op(d->fatal.op);
+                if (r)
+                    ds_fmt(&c->frames, "  rejected (critical, reserved: %s)\n", r);
+                else
+                    ds_puts(&c->frames, "  rejected (critical, unknown)\n");
+            }
+            frame_problems(c);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+unsigned long sw_test_rand(unsigned long *state)
+{
+    /* 32-bit LCG (Numerical Recipes constants) */
+    *state = (*state * 1664525UL + 1013904223UL) & 0xFFFFFFFFUL;
+    return *state >> 8;
+}
+
+char *sw_describe(const unsigned char *data, unsigned long n, const sw_params *prm_in,
+                  const sw_allocator *mem, const sw_feed_plan *plan, int *init_status)
+{
+    sw_decoder d;
+    sw_params prm = *prm_in;
+    ctx c;
+    ds out;
+    unsigned long pos = 0, rng = plan ? plan->seed : 0;
+    int st, ev;
+    size_t i;
+
+    memset(&c, 0, sizeof(c));
+    memset(&out, 0, sizeof(out));
+    prm.on_problem = on_problem;
+    prm.problem_user = &c;
+    st = sw_init(&d, mem, &prm);
+    if (init_status)
+        *init_status = st;
+    if (st != SW_OK)
+        return 0;
+
+    while (pos < n) {
+        unsigned long k = n - pos;
+        size_t off = 0, used;
+        if (plan && plan->mode == SW_FEED_BYTES)
+            k = 1;
+        else if (plan && plan->mode == SW_FEED_RANDOM)
+            k = 1 + sw_test_rand(&rng) % (plan->max_chunk ? plan->max_chunk : 1);
+        if (k > n - pos)
+            k = n - pos;
+        do {
+            ev = sw_feed(&d, data + pos + off, (sw_size)(k - off), &used);
+            off += used;
+            handle(&c, &d, ev);
+        } while (ev != SW_EV_NEED_INPUT);
+        pos += k;
+    }
+    if (n == 0) {
+        size_t used;
+        do {
+            ev = sw_feed(&d, data, 0, &used);
+            handle(&c, &d, ev);
+        } while (ev != SW_EV_NEED_INPUT);
+    }
+    sw_finish(&d);
+
+    ds_fmt(&out, "stream s2c, %lu bytes\n", n);
+    if (prm.preamble && d.pre.have == 8) {
+        int magic_ok = memcmp(d.pre.magic, "SPWB", 4) == 0;
+        ds_puts(&out, "PREAMBLE magic=");
+        ds_q(&out, d.pre.magic, 4, 0);
+        ds_fmt(&out, " version=%u.%u", (unsigned)d.pre.major, (unsigned)d.pre.minor);
+        if (magic_ok) {
+            if (d.pre.status == 0)
+                ds_puts(&out, " status=OK");
+            else if (d.pre.status == 1)
+                ds_puts(&out, " status=VERSION_UNSUPPORTED");
+            else if (d.pre.status == 2)
+                ds_puts(&out, " status=SERVER_BUSY");
+            else
+                ds_fmt(&out, " status=%u", (unsigned)d.pre.status);
+        }
+        ds_puts(&out, "\n");
+        if (magic_ok && d.pre.have_reason_len) {
+            ds_puts(&out, "  reason: ");
+            ds_q(&out, d.pre.reason.p, d.pre.reason.n, 0);
+            ds_puts(&out, "\n");
+        }
+        if (magic_ok && d.pre.status == 0
+            && d.pre.major == SW_VERSION_MAJOR && !(d.pre.minor > SW_VERSION_MINOR))
+            ds_fmt(&out, "  negotiated: %u.%u\n", (unsigned)d.pre.major, (unsigned)d.pre.minor);
+    }
+    if (c.frames.n)
+        ds_add(&out, c.frames.p, c.frames.n);
+    for (i = 0; i < c.stream.n; i++) {
+        ds_puts(&out, "!! ");
+        ds_problem(&out, &c.stream.v[i]);
+        ds_puts(&out, "\n");
+    }
+    ds_fmt(&out, "-- %lu frames, %lu problems\n", c.nframes,
+           (unsigned long)(c.nproblems + c.stream.n));
+    sw_release(&d);
+    st = c.frames.oom || c.frame.oom || c.stream.oom || out.oom;
+    free(c.frames.p);
+    free(c.frame.v);
+    free(c.stream.v);
+    if (st) {
+        free(out.p);
+        return 0;
+    }
+    return out.p;
+}
+
+/* ------------------------------------------------------- metadata, filter */
+
+static unsigned long parse_num(const char *s, const char **end)
+{
+    unsigned long v = 0;
+    int base = 10;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        base = 16;
+        s += 2;
+    }
+    for (;; s++) {
+        int dgt;
+        if (*s >= '0' && *s <= '9')
+            dgt = *s - '0';
+        else if (base == 16 && *s >= 'a' && *s <= 'f')
+            dgt = *s - 'a' + 10;
+        else if (base == 16 && *s >= 'A' && *s <= 'F')
+            dgt = *s - 'A' + 10;
+        else
+            break;
+        v = v * (unsigned long)base + (unsigned long)dgt;
+    }
+    *end = s;
+    return v;
+}
+
+static int key_is(const char *p, const char *key, const char **val)
+{
+    size_t k = strlen(key);
+    if (strncmp(p, key, k) == 0 && p[k] == '=') {
+        *val = p + k + 1;
+        return 1;
+    }
+    return 0;
+}
+
+int sw_meta_parse(const char *line, sw_params *p)
+{
+    const char *s = line, *v, *e;
+    int s2c = 0;
+    sw_params_default(p);
+    p->preamble = 0;
+    p->strict = 0;
+    if (strncmp(s, "#!", 2) == 0)
+        s += 2;
+    while (*s) {
+        while (*s == ' ' || *s == '\t')
+            s++;
+        if (!*s || *s == '\n' || *s == '\r')
+            break;
+        if (key_is(s, "direction", &v)) {
+            s2c = strncmp(v, "s2c", 3) == 0;
+        } else if (key_is(s, "preamble", &v)) {
+            p->preamble = strncmp(v, "yes", 3) == 0;
+        } else if (key_is(s, "max_message", &v)) {
+            p->max_message = (sw_u32)parse_num(v, &e);
+        } else if (key_is(s, "charset", &v)) {
+            p->charset = (sw_u16)parse_num(v, &e);
+        } else if (key_is(s, "pixel_format", &v)) {
+            p->pixel_format = (sw_u8)parse_num(v, &e);
+        } else if (key_is(s, "document_budget", &v)) {
+            p->document_budget = (sw_u32)parse_num(v, &e);
+        } else if (key_is(s, "viewport", &v)) {
+            p->viewport_width = (sw_u16)parse_num(v, &e);
+        } else if (key_is(s, "features", &v)) {
+            for (;;) {
+                unsigned long f = parse_num(v, &e);
+                if (f >= 1 && f <= 5)
+                    p->features = (sw_u16)(p->features | SW_FEATURE_BIT(f));
+                if (*e != ',')
+                    break;
+                v = e + 1;
+            }
+        }
+        /* palette, image_cache and faces: used by deferred checks only */
+        while (*s && *s != ' ' && *s != '\t' && *s != '\n' && *s != '\r')
+            s++;
+    }
+    return s2c;
+}
+
+/* Problem lines of the reference checker that need the font table, the
+ * image table or the display tree (milestone 2.5b). Each entry is a prefix
+ * and a text that must follow it somewhere (empty = prefix only). */
+static const char *const DEFERRED[][2] = {
+    { "font_id ", " redefined in this session" },
+    { "font_id ", " not defined in this session" },
+    { "face_id ", " was not declared by the client" },
+    { "strike 0 needs a SCALABLE face", "" },
+    { "strike ", " was not declared for face " },
+    { "IMPLICIT needs a matched strike with an advance table", "" },
+    { "image ", " registered twice without FREE_IMAGE" },
+    { "image cache over budget: ", "" },
+    { "IMAGE_DATA for unregistered image ", "" },
+    { "chunk offset ", ", expected " },
+    { "image data exceeds data_size ", "" },
+    { "image ", ": padding not 0 in row " },
+    { "image ", ": PAL8 index " },
+    { "image ", ": RGB555 pixel " },
+    { "FREE_IMAGE for unknown image ", "" },
+    { "image ", " not registered: the client draws a placeholder" },
+    { "image ", " drawn before all its data arrived" },
+    { "dest size differs from the image size without IMAGE_STRETCH", "" },
+    { "object_id ", " used twice" },
+    { "parent_id ", " is not a LAYER sent earlier" },
+    { "visual_id ", " is not an object sent earlier" }
+};
+
+static int is_deferred(const char *line, size_t len)
+{
+    size_t i, k;
+    const char *t;
+    if (len >= 5 && strncmp(line, "  !! ", 5) == 0)
+        t = line + 5, len -= 5;
+    else if (len >= 3 && strncmp(line, "!! ", 3) == 0)
+        t = line + 3, len -= 3;
+    else
+        return 0;
+    for (i = 0; i < sizeof(DEFERRED) / sizeof(DEFERRED[0]); i++) {
+        size_t pl = strlen(DEFERRED[i][0]), sl = strlen(DEFERRED[i][1]);
+        if (len < pl || strncmp(t, DEFERRED[i][0], pl) != 0)
+            continue;
+        if (!sl)
+            return 1;
+        for (k = pl; k + sl <= len; k++)
+            if (strncmp(t + k, DEFERRED[i][1], sl) == 0)
+                return 1;
+    }
+    return 0;
+}
+
+char *sw_filter_deferred(const char *expected, int *removed)
+{
+    ds out;
+    const char *p = expected;
+    int nrem = 0;
+    memset(&out, 0, sizeof(out));
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        if (is_deferred(p, len)) {
+            nrem++;
+        } else if (strncmp(p, "-- ", 3) == 0) {
+            unsigned long fr, pr;
+            if (sscanf(p, "-- %lu frames, %lu problems", &fr, &pr) == 2)
+                ds_fmt(&out, "-- %lu frames, %lu problems", fr, pr - (unsigned long)nrem);
+            else
+                ds_add(&out, p, len);
+            if (nl)
+                ds_puts(&out, "\n");
+        } else {
+            ds_add(&out, p, len + (nl ? 1 : 0));
+        }
+        p += len + (nl ? 1 : 0);
+    }
+    if (removed)
+        *removed = nrem;
+    if (out.oom) {
+        free(out.p);
+        return 0;
+    }
+    if (!out.p) {
+        out.p = (char *)malloc(1);
+        if (out.p)
+            out.p[0] = 0;
+    }
+    return out.p;
+}
+
+unsigned long sw_fuzz_params(const unsigned char hdr[2], sw_params *p)
+{
+    unsigned c = hdr[0], fs = (c >> 6) & 3;
+    sw_params_default(p);
+    p->max_message = 4096UL;
+    p->preamble = (sw_u8)(c & 1);
+    p->strict = 0;
+    p->charset = (sw_u16)(((c >> 1) & 7) % 6 + 1);
+    p->pixel_format = (sw_u8)(((c >> 4) & 3) + 1);
+    if (fs == 1)
+        p->features = (sw_u16)(SW_FEATURE_BIT(1) | SW_FEATURE_BIT(2));
+    else if (fs == 2)
+        p->features = 0x1F;
+    else if (fs == 3)
+        p->features = (sw_u16)SW_FEATURE_BIT(3);
+    if (hdr[1] & 0x80) {
+        p->document_budget = 200;
+        p->viewport_width = 800;
+    }
+    return (unsigned long)(hdr[1] & 0x7F);
+}

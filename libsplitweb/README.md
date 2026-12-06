@@ -1,0 +1,207 @@
+# libsplitweb
+
+Portable C89 library for the Splitweb display protocol 1.0 (`docs/PROTOCOL.md`, which is
+normative). Design: `docs/ARCHITECTURE.md` §2. Decisions: `docs/DECISIONS.md` D-057 to
+D-062.
+
+**Status: milestone 2.5a.** The library contains the decoder for the client's direction
+(server to client): preamble, framing, field-by-field decoding of every 1.0 message and
+capability TLV, structural validation, and the session rules that need only constant
+state. The display tree, the image cache, the font table and the Win32 backend are later
+stages (2.5b and 2.5c).
+
+## Layout
+
+```
+include/splitweb.h   public API (the only header a client includes)
+src/sw_decode.c      preamble and frame state machine, payload decoding, session checks
+src/sw_tlv.c         capability TLVs (HELLO_ACK)
+src/sw_util.c        byte readers, checked and wide arithmetic, UTF-8, costs
+src/sw_internal.h    private declarations
+tests/               test suite, test tools, fuzz target, differential test (not library)
+Makefile             build and test targets (GNU make)
+```
+
+## Rules the code follows
+
+- C89 (`-std=c89 -pedantic`, OpenWatcom `-za`). Standard headers used: `stddef.h`,
+  `limits.h`, `string.h` (`memcpy`, `memset`). No OS call, I/O, global or static mutable
+  state, floating point or recursion.
+- Fixed-width types (`sw_u8`, `sw_u16`, `sw_u32`, `sw_i32`) are chosen from `limits.h`
+  with compile-time checks. Nothing assumes the size of `int`, `long`, `size_t` or a
+  pointer. 64-bit quantities (stream offsets, cost sums, image sizes) use `sw_wide`, a
+  pair of 32-bit halves, so no 64-bit integer type is required.
+- Every wire field is read byte by byte. No structure is cast onto wire bytes. The code
+  is correct on little- and big-endian hosts with no configuration.
+- Every computation on wire values that can overflow is checked. Every length is
+  checked against what remains before it is used. Every conversion from a 32-bit length
+  to `size_t` is checked; it fails on 16-bit targets when the value does not fit.
+- Memory comes only from the caller's allocator (`sw_allocator`), and every allocation
+  can fail.
+
+## API in brief
+
+```c
+sw_params p;  sw_decoder d;  sw_allocator a = { my_alloc, my_free, my_user };
+sw_params_default(&p);               /* strict (client) mode, preamble expected */
+p.max_message = 65536;               /* the client's LIMITS value */
+p.on_problem = my_problem_fn;        /* optional */
+if (sw_init(&d, &a, &p) != SW_OK) ...
+for (each chunk received) {
+    sw_size off = 0, used;
+    while (off < len) {
+        int ev = sw_feed(&d, buf + off, len - off, &used);
+        off += used;
+        switch (ev) {
+        case SW_EV_NEED_INPUT:  break;           /* all of this chunk consumed */
+        case SW_EV_PREAMBLE:    ... d.pre ...    /* server preamble complete */
+        case SW_EV_MESSAGE:     ... d.msg ...    /* one decoded, checked message */
+        case SW_EV_IMAGE_CHUNK: ... d.chunk ...  /* IMAGE_DATA bytes, in the input */
+        case SW_EV_IMAGE_END:   ...
+        case SW_EV_SKIPPED:     ...              /* unknown optional frame skipped */
+        case SW_EV_FATAL:       ... d.fatal ...  /* terminal: send CLIENT_ERROR, close */
+        }
+    }
+}
+sw_finish(&d);   /* at end of stream: reports truncation */
+sw_release(&d);
+```
+
+- **Events, not callbacks**, carry messages. Pointers in an event (strings, TLV lists,
+  image chunks) point into the caller's input or the frame buffer and stay valid until
+  the next `sw_feed`.
+- **Problems** go to the optional `on_problem` callback: a code, a scope (frame or
+  stream), a severity (`VIOLATION`, `RESPONSE`, `INFO`, `FATAL`, `END`) and up to six
+  numeric parameters. In **strict mode** (the client), the first `VIOLATION` or `FATAL`
+  stops the decoder with `SW_EV_FATAL`. `RESPONSE` problems (such as an unknown message
+  id inside a critical range) tell the client to answer with a non-fatal
+  `CLIENT_ERROR`. In **checker mode** (`strict = 0`, used by the tests) every problem is
+  reported and decoding continues where the protocol allows, as the Python
+  `StreamChecker` does. The library contains no message text. The canonical English
+  wording is produced by the test tool `tests/describe.c`.
+- After a fatal stop, `sw_feed` consumes and counts every further byte and returns
+  `SW_EV_NEED_INPUT`.
+- Helpers: `sw_text_advance` (device advances of a text run), `sw_object_cost`,
+  `sw_image_data_size`, `sw_fx_round`, the UTF-8 and charset helpers, the TLV iterator and
+  parser (`sw_tlv_next`, `sw_tlv_parse`) and the `FONT` strike walker
+  (`sw_font_strike_next`).
+
+## Memory
+
+- The fixed state is the `sw_decoder` structure, which the caller places anywhere:
+  736 bytes on x86-64 (GCC), 660 bytes on 32-bit OpenWatcom, 638 bytes on 16-bit
+  OpenWatcom (large model).
+- **Payloads are not copied when they arrive whole.** If a frame's payload is contiguous
+  in one `sw_feed` input, it is decoded in place, with no allocation.
+- **A fragmented payload is copied once** into the frame buffer. The buffer is allocated
+  on first need and only grows, to the largest fragmented payload seen (at most
+  `max_message − 6`). Growing frees the old block first and copies nothing, so the peak
+  is one block. `params.reserve` allocates it at `sw_init` instead, for a client that
+  wants all memory fixed at session start.
+- **`IMAGE_DATA` pixel bytes are never buffered.** After the 8-byte chunk header they are
+  passed through as `SW_EV_IMAGE_CHUNK` events that point into the input, so 2.5b can
+  write them straight into the image block.
+- Skipped frames (unknown optional, unknown critical in checker mode, wrong direction)
+  are discarded as they arrive, without buffering.
+- Allocation failure stops the decoder with `SW_STOP_NOMEM`. The caller answers with
+  `CLIENT_ERROR OUT_OF_MEMORY` and closes. Nothing leaks, and `sw_release` frees
+  everything.
+
+## Validation implemented, and what is deferred to 2.5b
+
+Implemented in 2.5a, using only constant state:
+- preamble (magic, status, reason, version), frame header, `max_message`, truncation;
+- every field of every server-to-client message and HELLO_ACK capability: lengths,
+  counts, reserved bits and bytes, enumerations, ranges, charsets and UTF-8, rectangles,
+  `fx` values, image dimensions and `data_size`, `IMAGE_DATA` chunk structure (including
+  empty chunks);
+- the session rules that need no table: handshake order, messages only valid after
+  HELLO_ACK or inside a document, `BEGIN_DOCUMENT`/`END_DOCUMENT` pairing, revision order,
+  paint-order rules, object counts and cost totals against `BEGIN_DOCUMENT`
+  (checked at `END_DOCUMENT`), the client's `document_budget`, the negotiated features,
+  and the direction of every message.
+
+Deferred to 2.5b, because each needs a table that 2.5b builds:
+
+| Check | Needs |
+|---|---|
+| `font_id` defined or redefined; `face_id` declared by the client; strike declared for the face; strike 0 needs a scalable face; IMPLICIT runs need a matched strike with an advance table | font table and the client's FONT capability |
+| image registered twice; image cache budget; `IMAGE_DATA` for an unregistered image; chunk offsets; data beyond `data_size`; padding, PAL8 indices and RGB555 bit 15 in pixel data; `FREE_IMAGE` of an unknown image; drawing an image that is not registered or not complete; stretch without `IMAGE_STRETCH` when the size differs | image table |
+| `object_id` used twice; `parent_id` is a LAYER sent earlier; `visual_id` refers to an earlier object | display tree |
+| `CACHE_OVERFLOW`, `DOCUMENT_OVERFLOW` and `OUT_OF_MEMORY` answers for the tree and the cache | memory accounting |
+
+The conformance test removes the problem lines for these checks from each expected
+`.txt` and recomputes the problem count (`sw_filter_deferred` in `tests/describe.c`,
+which lists the exact patterns). Vector 19 is the one most affected: 8 lines are
+deferred.
+
+## Scope: server to client only
+
+The library decodes what a client receives. Of the 22 vectors, 15 are
+server-to-client and are tested: 02, 03, 07–13, 15, 17, 18, 19, 21 and 22. The 7
+client-to-server vectors (01, 04, 05, 06, 14, 16, 20) describe what a server receives,
+and do not apply to a client decoder. The client's encoder (HELLO, NAVIGATE, CLICK and
+the others) belongs to 2.5c.
+
+## Differences from the Python reference
+
+The protocol specification is authoritative. Where the Python codec
+(`refclient/splitweb/protocol.py`) differs from it, the C library follows the
+specification. Differences found:
+
+1. **Charset of quoted text.** The Python describer formats every frame's text with the
+   session's *final* charset, even frames that arrived before a HELLO_ACK changed it.
+   The C test tool uses the charset in force when each frame arrived. No vector
+   exercises this.
+2. **Empty `IMAGE_DATA` chunk.** The Python checker reports an empty chunk only for a
+   registered image. libsplitweb reports it structurally, always (PROTOCOL.md §8.3
+   forbids empty chunks regardless of registration).
+3. **Pixel checks on a short image (Python defect).** When `REGISTER_IMAGE` has a
+   `data_size` smaller than `stride × height`, the Python checker reports the mismatch,
+   registers the image anyway, and its pixel check then reads past the data
+   (`IndexError` in `pixel_problems`). Found by the differential test. libsplitweb
+   reports the mismatch. The pixel checks themselves are 2.5b. The reference is not
+   changed in this stage.
+4. **Object cost totals** are checked at `END_DOCUMENT` in both implementations.
+   PROTOCOL.md says the client detects an excess. Detecting it at the object that
+   crosses the total needs the 2.5b display tree.
+
+## Tests
+
+| Target | What runs |
+|---|---|
+| `make test` (GCC), `make clang` | `build/sw_test`: unit tests for arithmetic and helpers; conformance of the 15 vectors against their filtered `.txt`; every vector fed whole, one byte at a time and in 1 000 random chunkings each; every prefix of every vector (truncation); allocation failure injected at every allocation point; heap budgets from 1 byte up to each vector's peak; strict mode; 3 025 synthetic malformed streams fed three ways each; limit and boundary cases; 1 000 init/release cycles with a leak check (every other run also checks that all memory is freed); resource measurements |
+| `make sanitize` | the same under AddressSanitizer and UndefinedBehaviorSanitizer (Clang), and with GCC's sanitizers |
+| `make fuzz` | builds `build/fuzz_decoder` (libFuzzer, ASan, UBSan) and its seeds. Each input is decoded in checker mode whole, one byte at a time and in random chunks, and the three descriptions must be identical. Strict mode, whole and chunked, must stop at the same byte. The allocator checks that everything is freed with the right size. Run with `build/fuzz_decoder -max_total_time=N build/corpus build/seeds` |
+| `make differential` | `tests/differential.py`: the C description against the Python reference's (deferred lines removed, known differences normalized) on the vectors and seeded mutations. Also accepts a fuzz corpus directory |
+| `make s390x`, `make s390x-run` | static big-endian build of `sw_test`, run under `qemu-s390x` |
+| `make watcom` | OpenWatcom v2: `build/ow/sw_test.exe` (Win32 console, 486, no inline x87) and a 16-bit compile of the library in the small, compact and large models |
+
+`sw_test.exe` embeds the vectors (`tests/gen_vectors.py`), so it needs no files on the
+test machine. It writes its results to standard output, and its exit code is 0 only if
+every test passed.
+
+## Toolchain settings (OpenWatcom)
+
+- `wcc386 -bt=nt -4r -fpc -ox -za -wx -we`. `-4r` targets the 486 instruction set with
+  register calling. `-fpc` sends any floating point through library calls instead of
+  inline x87 (the library has none). `wlink system nt` produces a PE32 console program
+  with subsystem 4.0, which Windows 95 accepts.
+- Checked on the build: the library objects disassemble (`wdis`) to integer instructions
+  of the 386 set only, with no x87 and nothing newer than the 486. The x87-looking
+  bytes in a linear disassembly of the whole executable are jump tables in code
+  segments, not instructions. The executable imports only from `KERNEL32.DLL` and
+  `USER32.DLL` (the C runtime's needs: console, file, heap, code page and
+  exception-handler functions, plus `CharUpperA`).
+- Running on Windows 98 shows the program works on that machine. It does not show 486
+  compatibility. That rests on the compiler target and the disassembly check above.
+
+## Limitations
+
+- **16-bit targets**: `size_t` is 16 bits, so a fragmented payload larger than 65 535
+  bytes cannot be buffered, and the decoder stops with `SW_STOP_NOMEM`. A 16-bit client
+  advertises `max_message` ≤ 65 535 (less the allocator's overhead). The library
+  compiles for 16-bit; the test suite has not run on a 16-bit target.
+- The `on_problem` callback runs on the decoder's stack and must not call `sw_feed` for
+  the same decoder.
+- Checker mode is for tests and tools; a client uses strict mode.

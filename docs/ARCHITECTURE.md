@@ -78,8 +78,10 @@ uses the Python codec, or a binding to libsplitweb.
   never corrupts state. The library reports it as an event (`OUT_OF_MEMORY` for the
   document or image concerned, §9.8 and §10.5 of PROTOCOL.md), keeps what it already
   stored, and gives the backend the `CLIENT_ERROR` to send.
-- **Bounded allocations.** Fixed at session start: one frame buffer of `max_message`
-  bytes, the font table (64 entries) and the image table. Per document: one display tree
+- **Bounded allocations.** Fixed at session start: the font table (64 entries) and the
+  image table. One frame buffer, at most `max_message − 6` bytes: allocated on demand
+  for fragmented payloads and grown without copying, or reserved at session start
+  (D-059). Payloads that arrive whole are decoded in place. Per document: one display tree
   arena, sized from `BEGIN_DOCUMENT.cost`. Per image: one pixel block of `data_size`.
   `IMAGE_DATA` payloads are copied straight into the image block, never through the frame
   buffer. Nothing else grows with page size.
