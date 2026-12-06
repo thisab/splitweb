@@ -1867,3 +1867,27 @@ the backend can tighten them with real metrics. For hit testing, the opaque reco
 layer are what the user sees covering the document, so the rule follows the drawing
 without modelling the browser's hit testing. It needs one pass over the records and no
 allocation.
+
+## D-076 · 2026-12-06 · Frame buffer growth stays exact
+
+**Decision.** The decoder keeps its frame buffer policy unchanged: a payload that is not
+wholly in one input is copied into a buffer grown on demand to exactly the announced
+length, at most `max_message − 6`. The capacity is kept for later messages, and the old
+buffer is freed before the larger one is allocated. Complete payloads and `IMAGE_DATA`
+never use the buffer. `params.reserve` still allocates the buffer at `sw_init`, for
+deterministic tests. No growth increment or other allocation policy is added.
+
+**Alternatives.** A hybrid policy: an initial capacity and fixed growth increments of
+1 or 4 KiB, rounding the required capacity up; full preallocation for every client.
+
+**Rationale.** Measured on the Linux host with the decoder alone, over the five-site
+workload sequence (D-072) at the 4 MiB profile settings, the buffer is needed for
+frames of at most 446 bytes. Exact growth makes 15–94 allocations over the five pages
+(94 with 1-byte reads, 64 with 1460-byte reads, 15 with 8 KiB reads) and holds 350–446
+bytes. A 1 KiB increment would make one allocation and hold 1024 bytes; 4 KiB, one
+and 4096; full preallocation, one and 65 530. Freeing before growing is safe because
+growth happens only on the first byte of a buffered payload, when nothing in the buffer
+is pending, and data passed with an event is valid only until the next call; the
+measured allocator peak equals the buffer peak. The saving of a hybrid policy, a few
+dozen small allocations per five pages, does not justify a new parameter. It is to be
+reconsidered only if measurements show allocation cost or heap fragmentation to matter.
