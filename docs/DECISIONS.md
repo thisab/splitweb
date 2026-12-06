@@ -2085,3 +2085,33 @@ image cache; HTTP in the client.
 **Rationale.** The server already holds the browser session, so it is the only place
 that can fetch a file the way the page would. Credits let documents keep flowing while
 the disk or the user is slow, and bound what is in flight without a client buffer.
+
+## D-082 · 2026-12-06 · Win32 client: narrow bands and screen read-back in tests
+
+**Decision.**
+- **Narrow bands.** When the drawing-buffer cap (D-079) holds fewer than 16 rows of the
+  screen width, the band is 16 rows tall and narrower than the screen, its width
+  rounded down to a multiple of 8 pixels (at least 64). `WM_PAINT` and the test
+  screenshots tile the update rectangle horizontally as well as vertically. At 32 bits
+  per pixel on a 1280-pixel screen, the 64 KiB cap of the 2 MiB profile gives a
+  1024 × 16 band instead of a 1280 × 16 band of 80 KiB.
+- **Screen read-back.** The test mode's window checks (`wshot`, `compare`) first test
+  whether the display can be read back: a viewport pixel is written, read and
+  restored. Where it cannot, the checks are logged as skipped, counted in the result
+  line, and are not failures. Rendering is then verified on offscreen screenshots of
+  the same drawing code, checked against the expected pixels of the generated scenes.
+
+**Alternatives.** A band of the screen width whatever the cap (exceeds the cap at small
+caps and wide screens); a minimum band height below 16 rows (more GDI calls per paint
+for each record drawn); failing the window checks on such displays (the display driver
+of the physical test machine reads back black from `GetPixel` and no drawn content
+through `BitBlt` from the screen, so every comparison failed though the window was
+visible and in the foreground).
+
+**Rationale.** The cap is the memory bound promised by the profile and holds at every
+screen width. Screenshots taken through bands of 1280 × 204, 1024 × 16 and 256 × 16
+pixels on the physical test machine are byte-identical, which also checks text and
+images crossing band edges in both directions. Comparison of the window with the
+offscreen rendering remains available on displays that can be read back; the paths it
+would cover, the final copy to the window and later `ScrollWindowEx`, need another
+check where it is not.
