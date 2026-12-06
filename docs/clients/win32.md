@@ -203,7 +203,10 @@ scrollbars; a status strip with the load state, the link under the cursor, error
 download area. Every document coordinate is relative to the viewport. Keyboard:
 Alt+D or F6 for the address bar, F5 Reload, Esc Stop, Alt+Left and Alt+Right for Back
 and Forward. The address bar accepts at most 2 048 bytes after conversion to
-windows-1252, and rejects, never truncates or replaces, what it cannot send.
+windows-1252, and rejects, never truncates or replaces, what it cannot send. An address
+without a scheme is accepted and sent as typed; the server adds the scheme, `https://`
+first (D-085). In local fixture mode it is looked up as typed, then with `https://`, then
+with `http://`.
 
 ## Memory
 

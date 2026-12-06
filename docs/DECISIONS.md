@@ -2168,3 +2168,40 @@ workload page walked about 2 400 records per band, 59 770 culled per paint, and 
 with the list it culls 3 850 and takes 4.7 ms. A walk of the whole document per paint
 remains, about 2 to 3 ms for the densest page; an index would remove it, and is left
 until a measurement on slower hardware asks for it.
+
+## D-085 · 2026-12-06 · Win32 client: addresses without a scheme, fixture URLs, page fixture
+
+**Decision.**
+- **Addresses without a scheme.** An address typed without a scheme (`name://` with RFC
+  3986 scheme characters) is accepted. In network mode the client sends it in `NAVIGATE`
+  as typed, after the D-078 conversion; the server adds the scheme (PROTOCOL.md §10.2),
+  trying `https://` first and leaving redirects and any fallback to `http://` to the
+  browser engine. An address with an explicit scheme is sent unchanged. Path, query and
+  fragment are never altered. The client never contacts a website itself. In local
+  fixture mode the same order is applied to the fixture table: an exact match, then
+  `https://` + address, then `http://` + address.
+- **Fixture URLs.** Each scene fixture's `BEGIN_DOCUMENT` carries the URL the INI file
+  maps to it, so the address bar shows that URL after loading and Reload opens the same
+  fixture. (The generator previously gave every scene `http://scene.invalid/`.) The
+  multi-document workload streams keep the per-site URLs of their documents.
+- **Page fixture.** `S09.BIN` (`http://scene.invalid/page`) is a synthetic web page
+  for visual and usability checks: header, a STICKY navigation bar, headings,
+  paragraphs, pictures, a sidebar, links to the other fixtures and a footer. Its text
+  advances come from fonts metric-compatible with Arial and Times New Roman (the
+  Liberation fonts, already a recorded tool dependency) read from their TrueType tables.
+- **Workload appearance.** The 2.5b workload generator places objects for counts, sizes
+  and cost only. In dense profiles its text runs overlap in a diagonal column (wikipedia:
+  one run every 6.9 rows, x advancing one pixel per object, fonts of 11 to 21 px). The
+  client draws these streams as sent; the generator and its profiles are unchanged, so
+  the 2.5b and 2.5c measurements stay comparable, and the behaviour is documented in the
+  generator.
+
+**Alternatives.** Adding `https://` in the client (the protocol leaves the scheme to the
+server, which can fall back); laying out the workload text legibly (would change the
+streams the recorded measurements used); replaying extracted site content (not
+synthetic, and copyrighted).
+
+**Rationale.** The server holds the browser engine, so it is the only place that can
+choose between schemes and follow redirects. A fixture that advertises another URL made
+the address bar and Reload disagree. The workloads measure memory and drawing load; a
+legible page is a separate need, met by one small fixture.

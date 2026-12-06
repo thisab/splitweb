@@ -172,13 +172,48 @@ static int find_fixture(const char *url, char *file)
     return -1;
 }
 
+/* Whether an address starts with a scheme and "//" (RFC 3986 scheme
+ * characters), as in http://, https:// or ftp://. */
+static int has_scheme(const char *u)
+{
+    int i = 0;
+    if (!((u[0] >= 'a' && u[0] <= 'z') || (u[0] >= 'A' && u[0] <= 'Z')))
+        return 0;
+    while ((u[i] >= 'a' && u[i] <= 'z') || (u[i] >= 'A' && u[i] <= 'Z') || (u[i] >= '0' && u[i] <= '9')
+           || u[i] == '+' || u[i] == '-' || u[i] == '.')
+        i++;
+    return u[i] == ':' && u[i + 1] == '/' && u[i + 2] == '/';
+}
+
+/* Opens the fixture of an address (D-085). An address with a scheme must
+ * match a fixture exactly. One without is looked up as https:// and then
+ * http://, the order a server would try; path, query and fragment are kept
+ * as typed. In network mode the address will be sent as typed, and the
+ * server adds the scheme (PROTOCOL.md §10.2). */
 int sww_navigate(const char *url)
 {
+    static char full[SWW_URL_MAX + 9];
     char file[MAX_PATH];
-    if (find_fixture(url, file) < 0) {
+    const char *found = 0;
+    if (find_fixture(url, file) >= 0) {
+        found = url;
+    } else if (!has_scheme(url) && lstrlenA(url) <= SWW_URL_MAX) {
+        lstrcpyA(full, "https://");
+        lstrcpyA(full + 8, url);
+        if (find_fixture(full, file) >= 0 && lstrlenA(full) <= SWW_URL_MAX) {
+            found = full;
+        } else {
+            lstrcpyA(full, "http://");
+            lstrcpyA(full + 7, url);
+            if (find_fixture(full, file) >= 0 && lstrlenA(full) <= SWW_URL_MAX)
+                found = full;
+        }
+    }
+    if (!found) {
         sww_status("No local fixture for %s (local fixture mode).", url);
         return 0;
     }
+    url = found;
     lstrcpyA(G.url, url);
     if (!doc_open(file, url))
         return 0;

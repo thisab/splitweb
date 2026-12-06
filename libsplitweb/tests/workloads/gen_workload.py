@@ -9,7 +9,13 @@ Each name in the sequence is one document: a reference-site profile from profile
 or a synthetic workload (SYNTHETIC below). The stream starts with the server preamble and
 a HELLO_ACK, then one document per name, in order.
 
-Text and pixels are synthetic: only the dimensions come from the profiles. By default
+Text and pixels are synthetic: only the dimensions come from the profiles. Objects are
+placed for counts, sizes and cost, not for appearance: the k-th object of a kind sits at
+y = k * doc_height / count, and at an x that grows by one pixel per object id, in fonts of
+11 to 21 px. Where the profile has many text runs (wikipedia: 2 122 runs in 14 682 rows,
+one every 6.9 rows), the runs pile up in an overlapping diagonal column when drawn. That
+is the stream, drawn as sent, not a rendering defect; for visual checks the Win32 client
+has a synthetic page fixture (client-win32/tests/gen_scenes.py). By default
 the generator behaves as a server that adapts to the client's limits: it truncates a
 document whose cost exceeds document_budget by cutting it at a height (TRUNCATED flag),
 frees cached images it no longer needs before registering more, omits an image that

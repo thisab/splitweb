@@ -17,6 +17,7 @@
  *   type TEXT         the address bar, then Enter (\xHH: a byte)
  *   typelen N         an address of N bytes in the address bar, then Enter
  *   status TEXT       the status strip must contain TEXT
+ *   address TEXT      the address bar must show exactly TEXT
  *   shadow            keep a shadow of the window: every copy to it, and
  *                     every scroll, mirrored in a bitmap (D-083)
  *   scrollmode full|copy  scroll by full repaint, or by ScrollWindowEx
@@ -632,6 +633,14 @@ static void run(char *line)
         SendMessageA(G.addr, WM_KEYDOWN, VK_RETURN, 0);
         doc_feed(1);
         UpdateWindow(G.view);
+    } else if (!lstrcmpA(cmd, "address")) {
+        /* the address bar must show exactly TEXT */
+        static char shown[SWW_EDIT_MAX + 1];
+        GetWindowTextA(G.addr, shown, sizeof(shown));
+        if (lstrcmpA(shown, p)) {
+            log_line("address: shows %s", shown);
+            fail("address: the address bar does not show the expected address");
+        }
     } else if (!lstrcmpA(cmd, "status")) {
         /* the status strip must contain TEXT */
         if (!strstr(G.status_text, p))

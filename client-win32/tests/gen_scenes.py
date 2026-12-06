@@ -4,7 +4,10 @@ Usage: python3 gen_scenes.py OUTDIR
 
 Writes into OUTDIR (flat, 8.3 names, for the test runner):
 - synthetic scene streams S01.BIN ... (server-to-client, with preamble), built with the
-  reference encoder (refclient/splitweb/protocol.py);
+  reference encoder (refclient/splitweb/protocol.py), and S09.BIN, a synthetic web page
+  (header, navigation, headings, paragraphs, pictures, sidebar, footer) for visual and
+  usability checks, with advances from fonts metric-compatible with Arial and Times New
+  Roman (Liberation, where installed; SW_FONT_DIR to point elsewhere);
 - the 2.5b workload streams for the 2, 4 and 8 MiB profiles (gen_workload.py, D-072);
 - SPLITWEB.INI, whose [fixtures] section maps URLs to the streams;
 - test scripts T*.TXT for the client's test mode (TS.TXT: scrolling by copy);
@@ -12,12 +15,13 @@ Writes into OUTDIR (flat, 8.3 names, for the test runner):
   check_shots.py.
 
 Scenes are synthetic: they test drawing rules (rounding, borders, clipping, text pieces,
-image formats and orientation, layers, scrolling, large coordinates) and are not pages.
+image formats and orientation, layers, scrolling, large coordinates); only S09 imitates a page.
 Expected colors use only 0 and 255 components or static grays, so that they survive the
 display's color depth. Every scene stream except the malformed one is checked with the
 reference decoder: it must have no problems.
 """
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -56,7 +60,7 @@ class Stream:
     def frame(self, m):
         self.out += P.encode_frame(m)
 
-    def document(self, w, h, objects, bg=WHITE, title=b"scene", url=b"http://scene.invalid/"):
+    def document(self, w, h, objects, url, bg=WHITE, title=b"scene"):
         self.rev += 1
         objs = [o for o in objects if o["op"] in (P.RECT, P.TEXT, P.DRAW_IMAGE, P.INTERACTIVE_REGION, P.LAYER)]
         for i, o in enumerate(objs):
@@ -202,7 +206,7 @@ def scene_rects(shots):
         rect(20, 1150, 600, 30, BLUE),                           # near the bottom
         rect(600, 300, 190, 40, GREEN),                          # right edge: needs panning at 640
     ]
-    s.document(800, 1200, objs, title=b"rects")
+    s.document(800, 1200, objs, title=b"rects", url=b"http://scene.invalid/rects")
     sh = []
     for sy, sx, name in ((0, 0, "R0"), (800, 0, "R1"), (0, 160, "R2")):
         def at(x, y, c):
@@ -258,7 +262,7 @@ def scene_text(shots):
     for k in range(40):
         objs += [text(fid, 10, y + 18 * k, b"line %d of the second part" % k,
                       widths(b"line %d of the second part" % k, 13))]
-    s.document(800, y + 18 * 40 + 40, objs, title=b"text")
+    s.document(800, y + 18 * 40 + 40, objs, title=b"text", url=b"http://scene.invalid/text")
     shots.add("T0", [P_ink(8, 15, 400, 36, WHITE, 40),
                      P_all(115, clip_y - 14, 400, clip_y + 5, WHITE),
                      P_ink(10, clip_y - 14, 110, clip_y + 4, WHITE, 30),
@@ -283,7 +287,8 @@ def scene_images(shots, fmt, tag):
     # a tall image, drawn 1:1 across the first screen
     iid2, frames2 = s.image(8, 600, lambda x, y: RED if y < 300 else BLUE)
     objs += frames2 + [draw(iid2, 500, 20, 8, 600)]
-    s.document(800, 1000, objs, title=b"images " + fmt.encode())
+    s.document(800, 1000, objs, title=b"images " + fmt.encode(),
+               url=b"http://scene.invalid/images-" + fmt.encode())
     def quad(x, y, w, h, c=None):
         return [P_px(x + w // 4, y + h // 4, RED), P_px(x + 3 * w // 4, y + h // 4, GREEN),
                 P_px(x + w // 4, y + 3 * h // 4, BLUE), P_px(x + 3 * w // 4, y + 3 * h // 4, YELLOW)]
@@ -317,7 +322,7 @@ def scene_layers(shots):
     # STICKY bar at 600..630, sticks at 40, contained until 1500
     objs.append(layer(1001, 0, 600, 800, 30, 2, sticky_top=40, limit_bottom=1500))
     objs.append(rect(0, 600, 800, 30, RED, parent=1001))
-    s.document(800, 3000, objs, title=b"layers")
+    s.document(800, 3000, objs, title=b"layers", url=b"http://scene.invalid/layers")
 
     def sticky_y(sy):
         shift = min(max(sy + 40 - 600, 0), max(0, 1500 - 630))
@@ -354,7 +359,7 @@ def scene_tall(shots):
                                                  (40000, MAGENTA), (65600, CYAN), (99900, BLACK))]
     iid, frames = s.image(8, 40000, lambda x, y: RED if y < 20000 else BLUE)
     objs = frames + objs + [draw(iid, 300, 20000, 8, 40000), draw(iid, 400, 20000, 16, 80000)]
-    s.document(800, 100000, objs, title=b"tall")
+    s.document(800, 100000, objs, title=b"tall", url=b"http://scene.invalid/tall")
     pts = {"H0": 0, "H1": 32600, "H2": 39900, "H3": 65500, "H4": 99600}
     exp = {
         "H0": [P_px(100, 120, RED)],
@@ -373,11 +378,243 @@ def scene_tall(shots):
     return s.out, script
 
 
+# ------------------------------------------------------------------ the page
+
+# Advances for the page scene come from fonts metric-compatible with the
+# client's faces (Liberation Sans and Serif: Arial and Times New Roman widths),
+# read from their hmtx and cmap tables; without them, widths() above. Neither
+# is a measurement of the Windows fonts (milestone 2.5d).
+FONT_DIR = Path(os.environ.get("SW_FONT_DIR", "/usr/share/fonts/truetype/liberation"))
+TTF = {1: "LiberationSans-Regular.ttf", 2: "LiberationSans-Bold.ttf", 3: "LiberationSans-Italic.ttf",
+       5: "LiberationSerif-Regular.ttf", 6: "LiberationSerif-Bold.ttf", 7: "LiberationSerif-Italic.ttf"}
+_metrics = {}
+
+
+def ttf_metrics(face):
+    """(units per em, {code point: advance in font units}) or None."""
+    if face in _metrics:
+        return _metrics[face]
+    path = FONT_DIR / TTF.get(face, "")
+    m = None
+    if face in TTF and path.exists():
+        d = path.read_bytes()
+        n = struct.unpack_from(">H", d, 4)[0]
+        tab = {d[12 + 16 * i:16 + 16 * i].decode("latin-1"): struct.unpack_from(">I", d, 20 + 16 * i)[0]
+               for i in range(n)}
+        upm = struct.unpack_from(">H", d, tab["head"] + 18)[0]
+        nhm = struct.unpack_from(">H", d, tab["hhea"] + 34)[0]
+        hm = [struct.unpack_from(">H", d, tab["hmtx"] + 4 * i)[0] for i in range(nhm)]
+        c = tab["cmap"]
+        cmap = {}
+        for i in range(struct.unpack_from(">H", d, c + 2)[0]):
+            plat, enc, off = struct.unpack_from(">HHI", d, c + 4 + 8 * i)
+            if (plat, enc) != (3, 1) or struct.unpack_from(">H", d, c + off)[0] != 4:
+                continue
+            t = c + off
+            seg = struct.unpack_from(">H", d, t + 6)[0] // 2
+            ends, starts = t + 14, t + 16 + 2 * seg
+            deltas, ranges = starts + 2 * seg, starts + 4 * seg
+            for k in range(seg):
+                e, st = struct.unpack_from(">H", d, ends + 2 * k)[0], struct.unpack_from(">H", d, starts + 2 * k)[0]
+                de, ro = struct.unpack_from(">h", d, deltas + 2 * k)[0], struct.unpack_from(">H", d, ranges + 2 * k)[0]
+                for cp in range(st, min(e, 0x2122) + 1):
+                    if ro == 0:
+                        g = (cp + de) & 0xFFFF
+                    else:
+                        g = struct.unpack_from(">H", d, ranges + 2 * k + ro + 2 * (cp - st))[0]
+                        g = (g + de) & 0xFFFF if g else 0
+                    cmap[cp] = hm[min(g, nhm - 1)]
+            break
+        m = (upm, cmap)
+    _metrics[face] = m
+    return m
+
+
+def advances(face, size, s):
+    m = ttf_metrics(face)
+    if not m:
+        return widths(s, size)
+    upm, cmap = m
+    return [round(cmap.get(ord(ch), upm // 2) * size / upm * 4) / 4 for ch in s.decode("cp1252")]
+
+
+def wrap(face, size, s, width):
+    """Lines of s (windows-1252 bytes) that fit width, broken at spaces."""
+    lines, cur = [], b""
+    for w in s.split(b" "):
+        cand = cur + b" " + w if cur else w
+        if cur and sum(advances(face, size, cand)) > width:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = cand
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def landscape(w, h, hue):
+    """A small procedural picture: sky, sun, hills, water."""
+    def pixel(x, y):
+        if (x - w * 0.75) ** 2 + (y - h * 0.3) ** 2 < (h * 0.12) ** 2:
+            return (255, 220, 80)
+        hill = h * 0.55 + h * 0.12 * ((x * 7 // w) % 2) - (x % (w // 3)) * h * 0.1 / (w // 3)
+        if y > h * 0.8:
+            return (40, 90 + (y % 4) * 10, 160)
+        if y > hill:
+            return (60 + hue, 140 - hue // 2, 60)
+        t = y / h
+        return (int(120 + 100 * t), int(170 + 70 * t), 255)
+    return pixel
+
+
+PAGE_URL = b"http://scene.invalid/page"
+PAGE_TEXT = [
+    (b"h2", b"About this page"),
+    (b"p", b"This page is synthetic. It was written for the visual check of the Windows 98 "
+           b"client: a header, navigation, headings, paragraphs, pictures, a sidebar and a "
+           b"footer, laid out the way a simple website would be. Nothing on it comes from a "
+           b"real site, and the server that will send real pages is not involved."),
+    (b"p", b"The text uses the faces the client declares. Its advances are those of fonts "
+           b"with the same widths as Arial and Times New Roman, so words should look evenly "
+           b"spaced; small differences of a pixel are expected until the client\x92s own font "
+           b"metrics are measured."),
+    (b"img", 0),
+    (b"cap", b"Figure 1. A generated landscape, 360 \xd7 180 pixels, drawn 1:1."),
+    (b"h2", b"Characters of windows-1252"),
+    (b"p", b"Accented letters (caf\xe9, na\xefve, Bj\xf6rk, S\xe3o Paulo, \xc5ngstr\xf6m), "
+           b"\x93curly quotes\x94, an em dash \x97 like this \x97, the euro sign (\x80 12,50), "
+           b"\xa9 and \xae, fractions such as \xbd and \xbe, and the section sign \xa7 all "
+           b"belong to the session charset and are drawn by the client\x92s fonts."),
+    (b"h2", b"Scrolling and layers"),
+    (b"p", b"The grey navigation bar under the header is a STICKY layer: it scrolls with the "
+           b"page until it reaches the top of the viewport, then stays there. Everything "
+           b"else scrolls normally. Scroll slowly and quickly, with the wheel, the arrow "
+           b"keys and the scrollbar, and watch for strips that are not repainted, smeared "
+           b"copies of the bar, or flicker."),
+    (b"p", b"Make the window narrower than 800 pixels to get the horizontal scrollbar; the "
+           b"sidebar on the right then pans into view."),
+    (b"img", 1),
+    (b"cap", b"Figure 2. The same picture scaled to 240 \xd7 120 pixels by the client."),
+    (b"h2", b"Links"),
+    (b"p", b"The links in the navigation bar, in the sidebar and in the footer lead to the "
+           b"other local fixtures. Their target appears in the status strip when the pointer "
+           b"is over them. In local fixture mode Back and Forward are disabled: the server "
+           b"will own the history."),
+    (b"h2", b"A longer section"),
+] + [(b"p", b"Paragraph %d. " % k + b"Lorem-free filler for scrolling: the quick brown fox "
+           b"jumps over the lazy dog, while five boxing wizards jump quickly and a wizard\x92s "
+           b"job is to vex chumps quickly in fog. Sphinx of black quartz, judge my vow.")
+     for k in range(1, 9)]
+
+
+def scene_page():
+    s = Stream()
+    objs, pre = [], []
+
+    def font(face, size, deco=0):
+        fid, f = s.font(face, size, deco)
+        pre.extend(f)
+        return fid
+
+    def line(face, size, x, base, txt, color=BLACK, deco=0, parent=0):
+        objs.append(text(font(face, size, deco), x, base, txt, advances(face, size, txt), color,
+                         parent=parent))
+        return sum(advances(face, size, txt))
+
+    W, NAVY, LIGHT, LINK = 800, (31, 58, 95), (238, 240, 244), (0, 51, 153)
+    iid, f = s.image(360, 180, landscape(360, 180, 40))
+    pre.extend(f)
+    small, f = s.image(100, 100, landscape(100, 100, 90))
+    pre.extend(f)
+    # header
+    objs.append(rect(0, 0, W, 64, NAVY))
+    line(6, 28, 20, 42, b"The Splitweb Gazette", WHITE)
+    line(3, 13, 22, 58, b"A synthetic page for checking the Windows 98 client", (200, 210, 230))
+    # main column
+    mx, mw, y = 20, 500, 140
+    line(6, 30, mx, y, b"A page for the visual check")
+    y += 24
+    line(3, 12, mx, y, b"6 December 2026 \x97 synthetic content, local fixture", GRAY)
+    y += 16
+    for kind, v in PAGE_TEXT:
+        if kind == b"h2":
+            y += 22
+            line(2, 20, mx, y + 18, v, NAVY)
+            objs.append(rect(mx, y + 26, mw, 1, (190, 196, 210)))
+            y += 38
+        elif kind == b"p":
+            for ln in wrap(5, 16, v, mw):
+                y += 22
+                line(5, 16, mx, y, ln)
+            y += 12
+        elif kind == b"img":
+            y += 6
+            if v == 0:
+                objs.append(draw(iid, mx, y, 360, 180))
+                objs.append(rect(mx, y, 360, 180, None, borders=[(1, 1, GRAY)] * 4))
+                y += 180
+            else:
+                objs.append(draw(iid, mx + 60, y, 240, 120))
+                y += 120
+        elif kind == b"cap":
+            y += 18
+            line(3, 13, mx, y, v, (80, 80, 80))
+            y += 12
+    main_end = y + 30
+    # sidebar
+    sx, sw, sy = 560, 220, 120
+    box_top = sy
+    objs.append(rect(sx, box_top, sw, 470, LIGHT, borders=[(1, 1, (190, 196, 210))] * 4))
+    line(2, 16, sx + 14, sy + 30, b"In this issue", NAVY)
+    sy += 44
+    for label, href in ((b"Rectangles and borders", b"http://scene.invalid/rects"),
+                        (b"Fonts and characters", b"http://scene.invalid/text"),
+                        (b"PAL8 pictures", b"http://scene.invalid/images-pal8"),
+                        (b"RGB888 pictures", b"http://scene.invalid/images-rgb888"),
+                        (b"Fixed and sticky layers", b"http://scene.invalid/layers")):
+        sy += 22
+        w = line(1, 14, sx + 14, sy, label, LINK, deco=1)
+        objs.append(region(sx + 12, sy - 15, w + 4, 20, href))
+    sy += 24
+    objs.append(draw(small, sx + 60, sy, 100, 100))
+    sy += 100
+    for ln in wrap(1, 13, b"The sidebar is a second column: its text wraps to 192 pixels and its "
+                          b"links are underlined.", sw - 28):
+        sy += 18
+        line(1, 13, sx + 14, sy, ln, (60, 60, 60))
+    # footer
+    fy = max(main_end, box_top + 480)
+    objs.append(rect(0, fy, W, 90, (52, 56, 64)))
+    line(1, 13, 20, fy + 30, b"\xa9 2026 Splitweb test fixtures. Synthetic content for the "
+                             b"Windows 98 client.", (220, 220, 220))
+    x = 20
+    for label, href in ((b"Top of the page", PAGE_URL), (b"Rectangles", b"http://scene.invalid/rects"),
+                        (b"Text", b"http://scene.invalid/text")):
+        w = line(1, 13, x, fy + 58, label, (150, 190, 255), deco=1)
+        objs.append(region(x - 2, fy + 44, w + 4, 20, href))
+        x += w + 24
+    # sticky navigation bar, last in paint order: it covers the page under it
+    nav = 1000
+    objs.append(layer(nav, 0, 64, W, 30, 2, sticky_top=0, limit_bottom=fy + 90))
+    objs.append(rect(0, 64, W, 30, (200, 204, 212), borders=[(0, 0, BLACK), (0, 0, BLACK),
+                                                             (1, 1, (150, 150, 160)), (0, 0, BLACK)],
+                     parent=nav))
+    x = 20
+    for label, href in ((b"Home", PAGE_URL), (b"Text", b"http://scene.invalid/text"),
+                        (b"Pictures", b"http://scene.invalid/images-rgb555"),
+                        (b"Layers", b"http://scene.invalid/layers"), (b"Long page", b"http://scene.invalid/tall")):
+        w = line(2, 14, x, 84, label, LINK, parent=nav)
+        objs.append(region(x - 4, 66, w + 8, 26, href, parent=nav))
+        x += w + 28
+    s.document(W, fy + 90, pre + objs, url=PAGE_URL, title=b"The Splitweb Gazette (synthetic page)")
+    return s.out
+
 def scene_broken():
     """A document whose fourth object repeats an object id: a violation."""
     s = Stream()
     objs = [rect(10, 10, 100, 100, RED), rect(120, 10, 100, 100, GREEN), rect(230, 10, 100, 100, BLUE)]
-    s.document(800, 600, objs, title=b"before")
+    s.document(800, 600, objs, title=b"before", url=b"http://scene.invalid/broken")
     s.rev += 1
     s.frame({"op": P.BEGIN_DOCUMENT, "revision": s.rev, "width": px(800), "height": px(600),
              "background": WHITE, "flags": 0, "cost": 96, "url": b"http://scene.invalid/broken",
@@ -426,6 +663,7 @@ def main():
     d, sc_h = scene_tall(shots)
     add("http://scene.invalid/tall", "S07.BIN", d)
     add("http://scene.invalid/broken", "S08.BIN", scene_broken(), ok=False)
+    add("http://scene.invalid/page", "S09.BIN", scene_page())
 
     # the 2.5b workloads (D-072), as the libsplitweb Makefile generates them
     gen = ROOT / "libsplitweb" / "tests" / "workloads" / "gen_workload.py"
@@ -446,7 +684,9 @@ def main():
     common = ["info", f"size {VW} {VH}", "mem start"]
     # T1 keeps a shadow of the window (D-083): its compares check the copy to
     # the window even where the display cannot be read back
-    scripts["T1.TXT"] = (common + ["shadow"] + sc_r + sc_t + sc_i + sc_l + sc_h
+    sc_p = ["go http://scene.invalid/page", "compare", "scrollby 37", "compare", "scrollby 300",
+            "compare", "pan 160", "compare", "pan 0"]
+    scripts["T1.TXT"] = (common + ["shadow"] + sc_r + sc_t + sc_i + sc_l + sc_h + sc_p
                          + ["go http://scene.invalid/broken", "expect ok", "next", "expect fatal",
                             "shot B0.BMP", "mem scenes", "cycle 20 http://scene.invalid/images-rgb555",
                             "quit"])
@@ -498,6 +738,12 @@ def main():
         "typelen 2049", "status too long: 2049 bytes",
         "typelen 4095", "status too long",
         "type http://scene.invalid/text", "status Done: local fixture",
+        "address http://scene.invalid/text",
+        # without a scheme: https:// then http:// (D-085); a scheme is kept as typed
+        "type scene.invalid/rects", "status Done: local fixture", "address http://scene.invalid/rects",
+        "type   scene.invalid/page ", "status Done: local fixture", "address http://scene.invalid/page",
+        "type https://scene.invalid/rects", "status No local fixture for https://scene.invalid/rects",
+        "type scene.invalid/rects?a=1#b", "status No local fixture for scene.invalid/rects?a=1#b",
         "quit"]
     for name, lines in scripts.items():
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
