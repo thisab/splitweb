@@ -12,7 +12,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2 | Server | in progress: positioning accuracy and fingerprint done (D-046 to D-049) |
 | 2.5a | libsplitweb: framing, decoding and structural validation | completed (physical Windows 98 SE run and big-endian run passed; `docs/BENCHMARKS.md`) |
 | 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
-| 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | in progress: phase A accepted, phase B built (under review) |
+| 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | in progress: phases A and B accepted; phase C specification under review |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
@@ -155,8 +155,8 @@ acceptance for the stage (D-078):
   `NAVIGATE`, `BACK`, `CLICK`, `RESIZE`, `PING` and `PONG`; `tools/synthetic/`, a
   synthetic workload server that produces documents of chosen size and composition
   without Chromium.
-  *Status:* built and validated on the physical Windows 98 SE machine (D-086,
-  `docs/BENCHMARKS.md`); awaiting review.
+  *Status:* accepted (D-086, `docs/BENCHMARKS.md`), validated on the physical
+  Windows 98 SE machine, with the synthetic server's documented limitations.
 - **Phase C, protocol 1.1.** Once its specification is reviewed (D-080): the
   NAVIGATION_CONTROLS feature (Forward, Reload, Stop) and DOWNLOADS (D-081), with the
   save dialog, progress and cancellation, tested against the synthetic server, including
