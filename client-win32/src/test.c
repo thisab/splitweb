@@ -11,9 +11,14 @@
  *   next              read the next document of the fixture
  *   scroll Y | scrollby DY | pan X
  *   shot NAME         the viewport rendered offscreen, as NAME (24-bit BMP)
- *   wshot NAME        the viewport as the screen shows it, as NAME
- *   compare           the screen against an offscreen rendering, pixel by
- *                     pixel; a difference is a failure
+ *   wshot NAME        the viewport as the window shows it, as NAME: from the
+ *                     screen, or from the shadow where the screen cannot be
+ *                     read back
+ *   shadow            keep a shadow of the window: every copy to it, and
+ *                     every scroll, mirrored in a bitmap (D-083)
+ *   scrollmode full|copy  scroll by full repaint, or by ScrollWindowEx
+ *   compare           the window (screen or shadow) against an offscreen
+ *                     rendering, pixel by pixel; a difference is a failure
  *   paint N           time N full repaints of the viewport
  *   scrolltime N DY   time N scrolls of DY rows, each repainted
  *   click X Y         hit test and click at a viewport pixel
@@ -124,7 +129,7 @@ void test_info(void)
     log_line("info: physical memory %lu KiB, available %lu KiB (system-wide)",
              (unsigned long)(ms.dwTotalPhys / 1024), (unsigned long)(ms.dwAvailPhys / 1024));
     log_line("info: faces declared %d; band %dx%d at %d bits", G.faces, G.band_w, G.band_h, G.bpp);
-    log_line("info: screen read-back %s", screen_readable() ? "yes" : "no (wshot and compare are skipped)");
+    log_line("info: screen read-back %s", screen_readable() ? "yes" : "no (wshot and compare use the shadow, if any)");
 }
 
 /* Committed pages below 2 GiB (the private arena on Windows 9x), from
@@ -229,23 +234,103 @@ static int band_rows(sw_u8 *buf, int n)
     return ok;
 }
 
-/* The area x, y, w x n of the viewport (w <= band width) into the band:
- * rendered, or copied from the screen. */
-static void fill_band(int x, int y, int w, int n, int from_screen)
+/* Where a window shot comes from. */
+#define SRC_RENDER 0  /* the drawing code, offscreen */
+#define SRC_SCREEN 1  /* the screen */
+#define SRC_SHADOW 2  /* the shadow: what the window was given (D-083) */
+
+/* The area x, y, w x n of the viewport (w <= band width) into the band. */
+static void fill_band(int x, int y, int w, int n, int src)
 {
     RECT a;
     a.left = x;
     a.top = y;
     a.right = x + w;
     a.bottom = y + n;
-    if (from_screen) {
+    if (src == SRC_SCREEN) {
         HDC dc = GetDC(G.view);
         SetViewportOrgEx(G.memdc, -a.left, -a.top, NULL);
         BitBlt(G.memdc, a.left, a.top, w, n, dc, a.left, a.top, SRCCOPY);
         ReleaseDC(G.view, dc);
+    } else if (src == SRC_SHADOW) {
+        SetViewportOrgEx(G.memdc, -a.left, -a.top, NULL);
+        BitBlt(G.memdc, a.left, a.top, w, n, G.shadow_dc, a.left, a.top, SRCCOPY);
     } else {
         draw_area(&a);
     }
+}
+
+/* ---------------------------------------------------------------- shadow */
+
+static void shadow_free(void)
+{
+    if (!G.shadow_dc)
+        return;
+    SelectObject(G.shadow_dc, G.shadow_old);
+    gdi_delete(G.shadow);
+    DeleteDC(G.shadow_dc);
+    G.gdi_live--;
+    G.shadow_dc = 0;
+    G.shadow = 0;
+}
+
+/* A bitmap of the viewport's size that receives every copy draw_paint makes
+ * to the window, and is moved like the window when it scrolls. It starts
+ * magenta: what no paint reached stays visible. */
+static int shadow_make(void)
+{
+    HDC screen = GetDC(NULL);
+    RECT r;
+    shadow_free();
+    G.shadow_dc = CreateCompatibleDC(screen);
+    if (G.shadow_dc) {
+        G.gdi_live++;
+        G.gdi_created++;
+        if (G.gdi_live > G.gdi_peak)
+            G.gdi_peak = G.gdi_live;
+        G.shadow = (HBITMAP)gdi_new(CreateCompatibleBitmap(screen, G.vw, G.vh));
+    }
+    ReleaseDC(NULL, screen);
+    if (!G.shadow_dc || !G.shadow) {
+        if (G.shadow_dc) {
+            DeleteDC(G.shadow_dc);
+            G.gdi_live--;
+            G.shadow_dc = 0;
+        }
+        return 0;
+    }
+    G.shadow_old = (HBITMAP)SelectObject(G.shadow_dc, G.shadow);
+    G.shadow_w = G.vw;
+    G.shadow_h = G.vh;
+    r.left = r.top = 0;
+    r.right = G.vw;
+    r.bottom = G.vh;
+    SetBkColor(G.shadow_dc, RGB(255, 0, 255));
+    ExtTextOutA(G.shadow_dc, 0, 0, ETO_OPAQUE, &r, NULL, 0, NULL);
+    InvalidateRect(G.view, NULL, FALSE);
+    UpdateWindow(G.view);
+    return 1;
+}
+
+void test_mirror_scroll(int dx, int dy)
+{
+    ScrollDC(G.shadow_dc, dx, dy, NULL, NULL, NULL, NULL);
+}
+
+void test_release(void)
+{
+    shadow_free();
+}
+
+/* The source of window checks: the screen where it can be read back,
+ * else the shadow if there is one of the viewport's size, else none (-1). */
+static int window_source(void)
+{
+    if (screen_readable())
+        return SRC_SCREEN;
+    if (G.shadow_dc && G.shadow_w == G.vw && G.shadow_h == G.vh)
+        return SRC_SHADOW;
+    return -1;
 }
 
 /* Width of the tile that starts at x: the band is narrower than the viewport
@@ -255,7 +340,7 @@ static int tile_w(int x)
     return G.vw - x < G.band_w ? G.vw - x : G.band_w;
 }
 
-static int shot(const char *name, int from_screen)
+static int shot(const char *name, int src)
 {
     sw_u8 hdr[54];
     unsigned long st = stride24(G.vw), bst = stride24(G.band_w), size;
@@ -265,7 +350,7 @@ static int shot(const char *name, int from_screen)
     int y, ok = 1, rows = G.band_h < 64 ? G.band_h : 64;
     if (G.vw <= 0 || G.vh <= 0)
         return 0;
-    if (from_screen)
+    if (src != SRC_RENDER)
         UpdateWindow(G.view);
     buf = (sw_u8 *)mem_alloc(0, bst * (unsigned long)rows);
     rowbuf = (sw_u8 *)mem_alloc(0, st * (unsigned long)rows);
@@ -298,7 +383,7 @@ static int shot(const char *name, int from_screen)
         int n = G.vh - y < rows ? G.vh - y : rows, j, x;
         for (x = 0; x < G.vw && ok; x += G.band_w) {
             int w = tile_w(x);
-            fill_band(x, y, w, n, from_screen);
+            fill_band(x, y, w, n, src);
             ok = band_rows(buf, n);
             for (j = 0; j < n && ok; j++)
                 memcpy(rowbuf + (unsigned long)j * st + 3UL * x, buf + (unsigned long)j * bst, 3UL * w);
@@ -335,9 +420,9 @@ static int screen_readable(void)
     return a != b && (a & 0xF8F8F8UL) == (RGB(0x12, 0x34, 0x56) & 0xF8F8F8UL);
 }
 
-/* The screen against an offscreen rendering; returns the number of
- * different pixels, or -1 if it could not compare. */
-static long compare(int *fx, int *fy)
+/* The window (screen or shadow) against an offscreen rendering; returns
+ * the number of different pixels, or -1 if it could not compare. */
+static long compare(int src, int *fx, int *fy)
 {
     unsigned long bst = stride24(G.band_w);
     sw_u8 *a, *b;
@@ -358,9 +443,9 @@ static long compare(int *fx, int *fy)
         int n = G.vh - y < rows ? G.vh - y : rows, j, x, x0;
         for (x0 = 0; x0 < G.vw; x0 += G.band_w) {
             int w = tile_w(x0);
-            fill_band(x0, y, w, n, 1);
+            fill_band(x0, y, w, n, src);
             band_rows(a, n);
-            fill_band(x0, y, w, n, 0);
+            fill_band(x0, y, w, n, SRC_RENDER);
             band_rows(b, n);
             for (j = 0; j < n; j++)
                 for (x = 0; x < w; x++) {
@@ -456,6 +541,8 @@ static void size_viewport(int w, int h)
     log_line("size: viewport %dx%d (asked %dx%d)", G.vw, G.vh, w, h);
     if (G.vw != w || G.vh != h)
         log_line("note: the screen cannot hold the requested viewport");
+    if (G.shadow_dc && !shadow_make())
+        fail("shadow: not recreated");
 }
 
 static void run(char *line)
@@ -485,29 +572,49 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "pan")) {
         view_pan_to(num(&p), 1);
         log_line("pan: sx %ld", (long)G.sx);
-    } else if (!lstrcmpA(cmd, "shot") || !lstrcmpA(cmd, "wshot")) {
+    } else if (!lstrcmpA(cmd, "shot")) {
         char *name = word(&p);
-        if (cmd[0] == 'w' && !screen_readable())
-            log_line("wshot: skipped, the display cannot be read back");
-        else if (!name || !shot(name, cmd[0] == 'w'))
+        if (!name || !shot(name, SRC_RENDER))
             fail("screenshot not written");
         else
             log_line("shot: %s, viewport %dx%d, sy %ld, sx %ld", name, G.vw, G.vh, (long)G.sy, (long)G.sx);
+    } else if (!lstrcmpA(cmd, "wshot")) {
+        char *name = word(&p);
+        int src = window_source();
+        if (src < 0) {
+            log_line("wshot: skipped, the display cannot be read back and there is no shadow");
+            G.skipped++;
+        } else if (!name || !shot(name, src))
+            fail("screenshot not written");
+        else
+            log_line("wshot: %s from the %s, viewport %dx%d, sy %ld, sx %ld", name,
+                     src == SRC_SCREEN ? "screen" : "shadow", G.vw, G.vh, (long)G.sy, (long)G.sx);
+    } else if (!lstrcmpA(cmd, "shadow")) {
+        if (!shadow_make())
+            fail("shadow: not created");
+        else
+            log_line("shadow: %dx%d", G.vw, G.vh);
+    } else if (!lstrcmpA(cmd, "scrollmode")) {
+        char *m = word(&p);
+        G.scroll_full = m && !lstrcmpA(m, "full");
+        log_line("scrollmode: %s", G.scroll_full ? "full repaint" : "copy (ScrollWindowEx)");
     } else if (!lstrcmpA(cmd, "compare")) {
-        int fx, fy;
-        long d = screen_readable() ? compare(&fx, &fy) : -2;
+        int fx, fy, src = window_source();
+        long d = src < 0 ? -2 : compare(src, &fx, &fy);
+        const char *what = src == SRC_SCREEN ? "screen" : "shadow";
         if (d == -2) {
-            log_line("compare: skipped, the display cannot be read back");
+            log_line("compare: skipped, the display cannot be read back and there is no shadow");
             G.skipped++;
         } else if (d < 0)
             fail("compare: not possible");
         else if (d > 0) {
-            log_line("compare: %ld pixels differ, first at %d,%d (sy %ld)", d, fx, fy, (long)G.sy);
-            if (GetForegroundWindow() != G.frame)
+            log_line("compare: %s, %ld pixels differ, first at %d,%d (sy %ld, sx %ld)", what, d, fx, fy,
+                     (long)G.sy, (long)G.sx);
+            if (src == SRC_SCREEN && GetForegroundWindow() != G.frame)
                 log_line("compare: the window was not in the foreground: the capture may be covered");
-            fail("screen differs from the offscreen rendering");
+            fail("the window differs from the offscreen rendering");
         } else
-            log_line("compare: identical (sy %ld, sx %ld)", (long)G.sy, (long)G.sx);
+            log_line("compare: %s identical (sy %ld, sx %ld)", what, (long)G.sy, (long)G.sx);
     } else if (!lstrcmpA(cmd, "paint")) {
         n = num(&p);
         if (n < 1)
@@ -522,6 +629,7 @@ static void run(char *line)
                  G.text_pieces);
     } else if (!lstrcmpA(cmd, "scrolltime")) {
         long dy;
+        unsigned long c0 = G.scroll_copies, f0 = G.scroll_full_paints;
         n = num(&p);
         dy = num(&p);
         if (n < 1)
@@ -529,8 +637,9 @@ static void run(char *line)
         t = clock_now();
         for (i = 0; i < n; i++)
             view_scroll_to(G.sy + dy, 1);
-        log_line("scrolltime: %ld scrolls of %ld rows, %lu us each, sy now %ld", n, dy,
-                 clock_us(t) / (unsigned long)n, (long)G.sy);
+        log_line("scrolltime: %ld scrolls of %ld rows, %lu us each, sy now %ld; %lu copied, %lu repainted (%s)",
+                 n, dy, clock_us(t) / (unsigned long)n, (long)G.sy, G.scroll_copies - c0,
+                 G.scroll_full_paints - f0, G.scroll_full ? "full repaint" : "copy");
     } else if (!lstrcmpA(cmd, "click")) {
         long x = num(&p);
         view_click((int)x, (int)num(&p));

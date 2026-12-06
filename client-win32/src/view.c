@@ -82,6 +82,92 @@ void view_document_changed(void)
     }
 }
 
+/* Rows [*lo, *hi) of the viewport extended by [a, b), clipped. */
+static void span_add(sw_i32 a, sw_i32 b, sw_i32 *lo, sw_i32 *hi)
+{
+    if (a < 0)
+        a = 0;
+    if (b > G.vh)
+        b = G.vh;
+    if (a >= b)
+        return;
+    if (a < *lo)
+        *lo = a;
+    if (b > *hi)
+        *hi = b;
+}
+
+static void invalidate_rows(sw_i32 lo, sw_i32 hi)
+{
+    RECT r;
+    if (lo >= hi)
+        return;
+    r.left = 0;
+    r.top = (int)lo;
+    r.right = G.vw;
+    r.bottom = (int)hi;
+    InvalidateRect(G.view, &r, FALSE);
+}
+
+/* Moves what the window shows by dx, dy pixels (ScrollWindowEx, D-083) and
+ * invalidates what the copy cannot make right: the strip uncovered, and
+ * every record whose layer does not move with the document (FIXED, or
+ * STICKY while it sticks), where its displaced copy landed and where it
+ * now belongs. old_sy is the scroll position the window was painted at. */
+static void move_window(int dx, int dy, sw_i32 old_sy)
+{
+    const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
+    sw_i32 lo1 = G.vh, hi1 = 0, lo2 = G.vh, hi2 = 0, top, bottom;
+    const sw_rec *rec;
+    sw_iter it;
+    G.scroll_copies++;
+    if (d && dy) {
+        for (rec = sw_doc_first(d, &it); rec; rec = sw_doc_next(&it)) {
+            sw_i32 oo, on;
+            if (rec->layer == 0)
+                continue; /* the root layer moves with the document */
+            oo = sw_layer_offset(d, rec->layer, old_sy);
+            on = sw_layer_offset(d, rec->layer, G.sy);
+            if (sw_sat_sub(on, oo) == dy || !draw_rec_rows(rec, &top, &bottom))
+                continue;
+            /* the copy of the old pixels, and the record's new place */
+            span_add(sw_sat_add(sw_sat_add(top, oo), dy), sw_sat_add(sw_sat_add(bottom, oo), dy), &lo1, &hi1);
+            span_add(sw_sat_add(top, on), sw_sat_add(bottom, on), &lo2, &hi2);
+        }
+    }
+    ScrollWindowEx(G.view, dx, dy, NULL, NULL, NULL, NULL, SW_INVALIDATE);
+    if (G.shadow_dc)
+        test_mirror_scroll(dx, dy);
+    invalidate_rows(lo1, hi1);
+    invalidate_rows(lo2, hi2);
+}
+
+/* Paints what is pending at the position it was invalidated for: a copy by
+ * ScrollWindowEx does not move the update region. */
+static void settle(sw_i32 old_sx, sw_i32 old_sy)
+{
+    sw_i32 nx = G.sx, ny = G.sy;
+    if (!GetUpdateRect(G.view, NULL, FALSE))
+        return;
+    G.sx = old_sx;
+    G.sy = old_sy;
+    UpdateWindow(G.view);
+    G.sx = nx;
+    G.sy = ny;
+}
+
+static void moved(sw_i32 old_sx, sw_i32 old_sy)
+{
+    sw_i32 dx = sw_sat_sub(old_sx, G.sx), dy = sw_sat_sub(old_sy, G.sy);
+    if (G.scroll_full || dx <= -G.vw || dx >= G.vw || dy <= -G.vh || dy >= G.vh) {
+        G.scroll_full_paints++;
+        InvalidateRect(G.view, NULL, FALSE);
+        return;
+    }
+    settle(old_sx, old_sy);
+    move_window((int)dx, (int)dy, old_sy);
+}
+
 void view_scroll_to(sw_i32 y, int update)
 {
     if (y > max_y())
@@ -89,9 +175,10 @@ void view_scroll_to(sw_i32 y, int update)
     if (y < 0)
         y = 0;
     if (y != G.sy) {
+        sw_i32 old = G.sy;
         G.sy = y;
         bars();
-        InvalidateRect(G.view, NULL, FALSE);
+        moved(G.sx, old);
     }
     if (update)
         UpdateWindow(G.view);
@@ -104,9 +191,10 @@ void view_pan_to(sw_i32 x, int update)
     if (x < 0)
         x = 0;
     if (x != G.sx) {
+        sw_i32 old = G.sx;
         G.sx = x;
         bars();
-        InvalidateRect(G.view, NULL, FALSE);
+        moved(old, G.sy);
     }
     if (update)
         UpdateWindow(G.view);
@@ -185,9 +273,40 @@ static sw_i32 bar_pos(int bar, int code, sw_i32 now, sw_i32 page, int scale)
     return now;
 }
 
-LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+/* The update region rectangle by rectangle: after a scroll by copy it is
+ * often a strip at one edge and a fixed header at the other, whose bounding
+ * box (rcPaint) would be the whole viewport. More than PAINT_RECTS
+ * rectangles: the bounding box. */
+#define PAINT_RECTS 8
+static void paint(HWND h)
 {
     PAINTSTRUCT ps;
+    struct {
+        RGNDATAHEADER rdh;
+        RECT r[PAINT_RECTS];
+    } rd;
+    DWORD n = 0;
+    if (GetUpdateRgn(h, G.rgn, FALSE) == COMPLEXREGION)
+        n = GetRegionData(G.rgn, sizeof(rd), (RGNDATA *)&rd);
+    BeginPaint(h, &ps);
+    G.paints++;
+    G.drawn_records = G.culled_records = G.text_pieces = G.bands = 0;
+    if (n && rd.rdh.iType == RDH_RECTANGLES && rd.rdh.nCount > 1 && rd.rdh.nCount <= PAINT_RECTS) {
+        DWORD i;
+        for (i = 0; i < rd.rdh.nCount; i++) {
+            RECT a;
+            /* within what BeginPaint allows */
+            if (IntersectRect(&a, &rd.r[i], &ps.rcPaint))
+                draw_paint(ps.hdc, &a);
+        }
+    } else if (ps.rcPaint.right > ps.rcPaint.left && ps.rcPaint.bottom > ps.rcPaint.top) {
+        draw_paint(ps.hdc, &ps.rcPaint);
+    }
+    EndPaint(h, &ps);
+}
+
+LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
     switch (m) {
     case WM_CREATE:
         G.view = h;
@@ -205,11 +324,7 @@ LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT:
-        BeginPaint(h, &ps);
-        G.paints++;
-        if (ps.rcPaint.right > ps.rcPaint.left && ps.rcPaint.bottom > ps.rcPaint.top)
-            draw_paint(ps.hdc, &ps.rcPaint);
-        EndPaint(h, &ps);
+        paint(h);
         return 0;
     case WM_VSCROLL:
         view_scroll_to(bar_pos(SB_VERT, LOWORD(w), G.sy, G.vh > LINE ? G.vh - LINE : 1, G.vscale), 0);

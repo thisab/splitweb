@@ -7,7 +7,7 @@ Writes into OUTDIR (flat, 8.3 names, for the test runner):
   reference encoder (refclient/splitweb/protocol.py);
 - the 2.5b workload streams for the 2, 4 and 8 MiB profiles (gen_workload.py, D-072);
 - SPLITWEB.INI, whose [fixtures] section maps URLs to the streams;
-- test scripts T*.TXT for the client's test mode;
+- test scripts T*.TXT for the client's test mode (TS.TXT: scrolling by copy);
 - PROBES.JSN: the expected pixels of every screenshot the scripts take, for
   check_shots.py.
 
@@ -444,7 +444,9 @@ def main():
             fixtures.append((f"http://workload.invalid/{kind.lower()}{p}", name))
 
     common = ["info", f"size {VW} {VH}", "mem start"]
-    scripts["T1.TXT"] = (common + sc_r + sc_t + sc_i + sc_l + sc_h
+    # T1 keeps a shadow of the window (D-083): its compares check the copy to
+    # the window even where the display cannot be read back
+    scripts["T1.TXT"] = (common + ["shadow"] + sc_r + sc_t + sc_i + sc_l + sc_h
                          + ["go http://scene.invalid/broken", "expect ok", "next", "expect fatal",
                             "shot B0.BMP", "mem scenes", "cycle 20 http://scene.invalid/images-rgb555",
                             "quit"])
@@ -459,6 +461,30 @@ def main():
             sc += ["compare", "mem end"]
         sc += ["shot W%d.BMP" % p, "cycle 3 http://workload.invalid/sites%d" % p, "quit"]
         scripts[f"T{p}.TXT"] = sc
+    # TS: scrolling by copy (ScrollWindowEx) against full repaints, in small
+    # and odd steps both ways, each step compared with an offscreen rendering
+    walk = ["scrollby 7", "compare", "scrollby 133", "compare", "scrollby -41", "compare",
+            "scrollby 1", "compare", "scrollby -1", "compare", "scrollby 399", "compare",
+            "scrollby -398", "compare"]
+    pans = ["pan 1", "compare", "pan 77", "compare", "pan 3", "compare", "pan 0", "compare"]
+    # timing first, without the shadow, whose own scrolling would be counted
+    ts = ["info", f"size {VW} {VH}", "mem start"]
+    for mode in ("full", "copy", "full", "copy"):
+        ts += [f"scrollmode {mode}", "go http://scene.invalid/layers", "scrolltime 40 13",
+               "scrolltime 40 -13", "go http://workload.invalid/sites8", "scrolltime 40 20",
+               "scrolltime 40 -20"]
+    ts += ["scrollmode copy", "shadow"]
+    for url, start in (("http://scene.invalid/text", 0), ("http://scene.invalid/rects", 0),
+                       ("http://scene.invalid/tall", 39000), ("http://scene.invalid/layers", 0),
+                       ("http://scene.invalid/layers", 480), ("http://scene.invalid/layers", 1380)):
+        ts += [f"go {url}", f"scroll {start}", "compare"] + walk + pans
+    ts += ["go http://scene.invalid/layers", "scroll 500"] + ["scrollby 13", "compare"] * 20
+    ts += ["scroll 500"] + ["scrollby -11", "compare"] * 20
+    ts += ["go http://workload.invalid/sites8"]
+    for k in range(5):
+        ts += ([] if k == 0 else ["next"]) + ["compare"] + walk + ["scrollby 2000", "compare"] + walk
+    ts += ["mem end", "quit"]
+    scripts["TS.TXT"] = ts
     for name, lines in scripts.items():
         (out / name).write_text("\r\n".join(lines) + "\r\n")
     ini = ["[fixtures]"] + [f"f{i + 1}={u} {f}" for i, (u, f) in enumerate(fixtures)]

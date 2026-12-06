@@ -2115,3 +2115,37 @@ images crossing band edges in both directions. Comparison of the window with the
 offscreen rendering remains available on displays that can be read back; the paths it
 would cover, the final copy to the window and later `ScrollWindowEx`, need another
 check where it is not.
+
+## D-083 · 2026-12-06 · Win32 client: scrolling by copy, and its check
+
+**Decision.**
+- **Scrolling by copy.** A scroll or pan of less than a viewport moves the window's
+  pixels with `ScrollWindowEx` (`SW_INVALIDATE`) and repaints only what the copy cannot
+  make right: the uncovered strip, and every drawn record whose layer does not move by the
+  scroll distance (FIXED, or STICKY while it sticks), both where its moved copy landed
+  and where it now belongs, each as a full-width row span. Text rows include the margins
+  of the font metrics used for culling. Pending invalid areas are painted at their old
+  position before the copy, which does not move the update region. Full repainting
+  remains available (test command `scrollmode full`) and is used for moves of a
+  viewport or more.
+- **Painting by rectangles.** `WM_PAINT` draws each rectangle of the update region (up
+  to 8, from `GetUpdateRgn` and `GetRegionData`) rather than their bounding box: after a
+  copy, the uncovered strip and a fixed header lie at opposite edges.
+- **Shadow check.** In test mode, `shadow` keeps a bitmap of the viewport's size that
+  receives every copy `WM_PAINT` makes to the window and is moved with `ScrollDC`
+  whenever the window is scrolled. Where the screen cannot be read back (D-082), window
+  checks compare this shadow with an offscreen rendering. The shadow starts magenta, so
+  any area no paint reached shows as a difference.
+
+**Alternatives.** Invalidating whole layers by their bounds (layer bounds do not clip
+their content); repainting the bounding box of the update region; checking the copy
+only on displays that can be read back.
+
+**Rationale.** On the physical test machine (Pentium III, 640 × 400 viewport, 32 bits per
+pixel), scrolling the layers scene by 13 rows took 0.35 ms by copy against 5.3 ms by
+full repaint; the synthetic site workload, 2.3 to 3.3 ms against 6.9 ms. Before painting
+by rectangles, a downward copy cost as much as a full repaint, because the strip and
+the header made a bounding box of the whole viewport. The shadow checks the client's own
+logic (what it invalidates, paints and copies) against the same rendering code; it does
+not check the display driver's copy on the screen, which only a display that can be read
+back, or an observer, can confirm.

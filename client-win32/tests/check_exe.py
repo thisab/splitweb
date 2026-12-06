@@ -40,16 +40,16 @@ WIN95 = {
     "USER32.DLL": """
         BeginPaint CallWindowProcA CharUpperA CreateAcceleratorTableA CreateWindowExA
         DefWindowProcA DestroyAcceleratorTable DestroyWindow DispatchMessageA EnableWindow
-        EndPaint GetClientRect GetDC GetForegroundWindow GetMessageA GetScrollInfo
-        GetSystemMetrics GetWindowRect GetWindowTextA InvalidateRect IsWindowVisible KillTimer
+        EndPaint GetClientRect GetDC GetForegroundWindow GetMessageA GetUpdateRect GetUpdateRgn GetScrollInfo
+        GetSystemMetrics GetWindowRect GetWindowTextA IntersectRect InvalidateRect IsWindowVisible KillTimer
         LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
-        RegisterClassA ReleaseDC SendMessageA SetFocus SetScrollInfo SetTimer
+        RegisterClassA ReleaseDC ScrollDC ScrollWindowEx SendMessageA SetFocus SetScrollInfo SetTimer
         SetWindowLongA SetWindowPos SetWindowTextA ShowWindow TranslateAcceleratorA
         TranslateMessage UpdateWindow wvsprintfA wsprintfA
     """,
     "GDI32.DLL": """
         BitBlt CreateCompatibleBitmap CreateCompatibleDC CreateFontA CreateRectRgn DeleteDC
-        DeleteObject EnumFontFamiliesA ExtTextOutA GetDIBits GetDeviceCaps GetPixel GetStockObject
+        DeleteObject EnumFontFamiliesA ExtTextOutA GetDIBits GetDeviceCaps GetPixel GetRegionData GetStockObject
         GetTextExtentPoint32A GetTextMetricsA SelectClipRgn SelectObject SetBkColor SetBkMode
         SetDIBitsToDevice SetPixel SetRectRgn SetStretchBltMode SetTextAlign SetTextColor
         SetViewportOrgEx StretchDIBits

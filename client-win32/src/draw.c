@@ -288,6 +288,26 @@ static void draw_rect(const sw_rec *rec, sw_i32 ox, sw_i32 oy)
     }
 }
 
+/* Rows of the document a drawn record can reach (text: with its font's
+ * margins), before its layer offset; 0 if it draws nothing. */
+int draw_rec_rows(const sw_rec *rec, sw_i32 *top, sw_i32 *bottom)
+{
+    if (rec->type == SW_REC_TEXT) {
+        const sw_rec_text *t = (const sw_rec_text *)sw_rec_body(rec);
+        const sw_font *f;
+        sww_font *wf;
+        if (!G.charset_ok || t->font_id < 1 || t->font_id > SW_MAX_FONT_IDS)
+            return 0;
+        f = &G.s->fonts[t->font_id - 1];
+        if (!f->defined || !(wf = font_get(t->font_id, f)))
+            return 0;
+        return sw_text_rows(rec, wf->above, wf->below, top, bottom);
+    }
+    if (rec->type != SW_REC_RECT && rec->type != SW_REC_IMAGE)
+        return 0;
+    return sw_rec_rows(rec, top, bottom);
+}
+
 static void draw_text(const sw_rec *rec, sw_i32 ox, sw_i32 oy)
 {
     static INT dx[SWW_TEXT_PIECE];
@@ -503,7 +523,6 @@ void draw_paint(HDC hdc, const RECT *rc)
 {
     RECT a;
     int x, y;
-    G.drawn_records = G.culled_records = G.text_pieces = G.bands = 0;
     for (y = rc->top; y < rc->bottom; y += G.band_h) {
         for (x = rc->left; x < rc->right; x += G.band_w) {
             a.left = x;
@@ -513,6 +532,9 @@ void draw_paint(HDC hdc, const RECT *rc)
             draw_area(&a);
             BitBlt(hdc, a.left, a.top, a.right - a.left, a.bottom - a.top, G.memdc, a.left, a.top,
                    SRCCOPY);
+            if (G.shadow_dc)
+                BitBlt(G.shadow_dc, a.left, a.top, a.right - a.left, a.bottom - a.top, G.memdc, a.left,
+                       a.top, SRCCOPY);
             G.bands++;
         }
     }

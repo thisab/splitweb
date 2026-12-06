@@ -94,6 +94,14 @@ typedef struct sww_app {
     unsigned long fonts_created;
     sww_font fonts[SW_MAX_FONT_IDS];
     int hover;                  /* a region is under the pointer */
+    int scroll_full;            /* scroll by full repaint, not ScrollWindowEx */
+    unsigned long scroll_copies, scroll_full_paints; /* scrolls of each kind */
+
+    /* test mode: a copy of what the window was given (D-083), for displays
+     * that cannot be read back */
+    HDC shadow_dc;
+    HBITMAP shadow, shadow_old;
+    int shadow_w, shadow_h;
 
     /* GDI objects this program created and has not deleted */
     long gdi_live, gdi_peak, gdi_created;
@@ -140,6 +148,7 @@ void draw_free(void);
 void draw_fonts_release(void);
 void draw_area(const RECT *r);
 void draw_paint(HDC hdc, const RECT *r);
+int draw_rec_rows(const sw_rec *rec, sw_i32 *top, sw_i32 *bottom);
 HGDIOBJ gdi_new(HGDIOBJ o);
 void gdi_delete(HGDIOBJ o);
 
@@ -151,6 +160,8 @@ int script_start(const char *path);
 void script_step(void);
 void test_info(void);
 void test_mem(const char *label);
+void test_mirror_scroll(int dx, int dy);
+void test_release(void);
 LONGLONG clock_now(void);
 unsigned long clock_us(LONGLONG since);   /* microseconds since a clock_now() */
 
