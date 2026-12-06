@@ -339,13 +339,41 @@ static sw_u16 clamp16(int v, int lo, int hi)
     return (sw_u16)(v < lo ? lo : v > hi ? hi : v);
 }
 
+/* Features this client lists in HELLO: the 1.1 ones only once the server's
+   preamble has accepted minor 1 or later (5.9, 6.4). */
+static sw_u16 offered(void)
+{
+    sw_u16 f = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH));
+    if (G.s && G.s->dec.minor >= 1)
+        f = (sw_u16)(f | SW_FEATURE_BIT(SW_FEAT_NAVIGATION_CONTROLS));
+    return f;
+}
+
+/* A feature the server enabled in this session. */
+int net_feature(int id)
+{
+    return G.net_state == NET_READY && G.s && (G.s->dec.features & SW_FEATURE_BIT(id)) != 0;
+}
+
+/* The connection is open: the preamble goes first, alone. HELLO waits for
+   the server's preamble, whose minor decides the features offered (6.4). */
+static void send_preamble(void)
+{
+    sw_writer w;
+    out_begin(&w);
+    sw_enc_preamble(&w, SW_VERSION_MAJOR, SW_VERSION_MINOR);
+    out_end(&w, "preamble");
+}
+
 static void send_hello(void)
 {
     sw_writer w;
     OSVERSIONINFOA v;
     const char *plat = "windows";
     sw_u16 cs = SW_CS_WINDOWS_1252;
-    sw_u16 features[2];
+    sw_u16 features[SW_FEAT_LAST];
+    sw_u16 offer = offered();
+    int nf = 0;
     sw_u8 fmt[1];
     sw_u8 rgb[3 * 256];
     int pal8 = G.prof->mib <= 2 || G.bpp <= 8, i;
@@ -356,7 +384,6 @@ static void send_hello(void)
     hello_h = clamp16(G.vh, 48, 8192);
     G.declared_w = hello_w;
     out_begin(&w);
-    sw_enc_preamble(&w, 1, 0);
     sw_w_frame_begin(&w, SW_OP_HELLO);
     sw_tlv_viewport(&w, hello_w, hello_h);
     fmt[0] = (sw_u8)(pal8 ? SW_PF_PAL8 : SW_PF_RGB555);
@@ -375,14 +402,23 @@ static void send_hello(void)
                   (sw_u32)doc_budget_units());
     sw_tlv_list(&w, G.hello, G.hello_len);
     sw_tlv_peer_info(&w, "splitweb-win32 " SWW_VERSION, plat);
-    features[0] = SW_FEAT_STICKY_LAYERS;
-    features[1] = SW_FEAT_IMAGE_STRETCH;
-    sw_tlv_features(&w, features, 2);
+    for (i = 1; i <= SW_FEAT_LAST; i++)
+        if (offer & SW_FEATURE_BIT(i))
+            features[nf++] = (sw_u16)i;
+    sw_tlv_features(&w, features, (sw_u16)nf);
     sw_w_frame_end(&w);
-    log_line("network: HELLO, viewport %ux%u, %s, max_message %lu, image_cache %lu, document_budget %lu, %d faces",
-             (unsigned)hello_w, (unsigned)hello_h, pal8 ? "PAL8 (stand-in palette)" : "RGB555",
+    G.s->dec.prm.offered = offer;       /* HELLO_ACK is checked against it */
+    log_line("network: protocol 1.%u; HELLO, viewport %ux%u, %s, max_message %lu, image_cache %lu, document_budget %lu, %d faces",
+             (unsigned)G.s->dec.minor, (unsigned)hello_w, (unsigned)hello_h, pal8 ? "PAL8 (stand-in palette)" : "RGB555",
              G.prof->max_message, G.prof->cache_kib * 1024UL, doc_budget_units(), G.faces);
-    out_end(&w, "preamble and HELLO");
+    out_end(&w, "HELLO");
+}
+
+/* The server's preamble accepted the session (doc.c). */
+void net_preamble(void)
+{
+    if (G.net_state == NET_HANDSHAKE)
+        send_hello();
 }
 
 /* Connects if needed; the request waits for HELLO_ACK. */
@@ -422,6 +458,7 @@ void net_navigate(const char *url)
         out_begin(&w);
         sw_enc_navigate(&w, SW_CS_WINDOWS_1252, (const sw_u8 *)url, (sw_u32)n);
         if (out_end(&w, "NAVIGATE")) {
+            G.loading = 1;
             log_line("network: NAVIGATE %s", url);
             sww_status("Requesting %s ...", url);
         } else {
@@ -431,6 +468,7 @@ void net_navigate(const char *url)
     }
     memcpy(pending, url, (size_t)n + 1);
     pending_len = n;
+    G.loading = 1;
     ensure_connected();
 }
 
@@ -442,9 +480,66 @@ void net_back(void)
     out_begin(&w);
     sw_enc_back(&w);
     if (out_end(&w, "BACK")) {
+        G.loading = 1;
         log_line("network: BACK");
         sww_status("Going back ...");
     }
+    sww_nav_buttons();
+}
+
+/* FORWARD, RELOAD, STOP (10.7): only with NAVIGATION_CONTROLS. */
+static int send_control(sw_u16 op)
+{
+    sw_writer w;
+    const char *name = op == SW_OP_FORWARD ? "FORWARD" : op == SW_OP_RELOAD ? "RELOAD" : "STOP";
+    if (!net_feature(SW_FEAT_NAVIGATION_CONTROLS))
+        return 0;
+    out_begin(&w);
+    if (op == SW_OP_FORWARD)
+        sw_enc_forward(&w);
+    else if (op == SW_OP_RELOAD)
+        sw_enc_reload(&w);
+    else
+        sw_enc_stop(&w);
+    if (!out_end(&w, name))
+        return 0;
+    log_line("network: %s", name);
+    return 1;
+}
+
+void net_forward(void)
+{
+    if (send_control(SW_OP_FORWARD)) {
+        G.loading = 1;
+        sww_status("Going forward ...");
+    }
+    sww_nav_buttons();
+}
+
+void net_reload(void)
+{
+    if (send_control(SW_OP_RELOAD)) {
+        G.loading = 1;
+        sww_status("Reloading ...");
+    }
+    sww_nav_buttons();
+}
+
+/* What has begun is still completed by the server; frames in transit are
+   all processed (10.7). */
+void net_stop(void)
+{
+    if (send_control(SW_OP_STOP)) {
+        G.loading = 0;
+        if (G.s && G.s->in_doc) {
+            sww_status("Stopping: the document being received is completed.");
+        } else {
+            /* the address requested is not current: the shown document's is */
+            sww_status("Stopped.");
+            sww_set_address(G.url);
+        }
+    }
+    sww_nav_buttons();
 }
 
 void net_click(const sw_hit *hit, sw_u32 revision)
@@ -454,9 +549,12 @@ void net_click(const sw_hit *hit, sw_u32 revision)
         return;
     out_begin(&w);
     sw_enc_click(&w, revision, hit);
-    if (out_end(&w, "CLICK"))
+    if (out_end(&w, "CLICK")) {
+        G.loading = 1;      /* if the region is a link, a document follows */
         log_line("network: CLICK revision %lu layer %lu at %ld,%ld fx", (unsigned long)revision,
                  (unsigned long)hit->layer_id, (long)hit->x, (long)hit->y);
+        sww_nav_buttons();
+    }
 }
 
 void net_resized(void)
@@ -530,6 +628,7 @@ void net_close(const char *why)
         return;
     G.tr->close();
     G.net_state = NET_IDLE;
+    G.loading = 0;
     peer_eof = 0;
     KillTimer(G.frame, TIMER_NET);
     KillTimer(G.frame, TIMER_INPUT);
@@ -555,7 +654,7 @@ void net_transport_connected(void)
         net_close("the session could not start");
         return;
     }
-    send_hello();
+    send_preamble();
 }
 
 void net_transport_readable(void)

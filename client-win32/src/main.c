@@ -82,12 +82,14 @@ void sww_set_address(const char *url)
 void sww_nav_buttons(void)
 {
     if (G.net) {
-        /* the server owns the history; Forward, Reload and Stop belong to
-           protocol 1.1 (phase C) */
+        /* the server owns the history (10.7): this client cannot know whether
+           there is a next entry, and FORWARD without one is ignored. Forward,
+           Reload and Stop need NAVIGATION_CONTROLS (a 1.1 server). */
+        int nav = net_feature(SW_FEAT_NAVIGATION_CONTROLS);
         EnableWindow(G.back, G.net_state == NET_READY && G.docs > 0);
-        EnableWindow(G.fwd, FALSE);
-        EnableWindow(G.reload, FALSE);
-        EnableWindow(G.stop, FALSE);
+        EnableWindow(G.fwd, nav && G.docs > 0);
+        EnableWindow(G.reload, nav && G.docs > 0);
+        EnableWindow(G.stop, nav && (G.loading || (G.s && G.s->in_doc)));
         return;
     }
     /* local fixture mode: no server history (D-078) */
@@ -391,14 +393,20 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             go();
             return 0;
         case ID_RELOAD:
-            if (G.net)
+            if (G.net) {
+                net_reload();
+                SetFocus(G.view);
                 return 0;
+            }
             if (G.file_name[0])
                 doc_open(G.file_name, G.url);
             SetFocus(G.view);
             return 0;
         case ID_STOP:
-            doc_stop();
+            if (G.net)
+                net_stop();
+            else
+                doc_stop();
             SetFocus(G.view);
             return 0;
         case ID_BACK:
@@ -410,8 +418,11 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             sww_status("Back and Forward need the server (local fixture mode).");
             return 0;
         case ID_FWD:
-            if (G.net)
+            if (G.net) {
+                net_forward();
+                SetFocus(G.view);
                 return 0;
+            }
             sww_status("Back and Forward need the server (local fixture mode).");
             return 0;
         case ID_NEXTDOC:

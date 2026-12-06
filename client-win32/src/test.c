@@ -794,6 +794,30 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "back")) {
         mark = G.net_events;
         SendMessageA(G.frame, WM_COMMAND, ID_BACK, 0);
+    } else if (!lstrcmpA(cmd, "forward") || !lstrcmpA(cmd, "reload") || !lstrcmpA(cmd, "stop")) {
+        /* as the buttons do (disabled buttons are not checked here: the
+           command still reaches the handler, which checks the feature) */
+        mark = G.net_events;
+        SendMessageA(G.frame, WM_COMMAND, cmd[0] == 'f' ? ID_FWD : cmd[0] == 'r' ? ID_RELOAD : ID_STOP, 0);
+    } else if (!lstrcmpA(cmd, "buttons")) {
+        /* buttons B F R S: 1 = enabled, 0 = disabled, for Back, Forward,
+           Reload and Stop */
+        HWND b[4];
+        int k, bad = 0;
+        b[0] = G.back;
+        b[1] = G.fwd;
+        b[2] = G.reload;
+        b[3] = G.stop;
+        for (k = 0; k < 4; k++) {
+            long want = num(&p);
+            if ((IsWindowEnabled(b[k]) != 0) != (want != 0))
+                bad = 1;
+        }
+        if (bad) {
+            log_line("buttons: %d %d %d %d", IsWindowEnabled(b[0]) != 0, IsWindowEnabled(b[1]) != 0,
+                     IsWindowEnabled(b[2]) != 0, IsWindowEnabled(b[3]) != 0);
+            fail("buttons: not in the expected state");
+        }
     } else if (!lstrcmpA(cmd, "disconnect")) {
         mark = G.net_events + 1;   /* its own close is not awaited */
         net_close("closed by the test script");

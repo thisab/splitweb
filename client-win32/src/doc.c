@@ -186,6 +186,11 @@ static int session_new(sw_u16 viewport_width)
     p.sink.write = sink_write;
     p.sink.destroy = sink_destroy;
     p.sink.user = 0;
+    if (G.net) {
+        /* 1.1 is offered; HELLO's features are set when it is sent (net.c) */
+        p.dec.minor = SW_VERSION_MINOR;
+        p.dec.offered = 0;
+    }
     if (sw_session_init(G.s, &G.alloc, &p) != SW_OK) {
         mem_free(0, G.s, sizeof(sw_session));
         G.s = 0;
@@ -288,7 +293,8 @@ static void message(void)
     switch (m->op) {
     case SW_OP_HELLO_ACK:
         G.charset_ok = (m->u.hello_ack.charset == SW_CS_WINDOWS_1252);
-        log_line("session: charset %u, pixel format %u, max_message %lu, ping interval %u s",
+        log_line("session: protocol 1.%u, features 0x%x, charset %u, pixel format %u, max_message %lu, ping interval %u s",
+                 (unsigned)G.s->dec.minor, (unsigned)G.s->dec.features,
                  (unsigned)m->u.hello_ack.charset, (unsigned)m->u.hello_ack.pixel_format,
                  (unsigned long)m->u.hello_ack.max_message, (unsigned)m->u.hello_ack.ping_interval);
         if (!G.charset_ok)
@@ -312,6 +318,7 @@ static void message(void)
         if (G.net) {
             char u[SWW_URL_MAX + 1];
             const sw_doc *d = sw_session_document(G.s);
+            G.loading = 0;
             doc_url(u);
             sww_status("Done: %s%s", u, d && d->incomplete ? " (incomplete: over this client's limits)"
                        : d && (d->flags & 2) ? " (shortened by the server to fit this client)" : "");
@@ -334,6 +341,7 @@ static void message(void)
         sww_status("Server error %u: %s", (unsigned)m->u.error.code, t);
         log_line("server ERROR %u%s: %s", (unsigned)m->u.error.code, m->u.error.fatal ? " (fatal)" : "", t);
         if (G.net) {
+            G.loading = 0;      /* the answer to a navigation request */
             G.net_events++;
             script_kick();
         }
@@ -354,7 +362,7 @@ static void stream_stopped(void)
         if (G.s->fatal.reason == SW_STOP_PREAMBLE && G.s->fatal.problem == SW_P_BAD_MAGIC) {
             lstrcpyA(why, "the peer is not a Splitweb server");
         } else if (G.s->fatal.reason == SW_STOP_PREAMBLE) {
-            lstrcpyA(why, "the server does not offer protocol 1.0");
+            lstrcpyA(why, "the server does not offer protocol 1.0 or 1.1");
         } else if (G.s->fatal.reason == SW_STOP_CLOSED) {
             lstrcpyA(why, "the server ended the session with a fatal error");
         } else {
@@ -381,6 +389,9 @@ static int decode_input(void)
             answer(G.s->resp[i].code, G.s->resp[i].subject);
         if (ev == SW_EV_MESSAGE) {
             message();
+        } else if (ev == SW_EV_PREAMBLE && G.s->dec.pre.status == 0) {
+            if (G.net)
+                net_preamble();
         } else if (ev == SW_EV_PREAMBLE && G.s->dec.pre.status != 0) {
             /* the server refused the session (6.3); the reason is valid now */
             char r[101], why[200];

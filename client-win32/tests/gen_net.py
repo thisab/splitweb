@@ -15,7 +15,11 @@ Writes, next to the fixtures of gen_scenes.py:
 - NW.TXT    the 2.5b workloads, with memory and timing (run with -m 2, 4 or 8);
 - NE.TXT    no server: run with -i NETR.INI;
 - NX.TXT    no transport: run with -i NETX.INI (nothing is sent, no fallback);
-- NB.TXT    SERVER_BUSY: against a server started with --max-sessions 0.
+- NB.TXT    SERVER_BUSY: against a server started with --max-sessions 0;
+- NC.TXT    protocol 1.1 navigation controls: Back, Forward, Reload and Stop, their
+            buttons, an ignored FORWARD, STOP and RELOAD during a slow load;
+- NV.TXT    a 1.0 server (started with --minor 0): Forward, Reload and Stop stay
+            disabled and are not sent, Back and navigation work.
 
 The server's address is given at generation time (default 127.0.0.1) and is written
 only into these generated files, never into the repository. N1 expects a server
@@ -133,7 +137,31 @@ def main():
           "status refused the session (status 2", "type scene.invalid/page", "wait 40",
           "netstate idle", "mem end", "quit"]
 
-    for name, lines in (("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx), ("NB.TXT", nb)):
+    rects, slow = "http://scene.invalid/rects", "http://test.invalid/slow"
+    nc = ["info", f"size {VW} {VH}", "mem start", "shadow", "netstate idle", "buttons 0 0 0 0",
+          "type scene.invalid/page", "wait 30", "netstate ready", f"address {page}", "buttons 1 1 1 0",
+          f"go {rects}", "wait 30", f"address {rects}",
+          "back", "wait 30", f"address {page}", "compare",
+          "forward", "wait 30", f"address {rects}", "compare",
+          "reload", "wait 30", f"address {rects}", f"status Done: {rects}", "compare",
+          # no next entry: the server ignores FORWARD, nothing arrives
+          "forward", "sleep 1500", "netstate ready", f"address {rects}",
+          # STOP during a load (5 s): nothing follows, the shown document stays current
+          f"go {slow}", "sleep 1000", "buttons 1 1 1 1", "stop", "buttons 1 1 1 0", "status Stopped.",
+          f"address {rects}", "sleep 6000", f"address {rects}", "netstate ready", "compare",
+          # RELOAD during a load: the load is abandoned, the last document comes again
+          f"go {slow}", "sleep 1000", "reload", "wait 30", f"address {rects}", "sleep 6000",
+          f"address {rects}", "compare",
+          # a load that completes
+          f"go {slow}", "wait 30", "status Done:", "buttons 1 1 1 0",
+          "netstats", "disconnect", "buttons 0 0 0 0", "mem end", "quit"]
+    nv = ["info", f"size {VW} {VH}", "mem start", "type scene.invalid/page", "wait 30", "netstate ready",
+          "buttons 1 0 0 0", "forward", "reload", "stop", "sleep 1500", "netstate ready",
+          f"go {rects}", "wait 30", f"address {rects}", "back", "wait 30", f"address {page}",
+          "buttons 1 0 0 0", "disconnect", "mem end", "quit"]
+
+    for name, lines in (("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
+                        ("NB.TXT", nb), ("NC.TXT", nc), ("NV.TXT", nv)):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     (out / "NPROBES.JSN").write_text(json.dumps(nprobes, indent=1))
     print(f"network files in {out}: server {a.server}:{a.port}; {len(nprobes)} probed shots")

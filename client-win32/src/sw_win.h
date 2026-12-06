@@ -10,7 +10,7 @@
 #include "splitweb.h"
 
 #define SWW_NAME    "Splitweb"
-#define SWW_VERSION "0.2-2.5cB"
+#define SWW_VERSION "0.3-2.5cC"
 
 #define WM_APP_FEED   (WM_APP + 1)   /* read and decode the next piece of input */
 #define WM_APP_SCRIPT (WM_APP + 2)   /* run the next test-script command */
@@ -123,6 +123,7 @@ typedef struct sww_app {
     unsigned short port;
     char home[SWW_URL_MAX + 1]; /* address requested at start, if any */
     int net_state;              /* NET_* */
+    int loading;                /* a navigation request has no answer yet */
     sw_u16 declared_w;          /* widest VIEWPORT width declared (D-086) */
     unsigned long net_events;   /* documents ended, errors, closes: test waits */
     unsigned long net_sent, net_recv;
@@ -166,6 +167,11 @@ int net_init(void);
 void net_shutdown(void);
 void net_navigate(const char *url);
 void net_back(void);
+void net_forward(void);
+void net_reload(void);
+void net_stop(void);
+void net_preamble(void);
+int net_feature(int id);
 void net_click(const sw_hit *hit, sw_u32 revision);
 void net_resized(void);
 void net_pong(sw_u32 token);

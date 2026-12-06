@@ -41,7 +41,7 @@ WIN95 = {
         BeginPaint CallWindowProcA CharUpperA ClientToScreen CreateAcceleratorTableA CreateWindowExA
         DefWindowProcA DestroyAcceleratorTable DestroyWindow DispatchMessageA EnableWindow
         EndPaint GetClientRect GetDC GetForegroundWindow GetMessageA GetQueueStatus GetUpdateRect GetUpdateRgn GetScrollInfo
-        GetSystemMetrics GetWindowRect GetWindowTextA IntersectRect InvalidateRect IsWindowVisible KillTimer
+        GetSystemMetrics GetWindowRect GetWindowTextA IntersectRect InvalidateRect IsWindowEnabled IsWindowVisible KillTimer
         LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
         RegisterClassA ReleaseDC ScrollDC ScrollWindowEx SendMessageA SetFocus SetCursorPos SetScrollInfo SetTimer
         SetWindowLongA SetWindowPos SetWindowTextA ShowWindow TranslateAcceleratorA
