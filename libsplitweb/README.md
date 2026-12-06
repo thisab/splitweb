@@ -81,7 +81,12 @@ sw_release(&d);
   wording is produced by the test tool `tests/describe.c`.
 - After a fatal stop, `sw_feed` consumes and counts every further byte and returns
   `SW_EV_NEED_INPUT`.
-- Helpers: `sw_text_advance` (device advances of a text run), `sw_object_cost`,
+- Rendering helpers (2.5b, D-075): device edges and clipping (`sw_rect_device`,
+  `sw_drect_intersect`, `sw_border_px`), layer and scroll mapping (`sw_layer_offset`),
+  device advances of a stored text run (`sw_text_dx`), the rows of a record for culling
+  (`sw_rec_rows`; text from the backend's metrics with `sw_text_rows`) and hit testing
+  with the `CLICK` point (`sw_hit_test`, D-071).
+- Helpers: `sw_text_advance` (the `fx` advance of a decoded text run), `sw_object_cost`,
   `sw_image_data_size`, `sw_fx_round`, the UTF-8 and charset helpers, the TLV iterator and
   parser (`sw_tlv_next`, `sw_tlv_parse`) and the `FONT` strike walker
   (`sw_font_strike_next`).

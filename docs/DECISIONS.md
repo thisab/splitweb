@@ -1818,3 +1818,52 @@ library's checker mode only.
 id. A receiver that keeps a font it cannot hold would accept runs that no client can
 draw. Differences between strict and checker mode are kept to those the protocol
 requires (D-065), so the reference changes, not the library.
+
+## D-075 · 2026-12-06 · Rendering helpers
+
+**Decision.** libsplitweb provides backend-independent helpers for drawing and input
+(`sw_render.c`), in integer arithmetic, with no allocation:
+- **Edges.** A rectangle's device edges are `round(x)` and `round(x + w)` (§2.3), computed
+  exactly for every `fx` pair by splitting each value into whole pixels and 1/64
+  remainders, so `x + w` never overflows.
+- **Saturation.** Other device-space sums (scroll offsets, layer shifts, accumulated
+  text origins in pixels) saturate at the `sw_i32` range instead of wrapping. Only
+  hostile values reach the limits; text reports it with a flag.
+- **Text.** Origins accumulate exactly in `fx` (§2.4), and device advances are
+  differences of rounded origins. An `IMPLICIT` run takes its advances from the matched
+  strike's table, by byte (table 1) or by UTF-8 code point (table 2, binary search); a
+  missing entry gives advance 0 and a flag.
+- **Vertical extents.** A record's rows are its bounds, within its clip, and serve to
+  skip records outside the viewport. The protocol bounds no glyph (§2.4 gives only the
+  client font's cell, which glyphs may exceed), so a `TEXT` record without a clip is
+  never skipped on an estimate: its rows are unbounded. A backend that knows its own
+  font metrics passes them to `sw_text_rows`, which gives the rows they reach. The
+  library keeps no font metrics of its own.
+- **Layers.** The offset from rounded document y to screen y follows §9.6. A layer of an
+  undefined mode (accepted in checker mode only) scrolls like the document.
+- **Hit testing.** As D-071, with two refinements. A region's clip, if any, also limits
+  its hits, as it limits what the user sees. §9.6 gives priority to the topmost layer
+  whose bounds contain the point, but the protocol does not say which parts of a layer
+  are transparent. The client therefore treats a layer as covering the point only where
+  it draws something opaque (a filled `RECT` or a `DRAW_IMAGE`; colors and images are
+  opaque, §9.2, §4) or has a region. Elsewhere the click passes to the next layer down,
+  and finally to the document. Within the layer that takes the point, the last region
+  sent wins; if only opaque records cover it, nothing is hit. Borders, text and the
+  cases a browser decides with properties the protocol does not carry (for example
+  `pointer-events`) are not modelled: a click on a border or on text in a layer with no
+  fill beneath can reach a region drawn under the layer.
+
+**Alternatives.** Floating-point positions (permitted on the 486DX baseline, D-064,
+but neither exact nor needed); per-character rounding of advances (accumulates error,
+§2.4); a fixed text extent such as 2 em above and 1 em below the baseline (a guess that
+could drop visible text); a layer that blocks the whole of its bounds (a transparent or
+partly occupied layer, such as a wide fixed bar with a few buttons, would hide visible
+links beneath); a layer that never blocks (a click on a fixed header's background would
+reach a link hidden under it).
+
+**Rationale.** Integer arithmetic is exact, deterministic across platforms and cheap on
+a 486. Skipping text only on bounds that are known keeps visible text from being dropped;
+the backend can tighten them with real metrics. For hit testing, the opaque records of a
+layer are what the user sees covering the document, so the rule follows the drawing
+without modelling the browser's hit testing. It needs one pass over the records and no
+allocation.

@@ -717,6 +717,333 @@ static void test_session_regressions(void)
     free(out);
 }
 
+/* ----------------------------------------------------- rendering helpers */
+
+/* A TEXT record built by hand: flags as on the wire, advances (fx) written
+ * as ufx16 or, with WIDE, as fx. */
+static const sw_rec *make_text(long *store, sw_i32 x, sw_i32 baseline, sw_u8 flags,
+                               const char *text, sw_u16 chars, const sw_i32 *adv)
+{
+    unsigned char *b = (unsigned char *)store;
+    sw_rec *r = (sw_rec *)(void *)store;
+    sw_rec_text *t = (sw_rec_text *)(void *)(b + sizeof(sw_rec));
+    unsigned char *q = b + sizeof(sw_rec) + sizeof(sw_rec_text);
+    sw_u16 n = (sw_u16)strlen(text), i;
+    memset(store, 0, 160 * sizeof(long));
+    r->type = SW_REC_TEXT;
+    t->x = x;
+    t->baseline = baseline;
+    t->font_id = 1;
+    t->char_count = chars;
+    t->byte_count = n;
+    t->flags = flags;
+    memcpy(q, text, n);
+    q += (n + 3U) & ~3U;
+    for (i = 0; adv && !(flags & 1) && i < chars; i++) {
+        unsigned long v = (unsigned long)adv[i];
+        *q++ = (unsigned char)(v & 0xFF);
+        *q++ = (unsigned char)((v >> 8) & 0xFF);
+        if (flags & 2) {
+            *q++ = (unsigned char)((v >> 16) & 0xFF);
+            *q++ = (unsigned char)((v >> 24) & 0xFF);
+        }
+    }
+    r->size = (sw_u32)(q - b + 3) & ~3UL;
+    return r;
+}
+
+static void put16le(unsigned char *b, unsigned v)
+{
+    b[0] = (unsigned char)(v & 0xFF);
+    b[1] = (unsigned char)((v >> 8) & 0xFF);
+}
+
+static void test_render_units(void)
+{
+    const sw_i32 imax = (sw_i32)0x7FFFFFFFL, imin = -imax - 1;
+    static long store[160];
+    static unsigned char tab1[512], tab2[12];
+    sw_rect rc;
+    sw_drect a, b, o;
+    sw_font f;
+    sw_i32 x0, dx[8], top, bot;
+    const sw_rec *r;
+    int fl, i;
+    static const sw_i32 adv5[5] = { 569, 569, 569, 569, 569 };   /* 8.890625 */
+
+    /* edges, not sizes (2.3), with halves towards +infinity */
+    rc.x = -32; rc.y = -33; rc.w = 64; rc.h = 64;
+    sw_rect_device(&rc, &a);
+    CHECK(a.x0 == 0 && a.x1 == 1 && a.y0 == -1 && a.y1 == 0, "device rect: half edges");
+    rc.x = 32; rc.w = 31; rc.y = 0; rc.h = 0;
+    sw_rect_device(&rc, &a);
+    CHECK(a.x0 == 1 && a.x1 == 1 && sw_drect_empty(&a), "device rect: sub-pixel width is empty");
+    rc.x = imax; rc.w = imax; rc.y = imin; rc.h = imin;
+    sw_rect_device(&rc, &a);
+    CHECK(a.x0 == 33554432L && a.x1 == 67108864L && a.y0 == -33554432L && a.y1 == -67108864L,
+          "device rect: exact at the fx limits");
+    {
+        /* every x in [-256, 256) and w in [0, 192]: edges as 2.3, and every
+           pixel the rounded edges include has its centre in [x, x + w] (D-071) */
+        sw_i32 x, w, c;
+        int ok = 1;
+        for (x = -256; x < 256 && ok; x++) {
+            for (w = 0; w <= 192 && ok; w++) {
+                rc.x = x; rc.w = w; rc.y = 0; rc.h = 64;
+                sw_rect_device(&rc, &a);
+                if (a.x0 != sw_fx_round(x) || a.x1 != sw_fx_round(x + w))
+                    ok = 0;
+                for (c = a.x0; c < a.x1; c++)
+                    if (c * 64 + 32 < x || c * 64 + 32 > x + w)
+                        ok = 0;
+            }
+        }
+        CHECK(ok, "device rect: edges and pixel centres over a range of x and w");
+    }
+    a.x0 = 0; a.y0 = 0; a.x1 = 10; a.y1 = 10;
+    b.x0 = 10; b.y0 = 0; b.x1 = 20; b.y1 = 10;
+    CHECK(!sw_drect_intersect(&a, &b, &o) && sw_drect_empty(&o), "intersect: touching is empty");
+    b.x0 = 5; b.y0 = -5; b.x1 = 7; b.y1 = 3;
+    CHECK(sw_drect_intersect(&a, &b, &o) && o.x0 == 5 && o.x1 == 7 && o.y0 == 0 && o.y1 == 3,
+          "intersect: overlap");
+    o.y0 = imax - 1; o.y1 = imax;
+    sw_drect_offset(&o, 10);
+    CHECK(o.y0 == imax && o.y1 == imax, "offset: saturates");
+    CHECK(sw_sat_add(imin, -1) == imin && sw_sat_sub(imin, 1) == imin && sw_sat_sub(0, imin) == imax,
+          "saturating arithmetic");
+    CHECK(sw_border_px(0) == 0 && sw_border_px(1) == 1 && sw_border_px(95) == 1
+          && sw_border_px(96) == 2 && sw_border_px(0xFFFF) == 1024, "border widths");
+
+    /* text: rounded accumulated origins (2.4): 0, 8.89, 17.78, ... */
+    r = make_text(store, 0, 0, 0, "Hello", 5, adv5);
+    fl = sw_text_dx(r, 0, &x0, dx);
+    CHECK(fl == 0 && x0 == 0 && dx[0] == 9 && dx[1] == 9 && dx[2] == 9 && dx[3] == 9 && dx[4] == 8,
+          "text: device advances from rounded origins");
+    {
+        static const sw_i32 neg[3] = { 640, -96, 33 };   /* 10, -1.5, 0.515625 */
+        r = make_text(store, -32, 0, 2, "abc", 3, neg);
+        fl = sw_text_dx(r, 0, &x0, dx);
+        /* origins -32, 608, 512, 545: rounded 0, 10, 8, 9 */
+        CHECK(fl == 0 && x0 == 0 && dx[0] == 10 && dx[1] == -2 && dx[2] == 1,
+              "text: WIDE negative advances, negative origin");
+    }
+    {
+        /* origins are kept in whole pixels plus 1/64 remainders: 65 advances
+           of 2^31 - 1 fx (2^25 px each) pass the sw_i32 pixel range */
+        static sw_i32 big[70], bdx[70];
+        static char t70[71];
+        for (i = 0; i < 70; i++) {
+            big[i] = imax;
+            t70[i] = 'a';
+        }
+        r = make_text(store, imax, 0, 2, t70, 70, big);
+        fl = sw_text_dx(r, 0, &x0, bdx);
+        CHECK(fl == SW_TEXT_SATURATED && x0 == 33554432L && bdx[0] == 33554432L
+              && bdx[69] == 0, "text: saturation flagged, positions clamped");
+        r = make_text(store, imax, 0, 2, t70, 60, big);
+        CHECK(sw_text_dx(r, 0, &x0, bdx) == 0, "text: 60 maximal advances are exact");
+    }
+    /* IMPLICIT, single-byte table: 'A' 9.375 px, 'B' no glyph */
+    memset(&f, 0, sizeof(f));
+    for (i = 0; i < 256; i++)
+        put16le(tab1 + 2 * i, 0xFFFF);
+    put16le(tab1 + 2 * 'A', 600);
+    f.table = tab1;
+    f.table_type = 1;
+    r = make_text(store, 0, 0, 1, "AAB", 3, 0);
+    fl = sw_text_dx(r, &f, &x0, dx);
+    CHECK(fl == SW_TEXT_NO_GLYPH && dx[0] == 9 && dx[1] == 10 && dx[2] == 0,
+          "text: IMPLICIT from a single-byte table");
+    fl = sw_text_dx(r, 0, &x0, dx);
+    CHECK(fl == SW_TEXT_NO_TABLE && dx[0] == 0, "text: IMPLICIT without a table");
+    /* IMPLICIT, sparse table keyed by code point: U+00E7 7 px, U+20AC 12 px */
+    tab2[0] = 0xE7; tab2[1] = 0; tab2[2] = 0; tab2[3] = 0; put16le(tab2 + 4, 7 * 64);
+    tab2[6] = 0xAC; tab2[7] = 0x20; tab2[8] = 0; tab2[9] = 0; put16le(tab2 + 10, 12 * 64);
+    f.table = tab2;
+    f.table_type = 2;
+    f.entries = 2;
+    r = make_text(store, 64, 0, 1, "\xC3\xA7\xE2\x82\xAC\xC3", 3, 0);
+    fl = sw_text_dx(r, &f, &x0, dx);
+    CHECK(fl == SW_TEXT_NO_GLYPH && x0 == 1 && dx[0] == 7 && dx[1] == 12 && dx[2] == 0,
+          "text: IMPLICIT from a sparse table, UTF-8, truncated last character");
+
+    /* rows of text: unbounded without a clip (no estimate, D-075); from the
+       backend's metrics with sw_text_rows */
+    r = make_text(store, 0, 100 * 64, 0, "Hello", 5, adv5);
+    CHECK(sw_rec_rows(r, &top, &bot) && top == imin && bot == imax,
+          "rows: text without a clip is never culled");
+    CHECK(sw_text_rows(r, 13, 4, &top, &bot) && top == 87 && bot == 105,
+          "rows: text from the backend's metrics");
+    CHECK(sw_text_rows(r, imax, imax, &top, &bot) && top == imin + 101 && bot == imax,
+          "rows: text metrics saturate");
+}
+
+/* A document with layers and regions, through a session (features: STICKY). */
+static void sb_header(sbuf *s, unsigned op, unsigned long id, unsigned long parent,
+                      unsigned long order, const sw_i32 *clip)
+{
+    sb_begin(s, op);
+    sb_u32(s, id);
+    sb_u32(s, parent);
+    sb_u32(s, order);
+    sb_u8(s, clip ? 1 : 0);
+    if (clip) {
+        int i;
+        for (i = 0; i < 4; i++)
+            sb_u32(s, (unsigned long)clip[i]);
+    }
+}
+
+static void sb_rect(sbuf *s, sw_i32 x, sw_i32 y, sw_i32 w, sw_i32 h)
+{
+    sb_u32(s, (unsigned long)x);
+    sb_u32(s, (unsigned long)y);
+    sb_u32(s, (unsigned long)w);
+    sb_u32(s, (unsigned long)h);
+}
+
+static void sb_region(sbuf *s, unsigned long id, unsigned long parent, unsigned long order,
+                      const sw_i32 *clip, sw_i32 x, sw_i32 y, sw_i32 w, sw_i32 h)
+{
+    sb_header(s, SW_OP_INTERACTIVE_REGION, id, parent, order, clip);
+    sb_rect(s, x, y, w, h);
+    sb_u8(s, 1);
+    sb_u8(s, 1);
+    sb_u16(s, 0);
+    sb_u32(s, 0);
+    sb_u16(s, 1);
+    sb_u8(s, 'x');
+    sb_end(s);
+}
+
+static void sb_layer(sbuf *s, unsigned long id, unsigned long order, unsigned mode,
+                     sw_i32 y, sw_i32 h, sw_i32 sticky_top, sw_i32 limit_bottom)
+{
+    sb_header(s, SW_OP_LAYER, id, 0, order, 0);
+    sb_rect(s, 0, y, 800 * 64, h);
+    sb_u8(s, mode);
+    sb_u8(s, 0);
+    sb_u32(s, (unsigned long)sticky_top);
+    sb_u32(s, (unsigned long)limit_bottom);
+    sb_end(s);
+}
+
+static void sb_fill(sbuf *s, unsigned long id, unsigned long parent, unsigned long order,
+                    sw_i32 x, sw_i32 y, sw_i32 w, sw_i32 h)
+{
+    int i;
+    sb_header(s, SW_OP_RECT, id, parent, order, 0);
+    sb_rect(s, x, y, w, h);
+    sb_u8(s, 1);                    /* HAS_FILL */
+    sb_u32(s, 0x808080UL);
+    for (i = 0; i < 4; i++) {
+        sb_u16(s, 0);
+        sb_u16(s, 0);
+        sb_u32(s, 0);
+    }
+    sb_end(s);
+}
+
+static int hit_is(const sw_doc *d, sw_i32 sy, sw_i32 c, sw_i32 r, unsigned long layer,
+                  unsigned long rdoc, sw_i32 bounds_x)
+{
+    sw_hit h;
+    if (!sw_hit_test(d, sy, c, r, &h))
+        return 0;
+    return h.layer_id == layer && h.x == c * 64 + 32 && h.y == (sw_i32)(rdoc * 64 + 32)
+           && ((const sw_rec_region *)sw_rec_body(h.region))->bounds.x == bounds_x;
+}
+
+static void test_render_document(void)
+{
+    static unsigned char fonts[16];
+    static const sw_i32 clip_b[4] = { 0, 0, 18 * 64, 1000 * 64 };
+    sw_session_params sp;
+    sw_session ses;
+    sw_allocator a;
+    sw_testalloc ta;
+    sw_feed_plan plan;
+    sbuf sb;
+    const sw_doc *d;
+    sw_hit h;
+    char *out;
+    int st;
+    sw_i32 top, bot;
+    sw_iter it;
+    const sw_rec *rec;
+
+    memset(&sb, 0, sizeof(sb));
+    sb_doc(&sb, 8 * 32 + 5);
+    sb_region(&sb, 5, 0, 1, 0, 0, 0, 800 * 64, 100 * 64);          /* E: under F */
+    sb_region(&sb, 1, 0, 1, 0, 672, 200 * 64, 640, 20 * 64);       /* A: x 10.5 */
+    sb_region(&sb, 2, 0, 2, clip_b, 15 * 64, 200 * 64, 100 * 64, 20 * 64);  /* B */
+    sb_layer(&sb, 10, 3, 1, 0, 50 * 64, 0, 0);                     /* F: FIXED */
+    sb_region(&sb, 3, 10, 4, 0, 0, 0, 100 * 64, 50 * 64);          /* C in F */
+    sb_fill(&sb, 6, 10, 4, 400 * 64, 0, 400 * 64, 50 * 64);        /* opaque part of F */
+    sb_layer(&sb, 11, 5, 2, 300 * 64, 40 * 64, 0, 1000 * 64);      /* S: STICKY */
+    sb_region(&sb, 4, 11, 6, 0, 0, 300 * 64, 200 * 64, 40 * 64);   /* D in S */
+    sb_enddoc(&sb, 8);
+    sw_meta_session("features=2", &sp, fonts, sizeof(fonts));
+    sw_testalloc_init(&ta, &a);
+    plan.mode = SW_FEED_WHOLE;
+    plan.seed = 0;
+    plan.max_chunk = 1;
+    out = sw_describe_session(sb.b, sb.n, &sp, &a, &plan, &st, &ses);
+    CHECK(out && strstr(out, "-- 10 frames, 0 problems"), "render document: stream accepted");
+    if (out && !strstr(out, "-- 10 frames, 0 problems"))
+        printf("%s", out);
+    free(out);
+    d = sw_session_document(&ses);
+    CHECK(d && d->nlayers == 2, "render document: stored");
+    if (d && d->nlayers == 2) {
+        /* layer mapping (9.6) */
+        CHECK(sw_layer_offset(d, 0, 100) == -100 && sw_layer_offset(d, 1, 100) == 0,
+              "layer offset: document and FIXED");
+        CHECK(sw_layer_offset(d, 2, 100) == -100 && sw_layer_offset(d, 2, 400) == -300
+              && sw_layer_offset(d, 2, 1000) == -340, "layer offset: STICKY before, while, after");
+        CHECK(sw_layer_offset(d, 0, (sw_i32)(-0x7FFFFFFFL - 1)) == 0x7FFFFFFFL,
+              "layer offset: saturates");
+
+        /* rounded-edge boundaries and the pixel-centre CLICK point (D-071) */
+        CHECK(!sw_hit_test(d, 0, 10, 205, &h), "hit: left of round(10.5)");
+        CHECK(hit_is(d, 0, 11, 205, 0, 205, 672), "hit: first column");
+        CHECK(hit_is(d, 0, 20, 219, 0, 219, 672), "hit: last column and row");
+        CHECK(!sw_hit_test(d, 0, 21, 205, &h), "hit: right edge exclusive, B clipped");
+        CHECK(!sw_hit_test(d, 0, 11, 220, &h), "hit: bottom edge exclusive");
+        CHECK(sw_hit_test(d, 0, 11, 205, &h) && h.x >= 672 && h.x <= 672 + 640,
+              "hit: the CLICK point lies in the fx bounds");
+        /* overlap: the region sent last wins, within its clip */
+        CHECK(hit_is(d, 0, 16, 205, 0, 205, 15 * 64), "hit: later region on top");
+        CHECK(hit_is(d, 0, 19, 205, 0, 205, 672), "hit: clipped region does not take the hit");
+        /* layer priority (D-075): an opaque part of F covers E; a transparent
+           part of F lets E through */
+        CHECK(!sw_hit_test(d, 0, 500, 10, &h), "hit: opaque layer area covers the document");
+        CHECK(hit_is(d, 0, 300, 10, 0, 10, 0), "hit: transparent layer area lets the document through");
+        CHECK(hit_is(d, 0, 500, 60, 0, 60, 0), "hit: document below the layer");
+        CHECK(hit_is(d, 0, 50, 10, 10, 10, 0), "hit: region in a FIXED layer");
+        /* scrolling */
+        CHECK(hit_is(d, 100, 12, 105, 0, 205, 672), "hit: scrolled document, CLICK y in document");
+        CHECK(hit_is(d, 100, 50, 10, 10, 10, 0), "hit: FIXED does not scroll");
+        CHECK(hit_is(d, 400, 50, 10, 11, 310, 0), "hit: STICKY above FIXED, CLICK y through shift");
+        CHECK(!sw_hit_test(d, 400, 300, 10, &h), "hit: transparent layers, document region off screen");
+        CHECK(!sw_hit_test(d, 400, 500, 10, &h), "hit: opaque FIXED area below a transparent STICKY one");
+        CHECK(hit_is(d, 400, 50, 45, 10, 45, 0), "hit: FIXED below the stuck layer's bottom");
+        CHECK(hit_is(d, 1000, 50, 10, 10, 10, 0), "hit: STICKY past its limit");
+        CHECK(!sw_hit_test(0, 0, 0, 0, &h), "hit: no document");
+
+        /* rows of stored records, within their clips */
+        for (rec = sw_doc_first(d, &it); rec; rec = sw_doc_next(&it)) {
+            if (rec->type == SW_REC_REGION
+                && ((const sw_rec_region *)sw_rec_body(rec))->bounds.x == 15 * 64) {
+                CHECK(sw_rec_rows(rec, &top, &bot) && top == 200 && bot == 220,
+                      "rows: region within its clip");
+            }
+        }
+    }
+    sw_session_release(&ses);
+    CHECK(ta.live == 0 && ta.errors == 0, "render document: no leak");
+}
+
 static void test_lifecycle(void)
 {
     int i;
@@ -840,6 +1167,9 @@ int main(int argc, char **argv)
     printf("malformed input: %lu synthetic streams, 3 feeding patterns each\n", cases);
     test_session_regressions();
     printf("session regressions: checked\n");
+    test_render_units();
+    test_render_document();
+    printf("rendering helpers: checked\n");
     test_lifecycle();
     if (!quiet)
         measurements();

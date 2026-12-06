@@ -971,4 +971,76 @@ typedef struct sw_iter {
 const sw_rec *sw_doc_first(const sw_doc *d, sw_iter *it);
 const sw_rec *sw_doc_next(sw_iter *it);
 
+/* ============================================================ rendering
+ * Backend-independent helpers for drawing and input (PROTOCOL.md 2.3, 2.4,
+ * 9.6, 10.3; D-071, D-075). Integer only, no allocation. Device values are
+ * whole pixels; arithmetic saturates at the sw_i32 range instead of
+ * wrapping, which only hostile values reach. */
+
+/* Device rectangle: columns [x0, x1), rows [y0, y1). Empty when x0 >= x1 or
+ * y0 >= y1. */
+typedef struct sw_drect {
+    sw_i32 x0, y0, x1, y1;
+} sw_drect;
+
+/* Rounded edges of an fx rectangle (2.3): round(x) to round(x + w), exact
+ * for every x and w (no overflow). */
+void sw_rect_device(const sw_rect *r, sw_drect *out);
+int sw_drect_empty(const sw_drect *r);
+/* *out = a intersected with b; returns 0, and an empty *out, if empty. */
+int sw_drect_intersect(const sw_drect *a, const sw_drect *b, sw_drect *out);
+/* Moves a device rectangle down by dy rows (saturating). */
+void sw_drect_offset(sw_drect *r, sw_i32 dy);
+/* Device width of a border of ufx16 width b: 0, or max(1, round(b)). */
+sw_i32 sw_border_px(sw_u16 b);
+
+/* Saturating sw_i32 arithmetic. */
+sw_i32 sw_sat_add(sw_i32 a, sw_i32 b);
+sw_i32 sw_sat_sub(sw_i32 a, sw_i32 b);
+
+/* Rows a record's document y maps to on screen, with a scroll position of sy
+ * device rows (9.6): device y = round(p) + offset. Layer index 0 (document)
+ * gives -sy; FIXED 0; STICKY -sy + shift. A layer of an undefined mode
+ * scrolls like the document. */
+sw_i32 sw_layer_offset(const sw_doc *d, sw_u16 layer, sw_i32 sy);
+
+/* Device x positions of a TEXT record's characters (2.4): *x0 = round(o[0])
+ * and dx[i] = round(o[i+1]) - round(o[i]) for each of its char_count
+ * characters; dx must have room for char_count values. Origins accumulate
+ * exactly in fx. An IMPLICIT run takes its advances from the font's table
+ * (5.7), keyed by byte or, for table 2, by the code point of the UTF-8 text.
+ * Returns 0, or a combination of the flags below. */
+#define SW_TEXT_NO_TABLE   1  /* IMPLICIT without an advance table: dx all 0 */
+#define SW_TEXT_NO_GLYPH   2  /* IMPLICIT character with no entry: advance 0 */
+#define SW_TEXT_SATURATED  4  /* an origin left the sw_i32 pixel range */
+int sw_text_dx(const sw_rec *r, const sw_font *font, sw_i32 *x0, sw_i32 *dx);
+
+/* Device rows [*top, *bottom) of a record in document space (before
+ * sw_layer_offset), within its clip; returns 0 if it covers no row. A record
+ * outside the viewport by these rows can be skipped. For TEXT the protocol
+ * bounds no glyph, so its rows are unbounded unless it has a clip: text is
+ * never culled on an estimate (D-075). */
+int sw_rec_rows(const sw_rec *r, sw_i32 *top, sw_i32 *bottom);
+/* Rows of a TEXT record from the backend's own font metrics: above and below
+ * are the device rows its glyphs can reach above and below the baseline
+ * (for example the platform font's ascent plus any overhang, and its
+ * descent), within the clip. */
+int sw_text_rows(const sw_rec *r, sw_i32 above, sw_i32 below, sw_i32 *top, sw_i32 *bottom);
+
+/* Hit test (9.6, D-071, D-075) at device pixel (c, r) of the viewport,
+ * scrolled by sy rows. A layer takes the pixel where its screen bounds
+ * contain it and one of its regions or opaque records (filled RECT,
+ * DRAW_IMAGE) covers it; the topmost such layer wins, else the document.
+ * Within it, the last region sent whose screen bounds and clip contain the
+ * pixel is the hit. Returns 1 and fills *hit, or 0 if no region is hit
+ * (nothing there, or an opaque layer area without a region). */
+typedef struct sw_hit {
+    const sw_rec *region;     /* the INTERACTIVE_REGION record */
+    sw_u32 layer_id;          /* CLICK layer_id: 0 or the LAYER's object_id */
+    sw_i32 x, y;              /* CLICK point: the pixel centre in document
+                                 space, fx, clamped to the fx range */
+} sw_hit;
+
+int sw_hit_test(const sw_doc *d, sw_i32 sy, sw_i32 c, sw_i32 r, sw_hit *hit);
+
 #endif /* SPLITWEB_H */

@@ -17,7 +17,7 @@ CC      ?= gcc
 WARN     = -std=c89 -pedantic -Wall -Wextra -Werror
 INC      = -Iinclude -Itests
 B        = build
-LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c
+LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c
 TESTSUP  = tests/describe.c tests/testalloc.c tests/cp_tables.c
 TESTSRC  = $(TESTSUP) tests/test_main.c $(B)/vectors_data.c
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt)
@@ -73,7 +73,7 @@ s390x-run: s390x
 # never inline x87; -za: strict ANSI C; -wx -we: all warnings, as errors.
 OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests
 OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude
-OWOBJ   = sw_decode sw_tlv sw_util sw_doc sw_session describe testalloc cp_tables test_main vectors_data
+OWOBJ   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render describe testalloc cp_tables test_main vectors_data
 
 watcom: $(B)/vectors_data.c
 	mkdir -p $(B)/ow $(B)/ow/16
