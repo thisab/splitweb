@@ -2540,3 +2540,49 @@ protocol needs; the browsing server only needs to produce pages. A narrow first 
 shows on the real client what real pages require, which then guides the later phases.
 A server that browses the internet on behalf of LAN clients must not become a way into
 the LAN, and the plaintext transport makes that more important, not less.
+
+## D-092 · 2026-12-07 · Browsing server: network guard and sandbox verification
+
+**Context.** D-091 requires that no request made by the browser (navigation, redirect,
+subresource, fetch, WebSocket, browser-generated requests) reach a non-global
+destination, and that Chromium's sandbox stay enabled. On Ubuntu 23.10 and later
+(`kernel.apparmor_restrict_unprivileged_userns=1`), Playwright's Chromium cannot create
+the user namespaces its sandbox needs unless an AppArmor profile names its executable.
+
+**Decision.**
+
+- Each browser gets its own filtering forward proxy on loopback
+  (`server/browsing/netguard.py`). Chromium is started with `--proxy-server` pointing at
+  it, `--proxy-bypass-list=<-loopback>` (which removes Chromium's implicit loopback
+  bypass) and `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`. The proxy
+  resolves each host once, keeps only globally routable unicast addresses (IPv4-mapped
+  IPv6 checked as IPv4), connects to the checked address, and tunnels HTTPS and
+  WebSocket with CONNECT, so TLS and certificate verification stay end to end in
+  Chromium. Refusals are answered with 403 and logged.
+- Local test pages are allowed only through exact (address, port) pairs given
+  explicitly with `--allow-test-origin`; normal operation has none.
+- Chromium is always launched with `chromium_sandbox=True`; there is no option to
+  disable the sandbox. At startup, before accepting sessions, the server launches a
+  browser and checks every renderer in `/proc`: seccomp-BPF filter, no_new_privs, and
+  user and PID namespaces other than the browser's. An unreadable value counts as a
+  failure. On failure the server exits with a message that points to
+  `docs/RUNNING.md`. `server/check_sandbox.py` runs the same check with a report.
+- On hosts that restrict user namespaces, the one-time prerequisite is an AppArmor
+  profile naming only the exact Chromium executable, installed by the administrator
+  (`docs/RUNNING.md`). The global restriction stays enabled. The server never changes
+  system configuration.
+
+**Alternatives.** Request interception in Chromium (`Fetch` domain or Playwright
+routes): does not cover every request type and leaves DNS resolution to Chromium, so a
+name could be checked and then resolve elsewhere. Firewall rules or a network namespace
+for the server: stronger, but they need system changes per host. `--no-sandbox`:
+rejected. Disabling the global user-namespace restriction: weakens the whole host.
+
+**Rationale.** A proxy that resolves and connects itself closes the time-of-check to
+time-of-use gap of DNS rebinding and sees every request the network stack makes,
+whatever its origin in the page. The test (`server/tests/test_netguard.py`) shows the
+refusals for loopback, `localhost`, IPv6 loopback, private and link-local addresses,
+redirects, iframes, fetch, beacons, WebSocket and HTTPS, with a listener on the refused
+port recording no connection. Limits: the guard covers what Chromium sends through its
+proxy settings; it is not a claim of complete SSRF protection, and a firewall or
+network namespace remains advisable for deployments.

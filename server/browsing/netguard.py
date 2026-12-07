@@ -1,0 +1,206 @@
+"""Network guard of the browsing server (D-091, D-092): Chromium reaches the network only
+through this filtering forward proxy, one per browser.
+
+Every request Chromium makes (navigations, redirects, subresources, fetch, WebSocket,
+service workers and the browser's own requests) goes to the proxy: Chromium is started
+with --proxy-server pointing here and with --proxy-bypass-list=<-loopback>, which removes
+Chromium's implicit bypass of loopback addresses. WebRTC is limited to proxied traffic.
+
+For each request the proxy resolves the host name itself, once, keeps only addresses
+that are globally routable (not loopback, private, link-local, shared, multicast,
+reserved, unspecified or documentation ranges; IPv4-mapped IPv6 is checked as IPv4),
+and connects to one of those addresses. Chromium never resolves names for proxied
+requests, and the connection goes to the address that was checked, so a DNS answer that
+changes between the check and the connection (rebinding) cannot reach a refused
+address. HTTPS is tunnelled with CONNECT: TLS stays end to end between Chromium and the
+site, with Chromium's normal certificate verification.
+
+Exceptions for local test pages are exact (address, port) pairs given explicitly
+(--allow-test-origin); normal operation has none.
+"""
+import ipaddress
+import select
+import socket
+import socketserver
+import threading
+import time
+
+HEAD_MAX = 65536
+IDLE_SECONDS = 60
+CONNECT_TIMEOUT = 15
+
+
+def address_allowed(ip):
+    """True if a connection to this address may be made (globally routable unicast)."""
+    a = ipaddress.ip_address(ip)
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    return a.is_global and not a.is_multicast
+
+
+class Refused(Exception):
+    pass
+
+
+class Policy:
+    def __init__(self, test_origins=()):
+        # exact (address, port) pairs allowed although not global: local test pages only
+        self.test_origins = {(str(ipaddress.ip_address(h)), int(p)) for h, p in test_origins}
+
+    def destination(self, host, port, resolver=socket.getaddrinfo):
+        """The (address, port) to connect to for host:port, or Refused."""
+        host = host.strip("[]")
+        if not host or not 0 < port < 65536:
+            raise Refused("invalid destination")
+        try:
+            infos = resolver(host, port, type=socket.SOCK_STREAM)
+        except (socket.gaierror, UnicodeError) as e:
+            raise Refused(f"cannot resolve {host}: {e}")
+        addrs = []
+        for info in infos:
+            ip = info[4][0].split("%")[0]
+            if ip not in addrs:
+                addrs.append(ip)
+        for ip in addrs:
+            if (str(ipaddress.ip_address(ip)), port) in self.test_origins:
+                return ip, port
+        for ip in addrs:
+            if address_allowed(ip):
+                return ip, port
+        raise Refused(f"{host} resolves only to non-public addresses ({', '.join(addrs[:4])})")
+
+
+def _relay(a, b):
+    socks = [a, b]
+    last = time.monotonic()
+    while True:
+        r, _, _ = select.select(socks, [], [], 5)
+        if not r:
+            if time.monotonic() - last > IDLE_SECONDS:
+                return
+            continue
+        last = time.monotonic()
+        for s in r:
+            try:
+                data = s.recv(65536)
+            except OSError:
+                return
+            if not data:
+                return
+            try:
+                (b if s is a else a).sendall(data)
+            except OSError:
+                return
+
+
+class _Handler(socketserver.BaseRequestHandler):
+    def handle(self):
+        g = self.server.guard
+        c = self.request
+        c.settimeout(30)
+        head = b""
+        try:
+            while b"\r\n\r\n" not in head:
+                part = c.recv(8192)
+                if not part:
+                    return
+                head += part
+                if len(head) > HEAD_MAX:
+                    return self.reply(400, "request head too long")
+        except OSError:
+            return
+        head, _, rest = head.partition(b"\r\n\r\n")
+        lines = head.split(b"\r\n")
+        try:
+            method, target, version = lines[0].decode("latin-1").split(" ")
+        except ValueError:
+            return self.reply(400, "malformed request line")
+        try:
+            if method == "CONNECT":
+                host, _, port = target.rpartition(":")
+                dest = g.policy.destination(host, int(port))
+                up = socket.create_connection(dest, timeout=CONNECT_TIMEOUT)
+                g.note("allowed", f"CONNECT {target} -> {dest[0]}")
+                c.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                if rest:
+                    up.sendall(rest)
+            else:
+                if not target.startswith("http://"):
+                    return self.reply(400, "only absolute http:// requests and CONNECT")
+                hostport, slash, path = target[7:].partition("/")
+                host, port = (hostport.rsplit(":", 1) + ["80"])[:2] if not hostport.startswith("[") \
+                    else (hostport.split("]")[0] + "]", (hostport.split("]:") + ["80"])[1])
+                dest = g.policy.destination(host, int(port))
+                up = socket.create_connection(dest, timeout=CONNECT_TIMEOUT)
+                g.note("allowed", f"{method} {target[:120]} -> {dest[0]}")
+                out = [f"{method} /{path} {version}".encode("latin-1")]
+                for h in lines[1:]:
+                    name = h.split(b":", 1)[0].strip().lower()
+                    if name not in (b"proxy-connection", b"connection", b"keep-alive", b"proxy-authorization"):
+                        out.append(h)
+                out.append(b"Connection: close")
+                up.sendall(b"\r\n".join(out) + b"\r\n\r\n" + rest)
+        except Refused as e:
+            g.note("refused", f"{method} {target[:120]}: {e}")
+            return self.reply(403, f"refused by the Splitweb server: {e}")
+        except (OSError, ValueError) as e:
+            g.note("failed", f"{method} {target[:120]}: {e}")
+            return self.reply(502, f"cannot connect: {e}")
+        try:
+            up.settimeout(None)
+            c.settimeout(None)
+            _relay(c, up)
+        finally:
+            up.close()
+
+    def reply(self, code, text):
+        body = text.encode("ascii", "replace")
+        reason = {400: "Bad Request", 403: "Forbidden", 502: "Bad Gateway"}[code]
+        try:
+            self.request.sendall(f"HTTP/1.1 {code} {reason}\r\nContent-Type: text/plain\r\n"
+                                 f"X-Splitweb-Refused: {code == 403 and 1 or 0}\r\n"
+                                 f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+        except OSError:
+            pass
+
+
+class _Server(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class Guard:
+    """The proxy of one browser: start(), port, chromium_args(), events, stop()."""
+
+    def __init__(self, policy, log=None):
+        self.policy, self.log = policy, log
+        self.lock = threading.Lock()
+        self.events = []        # (kind, text): allowed, refused, failed
+        self.srv = _Server(("127.0.0.1", 0), _Handler)
+        self.srv.guard = self
+        self.port = self.srv.server_address[1]
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def note(self, kind, text):
+        with self.lock:
+            self.events.append((kind, text))
+        if self.log and kind != "allowed":
+            self.log(f"network guard: {kind} {text}")
+
+    def take(self):
+        with self.lock:
+            ev, self.events = self.events, []
+        return ev
+
+    def chromium_args(self):
+        return [f"--proxy-server=http://127.0.0.1:{self.port}",
+                "--proxy-bypass-list=<-loopback>",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+
+    def stop(self):
+        self.srv.shutdown()
+        self.srv.server_close()
