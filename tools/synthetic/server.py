@@ -6,9 +6,14 @@ Usage:
          [--minor 0|1] [--offer-timeout S]
 
 It speaks protocol 1.1 (1.0 with --minor 0) over the development plaintext channel only (PROTOCOL.md 6.1),
-which must be selected explicitly with --plaintext. It listens on 127.0.0.1 unless
---host names another address; clients on other machines need the host's LAN address
-there. It has no Chromium, HTML, CSS, JavaScript or website access: it serves the
+which must be selected explicitly with --plaintext. It listens on 127.0.0.1:8091 unless
+--host and --port say otherwise. 127.0.0.1 is reachable from this machine only: clients
+on other machines need --host set to an address of this host that they can reach (on an
+isolated network: nothing is encrypted). The client must be set to the same address and
+port (client-win32: Settings, Connection, or [network] in SPLITWEB.INI). 8091 is the
+development plaintext default; 8090 is reserved for the secure transport, which does not
+exist yet. Several instances can run on different ports, for example one with --minor 0
+on 8092 next to a 1.1 server on 8091. It has no Chromium, HTML, CSS, JavaScript or website access: it serves the
 synthetic pages below, built for each session from what the client negotiated.
 
 Pages (one document each):

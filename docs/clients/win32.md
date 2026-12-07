@@ -19,7 +19,7 @@ work with the fallback alone.
   `setsockopt`. The keepalive (§10.1) uses `SetTimer`.
 - Configuration: `SPLITWEB.INI` next to the executable, or `-i FILE`
   (`GetPrivateProfileString`): `[fixtures]` for local fixture mode, `[network]` for
-  network mode (below). Memory budgets come from the profile chosen with `-m 2|4|8`;
+  network mode, also edited with Settings, Connection (below). Memory budgets come from the profile chosen with `-m 2|4|8`;
   INI settings for them, and defaults scaled to `GlobalMemoryStatus`, are planned with
   2.5d.
 - Structure: the client is the platform backend of `docs/ARCHITECTURE.md`. Protocol
@@ -28,8 +28,8 @@ work with the fallback alone.
   passes bytes to the library that the transport has not authenticated.
 - Transport: until the security evaluation is complete, only the development plaintext
   channel exists (PROTOCOL.md §6.1, port 8091), behind the transport interface of D-086.
-  It is enabled by `transport=plaintext` in the INI file (and by `--plaintext` on the
-  server); there is no build option in phase B, and the window always says that the
+  It is enabled by `transport=plaintext` in the INI file or in Settings, Connection (and
+  by `--plaintext` on the server); there is no build option, and the window always says that the
   channel is not encrypted. It is for an isolated development network only. The key
   file and its handling are specified with the secure channel (`docs/SECURITY.md` §4).
 - No DLLs beyond those of a clean Windows 95 install. The OpenWatcom runtime is linked
@@ -206,7 +206,7 @@ glyph where the stream places it.
 Three parts, USER32 controls only (D-078): a toolbar with Back, Forward, Reload, Stop,
 the address bar (`EDIT`) and Go; the viewport, a child window with its own class and
 scrollbars; a status strip with the load state, the link under the cursor, errors and a
-download area. Every document coordinate is relative to the viewport. Keyboard:
+download area. A menu bar holds Settings, Connection... (see Network mode). Every document coordinate is relative to the viewport. Keyboard:
 Alt+D or F6 for the address bar, F5 Reload, Esc Stop, Alt+Left and Alt+Right for Back
 and Forward. The address bar accepts at most 2 048 bytes after conversion to
 windows-1252, and rejects, never truncates or replaces, what it cannot send. An address
@@ -216,20 +216,84 @@ with `http://`.
 
 ## Network mode
 
-Selected in the INI file (D-086); the address below is a documentation example:
+*Connection settings and error reporting: D-086, D-089. Ports: PROTOCOL.md §6.1.*
+
+The client connects to one **Splitweb server**, given as a transport, a server
+(a dotted IPv4 address or a host name) and a TCP port. This endpoint is not a
+website: websites are typed in the address bar and fetched by the server, over their
+own HTTP and HTTPS ports, which the client never uses.
+
+| Transport | Default port | In this version |
+|---|---|---|
+| Secure channel (PROTOCOL.md §6.1, `docs/SECURITY.md`) | TCP **8090** (reserved) | not available; cannot be selected |
+| Development plaintext, **not encrypted** | TCP **8091** | available, selected explicitly |
+
+The defaults are only defaults: client and server can each be given any port from 1 to
+65535, and **the client's port must be the one the server listens on**.
+
+**Settings, Connection...** (in the window's menu) opens a dialog of standard controls
+with the transport, the Splitweb server, the port and an optional home page. Values are
+checked before they are accepted (an IPv4 address of four numbers 0–255 or a host name
+of letters, digits, hyphens and dots; a port from 1 to 65535; a home page without
+control characters); an invalid field is named in the dialog, which stays open. OK
+saves the values in `[network]` of the INI file and applies them without restarting
+the program: if the transport, server or port changed, the session is closed and the
+page shown is requested again from the new server (or the home page, if none is shown).
+If a download is in progress, the dialog asks first; changing the endpoint stops the
+download and keeps its partial file. Cancel changes nothing. The transport list offers
+only *Development plaintext (not encrypted)* and *None: local fixtures only*; the
+secure transport is named in the dialog as not available.
+
+The same settings in the INI file; the address below is a documentation example:
 
 ```ini
 [network]
-transport=plaintext     ; the only channel in this version; anything else: no connection
+transport=plaintext     ; plaintext, or none for local fixture mode
 server=192.0.2.10       ; the Splitweb server (a dotted address or a host name)
-port=8091               ; the development plaintext port
+port=8091               ; the Splitweb server's port (the plaintext default)
 home=scene.invalid/page ; optional: requested at start
 ```
 
-The server for development is `tools/synthetic/server.py`, started with `--plaintext`
-and `--host` set to an address of the host that the client can reach (it listens on
-127.0.0.1 otherwise). Use it on an isolated network only: nothing is encrypted. If the
-host's firewall blocks the port, allow TCP port 8091 from the test machine's address only.
+Without the section, or with `transport=none`, the client is in local fixture mode
+(`[fixtures]`), and Winsock is not loaded. Any other transport name, or an invalid
+server or port, leaves the client without a connection: the title and status strip say
+why and point to Settings, Connection. Nothing falls back to another transport or
+endpoint.
+
+**The server.** For development it is `tools/synthetic/server.py`, started with
+`--plaintext`. It listens on `127.0.0.1:8091` unless `--host` and `--port` say
+otherwise. Loopback is reachable from the same machine only: for a client on another
+machine, give `--host` an address of the server that the client can reach (a LAN
+address, never `0.0.0.0` on an untrusted network), and set the same address and port
+in the client. Use it on an isolated network only: nothing is encrypted. If the host's
+firewall blocks the port, allow that TCP port from the test machine's address only.
+Several servers can run at once on different ports (for example a 1.1 server on 8091
+and a 1.0 server, `--minor 0`, on 8092); each client chooses one with its port.
+
+```
+python3 tools/synthetic/server.py --plaintext                                   # this machine only
+python3 tools/synthetic/server.py --plaintext --host 192.0.2.10 --port 8092    # reachable on the LAN
+```
+
+**Connection errors.** The status strip names the endpoint and where it failed:
+*Cannot connect to the Splitweb server HOST:PORT* (no connection was made),
+*No session with ...* (connected, but the handshake did not complete) or
+*Disconnected from ...* (an established session was lost), followed by the reason:
+
+| Reason shown | Usual cause |
+|---|---|
+| nothing accepts connections there; check that the Splitweb server is running, and its address and port | connection refused: no server on that port, or the wrong port or address |
+| no answer in time | an address with no machine on it, or a firewall that drops the packets |
+| the server's network or host cannot be reached from this computer | no route to the address |
+| the server's name could not be resolved | an unknown host name |
+| the program on that port is not a Splitweb server (check the port) | another service, such as a web server, on that port |
+| incompatible protocol | the server offers neither 1.0 nor 1.1 |
+| the server is busy (it has too many sessions) | the server refused the session; try again later |
+| the connection was lost (reset by the network or the server) | the server stopped, or the network failed |
+
+The Winsock error code, or the status in the server's preamble, is written to the log
+(`-l`) with each of these. After a disconnection the last page stays shown, and the
+next navigation reconnects.
 
 In network mode every address goes to the server: Enter and Go send `NAVIGATE`, a click
 on a link sends `CLICK`, Back sends `BACK`, and the address bar shows the URL the server

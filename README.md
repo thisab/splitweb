@@ -6,7 +6,7 @@ Splitweb is a distributed web browser. A modern server runs Chromium: it handles
 
 Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends the *description* of the page, not its pixels. A 486 can draw text, rectangles and native controls perfectly well, so there is no reason to send them as images.
 
-> **Status:** early prototype. Protocol 1.0 is specified and has a reference decoder with conformance vectors; the server and the Windows client are not usable yet.
+> **Status:** early prototype. Protocol 1.1 is specified and has a reference decoder with conformance vectors. The Windows client works against a synthetic development server that serves test pages; the Chromium server, which browses real websites, is not usable yet.
 
 ## How it works
 
@@ -41,7 +41,7 @@ docs/            protocol spec, decision log, benchmarks
 protocol/        binary test vectors and their expected decodings
 server/          Python server (Playwright + Chromium over CDP)
 refclient/       reference client in Python, protocol decoder and tests
-libsplitweb/     portable C89 protocol library for native clients (planned)
+libsplitweb/     portable C89 protocol library for native clients
 client-win32/    native client for Windows 95+ (C, OpenWatcom v2)
 tools/           auxiliary tools (synthetic workload server, etc.)
 spikes/          throwaway experiments
@@ -55,6 +55,32 @@ The project is not usable end to end yet. What can be run today:
 - **Protocol tests and conformance vectors:** `python3 -m unittest discover -s refclient/tests -v`
 - **Decode a vector:** `python3 refclient/decode.py protocol/vectors/07_document.vec`
 - **Decode a captured stream:** `python3 refclient/decode.py FILE --direction s2c` (see `--help` for session parameters)
+- **Synthetic server:** `python3 tools/synthetic/server.py --plaintext` (test pages only; options in its `--help` and docstring).
+- **Windows client:** `make` in `client-win32/` with OpenWatcom v2 (see the Makefile); connecting it is described below and in [`docs/clients/win32.md`](docs/clients/win32.md).
+
+## Connecting a client to a server
+
+The client connects to a **Splitweb server**, not to websites: websites are typed in the
+client's address bar, and the server fetches them over their usual HTTP and HTTPS ports.
+The Splitweb port is the server's own.
+
+| Transport | Default TCP port | Status |
+|---|---|---|
+| Secure channel (mutual authentication, per-client keys) | 8090 | reserved; not implemented yet |
+| Development plaintext (**not encrypted**, isolated networks only) | 8091 | implemented; must be enabled explicitly at both ends |
+
+- **Server:** the development server `tools/synthetic/server.py --plaintext` listens on
+  `127.0.0.1:8091` by default, so only clients on the same machine can reach it. For a
+  client on another machine, give an address of the server that the client can reach with
+  `--host` (for example `--host 192.0.2.10`), and another port with `--port` if needed.
+  Several servers can run side by side on different ports.
+- **Client:** the Windows client takes the server's address and port from `[network]` in
+  `SPLITWEB.INI`, or from its **Settings, Connection** dialog, which saves them there and
+  applies them without restarting. The client's port must match the server's.
+- Details: ports and the channel in [`docs/PROTOCOL.md`](docs/PROTOCOL.md) §6.1, the
+  client's settings and its connection errors in
+  [`docs/clients/win32.md`](docs/clients/win32.md#network-mode), and the security model
+  in [`docs/SECURITY.md`](docs/SECURITY.md).
 
 ## Security notes
 

@@ -29,6 +29,10 @@ image cache.
    channel (default port 8090). The development plaintext channel (default port 8091)
    is for isolated testing and must be enabled explicitly. Never pass a byte to your
    decoder before the channel has authenticated it, and never fall back to plaintext.
+   Let the user set the server's address and port (the defaults are only defaults, and
+   several servers may run on different ports); this is the Splitweb server's endpoint,
+   not a website's. Report connection failures with the endpoint and the reason
+   (`docs/clients/win32.md`, "Network mode", is an example).
    Then send the 8-byte preamble
    `53 50 57 42 01 00 00 00` ("SPWB", major 1, minor 0).
 2. Read 8 bytes. Check the magic. If `status` ≠ 0, read the `bstr16` reason, show it and

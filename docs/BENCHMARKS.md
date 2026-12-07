@@ -574,3 +574,35 @@ targets, not tested on hardware in this phase); a real disk-full condition (simu
 only); the overwrite confirmation of the Save dialog (the automated run chose a new
 name; replacement was tested through the script's answer); downloads over 4 GiB, which
 this client refuses by design; packet loss and slow links.
+
+### Connection settings and errors (D-089), 2026-12-06
+
+After the first manual check of phase C: the Settings, Connection dialog and the
+connection error messages, on the same Pentium III and Windows 98 SE.
+
+- **Program.** `SPLITWEB.EXE` 0.3-2.5cC, 122 368 bytes, SHA-256
+  `a917e2a94149b78c8aa4c4c738489a2b777bdfc7d77f4ba9fadab9803bf3bb3b`. New imports
+  `AppendMenuA`, `CreateMenu`, `CreatePopupMenu`, `DialogBoxIndirectParamA`, `EndDialog`,
+  `GetDlgItemTextA`, `MessageBeep`, `SendDlgItemMessageA`, `SetDlgItemTextA` and
+  `WritePrivateProfileStringA`, all in Windows 95. `make check` passes (486 and 387
+  instructions only; host tests of the settings checks, 41 cases, and of the file-name
+  rules).
+- **Servers.** The synthetic server on non-default ports of the LAN host (two at once on
+  some runs), one with `--minor 0` and one with `--max-sessions 0`; a port with nothing
+  listening; a port with a program that is not a Splitweb server; an address in a
+  documentation range with no machine on it; a name under `.invalid`.
+- **Scripts.** NK: six invalid values rejected by the dialog with the dialog left open
+  (empty server, bad IPv4 address, bad host name, port 0, port 65536, port with letters);
+  a change of port during a session; each error class; a correction back to a working
+  endpoint; an endpoint change during a download (confirmed; partial file kept); None
+  (fixture mode) and back to the network. NK2: a new process started from the INI file
+  NK saved uses the saved server, port and home page. NE and NB check the new messages;
+  N1, NX, NV (1.0 server) and T1 with its probed shots as regressions.
+
+**Results.** All eight runs ended with 0 errors, 0 bytes live in the program's heap and 0
+GDI objects live. Each error was reported with the expected class: refused (Winsock
+10061 in the log), not a Splitweb server, no answer in time, name not resolved, busy
+server. The 1.1 server negotiated 1.1 and the 1.0 server 1.0 on non-default ports.
+
+**Not established:** the dialog's look and keyboard use by a person (the runs drive it
+from a timer); Windows 95.

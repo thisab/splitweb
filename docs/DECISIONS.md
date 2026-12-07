@@ -2402,3 +2402,63 @@ details choose the simplest behaviour that is visible to the user and testable o
 target. Run-time loading keeps the import table at the three system DLLs the checks
 allow. Driving the real dialog from the script was the only way to check, on Windows 98,
 the structure size and the returned path without an observer.
+
+## D-089 · 2026-12-06 · Win32 client: connection settings dialog and connection errors
+
+**Context.** In the first manual check of network mode, the endpoint could only be changed
+by editing `SPLITWEB.INI` and restarting, and a refused connection, a timeout and a lost
+session were reported alike, without pointing to what to check.
+
+**Decision.**
+
+- **Errors.** The status strip names the endpoint and the stage: "Cannot connect to the
+  Splitweb server HOST:PORT" (no TCP connection), "No session with ..." (connected, no
+  completed handshake), "Disconnected from ..." (an established session lost). The reason
+  follows, and distinguishes a refused connection (with the advice to check that the
+  server is running and its address and port), no answer in time, an unreachable network
+  or host, an unresolvable name, a program that is not a Splitweb server (wrong magic), an
+  incompatible protocol version, a busy server (preamble status 2) and a reset or lost
+  connection. The Winsock error code or preamble status goes to the log, not the status
+  strip.
+- **Settings, Connection.** A menu item opens a modal dialog built in memory
+  (`DialogBoxIndirectParamA`, standard USER32 controls, no resource compiler): transport,
+  Splitweb server, port and optional home page, and a note that the endpoint is not a
+  website's. The transport list holds only what this version has: *Development plaintext
+  (not encrypted)* and *None: local fixtures only*. The secure transport and its port 8090
+  are named as not available; there is no inactive secure entry to choose.
+- **Validation.** A server is a dotted IPv4 address (four numbers 0–255) or a host name
+  (labels of 1–63 letters, digits and hyphens, no leading or trailing hyphen, at most 253
+  characters); a port is 1–65535; a home page has no control characters and at most
+  2 048 bytes. The checks are portable C (`cfgcheck.c`) with a host test. An invalid field
+  keeps the dialog open with the message and the field selected. The same checks apply to
+  the INI file at start: invalid values, or an unknown transport, leave the client without
+  a connection and say why, with no fallback.
+- **Persistence and application.** OK writes `transport`, `server`, `port` and `home` to
+  `[network]` with `WritePrivateProfileStringA`, then flushes the Windows 9x profile
+  cache. A changed transport, server or port closes the session and requests the shown
+  page (or the home page) from the new endpoint; an unchanged endpoint keeps the session.
+  If a download is open, the dialog asks before closing the session; the download's
+  partial file is kept, as for any lost connection (D-088). If the INI file cannot be
+  written, the settings apply to the running program and the status strip says that they
+  were not saved.
+- **Fixture mode.** `transport=none`, or no `[network]` section, is local fixture mode.
+  Selecting None in the dialog keeps the server and port fields (if valid) for later.
+- **Winsock** is loaded when network mode first needs it, so fixture mode never loads
+  `WSOCK32.DLL`, and switching to network mode in the dialog loads it then.
+- **Tests.** Test-mode commands fill and confirm the dialog (`settings`), set INI keys
+  (`inikey`) and check the endpoint (`endpoint`); scripts NK and NK2 cover rejected
+  values, persistence across processes, a non-default port, each error class and an
+  endpoint change during a download.
+
+**Alternatives.** A dialog resource compiled with `wrc` (an extra build tool, for one
+dialog); editing the INI file only; listing the secure transport as a disabled choice;
+accepting invalid INI values with defaults; reporting the Winsock code in the status strip;
+silently switching to fixture mode when the network settings are invalid.
+
+**Rationale.** The settings were the main obstacle in manual testing, and an endpoint
+corrected without restarting shortens each attempt. The messages separate the failures a
+user can fix on the spot (server not running, wrong port, wrong address) from those that
+need the network or the server. Offering only implemented transports keeps the dialog
+honest about security, and refusing invalid or unknown settings follows the no-fallback
+rule of PROTOCOL.md §6.1. Building the template in memory keeps the build to the
+compiler and linker already used.
