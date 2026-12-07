@@ -21,8 +21,10 @@ changes; corrections need demonstrated evidence (D-052).
 
 ## Milestone 2: server
 
-**Status (2026-12-07): phase 1 accepted; phase 2 (links and navigation controls) in
-progress.** Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
+**Status (2026-12-07): phase 1 accepted; phase 2 (links, Back, Forward, Reload, Stop,
+redirects, one history; D-094) implemented, awaiting manual acceptance.** Phase 3 is not
+started. Open protocol question from phase 2: the server cannot set the client's scroll
+position, so fragment links do not scroll to their target (a proposal needs approval). Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
 typed addresses and resizing, real pages converted from DOMSnapshot, one sandboxed
 Chromium per session behind a network guard, startup checks. Measured on the Pentium III
 in `docs/BENCHMARKS.md`, "Browsing server, milestone 2 phase 1". Installation and the

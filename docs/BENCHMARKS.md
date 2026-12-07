@@ -714,3 +714,56 @@ the Wikipedia Intel 80486 article were recognizable and legible on the Pentium I
 scrolling the Wikipedia article felt very fast and fluid. Missing background images and
 icons, `?` for unsupported characters and incomplete form controls were noted (expected
 limits of phase 1). The figures above are the measured results.
+
+## Browsing server, milestone 2 phase 2 (links and navigation), 2026-12-07
+
+Same machines, client executable (`ccd7543ab6ac66f4...`, unchanged) and server versions
+as phase 1. Script `NQ.TXT`, written by `server/tests/gen_hwnav.py` with link coordinates
+taken from the server's own conversion just before the run (D-094): Wikipedia's Intel
+80486 article, an article link in the first screen, Back, Forward, Reload, Back, a link
+clicked after scrolling 1 069 px, Hacker News typed, a resize to 800x500 and its "new"
+link, Back three times across both sites, back to 640x400, Stop during a 20 s local
+page, a local link, a failed navigation (`nosuch.invalid`) and Back.
+
+Two runs. The first reported 2 failed checks of the script itself: Wikipedia's layout
+differed between loads (3 665, 3 660 and 3 521 objects for the same article), so after
+scrolling the click landed on the neighbouring link, which client and server both
+resolved to the same destination and which was followed. The script now accepts any
+article there. The second run: `RESULT: ok`, 0 errors, heap 0 and GDI objects 0 at exit.
+Figures from the second run.
+
+**Navigation latency** (server: request received to the last byte of the document
+written; includes Chromium's load, capture, conversion and sending to the Pentium III):
+
+| Step | Load | Convert | Objects (regions) | Bytes | Request to last byte |
+|---|---|---|---|---|---|
+| Wikipedia article, typed | 1 431 ms | 407 ms | 3 667 (about 780) | 852 006 | 3 486 ms |
+| article link (32-bit computing) | 839 ms | 144 ms | 1 987 | 250 647 | 1 728 ms |
+| Back to the article | 863 ms | 315 ms | 3 660 | 295 931 | 2 425 ms |
+| Forward | 1 059 ms | 155 ms | 1 990 | 155 484 | 1 894 ms |
+| Reload | 837 ms | 152 ms | 1 987 | 155 230 | 1 659 ms |
+| link after scrolling | 883 ms | 252 ms | 2 183 | 375 353 | 2 300 ms |
+| Hacker News, typed | 1 988 ms | 40 ms | 562 | 47 370 | 2 217 ms |
+| resize to 800x500 (no reload) | | 38 ms | 532 | 44 126 | 486 ms |
+| HN "new" link | 750 ms | 42 ms | 622 | 52 756 | 969 ms |
+| Back (HN) | 745 ms | 41 ms | 532 | 43 258 | 959 ms |
+| local page link after Stop | 536 ms | 2 ms | 22 | 2 675 | 569 ms |
+| failed navigation (error document) | | | 3 | 471 | 585 ms |
+
+- Back, Forward and Reload load the page again (one history, D-094); images the client
+  already holds are not sent again, so revisits cost a third of the first visit's bytes.
+- Link regions add about 780 objects to the Wikipedia article (one per link line box);
+  its document cost stays within the client's budget.
+- **Stop**: the STOP arrived 1.5 s into the 20 s page; no document followed; the next
+  link was answered in 569 ms. The address bar kept the shown page's address throughout.
+- **Client** (committed memory, VirtualQuery): 1 700 KiB at start, 2 624 KiB with the
+  article, 3 164 KiB at most (after the sites), 2 928 KiB at the end; heap and GDI
+  objects 0 after exit. Received 3.65 MB in all.
+- **Responsiveness**: longest input call 112 ms and message-loop gap at most 104 ms
+  over 599 probes (first run: 43 ms and 60 ms); pointer latency mean 46 us, max 170 us.
+  The long calls occur while a large document is being received; scrolling itself is
+  local and unchanged from phase 1.
+- Server: Chromium 368 to 594 MB resident (summed), server process up to 274 MB.
+
+Not measured: hover feedback in the status strip (unchanged client behaviour; not
+scriptable in the test mode), Windows 95, the 486.

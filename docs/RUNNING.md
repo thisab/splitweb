@@ -363,11 +363,30 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
 | a page loads slowly or partially | the load event did not arrive within `--load-timeout`; the page is shown as it was |
 | the client says the server is busy | more sessions than `--max-sessions` (default 4); each session has its own Chromium (about 300 to 600 MB) |
 
-### 5.6 Differences from the synthetic server, and phase 1 limits
+### 5.6 Navigation (phase 2)
+
+- **Links.** Links on real pages are clickable: the status strip shows the destination
+  when the pointer is over one, and a click loads it (also links in pictures and links
+  that wrap over several lines). A link that asks for a new window opens in the same
+  window. Links to `javascript:`, `mailto:` and other non-web addresses do nothing. Every
+  link goes through the same network guard as a typed address.
+- **Back, Forward, Reload.** The server keeps the only history. Back and Forward load the
+  page again (pages are not kept in memory); Reload loads the shown page again without a
+  new entry. Typing the address of the shown page reloads it. The address bar shows the
+  effective address, after redirects.
+- **Stop.** Stop abandons the page being loaded at once; the shown page and its address
+  stay, and nothing else arrives. A new address or link can be used immediately.
+- **Errors.** A page that cannot be loaded is shown as a short error document, which is
+  an entry of the history: Back returns from it, Reload tries again.
+- **Fragments.** A link to another part of the shown page (`#section`) makes a new
+  history entry without loading the page again, but the client stays at the top of the
+  page: the protocol cannot yet tell the client where to scroll.
+
+### 5.7 Differences from the synthetic server, and limits
 
 - Real pages instead of built-in ones; nothing else changes for the client.
-- Links are drawn but not clickable yet; Back, Forward and Reload load the address again.
-- No dynamic updates: the page is captured once after loading (and again after a resize).
+- No dynamic updates: the page is captured once after loading (and again after a resize);
+  clicks on things other than links (buttons, scripts) do nothing.
 - No forms, no downloads (nothing is offered), no fixed or sticky layers.
 - Characters outside windows-1252 are shown as `?`.
 - Not drawn: CSS background images, gradients, rounded corners, shadows, icons drawn with

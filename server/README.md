@@ -5,8 +5,9 @@ in [`docs/RUNNING.md`](../docs/RUNNING.md), section 5.
 
 | Path | What |
 |---|---|
-| `browse.py` | the browsing server (milestone 2 phase 1): real websites through Chromium |
+| `browse.py` | the browsing server (milestone 2 phases 1 and 2): real websites through Chromium, links and history |
 | `swcore/` | protocol session, document building and image cache, shared with the synthetic server (`tools/synthetic/server.py`, which needs nothing from here but `swcore/`) |
+| `browsing/worker.py` | the session's Chromium thread: loads, captures and converts pages; Stop and stale results (D-094) |
 | `browsing/chromium.py` | one sandboxed Chromium per session, its process and memory accounting, the startup check |
 | `browsing/netguard.py` | the filtering proxy every Chromium request goes through (D-092) |
 | `browsing/convert.py`, `browsing/fonts.py` | DOMSnapshot to protocol objects; Liberation font metrics (D-093) |
@@ -14,4 +15,4 @@ in [`docs/RUNNING.md`](../docs/RUNNING.md), section 5.
 | `requirements.txt` | pinned Python packages (licenses in `THIRD_PARTY.md`) |
 | `tests/` | tests (local HTML pages, no internet): `cd server && ../.venv/bin/python -m unittest discover -s tests -t .` |
 
-Limits of phase 1: `docs/RUNNING.md` 5.6 and D-093.
+Navigation and limits: `docs/RUNNING.md` 5.6 and 5.7, D-093 and D-094.
