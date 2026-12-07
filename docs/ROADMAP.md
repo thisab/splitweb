@@ -43,7 +43,8 @@ not measurements): links work on real websites, their address shows in the statu
 on hover, clicks navigate, Back, Forward, Reload and Stop behave as expected, scrolling
 is exceptionally fast and fluid. Noted for later work: a new layout after resizing takes
 about 3 to 4 seconds to appear; G1 and Hacker News have visible fidelity problems;
-mathematical expressions and unsupported characters appear as `?`.
+mathematical expressions and unsupported characters appear as `?`. Follow-up: the client
+now shows a hand cursor over links (D-095).
 
 In `server/`:
 - an extractor interface (DOMSnapshot first, the injected JS walker as a second
@@ -290,8 +291,8 @@ Chromium screenshots recorded in `BENCHMARKS.md`.
 ## Milestone 4: full Win32 client
 
 The complete `client-win32/` on `libsplitweb` and the secure transport chosen in milestone
-2.6: hand cursor over regions, Back, image cache within the declared budget, palette
-handling, key file.
+2.6: hand cursor over regions (done early, D-095), Back, image cache within the
+declared budget, palette handling, key file.
 
 **Acceptance:** runs on a clean Windows 98 SE install with no extra DLLs, over the secure
 channel, and browses the reference sites; then on real hardware.

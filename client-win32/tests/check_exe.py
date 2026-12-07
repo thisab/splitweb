@@ -9,7 +9,10 @@ Usage: python3 check_exe.py SPLITWEB.EXE
 2. Instructions: objdump's disassembly contains nothing beyond the 486 integer set and
    the 387 floating-point set (D-064). OpenWatcom merges code and data into one
    section, so data is disassembled too; a match there is a false alarm to examine,
-   never a pass.
+   never a pass. One kind of data is recognised: a switch's jump table, the target of
+   an indexed "jmp *TABLE(,%reg,4)" whose dwords all point into the code. Tables are
+   left out and the code between them is disassembled again in separate pieces, so
+   that the instructions after a table are decoded from their real start.
 
 Exit status 0 if both checks pass, 1 otherwise.
 """
@@ -39,7 +42,8 @@ WIN95 = {
     """,
     "USER32.DLL": """
         AppendMenuA BeginPaint CallWindowProcA CharUpperA ClientToScreen CreateAcceleratorTableA CreateMenu
-        CreatePopupMenu CreateWindowExA
+        CreatePopupMenu CreateWindowExA CreateCursor DestroyCursor GetCursor GetCursorPos SetCursor
+        ScreenToClient WindowFromPoint
         CreateDialogIndirectParamA DefWindowProcA DestroyAcceleratorTable DestroyWindow DialogBoxIndirectParamA DispatchMessageA EnableWindow
         EndDialog GetDlgItemTextA MessageBeep SendDlgItemMessageA SetDlgItemTextA
         EndPaint GetClientRect GetDC GetDlgItem GetForegroundWindow GetLastActivePopup GetMessageA GetQueueStatus GetUpdateRect GetUpdateRgn GetScrollInfo
@@ -167,22 +171,86 @@ def main():
         ok = False
     else:
         print(f"COMDLG32.DLL (loaded at run time): {' '.join(sorted(COMDLG32_DYNAMIC))}")
-    dis = subprocess.run(["objdump", "-d", path], capture_output=True, text=True,
-                         env={"LC_ALL": "C"}).stdout
+    lines = disassemble(path)
+    tables = jump_tables(lines)
+    if tables:
+        lines = []
+        pieces = [(None, tables[0][0])] + [(tables[i][1], tables[i + 1][0] if i + 1 < len(tables) else None)
+                                           for i in range(len(tables))]
+        for start, stop in pieces:
+            if start is None or stop is None or start < stop:
+                lines += disassemble(path, start, stop)
     found = {}
-    for line in dis.splitlines():
-        parts = line.split("\t")
-        if len(parts) >= 3 and parts[2].strip():
-            m = parts[2].split()[0]
-            if FORBIDDEN.match(m) and m not in NOT_FORBIDDEN:
-                found[m] = found.get(m, 0) + 1
+    for _, _, m in lines:
+        if m and FORBIDDEN.match(m) and m not in NOT_FORBIDDEN:
+            found[m] = found.get(m, 0) + 1
+    note = (f" ({len(tables)} switch jump tables, {sum(b - a for a, b in tables)} bytes, left out)"
+            if tables else "")
     if found:
-        print("FAIL: instructions beyond the 486/387:", found)
+        print("FAIL: instructions beyond the 486/387:", found, note)
         ok = False
     else:
-        print("instructions: nothing beyond the 486 and 387 sets")
+        print("instructions: nothing beyond the 486 and 387 sets" + note)
     print("RESULT:", "ok" if ok else "FAILED")
     return 0 if ok else 1
+
+
+
+def disassemble(path, start=None, stop=None):
+    """(address, bytes, mnemonic or None) for each line of objdump's disassembly."""
+    cmd = ["objdump", "-d"]
+    if start is not None:
+        cmd.append(f"--start-address={start:#x}")
+    if stop is not None:
+        cmd.append(f"--stop-address={stop:#x}")
+    dis = subprocess.run(cmd + [path], capture_output=True, text=True,
+                         env={"LC_ALL": "C"}).stdout
+    out = []
+    for line in dis.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2 or not parts[0].strip().endswith(":"):
+            continue
+        try:
+            addr = int(parts[0].strip()[:-1], 16)
+            raw = bytes.fromhex(parts[1].replace(" ", ""))
+        except ValueError:
+            continue
+        m = parts[2].split()[0] if len(parts) >= 3 and parts[2].strip() else None
+        out.append((addr, raw, m))
+    return out
+
+
+def jump_tables(lines):
+    """[(start, end)] of the switch jump tables: targets of an indexed jmp, as long as
+    their dwords point into the disassembled code."""
+    mem = {}
+    for addr, raw, _ in lines:
+        for i, b in enumerate(raw):
+            mem[addr + i] = b
+    if not mem:
+        return []
+    lo, hi = min(mem), max(mem)
+    starts = set()
+    for addr, raw, m in lines:
+        if m == "jmp" and len(raw) == 7 and raw[:2] == b"\xff\x24" and raw[2] & 0xC7 == 0x85:
+            starts.add(int.from_bytes(raw[3:7], "little"))
+    tables = []
+    for t in sorted(starts):
+        end = t
+        while all(end + i in mem for i in range(4)):
+            v = int.from_bytes(bytes(mem[end + i] for i in range(4)), "little")
+            if not lo <= v <= hi:
+                break
+            end += 4
+        if end > t:
+            tables.append((t, end))
+    merged = []
+    for a, b in tables:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+        else:
+            merged.append((a, b))
+    return merged
 
 
 if __name__ == "__main__":

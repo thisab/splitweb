@@ -778,3 +778,28 @@ feel; the measured resize above, Hacker News, took 486 ms from request to last b
 the time on larger pages is still to be measured). G1 and Hacker News showed visible
 fidelity problems; mathematical expressions and characters outside windows-1252 appear
 as `?`. The figures above are the measured results.
+
+## Win32 client: link cursor (D-095), 2026-12-07
+
+Pentium III 933 MHz, Windows 98 SE (4.10.2222), synthetic server on the local network,
+client executable `88fa3da549ee1226...`. Script `NH.TXT` (`client-win32/tests/gen_net.py`): the pointer is placed with
+`SetCursorPos` and the cursor shown is read back with `GetCursor`, with the status strip's
+text. Checked: the hand and "Link: URL" over three different links, the arrow and the
+status text over plain text; the footer link brought under a still pointer by scrolling
+to the bottom, and gone again after scrolling back; the link under a still pointer gone
+with a new document and back after Back; a resize (500x360 and back) with the pointer on
+a navigation-bar link; the pointer moved onto the address bar (status text restored);
+the cursor after a click that navigates. `NH2.TXT` repeats it with the built-in hand
+forced (the Windows 95 fallback).
+
+| Run | Link cursor used | Result |
+|---|---|---|
+| NH | the system hand (`IDC_HAND`, present on Windows 98) | ok, 0 errors |
+| NH2 | the built-in hand (`CreateCursor`, forced) | ok, 0 errors |
+
+Regressions on the same executable: N1 (network) and T1 (scenes, 29 compares and the
+screenshot probes): ok. Heap and GDI objects 0 at exit in every run.
+
+Not observed: the cursor's appearance on screen (screen captures do not include the
+cursor; the check compares handles); Windows 95, where `LoadCursor` for `IDC_HAND` is
+expected to fail and the built-in hand to be used (static reasoning, untested).

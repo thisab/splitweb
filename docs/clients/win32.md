@@ -411,9 +411,19 @@ reconnects with a new session.
 ## Input
 
 - Hit testing walks interactive regions (§9.5) from the highest paint order. A region in
-  a layer is tested in screen coordinates and converted back with the layer's formula. The
-  cursor is the hand (`IDC_HAND` does not exist on Windows 95). Until a need is shown,
-  the client keeps the arrow and shows the link in the status strip (D-079).
+  a layer is tested in screen coordinates and converted back with the layer's formula.
+- **Link cursor (D-095).** Over a region the cursor is a hand and the status strip shows
+  "Link: " and the region's `href`; elsewhere the arrow and the status text come back.
+  The hand is the system's `IDC_HAND` (resource 32649) where `LoadCursor` finds it
+  (Windows 98, 2000 and later); Windows 95 has none, and the client then makes its own
+  32x32 monochrome hand with `CreateCursor` (destroyed at exit). The log names the one
+  used. The cursor is set on `WM_SETCURSOR` from the same hit test as clicks. Hover is
+  recomputed without a mouse move after scrolling, panning and a new document (a
+  resize brings a new document), at the pointer's position (`GetCursorPos`,
+  `WindowFromPoint`). Windows 95 has no `TrackMouseEvent`: while a link is hovered, a
+  200 ms timer checks that the pointer is still over the viewport, and clears the hover
+  when it is not. Hover is local only: nothing is sent to the server, and no CSS
+  `:hover` effect is drawn.
 - A click inside a REMOTE_CLICK region sends `CLICK` with the region's layer and the point
   in document space (§10.3). A click elsewhere does nothing in 1.0.
 - The address bar is a native `EDIT` control. Enter sends `NAVIGATE`, with the text

@@ -643,6 +643,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     dl_shutdown();
     doc_release();
     test_release();
+    view_cursor_release();
     draw_free();
     if (G.acc)
         DestroyAcceleratorTable(G.acc);

@@ -1993,6 +1993,7 @@ viewport window keeps the browser controls out of every document coordinate.
 - **Deferred:** the identity palette for 8-bit displays and a custom hand cursor, unless
   hardware observations show a need. PAL8 images are drawn with their palette as RGB
   colors.
+  *Superseded in part by D-095: the client shows a hand cursor over links.*
 
 **Alternatives.** A full-window back buffer in every profile (438 to 1 750 KiB at
 800×560, beyond the 2 MiB profile once the secure transport is counted); direct drawing
@@ -2699,3 +2700,44 @@ by §10.7, not needed when nothing is committed before the document).
 guard as a typed address and needs no client change. One history removes the
 inconsistency the plan named as a risk. A worker thread is the smallest change that keeps
 the protocol loop responsive while Chromium blocks.
+
+## D-095 · 2026-12-07 · Win32 client: hand cursor over links
+
+**Context.** D-079 kept the arrow over interactive regions and deferred a hand cursor,
+because `IDC_HAND` does not exist on Windows 95. During the manual acceptance of
+milestone 2 phase 2 the missing link cursor was reported as a defect: the status strip
+alone was not enough feedback on real pages.
+
+**Decision.**
+
+- Over an interactive region the client shows a hand; elsewhere in the viewport, the
+  arrow. The status strip keeps showing "Link: " and the region's `href`.
+- The hand is loaded with `LoadCursor(NULL, MAKEINTRESOURCE(32649))` (`IDC_HAND`,
+  Windows 98, 2000 and later). When that fails, as expected on Windows 95, the client
+  makes its own 32x32 monochrome hand with `CreateCursor` (available on Windows 95) and
+  destroys it at exit. If both fail, the arrow is kept. The log records which cursor is
+  used.
+- The cursor is chosen on `WM_SETCURSOR` from the existing local hit test
+  (`sw_hit_test`). The hover state is recomputed at the pointer's position after
+  scrolling, panning and each new document, without waiting for a mouse move. While a
+  link is hovered, a 200 ms timer clears the hover when the pointer is no longer over
+  the viewport, since Windows 95 has no `TrackMouseEvent`.
+- Hover stays local: no event is sent to the server and no `:hover` styling is drawn.
+- The test mode gains `pointer`, `cursor`, `hovertext` and `linkcursor builtin`
+  (the fallback forced where a system hand exists), used by `NH.TXT` and `NH2.TXT`.
+- `tests/check_exe.py` recognizes switch jump tables (targets of an indexed indirect
+  `jmp` whose dwords all point into the code) and leaves them out of the instruction
+  check, disassembling the code between them separately. OpenWatcom keeps these tables
+  in the code section, where their bytes had decoded as `fcmovb`.
+
+**Alternatives.** Keeping the arrow (the reported defect); a cursor resource in the
+executable (needs a resource script and `rc` step for one bitmap; `CreateCursor` from two
+128-byte masks in the source is equivalent); the system hand only, with the arrow on
+Windows 95 (inconsistent feedback across targets); `_TrackMouseEvent` from COMCTL32
+(not in the Windows 95 COMCTL32); reshaping the C code to avoid jump tables (fragile:
+any later switch can bring one back).
+
+**Rationale.** The system hand looks native where it exists, and the built-in one gives
+the same feedback on Windows 95 with an API that exists there. Reusing the click hit test
+keeps hover and click consistent after scrolling and replacement. The timer runs only
+while a link is hovered.

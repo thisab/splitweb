@@ -38,6 +38,12 @@ Writes, next to the fixtures of gen_scenes.py:
             meanwhile, Cancel in the window, a size not announced (no percentage), a
             failure on the server, a long destination, closing when complete, the
             window's layout, and its screenshots when the display can be read back;
+- NH.TXT    the link cursor (D-095): the hand and the link in the status strip over a
+            link, the arrow and the status text elsewhere, brought up to date without
+            moving the pointer after scrolling, after a new document and after a
+            resize; the pointer outside the viewport;
+- NH2.TXT   NH with the built-in hand, the fallback for Windows 95 (which has no
+            system hand), forced where the system has one;
 - NK2.TXT   a new start with the INI file NK saved (collect it): the settings persist.
 - NR.TXT    milestone 2 phase 1, against the browsing server (server/browse.py): the
             local test pages of server/tests/pages on the server's test origin
@@ -203,6 +209,36 @@ def main():
           f"go {rects}", "wait 30", f"address {rects}", "back", "wait 30", f"address {page}",
           "buttons 1 0 0 0", "disconnect", "mem end", "quit"]
 
+    # NH: the link cursor. Points in the 640x400 viewport of the synthetic page: a
+    # sidebar link (572, 171, w, 20) -> /rects; plain text at (300, 300); the footer
+    # link (18, 2128, w, 20) -> /page, at view y 354 once scrolled to the bottom
+    # (2174 - 400 = 1774); the navigation bar's "Text" link (82.75, 66, 36.75, 26).
+    def pause():
+        return "sleep 300"
+    nh = ["info", f"size {VW} {VH}", "mem start", "type scene.invalid/page", "wait 30", "netstate ready",
+          "pointer 600 180", pause(), "cursor hand", "hovertext Link: http://scene.invalid/rects",
+          "pointer 300 300", pause(), "cursor arrow", f"hovertext Done: {page}",
+          "pointer 600 202", pause(), "cursor hand", "hovertext Link: http://scene.invalid/text",
+          "pointer 300 300", pause(), "cursor arrow",
+          # scrolling under a still pointer: the footer link comes under it, then leaves
+          "pointer 40 362", pause(), "cursor arrow", f"hovertext Done: {page}",
+          "scroll 1774", pause(), "cursor hand", f"hovertext Link: {page}",
+          "scroll 0", pause(), "cursor arrow", f"hovertext Done: {page}",
+          # a new document under a still pointer: the link it was over is gone, and
+          # comes back with the page
+          "pointer 100 79", pause(), "cursor hand", "hovertext Link: http://scene.invalid/text",
+          "go http://scene.invalid/rects", "wait 30", pause(), "cursor arrow",
+          "hovertext Done: http://scene.invalid/rects",
+          "back", "wait 30", pause(), "cursor hand", "hovertext Link: http://scene.invalid/text",
+          # a resize: the page is sent again, the link under the pointer still found
+          "size 500 360", "wait 30", pause(), "cursor hand", "hovertext Link: http://scene.invalid/text",
+          f"size {VW} {VH}", "wait 30", pause(), "cursor hand",
+          # the pointer leaves the viewport (onto the address bar): the status text is back
+          "pointer 300 -30", pause(), f"hovertext Done: {page}",
+          "pointer 600 180", pause(), "cursor hand",
+          "click 600 180", "wait 30", "address http://scene.invalid/rects", pause(), "cursor arrow",
+          "netstats", "disconnect", "mem end", "quit"]
+
     dl = "http://download.invalid"
 
     def got(name, n):
@@ -346,7 +382,8 @@ def main():
            f"size {VW} {VH}", "wait 120", "mem end", "netstats", "disconnect", "mem closed", "quit"]
 
     for name, lines in (("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
-                        ("NB.TXT", nb), ("NC.TXT", nc), ("NV.TXT", nv), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_)):
+                        ("NB.TXT", nb), ("NC.TXT", nc), ("NV.TXT", nv), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_), ("NH.TXT", nh),
+                        ("NH2.TXT", nh[:1] + ["linkcursor builtin"] + nh[1:])):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     (out / "NPROBES.JSN").write_text(json.dumps(nprobes, indent=1))
     print(f"network files in {out}: server {a.server}:{a.port}; {len(nprobes)} probed shots")

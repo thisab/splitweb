@@ -49,6 +49,13 @@
  *   inputprobe on|off during waits, move the pointer by one pixel inside the
  *                     viewport every 50 ms (SetCursorPos) and time how long
  *                     the WM_MOUSEMOVE it causes takes to reach the viewport
+ *   pointer X Y       put the pointer at viewport point (X, Y) (SetCursorPos;
+ *                     follow it with "sleep" so the moves are handled)
+ *   cursor hand|arrow the cursor shown must be the link cursor or the arrow
+ *   hovertext TEXT    the status strip window must show TEXT (the link under
+ *                     the pointer, or the status text when there is none)
+ *   linkcursor builtin  use the built-in hand (the Windows 95 fallback) even
+ *                     where the system has one
  *
  * Memory figures are kept apart (D-068, D-081): library charges (a model of
  * the heap), bytes this program requested from its heap, GDI objects it
@@ -894,6 +901,30 @@ static void run(char *line)
             log_line("address: shows %s", shown);
             fail("address: the address bar does not show the expected address");
         }
+    } else if (!lstrcmpA(cmd, "pointer")) {
+        POINT pt;
+        pt.x = (int)num(&p);
+        pt.y = (int)num(&p);
+        ClientToScreen(G.view, &pt);
+        SetCursorPos(pt.x, pt.y);
+    } else if (!lstrcmpA(cmd, "cursor")) {
+        HCURSOR want = !lstrcmpA(p, "hand") ? view_link_cursor() : view_arrow_cursor();
+        HCURSOR cur = GetCursor();
+        log_line("cursor: %s (hover %d)", cur == view_link_cursor() ? "link cursor"
+                 : cur == view_arrow_cursor() ? "arrow" : "another cursor", G.hover);
+        if (cur != want)
+            fail("cursor: not the expected cursor");
+    } else if (!lstrcmpA(cmd, "linkcursor")) {
+        if (lstrcmpA(p, "builtin"))
+            fail("linkcursor: expected builtin");
+        else
+            view_cursor_builtin();
+    } else if (!lstrcmpA(cmd, "hovertext")) {
+        static char shown[300];
+        GetWindowTextA(G.status, shown, sizeof(shown));
+        log_line("hovertext: %s", shown);
+        if (!strstr(shown, p))
+            fail("hovertext: the status strip does not show the expected text");
     } else if (!lstrcmpA(cmd, "status")) {
         /* the status strip must contain TEXT */
         if (!strstr(G.status_text, p))

@@ -25,6 +25,7 @@
 #define TIMER_WAIT     4   /* test mode: limit of a "wait" */
 #define TIMER_PROBE    5   /* test mode: the message loop's gaps */
 #define TIMER_DIALOG   6   /* test mode: answers the real Save dialog */
+#define TIMER_HOVER    7   /* while a link is hovered: has the pointer left the viewport? */
 
 /* connection states (net.c) */
 #define NET_IDLE       0   /* no connection */
@@ -265,6 +266,11 @@ void view_scroll_to(sw_i32 y, int update);
 void view_pan_to(sw_i32 x, int update);
 int view_hit(int c, int r, sw_hit *hit);
 void view_click(int c, int r);
+HCURSOR view_link_cursor(void);
+HCURSOR view_arrow_cursor(void);
+void view_cursor_release(void);
+void view_cursor_builtin(void);
+void view_refresh_hover(void);
 
 /* draw.c */
 int draw_init(void);

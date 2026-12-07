@@ -52,6 +52,150 @@ static void bars(void)
     SetScrollInfo(G.view, SB_HORZ, &si, TRUE);
 }
 
+/* The link cursor (D-095). Windows 98 and later have a system hand (IDC_HAND,
+ * resource 32649); Windows 95 does not, and LoadCursor then returns NULL. The
+ * fallback is this program's own 32x32 monochrome hand, made with CreateCursor
+ * (Windows 95). Hotspot: the fingertip (5, 0). The masks are not const: the
+ * compiler would put them in the code segment.
+ * .....##..........
+ * ....#oo#.........
+ * ....#oo#.........
+ * ....#oo#.........
+ * ....#oo#.........
+ * ....#oo###.......
+ * ....#oo#oo##.....
+ * ....#oo#oo#o##...
+ * ....#oo#oo#oo#o#.
+ * .##.#oo#oo#oo#oo#
+ * #oo##oo#oo#oo#oo#
+ * #ooo#ooooooooooo#
+ * .#oo#ooooooooooo#
+ * .#oooooooooooooo#
+ * ..#ooooooooooooo#
+ * ..#oooooooooooo#.
+ * ...#ooooooooooo#.
+ * ...#oooooooooo#..
+ * ....#ooooooooo#..
+ * ....#ooooooooo#..
+ * ....###########..
+ */
+#define SYS_HAND_ID 32649
+static BYTE hand_and[128] = {
+    0xF9, 0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF,
+    0xF0, 0xFF, 0xFF, 0xFF, 0xF0, 0x3F, 0xFF, 0xFF, 0xF0, 0x0F, 0xFF, 0xFF, 0xF0, 0x03, 0xFF, 0xFF,
+    0xF0, 0x00, 0xFF, 0xFF, 0x90, 0x00, 0x7F, 0xFF, 0x00, 0x00, 0x7F, 0xFF, 0x00, 0x00, 0x7F, 0xFF,
+    0x80, 0x00, 0x7F, 0xFF, 0x80, 0x00, 0x7F, 0xFF, 0xC0, 0x00, 0x7F, 0xFF, 0xC0, 0x00, 0xFF, 0xFF,
+    0xE0, 0x00, 0xFF, 0xFF, 0xE0, 0x01, 0xFF, 0xFF, 0xF0, 0x01, 0xFF, 0xFF, 0xF0, 0x01, 0xFF, 0xFF,
+    0xF0, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
+};
+static BYTE hand_xor[128] = {
+    0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00,
+    0x06, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x06, 0xC0, 0x00, 0x00, 0x06, 0xD0, 0x00, 0x00,
+    0x06, 0xDA, 0x00, 0x00, 0x06, 0xDB, 0x00, 0x00, 0x66, 0xDB, 0x00, 0x00, 0x77, 0xFF, 0x00, 0x00,
+    0x37, 0xFF, 0x00, 0x00, 0x3F, 0xFF, 0x00, 0x00, 0x1F, 0xFF, 0x00, 0x00, 0x1F, 0xFE, 0x00, 0x00,
+    0x0F, 0xFE, 0x00, 0x00, 0x0F, 0xFC, 0x00, 0x00, 0x07, 0xFC, 0x00, 0x00, 0x07, 0xFC, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+static HCURSOR link_cur, arrow_cur;
+static int link_cur_own;
+static const char *link_cur_src = "not loaded";
+static int link_cur_builtin;   /* test mode: the fallback even where a system hand exists */
+
+void view_cursor_builtin(void)
+{
+    view_cursor_release();
+    link_cur_builtin = 1;
+}
+
+HCURSOR view_link_cursor(void)
+{
+    if (!link_cur) {
+        if (!link_cur_builtin)
+            link_cur = LoadCursorA(NULL, MAKEINTRESOURCEA(SYS_HAND_ID));
+        link_cur_src = "the system hand";
+        if (!link_cur) {
+            link_cur = CreateCursor(G.inst, 5, 0, 32, 32, hand_and, hand_xor);
+            link_cur_own = link_cur != NULL;
+            link_cur_src = link_cur_builtin ? "the built-in hand (asked for)"
+                                            : "the built-in hand (no system hand)";
+        }
+        if (!link_cur) {
+            link_cur = LoadCursorA(NULL, IDC_ARROW);
+            link_cur_src = "the arrow (no hand could be made)";
+        }
+        log_line("cursor: links use %s", link_cur_src);
+    }
+    return link_cur;
+}
+
+HCURSOR view_arrow_cursor(void)
+{
+    if (!arrow_cur)
+        arrow_cur = LoadCursorA(NULL, IDC_ARROW);
+    return arrow_cur;
+}
+
+void view_cursor_release(void)
+{
+    if (link_cur_own && link_cur)
+        DestroyCursor(link_cur);
+    link_cur = NULL;
+    link_cur_own = 0;
+}
+
+/* The pointer is over the viewport: the cursor follows the hover state. */
+static void apply_cursor(void)
+{
+    SetCursor(G.hover ? view_link_cursor() : view_arrow_cursor());
+}
+
+static void hover(int c, int r);
+
+/* The hover state. Windows 95 has no TrackMouseEvent, so the viewport is not told
+ * when the pointer leaves it; while a link is hovered a timer checks where the
+ * pointer is (view_refresh_hover), and stops with the hover. */
+static void hover_off(void)
+{
+    if (G.hover) {
+        G.hover = 0;
+        KillTimer(G.view, TIMER_HOVER);
+        SetWindowTextA(G.status, G.status_text);
+    }
+}
+
+static char hover_text[300];
+
+static void hover_on(const char *text)
+{
+    if (!G.hover || lstrcmpA(hover_text, text)) {
+        lstrcpynA(hover_text, text, (int)sizeof(hover_text));
+        SetWindowTextA(G.status, text);
+    }
+    if (!G.hover) {
+        G.hover = 1;
+        SetTimer(G.view, TIMER_HOVER, 200, NULL);
+    }
+}
+
+/* The document under a still pointer changed (scrolling, panning, a new document):
+ * hover state, status strip and cursor are brought up to date without a mouse move. */
+void view_refresh_hover(void)
+{
+    POINT pt;
+    if (!G.view || !GetCursorPos(&pt))
+        return;
+    if (WindowFromPoint(pt) != G.view) {
+        hover_off();
+        return;
+    }
+    ScreenToClient(G.view, &pt);
+    hover(pt.x, pt.y);
+}
+
 void view_document_changed(void)
 {
     const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
@@ -75,11 +219,11 @@ void view_document_changed(void)
         G.sy = max_y();
     if (G.sx > max_x())
         G.sx = max_x();
-    G.hover = 0;
     if (G.view) {
         bars();
         InvalidateRect(G.view, NULL, FALSE);
     }
+    view_refresh_hover();       /* the regions under the pointer were replaced */
 }
 
 /* Rows [*lo, *hi) of the viewport extended by [a, b), clipped. */
@@ -179,6 +323,7 @@ void view_scroll_to(sw_i32 y, int update)
         G.sy = y;
         bars();
         moved(G.sx, old);
+        view_refresh_hover();
     }
     if (update)
         UpdateWindow(G.view);
@@ -195,6 +340,7 @@ void view_pan_to(sw_i32 x, int update)
         G.sx = x;
         bars();
         moved(old, G.sy);
+        view_refresh_hover();
     }
     if (update)
         UpdateWindow(G.view);
@@ -254,12 +400,11 @@ static void hover(int c, int r)
         char t[300];
         lstrcpyA(t, "Link: ");
         href_text(&hit, t + 6, (int)sizeof(t) - 6);
-        SetWindowTextA(G.status, t);
-        G.hover = 1;
-    } else if (G.hover) {
-        G.hover = 0;
-        SetWindowTextA(G.status, G.status_text);
+        hover_on(t);
+    } else {
+        hover_off();
     }
+    apply_cursor();
 }
 
 static sw_i32 bar_pos(int bar, int code, sw_i32 now, sw_i32 page, int scale)
@@ -358,6 +503,24 @@ LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         case VK_END: view_scroll_to(0x7FFFFFFFL, 0); return 0;
         case VK_LEFT: view_pan_to(G.sx - LINE, 0); return 0;
         case VK_RIGHT: view_pan_to(G.sx + LINE, 0); return 0;
+        }
+        break;
+    case WM_TIMER:
+        if (w == TIMER_HOVER) {
+            view_refresh_hover();
+            return 0;
+        }
+        break;
+    case WM_SETCURSOR:
+        /* Over the document the cursor is chosen here, from the region under the
+         * pointer; elsewhere (borders) the default applies. */
+        if (LOWORD(l) == HTCLIENT && (HWND)w == h) {
+            POINT pt;
+            if (GetCursorPos(&pt)) {
+                ScreenToClient(h, &pt);
+                hover(pt.x, pt.y);
+                return TRUE;
+            }
         }
         break;
     case WM_MOUSEMOVE:
