@@ -21,9 +21,8 @@ changes; corrections need demonstrated evidence (D-052).
 
 ## Milestone 2: server
 
-**Status (2026-12-07): phase 1 accepted; phase 2 (links, Back, Forward, Reload, Stop,
-redirects, one history; D-094) implemented, awaiting manual acceptance.** Phase 3 is not
-started. Open protocol question from phase 2: the server cannot set the client's scroll
+**Status (2026-12-07): phases 1 and 2 accepted (phase 2: links, Back, Forward, Reload,
+Stop, redirects, one history; D-094).** Phase 3 is not started. Open protocol question from phase 2: the server cannot set the client's scroll
 position, so fragment links do not scroll to their target (a proposal needs approval). Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
 typed addresses and resizing, real pages converted from DOMSnapshot, one sandboxed
 Chromium per session behind a network guard, startup checks. Measured on the Pentium III
@@ -38,6 +37,13 @@ after redirects were right; scrolling the Wikipedia article was very fast and fl
 Seen and accepted as limits of phase 1, for later phases: missing background images and
 icons, `?` for unsupported characters, incomplete rendering of some form controls.
 Phase 1 is not reopened for them.
+
+Phase 2 manual acceptance (2026-12-07, the user, same machine; subjective observations,
+not measurements): links work on real websites, their address shows in the status strip
+on hover, clicks navigate, Back, Forward, Reload and Stop behave as expected, scrolling
+is exceptionally fast and fluid. Noted for later work: a new layout after resizing takes
+about 3 to 4 seconds to appear; G1 and Hacker News have visible fidelity problems;
+mathematical expressions and unsupported characters appear as `?`.
 
 In `server/`:
 - an extractor interface (DOMSnapshot first, the injected JS walker as a second

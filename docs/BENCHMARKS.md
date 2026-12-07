@@ -767,3 +767,14 @@ written; includes Chromium's load, capture, conversion and sending to the Pentiu
 
 Not measured: hover feedback in the status strip (unchanged client behaviour; not
 scriptable in the test mode), Windows 95, the 486.
+
+### Manual acceptance of phase 2 (2026-12-07)
+
+Observations by the user during manual use, not measurements: links worked on real
+websites; hovering a link showed its address in the status strip; clicking navigated;
+Back, Forward, Reload and Stop behaved as expected; scrolling felt exceptionally fast and
+fluid. Resizing worked, but the new layout took about 3 to 4 seconds to appear (by
+feel; the measured resize above, Hacker News, took 486 ms from request to last byte, so
+the time on larger pages is still to be measured). G1 and Hacker News showed visible
+fidelity problems; mathematical expressions and characters outside windows-1252 appear
+as `?`. The figures above are the measured results.
