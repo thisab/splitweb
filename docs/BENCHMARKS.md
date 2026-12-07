@@ -1315,3 +1315,53 @@ Not covered by this run:
   display);
 - the 256-colour path, which waits for the operator's display change: script `TP.TXT`,
   one job.
+
+### 256 colours, Pentium 233, Windows 98 Lite
+
+Run: one W9xRunner job, script `TP.TXT`, same executable as the 16-bit regression
+(`897928c12c57ed00…`).
+- About 320 KB copied, only the log collected, no screenshots.
+- 5.5 s, exit 1: **`RESULT: FAILED`, 2 errors**. Not retried, per the storage
+  restrictions.
+- Display 1024×768, 8 bits, palette device with 256 entries, 20 reserved.
+
+**Passed:**
+
+| Check | Result |
+|---|---|
+| Identity palette | from `CreateHalftonePalette`; first foreground realization at start-up: 256 of 256 system entries equal, 256 indices show their colour, 256 on their own entry |
+| PAL8 accuracy, foreground | index table and colour table both exact (largest channel error 0) |
+| Realization with 256-index verification | foreground mean 340 µs (largest 496); background mean 329 µs (510); verification alone mean 265–275 µs (largest 413) |
+| Colour lookups (fills, text) | cold 51.6 µs each (one search of the 256 entries); cached 0.28 µs each; 64 misses then 6 400 hits |
+| PAL8 drawing, 640×16 | index table 222 µs, colour table 232 µs per draw |
+| Full repaint, PAL8 document, index table | 37.5 ms (640×400) |
+| PAL8 fixture, both tables | window (shadow) identical to the offscreen rendering |
+| Quiet interval, 500 ms | 0 palette messages, 0 realizations, 0 paints |
+| Another window realizes other colours | 1 `WM_PALETTECHANGED`, 1 background realization, 1 viewport paint; the probe found 20 of 256 indices showing their colour, so the colour table was used |
+| Activation (`WM_QUERYNEWPALETTE`) | 13.9 ms, including the foreground realization (234 entries mapped) and the verification; then 34.3 ms repaint |
+| After activation | 1 realization and 1 paint; the `WM_PALETTECHANGED` caused by this program was ignored; no further cycles. Index table again, error 0 |
+| New palette generation (stand-in layout) | the session that declared the old palette used the colour table (largest error 25: nearest colours). The index table would have given error 255. A new session used the index table, with error 0 |
+| Resources | heap back to 0 after 5 cycles; GDI objects live 7 before and after; exit heap 0, GDI 0 (peak 18) |
+
+**Failures and findings** (not yet corrected; proposals in ROADMAP 2.5e):
+
+1. **The page fixture's compare differed in 33 669 pixels** (first at 0,64).
+   - That fixture's images are RGB555 photographs. At 256 colours GDI converts them to
+     palette colours, and the result evidently depends on how the image is cut into
+     the calls that draw it: paints draw whole bands, the compare draws 16-row chunks.
+     This is a hypothesis, not confirmed.
+   - PAL8 images, which the client requests at 8 bits in network mode, compared
+     identical with both tables.
+2. **`palette other same` could not create its test window.** This is a test-code
+   defect: on the second use `CreateWindowExA` was given an uninitialized instance
+   handle. The "same colours in another order" case and the second timed activation
+   were therefore not measured.
+3. **Finding (in the passed rows): background realization did not remap the palette.**
+   - With another window's colours in the system palette, every index was still on its
+     own system entry after this program's background realization.
+   - Both the index table and the colour table therefore showed the other palette's
+     colours, with a largest channel error of 255.
+   - The colour table did not help, because it resolves through the same stale palette
+     mapping.
+   - The probe detected the loss correctly. The host mock assumed a remap and does not
+     reproduce this behaviour.

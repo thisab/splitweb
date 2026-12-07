@@ -14,7 +14,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
-| 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented and host-validated (D-108); 256-colour hardware run pending |
+| 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108); 16-bit regression passed; 256-colour run: 2 failures and a background-remap finding, under review |
 | 1.2 | Protocol 1.2: scroll position and coverage masks (checkpoints below) | specification candidate accepted in principle, not frozen (`docs/m2/PROTOCOL_1_2.md`, D-106, D-107); only 2.5e authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
@@ -246,8 +246,22 @@ colours therefore showed only the 20 static colours.
 - **Host:** `make check` passes, with the palette tests against a palette display mock.
 - **Hardware, 16 bits:** the direct-colour regression `TR.TXT` passed on the Pentium
   233 (`docs/BENCHMARKS.md`).
-- **Hardware, 256 colours:** the `TP.TXT` run waits for the operator's display change
-  and confirmation.
+- **Hardware, 256 colours:** `TP.TXT` ran once (`docs/BENCHMARKS.md`).
+  - Correspondence, foreground accuracy, the generation rule, activation, timings,
+    cache reuse, notification counts and GDI balance passed.
+  - Two checks failed, and one finding needs a correction. Open items, to review:
+    - **Background remap.** After another window's foreground realization, the
+      background realization kept the identity mapping, so both tables showed foreign
+      colours.
+      - Proposal: call `UnrealizeObject` on the palette before the background
+        `RealizePalette`, so that GDI remaps to the nearest colours.
+      - Then make the mock model the observed behaviour, and run one more job.
+    - **RGB images at 256 colours** are converted by GDI in a way that depends on how
+      they are sliced into drawing calls (hypothesis). Network mode requests PAL8 at 8
+      bits, so this affects local RGB fixtures and the compare method. Not yet
+      diagnosed.
+    - **Test helper:** `palette other same` passed an uninitialized instance handle.
+      Fix it, then repeat that case.
 
 **Known limitation: display changes during a session.**
 - The band, the bit depth and the palette are chosen once at start-up. A change of
