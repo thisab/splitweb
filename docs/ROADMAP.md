@@ -165,7 +165,7 @@ acceptance for the stage (D-078):
   reference, libsplitweb, synthetic server and Win32 client; validated on the physical
   Windows 98 SE machine, including one 100 MB download with the client's memory unchanged
   (`docs/BENCHMARKS.md`). After the first manual check: the Connection settings dialog
-  and clearer connection errors (D-089).
+  and clearer connection errors (D-089); a download progress window (D-090).
 
 Real Chromium navigation and downloads are part of the server (milestone 2).
 

@@ -606,3 +606,40 @@ server. The 1.1 server negotiated 1.1 and the 1.0 server 1.0 on non-default port
 
 **Not established:** the dialog's look and keyboard use by a person (the runs drive it
 from a timer); Windows 95.
+
+### Download progress window (D-090), 2026-12-07
+
+The progress window of D-090 on the same Pentium III and Windows 98 SE; the 100 MB
+results above are reused, not repeated.
+
+- **Program.** `SPLITWEB.EXE` 0.3-2.5cC, 133 120 bytes, SHA-256
+  `ccd7543ab6ac66f441f131f769c27ccbc3fda08d37ff360ee4d1bb01e7c7a70f`. New imports
+  `CreateDialogIndirectParamA`, `IsDialogMessageA`, `GetFocus`, `GetWindowTextLengthA`,
+  `IsIconic`, `SetRect`, `SystemParametersInfoA` (USER32) and `lstrcpynA` (KERNEL32), all
+  in Windows 95; `COMCTL32.DLL` loaded at run time. `make check` passes.
+- **Scripts.** NP: a completed download and its end state; rate and time left during a
+  30 MB transfer; closing while running (kept); a page requested during the transfer;
+  Cancel in the window; a size not announced; a failure on the server; a destination of
+  77 and one of 174 characters; closing when complete after a success and not after a
+  failure; the window's size and place; screenshots of the window. T1 (with its probed
+  shots), ND and NK as regressions.
+
+**Results.** NP, T1, ND and NK ended with 0 errors, 0 bytes live in the program's heap
+and 0 GDI objects live; T1's probed shots matched (host check). During the 30 MB transfer the
+window showed 2 727-3 456 KB/s and a time left of 5-8 s after 2.6 s. The 77-character
+destination was shown as 41 characters (`C:\...\run\` and the name), the 174-character
+one as `...` and the end of its name; with the focus, both fields held the whole path.
+
+- **Size and place.** 396 × 269 pixels, centred on the browser window, inside the work
+  area (the machine's screen is 1280 × 1024 with small fonts). The size in pixels follows
+  the system font, not the resolution: it fits a 640 × 480 screen with a taskbar, and with
+  large fonts (125 %) it would be about 495 × 336, which also fits. The resolution of the
+  test machine was not changed; these are calculated from the measured size.
+- **Responsiveness.** Longest input call 5.4-138 ms and message-loop gap at most
+  62-164 ms over NP runs (the gap includes the script's own screenshots); 5.5 ms and
+  81 ms in ND. A repeat of NP with logging of input calls over 50 ms logged none; the
+  higher values of two earlier runs did not recur and were not traced further.
+
+**Not established:** the window on Windows 95; its look at other resolutions and with
+large fonts (calculated only); the question shown when closing a running transfer (the
+script answers it); COMCTL32 missing (the text-only fallback is not exercised).

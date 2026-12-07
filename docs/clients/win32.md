@@ -205,8 +205,8 @@ glyph where the stream places it.
 
 Three parts, USER32 controls only (D-078): a toolbar with Back, Forward, Reload, Stop,
 the address bar (`EDIT`) and Go; the viewport, a child window with its own class and
-scrollbars; a status strip with the load state, the link under the cursor, errors and a
-download area. A menu bar holds Settings, Connection... (see Network mode). Every document coordinate is relative to the viewport. Keyboard:
+scrollbars; a status strip with the load state, the link under the cursor and errors.
+Downloads have their own window (see Downloads). A menu bar holds Settings, Connection... (see Network mode). Every document coordinate is relative to the viewport. Keyboard:
 Alt+D or F6 for the address bar, F5 Reload, Esc Stop, Alt+Left and Alt+Right for Back
 and Forward. The address bar accepts at most 2 048 bytes after conversion to
 windows-1252, and rejects, never truncates or replaces, what it cannot send. An address
@@ -353,8 +353,36 @@ reconnects with a new session.
   this download created, and nothing else. A write failure, a failure on the server or a
   lost connection keeps the partial file and reports it as incomplete (an empty one is
   deleted). There is no resume.
-- **Progress.** The status strip shows the file, the bytes received and the percentage,
-  at most every 250 ms, with a Cancel button.
+- **Progress window** (D-090). Once a destination is chosen, a modeless window owned by
+  the browser window opens, centred on it and inside the screen's work area, without
+  taking the focus; the browser stays usable. It shows the file name, the source URL,
+  the destination, the bytes written and the announced size with a percentage, a
+  progress bar, the transfer rate over the last four seconds (once it covers one
+  second), and the time left when the size is known (after two seconds). Without an
+  announced size it shows the bytes only, with no bar position and no percentage. It is
+  updated at most every 250 ms, from the download's own counters. The status strip keeps
+  one-line messages.
+  - A destination too wide for its field is shortened in the middle
+    (`C:\...\folder\file.bin`); while the field has the focus it holds the whole path,
+    to scroll, select and copy. The URL field holds the whole URL.
+  - **Cancel** in the window cancels as above. Esc or the close box while the transfer
+    runs asks first; No keeps the transfer and the window.
+  - At the end the window stays, titled *Download complete*, *Download cancelled*,
+    *Download failed* or *Download not in place* (received but kept in the partial file),
+    with the total time, the average rate and a short detail, such as where the bytes of
+    a failed download are kept; the button becomes **Close**.
+  - **Close this window when the download completes** closes it after a success only;
+    the choice is kept as `autoclose` in `[downloads]` of the INI file.
+  - The bar is COMCTL32's progress control, loaded at run time; without COMCTL32 the
+    window shows the numbers only. Size: 260 × 150 dialog units, 396 × 269 pixels with
+    small fonts, within a 640 × 480 screen.
+
+![Download in progress](img/win32-download-running.png)
+![A completed download, with a shortened destination](img/win32-download-complete.png)
+![A failed download](img/win32-download-failed.png)
+
+  *Screenshots from the Windows 98 SE test machine. In the first and third, the
+  destination field, which showed the test runner's working directory, is masked.*
 - Downloaded files are never opened or executed by the client.
 - Memory: the download state is constant in size; data goes from the input buffer to
   the file without another copy, and nothing grows with the size of the file.

@@ -2462,3 +2462,48 @@ need the network or the server. Offering only implemented transports keeps the d
 honest about security, and refusing invalid or unknown settings follows the no-fallback
 rule of PROTOCOL.md §6.1. Building the template in memory keeps the build to the
 compiler and linker already used.
+
+## D-090 · 2026-12-07 · Win32 client: a download progress window
+
+**Context.** The first manual acceptance of downloads found the status strip's download
+area too small for a transfer that lasts minutes: the file, its destination, the
+progress and the outcome did not fit in one line beside the page's own messages.
+
+**Decision.**
+
+- **A modeless window** per download, owned by the browser window, built in memory with
+  standard controls (as the Settings dialog, D-089). It opens once a destination is
+  chosen, centred on the browser window and inside the work area, without taking the
+  focus, and is reused by the next download. The status strip keeps one-line messages
+  and loses its download area.
+- **Contents.** File name, source URL, destination, bytes written and announced size with
+  a percentage, a COMCTL32 progress bar, the rate over a sliding window of the last
+  4 s of samples (shown once it covers 1 s), and the time left when the size is known,
+  after 2 s and with a rate above zero. Without an announced size: bytes only, no bar
+  position, no percentage. Updated at most every 250 ms from the download's own counters.
+- **End states.** The window stays with a heading (complete, cancelled, failed, received
+  but not in place), the total time, the average rate and a short detail written for the
+  window; the button becomes Close. An optional checkbox closes it after a success only,
+  kept as `autoclose` in `[downloads]` of the INI file (default off).
+- **Closing while running** (Esc, close box) asks whether to cancel; No keeps the
+  transfer and the window. Nothing cancels or abandons a transfer silently.
+- **Long paths** are shortened in the middle with the dialog's font; the field shows the
+  whole path while it has the focus.
+- **Arithmetic** is unsigned 32-bit and bounded (sizes below 4 GiB, rates and times
+  computed without products that can overflow); no floating point.
+- **COMCTL32.DLL** is loaded at run time, as COMDLG32 and WSOCK32; without it the window
+  shows the numbers only.
+- File handling, the protocol and the library are unchanged.
+
+**Alternatives.** Keeping the status-strip area; a modal dialog (blocks the browser); a
+window per download kept after each (clutter); an indeterminate or estimated bar for an
+unknown size (invented progress); `SS_PATHELLIPSIS` or `DT_PATH_ELLIPSIS` (availability
+on the original Windows 95 not confirmed); scrolling a read-only field to its end
+(Windows 98 does not scroll an unfocused edit control to its caret, as observed);
+linking COMCTL32 statically (a fourth DLL in the import table).
+
+**Rationale.** The window follows the download dialogs Windows users of the period knew,
+while showing only what the client measures. A modeless, non-activating window keeps
+navigation usable during long transfers. Asking before closing a running transfer makes
+cancellation always explicit, and keeping the end state visible lets the user see where
+a failed download's bytes are.
