@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fidelity cases</title>
+<style>
+  body { font: 15px Arial, sans-serif; margin: 0; padding: 60px 12px 12px; color: #222; }
+  h2 { font-size: 16px; margin: 18px 0 6px; border-bottom: 1px solid #999; }
+  .fixedbar { position: fixed; top: 0; left: 0; right: 0; height: 40px; background: #234;
+              color: #fff; line-height: 40px; padding-left: 12px; z-index: 10; }
+  .sticky { position: sticky; top: 40px; background: #ffd; border: 1px solid #cc9; padding: 2px; }
+  .ico { display: inline-block; width: 16px; height: 16px; vertical-align: middle;
+         background: url(sprite.png) no-repeat 0 0; }
+  .ico.b { background-position: -16px 0; }
+  .banner { height: 50px; background: url(grad.png) repeat-x; color: #fff; padding: 4px; }
+  .grad { height: 30px; background: linear-gradient(90deg, #f60, #06c); }
+  .mask { display: inline-block; width: 16px; height: 16px; background: #080;
+          -webkit-mask: url(icon.svg) no-repeat center / contain; mask: url(icon.svg) no-repeat center / contain; }
+  .star::before { content: "\2605  "; color: #c90; }
+  .round { display: inline-block; padding: 6px 12px; border-radius: 12px; background: #36c;
+           color: #fff; box-shadow: 2px 2px 4px #888; }
+  .stack { position: relative; height: 70px; }
+  .under { position: absolute; left: 0; top: 0; width: 200px; height: 60px; background: #9cf; z-index: -1; }
+  .over { position: absolute; left: 120px; top: 10px; width: 160px; height: 40px; background: #f99; z-index: 2; }
+  .mid { position: relative; z-index: 1; }
+  .clip { width: 220px; height: 36px; overflow: hidden; border: 1px solid #444; white-space: nowrap; }
+  .cover { position: relative; }
+  .cover .veil { position: absolute; left: 0; top: 0; width: 140px; height: 22px; background: rgba(255,255,255,.95); }
+  .hidden { visibility: hidden; }
+  .rot { display: inline-block; transform: rotate(-12deg); }
+</style>
+</head>
+<body>
+<div class="fixedbar">Fixed header (position: fixed)</div>
+
+<h2 id="bg">1. Background images</h2>
+<p><span class="ico"></span> sprite icon A, <span class="ico b"></span> sprite icon B</p>
+<div class="banner">Text over a repeated background image</div>
+<div class="grad"></div>
+
+<h2 id="icons">2. SVG, masks, canvas, icon pseudo-elements</h2>
+<p>inline svg <svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#090"/></svg>,
+   img svg <img src="icon.svg" width="16" height="16" alt="star">,
+   mask <span class="mask"></span>,
+   <span class="star">pseudo-element star</span>,
+   canvas <canvas id="cv" width="40" height="16"></canvas>,
+   <span class="round">rounded button</span></p>
+
+<h2 id="stack">3. Stacking and paint order</h2>
+<div class="stack"><div class="under"></div><div class="over"></div>
+  <p class="mid">Text in z-index 1, between a box at z -1 and a box at z 2 that should cover its end.</p></div>
+
+<h2 id="clip">4. Clipping, visibility and hit-testing</h2>
+<div class="clip">Clipped: <a href="links.html#a">this link starts inside the box and continues far beyond its right edge</a></div>
+<p class="cover"><a href="links.html#b">a link covered by a white veil</a><span class="veil"></span></p>
+<p>visible <span class="hidden">HIDDEN TEXT</span> visible <span style="opacity:0">TRANSPARENT</span> end</p>
+<p><span class="rot">rotated text</span> after</p>
+
+<h2 id="uni">5. Unicode</h2>
+<p>Latin-1: café naïve über. Greek: α β γ Δ Ω. Arrows: ← → ⇒. Math: ∑ ∫ √ ∞ ≤ ≥ ≠ ≈ ∈ ∀ ∃ ⊂ × ÷ ±.</p>
+<p>Super/subscript chars: x² x³ xⁿ a₁ a₂. Combining: e&#x301; n&#x303;. Emoji: 🙂 ✅. CJK: 中文. Private use: &#xe001;.</p>
+
+<h2 id="math">6. Mathematics</h2>
+<p>HTML: O(n log n), n<sup>2</sup>, a<sub>i</sub>, 2<sup>2<sup>k</sup></sup>.</p>
+<p>MathML: <math display="inline"><mi>T</mi><mo>(</mo><mi>n</mi><mo>)</mo><mo>=</mo>
+  <mi>O</mi><mo>(</mo><mi>n</mi><mo>&#x2062;</mo><mi>log</mi><mo>&#x2061;</mo><mi>n</mi><mo>)</mo></math>
+  and <math display="inline"><mfrac><mrow><mn>1</mn></mrow><mrow><msqrt><mn>2</mn><mi>&#x3c0;</mi></msqrt></mrow></mfrac>
+  <msup><mi>e</mi><mrow><mo>&#x2212;</mo><msup><mi>x</mi><mn>2</mn></msup><mo>/</mo><mn>2</mn></mrow></msup></math></p>
+<math display="block"><munderover><mo>&#x2211;</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mrow><mi>n</mi><mo>&#x2212;</mo><mn>1</mn></mrow></munderover>
+  <msub><mi>a</mi><mi>k</mi></msub><msup><mi>&#x3c9;</mi><mrow><mi>j</mi><mi>k</mi></mrow></msup></math>
+
+<h2 id="sticky">7. Sticky</h2>
+<div class="sticky">Sticky note (position: sticky; top 40px)</div>
+<p style="height: 300px">Filler so that the sticky element has room to stick.</p>
+
+<script>
+  const c = document.getElementById('cv').getContext('2d');
+  c.fillStyle = '#c0c'; c.fillRect(0, 0, 40, 16); c.fillStyle = '#fff'; c.fillRect(4, 4, 12, 8);
+</script>
+</body>
+</html>
