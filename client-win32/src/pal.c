@@ -376,6 +376,11 @@ void pal_test_cache_reset(void)
     pc_cache_reset(&cache);
 }
 
+HPALETTE pal_test_handle(void)
+{
+    return active ? hpal : 0;
+}
+
 static long sqd(const PALETTEENTRY *s, const pc_rgb *c)
 {
     long dr = (long)s->peRed - c->r, dg = (long)s->peGreen - c->g, db = (long)s->peBlue - c->b;

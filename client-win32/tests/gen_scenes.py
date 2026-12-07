@@ -807,6 +807,21 @@ def main():
         "palette session identity", "palette expect index", "palette check auto 0",
         "palette halftone", "palette session identity", "palette expect index", "palette check auto 0",
         "mem palette", "cycle 5 http://scene.invalid/images-pal8", "palette", "mem end", "quit"]
+    # TD: 2.5e diagnosis at 256 colours, report only: the page compare in raw
+    # indices (forced repaint, shadow round trip, paint-time palette state),
+    # and background remap variants, with a foreground control first
+    scripts["TD.TXT"] = [
+        "info", f"size {VW} {VH}", "mem start", "shadow", "sleep 300",
+        "palette", "palette other off", "sleep 300", "palette session identity",
+        "go http://scene.invalid/page", "sleep 300", "palette rgbcmp",
+        "go http://scene.invalid/images-pal8", "palette session identity",
+        "palette mark", "palette remap", "sleep 300", "palette events -1 -1",
+        "palette mark", "palette other on", "sleep 300", "palette events -1 -1",
+        "palette mark", "palette remap", "sleep 300", "palette events -1 -1",
+        "palette activate", "sleep 300",
+        "palette mark", "palette other same", "sleep 300", "palette remap", "sleep 300", "palette events -1 -1",
+        "palette activate", "sleep 300", "palette expect index", "palette check auto 0",
+        "palette", "mem end", "quit"]
     for name, lines in scripts.items():
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     ini = ["[fixtures]"] + [f"f{i + 1}={u} {f}" for i, (u, f) in enumerate(fixtures)]

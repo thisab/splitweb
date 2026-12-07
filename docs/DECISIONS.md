@@ -3609,3 +3609,7 @@ per palette change.
 - The background realization took about 30 ms instead of 0.33 ms.
 - The test-helper correction and the restoration on reactivation were confirmed.
 - The remap requirement above stands; the mechanism is open (ROADMAP 2.5e).
+- Diagnosis (report-only run, same day): no variant of realizing the identity palette
+  remapped it: `UnrealizeObject`, reselection, a fresh DC or a fresh palette object.
+  A palette of the current system colours, and an explicit nearest-entry map, gave the
+  nearest colours. The replacement is proposed in ROADMAP 2.5e and is not decided.

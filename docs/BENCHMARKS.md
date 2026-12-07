@@ -1433,3 +1433,79 @@ Conclusions so far:
   shadow round trip (band → shadow → band). That is, the comparison methodology rather
   than GDI dithering or the renderer. **Not established**; a further diagnosis is
   proposed in ROADMAP 2.5e.
+
+### 256 colours, diagnostic run (report only), Pentium 233, Windows 98 Lite
+
+Run: one W9xRunner job, script `TD.TXT`, client 0.3-2.5e with two report-only test commands
+(`palette rgbcmp`, `palette remap`; exe SHA-256 `3ee283f15a3fa894…`).
+- About 340 KB copied, only the log collected, no screenshots.
+- 6.7 s, exit 0, `RESULT: ok`.
+- Heap and GDI objects back to 0 at exit (GDI peak 18).
+
+**Page compare (RGB555 fixture):**
+
+| Measurement | Different pixels |
+|---|---|
+| 24-bit compare (the existing method), as shown | 33 669 (first at 0,64) |
+| Raw 8-bit device indices, window copy (shadow) against a fresh rendering | 0 |
+| Rendering inside a paint's palette selection on the window DC, against plain | 0 |
+| Round trip band → shadow → band | 0 |
+| After a forced repaint: 24-bit compare / raw indices | 33 669 / 0 |
+
+**Cause established: the comparison methodology.**
+- The window copy and the offscreen rendering hold identical device indices.
+- The difference appears only in the 24-bit read-back: `GetDIBits` through the screen DC,
+  which holds the default palette, converts the same 8-bit indices to different colours
+  in the two reads.
+- It is not GDI dithering, the renderer or the shadow.
+- At 8 bits, read-backs through `GetDIBits` with the screen DC are therefore not a
+  faithful record of what is displayed.
+
+**Background remap.** Each variant draws indices 0–255 and reads the device indices back.
+Each is graded against the declared colours and the current system palette:
+- exact colours;
+- indices on their own entry;
+- indices showing the nearest available colour;
+- stale indices (on their own entry although a closer colour exists).
+
+"Window DC (shown)" draws into the window and copies the window's device indices back.
+That is what the screen shows; the screen's 24-bit read-back is not used. The
+foreground control ran first. Every variant, including the window read-back, was exact
+in the foreground: 256 exact, 256 on their own entry.
+
+| Variant (another window's palette in the foreground) | Other colours: nearest / stale / largest error | Same colours, another order: exact / stale |
+|---|---|---|
+| Band DC as is | 22 / 234 / 255 | 20 / 236 |
+| Band DC realized again | 22 / 234 / 255 | 20 / 236 |
+| `UnrealizeObject`, then band DC realized (D-109) | 22 / 234 / 255 | 20 / 236 |
+| Palette deselected and reselected | 22 / 234 / 255 | 20 / 236 |
+| Fresh memory DC | 22 / 234 / 255 | 20 / 236 |
+| Fresh palette object (same entries and flags), fresh DC or band DC | 22 / 234 / 255 | 20 / 236 |
+| **Explicit map** (index table of the nearest system entries), band DC | **256 / 0 / 51** | **256 / 0** |
+| **Palette of the current system colours** (flags 0), colour table | **256 / 0 / 51** | **256 / 0** |
+
+Notes:
+- No variant of realizing the identity palette changed its mapping: device index i
+  stayed index i. The explicit map works because of that: 256 of 256 indices landed on
+  the chosen entry.
+- Through the window DC with the identity palette, 64 of 256 indices did not keep their
+  own entry with the other colours; the cause is not established. With the system-colour
+  palette, the window DC and the band DC gave the same result (nearest 256).
+- With the same colours in another order, both working approaches were exact (error 0).
+- The largest error of 51 is the best the other palette allows: every index showed the
+  nearest available colour.
+
+**Costs** (single measurements, one job):
+
+| Operation | Time |
+|---|---|
+| `UnrealizeObject` | 18–20 µs |
+| The band DC's realization after it | 21–40 ms (this is the extra time of D-109) |
+| Realization without it | 25–40 µs |
+| Explicit map (system palette read and 256 nearest searches) | 6.7–13.0 ms |
+| System-colour palette created and realized | about 21 ms |
+| Activation after the diagnostics | 13.9 and 14.7 ms; repaint 34.8 and 35.4 ms; exact restoration (index table, error 0) |
+| Notifications | no variant caused a `WM_PALETTECHANGED`; 1 realization and 1 paint per palette change |
+
+Colour lookups after an invalidation cost one cold search per distinct colour (51 µs,
+measured above); repeats stay cached (0.28 µs).

@@ -1198,6 +1198,426 @@ static void palette_seams(void)
     UpdateWindow(G.view);
 }
 
+/* ------------------------------------- 2.5e diagnosis: background remap */
+
+/* Report only. Every variant draws indices 0-255 into a 256x1 bitmap of the
+ * screen's format, reads the device indices back and grades them against the
+ * declared colours and the current system palette: exact colour, own entry,
+ * nearest available colour, stale (own entry although a closer colour
+ * exists), largest channel error. */
+static struct {
+    BITMAPINFOHEADER h;
+    WORD idx[256];
+} rm_ib;
+static struct {
+    BITMAPINFOHEADER h;
+    RGBQUAD c[256];
+} rm_cb;
+static sw_u8 rm_row[256], rm_raw[256], rm_map[256];
+static PALETTEENTRY rm_sys[256];
+static HBITMAP rm_bm;
+
+static void rm_system(void)
+{
+    HDC s = GetDC(NULL);
+    GetSystemPaletteEntries(s, 0, 256, rm_sys);
+    ReleaseDC(NULL, s);
+}
+
+static void rm_tables(const pc_rgb *decl, const sw_u8 *map)
+{
+    int i;
+    memset(&rm_ib, 0, sizeof(rm_ib));
+    rm_ib.h.biSize = sizeof(BITMAPINFOHEADER);
+    rm_ib.h.biWidth = 256;
+    rm_ib.h.biHeight = 1;
+    rm_ib.h.biPlanes = 1;
+    rm_ib.h.biBitCount = 8;
+    rm_ib.h.biCompression = BI_RGB;
+    rm_ib.h.biClrUsed = 256;
+    rm_cb.h = rm_ib.h;
+    for (i = 0; i < 256; i++) {
+        rm_row[i] = (sw_u8)i;
+        rm_ib.idx[i] = (WORD)(map ? map[i] : i);
+        rm_cb.c[i].rgbRed = decl[i].r;
+        rm_cb.c[i].rgbGreen = decl[i].g;
+        rm_cb.c[i].rgbBlue = decl[i].b;
+        rm_cb.c[i].rgbReserved = 0;
+    }
+}
+
+static long rm_sqd(const PALETTEENTRY *s, const pc_rgb *c)
+{
+    long dr = (long)s->peRed - c->r, dg = (long)s->peGreen - c->g, db = (long)s->peBlue - c->b;
+    return dr * dr + dg * dg + db * db;
+}
+
+static int rm_chan(int a, int b)
+{
+    return a > b ? a - b : b - a;
+}
+
+/* grades rm_raw into text */
+static void rm_grade(const pc_rgb *decl, char *out)
+{
+    int i, k, exact = 0, own = 0, nbest = 0, stale = 0, err = 0;
+    for (i = 0; i < 256; i++) {
+        const PALETTEENTRY *s = &rm_sys[rm_raw[i]];
+        long d = rm_sqd(s, &decl[i]), best = d;
+        int e = rm_chan(s->peRed, decl[i].r);
+        if (rm_chan(s->peGreen, decl[i].g) > e)
+            e = rm_chan(s->peGreen, decl[i].g);
+        if (rm_chan(s->peBlue, decl[i].b) > e)
+            e = rm_chan(s->peBlue, decl[i].b);
+        for (k = 0; k < 256; k++)
+            if (rm_sqd(&rm_sys[k], &decl[i]) < best)
+                best = rm_sqd(&rm_sys[k], &decl[i]);
+        exact += d == 0;
+        own += rm_raw[i] == i;
+        nbest += d == best;
+        stale += rm_raw[i] == i && d > best;
+        if (e > err)
+            err = e;
+    }
+    wsprintfA(out, "exact %d, own entry %d, nearest %d, stale %d, error %d", exact, own, nbest, stale, err);
+}
+
+/* table 0: index table (rm_ib, DIB_PAL_COLORS), 1: colour table (rm_cb) */
+static void rm_draw(HDC dc, int x, int y, int table)
+{
+    SetDIBitsToDevice(dc, x, y, 256, 1, 0, 0, 0, 1, rm_row,
+                      table ? (BITMAPINFO *)&rm_cb : (BITMAPINFO *)&rm_ib, table ? DIB_RGB_COLORS : DIB_PAL_COLORS);
+}
+
+/* through a memory DC (its palette as it is) */
+static void rm_memory(HDC dc, int table)
+{
+    POINT org;
+    HBITMAP old = (HBITMAP)SelectObject(dc, rm_bm);
+    SetViewportOrgEx(dc, 0, 0, &org);
+    rm_draw(dc, 0, 0, table);
+    SetViewportOrgEx(dc, org.x, org.y, NULL);
+    SelectObject(dc, old);
+    if (GetBitmapBits(rm_bm, 256, rm_raw) != 256)
+        memset(rm_raw, 0, sizeof(rm_raw));
+}
+
+/* through the window's DC with palette pal realized (background unless fg),
+ * then the window's device indices copied back: what the screen shows */
+static void rm_window(HPALETTE pal, int fg, int table)
+{
+    HDC w = GetDC(G.view), m = CreateCompatibleDC(w);
+    HPALETTE op = SelectPalette(w, pal, fg ? FALSE : TRUE);
+    HBITMAP ob;
+    RealizePalette(w);
+    rm_draw(w, 0, 0, table);
+    ob = (HBITMAP)SelectObject(m, rm_bm);
+    BitBlt(m, 0, 0, 256, 1, w, 0, 0, SRCCOPY);
+    SelectObject(m, ob);
+    DeleteDC(m);
+    SelectPalette(w, op, TRUE);
+    ReleaseDC(G.view, w);
+    if (GetBitmapBits(rm_bm, 256, rm_raw) != 256)
+        memset(rm_raw, 0, sizeof(rm_raw));
+}
+
+static void rm_line(const char *what, unsigned long us, HDC mem, HPALETTE wpal, int fg, const pc_rgb *decl,
+                    int tables)
+{
+    char a[96], b[96];
+    a[0] = b[0] = 0;
+    if (tables & 1) {
+        if (mem)
+            rm_memory(mem, 0);
+        else
+            rm_window(wpal, fg, 0);
+        rm_grade(decl, a);
+    }
+    if (tables & 2) {
+        if (mem)
+            rm_memory(mem, 1);
+        else
+            rm_window(wpal, fg, 1);
+        rm_grade(decl, b);
+    }
+    log_line("palette remap: %s (%lu us): index table %s; colour table %s", what, us, a[0] ? a : "-", b[0] ? b : "-");
+}
+
+static HPALETTE rm_palette(const PALETTEENTRY *pe, int keep_flags)
+{
+    static struct {
+        WORD ver, n;
+        PALETTEENTRY e[256];
+    } lp;
+    int i;
+    lp.ver = 0x300;
+    lp.n = 256;
+    for (i = 0; i < 256; i++) {
+        lp.e[i] = pe[i];
+        if (!keep_flags)
+            lp.e[i].peFlags = 0;
+    }
+    return (HPALETTE)gdi_new(CreatePalette((LOGPALETTE *)&lp));
+}
+
+static void palette_remap(void)
+{
+    static PALETTEENTRY pe[256];
+    const pc_rgb *decl = pal_entries();
+    pc_rgb sys[256];
+    HPALETTE h = pal_test_handle(), cp, mp, op;
+    HDC screen, f;
+    int fg = GetForegroundWindow() == G.frame, i, same = 0;
+    unsigned long u1, u2, u3;
+    LONGLONG t;
+    if (G.bpp != 8 || !h) {
+        log_line("palette remap: skipped (not a palette display)");
+        return;
+    }
+    screen = GetDC(NULL);
+    rm_bm = (HBITMAP)gdi_new(CreateCompatibleBitmap(screen, 256, 1));
+    rm_system();
+    for (i = 0; i < 256; i++)
+        same += rm_sys[i].peRed == decl[i].r && rm_sys[i].peGreen == decl[i].g && rm_sys[i].peBlue == decl[i].b;
+    log_line("palette remap: %s; %d of 256 system entries equal to the identity palette", fg ? "foreground" : "background",
+             same);
+    rm_tables(decl, NULL);
+    rm_line("band DC as is", 0, G.memdc, 0, 0, decl, 3);
+    rm_line("window DC (shown)", 0, 0, h, fg, decl, 3);
+    t = clock_now();
+    RealizePalette(G.memdc);
+    rm_line("band DC realized again", clock_us(t), G.memdc, 0, 0, decl, 3);
+    t = clock_now();
+    UnrealizeObject(h);
+    u1 = clock_us(t);
+    t = clock_now();
+    RealizePalette(G.memdc);
+    u2 = clock_us(t);
+    log_line("palette remap: UnrealizeObject %lu us, then band DC realization %lu us", u1, u2);
+    rm_line("band DC unrealized, realized", u1 + u2, G.memdc, 0, 0, decl, 3);
+    t = clock_now();
+    SelectPalette(G.memdc, (HPALETTE)GetStockObject(DEFAULT_PALETTE), TRUE);
+    SelectPalette(G.memdc, h, TRUE);
+    RealizePalette(G.memdc);
+    rm_line("band DC palette reselected", clock_us(t), G.memdc, 0, 0, decl, 3);
+    f = CreateCompatibleDC(screen);
+    t = clock_now();
+    op = SelectPalette(f, h, TRUE);
+    RealizePalette(f);
+    rm_line("fresh DC", clock_us(t), f, 0, 0, decl, 3);
+    SelectPalette(f, op, TRUE);
+    /* a new palette object with the same entries and flags */
+    GetPaletteEntries(h, 0, 256, pe);
+    t = clock_now();
+    cp = rm_palette(pe, 1);
+    op = SelectPalette(f, cp, TRUE);
+    RealizePalette(f);
+    u1 = clock_us(t);
+    rm_line("fresh palette, fresh DC", u1, f, 0, 0, decl, 3);
+    SelectPalette(f, op, TRUE);
+    rm_line("fresh palette, window DC (shown)", 0, 0, cp, 0, decl, 3);
+    t = clock_now();
+    op = SelectPalette(G.memdc, cp, TRUE);
+    RealizePalette(G.memdc);
+    rm_line("fresh palette, band DC", clock_us(t), G.memdc, 0, 0, decl, 3);
+    SelectPalette(G.memdc, h, TRUE);
+    RealizePalette(G.memdc);
+    /* explicit mapping: each declared colour to the nearest system entry,
+       drawn as an index table through the palette as it is */
+    t = clock_now();
+    rm_system();
+    for (i = 0; i < 256; i++) {
+        sys[i].r = rm_sys[i].peRed;
+        sys[i].g = rm_sys[i].peGreen;
+        sys[i].b = rm_sys[i].peBlue;
+    }
+    for (i = 0; i < 256; i++)
+        rm_map[i] = (sw_u8)pc_nearest(sys, decl[i].r, decl[i].g, decl[i].b);
+    u3 = clock_us(t);
+    rm_tables(decl, rm_map);
+    log_line("palette remap: explicit map built in %lu us (system palette read, 256 nearest searches)", u3);
+    rm_line("explicit map, band DC", u3, G.memdc, 0, 0, decl, 1);
+    {
+        int follows = 0;
+        for (i = 0; i < 256; i++)
+            follows += rm_raw[i] == rm_map[i];
+        log_line("palette remap: explicit map, band DC: %d of 256 indices landed on the chosen entry", follows);
+    }
+    rm_line("explicit map, window DC (shown)", u3, 0, h, fg, decl, 1);
+    rm_tables(decl, NULL);
+    /* a palette of the current system colours (flags 0): the colour table
+       resolves to the nearest system colour, also for RGB images */
+    t = clock_now();
+    mp = rm_palette(rm_sys, 0);
+    op = SelectPalette(f, mp, TRUE);
+    RealizePalette(f);
+    u1 = clock_us(t);
+    rm_line("system-colour palette, fresh DC", u1, f, 0, 0, decl, 2);
+    SelectPalette(f, op, TRUE);
+    rm_line("system-colour palette, window DC (shown)", 0, 0, mp, 0, decl, 2);
+    DeleteDC(f);
+    ReleaseDC(NULL, screen);
+    gdi_delete(cp);
+    gdi_delete(mp);
+    gdi_delete(rm_bm);
+    rm_bm = 0;
+    /* the module's own state again, and the window's pixels */
+    pal_realize(G.view, fg);
+    log_line("palette remap: after: %s, %d of 256 indices show their colour", pal_verified() ? "verified" : "not verified",
+             pal_get_stats()->ok);
+    InvalidateRect(G.view, NULL, FALSE);
+    UpdateWindow(G.view);
+}
+
+/* ------------------------------------ 2.5e diagnosis: RGB555 page compare */
+
+#define RC_PAIRS 12
+static struct {
+    sw_u8 a, b;
+    long n;
+} rc_pair[RC_PAIRS];
+static int rc_npairs;
+static long rc_other;
+
+/* raw device indices of the window (shadow) against a fresh rendering:
+ * differing pixels, how many of them the same colour, bounding box, pairs */
+static long rc_raw(const char *what)
+{
+    unsigned long row = (unsigned long)G.band_w;
+    sw_u8 *a = (sw_u8 *)mem_alloc(0, row * CHUNK), *b = (sw_u8 *)mem_alloc(0, row * CHUNK);
+    long d = 0, same = 0;
+    int x0, y, j, x, k, bx0 = 32767, by0 = 32767, bx1 = -1, by1 = -1;
+    char line[1024];
+    if (!a || !b) {
+        mem_free(0, a, row * CHUNK);
+        mem_free(0, b, row * CHUNK);
+        fail("palette rgbcmp: no memory");
+        return -1;
+    }
+    rm_system();
+    rc_npairs = 0;
+    rc_other = 0;
+    UpdateWindow(G.view);
+    for (y = 0; y < G.vh; y += CHUNK) {
+        int n = G.vh - y < CHUNK ? G.vh - y : CHUNK;
+        for (x0 = 0; x0 < G.vw; x0 += G.band_w) {
+            int w = tile_w(x0);
+            fill_band(x0, y, w, n, SRC_SHADOW);
+            GetBitmapBits(G.band, (LONG)(row * (unsigned long)n), a);
+            fill_band(x0, y, w, n, SRC_RENDER);
+            GetBitmapBits(G.band, (LONG)(row * (unsigned long)n), b);
+            for (j = 0; j < n; j++)
+                for (x = 0; x < w; x++) {
+                    sw_u8 p = a[row * (unsigned long)j + (unsigned long)x], q = b[row * (unsigned long)j + (unsigned long)x];
+                    if (p == q)
+                        continue;
+                    d++;
+                    if (rm_sys[p].peRed == rm_sys[q].peRed && rm_sys[p].peGreen == rm_sys[q].peGreen
+                        && rm_sys[p].peBlue == rm_sys[q].peBlue)
+                        same++;
+                    if (x0 + x < bx0)
+                        bx0 = x0 + x;
+                    if (x0 + x > bx1)
+                        bx1 = x0 + x;
+                    if (y + j < by0)
+                        by0 = y + j;
+                    if (y + j > by1)
+                        by1 = y + j;
+                    for (k = 0; k < rc_npairs; k++)
+                        if (rc_pair[k].a == p && rc_pair[k].b == q)
+                            break;
+                    if (k < rc_npairs)
+                        rc_pair[k].n++;
+                    else if (rc_npairs < RC_PAIRS) {
+                        rc_pair[k].a = p;
+                        rc_pair[k].b = q;
+                        rc_pair[k].n = 1;
+                        rc_npairs++;
+                    } else
+                        rc_other++;
+                }
+        }
+    }
+    mem_free(0, a, row * CHUNK);
+    mem_free(0, b, row * CHUNK);
+    wsprintfA(line, "palette rgbcmp: %s: %ld pixels differ in raw indices (%ld of them the same colour)", what, d, same);
+    if (d)
+        wsprintfA(line + lstrlenA(line), ", box %d,%d-%d,%d; pairs window->rendering:", bx0, by0, bx1, by1);
+    for (k = 0; k < rc_npairs; k++)
+        wsprintfA(line + lstrlenA(line), " %u(%u,%u,%u)->%u(%u,%u,%u) %ld;", rc_pair[k].a, rm_sys[rc_pair[k].a].peRed,
+                  rm_sys[rc_pair[k].a].peGreen, rm_sys[rc_pair[k].a].peBlue, rc_pair[k].b, rm_sys[rc_pair[k].b].peRed,
+                  rm_sys[rc_pair[k].b].peGreen, rm_sys[rc_pair[k].b].peBlue, rc_pair[k].n);
+    if (rc_other)
+        wsprintfA(line + lstrlenA(line), " other pairs %ld", rc_other);
+    log_line("%s", line);
+    return d;
+}
+
+/* rendering of the viewport twice under two conditions: differing pixels */
+static long rc_twice(int round_trip)
+{
+    unsigned long row = (unsigned long)G.band_w;
+    sw_u8 *a = (sw_u8 *)mem_alloc(0, row * CHUNK), *b = (sw_u8 *)mem_alloc(0, row * CHUNK);
+    long d = 0;
+    int x0, y, j, x;
+    if (!a || !b) {
+        mem_free(0, a, row * CHUNK);
+        mem_free(0, b, row * CHUNK);
+        return -1;
+    }
+    for (y = 0; y < G.vh; y += CHUNK) {
+        int n = G.vh - y < CHUNK ? G.vh - y : CHUNK;
+        for (x0 = 0; x0 < G.vw; x0 += G.band_w) {
+            int w = tile_w(x0);
+            if (round_trip) {
+                /* band -> shadow -> band */
+                fill_band(x0, y, w, n, SRC_RENDER);
+                GetBitmapBits(G.band, (LONG)(row * (unsigned long)n), a);
+                BitBlt(G.shadow_dc, x0, y, w, n, G.memdc, x0, y, SRCCOPY);
+                fill_band(x0, y, w, n, SRC_SHADOW);
+            } else {
+                /* inside a paint's palette selection on the window DC, as
+                   view.c paints, then plain */
+                HDC wdc = GetDC(G.view);
+                HPALETTE op = pal_paint_begin(wdc);
+                fill_band(x0, y, w, n, SRC_RENDER);
+                GetBitmapBits(G.band, (LONG)(row * (unsigned long)n), a);
+                pal_paint_end(wdc, op);
+                ReleaseDC(G.view, wdc);
+                fill_band(x0, y, w, n, SRC_RENDER);
+            }
+            GetBitmapBits(G.band, (LONG)(row * (unsigned long)n), b);
+            for (j = 0; j < n; j++)
+                for (x = 0; x < w; x++)
+                    d += a[row * (unsigned long)j + (unsigned long)x] != b[row * (unsigned long)j + (unsigned long)x];
+        }
+    }
+    mem_free(0, a, row * CHUNK);
+    mem_free(0, b, row * CHUNK);
+    return d;
+}
+
+static void palette_rgbcmp(void)
+{
+    int fx, fy;
+    long d24;
+    if (G.bpp != 8 || !G.shadow_dc || !G.s || !sw_session_document(G.s) || G.band_w % 2) {
+        log_line("palette rgbcmp: skipped (needs 8 bits, the shadow and a document)");
+        return;
+    }
+    d24 = compare(SRC_SHADOW, &fx, &fy);
+    log_line("palette rgbcmp: as shown: 24-bit compare %ld pixels differ, first at %d,%d", d24, fx, fy);
+    rc_raw("as shown");
+    log_line("palette rgbcmp: rendering inside a paint's palette selection against plain: %ld pixels differ",
+             rc_twice(0));
+    log_line("palette rgbcmp: round trip band -> shadow -> band: %ld pixels differ", rc_twice(1));
+    InvalidateRect(G.view, NULL, FALSE);
+    UpdateWindow(G.view);
+    d24 = compare(SRC_SHADOW, &fx, &fy);
+    log_line("palette rgbcmp: after a forced repaint: 24-bit compare %ld pixels differ, first at %d,%d", d24, fx, fy);
+    rc_raw("after a forced repaint");
+}
+
 static unsigned long ev_q, ev_c, ev_o, ev_r, ev_m, ev_p;
 
 static void palette_cmd(char *p)
@@ -1213,6 +1633,14 @@ static void palette_cmd(char *p)
     }
     if (!lstrcmpA(w, "seams")) {
         palette_seams();
+        return;
+    }
+    if (!lstrcmpA(w, "rgbcmp")) {
+        palette_rgbcmp();
+        return;
+    }
+    if (!lstrcmpA(w, "remap")) {
+        palette_remap();
         return;
     }
     if (!pal_active() && lstrcmpA(w, "expect")) {

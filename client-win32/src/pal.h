@@ -71,5 +71,7 @@ int pal_test_other(int on, HWND back);
 int pal_test_nearest(int table, const pc_rgb decl[PC_N], int *stale);
 /* Tests: empty the lookup cache (a cold start). */
 void pal_test_cache_reset(void);
+/* Tests (2.5e diagnosis): the identity palette object. */
+HPALETTE pal_test_handle(void);
 
 #endif
