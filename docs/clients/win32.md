@@ -397,6 +397,71 @@ reconnects with a new session.
 - Memory: the download state is constant in size; data goes from the input buffer to
   the file without another copy, and nothing grows with the size of the file.
 
+## Protocol 1.2 (candidate, not implemented)
+
+How this client would meet `docs/m2/PROTOCOL_1_2.md`. It is informative, and is written
+from the mask study (`docs/m2/MASK_STUDY.md` §13–15, D-101 to D-105). The normative rules
+are in the candidate. Nothing here is implemented (ROADMAP, "Protocol 1.2").
+
+### Features listed in HELLO
+
+All three are listed only after a server preamble with minor 2 or more.
+
+| Feature | Listed when |
+|---|---|
+| 8 SCROLL_POSITION | always |
+| 9 MASKS | 16, 24 or 32 bits per pixel. At 8 bits, only once the identity palette of 2.5e is realized. Not below 8 bits |
+| 10 MASKS_2BPP | only when the probe below detects 32-bit BGRX, 24-bit BGR, or 16-bit 5-6-5 or 5-5-5. Never at 8 bits, where the study found no gain (D-103) |
+
+### Scroll position
+
+- INITIAL is applied when `END_DOCUMENT` shows the document, through the existing scroll
+  path, clamped to the document.
+- FRAGMENT scrolls the document already shown and updates the address bar, with no
+  repaint beyond what the scroll needs.
+
+### Drawing 1-bit masks
+
+The mask is drawn with `StretchDIBits`, from a 1-bit DIB, with ROP `0xE20746`. The color
+is in the selected brush. No GDI bitmap is held per mask.
+
+The brush colour is chosen per display depth:
+- **16, 24 and 32 bits:** `GetNearestColor` of the colour, cached per colour.
+- **8 bits:** a `PALETTERGB` brush, or `PALETTEINDEX` with the index looked up once per
+  colour.
+  - `GetNearestPaletteIndex` costs 68 µs on the Pentium 233, so it is never called per
+    draw.
+  - This needs the identity palette (2.5e).
+
+A plain RGB brush is dithered at 16 and at 8 bits.
+
+### Drawing 2-bit masks
+
+MASK2 is composed in software into a band: a DIB section in the display's own format.
+- **Format detection.** The format is detected from the raw pixels of a probe, not from
+  the bit count.
+- **Full coverage.** The pixel word is taken from the device: one pixel of the
+  `GetNearestColor` colour is drawn and read back once per colour. This makes full
+  coverage equal to a solid fill (candidate §5.5, rule 2).
+- **Partial coverage.** Partial pixels are blended from that word within the candidate's
+  tolerance.
+- **The band** is created once.
+
+### Storage
+
+Mask bits are stored as received, or turned bottom-up as images are (D-035). They are
+never expanded to the display format in the cache.
+
+### Display changes
+
+Capabilities are fixed for the session (candidate §7). After `WM_DISPLAYCHANGE`
+(documented for Windows 95; to verify there), the client:
+- detects the new format;
+- draws MASK2 by the degraded rule if it can no longer blend;
+- offers to reconnect, which renegotiates the features.
+
+At 8 bits, palette changes follow the 2.5e rules.
+
 ## Memory
 
 - Display tree: records in blocks allocated as the document grows, within the

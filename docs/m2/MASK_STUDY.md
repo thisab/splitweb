@@ -1099,5 +1099,6 @@ hardware run was one short job writing one summary, validated in memory, with no
 - 2-bpp on palette displays;
 - other drivers and cards.
 
-**The study is closed.** The specification is proposed in `docs/m2/MASK_PROPOSAL.md`
-for review. Nothing is implemented.
+**The study is closed.** The specification is the protocol 1.2 candidate
+`docs/m2/PROTOCOL_1_2.md` (D-106; it supersedes `MASK_PROPOSAL.md`), awaiting review.
+Nothing is implemented.

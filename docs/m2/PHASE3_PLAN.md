@@ -5,11 +5,12 @@ Status: **plan approved (2026-12-07); checkpoints 3.1 (D-096), 3.2 (D-097) and 3
 Pentium 233, 3.4a.2 and its band-format follow-up 3.4a.3 (accepted), and the display-depth
 study 3.4a.4 (16 bits accepted, D-102; 8 bits accepted in principle, D-103), and
 3.4a.5 (palettes, PAL8 and brush colours: 8 bits accepted, D-104; 16 bits done,
-D-105). **The study is closed** (MASK_STUDY.md §15); the protocol extension is proposed
-in `MASK_PROPOSAL.md`, awaiting review. The client's 8-bit palette management is a
+D-105). **The study is closed** (MASK_STUDY.md §15); the protocol extension is specified
+in the protocol 1.2 candidate `PROTOCOL_1_2.md` (D-106), awaiting review; its
+checkpoints, and 3.4 after them, are ordered in ROADMAP "Protocol 1.2". The client's 8-bit palette management is a
 separate checkpoint (ROADMAP 2.5e). See 4.6. Section 4 records architectural candidates for
-3.4 (investigation only). No protocol change has been made. Each checkpoint below needs its own authorization. The
-scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
+3.4 (investigation only). No protocol change has been made. Each checkpoint below needs its own authorization. Scroll
+position is part of the same 1.2 candidate.
 
 ## 1. Method
 
@@ -505,8 +506,9 @@ MASK_STUDY.md §10–12).
 **Study closed (2026-12-07).**
 - The consolidated findings are in MASK_STUDY.md §15.
 - The exact protocol proposal (negotiation, MASK1/MASK2 resources, storage accounting,
-  `DRAW_MASK` semantics, compatibility, vectors) is `MASK_PROPOSAL.md`. It is for
-  review, not implemented.
+  `DRAW_MASK` semantics, compatibility, vectors) was `MASK_PROPOSAL.md`. After its
+  review it is consolidated with scroll position in the protocol 1.2 candidate,
+  `PROTOCOL_1_2.md` (D-106), for specification review, not implemented.
 
 Checkpoint 3.4 itself (specification, extraction pass, client integration) is not
 started. The protocol extension is not implemented.
