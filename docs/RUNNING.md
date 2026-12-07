@@ -388,10 +388,11 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
 - No dynamic updates: the page is captured once after loading (and again after a resize);
   clicks on things other than links (buttons, scripts) do nothing.
 - No forms, no downloads (nothing is offered), no fixed or sticky layers.
-- Characters outside windows-1252 are shown as `?`.
-- Not drawn: CSS background images, gradients, rounded corners, shadows, icons drawn with
-  masks; `<img>`, `<svg>`, `<canvas>` and `<video>` appear as pictures cropped from
-  Chromium's rendering.
+- Characters outside windows-1252 are mapped to close equivalents, or sent as small glyph
+  bitmaps (phase 3, D-098); `?` remains only where a bitmap does not fit the budget.
+- Not drawn: CSS background images, gradients, rounded corners, shadows. `<img>`, inline
+  `<svg>`, `<canvas>`, `<video>` and small mask icons appear as pictures cropped from
+  Chromium's rendering (phase 3, D-096), within the client's image budget.
 - Frames (`<iframe>`) are not shown.
 - A page is laid out at the client's window width; a page wider than the window is
   clamped.

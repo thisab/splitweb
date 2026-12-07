@@ -2,104 +2,240 @@
 
 **Browse the modern web from Windows 95/98/ME machines.**
 
-Splitweb is a distributed web browser. A modern server runs Chromium: it handles TLS, JavaScript, CSS and layout. A small native client on the legacy machine receives a compact **display tree** (positioned text, boxes, images and interactive regions) and draws it with GDI. Text stays crisp, scrolling and text selection happen locally, and anything the client cannot draw is rasterized on the server and sent as a bitmap.
+Splitweb is an experimental distributed web browser. A modern Linux server runs Chromium,
+which handles TLS, JavaScript, CSS and layout. A small native client on the legacy
+machine receives a compact **display tree** and draws it with GDI. The tree holds
+positioned text, boxes, images and link regions.
 
-Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends the *description* of the page, not its pixels. A 486 can draw text, rectangles and native controls perfectly well, so there is no reason to send them as images.
+Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
+*description* of the page, not its pixels:
+- **Native rendering:** text and boxes are drawn by the client with its own fonts.
+- **Selective rasterization:** only what the client cannot draw is rendered by Chromium
+  and sent as a bitmap: photographs, SVG, canvas, small icons, and characters outside
+  the client's character set.
+- **Local scrolling:** the whole page is held by the client, so scrolling needs no round
+  trip to the server.
 
-> **Status:** early prototype. Protocol 1.1 is specified and has a reference decoder with conformance vectors. The Windows client works against a synthetic development server that serves test pages; the Chromium server, which browses real websites, is not usable yet.
+> **Status: functional experimental prototype.**
+> - The browsing server loads real websites, and the Windows client browses them over a
+>   LAN: typed addresses, links, Back/Forward/Reload/Stop, resizing.
+> - This has been tested on physical Windows 98 machines.
+> - Connections are not yet encrypted or authenticated (see "Security"). Use Splitweb
+>   only on an isolated test network.
 
 ## How it works
 
 ```
-        Internet (HTTPS, TLS 1.3, modern JS/CSS)
+        Internet (HTTPS, modern JS/CSS)
                          │
 ┌────────────────────────┴────────────────────────┐
 │ Splitweb server (modern Linux machine)          │
-│  Chromium (unmodified, driven over CDP)         │
-│  Display-tree extractor  ·  image transcoder    │
-│  Session manager  ·  bitmap fallback            │
+│  Chromium (headless, sandboxed, over CDP)       │
+│  Page → display tree conversion                 │
+│  Bitmaps for what the client cannot draw        │
+│  Network guard  ·  one Chromium per session     │
 └────────────────────────┬────────────────────────┘
-                         │  Splitweb protocol
-                         │  (binary, one TCP connection, LAN only)
+                         │  Splitweb protocol (binary, one TCP connection, LAN)
 ┌────────────────────────┴────────────────────────┐
 │ Splitweb client (Windows 95/98/ME)              │
 │  Retained display tree  ·  GDI renderer         │
-│  Local scrolling  ·  native Win32 controls      │
+│  Local scrolling  ·  native Win32 window        │
 │  Winsock 1.1  ·  no external DLLs               │
 └─────────────────────────────────────────────────┘
 ```
 
-- The **server is the authoritative source** of page state. The client holds a derived representation, optimized for display and interaction.
-- Native clients share a portable protocol library and a secure transport layer; only the platform backend differs ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)). The plan is in [`docs/ROADMAP.md`](docs/ROADMAP.md).
-- The protocol is platform-neutral and documented in [`docs/PROTOCOL.md`](docs/PROTOCOL.md). How to write a client for a new platform: [`docs/IMPLEMENTING_A_CLIENT.md`](docs/IMPLEMENTING_A_CLIENT.md); platform profiles are in [`docs/clients/`](docs/clients/). Design decisions and their rationale are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
-- Web platform evolution (new TLS versions, JavaScript APIs, CSS features) is absorbed by the server. The client binary does not need to change.
+- The **server is the authoritative source** of page state, including layout. The client
+  holds a derived representation, optimized for display and interaction.
+- The protocol is platform-neutral ([`docs/PROTOCOL.md`](docs/PROTOCOL.md), version 1.1).
+  Native clients share a portable C89 library, `libsplitweb`
+  ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
+- New TLS versions, JavaScript APIs and CSS features are absorbed by the server. The
+  client binary does not need to change.
 
-## Repository layout
+## What works today
+
+**Browsing** (server `server/browse.py` with the Win32 client):
+- Typed addresses, with or without `https://`; redirects are followed and the effective
+  address is shown.
+- Clickable links, with a hand cursor and the destination in the status strip.
+- Back, Forward, Reload and Stop. The history is kept on the server.
+- Error pages for addresses that cannot be loaded.
+- Window resizing: the server lays the page out again at the new width.
+- Text drawn natively with Arial, Times New Roman and Courier New, positioned from
+  Chromium's layout.
+- Mathematical and other characters outside windows-1252 are mapped to close
+  equivalents, or sent as small glyph bitmaps.
+- Images, inline SVG, canvas and small mask icons, sent as bitmaps within the client's
+  image budget. Images are shared by content, so revisits resend fewer bytes.
+
+**Client** (`client-win32`, Windows 95+):
+- Address bar and navigation buttons.
+- Smooth local scrolling of long pages.
+- Connection settings dialog and connection error messages.
+- Downloads with a Save dialog and a progress window. They are tested with the
+  synthetic server; the browsing server does not offer downloads yet.
+
+**Image formats.** The client offers one pixel format matching its display:
+
+| Display | Format |
+|---|---|
+| 15 and 16 bits | RGB555 |
+| 24 and 32 bits | RGB888 |
+| 256 colours | PAL8 |
+
+At 256 colours the client realizes an identity palette and declares it to the server.
+That palette support (checkpoint 2.5e) is **pending final acceptance**: see "Limitations".
+
+## Running it
+
+Full instructions, including troubleshooting and a manual test procedure, are in
+[`docs/RUNNING.md`](docs/RUNNING.md).
+
+**Server** (Linux; tested on Ubuntu), needs:
+- Python 3.11+;
+- Playwright with its Chromium headless shell;
+- the Liberation fonts (`fonts-liberation`).
 
 ```
-docs/            protocol spec, decision log, benchmarks
-protocol/        binary test vectors and their expected decodings
-server/          Python server (Playwright + Chromium over CDP)
-refclient/       reference client in Python, protocol decoder and tests
-libsplitweb/     portable C89 protocol library for native clients
-client-win32/    native client for Windows 95+ (C, OpenWatcom v2)
-tools/           auxiliary tools (synthetic workload server, etc.)
-spikes/          throwaway experiments
+python3 -m venv .venv
+.venv/bin/pip install -r server/requirements.txt
+.venv/bin/python -m playwright install chromium-headless-shell
+.venv/bin/python server/browse.py --plaintext --host 192.0.2.10
 ```
 
-## Trying it
+- `192.0.2.10` stands for the server's address on your LAN. Without `--host` the server
+  listens on `127.0.0.1` only.
+- The default port is 8091.
+- Chromium always runs with its sandbox. On Ubuntu 23.10 and later this needs a one-time
+  AppArmor profile, installed by an administrator ([`docs/RUNNING.md`](docs/RUNNING.md)
+  §5.2). The server checks the sandbox at startup and refuses to run without it.
+- A synthetic test server with built-in pages, which needs no Chromium:
+  `python3 tools/synthetic/server.py --plaintext`.
 
-The project is not usable end to end yet. What can be run today:
+**Client** (Windows 95/98/ME):
+- Build it with OpenWatcom v2: `make` in `client-win32/`. `make check` runs the host tests
+  and checks that the executable imports only Windows 95 functions and uses only 486/387
+  instructions.
+- Copy `SPLITWEB.EXE` to the Windows machine and set the server's address and port in
+  `[network]` of `SPLITWEB.INI`, or in the client's **Settings, Connection** dialog.
+- Then type an address, for example `en.wikipedia.org/wiki/Intel_80486`.
 
-- **Extraction spike:** see [`spikes/README.md`](spikes/README.md).
-- **Protocol tests and conformance vectors:** `python3 -m unittest discover -s refclient/tests -v`
-- **Decode a vector:** `python3 refclient/decode.py protocol/vectors/07_document.vec`
-- **Decode a captured stream:** `python3 refclient/decode.py FILE --direction s2c` (see `--help` for session parameters)
-- **Synthetic server:** `python3 tools/synthetic/server.py --plaintext` (test pages only; options in its `--help` and docstring).
-- **Browsing server:** `.venv/bin/python server/browse.py --plaintext` after the installation in [`docs/RUNNING.md`](docs/RUNNING.md) section 5; check the Chromium sandbox with `.venv/bin/python server/check_sandbox.py`; tests: `cd server && ../.venv/bin/python -m unittest discover -s tests -t .`.
-- **Windows client:** `make` in `client-win32/` with OpenWatcom v2 (see the Makefile); connecting it is described below and in [`docs/clients/win32.md`](docs/clients/win32.md).
+The client connects only to the Splitweb server, never to websites. The server fetches
+pages over their usual HTTP and HTTPS ports.
 
-## Connecting a client to a server
+**Tests:**
+- protocol vectors and the reference decoder:
+  `python3 -m unittest discover -s refclient/tests`;
+- server tests: `cd server && ../.venv/bin/python -m unittest discover -s tests -t .`.
 
-**Start here:** [`docs/RUNNING.md`](docs/RUNNING.md) has the commands to start a server,
-the client settings for each server, and a manual test procedure. Two servers exist: the
-synthetic test server (built-in test pages) and the browsing server, which renders real
-websites with Chromium (milestone 2 phase 1: typed addresses and resizing). The browsing
-server's installation, including the one-time Chromium sandbox prerequisite on Ubuntu
-(an AppArmor profile), its startup and troubleshooting are in
-[`docs/RUNNING.md`](docs/RUNNING.md), section 5.
+## Tested hardware
 
-The client connects to a **Splitweb server**, not to websites: websites are typed in the
-client's address bar, and the server fetches them over their usual HTTP and HTTPS ports.
-The Splitweb port is the server's own.
-
-| Transport | Default TCP port | Status |
+| Machine | Operating system | Role |
 |---|---|---|
-| Secure channel (mutual authentication, per-client keys) | 8090 | reserved; not implemented yet |
-| Development plaintext (**not encrypted**, isolated networks only) | 8091 | implemented; must be enabled explicitly at both ends |
+| Pentium 233 MMX, 64 MB | Windows 98 (a reduced "Lite" build) | primary performance reference; tested at 16 bits and at 256 colours |
+| Pentium III 933 MHz | Windows 98 SE | functional reference; all client milestones and the manual browsing acceptance |
 
-- **Server:** both servers (`tools/synthetic/server.py --plaintext`, `server/browse.py
-  --plaintext`) listen on `127.0.0.1:8091` by default, so only clients on the same machine can reach them. For a
-  client on another machine, give an address of the server that the client can reach with
-  `--host` (for example `--host 192.0.2.10`), and another port with `--port` if needed.
-  Several servers can run side by side on different ports.
-- **Client:** the Windows client takes the server's address and port from `[network]` in
-  `SPLITWEB.INI`, or from its **Settings, Connection** dialog, which saves them there and
-  applies them without restarting. The client's port must match the server's.
-- Details: ports and the channel in [`docs/PROTOCOL.md`](docs/PROTOCOL.md) §6.1, the
-  client's settings and its connection errors in
-  [`docs/clients/win32.md`](docs/clients/win32.md#network-mode), and the security model
-  in [`docs/SECURITY.md`](docs/SECURITY.md).
+- **Intended but not yet tested:** Windows 95, Windows ME and 486DX-class CPUs.
+- Compatibility with those is checked statically: imports are on the Windows 95 API list,
+  and instructions are within the 486 and 387 sets. That is not a test on the real
+  system.
+- Physical tests are listed in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-## Security notes
+## Performance and memory
 
-- Production connections will use an authenticated, encrypted channel with a separate, revocable pre-shared key per client (planned in [`docs/SECURITY.md`](docs/SECURITY.md); not implemented yet).
-- Until then only a **development plaintext** channel exists, with **no encryption and no authentication**. Use it only on an isolated test network, never with a browser profile holding real accounts. By default the server binds to `127.0.0.1`.
-- The legacy machine never talks to the internet directly. All TLS happens on the server.
-- Cookies and logins live in the server's browser profile. Treat the server as sensitive.
+These are measured figures, but from single runs: see
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) for methods and conditions.
+
+**Browsing** (Pentium III, Windows 98 SE, 640×400 window, LAN; times from the server's
+request to its last byte sent, including Chromium's load):
+
+| Page | Time | Size |
+|---|---|---|
+| Hacker News | about 2.2 s | 28–47 KB |
+| Wikipedia, Intel 80486 article (2 900–3 700 objects) | 2.9–3.5 s on first visit | 0.8 MB |
+| The same article again, by Back | about 2.4 s | about a third of the first visit's bytes |
+
+- **Client on the Pentium III:** full repaint of the Wikipedia article 3.6 ms; scrolling
+  300 px 2.1 ms.
+- **Client memory:** about 1.7 MB committed at start, up to about 3.2 MB while browsing.
+  Heap and GDI objects return to zero at exit.
+- **Server:** each session's Chromium uses about 300–600 MB.
+- **Subjective (manual tests):** scrolling long articles feels fluid. Relayout after a
+  resize takes a few seconds.
+
+**Microbenchmarks** (Pentium 233, Windows 98): these measure single operations, not
+browsing.
+- A full 640×400 repaint takes 56 ms at 16 bits.
+- At 256 colours:
+  - a full repaint takes 37.5 ms;
+  - palette realization with a 256-entry verification takes 0.34 ms;
+  - a cached colour lookup takes 0.28 µs;
+  - window activation, palette restoration and repaint take about 50 ms together.
+
+## Limitations
+
+**Rendering:**
+- No forms or form controls beyond the address bar. Clicks on buttons and scripts do
+  nothing.
+- No dynamic updates: a page is captured once after loading, and again after a resize.
+- CSS background images, gradients, rounded corners and shadows are not drawn.
+- Frames (`<iframe>`) are not shown. Fixed and sticky layers are not kept fixed.
+- Large pages are limited by the client's document and image budgets. For example,
+  formula-heavy articles such as the vitalik.eth.limo article on multiplication can
+  exceed the image budget, leaving some formulas blank.
+- The server does not know the client's scroll position: lazily loaded and virtualized
+  content can be incomplete, and links to `#fragments` do not scroll.
+
+**Palette support (2.5e), pending final acceptance:**
+- In the foreground, colours at 256 colours are exact.
+- While another application's palette is active, Windows 98 keeps the client's old
+  mapping, so colours can be wrong until the client is activated again. A correction is
+  proposed and under review.
+
+**Planned, not implemented:** protocol 1.2 is a specification candidate, not frozen
+([`docs/m2/PROTOCOL_1_2.md`](docs/m2/PROTOCOL_1_2.md)). It adds:
+- compact 1- and 2-bit coverage masks for icons and formulas;
+- server-directed scroll positions, for fragments and restored positions.
+
+## Security
+
+- **Development plaintext only.** The only channel today has **no encryption and no
+  authentication**, and must be enabled at both ends (`--plaintext`).
+  - Use it only on an isolated test network.
+  - Never use it for accounts, passwords or sensitive data.
+- An authenticated, encrypted channel with per-client revocable keys is planned
+  ([`docs/SECURITY.md`](docs/SECURITY.md)).
+- The server binds to `127.0.0.1` unless `--host` is given.
+- Chromium always runs sandboxed, with a temporary profile per session.
+- A network guard refuses pages and requests to loopback, private and other
+  non-public addresses.
+- The legacy machine never talks to the internet directly. All TLS happens on the
+  server.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [`docs/RUNNING.md`](docs/RUNNING.md) | starting the servers, client settings, manual tests |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | client architecture and libsplitweb |
+| [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | the normative protocol (1.1) |
+| [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | measurements and physical test results |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | milestones, status and what comes next |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | design decisions and their rationale |
+| [`docs/clients/win32.md`](docs/clients/win32.md) | the Windows client's platform profile |
+| [`docs/IMPLEMENTING_A_CLIENT.md`](docs/IMPLEMENTING_A_CLIENT.md) | writing a client for another platform |
+
+**Repository layout:**
+- `docs/`: documentation;
+- `protocol/`: test vectors;
+- `server/`: browsing server;
+- `refclient/`: Python reference decoder;
+- `libsplitweb/`: portable C89 protocol library;
+- `client-win32/`: Windows client;
+- `tools/`: synthetic server and checker;
+- `spikes/`: experiments.
 
 ## Licensing
 
-Splitweb is released under the [MIT License](LICENSE).
-
-The project only uses open-source dependencies. Each dependency and its license is listed in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+Splitweb is released under the [MIT License](LICENSE). It uses only open-source
+dependencies, listed with their licenses in [`THIRD_PARTY.md`](THIRD_PARTY.md).
