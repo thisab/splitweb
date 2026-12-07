@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mask feasibility items (3.4a)</title>
+<!-- Items for the mask study: every element with data-item is captured. All content is
+     written for this project. -->
+<style>
+  body { margin: 0; padding: 8px; font: 16px "Liberation Serif", serif; color: #111; background: #fff; }
+  .row { margin: 6px 0; }
+  svg[data-item] { vertical-align: middle; }
+  math { font-size: 20px; }
+  .big math { font-size: 28px; }
+  .blue { color: #1a4fb0; }
+  .grad { background: linear-gradient(90deg, #fff, #9cf); padding: 6px; display: inline-block; }
+  .photo { background: repeating-linear-gradient(45deg, #c96 0 6px, #a74 6px 12px); padding: 6px;
+           display: inline-block; }
+</style>
+</head>
+<body>
+<div class="row">
+<math data-item="quad" display="inline"><mi>x</mi><mo>=</mo><mfrac><mrow><mo>&#x2212;</mo><mi>b</mi><mo>&#xb1;</mo>
+  <msqrt><msup><mi>b</mi><mn>2</mn></msup><mo>&#x2212;</mo><mn>4</mn><mi>a</mi><mi>c</mi></msqrt></mrow>
+  <mrow><mn>2</mn><mi>a</mi></mrow></mfrac></math>
+</div>
+<div class="row big">
+<math data-item="sum" display="inline"><munderover><mo>&#x2211;</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow>
+  <mrow><mi>n</mi><mo>&#x2212;</mo><mn>1</mn></mrow></munderover><msub><mi>a</mi><mi>k</mi></msub>
+  <msup><mi>&#x3c9;</mi><mrow><mi>j</mi><mi>k</mi></mrow></msup><mo>&#x2264;</mo><mi>M</mi></math>
+</div>
+<div class="row">
+<math data-item="integral" display="inline"><msubsup><mo>&#x222b;</mo><mn>0</mn><mi>&#x221e;</mi></msubsup>
+  <msup><mi>e</mi><mrow><mo>&#x2212;</mo><msup><mi>x</mi><mn>2</mn></msup></mrow></msup><mi>d</mi><mi>x</mi>
+  <mo>=</mo><mfrac><msqrt><mi>&#x3c0;</mi></msqrt><mn>2</mn></mfrac></math>
+<span class="blue"><math data-item="blue" display="inline"><mi>O</mi><mo>(</mo><mi>n</mi><mi>log</mi><mi>n</mi>
+  <mo>)</mo><mo>&#x2260;</mo><mi>O</mi><mo>(</mo><msup><mi>n</mi><mn>2</mn></msup><mo>)</mo></math></span>
+</div>
+<div class="row">
+<svg data-item="star" width="16" height="16" viewBox="0 0 24 24"><path fill="#333"
+  d="M12 2l2.9 6.9 7.1.6-5.4 4.7 1.7 7-6.3-3.9-6.3 3.9 1.7-7L2 9.5l7.1-.6z"/></svg>
+<svg data-item="search" width="20" height="20" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5" fill="none"
+  stroke="#555" stroke-width="2.5"/><path d="M15 15l6 6" stroke="#555" stroke-width="3" stroke-linecap="round"/></svg>
+<svg data-item="gear" width="24" height="24" viewBox="0 0 24 24"><g fill="#0a6"><circle cx="12" cy="12" r="6"/>
+  <rect x="10.5" y="1" width="3" height="22"/><rect x="1" y="10.5" width="22" height="3"/>
+  <rect x="10.5" y="1" width="3" height="22" transform="rotate(45 12 12)"/>
+  <rect x="10.5" y="1" width="3" height="22" transform="rotate(-45 12 12)"/></g>
+  <circle cx="12" cy="12" r="2.5" fill="#fff"/></svg>
+<svg data-item="flag" width="24" height="16" viewBox="0 0 24 16"><rect width="24" height="16" fill="#c22"/>
+  <rect y="5" width="24" height="6" fill="#fd2"/></svg>
+</div>
+<div class="row">
+<svg data-item="diagram" width="300" height="110" viewBox="0 0 300 110" font-family="Liberation Sans" font-size="12">
+  <g fill="none" stroke="#222" stroke-width="1.5"><rect x="4" y="30" width="70" height="40" rx="4"/>
+  <rect x="115" y="30" width="70" height="40" rx="4"/><rect x="226" y="30" width="70" height="40" rx="4"/>
+  <path d="M74 50h36M185 50h36"/><path d="M104 45l7 5-7 5M215 45l7 5-7 5"/>
+  <path d="M150 70v25H39V74" stroke-dasharray="4 3"/></g>
+  <g fill="#222"><text x="18" y="54">parse</text><text x="126" y="54">layout</text><text x="242" y="54">paint</text>
+  <text x="70" y="106">relayout on resize</text></g></svg>
+</div>
+<div class="row">
+<svg data-item="chart" width="300" height="110" viewBox="0 0 300 110" font-family="Liberation Sans" font-size="11">
+  <path d="M30 10v80h260" fill="none" stroke="#444"/>
+  <rect x="45" y="40" width="30" height="50" fill="#36c"/><rect x="95" y="25" width="30" height="65" fill="#e63"/>
+  <rect x="145" y="55" width="30" height="35" fill="#3a3"/><rect x="195" y="15" width="30" height="75" fill="#a3c"/>
+  <polyline points="60,35 110,20 160,50 210,10" fill="none" stroke="#222" stroke-width="2"/>
+  <text x="40" y="104" fill="#444">2023    2024    2025    2026</text></svg>
+</div>
+<div class="row">
+<span class="grad"><math data-item="on_gradient" display="inline"><msup><mi>e</mi><mrow><mi>i</mi><mi>&#x3c0;</mi></mrow></msup>
+  <mo>+</mo><mn>1</mn><mo>=</mo><mn>0</mn></math></span>
+<span class="photo"><svg data-item="on_pattern" width="20" height="20" viewBox="0 0 24 24"><path fill="#fff"
+  d="M12 2l2.9 6.9 7.1.6-5.4 4.7 1.7 7-6.3-3.9-6.3 3.9 1.7-7L2 9.5l7.1-.6z"/></svg></span>
+</div>
+</body>
+</html>
