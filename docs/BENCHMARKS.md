@@ -706,3 +706,11 @@ Not measured here: Windows 95, the 486, low memory, slower links. The positionin
 was validated against Chromium on the host; on the client, Arial, Times New Roman and
 Courier New are drawn by Windows at whole-pixel sizes, so glyph shapes differ from
 Liberation's while their origins do not (D-091).
+
+### Manual acceptance of phase 1 (2026-12-07)
+
+Observations by the user during manual use, not measurements: Google, g1.globo.com and
+the Wikipedia Intel 80486 article were recognizable and legible on the Pentium III;
+scrolling the Wikipedia article felt very fast and fluid. Missing background images and
+icons, `?` for unsupported characters and incomplete form controls were noted (expected
+limits of phase 1). The figures above are the measured results.

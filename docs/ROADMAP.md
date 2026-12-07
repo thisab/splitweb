@@ -21,12 +21,21 @@ changes; corrections need demonstrated evidence (D-052).
 
 ## Milestone 2: server
 
-**Status (2026-12-07): phase 1 implemented, awaiting review.** `server/browse.py`
-(`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093): typed addresses and resizing, real
-pages converted from DOMSnapshot, one sandboxed Chromium per session behind a network
-guard, startup checks. Shown legibly on the Pentium III (`docs/BENCHMARKS.md`, "Browsing
-server, milestone 2 phase 1"). Installation and the one-time Chromium sandbox
-prerequisite: `docs/RUNNING.md` section 5. Phases 2 to 8 are not started.
+**Status (2026-12-07): phase 1 accepted; phase 2 (links and navigation controls) in
+progress.** Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
+typed addresses and resizing, real pages converted from DOMSnapshot, one sandboxed
+Chromium per session behind a network guard, startup checks. Measured on the Pentium III
+in `docs/BENCHMARKS.md`, "Browsing server, milestone 2 phase 1". Installation and the
+one-time Chromium sandbox prerequisite: `docs/RUNNING.md` section 5.
+
+Phase 1 manual acceptance (2026-12-07, the user, on the Pentium III 933 MHz with
+Windows 98 SE and the 2.5c client; subjective observations, not measurements): Google,
+g1.globo.com and the Wikipedia Intel 80486 article loaded, recognizable and legible;
+text positions, images, multi-column layouts, accented characters and effective URLs
+after redirects were right; scrolling the Wikipedia article was very fast and fluid.
+Seen and accepted as limits of phase 1, for later phases: missing background images and
+icons, `?` for unsupported characters, incomplete rendering of some form controls.
+Phase 1 is not reopened for them.
 
 In `server/`:
 - an extractor interface (DOMSnapshot first, the injected JS walker as a second

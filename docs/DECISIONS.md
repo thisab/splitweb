@@ -2640,3 +2640,62 @@ the Pentium III, Hacker News and the Wikipedia article are legible; naming image
 content cut the bytes of a resized Wikipedia page from 860 KB to 360 KB. Known gaps:
 mapping inside shadow roots and for content added after the capture (D-048), bitmap
 fallback for omitted runs, and the drawing features listed above.
+
+## D-094 · 2026-12-07 · Browsing server phase 2: links, history and Stop
+
+**Context.** Phase 1 of the browsing server was accepted on the Pentium III. Phase 2
+makes links clickable and gives the protocol 1.1 navigation controls (BACK, FORWARD,
+RELOAD, STOP) their meaning for real pages, without protocol changes.
+
+**Decision.**
+
+- **Links.** Each `<a href>` with an http or https destination becomes LINK regions
+  (`INTERACTIVE_REGION`, REMOTE_CLICK): one per text box of its content (adjacent boxes
+  on a line merged), one per picture inside it, and the anchor's own box when it is not
+  inline. Regions are clipped like their content and sent after all drawn objects, in
+  their content's paint order, so the last region containing a point is the topmost
+  link. `href` carries the absolute URL for display (ASCII, at most 1024 bytes);
+  `target_node` numbers the link within the document, and the server keeps the full URL
+  for each number. Other schemes (`javascript:`, `mailto:`) get no region.
+- **Clicks.** A CLICK on the latest document is hit-tested against that document's
+  regions (as the synthetic server does) and navigates to the link's URL through the
+  same path as a typed address: the same network guard, a new history entry, the current
+  page as referrer. The click is not replayed in Chromium: no mouse events and no page
+  JavaScript handlers run in this phase. This replaces the `Input.dispatchMouseEvent`
+  mapping of the plan.
+- **New windows.** `target="_blank"` and other targets open in the same session, as a
+  normal navigation (one window, one history).
+- **One history.** The session history in `swcore` is the only one. Chromium's own
+  history is not used: every load is a fresh navigation in a new tab, and BACK, FORWARD
+  and RELOAD load the entry's effective URL again. An entry records the effective URL
+  after redirects. RELOAD creates no entry. Typing the address of the current entry
+  again reloads it without a new entry. A failed load is an entry showing the error
+  document (RELOAD retries it; BACK leaves it). A navigation abandoned before its
+  document was sent leaves no entry.
+- **Fragments.** A link to another fragment of the shown document makes a new entry
+  without reloading and sends the same page again with the new URL. The protocol has no
+  way to set the client's scroll position (every new document starts at the top), so
+  the target is not scrolled into view. Proposed separately for approval as a protocol
+  addition; not implemented.
+- **Stop and concurrency.** Chromium work (navigation, capture, conversion) runs on one
+  worker thread per session, which owns that session's Playwright and browser; the
+  session thread keeps reading the client, answering pings and sending documents. Each
+  request carries a generation number; a result whose generation is no longer current
+  is discarded, so an abandoned load can never replace a newer document. STOP, a new
+  navigation, BACK, FORWARD and RELOAD abandon the load in progress: the network guard
+  closes the browser's open connections and refuses new ones until the next request,
+  which ends a pending navigation at once. A navigation is committed only when its
+  document is sent, so after STOP nothing is sent (PROTOCOL.md §10.7: no answer) and the
+  address bar keeps the shown document's URL. A document already begun is completed.
+  A RESIZE during a load changes the size the load is captured at.
+
+**Alternatives.** Replaying the click in Chromium (runs page scripts and opens popups,
+excluded from this phase); following Chromium's history with `Page.navigateToHistoryEntry`
+(two histories to keep in step, and the fresh-tab rule of D-093); asynchronous
+Playwright (a larger change to the session); sending a partial document on STOP (allowed
+by §10.7, not needed when nothing is committed before the document).
+
+**Rationale.** Following the link's own URL keeps every click under the same policy and
+guard as a typed address and needs no client change. One history removes the
+inconsistency the plan named as a risk. A worker thread is the smallest change that keeps
+the protocol loop responsive while Chromium blocks.
