@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Splitweb test: boxes and images</title>
+<style>
+body { margin: 0; background: #f6f6ef; font: 14px Verdana, sans-serif; }
+.bar { background: #ff6600; padding: 4px 8px; color: #000; }
+.box { border: 2px solid #333; background: #ddeeff; margin: 10px; padding: 6px; width: 200px; }
+.dash { border: 3px dashed #c00; margin: 10px; padding: 6px; width: 150px; }
+.dot { border-bottom: 2px dotted #080; margin: 10px; }
+.clip { width: 120px; height: 40px; overflow: hidden; background: #eee; margin: 10px; }
+.half { background: rgba(0, 0, 255, 0.5); width: 100px; height: 20px; margin: 10px; }
+.hidden { visibility: hidden; }
+.tall { height: 1500px; border-left: 4px solid #999; margin: 10px; }
+</style></head><body>
+<div class="bar"><b>Splitweb</b> | new | past | comments</div>
+<div class="box">A bordered box with a fill.</div>
+<div class="dash">Dashed border</div>
+<div class="dot">Dotted bottom border only</div>
+<div class="clip">This text is longer than the clipping box and must be cut at its edge, the rest is hidden.</div>
+<div class="half"></div>
+<p class="hidden">This paragraph is invisible.</p>
+<p>Images: <img src="grad.png" width="24" height="16"> natural size,
+<img src="grad.png" width="48" height="32"> scaled.</p>
+<div class="tall">A tall element, so the page scrolls.</div>
+<p>End of the page.</p>
+</body></html>

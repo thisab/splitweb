@@ -1,0 +1,148 @@
+"""Conversion tests: pixel packing, and real pages from server/tests/pages rendered by
+Chromium and converted (needs the sandbox; no ulimit -v). Text positions are compared
+with Chromium's own character boxes (Range.getClientRects): drift at most 1/2 px.
+
+Run from server/: ../.venv/bin/python -m unittest discover -s tests -t .
+"""
+import functools
+import http.server
+import os
+import random
+import sys
+import threading
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+
+from swcore.session import encode_pixels  # noqa: E402
+from browsing.convert import pack  # noqa: E402
+
+PAGES = os.path.join(HERE, "pages")
+
+# every character of every text node: [x, top, char] (Chromium's layout, full precision)
+CHARS_JS = r"""() => {
+  const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const r = document.createRange();
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    for (let i = 0; i < n.data.length; i++) {
+      if (/\s/.test(n.data[i])) continue;
+      r.setStart(n, i); r.setEnd(n, i + 1);
+      const rs = r.getClientRects();
+      if (rs.length) out.push([rs[0].left + scrollX, rs[0].top + scrollY, n.data[i]]);
+    }
+  }
+  return out;
+}"""
+
+
+class PackTest(unittest.TestCase):
+    def test_formats_match_reference(self):
+        from PIL import Image
+        rnd = random.Random(1)
+        img = Image.new("RGB", (7, 5))
+        img.putdata([(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)) for _ in range(35)])
+        palette = [(0, 0, 0), (255, 255, 255), (255, 0, 0), (0, 255, 0), (0, 0, 255), (128, 128, 128)]
+        for fmt in (1, 2, 3, 4):
+            ref = encode_pixels(7, 5, lambda x, y: img.getpixel((x, y)), fmt, palette)
+            got = pack(img, fmt, palette)
+            self.assertEqual(got, ref, fmt)
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class ConvertTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from browsing.chromium import Browser
+        from browsing.fonts import Fonts
+        from browsing.netguard import Policy
+        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=PAGES))
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.port = cls.srv.server_address[1]
+        cls.fonts = Fonts()
+        cls.browser = Browser(Policy([("127.0.0.1", cls.port)]), 640, 480)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.alive = cls.browser.close()
+        cls.srv.shutdown()
+
+    def convert(self, name):
+        from browsing.convert import Converter, capture
+        from render import CLIENT_FACES
+        b = self.browser
+        b.page.goto(f"http://127.0.0.1:{self.port}/{name}", wait_until="load")
+        cap, _ = capture(b.page, b.cdp)
+        conv = Converter(self.fonts, CLIENT_FACES, 4, [])
+        conv.prepare(cap)
+        page, st = conv.to_page(cap, cap["url"])
+        return page, st, b.page.evaluate(CHARS_JS)
+
+    def drift(self, page, chars):
+        """Largest distance between a TEXT character's origin and Chromium's box of the
+        same character on the same line."""
+        rows = {}
+        for x, top, ch in chars:
+            rows.setdefault(ch.upper(), []).append((x, top))
+        worst, n = 0.0, 0
+        for o in page.objects:
+            if o["op"] != 0x0302:
+                continue
+            size = page.fonts[o["font_id"]][1] / 64
+            x = o["x"]
+            for c, a in zip(o["text"].decode("cp1252"), o["advances"]):
+                if c not in " ?":
+                    base = o["baseline"] / 64
+                    cand = [abs(cx - x / 64) for cx, top in rows.get(c.upper(), ())
+                            if 0 < base - top < size * 1.3]
+                    self.assertTrue(cand, f"{c!r} of {o['text']!r} not found near its line")
+                    if min(cand) > 0.5 and os.environ.get("SW_VERBOSE"):
+                        print(f"drift {min(cand):.2f} at {c!r} in {o['text'][:60]!r}")
+                    worst, n = max(worst, min(cand)), n + 1
+                x += a
+        return worst, n
+
+    def test_text(self):
+        page, st, chars = self.convert("text.html")
+        worst, n = self.drift(page, chars)
+        self.assertGreater(n, 300)
+        self.assertLessEqual(worst, 0.5, f"drift {worst:.3f} px")
+        self.assertEqual(st["replaced_chars"], 5)          # Ω ≈ → 漢 字
+        texts = b" ".join(o["text"] for o in page.objects if o["op"] == 0x0302)
+        self.assertIn(b"italic and", texts)
+        self.assertIn(b"TRANSFORMED TO UPPER CASE", texts)
+        self.assertIn("café".encode("cp1252"), texts)
+        faces = {f[0] for f in page.fonts.values()}
+        self.assertTrue({1, 2, 3, 5, 9} <= faces, faces)   # Arial regular/bold/italic, Times, Courier
+        self.assertTrue(any(f[3] & 1 for f in page.fonts.values()), "underlined link font")
+        self.assertEqual(page.title, b"Splitweb test: text")
+
+    def test_boxes(self):
+        page, st, chars = self.convert("boxes.html")
+        worst, _ = self.drift(page, chars)
+        self.assertLessEqual(worst, 0.5, f"drift {worst:.3f} px")
+        self.assertEqual(st["images"], 2)
+        self.assertEqual(page.bg, (0xf6, 0xf6, 0xef))
+        texts = [o for o in page.objects if o["op"] == 0x0302]
+        self.assertFalse(any(b"invisible" in o["text"] for o in texts))
+        clipped = [o for o in texts if o["clip"]]
+        self.assertTrue(clipped and all(o["header_flags"] == 1 for o in clipped))
+        rects = [o for o in page.objects if o["op"] == 0x0301]
+        self.assertIn((128, 128, 255), [r["fill"] for r in rects])   # rgba(0,0,255,.5) over white
+        self.assertIn(2, [b[1] for r in rects for b in r["borders"]])  # dashed
+        self.assertIn(3, [b[1] for r in rects for b in r["borders"]])  # dotted
+        imgs = [o for o in page.objects if o["op"] == 0x0303]
+        sizes = sorted((page.images[o["image_id"]][0], page.images[o["image_id"]][1]) for o in imgs)
+        self.assertEqual(sizes, [(24, 16), (48, 32)])
+        self.assertGreater(page.h, 1500 * 64)
+        orders = [o["paint_order"] for o in page.objects]
+        self.assertEqual(orders, sorted(orders))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,430 @@
+"""From a loaded Chromium page to a protocol Page (milestone 2 phase 1, D-091).
+
+capture() runs in the browser: it maps fonts to Liberation (with kerning and ligatures
+off), waits for fonts, takes a DOMSnapshot with computed styles and paint order, and,
+when the page has images, a full-page screenshot. to_page() is pure: it turns that
+capture into a Page for one client (its faces, pixel format and palette), so it can be
+tested from a stored capture.
+
+Objects produced:
+- RECT for background colors and borders of elements (border-radius, shadows, gradients
+  and background images are not drawn);
+- TEXT for each text box, in windows-1252 (other characters become "?", counted), with
+  advances from the Liberation font files under the fxpos model (M2 text validation);
+- DRAW_IMAGE for <img>, <svg>, <canvas> and <video> boxes, cropped from the screenshot.
+Overflow clipping of ancestors becomes the object's clip rectangle; elements made
+invisible by visibility or opacity 0 are skipped. Partially transparent colors are
+blended over white.
+"""
+import io
+import math
+import time
+
+from .fonts import client_face, size_key
+
+STYLE_PROPS = [
+    "font-family", "font-size", "font-weight", "font-style", "letter-spacing", "word-spacing",
+    "text-transform", "text-align", "color", "background-color", "visibility", "opacity",
+    "overflow-x", "overflow-y", "text-decoration-line", "white-space",
+    "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+    "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+    "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+]
+S = {p: i for i, p in enumerate(STYLE_PROPS)}
+REPLACED = {"IMG", "SVG", "CANVAS", "VIDEO"}
+SCREENSHOT_MAX_HEIGHT = 16000     # px of the page captured for images
+WHITE = (255, 255, 255)
+
+# Maps families to Liberation and disables kerning and ligatures (M2 text validation).
+MAP_FONTS_JS = r"""() => {
+  const st = document.createElement('style');
+  st.textContent = '*, *::before, *::after { font-kerning: none !important; ' +
+    'font-variant-ligatures: none !important; font-feature-settings: "kern" 0, "liga" 0 !important; }';
+  (document.head || document.documentElement).appendChild(st);
+  const ICON = /icon|awesome|material|glyph|symbol|octicon|emoji|fontello|dashicons/i;
+  const MONO = /mono|courier|consolas|menlo|monaco|code|lucida console|ui-monospace|sfmono/i;
+  const SERIF = /^(times|georgia|garamond|palatino|cambria|charter|book antiqua|ui-serif)|serif/i;
+  const counts = {sans: 0, serif: 0, mono: 0, icon: 0};
+  for (const el of document.querySelectorAll('*')) {
+    const fam = getComputedStyle(el).fontFamily;
+    const first = fam.split(',')[0].trim().replace(/^["']|["']$/g, '');
+    let to;
+    if (ICON.test(first)) { counts.icon++; continue; }
+    if (MONO.test(first)) { to = 'Liberation Mono'; counts.mono++; }
+    else if (SERIF.test(first) && !/sans/i.test(first)) { to = 'Liberation Serif'; counts.serif++; }
+    else { to = 'Liberation Sans'; counts.sans++; }
+    el.style.setProperty('font-family', '"' + to + '"', 'important');
+  }
+  return counts;
+}"""
+
+
+def px(v):
+    try:
+        return float(v.replace("px", ""))
+    except (ValueError, AttributeError):
+        return 0.0      # "normal", "auto"
+
+
+def fx(v):
+    return int(round(v * 64))
+
+
+def parse_color(s):
+    """(r, g, b, alpha) of a computed color; None for a syntax not handled."""
+    s = s.strip()
+    try:
+        if s.startswith("rgb"):
+            parts = s[s.index("(") + 1:s.rindex(")")].replace("/", " ").replace(",", " ").split()
+            r, g, b = (int(round(float(p))) for p in parts[:3])
+            a = float(parts[3]) if len(parts) > 3 else 1.0
+            return r, g, b, a
+        if s.startswith("color(srgb"):
+            parts = s[s.index("srgb") + 4:s.rindex(")")].replace("/", " ").split()
+            r, g, b = (int(round(float(p) * 255)) for p in parts[:3])
+            a = float(parts[3]) if len(parts) > 3 else 1.0
+            return r, g, b, a
+    except (ValueError, IndexError):
+        return None
+    return None
+
+
+def over_white(c):
+    r, g, b, a = c
+    a = min(max(a, 0.0), 1.0)
+    return tuple(int(round(v * a + 255 * (1 - a))) for v in (r, g, b))
+
+
+def capture(page, cdp):
+    """Snapshot of the loaded page: dict for to_page(), plus timings in ms."""
+    t = {}
+    t0 = time.monotonic()
+    mapped = page.evaluate(MAP_FONTS_JS)
+    page.evaluate("document.fonts.ready.then(() => 0)")
+    t["fonts_ms"] = int((time.monotonic() - t0) * 1000)
+    t0 = time.monotonic()
+    snap = cdp.send("DOMSnapshot.captureSnapshot", {"computedStyles": STYLE_PROPS,
+                                                    "includePaintOrder": True})
+    t["snapshot_ms"] = int((time.monotonic() - t0) * 1000)
+    shot = None
+    strings, doc = snap["strings"], snap["documents"][0]
+    names = doc["nodes"].get("nodeName", [])
+    if any(strings[names[n]] in REPLACED for n in doc["layout"]["nodeIndex"] if n < len(names)):
+        t0 = time.monotonic()
+        h = min(int(math.ceil(doc.get("contentHeight", 0))), SCREENSHOT_MAX_HEIGHT)
+        w = int(math.ceil(doc.get("contentWidth", 0)))
+        if w > 0 and h > 0:
+            shot = page.screenshot(full_page=True, clip={"x": 0, "y": 0, "width": w, "height": h},
+                                   type="png", animations="disabled", caret="hide")
+        t["screenshot_ms"] = int((time.monotonic() - t0) * 1000)
+    return {"snapshot": snap, "screenshot": shot, "mapped": mapped,
+            "title": page.title(), "url": page.url}, t
+
+
+class Converter:
+    def __init__(self, fonts, face_info, fmt, palette):
+        self.fonts, self.face_info, self.fmt, self.palette = fonts, face_info, fmt, palette
+
+    def to_page(self, cap, announced):
+        """(Page, statistics) for a capture."""
+        from swcore.session import Page
+        snap = cap["snapshot"]
+        strings = snap["strings"]
+        doc = snap["documents"][0]
+        nodes, lay, tb = doc["nodes"], doc["layout"], doc["textBoxes"]
+        st = {"rects": 0, "texts": 0, "images": 0, "replaced_chars": 0, "icon_runs": 0,
+              "no_face_runs": 0, "unknown_colors": 0, "clipped_out": 0, "fallback_glyphs": 0, "frames_skipped":
+              len(snap["documents"]) - 1, "chars": 0}
+        self.strings = strings
+        names = [strings[i] if i >= 0 else "" for i in nodes.get("nodeName", [])]
+        parent = nodes.get("parentIndex", [])
+        style_of = {}           # node index -> style list (strings)
+        layout_of = {}          # node index -> first layout index
+        for li, n in enumerate(lay["nodeIndex"]):
+            if n not in layout_of:
+                layout_of[n] = li
+                style_of[n] = [strings[i] if i >= 0 else "" for i in lay["styles"][li]]
+        paint = lay.get("paintOrders") or [0] * len(lay["nodeIndex"])
+        self.memo = {}
+
+        def content_state(n):
+            """(clip rect px or None, invisible) for the contents of node n."""
+            if n < 0:
+                return None, False
+            if n in self.memo:
+                return self.memo[n]
+            clip, invisible = content_state(parent[n]) if n < len(parent) else (None, False)
+            s = style_of.get(n)
+            if s and s[S["opacity"]] in ("0",):
+                invisible = True
+            if s and n in layout_of and (s[S["overflow-x"]] not in ("visible", "")
+                                         or s[S["overflow-y"]] not in ("visible", "")):
+                x, y, w, h = lay["bounds"][layout_of[n]]
+                bt, br, bb, bl = (px(s[S[f"border-{k}-width"]]) for k in ("top", "right", "bottom", "left"))
+                box = (x + bl, y + bt, max(0.0, w - bl - br), max(0.0, h - bt - bb))
+                clip = intersect(clip, box) if clip else box
+            self.memo[n] = (clip, invisible)
+            return clip, invisible
+
+        # document background (the root's, else the body's: CSS backgrounds 2.11.2)
+        bg, bg_node = WHITE, None
+        for n, name in enumerate(names):
+            if name in ("HTML", "BODY") and n in style_of:
+                c = parse_color(style_of[n][S["background-color"]])
+                if c and c[3] > 0:
+                    bg, bg_node = over_white(c), n
+                    break
+        objs = []       # (paint order, phase, seq, object)
+        seq = 0
+
+        def add(order, phase, o, clip):
+            nonlocal seq
+            if clip is not None:
+                if clip[2] <= 0 or clip[3] <= 0:
+                    st["clipped_out"] += 1
+                    return
+                o["clip"] = (fx(clip[0]), fx(clip[1]), fx(clip[2]), fx(clip[3]))
+                o["header_flags"] = 1
+            else:
+                o["clip"], o["header_flags"] = None, 0
+            o["parent_id"] = 0
+            objs.append((order, phase, seq, o))
+            seq += 1
+
+        doc_w, doc_h = doc.get("contentWidth", 0), doc.get("contentHeight", 0)
+        # element boxes: backgrounds, borders, replaced content
+        for li, n in enumerate(lay["nodeIndex"]):
+            if layout_of.get(n) != li or n >= len(names) or not names[n] or names[n].startswith("#"):
+                continue
+            s = style_of[n]
+            x, y, w, h = lay["bounds"][li]
+            if w <= 0 or h <= 0 or x + w <= 0 or y + h <= 0 or x >= doc_w or y >= doc_h:
+                continue
+            clip, invisible = content_state(parent[n] if n < len(parent) else -1)
+            if invisible or s[S["visibility"]] != "visible" or s[S["opacity"]] == "0":
+                continue
+            if clip is not None:
+                vis = intersect(clip, (x, y, w, h))
+                if vis[2] <= 0 or vis[3] <= 0:
+                    st["clipped_out"] += 1
+                    continue
+            order = paint[li]
+            fill = parse_color(s[S["background-color"]])
+            if fill is None:
+                st["unknown_colors"] += 1
+            borders, any_border = [], False
+            for k in ("top", "right", "bottom", "left"):
+                bw, bs = px(s[S[f"border-{k}-width"]]), s[S[f"border-{k}-style"]]
+                bc = parse_color(s[S[f"border-{k}-color"]])
+                style = {"none": 0, "hidden": 0, "dashed": 2, "dotted": 3}.get(bs, 1)
+                if bw <= 0 or style == 0 or bc is None or bc[3] == 0:
+                    borders.append((0, 0, (0, 0, 0)))
+                else:
+                    borders.append((fx(bw), style, over_white(bc)))
+                    any_border = True
+            has_fill = fill is not None and fill[3] > 0 and n != bg_node
+            if has_fill or any_border:
+                add(order, 0, {"op": P().RECT, "bounds": (fx(x), fx(y), fx(w), fx(h)),
+                               "flags": 1 if has_fill else 0,
+                               "fill": over_white(fill) if has_fill else (0, 0, 0), "borders": borders},
+                    clip)
+                st["rects"] += 1
+            if names[n] in REPLACED and cap.get("screenshot_img") is not None:
+                o = self.crop(cap["screenshot_img"], x, y, w, h, clip)
+                if o:
+                    add(order, 1, o, clip)
+        # text boxes
+        fonts, font_ids = {}, {}
+        for k, li in enumerate(tb["layoutIndex"]):
+            ti = lay["text"][li]
+            if ti < 0:
+                continue
+            n = lay["nodeIndex"][li]
+            s = [strings[i] if i >= 0 else "" for i in lay["styles"][li]]
+            full = strings[ti]
+            start, length = tb["start"][k], tb["length"][k]
+            raw = full[start:start + length]
+            body = raw.strip()
+            if not body:
+                continue
+            collapse = s[S["white-space"]] in ("normal", "nowrap", "pre-line", "")
+            if collapse:
+                body = " ".join(body.split())
+            x, y, w, h = tb["bounds"][k]
+            clip, invisible = content_state(parent[n] if n < len(parent) else -1)
+            if invisible or s[S["visibility"]] != "visible":
+                continue
+            face = self.fonts.face(s[S["font-family"]], s[S["font-weight"]], s[S["font-style"]])
+            if face is None:
+                st["icon_runs"] += 1
+                continue
+            kind, bold, italic, ttf = face
+            fid = client_face(self.face_info, kind, bold, italic)
+            if fid is None:
+                st["no_face_runs"] += 1
+                continue
+            size = size_key(px(s[S["font-size"]]))
+            if size <= 0:
+                continue
+            tt = s[S["text-transform"]]
+            if tt == "uppercase":
+                body = body.upper()
+            elif tt == "lowercase":
+                body = body.lower()
+            deco = s[S["text-decoration-line"]]
+            decoration = (1 if "underline" in deco else 0) | (2 if "line-through" in deco else 0)
+            key = (fid, fx(size), 0, decoration)
+            if key not in font_ids:
+                font_ids[key] = len(font_ids) + 1
+                fonts[font_ids[key]] = key
+            ls, wsp = px(s[S["letter-spacing"]]), px(s[S["word-spacing"]])
+            q = ttf.advance(ord("?"), size) or size / 2
+            advs, data, missing = [], bytearray(), []
+            for ch in body:
+                a = ttf.advance(ord(ch), size)
+                if a is None:
+                    missing.append(len(advs))
+                if ch in "\t\n\r":
+                    ch = " "
+                try:
+                    b = ch.encode("cp1252")
+                except UnicodeEncodeError:
+                    b = b"?"
+                    st["replaced_chars"] += 1
+                data += b
+                advs.append((a if a is not None else q) + ls + (wsp if ch == " " else 0))
+            # A box's leading and trailing white space is either a rendered space (inside
+            # a line) or collapsed (at a line edge). The box width tells which: the
+            # combination closest to it is used, and the text starts after a rendered
+            # leading space.
+            sp = (ttf.advance(32, size) or 0) + ls + wsp
+            lead_ws, trail_ws = raw[:1].isspace(), raw[-1:].isspace()
+            core = sum(advs)
+            lead = 0.0
+            if s[S["text-align"]] == "justify":
+                spaces = body.count(" ")
+                extra = w - core
+                if spaces and extra > 0.5:
+                    advs = [a + (extra / spaces if c == " " else 0) for a, c in zip(advs, body)]
+            elif missing:
+                # glyphs Chromium took from a fallback font: their advances are unknown
+                # here; the box width gives their sum, spread evenly so that the
+                # characters after them stay in place
+                known = core - sum(advs[i] for i in missing)
+                share = max(0.0, w - known) / len(missing)
+                for i in missing:
+                    advs[i] = share
+                st["fallback_glyphs"] += len(missing)
+            elif lead_ws or trail_ws:
+                best = None
+                for lw in ((0.0, sp) if lead_ws else (0.0,)):
+                    for tw in ((0.0, sp) if trail_ws else (0.0,)):
+                        d = abs(core + lw + tw - w)
+                        if best is None or d < best[0]:
+                            best = (d, lw)
+                lead = best[1]
+            # fxpos: positions accumulated in float, each quantized; advances are the
+            # differences of quantized positions (PROTOCOL.md 2.4)
+            pos, f = [], x + lead
+            for a in advs:
+                pos.append(fx(f))
+                f += a
+            pos.append(fx(f))
+            adv_fx = [b - a for a, b in zip(pos, pos[1:])]
+            color = parse_color(s[S["color"]])
+            if color is None:
+                st["unknown_colors"] += 1
+                color = (0, 0, 0, 1)
+            wide = any(a < 0 or a > 65535 for a in adv_fx)
+            add(paint[li], 2, {"op": P().TEXT, "font_id": font_ids[key], "color": over_white(color),
+                               "x": pos[0], "baseline": fx(y + ttf.ascent_px(size)),
+                               "flags": 2 if wide else 0, "char_count": len(data), "text": bytes(data),
+                               "advances": adv_fx}, clip)
+            st["texts"] += 1
+            st["chars"] += len(data)
+        objs.sort(key=lambda e: (e[0], e[1], e[2]))
+        out = []
+        for i, (_, _, _, o) in enumerate(objs):
+            o["object_id"], o["paint_order"] = i + 1, i
+            out.append(o)
+        title = (cap.get("title") or "").encode("cp1252", "replace")[:255]
+        page = Page(announced, title, fx(max(doc_w, 1)), fx(max(doc_h, 1)), bg, fonts,
+                    self.images, out)
+        st["images"] = len(self.images)
+        return page, st
+
+    images = None
+
+    def prepare(self, cap):
+        """Decodes the screenshot once (Pillow), before to_page()."""
+        self.images = {}
+        if cap.get("screenshot"):
+            from PIL import Image
+            cap["screenshot_img"] = Image.open(io.BytesIO(cap["screenshot"])).convert("RGB")
+        else:
+            cap["screenshot_img"] = None
+
+    def crop(self, img, x, y, w, h, clip):
+        # Chromium paints replaced content snapped to whole pixels: round both edges
+        x0, y0 = max(0, round(x)), max(0, round(y))
+        x1, y1 = min(img.width, round(x + w)), min(img.height, round(y + h))
+        if clip is not None:
+            x0, y0 = max(x0, round(clip[0])), max(y0, round(clip[1]))
+            x1 = min(x1, round(clip[0] + clip[2]))
+            y1 = min(y1, round(clip[1] + clip[3]))
+        if x1 - x0 < 1 or y1 - y0 < 1 or x1 - x0 > 65535 or y1 - y0 > 65535:
+            return None
+        part = img.crop((x0, y0, x1, y1))
+        lid = len(self.images) + 1
+        self.images[lid] = (x1 - x0, y1 - y0, pack(part, self.fmt, self.palette))
+        return {"op": P().DRAW_IMAGE, "image_id": lid, "dest": (x0 * 64, y0 * 64, (x1 - x0) * 64, (y1 - y0) * 64)}
+
+
+def intersect(a, b):
+    x0, y0 = max(a[0], b[0]), max(a[1], b[1])
+    x1, y1 = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
+    return (x0, y0, max(0.0, x1 - x0), max(0.0, y1 - y0))
+
+
+def pack(img, fmt, palette):
+    """Pixel data of an RGB Pillow image in a protocol format (PROTOCOL.md 4.2): rows top
+    to bottom, each padded to 4 bytes. Same result as swcore.encode_pixels, faster."""
+    import numpy as np
+    w, h = img.size
+    bpp = {1: 8, 2: 16, 3: 16, 4: 24}[fmt]
+    stride = (w * bpp + 31) // 32 * 4
+    if fmt == 1:
+        # exact nearest palette entry, first on ties (as swcore.encode_pixels)
+        a = np.asarray(img, dtype=np.int32).reshape(-1, 3)
+        uniq, inv = np.unique(a, axis=0, return_inverse=True)
+        pal = np.asarray(palette, dtype=np.int32)
+        best = np.empty(len(uniq), dtype=np.uint8)
+        for i in range(0, len(uniq), 4096):
+            d = ((uniq[i:i + 4096, None, :] - pal[None, :, :]) ** 2).sum(axis=2)
+            best[i:i + 4096] = d.argmin(axis=1)
+        rows = best[inv.reshape(-1)].reshape(h, w)
+    else:
+        a = np.asarray(img, dtype=np.uint16)
+        r, g, b = a[..., 0], a[..., 1], a[..., 2]
+        if fmt == 2:
+            rows = ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)).astype("<u2").view(np.uint8).reshape(h, w * 2)
+        elif fmt == 3:
+            rows = ((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)).astype("<u2").view(np.uint8).reshape(h, w * 2)
+        else:
+            rows = np.asarray(img, dtype=np.uint8)[..., ::-1].reshape(h, w * 3)
+    pad = stride - rows.shape[1]
+    if pad:
+        rows = np.concatenate([rows, np.zeros((h, pad), dtype=np.uint8)], axis=1)
+    return np.ascontiguousarray(rows).tobytes()
+
+
+_P = None
+
+
+def P():
+    """The protocol constants module (refclient), imported on first use."""
+    global _P
+    if _P is None:
+        from swcore.session import P as mod
+        _P = mod
+    return _P
