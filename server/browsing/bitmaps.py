@@ -16,6 +16,8 @@ chooses which ones are made:
   kept, and the rest is left out and counted (the session's own cache accounting,
   swcore build(), still applies when sending);
 - a single image larger than the whole budget is left out.
+- glyphs (characters without a windows-1252 form, checkpoint 3.3) are taken first,
+  within GLYPH_SHARE of the budget: they are small and part of the text.
 
 Never the whole page: requests are element boxes, and a request covering most of a
 large page area is refused (MAX_PAGE_SHARE).
@@ -37,6 +39,10 @@ MAX_PAGE_SHARE = 0.5        # a bitmap never covers more than half the page's ar
 # 100 ms per call, 0.06-0.09 ms per 1 000 px). Two bands are merged when the gap between
 # them is smaller than that, measured in pixels at the band's width.
 BAND_MERGE_PX = 1_000_000
+# Glyphs (checkpoint 3.3, D-098): characters inside text, small, and part of what the
+# text says ("P \u2260 NP"): they are chosen before the other bitmaps, within this share
+# of the budget, so that a page full of images further up does not turn them into "?".
+GLYPH_SHARE = 0.125
 BAND_MAX_HEIGHT = 8192      # px: bounds one capture's decoded size (8192 x 640 x 3 = 15 MB)
 
 
@@ -118,6 +124,7 @@ class Bitmaps:
         self.budget, self.page_area = budget, page_area
         self.requests = []          # (top, seq, kind, box, target)
         self.images = {}            # id -> (w, h, data)
+        self.kinds = {}             # id -> kind of the first request that made it
         self.stats = {"bitmaps": 0, "bitmap_kinds": {}, "bitmap_reused": 0,
                       "bitmap_over_budget": 0, "bitmap_refused": 0, "bitmap_bytes": 0}
 
@@ -152,9 +159,9 @@ class Bitmaps:
         """Makes the bitmaps, top of the page first, within the budget; calls each
         request's target with its DRAW_IMAGE object or None."""
         from .convert import P, pack
-        used = 0
+        used = glyph_used = 0
         st = self.stats
-        reqs = sorted(self.requests, key=lambda r: (r[0], r[1]))
+        reqs = sorted(self.requests, key=lambda r: (r[2] != "glyph", r[0], r[1]))
         pixels = self.source.grab({r[3] for r in reqs}) if reqs else {}
         for _, _, kind, box, target in reqs:
             x0, y0, x1, y1 = box
@@ -171,12 +178,16 @@ class Bitmaps:
                 st["bitmap_reused"] += 1
             else:
                 cost = P().image_cost(w, h, self.fmt)       # PROTOCOL.md 4.3
-                if self.budget is not None and used + cost > self.budget:
+                glyph = kind == "glyph"
+                if self.budget is not None and (used + cost > self.budget or glyph and
+                                                glyph_used + cost > GLYPH_SHARE * self.budget):
                     st["bitmap_over_budget"] += 1
                     target(None)
                     continue
                 used += cost
+                glyph_used += cost if glyph else 0
                 self.images[lid] = (w, h, data)
+                self.kinds[lid] = kind
                 st["bitmap_bytes"] += len(data)
             st["bitmaps"] += 1
             st["bitmap_kinds"][kind] = st["bitmap_kinds"].get(kind, 0) + 1

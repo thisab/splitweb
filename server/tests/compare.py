@@ -175,7 +175,9 @@ def extract(b, a, fonts, mode):
     cap, tm = capture(b.page, b.cdp, full_shot=(mode == "full"))
     t1 = time.monotonic()
     conv = Converter(fonts, CLIENT_FACES, a.format, [], image_budget=a.image_cache)
-    conv.prepare(cap, page=None if mode == "full" else b.page, cdp=b.cdp)
+    # the page also serves the character measurements (D-098); the pixels come from
+    # the full screenshot in "full" mode
+    conv.prepare(cap, page=b.page, cdp=b.cdp)
     if mode in ("bands", "bands-pw") and conv.source is not None:
         conv.source.merge_px = a.band_merge_px
         conv.source.method = "playwright" if mode == "bands-pw" else "cdp"

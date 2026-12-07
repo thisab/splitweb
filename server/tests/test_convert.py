@@ -153,12 +153,39 @@ class ConvertTest(unittest.TestCase):
                 x += a
         return worst, n
 
+    def test_unicode(self):
+        """Checkpoint 3.3 (D-098) on the fidelity fixture: compatible characters in
+        windows-1252, invisible ones dropped, mathematical letters in their face, the
+        rest as Chromium's pixels at their places, fonts mapped inside a shadow root and
+        on a pseudo-element, and no "?" left where a bitmap could be made."""
+        from swcore.session import P
+        page, st, _ = self.convert("fidelity.html", fmt=2)
+        objs = page.objects
+        texts = [o for o in objs if o["op"] == P.TEXT]
+        joined = b" ".join(o["text"] for o in texts)
+        for want in (b"a-b", b"5-3", b"f'(x)", b"2*3", b"a\xb7b", b"1/2", b"thin space",
+                     b"zerowidth", b"joiner", b"bom", b"hyphen", b"shadow text", b"[1] "):
+            self.assertIn(want, joined)
+        self.assertEqual(st["replaced_chars"], 0)
+        self.assertNotIn(b"?", joined.replace(b"O(n log n)", b""))
+        self.assertGreaterEqual(st["dropped_chars"], 6)
+        self.assertGreaterEqual(st["math_letters"], 7)          # T n a b h a a (and MathML's)
+        self.assertGreater(st["bitmap_kinds"].get("glyph", 0), 10)
+        self.assertNotIn("font", st["bitmap_kinds"])         # pseudo-element and shadow fonts mapped
+        # math italic T in Times New Roman Italic (face 7 in CLIENT_FACES)
+        it = [o for o in texts if o["text"] == b"T" and page.fonts[o["font_id"]][0] == 7]
+        self.assertTrue(it, "italic T")
+        # x and q with a mark (no windows-1252 form): bitmaps, spaces in the text
+        self.assertIn(b"Mark:    .", joined)
+
     def test_text(self):
         page, st, chars = self.convert("text.html")
         worst, n = self.drift(page, chars)
         self.assertGreater(n, 300)
         self.assertLessEqual(worst, 0.5, f"drift {worst:.3f} px")
-        self.assertEqual(st["replaced_chars"], 5)          # Ω ≈ → 漢 字
+        # Ω ≈ → 漢 字: Chromium's pixels at their places (D-098), none left as "?"
+        self.assertEqual((st["glyph_chars"], st["replaced_chars"]), (5, 0))
+        self.assertEqual(st["bitmap_kinds"].get("glyph"), 4)   # 漢字 is one bitmap
         texts = b" ".join(o["text"] for o in page.objects if o["op"] == 0x0302)
         self.assertIn(b"italic and", texts)
         self.assertIn(b"TRANSFORMED TO UPPER CASE", texts)

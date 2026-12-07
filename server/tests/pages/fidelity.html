@@ -28,6 +28,7 @@
   .cover .veil { position: absolute; left: 0; top: 0; width: 140px; height: 22px; background: rgba(255,255,255,.95); }
   .hidden { visibility: hidden; }
   .rot { display: inline-block; transform: rotate(-12deg); }
+  .pseudo::before { content: "[1] "; font-family: Georgia, serif; }
 </style>
 </head>
 <body>
@@ -69,6 +70,10 @@ twice the same icon: <svg class="same" width="16" height="16" viewBox="0 0 24 24
 <h2 id="uni">5. Unicode</h2>
 <p>Latin-1: café naïve über. Greek: α β γ Δ Ω. Arrows: ← → ⇒. Math: ∑ ∫ √ ∞ ≤ ≥ ≠ ≈ ∈ ∀ ∃ ⊂ × ÷ ±.</p>
 <p>Super/subscript chars: x² x³ xⁿ a₁ a₂. Combining: e&#x301; n&#x303;. Emoji: 🙂 ✅. CJK: 中文. Private use: &#xe001;.</p>
+<p id="compat">Compatible: a&#x2011;b 5&#x2212;3 f&#x2032;(x) 2&#x2217;3 a&#x22c5;b 1&#x2044;2 thin&#x2009;space.
+  Invisible: zero&#x200b;width join&#x200d;er word&#x2060;joiner b&#xfeff;om. Soft: hy&#xad;phen. Mark: x&#x302; q&#x307;.</p>
+<p id="mathalpha">Math letters: &#x1d447;(&#x1d45b;) &#x1d41a;&#x1d41b; &#x210e; &#x1d5ba; &#x1d68a;; kept: &#x1d6fc; &#x1d4af; &#x211d;.</p>
+<p id="shadow">Light text, <span id="host"></span>, <span class="pseudo">counted</span>.</p>
 
 <h2 id="math">6. Mathematics</h2>
 <p>HTML: O(n log n), n<sup>2</sup>, a<sub>i</sub>, 2<sup>2<sup>k</sup></sup>.</p>
@@ -84,6 +89,8 @@ twice the same icon: <svg class="same" width="16" height="16" viewBox="0 0 24 24
 <p style="height: 300px">Filler so that the sticky element has room to stick.</p>
 
 <script>
+  const sr = document.getElementById('host').attachShadow({mode: 'open'});
+  sr.innerHTML = '<style>b { font-family: Verdana, sans-serif; }</style><b>shadow text</b>';
   const c = document.getElementById('cv').getContext('2d');
   c.fillStyle = '#c0c'; c.fillRect(0, 0, 40, 16); c.fillStyle = '#fff'; c.fillRect(4, 4, 12, 8);
 </script>

@@ -20,11 +20,14 @@ Overflow clipping of ancestors becomes the object's clip rectangle; elements mad
 invisible by visibility or opacity 0 are skipped. Partially transparent colors are
 blended over white.
 """
+import functools
 import io
 import math
+import re
 import time
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
+from .chars import classify
 from .fonts import client_face, size_key
 
 STYLE_PROPS = [
@@ -47,31 +50,103 @@ def is_replaced(name):
     """DOMSnapshot gives HTML element names in upper case and SVG ones as written
     ("svg"), so the comparison ignores case."""
     return name.upper() in REPLACED
+HTML_WS = " \t\n\r\f"            # white space in HTML; U+00A0 and U+2009 are not
+WS_RUN = re.compile("[ \t\n\r\f]+")
+
+
+def spans(idx):
+    """[(first, last)] of the runs of consecutive numbers in the sorted list idx."""
+    out = []
+    for i in idx:
+        if out and out[-1][1] == i - 1:
+            out[-1] = (out[-1][0], i)
+        else:
+            out.append((i, i))
+    return out
+
+
 SCREENSHOT_MAX_HEIGHT = 16000     # px of the page captured for images
 WHITE = (255, 255, 255)
 
 # Maps families to Liberation and disables kerning and ligatures (M2 text validation).
 MAP_FONTS_JS = r"""() => {
-  const st = document.createElement('style');
-  st.textContent = '*, *::before, *::after { font-kerning: none !important; ' +
-    'font-variant-ligatures: none !important; font-feature-settings: "kern" 0, "liga" 0 !important; }';
-  (document.head || document.documentElement).appendChild(st);
+  const CSS = '*, *::before, *::after { font-kerning: none !important; ' +
+    'font-variant-ligatures: none !important; font-feature-settings: "kern" 0, "liga" 0 !important; }' +
+    // a pseudo-element with a font of its own: an inline style cannot reach it, so the
+    // element is marked and these rules map it
+    ['before', 'after', 'marker'].map(p => ['Sans', 'Serif', 'Mono'].map(k =>
+      `[data-sw-${p}="${k}"]::${p} { font-family: "Liberation ${k}" !important; }`).join(' ')).join(' ');
   const ICON = /icon|awesome|material|glyph|symbol|octicon|emoji|fontello|dashicons/i;
   const MONO = /mono|courier|consolas|menlo|monaco|code|lucida console|ui-monospace|sfmono/i;
   const SERIF = /^(times|georgia|garamond|palatino|cambria|charter|book antiqua|ui-serif)|serif/i;
-  const counts = {sans: 0, serif: 0, mono: 0, icon: 0};
-  for (const el of document.querySelectorAll('*')) {
-    const fam = getComputedStyle(el).fontFamily;
+  const counts = {sans: 0, serif: 0, mono: 0, icon: 0, shadow_roots: 0, pseudo: 0};
+  const kind = (fam) => {
     const first = fam.split(',')[0].trim().replace(/^["']|["']$/g, '');
-    let to;
-    if (ICON.test(first)) { counts.icon++; continue; }
-    if (MONO.test(first)) { to = 'Liberation Mono'; counts.mono++; }
-    else if (SERIF.test(first) && !/sans/i.test(first)) { to = 'Liberation Serif'; counts.serif++; }
-    else { to = 'Liberation Sans'; counts.sans++; }
-    el.style.setProperty('font-family', '"' + to + '"', 'important');
-  }
+    if (ICON.test(first)) return null;
+    if (MONO.test(first)) return 'Mono';
+    if (SERIF.test(first) && !/sans/i.test(first)) return 'Serif';
+    return 'Sans';
+  };
+  // the document, then every open shadow root in it (D-098): a page's style sheets do
+  // not reach into a shadow tree, so each one gets the rule too; closed roots are not
+  // reachable from the page and stay as they are
+  const visit = (root, into) => {
+    const st = document.createElement('style');
+    st.textContent = CSS;
+    into.appendChild(st);
+    for (const el of root.querySelectorAll('*')) {
+      if (el === st) continue;
+      if (el.shadowRoot) { counts.shadow_roots++; visit(el.shadowRoot, el.shadowRoot); }
+      const own = getComputedStyle(el).fontFamily;
+      for (const p of ['before', 'after', 'marker']) {
+        const cs = getComputedStyle(el, '::' + p);
+        if (cs.content === 'none' || cs.content === 'normal' || cs.fontFamily === own) continue;
+        const k = kind(cs.fontFamily);
+        if (k) { el.setAttribute('data-sw-' + p, k); counts.pseudo++; }
+      }
+      const k = kind(own);
+      if (!k) { counts.icon++; continue; }
+      counts[k.toLowerCase()]++;
+      el.style.setProperty('font-family', '"Liberation ' + k + '"', 'important');
+    }
+  };
+  visit(document, document.head || document.documentElement);
   return counts;
 }"""
+
+
+# Advance and ink box of characters the Liberation faces lack, as Chromium draws them
+# (its font fallback for the same font): canvas measureText (HTML Canvas 2D,
+# TextMetrics). [width, left, right, ascent, descent] in px per [font, text].
+MEASURE_JS = r"""(items) => {
+  const c = document.createElement('canvas').getContext('2d');
+  return items.map(([f, t]) => { c.font = f; const m = c.measureText(t);
+    return [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight,
+            m.actualBoundingBoxAscent, m.actualBoundingBoxDescent]; });
+}"""
+MEASURE_MAX = 4000              # distinct (font, cluster) pairs measured per page
+
+
+@functools.lru_cache(maxsize=256)
+def _utf16(text):
+    """text in UTF-16 if it has characters outside the BMP, else None. Cached: a text
+    node's string is sliced once per text box (Python caches a string's hash)."""
+    if text.isascii() or all(ord(c) < 0x10000 for c in text):
+        return None
+    return text.encode("utf-16-le", "surrogatepass")
+
+
+def utf16_slice(text, start, length):
+    """text[start:start + length] with start and length in UTF-16 code units, as
+    DOMSnapshot gives text box offsets: a character outside the BMP counts twice."""
+    u = _utf16(text)
+    if u is None:
+        return text[start:start + length]
+    return u[2 * start:2 * (start + length)].decode("utf-16-le", "replace")
+
+
+def canvas_font(kind, bold, italic, size):
+    return f'{"italic " if italic else ""}{700 if bold else 400} {size:g}px "Liberation {kind}"'
 
 
 def px(v):
@@ -131,6 +206,8 @@ def capture(page, cdp, full_shot=False):
     masks = [S["mask-image"], S["-webkit-mask-image"]]
     if full_shot and (any(is_replaced(strings[names[n]]) for n in lay["nodeIndex"] if n < len(names)) \
             or (mapped or {}).get("icon") \
+            or any(not t.isascii() and t.encode("cp1252", "replace").count(b"?") > t.count("?")
+                   for t in strings) \
             or any(len(st_) > k and st_[k] >= 0 and strings[st_[k]] not in ("none", "") for st_ in lay["styles"] for k in masks)):
         t0 = time.monotonic()
         h = min(int(math.ceil(doc.get("contentHeight", 0))), SCREENSHOT_MAX_HEIGHT)
@@ -158,7 +235,8 @@ class Converter:
         doc = snap["documents"][0]
         nodes, lay, tb = doc["nodes"], doc["layout"], doc["textBoxes"]
         st = {"rects": 0, "texts": 0, "images": 0, "replaced_chars": 0, "icon_runs": 0,
-              "no_face_runs": 0, "unknown_colors": 0, "clipped_out": 0, "fallback_glyphs": 0, "masked": 0, "frames_skipped":
+              "no_face_runs": 0, "unknown_colors": 0, "clipped_out": 0, "fallback_glyphs": 0, "masked": 0,
+              "dropped_chars": 0, "compat_chars": 0, "math_letters": 0, "glyph_chars": 0, "frames_skipped":
               len(snap["documents"]) - 1, "chars": 0}
         self.strings = strings
         names = [strings[i] if i >= 0 else "" for i in nodes.get("nodeName", [])]
@@ -348,22 +426,45 @@ class Converter:
             if is_replaced(names[n]):
                 bitmap(names[n].lower(), order, 1, x, y, w, h, clip)
         # text boxes
-        fonts, font_ids = {}, {}
-        for k, li in enumerate(tb["layoutIndex"]):
+        def run_text(k, li):
+            """(styles, raw text, body, face, size) of text box k, or None if it has no
+            text. body: white space collapsed as the style says, text-transform applied."""
             ti = lay["text"][li]
             if ti < 0:
-                continue
-            n = lay["nodeIndex"][li]
+                return None
             s = [strings[i] if i >= 0 else "" for i in lay["styles"][li]]
-            full = strings[ti]
-            start, length = tb["start"][k], tb["length"][k]
-            raw = full[start:start + length]
-            body = raw.strip()
+            raw = utf16_slice(strings[ti], tb["start"][k], tb["length"][k])
+            body = raw.strip(HTML_WS)
             if not body:
+                return None
+            if s[S["white-space"]] in ("normal", "nowrap", "pre-line", ""):
+                body = WS_RUN.sub(" ", body)
+            tt = s[S["text-transform"]]
+            body = body.upper() if tt == "uppercase" else body.lower() if tt == "lowercase" else body
+            face = self.fonts.face(s[S["font-family"]], s[S["font-weight"]], s[S["font-style"]])
+            return s, raw, body, face, size_key(px(s[S["font-size"]]))
+
+        # characters Chromium drew from another font: measured once for the page
+        need = set()
+        for k, li in enumerate(tb["layoutIndex"]):
+            r = run_text(k, li)
+            if r is None or r[3] is None or r[4] <= 0:
                 continue
-            collapse = s[S["white-space"]] in ("normal", "nowrap", "pre-line", "")
-            if collapse:
-                body = " ".join(body.split())
+            kind, bold, italic, ttf = r[3]
+            for c, how, _, _ in classify(r[2]):
+                if how == "glyph" or (how == "text" and len(c) == 1 and ttf.advance(ord(c), r[4]) is None):
+                    need.add((canvas_font(kind, bold, italic, r[4]), c))
+        meas = self.measure(cap, need) if need else {}
+        st["measured_chars"] = len(need)
+
+        fonts, font_ids = {}, {}
+        for k, li in enumerate(tb["layoutIndex"]):
+            r = run_text(k, li)
+            if r is None:
+                continue
+            # HTML white space only (HTML_WS): a no-break or thin space is content
+            s, raw, body, face, size = r
+            n = lay["nodeIndex"][li]
             x, y, w, h = tb["bounds"][k]
             if within_replaced(n):
                 st["replaced_text"] = st.get("replaced_text", 0) + 1
@@ -371,8 +472,10 @@ class Converter:
             clip, invisible = content_state(parent[n] if n < len(parent) else -1)
             if invisible or s[S["visibility"]] != "visible":
                 continue
+            if clip is not None and (clip[2] <= 0 or clip[3] <= 0):
+                st["clipped_out"] += 1          # e.g. text kept for screen readers only
+                continue
             region(paint[li], n, (x, y, w, h), clip)
-            face = self.fonts.face(s[S["font-family"]], s[S["font-weight"]], s[S["font-style"]])
             if face is None:
                 # a font the mapping left alone (an icon font, or a page font it did not
                 # reach): one line of it as a bitmap, else left out
@@ -384,14 +487,9 @@ class Converter:
             if fid is None:
                 st["no_face_runs"] += 1
                 continue
-            size = size_key(px(s[S["font-size"]]))
             if size <= 0:
                 continue
-            tt = s[S["text-transform"]]
-            if tt == "uppercase":
-                body = body.upper()
-            elif tt == "lowercase":
-                body = body.lower()
+            cfont = canvas_font(kind, bold, italic, size)
             deco = s[S["text-decoration-line"]]
             decoration = (1 if "underline" in deco else 0) | (2 if "line-through" in deco else 0)
             key = (fid, fx(size), 0, decoration)
@@ -400,33 +498,56 @@ class Converter:
                 fonts[font_ids[key]] = key
             ls, wsp = px(s[S["letter-spacing"]]), px(s[S["word-spacing"]])
             q = ttf.advance(ord("?"), size) or size / 2
-            advs, data, missing = [], bytearray(), []
-            for ch in body:
-                a = ttf.advance(ord(ch), size)
+            # one byte and one advance per drawn cluster (browsing/chars.py); the advance
+            # is the original character's, so substitutions do not move the layout
+            advs, data, missing, glyphs, variants = [], bytearray(), [], [], []
+            ink, shifts = {}, {}
+            for c, how, b, variant in classify(body, at_end=k + 1 < len(tb["layoutIndex"])
+                                               and tb["layoutIndex"][k + 1] == li):
+                if how == "drop":
+                    st["dropped_chars"] += 1
+                    continue
+                a = ttf.advance(ord(c[0]), size) if len(c) == 1 or how == "text" else None
+                m = meas.get((cfont, c))
+                if a is None and m:
+                    a = m[0]
                 if a is None:
                     missing.append(len(advs))
-                if ch in "\t\n\r":
-                    ch = " "
-                try:
-                    b = ch.encode("cp1252")
-                except UnicodeEncodeError:
-                    b = b"?"
-                    st["replaced_chars"] += 1
+                if how == "glyph":
+                    glyphs.append(len(advs))
+                    if m:
+                        ink[len(advs)] = m
+                    b = b" "
+                elif b != c.encode("cp1252", "replace") and c not in "\t\n\r":
+                    st["compat_chars" if variant is None else "math_letters"] += 1
+                    # the replacement is centred in the original character's cell
+                    rt = ttf
+                    if variant:
+                        rf = self.fonts.face(f"Liberation {variant[0]}", "700" if variant[1] else "400",
+                                             "italic" if variant[2] else "normal")
+                        rt = rf[3] if rf else ttf
+                    ar = rt.advance(b[0] if b[0] < 128 else ord(b.decode("cp1252")), size)
+                    if a is not None and ar is not None and b != b" ":
+                        shifts[len(advs)] = (a - ar) / 2
+                variants.append(variant)
                 data += b
-                advs.append((a if a is not None else q) + ls + (wsp if ch == " " else 0))
+                advs.append((a if a is not None else q) + ls + (wsp if c in " \t\n\r" else 0))
+            if not data:
+                continue
             # A box's leading and trailing white space is either a rendered space (inside
             # a line) or collapsed (at a line edge). The box width tells which: the
             # combination closest to it is used, and the text starts after a rendered
             # leading space.
             sp = (ttf.advance(32, size) or 0) + ls + wsp
-            lead_ws, trail_ws = raw[:1].isspace(), raw[-1:].isspace()
+            lead_ws, trail_ws = raw[:1] in HTML_WS, raw[-1:] in HTML_WS
             core = sum(advs)
             lead = 0.0
             if s[S["text-align"]] == "justify":
-                spaces = body.count(" ")
+                spaces = sum(1 for i, c in enumerate(data) if c == 32 and i not in glyphs)
                 extra = w - core
                 if spaces and extra > 0.5:
-                    advs = [a + (extra / spaces if c == " " else 0) for a, c in zip(advs, body)]
+                    advs = [a + (extra / spaces if c == 32 and i not in glyphs else 0)
+                            for i, (a, c) in enumerate(zip(advs, data))]
             elif missing:
                 # glyphs Chromium took from a fallback font: their advances are unknown
                 # here; the box width gives their sum, spread evenly so that the
@@ -444,6 +565,14 @@ class Converter:
                         if best is None or d < best[0]:
                             best = (d, lw)
                 lead = best[1]
+            for i, d in shifts.items():
+                if i in missing:
+                    continue
+                if i == 0:
+                    lead += d
+                else:
+                    advs[i - 1] += d
+                advs[i] -= d
             # fxpos: positions accumulated in float, each quantized; advances are the
             # differences of quantized positions (PROTOCOL.md 2.4)
             pos, f = [], x + lead
@@ -456,14 +585,64 @@ class Converter:
             if color is None:
                 st["unknown_colors"] += 1
                 color = (0, 0, 0, 1)
-            wide = any(a < 0 or a > 65535 for a in adv_fx)
-            add(paint[li], 2, {"op": P().TEXT, "font_id": font_ids[key], "color": over_white(color),
-                               "x": pos[0], "baseline": fx(y + ttf.ascent_px(size)),
-                               "flags": 2 if wide else 0, "char_count": len(data), "text": bytes(data),
-                               "advances": adv_fx}, clip)
-            st["texts"] += 1
+            baseline = fx(y + ttf.ascent_px(size))
+            # mathematical letters are drawn in the face their name gives: the run is cut
+            # where the face changes, each piece at its place in the run
+            ids = []
+            for v in variants:
+                fid_v = client_face(self.face_info, v[0], v[1], v[2]) if v else None
+                if fid_v is None:
+                    ids.append(font_ids[key])
+                    continue
+                kv = (fid_v, fx(size), 0, decoration)
+                if kv not in font_ids:
+                    font_ids[kv] = len(font_ids) + 1
+                    fonts[font_ids[kv]] = kv
+                ids.append(font_ids[kv])
+            texts = []
+            i = 0
+            while i < len(data):
+                j = i + 1
+                while j < len(data) and ids[j] == ids[i]:
+                    j += 1
+                seg = adv_fx[i:j]
+                o = {"op": P().TEXT, "font_id": ids[i], "color": over_white(color), "x": pos[i],
+                     "baseline": baseline, "flags": 2 if any(a < 0 or a > 65535 for a in seg) else 0,
+                     "char_count": j - i, "text": bytes(data[i:j]), "advances": seg}
+                add(paint[li], 2, o, clip)
+                texts += [(o, i)] * (j - i)
+                i = j
+            # characters without a windows-1252 form: Chromium's pixels at their place
+            # (a space in the text), drawn before the run so that the native glyphs
+            # around them stay on top; neighbours are one bitmap; "?" when no bitmap
+            for g0, g1 in spans(glyphs):
+                # the cells, grown to the ink Chromium drew where it was measured
+                gx0, gx1, gy0, gy1 = pos[g0] / 64, pos[g1 + 1] / 64, y, y + h
+                for gi in range(g0, g1 + 1):
+                    if gi in ink:
+                        _, il, ir, ia, idn = ink[gi]
+                        gx0 = min(gx0, pos[gi] / 64 - min(il, size))
+                        gx1 = max(gx1, pos[gi] / 64 + min(ir, 2 * size))
+                        gy0 = min(gy0, baseline / 64 - min(ia, 2 * size))
+                        gy1 = max(gy1, baseline / 64 + min(idn, size))
+
+                def target(img, g0=g0, g1=g1, texts=texts, order=paint[li], clip=clip):
+                    if img is not None:
+                        add(order, 1, img, clip)
+                        return
+                    for gi in range(g0, g1 + 1):
+                        o, i0 = texts[gi]
+                        t = bytearray(o["text"])
+                        t[gi - i0] = 63
+                        o["text"] = bytes(t)
+                        st["replaced_chars"] += 1
+                st["glyph_chars"] += g1 - g0 + 1
+                if not bm.request("glyph", gx0, gy0, gx1 - gx0, gy1 - gy0, clip, target):
+                    target(None)
+            st["texts"] += len({id(o) for o, _ in texts})
             st["chars"] += len(data)
         self.images = bm.resolve()
+        self.image_kinds = bm.kinds
         st.update(bm.stats)
         objs.sort(key=lambda e: (e[0], e[1], e[2]))
         out = [o for _, _, _, o in objs]
@@ -502,6 +681,23 @@ class Converter:
         return page, st
 
     images = None
+    page = None
+
+    def measure(self, cap, need):
+        """{(font, cluster): [width, left, right, ascent, descent]} for the pairs in
+        need, measured in the live page (prepare()) and kept in cap["measures"], so a
+        stored capture converts the same way later; pairs that cannot be measured are
+        absent (their advance is then taken from the box)."""
+        got = cap.setdefault("measures", {})
+        todo = sorted(need - got.keys())[:max(0, MEASURE_MAX - len(got))]
+        if todo and self.page is not None:
+            try:
+                for (f, t), m in zip(todo, self.page.evaluate(MEASURE_JS, [list(p) for p in todo])):
+                    if m and all(isinstance(v, (int, float)) for v in m):
+                        got[(f, t)] = m
+            except Exception:       # page gone: the box widths are used instead
+                pass
+        return got
 
     def prepare(self, cap, page=None, cdp=None):
         """Chooses where bitmap pixels come from, before to_page(): the capture's
@@ -510,6 +706,7 @@ class Converter:
         to_page() returns), else none (no bitmaps)."""
         from .bitmaps import BandSource, ShotSource
         self.images = {}
+        self.page = page
         doc = cap["snapshot"]["documents"][0]
         if cap.get("screenshot"):
             from PIL import Image
