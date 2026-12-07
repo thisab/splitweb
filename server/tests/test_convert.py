@@ -134,6 +134,8 @@ class ConvertTest(unittest.TestCase):
         self.assertTrue(clipped and all(o["header_flags"] == 1 for o in clipped))
         rects = [o for o in page.objects if o["op"] == 0x0301]
         self.assertIn((128, 128, 255), [r["fill"] for r in rects])   # rgba(0,0,255,.5) over white
+        self.assertNotIn((51, 51, 51), [r["fill"] for r in rects if r["flags"] & 1])  # masked icon
+        self.assertEqual(st["masked"], 1)
         self.assertIn(2, [b[1] for r in rects for b in r["borders"]])  # dashed
         self.assertIn(3, [b[1] for r in rects for b in r["borders"]])  # dotted
         imgs = [o for o in page.objects if o["op"] == 0x0303]

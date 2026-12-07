@@ -508,12 +508,13 @@ class Session:
 
     # documents
     def show(self):
-        url, announced = self.history[self.at]
+        url = self.history[self.at][0]
         self.shown = self.at
         t0 = time.monotonic()
         page = self.page(url)
         if page is None:
             return
+        announced = self.history[self.at][1]    # page() may record the final URL
         frames, objs, st = self.build(page, announced)
         data = b"".join(frames)
         self.deliver(url, data)

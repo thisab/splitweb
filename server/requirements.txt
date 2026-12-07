@@ -1,0 +1,8 @@
+# Browsing server (server/browse.py). Install into a virtual environment:
+#   python3 -m venv .venv && .venv/bin/pip install -r server/requirements.txt
+#   .venv/bin/python -m playwright install chromium-headless-shell
+# Licenses: THIRD_PARTY.md. The synthetic server (tools/synthetic) needs none of these.
+playwright==1.65.3
+greenlet==3.5.6
+pillow==13.0.0
+numpy==2.5.5

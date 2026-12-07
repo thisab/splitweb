@@ -1,0 +1,72 @@
+"""End to end: server/browse.py with a local test origin, driven by the reference
+checker (tools/synthetic/check.py), whose stream check must report 0 problems.
+Needs the Chromium sandbox (no ulimit -v). Run from server/ as the other tests."""
+import functools
+import http.server
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class BrowseTest(unittest.TestCase):
+    def test_end_to_end(self):
+        web = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                              functools.partial(Quiet, directory=os.path.join(HERE, "pages")))
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        wp, sp = web.server_address[1], free_port()
+        srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "server", "browse.py"), "--plaintext",
+                                "--port", str(sp), "--allow-test-origin", f"127.0.0.1:{wp}"],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            line, start = "", ""
+            deadline = time.monotonic() + 60
+            while "listening" not in line and time.monotonic() < deadline:
+                line = srv.stdout.readline()
+                start += line
+                if not line and srv.poll() is not None:
+                    self.fail("the server exited before listening")
+            for fmt, extra in (("rgb555", []), ("pal8", ["--document-budget", "1500"])):
+                r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "synthetic", "check.py"),
+                                    "--port", str(sp), "--format", fmt] + extra +
+                                   [f"go:127.0.0.1:{wp}/text.html", "resize:800x500",
+                                    f"go:http://127.0.0.1:{wp}/boxes.html", "reload",
+                                    "go:nosuch.invalid", "go:http://10.0.0.1/", "_go:ftp://x/", "ping:7", "back"],
+                                   capture_output=True, text=True, timeout=180)
+                out = r.stdout + r.stderr
+                self.assertIn(" 0 problems", out, out[-3000:])
+                self.assertEqual(r.returncode, 0, out[-3000:])
+                self.assertIn(f"http://127.0.0.1:{wp}/text.html", out)
+            time.sleep(3)       # the last session closes its browser
+        finally:
+            srv.terminate()
+            log = start + srv.communicate(timeout=30)[0]
+            web.shutdown()
+        self.assertIn("Chromium sandbox verified", log)
+        self.assertIn("load failed: the name could not be resolved", log)
+        self.assertIn("load failed: refused: the address is not a public internet destination", log)
+        self.assertIn("ERROR 4", log)
+        self.assertEqual(log.count("Chromium closed"), 2)
+        self.assertNotIn("processes still alive", log)
+        self.assertNotIn("internal error", log)
+
+
+if __name__ == "__main__":
+    unittest.main()

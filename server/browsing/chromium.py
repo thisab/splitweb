@@ -68,6 +68,17 @@ class Browser:
             raise
         self.startup_ms = int((time.monotonic() - t0) * 1000)
 
+    def fresh_page(self):
+        """Replaces the tab with a new one: no navigation of an earlier attempt (such as
+        Chromium's error page after a failure) can then interrupt the next."""
+        vp = self.page.viewport_size
+        old = self.page
+        self.page = self.context.new_page()
+        if vp:
+            self.page.set_viewport_size(vp)
+        self.cdp = self.context.new_cdp_session(self.page)
+        old.close()
+
     def processes(self):
         """[(type, pid)] of the browser's processes (SystemInfo.getProcessInfo)."""
         try:

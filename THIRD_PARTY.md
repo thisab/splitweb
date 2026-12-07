@@ -35,18 +35,18 @@ None. No third-party source code is copied into this repository.
 
 | Component | Version | License | OSI | Accepted under | Use |
 |---|---|---|---|---|---|
-| Playwright for Python | 1.65.3 | Apache-2.0 | yes | OSI | drives Chromium over CDP (spike; server from milestone 2) |
+| Playwright for Python | 1.65.3 | Apache-2.0 | yes | OSI | browsing server (`server/browse.py`): drives Chromium over CDP; also used by the spikes |
 | greenlet (Playwright dependency) | 3.5.6 | MIT AND PSF-2.0 | MIT yes, PSF-2.0 no | OSI + permissive | installed by Playwright |
 | Chromium (Chrome Headless Shell, downloaded by Playwright) | 159.0.8154.6 | BSD-3-Clause, plus the licenses of its bundled components | yes | OSI | renders pages. Downloaded to `~/.cache/ms-playwright`; not part of this repository |
-| Chromium (full build, downloaded by Playwright) | 159.0.8154.6 | BSD-3-Clause, plus the licenses of its bundled components | yes | OSI | headed execution mode under Xvfb (D-054). Downloaded to `~/.cache/ms-playwright`; not part of this repository |
+| Chromium (full build, downloaded by Playwright) | 159.0.8154.6 | BSD-3-Clause, plus the licenses of its bundled components | yes | OSI | spikes only: headed execution mode under Xvfb (D-054). The browsing server uses the headless shell. Downloaded to `~/.cache/ms-playwright`; not part of this repository |
+| Pillow | 13.0.0 | MIT-CMU | no (an HPND variant; HPND is OSI-approved) | permissive | browsing server: decodes the page screenshot and crops images; tests and spike analyzer |
+| NumPy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | yes except CC0-1.0 | OSI + permissive | browsing server: converts image crops to the client's pixel format; spike analyzer |
+| Liberation fonts (system package `fonts-liberation`) | 2.1.5 | OFL-1.1 | yes | OSI | browsing server: Chromium draws pages with them and the server reads their advance widths (D-091). Read from the system font directories through fontconfig; not bundled. If the server ever bundles them, the OFL text goes next to them |
 
 ## Development and test tools
 
 | Component | Version | License | OSI | Accepted under | Use |
 |---|---|---|---|---|---|
-| Pillow | 13.0.0 | MIT-CMU | no (an HPND variant; HPND is OSI-approved) | permissive | spike analyzer: rebuilds pages and diffs them against screenshots |
-| NumPy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | yes except CC0-1.0 | OSI + permissive | spike analyzer: image metrics |
-| Liberation fonts (system package `fonts-liberation`) | 2.1.5 | OFL-1.1 | yes | OSI | read from `/usr/share/fonts`; not bundled. If the server ever bundles them, the OFL text goes next to them |
 | Python standard library | 3.14 | Python-2.0 | yes | OSI | everything in Python |
 | Xvfb (system package `xvfb`, X.Org server) | 21.1.22 | MIT (X11 license family) | yes | OSI | virtual display for headed Chromium (`xvfb-run`); fingerprint experiment |
 | GCC (system package `gcc`) | 15.2.0 | GPL-3.0-or-later WITH GCC-exception-3.1 | yes | OSI | builds and tests libsplitweb (`-std=c89 -pedantic`), sanitizers, stack-usage measurement |

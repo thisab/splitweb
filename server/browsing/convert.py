@@ -7,8 +7,9 @@ capture into a Page for one client (its faces, pixel format and palette), so it 
 tested from a stored capture.
 
 Objects produced:
-- RECT for background colors and borders of elements (border-radius, shadows, gradients
-  and background images are not drawn);
+- RECT for background colors and borders of elements (border-radius, shadows, gradients,
+  background images and masked colors, as in icon fonts made with mask-image, are not
+  drawn);
 - TEXT for each text box, in windows-1252 (other characters become "?", counted), with
   advances from the Liberation font files under the fxpos model (M2 text validation);
 - DRAW_IMAGE for <img>, <svg>, <canvas> and <video> boxes, cropped from the screenshot.
@@ -26,6 +27,7 @@ STYLE_PROPS = [
     "font-family", "font-size", "font-weight", "font-style", "letter-spacing", "word-spacing",
     "text-transform", "text-align", "color", "background-color", "visibility", "opacity",
     "overflow-x", "overflow-y", "text-decoration-line", "white-space",
+    "mask-image", "-webkit-mask-image",
     "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
     "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
     "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
@@ -133,7 +135,7 @@ class Converter:
         doc = snap["documents"][0]
         nodes, lay, tb = doc["nodes"], doc["layout"], doc["textBoxes"]
         st = {"rects": 0, "texts": 0, "images": 0, "replaced_chars": 0, "icon_runs": 0,
-              "no_face_runs": 0, "unknown_colors": 0, "clipped_out": 0, "fallback_glyphs": 0, "frames_skipped":
+              "no_face_runs": 0, "unknown_colors": 0, "clipped_out": 0, "fallback_glyphs": 0, "masked": 0, "frames_skipped":
               len(snap["documents"]) - 1, "chars": 0}
         self.strings = strings
         names = [strings[i] if i >= 0 else "" for i in nodes.get("nodeName", [])]
@@ -223,6 +225,9 @@ class Converter:
                     borders.append((fx(bw), style, over_white(bc)))
                     any_border = True
             has_fill = fill is not None and fill[3] > 0 and n != bg_node
+            if has_fill and (s[S["mask-image"]] not in ("none", "") or s[S["-webkit-mask-image"]] not in ("none", "")):
+                has_fill = False        # a color shaped by a mask (icons): not drawn in phase 1
+                st["masked"] += 1
             if has_fill or any_border:
                 add(order, 0, {"op": P().RECT, "bounds": (fx(x), fx(y), fx(w), fx(h)),
                                "flags": 1 if has_fill else 0,
@@ -428,3 +433,46 @@ def P():
         from swcore.session import P as mod
         _P = mod
     return _P
+
+
+def message_page(fonts, face_info, key, width, title, lines):
+    """A page of plain text built by the server itself (load failures): a bold heading and
+    lines wrapped to the viewport width, in the client's sans-serif face."""
+    from swcore.session import Page
+    objs, pfonts = [], {}
+    y, margin = 16.0, 12.0
+    for k, (text, size, bold) in enumerate([(title, 20, True)] + [(t, 14, False) for t in lines]):
+        face = fonts.face("Liberation Sans", "700" if bold else "400", "normal")
+        fid = client_face(face_info, "Sans", bold, False) if face else None
+        if fid is None:
+            continue
+        ttf = face[3]
+        key_f = (fid, fx(size), 0, 0)
+        lid = next((i for i, v in pfonts.items() if v == key_f), None)
+        if lid is None:
+            lid = len(pfonts) + 1
+            pfonts[lid] = key_f
+        words, line = text.split(" "), ""
+        rows = []
+        for wd in words:
+            cand = (line + " " + wd).strip()
+            wpx = sum(ttf.advance(ord(c), size) or size / 2 for c in cand)
+            if line and wpx > width - 2 * margin:
+                rows.append(line)
+                line = wd
+            else:
+                line = cand
+        rows.append(line)
+        for row in rows:
+            data = row.encode("cp1252", "replace")
+            advs = [fx(ttf.advance(ord(c), size) or size / 2) for c in row]
+            if data:
+                objs.append({"op": P().TEXT, "font_id": lid, "color": (0, 0, 0), "x": fx(margin),
+                             "baseline": fx(y + ttf.ascent_px(size)), "flags": 0,
+                             "char_count": len(data), "text": data, "advances": advs,
+                             "clip": None, "header_flags": 0, "parent_id": 0})
+            y += size * 1.4
+        y += 8
+    for i, o in enumerate(objs):
+        o["object_id"], o["paint_order"] = i + 1, i
+    return Page(key, title.encode("cp1252", "replace"), fx(width), fx(y + 16), WHITE, pfonts, {}, objs)
