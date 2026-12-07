@@ -47,6 +47,7 @@
 #define ID_DLCANCEL 109
 #define ID_NEXTDOC  120   /* local fixtures: next document of the stream */
 #define ID_FOCUS    121   /* focus the address bar */
+#define ID_SETTINGS 122   /* Settings, Connection... */
 
 #define SWW_URL_MAX   2048   /* bytes after conversion (D-078) */
 #define SWW_EDIT_MAX  4096   /* the EDIT control's limit: reaching it = too long */
@@ -119,7 +120,9 @@ typedef struct sww_app {
 
     /* network mode (D-086): [network] of the INI file */
     int net;                    /* transport=plaintext: network mode */
-    int net_refused;            /* another transport was named: none is used */
+    int net_refused;            /* another transport was named, or invalid
+                                   settings: none is used */
+    char cfg_error[200];        /* why, for the status strip */
     const sww_transport *tr;
     char server[256];           /* the Splitweb server, not a website */
     unsigned short port;
@@ -175,6 +178,12 @@ void net_reload(void);
 void net_stop(void);
 void net_preamble(void);
 int net_feature(int id);
+int net_apply_settings(int plaintext_on, const char *server, unsigned port, const char *home);
+
+/* settings.c */
+int settings_open(void);
+void settings_fill(HWND d, int plaintext, const char *server, const char *port, const char *home);
+void settings_error(HWND d, char *out, int cap);
 void net_writer_begin(sw_writer *w);
 int net_writer_end(sw_writer *w, const char *what);
 
@@ -190,6 +199,7 @@ void dl_tick(void);
 void dl_shutdown(void);
 const char *dl_suggested(void);
 const char *dl_lost_note(void);
+int dl_active(void);
 void net_click(const sw_hit *hit, sw_u32 revision);
 void net_resized(void);
 void net_pong(sw_u32 token);
@@ -264,6 +274,8 @@ void script_timer(UINT id);
 void test_input_seen(void);
 int test_dl_choice(char *path);
 void test_dialog_timer(void);
+void test_settings_tick(HWND dlg);
+int test_settings_confirm(void);
 int test_dl_fail_due(unsigned long written, unsigned long n);
 int test_dl_cancel_due(unsigned long written);
 LONGLONG clock_now(void);

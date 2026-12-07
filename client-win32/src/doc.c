@@ -368,9 +368,9 @@ static void stream_stopped(void)
     if (G.net) {
         char why[160];
         if (G.s->fatal.reason == SW_STOP_PREAMBLE && G.s->fatal.problem == SW_P_BAD_MAGIC) {
-            lstrcpyA(why, "the peer is not a Splitweb server");
+            lstrcpyA(why, "the program on that port is not a Splitweb server (check the port)");
         } else if (G.s->fatal.reason == SW_STOP_PREAMBLE) {
-            lstrcpyA(why, "the server does not offer protocol 1.0 or 1.1");
+            lstrcpyA(why, "incompatible protocol: the server does not offer version 1.0 or 1.1");
         } else if (G.s->fatal.reason == SW_STOP_CLOSED) {
             lstrcpyA(why, "the server ended the session with a fatal error");
         } else {
@@ -404,15 +404,24 @@ static int decode_input(void)
                 net_preamble();
         } else if (ev == SW_EV_PREAMBLE && G.s->dec.pre.status != 0) {
             /* the server refused the session (6.3); the reason is valid now */
-            char r[101], why[200];
+            char r[101], why[256];
             int k = G.s->dec.pre.reason.n < 100 ? (int)G.s->dec.pre.reason.n : 100;
             memcpy(r, G.s->dec.pre.reason.p, (size_t)k);
             r[k] = 0;
             for (i = 0; i < k; i++)
                 if ((unsigned char)r[i] < 0x20)
                     r[i] = '?';
-            wsprintfA(why, "the server refused the session (status %u%s%s)", (unsigned)G.s->dec.pre.status,
-                      k ? ": " : "", r);
+            /* 6.3: 1 VERSION_UNSUPPORTED, 2 SERVER_BUSY */
+            log_line("session refused by the server: preamble status %u", (unsigned)G.s->dec.pre.status);
+            if (G.s->dec.pre.status == 2)
+                wsprintfA(why, "the server is busy (it has too many sessions); try again later%s%s",
+                          k ? ". It says: " : "", r);
+            else if (G.s->dec.pre.status == 1)
+                wsprintfA(why, "incompatible protocol: the server does not support this client's version%s%s",
+                          k ? ". It says: " : "", r);
+            else
+                wsprintfA(why, "the server refused the session (status %u%s%s)", (unsigned)G.s->dec.pre.status,
+                          k ? ": " : "", r);
             G.fatal = 1;
             if (G.net) {
                 net_close(why);

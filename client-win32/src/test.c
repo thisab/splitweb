@@ -621,6 +621,40 @@ void test_dialog_timer(void)
     PostMessageA(d, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), (LPARAM)GetDlgItem(d, IDOK));
 }
 
+/* "settings EXPECT TRANSPORT SERVER PORT HOME" ("-" = empty): the real
+   Connection dialog, filled by a timer as the user would, then OK. EXPECT
+   ok: it closes and the settings apply; bad: it stays open showing an
+   error, and the script presses Cancel. */
+static int set_step, set_plain;
+static char set_server[256], set_port[16], set_home[SWW_URL_MAX + 1], set_err[256];
+
+void test_settings_tick(HWND d)
+{
+    if (set_step == 0) {
+        settings_fill(d, set_plain, set_server, set_port, set_home);
+        set_step = 1;
+        PostMessageA(d, WM_COMMAND, IDOK, 0);
+    } else if (set_step == 1) {
+        settings_error(d, set_err, sizeof(set_err));
+        log_line("settings: the dialog stays open: %s", set_err);
+        set_step = 2;
+        PostMessageA(d, WM_COMMAND, IDCANCEL, 0);
+    }
+}
+
+int test_settings_confirm(void)
+{
+    log_line("settings: a download is open; the script confirms the change");
+    return 1;
+}
+
+static void dash_copy(char *out, const char *w, int cap)
+{
+    out[0] = 0;
+    if (w && lstrcmpA(w, "-") && lstrlenA(w) < cap)
+        lstrcpyA(out, w);
+}
+
 int test_dl_fail_due(unsigned long written, unsigned long n)
 {
     return dl_fail_at && written + n > dl_fail_at - 1;
@@ -973,6 +1007,43 @@ static void run(char *line)
         if (lstrcmpA(dl_suggested(), p)) {
             log_line("dlname: %s", dl_suggested());
             fail("dlname: not the expected name");
+        }
+    } else if (!lstrcmpA(cmd, "settings")) {
+        char *e = word(&p), *t = word(&p), *sv = word(&p), *pt = word(&p), *h = word(&p);
+        int want, r;
+        if (!e || !t || !sv || !pt || !h) {
+            fail("settings: EXPECT TRANSPORT SERVER PORT HOME");
+        } else {
+            want = !lstrcmpA(e, "ok");
+            set_plain = !lstrcmpA(t, "plaintext");
+            dash_copy(set_server, sv, sizeof(set_server));
+            dash_copy(set_port, pt, sizeof(set_port));
+            dash_copy(set_home, h, sizeof(set_home));
+            set_step = 0;
+            set_err[0] = 0;
+            r = settings_open();
+            /* the old session's close is not awaited: the new one's answer is */
+            mark = G.net_events;
+            if (r != want)
+                fail(want ? "settings: not accepted" : "settings: accepted");
+            else if (!want && !set_err[0])
+                fail("settings: rejected without a message");
+        }
+    } else if (!lstrcmpA(cmd, "inikey")) {
+        /* inikey KEY VALUE: [network] KEY of the INI file ("-" = empty) */
+        char *k = word(&p), *v = word(&p), want[300], got[300];
+        dash_copy(want, v, sizeof(want));
+        GetPrivateProfileStringA("network", k ? k : "", "", got, sizeof(got), G.ini);
+        if (lstrcmpA(got, want)) {
+            log_line("inikey: %s=%s", k ? k : "", got);
+            fail("inikey: not the expected value");
+        }
+    } else if (!lstrcmpA(cmd, "endpoint")) {
+        char *h = word(&p);
+        long port = num(&p);
+        if (!h || lstrcmpA(h, G.server) || port != (long)G.port) {
+            log_line("endpoint: %s:%u", G.server, (unsigned)G.port);
+            fail("endpoint: not the expected server and port");
         }
     } else if (!lstrcmpA(cmd, "disconnect")) {
         mark = G.net_events + 1;   /* its own close is not awaited */

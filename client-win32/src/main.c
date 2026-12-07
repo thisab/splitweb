@@ -62,7 +62,7 @@ void sww_title(void)
     else if (G.net)
         wsprintfA(t, "%s %s (development plaintext, not encrypted)", SWW_NAME, SWW_VERSION);
     else if (G.net_refused)
-        wsprintfA(t, "%s %s (no connection: transport not available)", SWW_NAME, SWW_VERSION);
+        wsprintfA(t, "%s %s (no connection: see Settings, Connection)", SWW_NAME, SWW_VERSION);
     else if (G.file_name[0])
         wsprintfA(t, "[LOCAL FIXTURE] %s - %s", name, SWW_NAME);
     else
@@ -216,7 +216,7 @@ int sww_navigate(const char *url)
     char file[MAX_PATH];
     const char *found = 0;
     if (G.net_refused) {
-        sww_status("No connection: the transport named in the INI file is not available (no fallback).");
+        sww_status("No connection: %s. Correct it in Settings, Connection.", G.cfg_error);
         return 0;
     }
     if (G.net) {
@@ -432,6 +432,10 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             dl_cancel_user();
             SetFocus(G.view);
             return 0;
+        case ID_SETTINGS:
+            settings_open();
+            SetFocus(G.view);
+            return 0;
         case ID_FOCUS:
             SetFocus(G.addr);
             SendMessageA(G.addr, EM_SETSEL, 0, -1);
@@ -512,6 +516,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     WNDCLASSA wc;
     MSG msg;
     ACCEL acc[7];
+    HMENU menu, sub;
     char *p = cmd, *a, *start_url = 0;
     int log = 0, mib = 8, i, code;
     unsigned long cap = 0;
@@ -595,9 +600,16 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         return 3;
     net_init();
 
+    /* Settings, Connection: the Splitweb server endpoint (D-089) */
+    menu = CreateMenu();
+    sub = CreatePopupMenu();
+    if (menu && sub) {
+        AppendMenuA(sub, MF_STRING, ID_SETTINGS, "&Connection...");
+        AppendMenuA(menu, MF_POPUP, (UINT)sub, "&Settings");
+    }
     if (!CreateWindowExA(G.test ? WS_EX_TOPMOST : 0, "SwFrame", SWW_NAME,
                          WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-                         640, 480, NULL, NULL, inst, NULL))
+                         640, 480, NULL, menu, inst, NULL))
         return 3;
 
     acc[0].fVirt = FVIRTKEY; acc[0].key = VK_F5; acc[0].cmd = ID_RELOAD;
@@ -614,9 +626,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (G.net)
         sww_status("Network mode: Splitweb server %s:%u, %s.", G.server, (unsigned)G.port, G.tr->name);
     else if (G.net_refused)
-        sww_status("No connection: the transport named in the INI file is not available (no fallback).");
+        sww_status("No connection: %s. Correct it in Settings, Connection.", G.cfg_error);
     else
-        sww_status("Local fixture mode: enter an address listed in the fixtures of the INI file.");
+        sww_status("Local fixture mode: enter an address listed in the fixtures of the INI file "
+                   "(Settings, Connection: to use a Splitweb server).");
     ShowWindow(G.frame, G.test ? SW_SHOWNORMAL : show);
     UpdateWindow(G.frame);
     SetFocus(G.view);

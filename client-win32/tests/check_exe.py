@@ -35,11 +35,13 @@ WIN95 = {
         QueryPerformanceFrequency ReadFile RtlUnwind SetConsoleCtrlHandler SetEnvironmentVariableA
         SetFilePointer SetHandleCount SetLastError SetStdHandle SetUnhandledExceptionFilter
         UnhandledExceptionFilter VirtualAlloc VirtualFree VirtualQuery WideCharToMultiByte
-        WriteConsoleA WriteFile lstrcatA lstrcmpA lstrcmpiA lstrcpyA lstrlenA
+        WriteConsoleA WriteFile WritePrivateProfileStringA lstrcatA lstrcmpA lstrcmpiA lstrcpyA lstrlenA
     """,
     "USER32.DLL": """
-        BeginPaint CallWindowProcA CharUpperA ClientToScreen CreateAcceleratorTableA CreateWindowExA
-        DefWindowProcA DestroyAcceleratorTable DestroyWindow DispatchMessageA EnableWindow
+        AppendMenuA BeginPaint CallWindowProcA CharUpperA ClientToScreen CreateAcceleratorTableA CreateMenu
+        CreatePopupMenu CreateWindowExA
+        DefWindowProcA DestroyAcceleratorTable DestroyWindow DialogBoxIndirectParamA DispatchMessageA EnableWindow
+        EndDialog GetDlgItemTextA MessageBeep SendDlgItemMessageA SetDlgItemTextA
         EndPaint GetClientRect GetDC GetDlgItem GetForegroundWindow GetLastActivePopup GetMessageA GetQueueStatus GetUpdateRect GetUpdateRgn GetScrollInfo
         GetSystemMetrics GetWindowRect GetWindowTextA IntersectRect InvalidateRect IsWindowEnabled IsWindowVisible KillTimer
         LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
@@ -78,11 +80,14 @@ COMDLG32_DYNAMIC = {"GetSaveFileNameA"}
 RUNTIME_STUBS_9X = {"KERNEL32.DLL": {"GetCommandLineW", "GetModuleFileNameW"}}
 
 # Beyond the 486 and 387: Pentium and later integer and x87 additions, MMX, SSE.
+# SSE's packed and scalar suffixes (ps, pd, ss, sd) are not matched on mnemonics starting
+# with "f": those are x87 forms with an AT&T size suffix (fcomps, ficomps), part of the
+# 387 set; the x87 additions beyond it are listed by name.
 FORBIDDEN = re.compile(
     r"^(cpuid|rdtsc|rdmsr|wrmsr|rdpmc|cmpxchg8b|cmov\w+|fcmov\w+|fcomip?|fucomip?|fisttp\w*|"
     r"sysenter|sysexit|syscall|sysret|ud2|emms|femms|movd|movq|pmov\w*|padd\w*|psub\w*|"
     r"pmul\w*|pand\w*|por|pxor|punpck\w*|pack\w*|pcmp\w*|psll\w*|psrl\w*|psra\w*|"
-    r"\w+ps|\w+pd|\w+ss|\w+sd|ldmxcsr|stmxcsr|fxsave|fxrstor|prefetch\w*|lfence|sfence|"
+    r"(?!f)\w+ps|(?!f)\w+pd|(?!f)\w+ss|(?!f)\w+sd|ldmxcsr|stmxcsr|fxsave|fxrstor|prefetch\w*|lfence|sfence|"
     r"mfence|clflush|pause|popcnt|lzcnt|tzcnt|movbe|crc32)$")
 # names that the pattern above would catch but are 486 instructions
 NOT_FORBIDDEN = {"cmpsd", "movsd", "insd", "outsd", "lodsd", "stosd", "scasd", "cmps", "movs",

@@ -13,6 +13,7 @@
 #include <string.h>
 #include <winsock.h>
 #include "sw_win.h"
+#include "cfgcheck.h"
 
 /* Winsock 1.1 is loaded at run time, in network mode only: local fixture
  * mode keeps working on a Windows 95 installation without TCP/IP, where
@@ -174,16 +175,43 @@ static long pt_write(const sw_u8 *p, long n)
     return WSAGetLastError() == WSAEWOULDBLOCK ? 0 : -1;
 }
 
+/* What a Winsock error means for the user; the code itself goes to the log. */
+static const char *sock_reason(int err, int connecting)
+{
+    switch (err) {
+    case WSAECONNREFUSED:
+        return "nothing accepts connections there. Check that the Splitweb server is running, "
+               "and its address and port (Settings, Connection)";
+    case WSAETIMEDOUT:
+        return connecting ? "no answer in time. Check the address and port, and that the server's "
+                            "host is reachable on the network"
+                          : "the connection timed out";
+    case WSAENETUNREACH:
+    case WSAEHOSTUNREACH:
+    case WSAENETDOWN:
+    case WSAEADDRNOTAVAIL:
+        return "the server's network or host cannot be reached from this computer";
+    case WSAECONNRESET:
+    case WSAECONNABORTED:
+        return "the connection was lost (reset by the network or the server)";
+    }
+    return connecting ? "the connection failed" : "the connection was lost";
+}
+
 static void pt_event(UINT msg, WPARAM w, LPARAM l)
 {
     int err = WSAGETSELECTERROR(l);
+    if (err)
+        log_line("network: Winsock error %d on event 0x%x", err, (unsigned)WSAGETSELECTEVENT(l));
     if (msg == WM_APP_LOOKUP) {
         const struct hostent *he = (const struct hostent *)hostent_buf;
         if ((HANDLE)w != lookup)
             return;
         lookup = 0;
         if (WSAGETASYNCERROR(l) || !he->h_addr_list || !he->h_addr_list[0]) {
-            net_transport_closed("the server's name could not be resolved");
+            log_line("network: name lookup failed, Winsock error %d", (int)WSAGETASYNCERROR(l));
+            net_transport_closed("the server's name could not be resolved. Check the name, or give an IP "
+                                 "address (Settings, Connection)");
             return;
         }
         if (!pt_connect(*(const unsigned long *)he->h_addr_list[0]))
@@ -195,9 +223,7 @@ static void pt_event(UINT msg, WPARAM w, LPARAM l)
     switch (WSAGETSELECTEVENT(l)) {
     case FD_CONNECT:
         if (err)
-            net_transport_closed(err == WSAECONNREFUSED ? "the server refused the connection"
-                                 : err == WSAETIMEDOUT ? "the server did not answer"
-                                 : "the connection failed");
+            net_transport_closed(sock_reason(err, 1));
         else
             net_transport_connected();
         break;
@@ -209,7 +235,7 @@ static void pt_event(UINT msg, WPARAM w, LPARAM l)
         break;
     case FD_CLOSE:
         if (err)
-            net_transport_closed("the connection was lost");
+            net_transport_closed(sock_reason(err, 0));
         else
             net_transport_eof();    /* what arrived before is still read */
         break;
@@ -236,38 +262,114 @@ static int pending_len = -1;
 static int resize_due;
 static sw_u16 hello_w, hello_h;
 
-int net_init(void)
+/* Winsock 1.1, loaded when network mode first needs it (D-086). */
+static int ws_ready(void)
 {
     WSADATA wd;
-    char t[16];
-    G.tr = &plaintext;
-    GetPrivateProfileStringA("network", "transport", "", t, sizeof(t), G.ini);
-    if (!lstrcmpiA(t, "plaintext")) {
-        G.net = 1;
-    } else if (t[0]) {
-        /* no fallback: a channel that is not available is an error (6.1) */
-        log_line("network: transport \"%s\" is not available in this version", t);
-        G.net_refused = 1;
+    if (wsa_ok)
         return 1;
-    } else {
-        return 1;   /* local fixture mode */
-    }
-    GetPrivateProfileStringA("network", "server", "127.0.0.1", G.server, sizeof(G.server), G.ini);
-    G.port = (unsigned short)GetPrivateProfileIntA("network", "port", 8091, G.ini);
-    GetPrivateProfileStringA("network", "home", "", G.home, sizeof(G.home), G.ini);
-    if (!ws_load()) {
+    if (!ws_dll && !ws_load()) {
         log_line("network: WSOCK32.DLL (Winsock 1.1) is not available");
-    } else if (WSAStartup(MAKEWORD(1, 1), &wd) == 0) {
-        wsa_ok = 1;
-        log_line("network: %s, Winsock %u.%u (%s); server %s port %u", G.tr->name,
-                 (unsigned)LOBYTE(wd.wVersion), (unsigned)HIBYTE(wd.wVersion), wd.szDescription,
-                 G.server, (unsigned)G.port);
-    } else {
+        return 0;
+    }
+    if (WSAStartup(MAKEWORD(1, 1), &wd) != 0) {
         log_line("network: WSAStartup(1.1) failed");
         FreeLibrary(ws_dll);
         ws_dll = 0;
+        return 0;
     }
+    wsa_ok = 1;
+    log_line("network: Winsock %u.%u (%s)", (unsigned)LOBYTE(wd.wVersion), (unsigned)HIBYTE(wd.wVersion),
+             wd.szDescription);
     return 1;
+}
+
+/* [network] of the INI file (D-086, D-089): transport=plaintext, or none
+   (or nothing) for local fixture mode; anything else, or an invalid
+   server or port, leaves the client without a connection: no fallback. */
+static void config_load(void)
+{
+    char t[16], port[16];
+    const char *e;
+    unsigned p = 0;
+    G.net = G.net_refused = 0;
+    G.cfg_error[0] = 0;
+    GetPrivateProfileStringA("network", "transport", "", t, sizeof(t), G.ini);
+    GetPrivateProfileStringA("network", "server", "127.0.0.1", G.server, sizeof(G.server), G.ini);
+    GetPrivateProfileStringA("network", "port", "8091", port, sizeof(port), G.ini);
+    GetPrivateProfileStringA("network", "home", "", G.home, sizeof(G.home), G.ini);
+    G.port = cfg_check_port(port, &p) ? 0 : (unsigned short)p;
+    if (!lstrcmpiA(t, "plaintext")) {
+        if ((e = cfg_check_server(G.server)) != 0 || (e = cfg_check_port(port, &p)) != 0) {
+            wsprintfA(G.cfg_error, "the connection settings in the INI file are invalid: %s", e);
+            G.net_refused = 1;
+        } else {
+            G.net = 1;
+        }
+    } else if (t[0] && lstrcmpiA(t, "none")) {
+        /* no fallback: a channel that is not available is an error (6.1) */
+        wsprintfA(G.cfg_error, "the INI file names the transport \"%s\", which this version does not have "
+                  "(no fallback)", t);
+        G.net_refused = 1;
+    }
+    if (G.cfg_error[0])
+        log_line("network: %s", G.cfg_error);
+    else if (G.net)
+        log_line("network: %s, server %s port %u", G.tr->name, G.server, (unsigned)G.port);
+}
+
+int net_init(void)
+{
+    G.tr = &plaintext;
+    config_load();
+    if (G.net)
+        ws_ready();
+    return 1;
+}
+
+/* The Settings dialog's result (settings.c): saved in the INI file, then
+   applied. A changed endpoint or mode closes the session; in network mode
+   the shown document (or the home page) is then requested from the new
+   server. Returns 0 if the INI file could not be written (the settings
+   are applied all the same, for this run). */
+int net_apply_settings(int plaintext_on, const char *server, unsigned port, const char *home)
+{
+    char p[8];
+    int saved, changed;
+    changed = plaintext_on != G.net || G.net_refused || lstrcmpiA(server, G.server) || port != G.port;
+    wsprintfA(p, "%u", port);
+    saved = WritePrivateProfileStringA("network", "transport", plaintext_on ? "plaintext" : "none", G.ini)
+            && WritePrivateProfileStringA("network", "server", server, G.ini)
+            && WritePrivateProfileStringA("network", "port", p, G.ini)
+            && WritePrivateProfileStringA("network", "home", home, G.ini);
+    WritePrivateProfileStringA(NULL, NULL, NULL, G.ini);    /* Windows 9x: flush the cache */
+    log_line("settings: transport %s, server %s, port %u, home \"%s\"%s%s", plaintext_on ? "plaintext" : "none",
+             server, port, home, saved ? "" : "; the INI file could not be written",
+             changed ? "; the endpoint changed" : "");
+    if (changed && G.net_state != NET_IDLE)
+        net_close("the connection settings changed");
+    lstrcpyA(G.server, server);
+    G.port = (unsigned short)port;
+    lstrcpyA(G.home, home);
+    G.net = plaintext_on;
+    G.net_refused = 0;
+    G.cfg_error[0] = 0;
+    if (G.net && !ws_ready())
+        sww_status("No connection: Winsock 1.1 (WSOCK32.DLL) is not available; is TCP/IP installed?");
+    else if (G.net)
+        sww_status("%sSplitweb server %s:%u, %s.", saved ? "Settings saved. " : "Settings NOT saved (the INI file "
+                   "cannot be written); used until the program ends. ", G.server, (unsigned)G.port, G.tr->name);
+    else
+        sww_status("%sLocal fixture mode: no connection.", saved ? "Settings saved. " : "Settings NOT saved. ");
+    sww_title();
+    sww_nav_buttons();
+    if (changed && G.net) {
+        if (G.url[0])
+            sww_navigate(G.url);
+        else if (G.home[0])
+            sww_navigate(G.home);
+    }
+    return saved;
 }
 
 void net_shutdown(void)
@@ -439,7 +541,7 @@ static void ensure_connected(void)
 {
     if (G.net_state != NET_IDLE)
         return;
-    if (!wsa_ok) {
+    if (!ws_ready()) {
         sww_status("No connection: Winsock 1.1 (WSOCK32.DLL) is not available; is TCP/IP installed?");
         G.net_events++;
         script_kick();
@@ -652,7 +754,11 @@ void net_close(const char *why)
     if (why) {
         const char *dl = dl_lost_note();
         log_line("network: closed: %s", why);
-        sww_status("Disconnected: %s.%s%s", why, dl[0] ? " " : "", dl);
+        /* where it stopped: no connection, no session, or a session lost */
+        sww_status(was == NET_CONNECTING ? "Cannot connect to the Splitweb server %s:%u: %s.%s%s"
+                   : was == NET_HANDSHAKE ? "No session with the Splitweb server %s:%u: %s.%s%s"
+                   : "Disconnected from the Splitweb server %s:%u: %s.%s%s",
+                   G.server, (unsigned)G.port, why, dl[0] ? " " : "", dl);
     } else {
         dl_lost_note();
     }
@@ -711,8 +817,11 @@ void net_tick(void)
     }
     if (G.net_state == NET_CONNECTING || G.net_state == NET_HANDSHAKE) {
         if (now - t_state > HANDSHAKE_MS)
-            net_close(G.net_state == NET_CONNECTING ? "the server did not answer in time"
-                                                    : "no session was opened in time");
+            net_close(G.net_state == NET_CONNECTING
+                  ? "no answer in time. Check the address and port, and that the server's host is "
+                    "reachable on the network"
+                  : "connected, but no Splitweb session started in time. Is a Splitweb server "
+                    "listening on that port?");
         return;
     }
     if (G.net_state != NET_READY)

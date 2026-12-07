@@ -67,6 +67,12 @@ const char *dl_lost_note(void)
     return out;
 }
 
+/* a download is open (offered, running or being cancelled) */
+int dl_active(void)
+{
+    return D.phase != P_NONE;
+}
+
 const char *dl_suggested(void)
 {
     return suggested;

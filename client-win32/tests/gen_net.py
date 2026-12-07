@@ -26,7 +26,14 @@ Writes, next to the fixtures of gen_scenes.py:
             an expired offer, a download across documents, the real Save dialog, a
             lost connection;
 - NL.TXT    one 100 000 000-byte download, with memory before and after; the file is
-            checked, then deleted.
+            checked, then deleted;
+- NK.TXT    the Connection settings dialog and connection errors (run with NET.INI;
+            servers on --port P and P+1, a program that is not a Splitweb server on
+            P+2, nothing on 8099): invalid values, another port, refused, not a
+            Splitweb server, no answer (192.0.2.1, a documentation address), a name
+            that does not resolve, correction without restarting, a change during a
+            download, local fixture mode and back; it ends on port P+1;
+- NK2.TXT   a new start with the INI file NK saved (collect it): the settings persist.
 
 The server's address is given at generation time (default 127.0.0.1) and is written
 only into these generated files, never into the repository. N1 expects a server
@@ -153,11 +160,12 @@ def main():
            "wshot NW.BMP", "disconnect", "mem closed", "quit"]
 
     ne = ["info", f"size {VW} {VH}", "netstate idle", "type scene.invalid/page", "wait 40",
-          "netstate idle", "status Disconnected", "mem end", "quit"]
+          "netstate idle", "status Cannot connect", "status Check that the Splitweb server is running",
+          "mem end", "quit"]
     nx = ["info", f"size {VW} {VH}", "type scene.invalid/page", "status no fallback", "netstate idle",
           "mem end", "quit"]
     nb = ["info", f"size {VW} {VH}", "type scene.invalid/page", "wait 40", "netstate idle",
-          "status refused the session (status 2", "type scene.invalid/page", "wait 40",
+          "status the server is busy", "type scene.invalid/page", "wait 40",
           "netstate idle", "mem end", "quit"]
 
     rects, slow = "http://scene.invalid/rects", "http://test.invalid/slow"
@@ -234,7 +242,43 @@ def main():
           got("BIG.BIN", 100000000), "delete BIG.BIN", "nofile BIG.BIN.part", "netstats", "disconnect",
           "mem end", "quit"]
 
-    for name, lines in (("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
+    srv, p0, p1, p2 = a.server, a.port, a.port + 1, a.port + 2
+    nk = ["info", f"size {VW} {VH}", "mem start", "type scene.invalid/page", "wait 30", "netstate ready",
+          f"endpoint {srv} {p0}",
+          # invalid values: the dialog stays open with a message; nothing changes
+          f"settings bad plaintext - {p0} -", f"settings bad plaintext bad_host! {p0} -",
+          f"settings bad plaintext 300.1.2.3 {p0} -", f"settings bad plaintext {srv} 0 -",
+          f"settings bad plaintext {srv} 65536 -", f"settings bad plaintext {srv} abc -",
+          "netstate ready", f"endpoint {srv} {p0}", f"inikey port {p0}",
+          # another server instance on another port: the session moves there
+          f"settings ok plaintext {srv} {p1} -", "wait 30", "netstate ready", f"endpoint {srv} {p1}",
+          f"inikey port {p1}", f"inikey server {srv}", "inikey transport plaintext", f"address {page}",
+          # nothing listening on the port
+          f"settings ok plaintext {srv} 8099 -", "wait 40", "netstate idle", "status Cannot connect",
+          "status Check that the Splitweb server is running",
+          # a program that is not a Splitweb server
+          f"settings ok plaintext {srv} {p2} -", "wait 40", "netstate idle", "status not a Splitweb server",
+          # no answer
+          f"settings ok plaintext 192.0.2.1 {p0} -", "wait 40", "netstate idle", "status no answer in time",
+          # a name that does not resolve
+          f"settings ok plaintext nonexistent.invalid {p0} -", "wait 60", "netstate idle", "status Cannot connect",
+          # corrected without restarting
+          f"settings ok plaintext {srv} {p0} scene.invalid/rects", "wait 30", "netstate ready",
+          f"endpoint {srv} {p0}", "inikey home scene.invalid/rects", f"address {page}",
+          # a download open while the endpoint changes: confirmed, its partial file kept
+          "dl save K1.BIN", f"go {dl}/size/30000000", "sleep 400",
+          f"settings ok plaintext {srv} {p1} scene.invalid/rects", "wait 30", "netstate ready",
+          "exists K1.BIN.part", "nofile K1.BIN", f"endpoint {srv} {p1}",
+          # local fixture mode, and back
+          f"settings ok none {srv} {p1} -", "netstate idle", "inikey transport none",
+          "status Local fixture mode", "buttons 0 0 0 0",
+          f"settings ok plaintext {srv} {p1} scene.invalid/rects", "wait 30", "netstate ready",
+          "inikey transport plaintext", "mem end", "netstats", "disconnect", "quit"]
+    nk2 = ["info", f"size {VW} {VH}", f"status Splitweb server {srv}:{p1}", f"endpoint {srv} {p1}",
+           "inikey home scene.invalid/rects", "type scene.invalid/page", "wait 30", "netstate ready",
+           f"address {page}", "disconnect", "quit"]
+
+    for name, lines in (("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
                         ("NB.TXT", nb), ("NC.TXT", nc), ("NV.TXT", nv), ("ND.TXT", nd), ("NL.TXT", nl)):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     (out / "NPROBES.JSN").write_text(json.dumps(nprobes, indent=1))
