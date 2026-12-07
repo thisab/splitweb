@@ -73,6 +73,39 @@ int main(int argc, char **argv)
         fwrite(sheet, 4, (size_t)sw * (size_t)sh, f);
         fclose(f);
     }
+    /* the 24-bit path against the 32-bit one, every item over every background */
+    {
+        long bad = 0;
+        for (i = 0; i < p.count; i++)
+            for (m = 0; m < 3; m++)
+                for (k = 0; k < MC_BG_COUNT; k++) {
+                    mc_item *it = &p.item[i];
+                    size_t npx = (size_t)it->w * (size_t)it->h;
+                    unsigned char *a = (unsigned char *)malloc(npx * 4), *b = (unsigned char *)malloc(npx * 3);
+                    size_t q;
+                    int r, c;
+                    if (!a || !b)
+                        return 1;
+                    for (r = 0; r < it->h; r++)
+                        for (c = 0; c < it->w; c++) {
+                            size_t o = (size_t)r * (size_t)it->w + (size_t)c;
+                            mc_bg_pixel(k, c, r, it->w, &a[4 * o + 2], &a[4 * o + 1], &a[4 * o]);
+                            b[3 * o] = a[4 * o];
+                            b[3 * o + 1] = a[4 * o + 1];
+                            b[3 * o + 2] = a[4 * o + 2];
+                        }
+                    mc_compose_px(it, bits[m], 0, it->h, a, 4L * it->w, 4);
+                    mc_compose_px(it, bits[m], 0, it->h, b, 3L * it->w, 3);
+                    for (q = 0; q < npx; q++)
+                        if (a[4 * q] != b[3 * q] || a[4 * q + 1] != b[3 * q + 1] || a[4 * q + 2] != b[3 * q + 2])
+                            bad++;
+                    free(a);
+                    free(b);
+                }
+        printf("24-bit composition against 32-bit: %ld pixels differ\n", bad);
+        if (bad)
+            return 1;
+    }
     printf("%d items, sheets %dx%d\n", p.count, sw, sh);
     return 0;
 }

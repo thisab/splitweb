@@ -30,6 +30,15 @@ protocol. Findings: `docs/m2/MASK_STUDY.md`; decision: D-099.
 
   Tests: isolated draws, a full-page scroll in 16-row bands, and fidelity sheets over
   the backgrounds. Output: `MASKB.LOG` and `SH_<method>.BMP`.
+- `maskb24.c`: `MASKB24.EXE` (3.4a.3), band formats for a 24-bit display:
+  - bands: compatible bitmap, 32-bit DIB section, 24-bit DIB section, and 24-bit
+    plain memory put with `SetDIBitsToDevice`;
+  - methods: RGB555, 1-bpp, 2-bpp via 32- or 24-bit copies, and 2-bpp composed in the
+    band;
+  - per band it times fill, content and transfer apart, and validates every item over
+    every background in memory;
+  - storage: no stdio, no images. It writes only `MASKB24.TXT` (a few KB), once, at the
+    end.
 - `hosttest.c`, `check_host.py`: host build of the core, checked bit for bit against
   the Python reference of the same composition.
 - `check_exe.py`: imports (Windows 95 list) and instructions (486 + 387) of the exe,
@@ -50,5 +59,6 @@ WATCOM=<openwatcom> PATH=<openwatcom>/binl64:$PATH make check
 ../../../.venv/bin/python analyze.py ../../out/maskbench RESULTDIR
 ```
 
-`MASKBENCH.EXE` reads and writes only its working directory. It opens a 640x400 window
+`MASKB24.EXE` needs only `MASKS.PAK` in its working directory and runs for about 50 s on
+the Pentium 233. `MASKBENCH.EXE` reads and writes only its working directory. It opens a 640x400 window
 and runs for about 3 seconds on a Pentium III.

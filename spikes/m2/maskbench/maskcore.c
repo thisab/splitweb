@@ -68,6 +68,11 @@ int mc_cov(const mc_u8 *mask, int w, int h, int bits, int x, int r)
 
 void mc_compose(const mc_item *it, int bits, int r0, int r1, mc_u8 *dst, long dst_step)
 {
+    mc_compose_px(it, bits, r0, r1, dst, dst_step, 4);
+}
+
+void mc_compose_px(const mc_item *it, int bits, int r0, int r1, mc_u8 *dst, long dst_step, int px)
+{
     static const int w2[4] = {0, 85, 171, 256};
     int wt[16], max = (1 << bits) - 1, per = 8 / bits, x, r, k;
     const mc_u8 *mask = bits == 1 ? it->m1 : bits == 2 ? it->m2 : it->m4;
@@ -78,10 +83,10 @@ void mc_compose(const mc_item *it, int bits, int r0, int r1, mc_u8 *dst, long ds
         const mc_u8 *row = mask + stride * (mc_u32)(it->h - 1 - r);
         for (x = 0; x < it->w; x += per) {
             int byte = row[x / per], n = it->w - x < per ? it->w - x : per, j;
-            mc_u8 *p = dst + 4L * x;
+            mc_u8 *p = dst + (long)px * x;
             if (byte == 0)
                 continue;           /* no coverage in these pixels */
-            for (j = 0; j < n; j++, p += 4) {
+            for (j = 0; j < n; j++, p += px) {
                 int c = (byte >> (8 - bits * (j + 1))) & max;
                 if (c == 0)
                     continue;

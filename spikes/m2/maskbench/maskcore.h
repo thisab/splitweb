@@ -41,6 +41,9 @@ int mc_cov(const mc_u8 *mask, int w, int h, int bits, int x, int r);
  * for a bottom-up DIB). d = (d * (256 - w) + c * w) >> 8 with w = coverage * 256 / max. */
 void mc_compose(const mc_item *it, int bits, int r0, int r1, mc_u8 *dst, long dst_step);
 
+/* The same over pixels of px bytes (4: BGRX, 3: BGR as in a 24-bit DIB). */
+void mc_compose_px(const mc_item *it, int bits, int r0, int r1, mc_u8 *dst, long dst_step, int px);
+
 /* 2x2 ordered dither of the 2-bpp mask into a 1-bpp mask, same layout: bit set where
  * coverage > {0, 2; 3, 1}[y % 2][x % 2] (rows from the top). */
 void mc_dither(const mc_item *it, mc_u8 *out);

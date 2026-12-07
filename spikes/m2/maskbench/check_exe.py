@@ -9,7 +9,9 @@ Windows 95:
   CreateSolidBrush, PatBlt;
 - KERNEL32 (from the C runtime's console support): ReadConsoleInputA, SetConsoleMode,
   part of the Windows 95 console API; GetSystemInfo (SYSINFO.EXE), core Win32 since
-  Windows NT 3.1 and Windows 95.
+  Windows NT 3.1 and Windows 95; GetFileSize, GetProcessHeap (MASKB24.EXE), core
+  Win32 since Windows NT 3.1 and Windows 95.
+- USER32: PeekMessageA (MASKB24.EXE), core Win32 since Windows NT 3.1 and Windows 95.
 GdiFlush is not imported: it is looked up at run time and skipped if absent.
 """
 import os
@@ -20,7 +22,9 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "client-win32", "tests")
 import check_exe as c  # noqa: E402
 
 c.WIN95["GDI32.DLL"] |= {"CreateBitmap", "CreateDIBSection", "CreateSolidBrush", "PatBlt"}
-c.WIN95["KERNEL32.DLL"] |= {"ReadConsoleInputA", "SetConsoleMode", "GetSystemInfo"}
+c.WIN95["KERNEL32.DLL"] |= {"ReadConsoleInputA", "SetConsoleMode", "GetSystemInfo",
+                            "GetFileSize", "GetProcessHeap"}
+c.WIN95["USER32.DLL"] |= {"PeekMessageA"}
 
 
 def main():
