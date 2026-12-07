@@ -1,0 +1,255 @@
+# Milestone 2 phase 3: fidelity investigation and checkpoint plan
+
+Status: **investigation done; plan awaiting review.** No graphical correction and no
+protocol change has been made. Each checkpoint below needs its own authorization. The
+scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
+
+## 1. Method
+
+- **Tool:** `server/tests/compare.py` loads pages in the same sandboxed Chromium,
+  behind the same network guard, as the browsing server. For each page it saves:
+  - Chromium's screenshot before and after the font mapping;
+  - the converted Page drawn on the host (`tests/render.py`: Liberation glyphs, not the
+    Windows 98 renderer);
+  - DOM counts of features the conversion does not draw;
+  - with `--resize`, the time of each step of a relayout.
+- **Deterministic fixture:** `server/tests/pages/fidelity.html`, served by
+  `tests/pagesrv.py`, with one section per area:
+  - background images, gradients;
+  - SVG, masks, canvas, pseudo-element icons;
+  - stacking;
+  - clipping, visibility, a covered link;
+  - transforms;
+  - Unicode;
+  - HTML and MathML mathematics;
+  - fixed and sticky elements.
+- **Live pages**, one load each on 2026-12-07 at 640x400, Chromium on the host:
+  - g1.globo.com
+  - news.ycombinator.com
+  - en.wikipedia.org/wiki/Schönhage–Strassen_algorithm
+  - the vitalik.eth.limo article on sub-n-log-n multiplication
+  - the Wikipedia Intel 80486 article
+
+  Live content differs between loads.
+- **Hardware:** no new hardware runs. For Hacker News, the client's screenshot from the
+  phase 1 hardware run was used.
+
+## 2. Findings
+
+Each finding is classed as a **defect** (the conversion does something wrong), an
+**unsupported** feature (left out by design so far), **variability** (live sites,
+timing) or a **budget** limit.
+
+### 2.1 Defects
+
+| # | Finding | Evidence | Effect |
+|---|---|---|---|
+| D1 | Inline `<svg>` is never drawn. The conversion matches replaced elements by upper-case node name (`SVG`), but DOMSnapshot reports SVG elements in lower case (`svg`). `<img src=x.svg>` works. | fixture §2; G1's brand bar, g1 logo and search/account icons; the vitalik diagrams and theme toggle | missing logos, icons and diagrams |
+| D2 | The `<text>` elements of an undrawn SVG are converted as page text, unscaled, without the SVG's transform or clip. | vitalik diagrams: large digits overlapping, labels scattered | the "overlapping numbers" and "incomplete diagrams" of the manual test |
+| D3 | MathML identifiers become `?`. Chromium applies `math-auto` (and `mathvariant`) styling by changing code points to Mathematical Alphanumeric Symbols (𝑛 U+1D45B), outside windows-1252. | fixture §6; Wikipedia: every `<mi>` | `?(?) = ?(?log?)` instead of `T(n) = O(n log n)` |
+| D4 | Large operators and stretched brackets in display math are text at large sizes. Outside windows-1252 they become a `?` at that size. | fixture §6 (∑); Wikipedia | the "oversized question marks" |
+| D5 | Zero-width and format characters (U+200B, U+2060, U+2061–U+2064, U+FE0F) and combining marks (U+0301, U+0302) become a visible `?`. Several are drawn over the next character, because their advance is zero or comes from the fallback glyph. | fixture §5; Wikipedia math (U+2060 ×36, U+0302 ×22); G1 (U+FE0F, U+200B) | stray, overlapping `?` |
+| D6 | Characters with a close windows-1252 equivalent become `?`: U+2011 non-breaking hyphen, U+2212 minus, U+2032 prime, U+2217 asterisk operator, U+22C5 dot operator and others. | HN (`kernel?checked`); Wikipedia math (− ×43); vitalik (∗ ×18) | avoidable `?` |
+| D7 | A RESIZE that arrives while a relayout is in progress is dropped if the worker has already read the viewport size. The document is then sent for the old size, and no new layout follows. | `browse.py` `on_resize` returns while a job exists; `worker.fit_viewport` reads the size once, before capture | a wrong-size layout after two resizes in quick succession |
+| D8 | A link covered by an opaque element is still clickable on the client. Chromium would hit the element on top. | fixture §4 (veil) | an unexpected navigation; rare |
+
+### 2.2 Unsupported features (by design until now)
+
+| Feature | Evidence | Note |
+|---|---|---|
+| CSS background images (`url()`) and gradients | fixture §1; G1: 1 019 elements with `url()` backgrounds, including the hero photograph (drawn black); HN vote arrows | the largest visible loss on G1. White text over a missing background image can become invisible (fixture §1). |
+| Masked icons (`mask-image`) | Wikipedia's menu, search and bookmark icons; fixture §2 | already counted as `masked` |
+| Icon fonts | G1 (9 runs omitted) | already counted as `icon_runs` |
+| Characters outside windows-1252: Greek, arrows, maths symbols, CJK, Cyrillic, Arabic, emoji | fixture §5; Wikipedia 80486 (Cyrillic, Arabic in the language list) | the charset is negotiated; there is no glyph fallback yet |
+| `border-radius`, `box-shadow`, `transform` (rotated text drawn unrotated) | fixture §2–4; G1 (140 transforms, 143 shadows) | square corners are legible; a transform changes the geometry |
+| `position: fixed` and `sticky` | fixture; Wikipedia's sticky header | drawn once, where they are at capture time. The protocol's LAYER (FIXED, STICKY) is not used by the conversion. A fixed bar scrolls away with the page. |
+| Frames (`<iframe>`) | G1: 17 frames, mostly advertising | the large empty area on G1 is an advertising slot, empty in Chromium's own screenshot as well (variability, not a defect) |
+
+### 2.3 Variability and timing
+
+- In one of the three loads of the Wikipedia math article, the conversion lost every
+  inline formula. Two later loads, with and without the comparison tool's extra
+  screenshot, converted them. This could not be reproduced, so it is classed as
+  variability, and checkpoint 3.4 re-tests it on the fixture.
+- Headlines, ads and story lists differ between loads (G1, HN). The G1 headline missing
+  in an earlier manual test was present in this run.
+
+### 2.4 Hacker News on the Pentium III
+
+On the host, HN converts closely: layout, colours and text positions match Chromium.
+The differences:
+- the vote arrows are missing (CSS background images, §2.2);
+- `?` for U+2011 (D6).
+
+On the Pentium III (phase 1 screenshot), the visible difference is the text itself:
+- Windows 98 draws Arial without anti-aliasing;
+- each glyph is placed at a rounded copy of Liberation's fractional advances (the fxpos
+  text model, PROTOCOL.md §2.4), so letter spacing within words varies by about 1 px
+  ("conjecture").
+
+This follows from the text model and the Windows 9x renderer, not from a conversion
+error. It belongs to the font-fidelity checkpoint (3.3), which evaluates it.
+
+### 2.5 Resize latency
+
+**Coalescing**
+- The client coalesces: one `RESIZE`, 300 ms after the last size change, and only if
+  the size differs from the last one sent (`net.c`).
+- The server coalesces too: a `RESIZE` during a request does not start another. That is
+  defect D7.
+
+**Server, host measurements** (relayout without reload: Chromium resize, 300 ms
+settling wait, font mapping, snapshot, screenshot, conversion):
+
+| Page | Settle | Fonts | Snapshot | Screenshot | Convert | Server total | Image bytes (RGB888) |
+|---|---|---|---|---|---|---|---|
+| HN | 311 ms | 6 | 35 | 84 | 38 | 479 ms | 1.2 KB |
+| G1 | 325 ms | 64 | 294 | 421 | 102 | 1 226 ms | 1.6 MB |
+| Wikipedia, Schönhage–Strassen | 311 ms | 40 | 291 | 429 | 176 | 1 251 ms | 0.5 MB |
+| Wikipedia, Intel 80486 | 313 ms | 29 | 261 | 714 | 307 | 1 631 ms | 0.8 MB |
+| vitalik article | 321 ms | 33 | 270 | 743 | 315 | 1 688 ms | 1.6 MB |
+
+**Main contributors, in order**
+1. The **full-page screenshot**, up to 16 000 px, PNG-encoded and then decoded. It is
+   taken whenever the page has one replaced element, even if most of the page has no
+   image.
+2. **Image retransmission:** every image is cropped again at the new layout. The
+   content-hash id changes whenever the crop changes, so most image bytes are sent
+   again (G1: 1.6 MB in RGB888, about 1.1 MB in the client's RGB555).
+3. The fixed **300 ms settling wait**.
+4. The **snapshot** (0.26–0.29 s on large pages) and the **conversion** (0.1–0.3 s).
+5. On the client (phase 1 hardware run, Wikipedia 80486): receiving and decoding the
+   document. Request to last byte was 1 687 ms for 360 KB on the Pentium III, against
+   a server time of about 1.2 s for the same step.
+
+**Explaining the 3–4 s.** Adding the client's 300 ms debounce, about 1.2–1.7 s on the
+server, transfer of 0.4–1.1 MB (about 3 MB/s measured for downloads on this client) and
+the client's decoding and first paint gives about 2–3 s for one resize of a large page.
+A drag that pauses for more than 300 ms sends two RESIZEs, the second processed after
+the first completes. This is an estimate from host timings and earlier hardware
+figures. The end-to-end resize time on the Pentium III has not been measured on these
+pages.
+
+**Scrolling** stays local and unaffected; nothing in this plan changes it.
+
+## 3. Proposed checkpoints
+
+Order principles:
+- correctness defects first;
+- a shared bitmap-fallback mechanism before the features that need it;
+- native text and primitives wherever they suffice;
+- the client's budgets respected throughout.
+
+Each checkpoint has its own fixture section and host tests. Hardware validation is
+limited to one short run per checkpoint where the client is affected, plus the final
+checkpoint. Except where marked, no checkpoint changes the protocol or the client.
+
+### 3.1 Replaced content and selective bitmap fallback (D1, D2)
+
+- Match replaced elements case-insensitively. An `<svg>` becomes an image cropped from
+  the screenshot, and its descendants (text included) are not converted.
+- Factor out the **bitmap fallback**:
+  - crop an element's box from the screenshot;
+  - apply minimum and maximum sizes;
+  - account every image against a per-document image budget derived from the client's
+    `document_budget` and `image_cache`, in paint order from the top of the page, with
+    the excess left out and counted.
+
+  Later checkpoints reuse it.
+- Selective fallback for small graphical icons: masked elements and icon-font runs up to
+  about 48x48 px, cropped instead of omitted.
+- Tests: fixture §2, the vitalik diagram, G1 logos. Measure the image bytes added.
+
+### 3.2 Resize path (D7 and latency)
+
+- Fix D7: compare the captured size with the latest size, and lay out again if they
+  differ.
+- Take the screenshot only of the areas needed for images (`clip` per region, or a few
+  merged bands), not the whole page.
+- Replace the fixed 300 ms wait with a wait for two animation frames, plus a short cap.
+- Skip the font mapping on a relayout of a page already mapped.
+- Measure before and after on the host, then one hardware run with the Wikipedia
+  article for the end-to-end resize time.
+- Kept separate from 3.1 because it is server-only and independent of rendering. It can
+  run first if the resize delay matters more than icons.
+
+### 3.3 Unicode and font fidelity (D5, D6, part of D3)
+
+- Normalize text (NFC).
+- Drop zero-width and format characters instead of sending `?`; attach combining marks
+  to their base character.
+- A compatibility table to windows-1252 for characters with a faithful equivalent:
+  hyphens and minus, primes, operators, superscript digits that exist in 1252 (¹ ² ³),
+  quotes.
+- Map Mathematical Alphanumeric Symbols back to Latin letters and digits with the
+  matching italic or bold face (D3 for simple identifiers).
+- For runs that still contain unrepresentable characters (Greek, arrows, maths symbols,
+  CJK, emoji): the bitmap fallback of 3.1, applied to the run's box, within the image
+  budget, else `?` as today.
+- Evaluate the letter-spacing variation seen on the Pentium III (§2.4). One option is to
+  round glyph positions per word instead of per glyph. Measure against Chromium's
+  character boxes as `test_convert.py` does.
+- Open question for review: Windows 95 ships the **Symbol** font (Greek and many maths
+  symbols). Using it natively would need a per-font charset in `TEXT`, which is a
+  protocol change. Proposed only if the bitmap fallback proves too costly.
+
+### 3.4 Mathematical expressions and diagrams (D3, D4)
+
+- Rasterize each `<math>` element (native MathML, as on Wikipedia) and each MathJax or
+  KaTeX container **as a whole**, from the screenshot, when it has 2-D layout
+  (fractions, roots, scripts beyond one level, under/over, stretched operators) or
+  characters left after 3.3. Simple linear expressions stay native text, after 3.3.
+- Inline expressions keep their baseline position, because the crop is the element's
+  box.
+- SVG diagrams are covered by 3.1.
+- Budget: expressions are small but numerous (Wikipedia: 167). Count them, prefer
+  palette formats where the client offers them, and measure the image bytes.
+- Re-test the lost-formula observation (§2.3) on the fixture.
+- Tests: fixture §6, the Wikipedia article, the vitalik article.
+
+### 3.5 CSS background images
+
+- Draw `url()` backgrounds and gradients as images, cropped from a screenshot taken with
+  text made transparent (one extra screenshot, only when such backgrounds exist), so
+  that native text drawn over them is not doubled.
+- Small sprites (HN arrows, icons) are cheap. Large photographs (the G1 hero image) use
+  most of the budget: priority by visible area near the top, a size cap, and the excess
+  left as the element's background colour.
+- Measure: G1 bytes, client memory, request-to-last-byte.
+
+### 3.6 Paint order, stacking, clipping, visibility and hit-testing (D8)
+
+- The fixture shows stacking (negative and positive `z-index`), overflow clipping and
+  `visibility`/`opacity: 0` already right at the top of the page.
+- What remains:
+  - D8: a region covered by a later opaque element, in paint order, is cut or dropped;
+  - transforms: a transformed element with content goes to bitmap fallback;
+  - border-radius and shadow: stay square, unless a cheap approximation proves legible;
+  - a check that 3.1–3.5's images respect clipping and paint order.
+- Placed after 3.1–3.5 because those add the objects whose order matters.
+
+### 3.7 Fixed and sticky elements
+
+- Emit `position: fixed` subtrees as `LAYER` mode FIXED and `sticky` ones as STICKY when
+  STICKY_LAYERS is enabled. Both already exist in the protocol (§9.6) and the client.
+  Their regions go into the layer.
+- Cookie and consent bars (fixed at the bottom) then stay on screen as in Chromium,
+  which may cost screen space on 640x400.
+- Tests: fixture §7 with scrolling; Wikipedia's sticky header.
+
+### 3.8 Integration and physical validation
+
+- Rerun `compare.py` on the fixture and the five live pages; include all images in the
+  record.
+- Rerun the host test suite.
+- One hardware run on the Pentium III with the five pages: legibility, memory, resize
+  time, scrolling unchanged.
+- Update `BENCHMARKS.md`, `RUNNING.md` and the decisions.
+
+### Not proposed
+
+- Rasterizing whole pages.
+- Rendering on the client from the screenshot.
+- Running JavaScript on the client.
+- `:hover` effects.
+- Scroll position (separate proposal).
