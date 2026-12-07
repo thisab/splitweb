@@ -457,8 +457,12 @@ never expanded to the display format in the cache.
 Capabilities are fixed for the session (candidate §7). After `WM_DISPLAYCHANGE`
 (documented for Windows 95; to verify there), the client:
 - detects the new format;
-- draws MASK2 by the degraded rule if it can no longer blend;
-- offers to reconnect, which renegotiates the features.
+- if it can still meet every enabled feature (for example, a new 16- or 32-bit format
+  that the composition code handles), switches its band and brush caches to that format;
+- otherwise, ends the session and reconnects, which renegotiates the features, and then
+  requests the current URL again.
+
+It never reduces MASK2 to two levels.
 
 At 8 bits, palette changes follow the 2.5e rules.
 

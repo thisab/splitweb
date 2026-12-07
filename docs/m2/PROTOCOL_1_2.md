@@ -9,8 +9,9 @@ On approval:
 3. the version is frozen;
 4. only then does code change (AGENTS.md).
 
-This candidate supersedes `SCROLL_PROPOSAL.md` and `MASK_PROPOSAL.md`, and records the
-reviewer's answers to the mask proposal (D-106).
+This candidate supersedes `SCROLL_PROPOSAL.md` and `MASK_PROPOSAL.md`. It records the
+reviewer's answers to the mask proposal (D-106) and to its own open points (D-107, §11).
+It is accepted in principle and still awaits the freeze (ROADMAP 1.2-F).
 
 Normative text uses the keywords and conventions of `PROTOCOL.md` §0. It is
 platform-independent: how a client meets it on a given system belongs in that system's
@@ -90,8 +91,11 @@ Only pixel formats can be the session pixel format.
    (existing rule). A `HELLO` that lists one is a `PROTOCOL_VIOLATION` (vector 26 and 28
    behaviour, unchanged).
 5. **Repeats.** A feature id that appears twice in one `FEATURES` list is a
-   `PROTOCOL_VIOLATION` in 1.2 sessions. Earlier versions left this unspecified, and
-   1.0 and 1.1 sessions keep their current behaviour.
+   `PROTOCOL_VIOLATION` in a session whose negotiated version is 1.2 or later.
+   - 1.0 and 1.1 left this unspecified, and those sessions keep their current
+     behaviour: the repeat is accepted and has no effect, as the existing decoders do.
+   - In `HELLO`, the negotiated version is the minor of the server preamble already
+     received, so the receiver knows which rule applies when it decodes the list.
 6. **Server choice.** The server enables any subset of the client's list that satisfies
    rule 3. Enabling none of the 1.2 features is valid.
 7. **What a client may list.** A client lists MASKS only if it can meet §5.5 for MASK1.
@@ -213,9 +217,17 @@ Both fit in 31 bits, so the mask formulas cannot overflow a 32-bit unsigned comp
   - `DRAW_MASK` referencing a held pixel image is a `PROTOCOL_VIOLATION`.
 - **Missing resources.** `DRAW_MASK` referencing an id the client does not hold
   (never registered, freed, or refused under §10.5) is not an error.
-  - The client paints a placeholder of its choice within the rectangle, or nothing.
-  - A client SHOULD keep the placeholder unobtrusive, for example nothing or an outline
-    in `color`, since masks often stand for text-like content.
+  - The client MUST draw nothing for it: every destination pixel stays unchanged. No
+    placeholder is drawn, since masks often stand for text-like content.
+  - The client SHOULD record a local diagnostic (a log line or a counter). It sends
+    nothing to the server.
+  - This rule covers only ids the client does not hold. It does not relax any other
+    check:
+    - a held pixel image named by `DRAW_MASK` stays a kind violation;
+    - a mask whose data is incomplete stays a violation;
+    - a malformed message stays a violation;
+    - a `dest` size other than the resource's stays a violation.
+  - Pixel images keep the client-chosen placeholder of §10.5.
 - **Completeness.** All `IMAGE_DATA` of a mask MUST arrive before the first `DRAW_MASK`
   referencing it (§9.1, extended).
 
@@ -288,7 +300,7 @@ Clients that cannot meet this MUST NOT list MASKS_2BPP.
 - **Image cache (§4.3, §10.5).** `image_cost = 64 + data_size`, with `data_size` the
   compact size of §5.1. Masks and pixel images share the one `image_cache` budget and
   its rules: server-managed, no client eviction, `CACHE_OVERFLOW` and `OUT_OF_MEMORY`
-  refusal, placeholder.
+  refusal, and the missing-resource rules (§5.2 for masks, §10.5 for pixel images).
 - **Client storage.** A client MAY store a mask in any representation. Its
   `image_cache` is declared in image-cost units, so a client that expands masks (to its
   display depth, say) must allow for it when choosing `image_cache`. Keeping masks at
@@ -316,7 +328,7 @@ A receiver MUST compute these without overflow: in 64-bit arithmetic, or with ch
 
 | Quantity | Check |
 |---|---|
-| `stride × height` (all formats) | equal to `data_size`. A product above 2³² − 1 cannot be equal, so it is a `PROTOCOL_VIOLATION`. This applies to the existing formats too, where RGB888 can exceed 32 bits |
+| `stride × height` (all formats) | equal to `data_size`. A product above 2³² − 1 cannot be equal, so it is a `PROTOCOL_VIOLATION`. This applies in every session, whatever its version, to the existing formats too (RGB888 can exceed 32 bits) |
 | sum of `IMAGE_DATA` offsets and lengths | within `data_size` (existing rule), computed without wrapping |
 | `64 + data_size` and the running cache total | compared with `image_cache` without wrapping; an overflow means the budget is exceeded |
 | `dest.x + dest.w`, `dest.y + dest.h` (DRAW_MASK) | within the `fx` range (§5.3) |
@@ -336,24 +348,31 @@ Summary of new `PROTOCOL_VIOLATION` cases:
 - `DRAW_MASK` or `SCROLL_TO` without their feature.
 
 Not errors:
-- missing resources (placeholder);
+- missing masks (nothing drawn, local diagnostic);
 - stale `SCROLL_TO` revisions (ignored);
 - nonzero padding bits (ignored).
 
 ## 7. Display changes during a session
 
 Capabilities and features are fixed for the session. 1.2 has no renegotiation message.
-- **The client remains bound by every enabled feature.** If its display changes (depth,
-  format, palette) so that it can no longer meet §5.5 for MASK2, it MAY paint each
-  MASK2 pixel with `v ≥ 2` as full coverage and `v ≤ 1` as zero coverage until the
-  session ends. That keeps rules 1 and 2 exact.
+- **The client remains bound by every enabled feature.** If its display changes
+  (depth, format, palette), it MAY switch to another drawing implementation, but only one
+  that still meets every enabled feature's semantics, including the MASK2 tolerance of
+  §5.5.
+- **If it cannot**, it MUST end the session and open a new one, which renegotiates its
+  features (below).
+  - It MUST NOT reduce MASK2 to two levels, or otherwise draw outside §5.5, in the
+    meantime.
+  - Until the new session shows a document, it MAY keep the pixels already on screen. It
+    MAY also leave masks it can no longer draw correctly undrawn.
 - **MASK1, `color`, and solid fills** stay well-defined on any display, since rule 2
   ties masks to the client's own fills.
 - **PAL8 sessions:** if the displayed palette no longer matches the declared PALETTE,
   PAL8 colors may shift, as in 1.0 and 1.1 (accepted, no renegotiation).
 - **Renegotiation.** A client that wants different capabilities closes the connection
-  and opens a new session, which sends a new `HELLO`. The server treats it as any new
-  session: empty cache, no shared state (§10.5).
+  and opens a new session, which sends a new `HELLO`.
+  - The server treats it as any new session: empty cache, no shared state (§10.5).
+  - The client may then request its current URL again with `NAVIGATE`.
 - **Viewport size** changes keep using `RESIZE` (§10.4), unchanged.
 
 ## 8. Backward compatibility
@@ -388,7 +407,7 @@ Capabilities and features are fixed for the session. 1.2 has no renegotiation me
 - **A client that enables SCROLL_POSITION** applies INITIAL, FRAGMENT and URL_ONLY, and
   clamps as §4.2 requires.
 - **A client that enables MASKS** paints MASK1 by §5.4–5.5. **MASKS_2BPP** adds MASK2
-  within the tolerance of §5.5, or the degraded rule of §7 after a display change.
+  within the tolerance of §5.5, also after a display change (§7).
 - **A server that enables MASKS** sends only coverage resources and `DRAW_MASK` that
   satisfy §5. Its choice of when to use them is free (§5.7).
 
@@ -404,7 +423,9 @@ identically by the Python reference and libsplitweb.
   and {}.
 - 39: `v12_dependency`: `HELLO` with 10 without 9, and `HELLO_ACK` enabling 10 without
   9. Both are violations.
-- 40: `v12_repeated_feature`: a repeated id in a 1.2 `FEATURES` list. A violation.
+- 40: `v12_repeated_feature`:
+  - a repeated id in a 1.2 `FEATURES` list (`HELLO` and `HELLO_ACK`): a violation;
+  - the same repetition in a 1.1 session: accepted, with no effect, as today.
 - 41: `v11_session_v12_features`: a 1.1 session in which the client lists 8 and the
   server enables 9. Violations, as vectors 26 and 28.
 
@@ -434,8 +455,9 @@ identically by the Python reference and libsplitweb.
   `DRAW_MASK` without 9. Violations.
 - 51: `mask_kinds`: `DRAW_MASK` of a held pixel image, `DRAW_IMAGE` of a held mask.
   Violations.
-- 52: `mask_missing`: `DRAW_MASK` of an unknown id and of a freed id. Placeholder, no
-  error.
+- 52: `mask_missing`: `DRAW_MASK` of an unknown id and of a freed id. No error.
+  Nothing is drawn: the reference rendering leaves the background unchanged, and the
+  decoder reports a diagnostic, not a problem.
 - 53: `mask_dest_invalid`: a `dest` size not equal to the mask's; `dest.x + dest.w` past
   the `fx` range. Violations.
 - 54: `mask_incomplete`: `DRAW_MASK` before the last `IMAGE_DATA`. A violation.
@@ -446,6 +468,13 @@ identically by the Python reference and libsplitweb.
 - 57: `mask_document_cost`: a document whose `cost` includes `DRAW_MASK` objects, and the
   overflow case.
 
+**Existing formats (all versions):**
+- 58: `image_size_overflow`, in a 1.0 session:
+  - RGB888 with `stride × height` above 2³² − 1 and `data_size` equal to the product
+    modulo 2³²: a violation;
+  - the largest RGB888 image whose product fits in 32 bits: accepted, so no valid legacy
+    stream is refused.
+
 **Rendering references** (Python reference client, not wire vectors):
 - vectors 46–49 rendered over a known background;
 - MASK1 exact;
@@ -453,13 +482,17 @@ identically by the Python reference and libsplitweb.
   exactly, with no tolerance);
 - the part-drawing rule of §5.4 checked by rendering in 16-row bands and whole.
 
-## 11. Points for the specification review
+## 11. Review outcome
 
-1. Repeated feature ids become a violation only in 1.2 sessions (§3 rule 5). The
-   alternative is to leave them unspecified, as in 1.1.
-2. A missing mask allows "nothing" as its placeholder (§5.2). Pixel images keep the
-   client-chosen placeholder of §10.5.
-3. The degraded MASK2 rule after a display change (§7) is a MAY. The alternative is to
-   require reconnection.
-4. The stricter `data_size` overflow wording (§6) also applies to existing formats. It
-   describes what a correct decoder must already do, and invalidates no valid stream.
+The four points left open were settled on 2026-12-07 (D-107):
+1. **Repeated feature ids:** a violation in 1.2 sessions only. 1.0 and 1.1 keep their
+   behaviour (§3, rule 5).
+2. **Missing masks:** nothing is drawn, with a local diagnostic. Validation of malformed
+   messages and resource kinds is unchanged (§5.2).
+3. **Display changes:** another drawing implementation is allowed only if it still meets
+   the negotiated semantics. Otherwise the client reconnects. MASK2 is never reduced to
+   two levels (§7).
+4. **Overflow validation:** applies to every image format in every version, and
+   invalidates no valid legacy stream (§6, vector 58).
+
+The candidate is still not frozen. The freeze is checkpoint 1.2-F.

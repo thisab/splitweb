@@ -3435,3 +3435,52 @@ client profiles (`docs/clients/win32.md`, "Protocol 1.2").
 - The exact weights and one-level tolerance give a reference renderer an exact answer,
   and let real drivers conform.
 - The freeze waits for the review points listed in the candidate's §11.
+
+## D-107 · 2026-12-07 · Protocol 1.2 candidate: settlement of the open review points
+
+**Context.**
+- The protocol 1.2 candidate (D-106) and its checkpoint order were accepted in
+  principle.
+- Four points stayed open (`docs/m2/PROTOCOL_1_2.md` §11).
+
+**Decision.**
+
+**Repeated feature ids.** A repeated id in one `FEATURES` list is a
+`PROTOCOL_VIOLATION` in sessions negotiated at 1.2 or later. 1.0 and 1.1 sessions keep
+today's behaviour: the repeat is accepted and has no effect.
+
+**Missing masks.**
+- A `DRAW_MASK` whose id the client does not hold draws nothing, leaves the destination
+  unchanged, and produces a local diagnostic.
+- Validation is not weakened: wrong resource kinds, incomplete data, malformed messages
+  and wrong `dest` sizes stay violations.
+- Pixel images keep the placeholder rule of §10.5.
+
+**Display changes.**
+- A client may change its drawing implementation after a display change only if it
+  still meets the negotiated semantics, including the MASK2 coverage tolerance.
+- Otherwise it ends the session and reconnects, which renegotiates its features.
+- Negotiated MASK2 is never reduced to two levels. The degraded rule of D-106 is
+  withdrawn.
+
+**Overflow validation.**
+- The `stride × height` against `data_size` check, computed without overflow, applies
+  to every image format in every protocol version.
+- It refuses only streams that were already inconsistent. Vector 58 checks both the
+  refusal and the acceptance of the largest valid legacy image.
+
+The candidate is not frozen. The freeze is checkpoint 1.2-F.
+
+**Alternatives.**
+- **Repeats as violations in every version:** could break existing 1.0 and 1.1 peers that
+  repeat ids harmlessly.
+- **A placeholder for missing masks:** masks often stand for text-like content, where an
+  outline or box is more misleading than nothing.
+- **A two-level fallback for MASK2:** silently breaks the semantics the server relied on
+  when it chose MASK2.
+- **Leaving overflow to implementations:** a wrapped 32-bit product could make a bogus
+  `data_size` look consistent.
+
+**Rationale.**
+- Every rule keeps the negotiated semantics exact, or ends the session.
+- No valid 1.0 or 1.1 stream changes meaning.

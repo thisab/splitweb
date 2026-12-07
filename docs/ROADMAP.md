@@ -14,7 +14,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
-| 1.2 | Protocol 1.2: scroll position and coverage masks (checkpoints below) | specification candidate under review (`docs/m2/PROTOCOL_1_2.md`, D-106); nothing authorized |
+| 1.2 | Protocol 1.2: scroll position and coverage masks (checkpoints below) | specification candidate accepted in principle, not frozen (`docs/m2/PROTOCOL_1_2.md`, D-106, D-107); only 2.5e authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -308,13 +308,14 @@ server checks and the existing hardware scripts keep their results.
 ### 1.2-F: specification freeze
 
 - After the review, the candidate is merged into `PROTOCOL.md` at the sections it names.
-- Vectors 37–57 are added (`.vec`, `.bin`, expected `.txt`), with the Python reference
+- Vectors 37–58 are added (`.vec`, `.bin`, expected `.txt`), with the Python reference
   decoding them, as for 1.1.
 - `refclient/tests/test_vectors.py` stops using `0x0306` as its unknown critical opcode
   (candidate §2).
 - Then 1.2 is frozen.
 - **Acceptance:** every vector of §10 decodes to its expected text. The registry has no
-  collisions. The review points of §11 are settled and recorded in `DECISIONS.md`.
+  collisions. The existing decoders pass vector 58 (overflow on legacy formats) without
+  refusing any existing vector.
 
 ### 1.2-S: scroll position (feature 8)
 
