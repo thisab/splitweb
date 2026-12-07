@@ -131,6 +131,10 @@ class Session:
         """Sends a built document."""
         self.send(data)
 
+    def link_target(self, region):
+        """The URL a click on a LINK region of the shown document goes to."""
+        return urljoin(self.history[self.shown][1], region["href"].decode("ascii", "replace"))
+
     def after_hello(self):
         """Called once HELLO_ACK is sent (sessions start their resources here)."""
 
@@ -328,7 +332,10 @@ class Session:
             raise Closed("fatal CLIENT_ERROR")
 
     def on_navigate(self, msg):
-        typed = msg["url"].decode("cp1252", "replace")
+        self.go(msg["url"].decode("cp1252", "replace"))
+
+    def go(self, typed):
+        """A navigation to an address (typed, or the destination of a link)."""
         r = self.resolve(typed)
         if not r:
             self.error(4, 0, 0, self.no_page(typed))
@@ -502,9 +509,12 @@ class Session:
         if not hit or not hit["href"]:
             log(self.sid, f"CLICK at {x / 64:.1f},{y / 64:.1f} layer {layer}: no link")
             return
-        target = urljoin(self.history[self.at][1], hit["href"].decode("ascii", "replace"))
+        target = self.link_target(hit)
+        if not target:
+            log(self.sid, f"CLICK at {x / 64:.1f},{y / 64:.1f} layer {layer}: no destination")
+            return
         log(self.sid, f"CLICK: link to {target}")
-        self.on_navigate({"url": target.encode("cp1252", "replace")})
+        self.go(target)
 
     # documents
     def show(self):

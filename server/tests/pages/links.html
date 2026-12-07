@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Splitweb test: links</title>
+<style>
+body { margin: 0; font: 16px Arial, sans-serif; }
+.at { position: absolute; }
+.wrap { position: absolute; left: 10px; top: 120px; width: 160px; }
+a.block { display: block; width: 200px; height: 30px; background: #eef; }
+.cover { position: absolute; left: 300px; top: 300px; width: 120px; height: 40px; background: #fdd; }
+</style></head><body>
+<a class="at" style="left:10px;top:10px" href="text.html">Relative link to text</a>
+<a class="at" style="left:10px;top:40px" href="/boxes.html?from=links" id="abs">Root-relative link to boxes</a>
+<a class="at" style="left:10px;top:70px" href="/redirect?to=/text.html">Redirect to text</a>
+<a class="at" style="left:300px;top:10px" href="/slow?s=20">Slow page</a>
+<a class="at" style="left:300px;top:40px" href="http://10.0.0.1/">Private address</a>
+<a class="at" style="left:300px;top:70px" href="text.html" target="_blank">New window link</a>
+<a class="at" style="left:300px;top:100px" href="javascript:void(0)">Script link</a>
+<a class="at" style="left:300px;top:130px" href="mailto:nobody@example.com">Mail link</a>
+<a class="at" style="left:300px;top:160px" href="#far">Fragment link</a>
+<a class="at" style="left:300px;top:190px" href="/status/404">Missing page</a>
+<div class="wrap"><a href="boxes.html">This link is long enough to wrap over several lines in a narrow box</a></div>
+<a class="at" style="left:10px;top:260px" href="boxes.html"><img src="grad.png" width="48" height="32" alt=""></a>
+<div class="at" style="left:10px;top:320px"><a class="block" href="text.html">Block link</a></div>
+<a class="at" style="left:300px;top:310px" href="boxes.html">Covered link</a>
+<div class="cover"></div>
+<p class="at" style="left:10px;top:1500px" id="far">Fragment target far down the page.</p>
+<div style="height:1600px"></div>
+</body></html>

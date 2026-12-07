@@ -54,6 +54,7 @@ class BrowseSession(Session):
         self.reloading = False
         self.loads = 0
         self.alt = {}               # https key -> http alternative for addresses typed without a scheme
+        self.links = {}             # target_node -> URL, of the document shown
 
     # ----------------------------------------------------------- hooks
     def after_hello(self):
@@ -79,6 +80,10 @@ class BrowseSession(Session):
 
     def no_page(self, typed):
         return f"cannot open {typed}: only http:// and https:// addresses"
+
+    def link_target(self, region):
+        """The full URL of the clicked link (the region's href is for display only)."""
+        return self.links.get(region["target_node"])
 
     def on_reload(self, msg):
         self.reloading = True
@@ -113,13 +118,15 @@ class BrowseSession(Session):
         page, st = conv.to_page(cap, cap["url"])
         t3 = time.monotonic()
         self.history[self.at] = (key, cap["url"])
+        self.links = page.links
         mem = b.memory_kib()
         log(self.sid, f"{cap['url']}: {note}, capture {int((t2 - t1) * 1000)} ms {tm}, "
                       f"convert {int((t3 - t2) * 1000)} ms; {len(page.objects)} objects "
                       f"({st['rects']} rects, {st['texts']} texts, {st['images']} images), "
                       f"{st['chars']} chars, {st['replaced_chars']} replaced, "
                       f"{st['fallback_glyphs']} fallback glyphs, {st['icon_runs']} icon-font runs omitted, "
-                      f"{st['clipped_out']} clipped out, {st['frames_skipped']} frames not shown; "
+                      f"{st['clipped_out']} clipped out, {st['frames_skipped']} frames not shown, "
+                      f"{st['links']} links in {st['regions']} regions; "
                       f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
                       f"server {own_rss_kib() // 1024} MB resident")
         return page

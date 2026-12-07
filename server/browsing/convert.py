@@ -21,6 +21,7 @@ import hashlib
 import io
 import math
 import time
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 from .fonts import client_face, size_key
 
@@ -28,7 +29,7 @@ STYLE_PROPS = [
     "font-family", "font-size", "font-weight", "font-style", "letter-spacing", "word-spacing",
     "text-transform", "text-align", "color", "background-color", "visibility", "opacity",
     "overflow-x", "overflow-y", "text-decoration-line", "white-space",
-    "mask-image", "-webkit-mask-image",
+    "mask-image", "-webkit-mask-image", "display", "position", "pointer-events",
     "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
     "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
     "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
@@ -141,6 +142,47 @@ class Converter:
         self.strings = strings
         names = [strings[i] if i >= 0 else "" for i in nodes.get("nodeName", [])]
         parent = nodes.get("parentIndex", [])
+        attrs = nodes.get("attributes", [])
+        base = strings[doc["baseURL"]] if doc.get("baseURL", -1) >= 0 else cap.get("url", "")
+        links, link_ids, link_memo, regions, blockers = {}, {}, {}, [], []
+        st["links"] = st["links_other_scheme"] = st["regions_covered"] = 0
+
+        def link_of(n):
+            """The link number of the nearest <a href> containing node n (0: none, or a
+            destination other than http and https)."""
+            path, res = [], 0
+            while 0 <= n < len(names):
+                if n in link_memo:
+                    res = link_memo[n]
+                    break
+                path.append(n)
+                if names[n] == "A" and n < len(attrs):
+                    a = attrs[n]
+                    href = next((strings[a[i + 1]] for i in range(0, len(a) - 1, 2)
+                                 if strings[a[i]].lower() == "href"), None)
+                    if href is not None:
+                        url = urljoin(base, href.strip())
+                        if urlsplit(url).scheme in ("http", "https"):
+                            if url not in link_ids:
+                                link_ids[url] = len(link_ids) + 1
+                                links[link_ids[url]] = url
+                            res = link_ids[url]
+                        else:
+                            st["links_other_scheme"] += 1
+                        break
+                n = parent[n] if n < len(parent) else -1
+            for q in path:
+                link_memo[q] = res
+            return res
+
+        def region(order, n, rect, clip):
+            lid = link_of(n)
+            if not lid:
+                return
+            if clip is not None:
+                rect = intersect(clip, rect)
+            if rect[2] > 0 and rect[3] > 0:
+                regions.append((order, len(regions), lid, rect))
         style_of = {}           # node index -> style list (strings)
         layout_of = {}          # node index -> first layout index
         for li, n in enumerate(lay["nodeIndex"]):
@@ -212,6 +254,8 @@ class Converter:
                     st["clipped_out"] += 1
                     continue
             order = paint[li]
+            if names[n] in REPLACED or (names[n] == "A" and s[S["display"]] != "inline"):
+                region(order, n, (x, y, w, h), clip)
             fill = parse_color(s[S["background-color"]])
             if fill is None:
                 st["unknown_colors"] += 1
@@ -235,6 +279,10 @@ class Converter:
                                "fill": over_white(fill) if has_fill else (0, 0, 0), "borders": borders},
                     clip)
                 st["rects"] += 1
+            if (has_fill or names[n] in REPLACED) and s[S["position"]] in ("absolute", "fixed", "sticky") \
+                    and s[S["pointer-events"]] != "none":
+                # a positioned box drawn over links hides them from clicks
+                blockers.append((order, intersect(clip, (x, y, w, h)) if clip else (x, y, w, h)))
             if names[n] in REPLACED and cap.get("screenshot_img") is not None:
                 o = self.crop(cap["screenshot_img"], x, y, w, h, clip)
                 if o:
@@ -260,6 +308,7 @@ class Converter:
             clip, invisible = content_state(parent[n] if n < len(parent) else -1)
             if invisible or s[S["visibility"]] != "visible":
                 continue
+            region(paint[li], n, (x, y, w, h), clip)
             face = self.fonts.face(s[S["font-family"]], s[S["font-weight"]], s[S["font-style"]])
             if face is None:
                 st["icon_runs"] += 1
@@ -349,13 +398,39 @@ class Converter:
             st["texts"] += 1
             st["chars"] += len(data)
         objs.sort(key=lambda e: (e[0], e[1], e[2]))
-        out = []
-        for i, (_, _, _, o) in enumerate(objs):
+        out = [o for _, _, _, o in objs]
+        # Link regions after everything drawn, in their content's paint order: the last
+        # region containing a point is the topmost link. Adjacent boxes of one link on a
+        # line are merged.
+        visible = []
+        for order, seq, lid, r in sorted(regions):
+            parts = [r]
+            for bo, b in blockers:
+                if bo > order:
+                    parts = [q for p in parts for q in subtract(p, b)]
+            st["regions_covered"] += 1 if not parts else 0
+            visible += [(order, seq, lid, p) for p in parts]
+        merged = []
+        for _, _, lid, r in visible:
+            if merged:
+                pl, pr = merged[-1]
+                if pl == lid and abs(pr[1] - r[1]) < 0.5 and abs(pr[3] - r[3]) < 0.5 \
+                        and -0.5 <= r[0] - (pr[0] + pr[2]) <= 2:
+                    merged[-1] = (lid, (pr[0], pr[1], r[0] + r[2] - pr[0], pr[3]))
+                    continue
+            merged.append((lid, r))
+        for lid, (x, y, w, h) in merged:
+            out.append({"op": P().INTERACTIVE_REGION, "bounds": (fx(x), fx(y), fx(w), fx(h)),
+                        "kind": 1, "action": 1, "flags": 0, "target_node": lid,
+                        "href": display_url(links[lid]), "clip": None, "header_flags": 0,
+                        "parent_id": 0})
+        st["links"], st["regions"] = len(links), len(merged)
+        for i, o in enumerate(out):
             o["object_id"], o["paint_order"] = i + 1, i
-            out.append(o)
         title = (cap.get("title") or "").encode("cp1252", "replace")[:255]
         page = Page(announced, title, fx(max(doc_w, 1)), fx(max(doc_h, 1)), bg, fonts,
                     self.images, out)
+        page.links = links      # target_node -> full URL, for CLICK
         st["images"] = len(self.images)
         return page, st
 
@@ -388,6 +463,34 @@ class Converter:
         lid = (x1 - x0, y1 - y0, hashlib.sha1(data).hexdigest()[:20])
         self.images[lid] = (x1 - x0, y1 - y0, data)
         return {"op": P().DRAW_IMAGE, "image_id": lid, "dest": (x0 * 64, y0 * 64, (x1 - x0) * 64, (y1 - y0) * 64)}
+
+
+def display_url(url):
+    """A URL as ASCII for display (INTERACTIVE_REGION.href): host in IDNA form, other
+    non-ASCII characters percent-encoded, at most 1024 bytes."""
+    try:
+        p = urlsplit(url)
+        host = p.hostname or ""
+        try:
+            host = host.encode("idna").decode("ascii")
+        except UnicodeError:
+            host = quote(host)
+        netloc = host + (f":{p.port}" if p.port else "")
+        url = urlunsplit((p.scheme, netloc, p.path, p.query, p.fragment))
+    except ValueError:
+        pass
+    return quote(url, safe=":/?#[]@!$&'()*+,;=%~").encode("ascii")[:1024]
+
+
+def subtract(r, b):
+    """The parts of rectangle r outside rectangle b (at most four rectangles)."""
+    i = intersect(r, b)
+    if i[2] <= 0 or i[3] <= 0:
+        return [r]
+    x, y, w, h = r
+    out = [(x, y, w, i[1] - y), (x, i[1] + i[3], w, y + h - i[1] - i[3]),
+           (x, i[1], i[0] - x, i[3]), (i[0] + i[2], i[1], x + w - i[0] - i[2], i[3])]
+    return [q for q in out if q[2] > 0.5 and q[3] > 0.5]
 
 
 def intersect(a, b):

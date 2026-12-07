@@ -61,8 +61,8 @@ class ConvertTest(unittest.TestCase):
         from browsing.chromium import Browser
         from browsing.fonts import Fonts
         from browsing.netguard import Policy
-        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=PAGES))
-        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        import pagesrv
+        cls.srv = pagesrv.start()
         cls.port = cls.srv.server_address[1]
         cls.fonts = Fonts()
         cls.browser = Browser(Policy([("127.0.0.1", cls.port)]), 640, 480)
@@ -144,6 +144,38 @@ class ConvertTest(unittest.TestCase):
         self.assertGreater(page.h, 1500 * 64)
         orders = [o["paint_order"] for o in page.objects]
         self.assertEqual(orders, sorted(orders))
+
+    def test_links(self):
+        page, st, _ = self.convert("links.html")
+        regions = [o for o in page.objects if o["op"] == 0x0304]
+        objs = page.objects
+        self.assertEqual([o["paint_order"] for o in objs], list(range(len(objs))))
+        self.assertTrue(all(o["op"] == 0x0304 for o in objs[len(objs) - len(regions):]),
+                        "regions come after everything drawn")
+        origin = f"http://127.0.0.1:{self.port}/"
+
+        def at(x, y):
+            hit = [o for o in regions if o["bounds"][0] <= x * 64 < o["bounds"][0] + o["bounds"][2]
+                   and o["bounds"][1] <= y * 64 < o["bounds"][1] + o["bounds"][3]]
+            return page.links[hit[-1]["target_node"]] if hit else None
+
+        self.assertEqual(at(20, 20), origin + "text.html")
+        self.assertEqual(at(20, 50), origin + "boxes.html?from=links")
+        self.assertEqual(at(20, 80), origin + "redirect?to=/text.html")
+        self.assertEqual(at(310, 170), origin + "links.html#far")
+        self.assertEqual(at(310, 80), origin + "text.html")          # target=_blank: same session
+        self.assertIsNone(at(310, 110))                              # javascript:
+        self.assertIsNone(at(310, 140))                              # mailto:
+        self.assertEqual(st["links_other_scheme"], 2)
+        wrapped = [o for o in regions if page.links[o["target_node"]] == origin + "boxes.html"
+                   and 120 * 64 <= o["bounds"][1] < 250 * 64]
+        self.assertGreaterEqual(len(wrapped), 3, "one region per line of the wrapped link")
+        self.assertEqual(at(30, 275), origin + "boxes.html")         # image link
+        self.assertEqual(at(190, 340), origin + "text.html")         # block link, beyond its text
+        self.assertIsNone(at(310, 318), "a box drawn over a link hides it")
+        self.assertGreaterEqual(st["regions_covered"], 1)
+        for o in regions:
+            self.assertTrue(o["href"].startswith((b"http://127.0.0.1:", b"http://10.0.0.1/")), o["href"])
 
 
 if __name__ == "__main__":
