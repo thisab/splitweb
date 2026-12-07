@@ -466,3 +466,171 @@ against 6 077). The workloads are equivalent.
 - A client whose display has another format declares 1-bpp only.
 - The 1-bpp baseline and the optional 2-bpp capability remain candidates for a
   negotiated mask feature (D-101). Nothing is implemented.
+
+## 10. Display depths: 16 bits per pixel (3.4a.4)
+
+**Question.** Which display formats can compose 2-bpp masks efficiently, with the
+rendering kept on GDI and DIB sections? This section covers the Pentium 233 at 16 bits
+per pixel. 8 bits per pixel is prepared and waits for the display mode to be changed
+(§11).
+
+**Program:** `MASKDEPTH.EXE` (`spikes/m2/maskbench/maskdepth.c`, 40 KB). It uses the same
+`MASKS.PAK`, page, 16-row bands and phase timing as `MASKB24.EXE` (§9).
+
+It detects the format instead of assuming it from the bit count:
+- GDI reports the resolution, bits per pixel and palette;
+- the colour masks come from the raw bits (`GetBitmapBits`) of pure red, green, blue and
+  white pixels set in a compatible bitmap;
+- the effective levels per channel come from a 256-step ramp written to a compatible
+  bitmap and read back.
+
+It picks its configurations from the detected depth. At 16 bits:
+
+| Band | What it is |
+|---|---|
+| compatible bitmap | RGB555, 1-bpp, and 2-bpp through a native work area |
+| 16-bit DIB section, 5-5-5 and 5-6-5 | RGB555, 1-bpp, and 2-bpp composed in the band |
+| plain memory in the native format | 2-bpp composed in the band |
+| 24-bit and 32-bit DIB sections | 2-bpp composed in the band |
+
+**Composition at 16 bits** (`mc_compose16` in `maskcore`):
+- a fully covered pixel takes the packed colour;
+- a partly covered pixel is unpacked (bit replication), blended as at 24 bits, and
+  packed (truncation).
+
+On the host it equals the 32-bit composition over the same unpacked pixels, for both
+formats, every item, background and depth (120 360 partly covered pixels).
+
+**Validation:**
+- every item over every background, read back before and after drawing in the
+  display's raw format;
+- composition in the display's format must equal `maskcore`'s over the pixels read
+  before, bit for bit;
+- mask methods must leave uncovered pixels untouched;
+- other paths report their error against the exact 8-bit result.
+
+**Host preparation.** `make mocktest` builds the program against a mock of the GDI calls
+(`mock/`) and runs it in all five display modes under the address and
+undefined-behaviour sanitizers. A negative build must be caught: it draws one pixel
+outside the mask and corrupts one pixel per transfer. The mock checks the program's
+logic, not any driver.
+
+**Run:**
+- one W9xRunner job, 56.5 s, exit code 0;
+- one 5.4 KB summary;
+- 11.1 MB of physical memory available at the start.
+
+**Detected format:**
+- 1024x768;
+- raw red, green and blue `f800 07e0 001f`: **5-6-5**;
+- effective levels 32, 64 and 32.
+
+**Results**, µs per band, median of 3 passes (the pass totals agree within 3 %, except one
+`ddb copy` pass at +8 %):
+
+| Band, method | Fill | Content | Transfer | Total |
+|---|---|---|---|---|
+| compatible, empty | 196 | 8 | 1 340 | 1 500 |
+| compatible, RGB555 | 200 | 461 | 1 360 | 1 947 |
+| compatible, 1-bpp | 201 | 828 | 1 347 | 2 332 |
+| compatible, 2-bpp through a 5-6-5 work area | 198 | 1 290 | 1 331 | 2 787 |
+| 5-5-5 DIB, RGB555 | 204 | 361 | 1 372 | 1 900 |
+| 5-5-5 DIB, 2-bpp (not the display's format) | 194 | 796 | 1 368 | 2 330 |
+| 5-6-5 DIB, RGB555 | 195 | 433 | 1 329 | 1 914 |
+| 5-6-5 DIB, 1-bpp | 193 | 780 | 1 339 | 2 269 |
+| **5-6-5 DIB, 2-bpp** | 190 | 788 | 1 330 | **2 280** |
+| 5-6-5 plain memory, 2-bpp | 90 | 798 | 1 351 | 2 189 |
+| 24-bit DIB, 2-bpp | 364 | 767 | 1 468 | 2 548 |
+| 32-bit DIB, 2-bpp | 532 | 770 | 2 662 | 3 919 |
+
+**Validation results:**
+- **Exact.** Every composition in the display's format matches `maskcore` bit for bit:
+  the 5-6-5 band, the plain-memory band and the work-area path (0 pixels differ).
+- **Untouched.** No mask method changed an uncovered pixel.
+- **The 2-bpp paths are within tolerance.** The non-native bands (5-5-5, 24- and
+  32-bit) stay within 8 of the exact result (largest 7–8), with mean errors of 0.33–0.35.
+- **1-bpp with a plain brush is not uniform at 16 bits.**
+  - Covered pixels of one cell take several colours:
+    - 16 360 of 64 115 pixels differ from their cell's first colour in the compatible
+      bitmap;
+    - 28 590 differ in the 5-5-5 DIB section.
+  - Errors reach 14. 36 % of covered pixels are off by more than 8 (mean 0.66, against
+    0.33 for 2-bpp).
+  - This is consistent with the driver and the DIB engine dithering brush colours that
+    5-6-5 (or 5-5-5) cannot represent. Nothing was inspected visually.
+  - A brush of the nearest displayable colour should avoid it, but that variant was not
+    run at 16 bits.
+- **RGB555** stays within 4 of its 5-bit values.
+
+**Comparison with the other displays** (totals, µs per band; Pentium III from §3,
+Pentium 233 at 24 bits from §9):
+
+| | Pentium III, 32 bpp | Pentium 233, 24 bpp | Pentium 233, 16 bpp (5-6-5) |
+|---|---|---|---|
+| empty band | 16 | 2 275 | 1 500 |
+| RGB555 | 196 | 3 372 | 1 947 |
+| 1-bpp | 134 | 3 120 | 2 332 |
+| 2-bpp in a DIB band of the display's format | 144 | 3 031 | 2 280 |
+| 2-bpp through work-area copies (display format) | 184 (32-bit) | 3 789 | 2 787 |
+| 2-bpp in a 32-bit DIB band | 144 | 6 115 | 3 919 |
+| content of RGB555 / 1-bpp / native 2-bpp (total minus the empty band) | 180 / 118 / 128 | 1 097 / 845 / 746 | 447 / 832 / 782 |
+
+**Findings at 16 bits:**
+- **Native 5-6-5 composition costs the same as 1-bpp:** 2 280 against 2 269–2 332 µs per
+  band. The blending itself (about 790 µs of content) costs about the same at 16, 24 and
+  32 bits. So 2-bpp is a fidelity gain at no speed cost against 1-bpp, as at 24 bits.
+- **The display's format must be followed.**
+  - A 5-5-5 band on this 5-6-5 display transfers almost as fast (1 368 against 1 330),
+    but its result is no longer exact.
+  - 24- and 32-bit bands cost 0.3 and 1.6 ms more per band.
+- **At 16 bits, RGB555 draws faster than either mask** (1.90–1.95 ms against
+  2.27–2.33). Its content cost falls from 1 097 µs at 24 bits to 447 here, while the
+  masks' stays near 800.
+  - The 1-bpp cost is mostly per call (`StretchDIBits` and a brush per strip), not per
+    pixel.
+  - Here masks win on storage and transfer bytes (6.6 % and 12.7 % of RGB555), not on
+    drawing time.
+- **Transfer dominates less at 16 bits than at 24:** 1.34 against 1.95 ms per band. A
+  400-row viewport takes:
+
+  | Method | Viewport |
+  |---|---|
+  | empty | 38 ms |
+  | RGB555 | 49 ms |
+  | native 2-bpp | 57 ms |
+  | 1-bpp | 58 ms |
+- **The plain-memory band is again a little faster** (2 189 µs). Its gain is in the fill.
+  It is not proposed: rendering stays on GDI and DIB sections (D-102).
+
+**Resources:**
+- bands of 20 480 bytes at 16 bits;
+- native work area 9 728 bytes;
+- heap peak 632 KB;
+- GDI objects: at most 19 alive, 7 353 created (nearly all brushes), none left at exit;
+- available memory fell by 0.5 MB.
+
+**Limits:**
+- 5-5-5 composition is verified on the host and measured here only as a non-native
+  band. No 5-5-5 display has been measured.
+- One machine and one driver.
+- The 1-bpp nearest-colour brush is untested at 16 bits.
+
+## 11. 8 bits per pixel: prepared, not run
+
+The same `MASKDEPTH.EXE` selects its 8-bit set from the detected depth. It is waiting
+for the display mode to be changed by the operator. The set compares:
+- the compatible band with the default palette and with a halftone palette realized
+  in the band and the window;
+- RGB555 drawn with GDI colour matching;
+- 1-bpp with a plain brush, which GDI may dither, and with the nearest palette colour
+  (`PALETTERGB`);
+- an 8-bit DIB band with the halftone colours;
+- a 24-bit DIB band converted at transfer.
+
+No multilevel coverage is composed at 8 bits. The validation reports:
+- uncovered pixels changed;
+- colour uniformity of 1-bpp cells;
+- the error of every path against the exact 8-bit result, over 48 at this depth.
+
+A configuration whose run takes over 4 s is not repeated. The scroll tests stop
+after 150 s.

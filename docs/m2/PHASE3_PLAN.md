@@ -2,7 +2,8 @@
 
 Status: **plan approved (2026-12-07); checkpoints 3.1 (D-096), 3.2 (D-097) and 3.3
 (D-098) accepted.** Before 3.4: feasibility study 3.4a (accepted) and its repeat on the
-Pentium 233, 3.4a.2 (accepted), and the band-format follow-up 3.4a.3 (awaiting review); see 4.6. Section 4 records architectural candidates for
+Pentium 233, 3.4a.2 and its band-format follow-up 3.4a.3 (accepted), and the display-depth
+study 3.4a.4 (16 bits done, awaiting review; 8 bits prepared); see 4.6. Section 4 records architectural candidates for
 3.4 (investigation only). No protocol change has been made. Each checkpoint below needs its own authorization. The
 scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
 
@@ -456,6 +457,20 @@ format** (D-101; MASK_STUDY.md §9).
 - The 32-bit band's conversion (about 2.9 ms per band) was the whole loss seen in
   3.4a.2.
 - Output is validated in memory: all cells exact.
+
+3.4a.3 and D-101 were accepted on 2026-12-07. Rendering stays on GDI and DIB sections;
+no software renderer.
+
+**3.4a.4 (2026-12-07, 16 bits done, awaiting review): display depths** (D-102;
+MASK_STUDY.md §10–11).
+- **The program detects the display's format from its raw pixels.** The Pentium 233 at
+  16 bits is 5-6-5.
+- **Native 5-6-5 2-bpp composition** is exact and costs the same as 1-bpp (2.28 against
+  2.27–2.33 ms per band). RGB555 is faster than both there (1.90–1.95 ms).
+- **1-bpp with a plain brush is non-uniform at 16 bits**, consistent with dithering.
+  The nearest-colour brush is untested at 16 bits.
+- **8 bits per pixel** is prepared with the same executable. It runs after the operator
+  changes the display mode and confirms.
 
 Checkpoint 3.4 itself (specification, extraction pass, client integration) is not
 started. The protocol extension is not implemented.

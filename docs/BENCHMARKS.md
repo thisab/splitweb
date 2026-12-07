@@ -1155,3 +1155,39 @@ The shared configurations agree with 3.4a.2 within about 1 %. Details:
   - bands of 30 720 bytes;
   - heap peak 678 KB;
   - at most 21 GDI objects alive, none left at exit.
+
+## Study 3.4a.4: masks at 16 bits per pixel on the Pentium 233 (D-102), 2026-12-07
+
+**Program and run:**
+- `MASKDEPTH.EXE` (`spikes/m2/maskbench/maskdepth.c`), with the same `MASKS.PAK`, page and
+  16-row bands as 3.4a.2 and 3.4a.3;
+- display set to 16 bits per pixel by the operator; the program detected **5-6-5**
+  from the raw pixels;
+- one W9xRunner job, 56.5 s, exit code 0, one 5.4 KB summary.
+
+Details: `docs/m2/MASK_STUDY.md` §10.
+
+µs per band, totals (median of 3 passes); the Pentium III and 24-bit columns come from
+the earlier studies:
+
+| | Pentium III, 32 bpp | Pentium 233, 24 bpp | Pentium 233, 16 bpp |
+|---|---|---|---|
+| empty band | 16 | 2 275 | 1 500 |
+| RGB555 | 196 | 3 372 | 1 947 |
+| 1-bpp | 134 | 3 120 | 2 332 |
+| 2-bpp in a DIB band of the display's format | 144 | 3 031 | 2 280 |
+| 2-bpp in a 32-bit DIB band | 144 | 6 115 | 3 919 |
+
+- **Exactness.** At 16 bits, 2-bpp composed in the display's format (5-6-5) matches
+  `maskcore` bit for bit, and costs the same as 1-bpp.
+- **Speed.** RGB555 is the fastest content at 16 bits: 447 µs per band, against about
+  800 for either mask.
+- **Brushes.** 1-bpp drawn with a plain brush comes out non-uniform at 16 bits, with
+  errors up to 14. This is consistent with brush dithering. A nearest-colour brush is
+  untested at this depth.
+- **Resources:**
+  - bands of 20 480 bytes;
+  - heap peak 632 KB;
+  - at most 19 GDI objects alive, none left at exit.
+
+**8 bits per pixel:** prepared with the same executable, not run yet (§11 of the study).

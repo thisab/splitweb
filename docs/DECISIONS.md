@@ -3135,3 +3135,62 @@ approval.
 
 The gains are modest because the transfer to the display (about 1.95 ms per band)
 dominates. On this machine, 2-bpp is a fidelity gain at no speed cost, not a speed gain.
+
+## D-102 · 2026-12-07 · Mask rendering on GDI and DIB sections; composition in the detected display format (3.4a.4)
+
+**Context.**
+- D-101 left two candidate bands for 2-bpp on Win32: a DIB section in the display's
+  format, and plain memory put with `SetDIBitsToDevice`. The plain-memory band was
+  slightly faster but needs software paths for every item kind.
+- Display depths other than 24 and 32 bits had not been measured.
+- `MASKDEPTH.EXE` measured the Pentium 233 at 16 bits per pixel: one short job, in
+  memory (MASK_STUDY.md §10).
+
+**Decision.**
+
+**Rendering stays on GDI and DIB sections.**
+- Bands are GDI surfaces: a compatible bitmap, or a DIB section in the display's
+  format.
+- RGB555 and 1-bpp are drawn by GDI. 2-bpp is composed in software into the DIB-section
+  band.
+- No software renderer: the plain-memory band is not adopted.
+
+**The composition format comes from the display's detected masks, not its bit count:**
+- 32-bit BGRX, 24-bit BGR, 16-bit 5-6-5 and 16-bit 5-5-5 can compose 2-bpp.
+- Any other format, and 8-bit palettes, declare 1-bpp only, unless §11's measurement
+  shows otherwise.
+
+**1-bpp colours.**
+- A 1-bpp mask is drawn with a colour the display can show exactly.
+- At 16 bits, a plain brush is non-uniform, consistent with dithering by the driver.
+- Which colour selection avoids it (nearest colour, or the colour packed for the
+  display) is still to be measured.
+
+**The mask feature itself is unchanged from D-101:**
+- negotiated;
+- 1-bpp required within it, 2-bpp optional by capability;
+- compact masks, with the colour given when drawn;
+- the composition format internal to the client, independent of the wire format;
+- clients without the feature keep RGB555.
+
+The protocol is unchanged, and checkpoint 3.4 is not started.
+
+**Alternatives.**
+- **A plain-memory band:** 2 189 against 2 280 µs per band at 16 bits (2 885 against
+  3 031 at 24). The gain is in the fill, and it needs software drawing of RGB555 and
+  1-bpp.
+- **Composing in a fixed format (32-bit, or 5-5-5) whatever the display:**
+  - 32-bit costs 1.6 ms more per band at 16 bits, and 3.1 at 24;
+  - 5-5-5 on a 5-6-5 display is nearly as fast, but not exact.
+- **2-bpp only on 24- and 32-bit displays:** at 16 bits, native composition costs the
+  same as 1-bpp and halves the mean error.
+
+**Rationale** (Pentium 233, 16 bits, 5-6-5, µs per band):
+- native 2-bpp: 2 280; 1-bpp: 2 269–2 332; RGB555: 1 900–1 947;
+- 2-bpp in a 24-bit band: 2 548; in a 32-bit band: 3 919;
+- every native composition is bit-exact against `maskcore`;
+- no uncovered pixel changes;
+- 1-bpp with a plain brush: errors up to 14, with 36 % of covered pixels off by more
+  than 8.
+
+At 16 bits, masks save bytes but not drawing time against RGB555.
