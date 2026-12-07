@@ -1079,3 +1079,41 @@ flattened screenshots got them wrong:
 - the host build of the composition core is identical to the Python reference;
 - `MASKBENCH.EXE` imports only Windows 95 functions, and uses nothing beyond the 486
   and 387 instruction sets.
+
+## Study 3.4a.2: mask benchmark on the Pentium 233 (D-100), 2026-12-07
+
+**Machine:**
+- Pentium MMX class, 233 MHz, 64 MB RAM;
+- Windows 98 Lite (4.10.2222 "A"; not a Windows 95 verification);
+- display 1024x768 at **24 bits per pixel**, where the Pentium III ran at 32;
+- timer: QueryPerformanceCounter at 1.19 MHz, 6.7 µs step.
+
+**Runs:** the same `MASKBENCH.EXE` and `MASKS.PAK` as study 3.4a, three runs. Scroll
+medians stay within ±2 %, with three outliers. Details: `docs/m2/MASK_STUDY.md` §6.
+
+**Output:** the fidelity sheets are byte-identical to the Pentium III's.
+
+Scrolling, µs per band (median):
+
+| Machine | Empty | RGB555 | 1-bpp | 2-bpp via copies | 2-bpp in 32-bit DIB band (empty DIB band) | 4-bpp |
+|---|---|---|---|---|---|---|
+| Pentium 233, 24 bpp | 2 288 | 3 363 | 3 109 | 4 349 | 6 077 (5 362) | 4 826 |
+| Pentium III, 32 bpp | 16 | 196 | 134 | 184 | 144 (16) | 284 |
+
+Item content only (minus the empty band of the same kind), Pentium 233 / Pentium III:
+
+| Representation | Pentium 233 | Pentium III |
+|---|---|---|
+| RGB555 | 1 075 µs | 180 µs |
+| 1-bpp | 821 µs | 118 µs |
+| 2-bpp in band | 715 µs | 128 µs |
+| 2-bpp via copies | 2 061 µs | 168 µs |
+| 4-bpp | 2 538 µs | 268 µs |
+
+- **2-bpp:** its composition is the cheapest content on the Pentium 233, but the 32-bit
+  band costs about 3.1 ms per band to convert to the 24-bit display. So as measured,
+  2-bpp is the slowest way to scroll there, and the 3.4a advantage does not hold.
+- **1-bpp** stays faster than RGB555 on both machines.
+- **The display:** a band copy on the Pentium 233 costs about 140 times the Pentium
+  III's, and it dominates scrolling there. A 400-row viewport takes about 57 ms empty,
+  78 ms with 1-bpp masks and 84 ms with RGB555 content.

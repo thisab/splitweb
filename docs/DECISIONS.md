@@ -3024,3 +3024,53 @@ calculated estimate.
 
 Any mask resource or drawing message still needs its own specification in
 PROTOCOL.md and explicit approval.
+
+## D-100 · 2026-12-07 · Reference platforms; mask formats after the Pentium 233 measurements (3.4a.2)
+
+**Context.** A Pentium 233 became available as a physical test machine: Pentium MMX
+class, 64 MB RAM, Windows 98 Lite, flash storage. Study 3.4a's mask benchmark had only
+run on the Pentium III, whose display was at 32 bits per pixel.
+
+**Decision.**
+
+**Reference platforms.**
+- The Pentium 233 is the primary performance reference.
+- The Pentium III remains the secondary performance and functional reference.
+- The instruction baseline stays the 486 (D-064).
+- Windows 98 Lite results are never counted as verified Windows 95 compatibility.
+
+**Benchmarks on the Pentium 233** keep disk writes to a minimum, because a Windows
+error was observed there during benchmarking with disk writes (cause not confirmed):
+- results stay in memory, and one small summary is written at the end;
+- no image dumps or large files;
+- short runs;
+- stop at the first unexpected failure.
+
+**Mask formats for the protocol extension proposal** (refines D-099):
+- **1-bpp coverage mask:** the required baseline.
+- **2-bpp coverage mask:** optional, sent only to clients that declare they compose
+  it. Otherwise the server sends the 1-bpp threshold.
+- **For both:** the colour is given when drawn, masks are shared by content hash, and
+  they come only from genuine coverage of single-coloured content.
+- **Not included:** 4-bpp and dithered masks.
+
+**Alternatives.**
+- Always transmitting 2-bpp and letting clients threshold (D-099): on the primary
+  reference, 2-bpp composition did not pay off as measured, so most clients would
+  receive twice the mask bytes for nothing.
+- 2-bpp only: as measured, 2-bpp scrolled at 6.1 ms per band, against 3.1 ms for 1-bpp
+  and 3.4 ms for RGB555.
+- 1-bpp only: loses the anti-aliased fidelity (mean error 4.9 against 1.7) for clients
+  that can compose it cheaply.
+
+**Rationale.** The same executable and data were used on both machines
+(MASK_STUDY.md §6). The Pentium 233 drew output byte-identical to the Pentium III's.
+- **1-bpp** was the fastest mask content there: 821 µs per band against 1 075 µs for
+  RGB555.
+- **2-bpp composition** was cheaper still (715 µs), but its 32-bit band cost about
+  3.1 ms per band to convert to the 24-bit display.
+- **Composing in the display's own format** may recover the 2-bpp advantage. That is a
+  measurement still to make, with approval, under the storage restriction.
+
+The protocol is unchanged. The extension proposal is to be prepared only with
+approval.

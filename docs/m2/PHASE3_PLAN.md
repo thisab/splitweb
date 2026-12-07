@@ -1,8 +1,8 @@
 # Milestone 2 phase 3: fidelity investigation and checkpoint plan
 
 Status: **plan approved (2026-12-07); checkpoints 3.1 (D-096), 3.2 (D-097) and 3.3
-(D-098) accepted.** Before 3.4, the feasibility study 3.4a (Win32 mask rendering and
-mask extraction) is under way; see 4.6. Section 4 records architectural candidates for
+(D-098) accepted.** Before 3.4: feasibility study 3.4a (accepted) and its repeat on the
+Pentium 233, 3.4a.2 (awaiting review); see 4.6. Section 4 records architectural candidates for
 3.4 (investigation only). No protocol change has been made. Each checkpoint below needs its own authorization. The
 scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
 
@@ -430,6 +430,19 @@ D-099:
 - the recommended representation is a generic coverage mask, 2 bits per pixel as
   transmitted (1 bit for binary content), with its colour given when drawn.
   Clients that cannot compose threshold it.
+
+3.4a was accepted on 2026-12-07.
+
+**3.4a.2 (2026-12-07, awaiting review): the benchmark repeated on the Pentium 233,** now
+the primary performance reference (D-100; MASK_STUDY.md §6–8).
+- The output is identical to the Pentium III's.
+- 1-bpp masks stay faster than RGB555.
+- 2-bpp loses its advantage as measured: its 32-bit band must be converted to the
+  24-bit display.
+- Recommended for the extension proposal: 1-bpp required, 2-bpp optional by client
+  capability; no 4-bpp or dithered masks.
+- A band in the display's own format is the next measurement, if approved, under the
+  machine's storage restriction.
 
 Checkpoint 3.4 itself (specification, extraction pass, client integration) is not
 started.

@@ -1,6 +1,7 @@
 # Study 3.4a: mask extraction and Win32 mask rendering
 
-Status: **feasibility study, 2026-12-07, awaiting review.**
+Status: **feasibility study, 2026-12-07.** 3.4a accepted. 3.4a.2 (repeat on the
+Pentium 233, the primary performance reference; §6) awaits review.
 - Nothing is integrated into the client or the server.
 - The protocol is unchanged.
 - Code: `spikes/m2/maskbench/`. Decision record: D-099.
@@ -169,42 +170,155 @@ single-coloured items (mean of the largest channel error, 0–255 / share above 
 - **Coverage of the measurements:** one fixture page drawn on hardware. Live pages were
   measured for extraction only.
 
-## 5. Recommendation
+## 5. Pentium III recommendation (3.4a, superseded by §7)
 
-A generic **coverage mask** resource, independent of glyphs and of Win32:
-- **Content:** a width and height, 1 or 2 bits of coverage per pixel (4 bits not
-  needed), and rows in a simple fixed layout.
-- **Colour:** given by the drawing operation, not by the resource. The same mask can be
-  drawn in another colour, and identical shapes are shared through the existing
-  content-hash ids.
-- **Source:** only genuine coverage (§2). A server checks that the element is single-
-  coloured, and otherwise keeps the opaque bitmap.
-- **2-bpp as the transmitted depth,** with 1-bpp allowed for content that is already
-  binary. A client that cannot compose can threshold 2-bpp to 1 bit at load. This is
-  cheap and close to the 1-bpp fidelity measured here (`m1` is that threshold). So one
-  format serves both kinds of client, and the server needs no per-client choice.
-- **Win32 client:** 1-bpp through `StretchDIBits` with ROP 0xE20746, with no GDI
-  object per mask. 2-bpp by composition into a DIB-section band, which needs the band
-  to become a DIB section. This and any client integration belong to 3.4, after a
-  specification.
-- **Other clients:**
-  - DOS (VGA or VESA framebuffer, or planar 16-colour modes): a 1-bpp mask is a direct
-    masked write; 2-bpp needs software blending, or a threshold at 8 bits per pixel;
-  - Win16: the monochrome bitmap and ternary ROP path exists in the Windows 3.x GDI,
-    but `CreateDIBSection` does not, so 1-bpp (threshold) is the path there;
-  - Amiga: the blitter's mask channel and minterms draw a 1-bpp mask natively, and
-    2-bpp can be drawn as two thresholded passes or in software.
-- **Not recommended:**
-  - masks inferred from screenshots;
-  - holding a GDI bitmap per mask;
-  - dithering coverage to 1 bit;
-  - a dedicated glyph cache or individual glyph decomposition (PHASE3_PLAN §4.5
-    review).
-- **Separate:** conventional compression of bitmaps (and of masks) stays a separate
-  future candidate.
+The 3.4a recommendation, on Pentium III measurements only:
+- a generic coverage mask, 2 bits per pixel as transmitted, 1 bit for binary content;
+- the colour given by the drawing operation;
+- only genuine coverage;
+- clients that cannot compose threshold 2-bpp to 1 bit.
 
-**Still to specify (3.4, with approval):**
-- the resource and drawing messages, with their cost accounting in the image cache;
-- what a client does with a mask it cannot draw;
-- the server-side extraction pass and its time budget;
-- the client's DIB-section band.
+§6 repeats the benchmark on the Pentium 233, and §7 revises this recommendation.
+
+## 6. Pentium 233 (3.4a.2)
+
+**Machine:**
+- W9xRunner's active target, identified by `SYSINFO.EXE` (read-only; `spikes/m2/maskbench/sysinfo.c`);
+- processor: GenuineIntel family 5 model 4 (Pentium MMX class), one processor, 233 MHz
+  (operator's figure);
+- 64 MB RAM, 21 MB available at the start;
+- Windows 98 Lite, reporting 4.10.2222 "A". This is not a Windows 95 verification;
+- display 1024x768 at **24 bits per pixel**, no palette;
+- timers: QueryPerformanceCounter at 1 193 180 Hz, smallest step 6.7 µs, 7.5 µs per
+  call; GetTickCount steps of 4–5 ms. Every timed block lasts at least 2.7 ms (isolated)
+  or one full page (scroll), so the timer adds under 0.3 %.
+
+**Display difference.** The Pentium III ran at 32 bits per pixel; its resolution was
+not recorded. The display settings of neither machine were changed.
+
+**Runs:**
+- the same `MASKBENCH.EXE` and `MASKS.PAK` as on the Pentium III, byte for byte;
+- three runs, 9 scroll passes in total;
+- the scroll medians stay within ±2 % across runs, with three outliers: one empty
+  DIB-band pass at 43 ms, and one isolated draw each of `rgb` (diagram) and `m1`
+  (diagram) about 40 % high.
+
+**Output correctness:** all seven fidelity sheets are byte-identical to the Pentium
+III's. Every mask cell is identical to the simulation, so the fidelity table of §3
+holds unchanged.
+
+**Scrolling, µs per band (median of 9 passes; Pentium III median of 6 passes):**
+
+| | Empty band | RGB555 | 1-bpp ROP | 1-bpp cached | 2-bpp dithered | 2-bpp via copies | 4-bpp via copies | Empty DIB band | RGB555 in DIB band | 2-bpp in DIB band |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Pentium 233 | 2 288 | 3 363 | 3 109 | 3 087 | 3 128 | 4 349 | 4 826 | 5 362 | 6 441 | 6 077 |
+| Pentium III | 16 | 196 | 134 | 134 | 133 | 184 | 284 | 16 | 201 | 144 |
+
+Item content alone, the band minus the empty band of the same kind:
+
+| | RGB555 | 1-bpp ROP | 2-bpp via copies | 4-bpp via copies | 2-bpp in DIB band |
+|---|---|---|---|---|---|
+| Pentium 233 | 1 075 | 821 | 2 061 | 2 538 | 715 |
+| Pentium III | 180 | 118 | 168 | 268 | 128 |
+| ratio | 6.0 | 7.0 | 12.3 | 9.5 | 5.6 |
+
+**Isolated draws, µs (median of 3 runs):**
+
+| Item | RGB555 | 1-bpp | 2-bpp via copies | 4-bpp |
+|---|---|---|---|---|
+| 304x115 diagram | 5 525 | 2 289 | 12 764 | 15 759 |
+| 215x44 formula | 1 522 | 780 | 3 499 | 4 427 |
+| 20x21 icon | 137 | 183 | 248 | 298 |
+| all 12 items | 15 274 | 7 469 | 35 419 | 43 941 |
+
+**Does the 2-bpp advantage remain? Not as measured.**
+- **Composition itself is the cheapest content:** 715 µs per band, against 1 075 for
+  RGB555 and 821 for 1-bpp.
+- **The band format undoes it.** The benchmark's DIB-section band is 32-bit. On a 24-bit
+  display, copying it to the window costs about 3.1 ms more per band than a compatible
+  band (empty DIB band 5 362 µs against 2 288). So 2-bpp in the DIB band ends up the
+  slowest way to scroll: 6.1 ms per band, against 3.1–3.4 ms.
+- **The copy path has the same problem.** `m2` and `m4` copy band rows into a 32-bit
+  work area and back, which converts twice. On the Pentium 233, `m2` costs 1.9 (scroll
+  content) to 2.3 (isolated draws) times RGB555, against 0.9–1.1 times on the
+  Pentium III.
+- On the Pentium III's 32-bit display no conversion is needed, which is why 2-bpp looked
+  close to 1-bpp there.
+
+**A band in the display's own format** (24-bit here, 16-bit on other cards) would avoid
+the conversion. Composition would then cost about the empty band plus 0.7 ms (an
+estimate from these numbers, not measured). It needs composition code for each pixel
+format, and 8-bit palette displays still could not compose. A benchmark variant would
+measure it; it is not run, pending approval (§8).
+
+**On the Pentium 233, the display dominates scrolling.**
+- An empty band (clear 640x16 and copy to the window) costs 2.3 ms, against 16 µs on the
+  Pentium III: about 140 times more. Content costs only 6–12 times more.
+- A 400-row viewport therefore takes about 57 ms empty, 84 ms with RGB555 content and
+  78 ms with 1-bpp masks.
+- **Masks save storage and wire bytes on this machine more than drawing time.**
+
+**Temporary memory and GDI resources:** unchanged from §3.
+- Work area 19 KB, DIB band 40 KB.
+- 4 290 brushes created and deleted per run, at most 23 GDI objects alive.
+- The benchmark ran within the 21 MB that were free.
+
+## 7. Recommendation for the protocol extension proposal
+
+**Formats to include:**
+- **1-bpp coverage mask: the required baseline.**
+  - It is the fastest way to draw these items on both reference machines (content 821
+    against 1 075 µs per band for RGB555 on the Pentium 233).
+  - Its storage is 6.6 % of RGB555.
+  - It is drawn natively by the Windows 95 GDI (`StretchDIBits` with ROP 0xE20746, no
+    GDI object per mask), by Windows 3.x GDI, by DOS framebuffers and by the Amiga
+    blitter.
+  - Fidelity: mean error 4.9 against 1.7 for 2-bpp, the same over any background.
+- **2-bpp coverage mask: optional, by client capability.**
+  - It is the most faithful affordable depth: no pixel off by more than 48.
+  - It is worth drawing only where composition runs in the display's own pixel format.
+  - A client declares that it composes 2-bpp; otherwise the server sends the 1-bpp
+    threshold. A slow client is then never sent bytes it would throw away. This
+    replaces the 3.4a idea of always transmitting 2-bpp and letting clients threshold.
+  - The Win32 client does not enable it until a native-format band has been measured
+    on the Pentium 233.
+- **Common rules for both:**
+  - the colour is given by the drawing operation;
+  - masks are shared by content-hash ids;
+  - they are made only from genuine coverage (§2), and only for single-coloured
+    content. Other content stays RGB555 opaque.
+
+**Not to include:**
+- 4-bpp: composition costs more than 2-bpp, and its fidelity gain (0.4 against 1.7) is
+  not visible at these sizes;
+- dithered 2-to-1-bit masks;
+- inferred masks;
+- a GDI bitmap held per mask;
+- a glyph cache or glyph decomposition;
+- the Symbol font.
+
+Conventional compression stays a separate candidate.
+
+**For the specification (with approval, before any implementation):**
+- the resource and drawing messages, and their image-cache accounting;
+- the capability flag for 2-bpp;
+- the server's extraction pass and its time budget;
+- what a client does with a mask it cannot draw.
+
+## 8. Benchmarking on the Pentium 233
+
+**Storage.** The machine uses flash storage. A Windows error was observed during
+benchmarking with disk writes; its cause is not confirmed. The 3.4a.2 runs were made
+before this was known: one run wrote 18.4 MB of BMP sheets, and the log is flushed
+after every line. Further runs there should:
+- keep results in memory, and write one small summary at the end;
+- write no sheets: output correctness is already established by the byte-identical
+  sheets above;
+- stay short.
+
+`MASKBENCH.EXE` is not to be rerun there unchanged.
+
+**Proposed next measurement, if approved:**
+- a variant of the benchmark with a band in the display's own format;
+- buffered summary output only;
+- a few short runs.
