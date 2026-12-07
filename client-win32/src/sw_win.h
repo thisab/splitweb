@@ -43,8 +43,6 @@
 #define ID_ADDR     105
 #define ID_GO       106
 #define ID_STATUS   107
-#define ID_DLTEXT   108
-#define ID_DLCANCEL 109
 #define ID_NEXTDOC  120   /* local fixtures: next document of the stream */
 #define ID_FOCUS    121   /* focus the address bar */
 #define ID_SETTINGS 122   /* Settings, Connection... */
@@ -86,7 +84,7 @@ typedef struct sww_transport {
 
 typedef struct sww_app {
     HINSTANCE inst;
-    HWND frame, view, addr, status, back, fwd, reload, stop, go, dltext, dlcancel;
+    HWND frame, view, addr, status, back, fwd, reload, stop, go;
     HFONT ui_font;
     int ui_h, bar_h, status_h;
     HACCEL acc;
@@ -200,6 +198,18 @@ void dl_shutdown(void);
 const char *dl_suggested(void);
 const char *dl_lost_note(void);
 int dl_active(void);
+/* dlwin.c: the download progress window */
+void dlw_open(const char *name, const char *dest);
+void dlw_progress(unsigned long got, int known, unsigned long size, const char *state);
+void dlw_final(const char *text);
+void dlw_cancelling(void);
+int dlw_message(MSG *msg);
+void dlw_destroy(void);
+void dlw_shutdown(void);
+void dlw_text(char *out, int cap);
+void dlw_test_close(int answer_yes);
+int dlw_test_running(void);
+void dlw_test_press(void);
 void net_click(const sw_hit *hit, sw_u32 revision);
 void net_resized(void);
 void net_pong(sw_u32 token);

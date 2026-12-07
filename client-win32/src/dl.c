@@ -80,32 +80,17 @@ const char *dl_suggested(void)
 
 /* ------------------------------------------------------------ display */
 
-static void area(int show)
-{
-    if ((IsWindowVisible(G.dltext) != 0) == (show != 0))
-        return;
-    ShowWindow(G.dltext, show ? SW_SHOW : SW_HIDE);
-    ShowWindow(G.dlcancel, show ? SW_SHOW : SW_HIDE);
-    sww_layout();
-}
-
 static void show(int now)
 {
-    char t[300];
     if (!now && GetTickCount() - D.t_shown < SHOW_MS)
         return;
     D.t_shown = GetTickCount();
-    if (D.phase == P_OFFERED)
-        wsprintfA(t, "%s: waiting for a destination", D.name);
-    else if (D.phase == P_CANCELLING)
-        wsprintfA(t, "%s: cancelling", D.name);
-    else if (D.size_known && D.size >= 100UL)
-        wsprintfA(t, "%s: %lu of %lu KiB (%lu%%)", D.name, D.written / 1024UL, D.size / 1024UL,
-                  D.written / (D.size / 100UL));
-    else
-        wsprintfA(t, "%s: %lu KiB", D.name, D.written / 1024UL);
-    SetWindowTextA(G.dltext, t);
-    EnableWindow(G.dlcancel, D.phase == P_ACTIVE || (D.phase == P_OFFERED && D.owe_accept));
+    if (D.phase == P_ACTIVE)
+        dlw_progress(D.written, D.size_known, D.size, "Downloading ...");
+    else if (D.phase == P_CANCELLING) {
+        dlw_progress(D.written, D.size_known, D.size, D.user_cancel ? "Cancelling ..." : "Stopping ...");
+        dlw_cancelling();
+    }
 }
 
 void dl_tick(void)
@@ -114,12 +99,16 @@ void dl_tick(void)
         show(0);
 }
 
-/* The download is over on this side: the area goes, the script may go on. */
+/* The download is over on this side: the window keeps the final state
+   (the status strip's text), the script may go on. */
 static void done(void)
 {
+    if (D.phase == P_ACTIVE || D.phase == P_CANCELLING) {
+        dlw_progress(D.written, D.size_known, D.size, "");
+        dlw_final(G.status_text);
+    }
     D.phase = P_NONE;
     D.owe_accept = D.owe_cancel = 0;
-    area(0);
     G.net_events++;
     script_kick();
 }
@@ -363,7 +352,6 @@ void dl_offer(const sw_msg_download_offer *m)
         sww_status("The server offers %s (%lu bytes) from %s.", D.name, D.size, D.url);
     else
         sww_status("The server offers %s (size unknown) from %s.", D.name, D.url);
-    area(1);
     show(1);
     PostMessageA(G.frame, WM_APP_DLOFFER, 0, 0);
 }
@@ -453,6 +441,7 @@ void dl_choose(void)
              D.dest_existed ? " (replacing a file)" : "");
     sww_status("Downloading %s to %s ...", D.name, D.dest);
     D.phase = P_ACTIVE;
+    dlw_open(D.name, D.dest);
     send_accept();
     show(1);
 }
@@ -535,9 +524,13 @@ void dl_closed(void)
     }
     close_file();
     log_line("download %lu: ended by the closed connection", (unsigned long)D.id);
+    if (D.phase == P_ACTIVE || D.phase == P_CANCELLING) {
+        dlw_progress(D.written, D.size_known, D.size, "");
+        dlw_final(lost[0] ? lost : D.user_cancel ? "The download was cancelled; the connection then closed."
+                  : "The connection closed.");
+    }
     D.phase = P_NONE;
     D.owe_accept = D.owe_cancel = 0;
-    area(0);
 }
 
 /* The Cancel button: only the partial file this download created is deleted. */
@@ -556,6 +549,7 @@ void dl_cancel_user(void)
 void dl_shutdown(void)
 {
     dl_closed();
+    dlw_shutdown();
     if (cd_dll)
         FreeLibrary(cd_dll);
     cd_dll = 0;

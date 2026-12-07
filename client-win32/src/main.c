@@ -309,7 +309,7 @@ static int text_width(const char *s)
 void sww_layout(void)
 {
     RECT rc;
-    int x = 4, y = 3, h, wgo, cw, ch, i, dlw;
+    int x = 4, y = 3, h, wgo, cw, ch, i;
     HWND btn[4];
     const char *lbl[4] = { "Back", "Forward", "Reload", "Stop" };
     GetClientRect(G.frame, &rc);
@@ -330,13 +330,7 @@ void sww_layout(void)
     MoveWindow(G.go, cw - wgo - 4, y, wgo, h, TRUE);
     MoveWindow(G.view, 0, G.bar_h, cw, ch - G.bar_h - G.status_h > 1 ? ch - G.bar_h - G.status_h : 1,
                TRUE);
-    dlw = IsWindowVisible(G.dltext) ? 240 : 0;
-    MoveWindow(G.status, 4, ch - G.status_h + 2, cw - 8 - dlw, G.status_h - 4, TRUE);
-    if (dlw) {
-        int cancel = text_width("Cancel") + 16;
-        MoveWindow(G.dltext, cw - dlw, ch - G.status_h + 2, dlw - cancel - 8, G.status_h - 4, TRUE);
-        MoveWindow(G.dlcancel, cw - cancel - 4, ch - G.status_h + 1, cancel, G.status_h - 2, TRUE);
-    }
+    MoveWindow(G.status, 4, ch - G.status_h + 2, cw - 8, G.status_h - 4, TRUE);
 }
 
 static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -359,13 +353,6 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
                                  WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | WS_CLIPSIBLINGS,
                                  0, 0, 10, 10, h, NULL, G.inst, NULL);
         G.status = control("STATIC", "", SS_LEFTNOWORDWRAP | SS_NOPREFIX, ID_STATUS);
-        /* the download area of phase C: present, hidden */
-        G.dltext = CreateWindowExA(0, "STATIC", "", WS_CHILD | SS_LEFTNOWORDWRAP | SS_NOPREFIX,
-                                   0, 0, 10, 10, h, (HMENU)ID_DLTEXT, G.inst, NULL);
-        G.dlcancel = CreateWindowExA(0, "BUTTON", "Cancel", WS_CHILD | BS_PUSHBUTTON,
-                                     0, 0, 10, 10, h, (HMENU)ID_DLCANCEL, G.inst, NULL);
-        SendMessageA(G.dltext, WM_SETFONT, (WPARAM)G.ui_font, 0);
-        SendMessageA(G.dlcancel, WM_SETFONT, (WPARAM)G.ui_font, 0);
         if (!G.back || !G.addr || !G.view || !G.status)
             return -1;
         return 0;
@@ -427,10 +414,6 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         case ID_NEXTDOC:
             doc_next();
-            return 0;
-        case ID_DLCANCEL:
-            dl_cancel_user();
-            SetFocus(G.view);
             return 0;
         case ID_SETTINGS:
             settings_open();
@@ -646,6 +629,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     }
 
     while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+        if (dlw_message(&msg))
+            continue;               /* the download window's keyboard */
         /* Esc belongs to the address bar while it has the focus */
         if (G.acc && !(msg.hwnd == G.addr && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE)
             && TranslateAcceleratorA(G.frame, G.acc, &msg))

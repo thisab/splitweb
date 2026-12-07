@@ -33,6 +33,9 @@ Writes, next to the fixtures of gen_scenes.py:
             Splitweb server, no answer (192.0.2.1, a documentation address), a name
             that does not resolve, correction without restarting, a change during a
             download, local fixture mode and back; it ends on port P+1;
+- NP.TXT    the download progress window: a completed download and its final state,
+            closing while running (kept), the browser used meanwhile, Cancel in the
+            window, a size not announced (no percentage), a failure on the server;
 - NK2.TXT   a new start with the INI file NK saved (collect it): the settings persist.
 
 The server's address is given at generation time (default 127.0.0.1) and is written
@@ -242,6 +245,28 @@ def main():
           got("BIG.BIN", 100000000), "delete BIG.BIN", "nofile BIG.BIN.part", "netstats", "disconnect",
           "mem end", "quit"]
 
+    # the download progress window (C1): numbers, close while running, Cancel, final states
+    np_ = ["info", f"size {VW} {VH}", "mem start", "type scene.invalid/page", "wait 30", "netstate ready",
+           "dlwin none",
+           # complete, size known: the final state stays, Close closes the window
+           "dl save P1.BIN", f"go {dl}/size/100000", "wait 60", got("P1.BIN", 100000),
+           "dlwin P1.BIN", "dlwin 100 000 of 100 000 bytes (100%)", "dlwin Downloaded", "dlwin Close|",
+           "dlwin press", "dlwin none",
+           # running: closing asks (test answer No: nothing changes), the browser stays usable,
+           # then the window's Cancel cancels and deletes the partial file
+           "dl save P2.BIN", f"go {dl}/size/30000000", "sleep 700", "dlwin running", "dlwin of 30 000 000 bytes",
+           "dlwin Downloading", "dlwin Cancel|", "dlwin close no", "dlwin running",
+           f"go {rects}", "wait 30", f"address {rects}", "dlwin running",
+           "dlwin press", "wait 60", "nofile P2.BIN", "nofile P2.BIN.part", "dlwin was cancelled",
+           "dlwin Close|",
+           # size not announced: no percentage; the close question answered Yes cancels
+           "dl save P3.BIN", f"go {dl}/unknown/30000000", "sleep 700", "dlwin size not announced",
+           "dlwin close yes", "wait 60", "nofile P3.BIN.part", "dlwin was cancelled",
+           # failed on the server: the partial file is kept, and the window says so
+           "dl save P4.BIN", f"go {dl}/fail/3000", "wait 60", got("P4.BIN.part", 3000), "dlwin failed",
+           "dlwin 3 000 of 6 000 bytes (50%)", "dlwin press", "dlwin none",
+           "mem end", "netstats", "disconnect", "quit"]
+
     srv, p0, p1, p2 = a.server, a.port, a.port + 1, a.port + 2
     nk = ["info", f"size {VW} {VH}", "mem start", "type scene.invalid/page", "wait 30", "netstate ready",
           f"endpoint {srv} {p0}",
@@ -279,7 +304,7 @@ def main():
            f"address {page}", "disconnect", "quit"]
 
     for name, lines in (("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
-                        ("NB.TXT", nb), ("NC.TXT", nc), ("NV.TXT", nv), ("ND.TXT", nd), ("NL.TXT", nl)):
+                        ("NB.TXT", nb), ("NC.TXT", nc), ("NV.TXT", nv), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_)):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     (out / "NPROBES.JSN").write_text(json.dumps(nprobes, indent=1))
     print(f"network files in {out}: server {a.server}:{a.port}; {len(nprobes)} probed shots")

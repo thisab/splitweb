@@ -40,10 +40,10 @@ WIN95 = {
     "USER32.DLL": """
         AppendMenuA BeginPaint CallWindowProcA CharUpperA ClientToScreen CreateAcceleratorTableA CreateMenu
         CreatePopupMenu CreateWindowExA
-        DefWindowProcA DestroyAcceleratorTable DestroyWindow DialogBoxIndirectParamA DispatchMessageA EnableWindow
+        CreateDialogIndirectParamA DefWindowProcA DestroyAcceleratorTable DestroyWindow DialogBoxIndirectParamA DispatchMessageA EnableWindow
         EndDialog GetDlgItemTextA MessageBeep SendDlgItemMessageA SetDlgItemTextA
         EndPaint GetClientRect GetDC GetDlgItem GetForegroundWindow GetLastActivePopup GetMessageA GetQueueStatus GetUpdateRect GetUpdateRgn GetScrollInfo
-        GetSystemMetrics GetWindowRect GetWindowTextA IntersectRect InvalidateRect IsWindowEnabled IsWindowVisible KillTimer
+        GetSystemMetrics GetWindowRect GetWindowTextA IntersectRect InvalidateRect IsDialogMessageA IsWindowEnabled IsWindowVisible KillTimer
         LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
         RegisterClassA ReleaseDC ScrollDC ScrollWindowEx SendMessageA SetFocus SetCursorPos SetScrollInfo SetTimer
         SetWindowLongA SetWindowPos SetWindowTextA ShowWindow TranslateAcceleratorA

@@ -20,7 +20,7 @@ B       = build
 PYTHON ?= python3
 SW_SERVER ?= 127.0.0.1
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode
-APPSRC  = main doc view draw test net dl dlname settings cfgcheck
+APPSRC  = main doc view draw test net dl dlwin dlname settings cfgcheck
 HOSTCC ?= cc
 LIBFL   = -q -bt=nt -4r -fpc -ox -za -wx -we -I$(LIBDIR)/include
 APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc

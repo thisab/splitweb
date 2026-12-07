@@ -1038,6 +1038,24 @@ static void run(char *line)
             log_line("inikey: %s=%s", k ? k : "", got);
             fail("inikey: not the expected value");
         }
+    } else if (!lstrcmpA(cmd, "dlwin")) {
+        /* dlwin none | dlwin running | dlwin press (Cancel or Close) | dlwin close yes|no | dlwin TEXT (in the window's texts) */
+        static char t[SWW_URL_MAX + 600];
+        dlw_text(t, sizeof(t));
+        log_line("dlwin: %s", t[0] ? t : "(no window)");
+        if (!lstrcmpA(p, "none")) {
+            if (t[0])
+                fail("dlwin: a download window is shown");
+        } else if (!lstrcmpA(p, "running")) {
+            if (!dlw_test_running())
+                fail("dlwin: no running download window");
+        } else if (!lstrcmpA(p, "press")) {
+            dlw_test_press();
+        } else if (!strncmp(p, "close ", 6)) {
+            dlw_test_close(!lstrcmpA(p + 6, "yes"));
+        } else if (!t[0] || !strstr(t, p)) {
+            fail("dlwin: the download window does not show the expected text");
+        }
     } else if (!lstrcmpA(cmd, "endpoint")) {
         char *h = word(&p);
         long port = num(&p);
