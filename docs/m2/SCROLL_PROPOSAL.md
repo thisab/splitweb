@@ -1,7 +1,8 @@
 # Proposal: scroll position and same-document fragments (protocol 1.2)
 
-Status: **proposal, awaiting review**. Nothing here is implemented, and `PROTOCOL.md` is
-unchanged. After approval the text moves into `PROTOCOL.md`, with test vectors in
+Status: **superseded by `PROTOCOL_1_2.md`** (the protocol 1.2 specification candidate,
+D-106), which is the text under review. Kept as the record of the proposal. Nothing here
+is implemented, and `PROTOCOL.md` is unchanged. After approval the text moves into `PROTOCOL.md`, with test vectors in
 `protocol/vectors/`, before any code (AGENTS.md).
 
 ## 1. Problem

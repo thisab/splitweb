@@ -3370,3 +3370,68 @@ needs no protocol change.
 - the driver's levels are not bit replication. A client therefore asks the device
   rather than computing the displayable colour itself.
 
+## D-106 · 2026-12-07 · Protocol 1.2 specification candidate: scroll position and coverage masks
+
+**Context.**
+- The scroll-position proposal (`docs/m2/SCROLL_PROPOSAL.md`) and the mask proposal
+  (`docs/m2/MASK_PROPOSAL.md`, from the closed study, D-105) were reviewed.
+- The review answered the mask proposal's five questions.
+- It asked for one consolidated 1.2 candidate, explicit on negotiation, layout,
+  validation, placement, storage, display changes and compatibility, with platform
+  details kept out of the normative text.
+
+**Decision.** The candidate is `docs/m2/PROTOCOL_1_2.md`. It supersedes both proposals.
+It is not frozen, and `PROTOCOL.md` still defines 1.1.
+
+**Scope and negotiation:**
+- 1.2 adds SCROLL_POSITION (8), MASKS (9) and MASKS_2BPP (10).
+- They are optional and independently negotiated. 10 requires 9, and a missing
+  dependency is a violation in `HELLO` or `HELLO_ACK`.
+- A session that enables none of them behaves exactly as 1.1.
+
+**Identifiers.** Features 8–10, formats MASK1 (8) and MASK2 (9), and opcodes `SCROLL_TO`
+(`0x0208`) and `DRAW_MASK` (`0x0306`). They were accepted after a check of the complete
+registry, which found no collision. One test uses `0x0306` as an unknown opcode and must
+change when the vectors are added.
+
+**Drawing semantics:**
+- The reference coverage weights are exactly 0, 1/3, 2/3 and 1, with explicit integer
+  rounding.
+- Partial coverage may deviate from the reference by one native display quantization
+  level per colour component.
+- Zero coverage leaves the destination unchanged. Full coverage equals a solid fill of
+  the colour exactly.
+
+**Server policy, not protocol:**
+- The 1-bpp coverage threshold.
+- The choice between masks and pixel images. Masks are preferred where they help, never
+  required.
+
+**Platform independence.** The normative text is platform-independent. GDI, DIB
+sections, palette realization and which displays may list which feature belong to the
+client profiles (`docs/clients/win32.md`, "Protocol 1.2").
+
+**Implementation order**, one checkpoint each (ROADMAP, "Protocol 1.2"):
+1. the client palette correction 2.5e, with no protocol change;
+2. the specification freeze, with vectors 37–57;
+3. scroll position;
+4. compact masks;
+5. mathematical rendering (3.4).
+
+**Alternatives.**
+- **One feature for scroll and masks together:** couples unrelated client abilities. A
+  client that cannot blend would lose scroll positioning.
+- **Making the threshold or mask use normative:** constrains servers without improving
+  interoperability. Clients must handle both resource kinds either way.
+- **Exact equality for partial coverage:** not achievable through display drivers
+  whose levels are not bit replication (D-105).
+- **Unbounded tolerance:** makes partial coverage untestable.
+- **Renegotiation after a display change:** no 1.2 message for it. The client
+  reconnects, and may use a degraded rule for MASK2 until then.
+
+**Rationale.**
+- The features are independent because they serve different needs and fail
+  differently.
+- The exact weights and one-level tolerance give a reference renderer an exact answer,
+  and let real drivers conform.
+- The freeze waits for the review points listed in the candidate's §11.
