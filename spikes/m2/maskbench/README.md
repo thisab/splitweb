@@ -89,7 +89,7 @@ WATCOM=<openwatcom> PATH=<openwatcom>/binl64:$PATH make check
 ```
 
 `MASKDEP.EXE` likewise needs only `MASKS.PAK`; about 56 s on the Pentium 233 at 16 bits.
-`MASKPAL.EXE` too; about 27 s on the Pentium 233 at 8 bits.
+`MASKPAL.EXE` too; about 27 s on the Pentium 233 at 8 bits, 41 s at 16 bits.
 `MASKB24.EXE` needs only `MASKS.PAK` in its working directory and runs for about 50 s on
 the Pentium 233. `MASKBENCH.EXE` reads and writes only its working directory. It opens a 640x400 window
 and runs for about 3 seconds on a Pentium III.

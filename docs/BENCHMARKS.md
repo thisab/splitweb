@@ -1260,6 +1260,22 @@ Details: `docs/m2/MASK_STUDY.md` §13.
   - heap peak 669 KB;
   - at most 12 GDI objects alive, none left at exit.
 
-**16 bits:** a brush colour test is prepared in the same executable, not run (§14 of the
-study).
+### 16 bits per pixel: brush colours (D-105)
+
+**Run:**
+- the same executable, on the Pentium 233 set back to 16 bits (5-6-5 detected);
+- one W9xRunner job, 41 s, exit code 0, one 6 KB summary, 0 validation failures.
+
+1-bpp masks, totals in µs per band (compatible bitmap / 5-6-5 DIB band); 64 115 covered
+pixels:
+
+| Brush colour | compatible bitmap | 5-6-5 DIB | uneven pixels | largest / mean error |
+|---|---|---|---|---|
+| plain | 2 319 | 2 298 | 16 360 | 14 / 6.6 |
+| `GetNearestColor` | 2 280 | 2 263 | 0 | 10 / 5.7 |
+| snapped, bit replication | 2 314 | 2 298 | 34 135 | 14 / 8.9 |
+| snapped, zero low bits | 2 273 | 2 246 | 0 | 14 / 10.8 |
+
+The empty band was 1 499 and 1 490. Details: `docs/m2/MASK_STUDY.md` §14. The study's
+consolidated table is in §15.
 

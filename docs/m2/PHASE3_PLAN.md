@@ -4,8 +4,10 @@ Status: **plan approved (2026-12-07); checkpoints 3.1 (D-096), 3.2 (D-097) and 3
 (D-098) accepted.** Before 3.4: feasibility study 3.4a (accepted) and its repeat on the
 Pentium 233, 3.4a.2 and its band-format follow-up 3.4a.3 (accepted), and the display-depth
 study 3.4a.4 (16 bits accepted, D-102; 8 bits accepted in principle, D-103), and
-3.4a.5 (palettes, PAL8 and brush colours at 8 bits done, D-104, awaiting review; the
-16-bit brush test prepared); see 4.6. Section 4 records architectural candidates for
+3.4a.5 (palettes, PAL8 and brush colours: 8 bits accepted, D-104; 16 bits done,
+D-105). **The study is closed** (MASK_STUDY.md §15); the protocol extension is proposed
+in `MASK_PROPOSAL.md`, awaiting review. The client's 8-bit palette management is a
+separate checkpoint (ROADMAP 2.5e). See 4.6. Section 4 records architectural candidates for
 3.4 (investigation only). No protocol change has been made. Each checkpoint below needs its own authorization. The
 scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
 
@@ -497,8 +499,14 @@ MASK_STUDY.md §10–12).
   uniform on the compatible bitmap, 1.48 ms per band.
   - Plain brushes are dithered, even of an exact palette colour.
   - The 8-bit DIB band of D-103 is exact too but 0.2 ms slower, and is replaced.
-- **The 16-bit brush colour test** is prepared in the same executable. It runs after the
-  operator sets the display back to 16 bits.
+- **16 bits** (D-105): `GetNearestColor` gives uniform 1-bpp colour with the smallest
+  error. Plain brushes and colours snapped by bit replication are dithered.
+
+**Study closed (2026-12-07).**
+- The consolidated findings are in MASK_STUDY.md §15.
+- The exact protocol proposal (negotiation, MASK1/MASK2 resources, storage accounting,
+  `DRAW_MASK` semantics, compatibility, vectors) is `MASK_PROPOSAL.md`. It is for
+  review, not implemented.
 
 Checkpoint 3.4 itself (specification, extraction pass, client integration) is not
 started. The protocol extension is not implemented.

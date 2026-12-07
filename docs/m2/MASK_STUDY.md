@@ -804,7 +804,7 @@ implemented):
 5. **The 1-bpp colour is a colour the band can show exactly**, chosen by the client:
    - at 8 bits, a `PALETTERGB` brush, or a `PALETTEINDEX` brush with the index looked
      up once and cached (§13);
-   - at 16 bits, the colour packed to the band's format (to be confirmed by §14).
+   - at 16 bits, the colour `GetNearestColor` returns for the band (§14).
 
    A plain brush is not relied on at 16 or 8 bits. At 8 bits it is dithered even for
    an exact palette colour.
@@ -824,7 +824,7 @@ implemented):
 
 **Open before the specification:**
 - PAL8 against RGB555 at 8 bits, and palette-index brushes: measured (§13);
-- the 1-bpp colour selection at 16 bits: prepared (§14), not run;
+- the 1-bpp colour selection at 16 bits: measured (§14): `GetNearestColor`;
 - a 5-5-5 display, Windows 95 and the 486 baseline: deferred.
 
 ## 13. Palettes, PAL8 and brush colours at 8 bits (3.4a.5)
@@ -998,22 +998,106 @@ No mask method changed an uncovered pixel.
   Real background behaviour (`WM_PALETTECHANGED`) was not exercised.
 - Brush and index caching are estimated, not measured.
 
-## 14. 16 bits: brush colour test (3.4a.5), prepared, not run
+## 14. 16 bits: brush colours (3.4a.5)
 
-`MASKPAL.EXE` selects a minimal 16-bit set from the detected display. It draws 1-bpp
-masks on the compatible bitmap and on a DIB band in the detected format (5-6-5 or
-5-5-5), with four brush colours:
+**Run:**
+- the same `MASKPAL.EXE`, which selected its 16-bit set from the detected 5-6-5
+  display;
+- the display set back to 16 bits by the operator;
+- one W9xRunner job: 41 s, exit code 0, one 6 KB summary, 0 validation failures.
+
+**What was compared.** 1-bpp masks drawn on the compatible bitmap and on a 5-6-5 DIB
+band, with four brush colours:
 - the item's colour as given (plain);
-- `GetNearestColor`;
-- the colour cut to the display's levels and widened by bit replication;
-- cut with zero low bits.
+- `GetNearestColor` of it;
+- the colour cut to 5-6-5 levels and widened by bit replication (`k << 3 | k >> 2`);
+- the colour cut with zero low bits (`k << 3`).
 
-The validation reports, per method:
-- covered pixels unlike the cell's first (dithering);
-- covered pixels whose word differs from the colour's word packed by truncation;
-- the error against the item's colour.
+**Results** (60 cells, 64 115 covered pixels; µs per band, totals). "Word ≠ truncation"
+counts covered pixels whose 16-bit word differs from the colour packed by truncation.
+Errors are against the item's colour, reading words back by bit replication, so they
+are approximate to one level.
 
-It shows which colour choice, if any, a 16-bit driver draws without dithering. It runs
-only after the display is set back to 16 bits by the operator. It is one job, writing
-one summary.
+| Brush colour | uneven pixels | word ≠ truncation | largest / mean error | total, compatible bitmap | total, 5-6-5 DIB |
+|---|---|---|---|---|---|
+| plain | 16 360 (25.5 %) | 33 100 | 14 / 6.6 | 2 319 | 2 298 |
+| **`GetNearestColor`** | **0** | 25 335 | **10 / 5.7** | 2 280 | 2 263 |
+| replication snap | 34 135 (53.2 %) | 53 385 | 14 / 8.9 | 2 314 | 2 298 |
+| shift snap | 0 | 64 115 (all) | 14 / 10.8 | 2 273 | 2 246 |
 
+The empty band was 1 499 and 1 490. Both bands gave identical validation results. No
+uncovered pixel changed.
+
+**Findings:**
+- **`GetNearestColor` prevents dithering**, on both bands, with the smallest error. It is
+  the device's own answer, so it is the colour to use.
+- **The driver's 16-bit levels are not bit replication.**
+  - Colours snapped by replication are dithered more than plain ones.
+  - The device's nearest colours pack to a different word than truncation in 40 % of
+    pixels, which points to rounding rather than truncation.
+  - A client must not compute the displayable colour itself.
+- **Shift-snapped colours are drawn solid, but at the wrong level.** Every pixel's word
+  differs from truncation, and the error is the largest. They are not a substitute.
+- **Speed is not affected:**
+  - a dithered brush costs about 40 µs more per band;
+  - one `GetNearestColor` per draw is within noise (2 280 against 2 273). Cached per
+    colour it costs nothing.
+- **Consequence for 2-bpp composition (D-102).** Software composition packs the full
+  colour by truncation. GDI draws the same colour (1-bpp masks, `RECT` fills, text) at
+  the device's nearest level, which can be one level away.
+  - To keep fully covered mask pixels identical to GDI's solid colour, the client takes
+    the solid colour's pixel word from the device. One way is to draw one pixel of the
+    `GetNearestColor` colour and read its word, once per colour.
+  - It then blends partial pixels from that word.
+  - The study's bit-exactness checks (§10) were against maskcore's own model. They are
+    unaffected.
+
+## 15. Consolidated findings and closure of the study
+
+Study 3.4a ran from 2026-12-07, in six steps (3.4a to 3.4a.5, D-099 to D-105). Every
+hardware run was one short job writing one summary, validated in memory, with no failure:
+- the Pentium III at 32 bits;
+- the Pentium 233 at 24, 16 and 8 bits.
+
+**Totals in µs per band** (16-row bands of the same mask-dense page):
+
+| | P3, 32 bpp | P233, 24 bpp | P233, 16 bpp | P233, 8 bpp |
+|---|---|---|---|---|
+| empty band | 16 | 2 275 | 1 490–1 500 | 641–643 |
+| RGB555 | 196 | 3 372 | 1 947 | 1 188 |
+| PAL8 (index table, identity palette) | – | – | – | 916 |
+| 1-bpp, uniform colour | 134 | 3 120 | 2 263–2 280 (`GetNearestColor`) | 1 476–1 485 (palette brush) |
+| 2-bpp in a band of the display's format | 144 | 3 031 | 2 280 | not offered |
+
+**Bytes** (the workload's items): RGB555 100 %, PAL8 50 %, 2-bpp 12.7 %, 1-bpp 6.6 %.
+
+**Established:**
+1. Masks are worth offering for their bytes at every depth. They are faster to draw than
+   images only at 24 and 32 bits.
+2. Coverage must be genuine: extracted from the browser, never inferred (§2).
+3. 1-bpp is drawable everywhere by GDI in one call, with no object held per mask. 2-bpp
+   is worth composing only in a band of the display's own detected format.
+4. The band follows the display:
+   - a DIB section in the display's format at 32, 24 and 16 bits;
+   - the compatible bitmap with the identity palette at 8 bits.
+
+   Composing in another format costs 1.6–3.1 ms per band in conversion.
+5. Colours of solid masks come from the device:
+   - `GetNearestColor` at 16 bits (and, by the same reasoning, at any direct-colour
+     depth);
+   - a palette brush at 8 bits.
+
+   Plain brushes are dithered at 16 and 8 bits.
+6. PAL8 is the better image format on palette displays. The client's identity palette
+   management is a separate correction, the 2.5e checkpoint in ROADMAP.md.
+7. Rendering stays on GDI and DIB sections. No software renderer.
+
+**Not established** (deferred by decision):
+- a physical 5-5-5 display;
+- Windows 95;
+- a 486;
+- 2-bpp on palette displays;
+- other drivers and cards.
+
+**The study is closed.** The specification is proposed in `docs/m2/MASK_PROPOSAL.md`
+for review. Nothing is implemented.

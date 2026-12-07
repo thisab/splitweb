@@ -3320,3 +3320,53 @@ palette is recorded as a known gap for later work.
 - no uncovered pixel changed;
 - 0 validation failures.
 
+## D-105 · 2026-12-07 · 1-bpp colours on direct-colour displays; mask study closed (3.4a.5)
+
+**Context.**
+- At 16 bits a plain brush dithered 1-bpp masks (D-102). Which colour choice avoids it
+  was open.
+- `MASKPAL.EXE` measured four choices on the Pentium 233 at 16 bits (5-6-5) in one short
+  job, in memory (MASK_STUDY.md §14).
+- With all display depths measured, the study's findings are consolidated
+  (MASK_STUDY.md §15). The protocol proposal is written (`docs/m2/MASK_PROPOSAL.md`).
+
+**Decision.**
+
+**1-bpp colour.** On direct-colour displays, a 1-bpp mask is drawn with the colour
+`GetNearestColor` returns for the band, cached per colour. On palette displays, a palette
+brush (D-104).
+
+**2-bpp composition.** The colour of fully covered pixels is the device's representation
+of that colour, so masks match GDI's solid fills of the same colour. Partial pixels are
+blended from it.
+
+**The study is closed.** Its conclusions (MASK_STUDY.md §15) are the basis of the
+proposal. The proposal:
+- protocol 1.2;
+- features MASKS (9) and MASKS_2BPP (10);
+- resource formats MASK1 (8) and MASK2 (9) through the existing image messages and cache
+  accounting;
+- a `DRAW_MASK` object (`0x0306`) carrying the colour.
+
+It awaits review. Nothing is implemented; `PROTOCOL.md` and the production renderer are
+unchanged.
+
+**The client's 8-bit palette management** (identity palette, PAL8 tables, activation
+and palette changes, cached lookups) is a separate client checkpoint (ROADMAP 2.5e). It
+needs no protocol change.
+
+**Alternatives.**
+- **Snapping the colour to 5-6-5 levels by bit replication:** dithered more than a plain
+  brush (53 % of covered pixels uneven).
+- **Snapping with zero low bits:** solid, but every pixel one level off, with the largest
+  error (mean 10.8).
+- **A plain brush:** 25.5 % of covered pixels uneven.
+- **Packing the colour by truncation in software for full coverage:** differs from the
+  device's word in 40 % of pixels, so a 2-bpp mask would not match a fill of its colour.
+
+**Rationale** (Pentium 233, 16 bits, 64 115 covered pixels):
+- `GetNearestColor`: 0 uneven, largest error 10 (mean 5.7), 2 263–2 280 µs per band;
+- plain: 2 298–2 319 µs, uneven;
+- the driver's levels are not bit replication. A client therefore asks the device
+  rather than computing the displayable colour itself.
+

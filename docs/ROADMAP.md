@@ -232,6 +232,43 @@ proposes revised constants if the model is far from reality.
 target, and the minimal client shows the synthetic documents and the reference sites
 (captured streams) on the test machine, with measurements recorded.
 
+### 2.5e: 8-bit palette management in the Win32 client (recorded, not started)
+
+A production-client correction, separate from the mask work, that needs no protocol
+change (D-104, D-105; measured in `docs/m2/MASK_STUDY.md` §13). Today the client declares
+the stand-in palette (D-079) and realizes none. At 8 bits its images therefore show only
+the 20 static colours.
+
+Scope:
+- **Identity palette realization:**
+  - the procedure of `docs/clients/win32.md`: halftone palette realized, system palette
+    read, identity palette created and realized;
+  - its entries declared as PALETTE;
+  - a fallback where `CreateHalftonePalette` is missing (to verify on Windows 95).
+- **PAL8 rendering:**
+  - an index table (`DIB_PAL_COLORS`) only while the client's identity palette is the
+    realized foreground palette and still matches what was declared;
+  - otherwise a colour table of the declared colours (`DIB_RGB_COLORS`), matched by
+    colour, whenever that correspondence cannot be guaranteed.
+- **Window activation and palette changes:**
+  - `WM_QUERYNEWPALETTE` realizes again and repaints;
+  - `WM_PALETTECHANGED` from another window realizes in the background, switches PAL8
+    to the colour-table path, and repaints;
+  - the index table is restored when the system palette again matches the declared
+    one.
+- **Cached palette-colour lookups:** solid colours (fills, text, future 1-bpp masks)
+  through `PALETTERGB` or a `PALETTEINDEX` cached per colour. Never a per-draw
+  `GetNearestPaletteIndex` (68 µs on the Pentium 233).
+- **Tests:**
+  - the identity check (index `i` on system entry `i`);
+  - colour accuracy against the declared palette;
+  - timings against RGB555;
+  - a simulated palette change, on the Pentium 233 at 256 colours.
+
+  One short job, under the storage restrictions.
+
+Not started; it needs its own authorization.
+
 ## Milestone 2.6: security evaluation
 
 Decides the production secure channel (`SECURITY.md` §6, D-043, D-055). No cryptographic
