@@ -199,9 +199,13 @@ const char *dl_suggested(void);
 const char *dl_lost_note(void);
 int dl_active(void);
 /* dlwin.c: the download progress window */
-void dlw_open(const char *name, const char *dest);
+#define DLW_COMPLETE     0
+#define DLW_CANCELLED    1
+#define DLW_FAILED       2
+#define DLW_NOT_IN_PLACE 3    /* received, but kept in the partial file */
+void dlw_open(const char *file, const char *dest, const char *url);
 void dlw_progress(unsigned long got, int known, unsigned long size, const char *state);
-void dlw_final(const char *text);
+void dlw_final(int outcome, const char *detail);
 void dlw_cancelling(void);
 int dlw_message(MSG *msg);
 void dlw_destroy(void);
@@ -210,6 +214,10 @@ void dlw_text(char *out, int cap);
 void dlw_test_close(int answer_yes);
 int dlw_test_running(void);
 void dlw_test_press(void);
+void dlw_test_autoclose(int on);
+void dlw_test_focus_dest(int on);
+int dlw_test_layout(void);
+HWND dlw_window(void);
 void net_click(const sw_hit *hit, sw_u32 revision);
 void net_resized(void);
 void net_pong(sw_u32 token);

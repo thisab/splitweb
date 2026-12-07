@@ -35,7 +35,7 @@ WIN95 = {
         QueryPerformanceFrequency ReadFile RtlUnwind SetConsoleCtrlHandler SetEnvironmentVariableA
         SetFilePointer SetHandleCount SetLastError SetStdHandle SetUnhandledExceptionFilter
         UnhandledExceptionFilter VirtualAlloc VirtualFree VirtualQuery WideCharToMultiByte
-        WriteConsoleA WriteFile WritePrivateProfileStringA lstrcatA lstrcmpA lstrcmpiA lstrcpyA lstrlenA
+        WriteConsoleA WriteFile WritePrivateProfileStringA lstrcatA lstrcpynA lstrcmpA lstrcmpiA lstrcpyA lstrlenA
     """,
     "USER32.DLL": """
         AppendMenuA BeginPaint CallWindowProcA CharUpperA ClientToScreen CreateAcceleratorTableA CreateMenu
@@ -43,7 +43,7 @@ WIN95 = {
         CreateDialogIndirectParamA DefWindowProcA DestroyAcceleratorTable DestroyWindow DialogBoxIndirectParamA DispatchMessageA EnableWindow
         EndDialog GetDlgItemTextA MessageBeep SendDlgItemMessageA SetDlgItemTextA
         EndPaint GetClientRect GetDC GetDlgItem GetForegroundWindow GetLastActivePopup GetMessageA GetQueueStatus GetUpdateRect GetUpdateRgn GetScrollInfo
-        GetSystemMetrics GetWindowRect GetWindowTextA IntersectRect InvalidateRect IsDialogMessageA IsWindowEnabled IsWindowVisible KillTimer
+        GetSystemMetrics SetRect SystemParametersInfoA GetWindowRect GetFocus GetWindowTextA GetWindowTextLengthA IntersectRect InvalidateRect IsDialogMessageA IsIconic IsWindowEnabled IsWindowVisible KillTimer
         LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
         RegisterClassA ReleaseDC ScrollDC ScrollWindowEx SendMessageA SetFocus SetCursorPos SetScrollInfo SetTimer
         SetWindowLongA SetWindowPos SetWindowTextA ShowWindow TranslateAcceleratorA

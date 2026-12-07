@@ -372,6 +372,76 @@ static int tile_w(int x)
     return G.vw - x < G.band_w ? G.vw - x : G.band_w;
 }
 
+/* A window as on the screen (the download window), as a 24-bit BMP: 1
+   written, 0 failed, -1 the display cannot be read back. */
+static int window_shot(HWND w, const char *name)
+{
+    RECT r;
+    HDC sdc, mdc;
+    HBITMAP bm, oldbm;
+    BITMAPINFOHEADER bi;
+    sw_u8 hdr[54], *buf;
+    unsigned long st, size;
+    int cw, ch, ok = 0;
+    HANDLE f;
+    DWORD done;
+    if (!w || !screen_readable())
+        return w ? -1 : 0;
+    UpdateWindow(w);
+    GetWindowRect(w, &r);
+    cw = r.right - r.left;
+    ch = r.bottom - r.top;
+    st = stride24(cw);
+    size = st * (unsigned long)ch;
+    buf = (sw_u8 *)mem_alloc(0, size);
+    if (!buf)
+        return 0;
+    sdc = GetDC(NULL);
+    mdc = CreateCompatibleDC(sdc);
+    bm = CreateCompatibleBitmap(sdc, cw, ch);
+    if (mdc && bm) {
+        oldbm = (HBITMAP)SelectObject(mdc, bm);
+        BitBlt(mdc, 0, 0, cw, ch, sdc, r.left, r.top, SRCCOPY);
+        SelectObject(mdc, oldbm);
+        memset(&bi, 0, sizeof(bi));
+        bi.biSize = sizeof(bi);
+        bi.biWidth = cw;
+        bi.biHeight = ch;                   /* bottom-up, as the file */
+        bi.biPlanes = 1;
+        bi.biBitCount = 24;
+        bi.biCompression = BI_RGB;
+        ok = GetDIBits(mdc, bm, 0, (UINT)ch, buf, (BITMAPINFO *)&bi, DIB_RGB_COLORS) == ch;
+    }
+    if (bm)
+        DeleteObject(bm);
+    if (mdc)
+        DeleteDC(mdc);
+    ReleaseDC(NULL, sdc);
+    if (ok) {
+        f = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        ok = f != INVALID_HANDLE_VALUE;
+        if (ok) {
+            memset(hdr, 0, sizeof(hdr));
+            hdr[0] = 'B';
+            hdr[1] = 'M';
+            put32(hdr + 2, 54 + size);
+            put32(hdr + 10, 54);
+            put32(hdr + 14, 40);
+            put32(hdr + 18, (unsigned long)cw);
+            put32(hdr + 22, (unsigned long)ch);
+            hdr[26] = 1;
+            hdr[28] = 24;
+            put32(hdr + 34, size);
+            ok = WriteFile(f, hdr, 54, &done, NULL) && WriteFile(f, buf, size, &done, NULL) && done == size;
+            CloseHandle(f);
+        }
+    }
+    mem_free(0, buf, size);
+    if (ok)
+        log_line("dlwin shot: %s, %dx%d", name, cw, ch);
+    return ok;
+}
+
 static int shot(const char *name, int src)
 {
     sw_u8 hdr[54];
@@ -1030,16 +1100,21 @@ static void run(char *line)
                 fail("settings: rejected without a message");
         }
     } else if (!lstrcmpA(cmd, "inikey")) {
-        /* inikey KEY VALUE: [network] KEY of the INI file ("-" = empty) */
-        char *k = word(&p), *v = word(&p), want[300], got[300];
+        /* inikey [SECTION:]KEY VALUE: [network] or SECTION, KEY of the INI file ("-" = empty) */
+        char *k = word(&p), *v = word(&p), *sec = "network", *c, want[300], got[300];
         dash_copy(want, v, sizeof(want));
-        GetPrivateProfileStringA("network", k ? k : "", "", got, sizeof(got), G.ini);
+        if (k && (c = strchr(k, ':')) != 0) {
+            *c = 0;
+            sec = k;
+            k = c + 1;
+        }
+        GetPrivateProfileStringA(sec, k ? k : "", "", got, sizeof(got), G.ini);
         if (lstrcmpA(got, want)) {
             log_line("inikey: %s=%s", k ? k : "", got);
             fail("inikey: not the expected value");
         }
     } else if (!lstrcmpA(cmd, "dlwin")) {
-        /* dlwin none | dlwin running | dlwin press (Cancel or Close) | dlwin close yes|no | dlwin TEXT (in the window's texts) */
+        /* dlwin none | running | press (Cancel or Close) | autoclose on|off | focusdest on|off | layout | shot FILE | dlwin close yes|no | dlwin TEXT (in the window's texts) */
         static char t[SWW_URL_MAX + 600];
         dlw_text(t, sizeof(t));
         log_line("dlwin: %s", t[0] ? t : "(no window)");
@@ -1049,6 +1124,19 @@ static void run(char *line)
         } else if (!lstrcmpA(p, "running")) {
             if (!dlw_test_running())
                 fail("dlwin: no running download window");
+        } else if (!strncmp(p, "autoclose ", 10)) {
+            dlw_test_autoclose(!lstrcmpA(p + 10, "on"));
+        } else if (!strncmp(p, "focusdest ", 10)) {
+            dlw_test_focus_dest(!lstrcmpA(p + 10, "on"));
+        } else if (!lstrcmpA(p, "layout")) {
+            if (!dlw_test_layout())
+                fail("dlwin: the download window's layout does not fit");
+        } else if (!strncmp(p, "shot ", 5)) {
+            int r = window_shot(dlw_window(), p + 5);
+            if (r < 0)
+                log_line("dlwin shot: skipped, the display cannot be read back");
+            else if (!r)
+                fail("dlwin shot: not written");
         } else if (!lstrcmpA(p, "press")) {
             dlw_test_press();
         } else if (!strncmp(p, "close ", 6)) {

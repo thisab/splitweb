@@ -18,6 +18,7 @@
  * - A downloaded file is never opened or executed.
  *
  * The state is constant in size and nothing here allocates memory. */
+#include <stdarg.h>
 #include <stddef.h>
 #include <string.h>
 #include "sw_win.h"
@@ -55,6 +56,29 @@ static struct {
 } D;
 
 static char suggested[DL_NAME_MAX + 1]; /* the last cleaned suggestion (tests) */
+static char fin_text[DL_NAME_MAX + 2 * MAX_PATH]; /* the download window's final detail */
+
+/* the final detail for the download window: short, since the window shows
+   the destination; the first letter capitalized */
+static void fin(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    wvsprintfA(fin_text, fmt, ap);
+    va_end(ap);
+    if (fin_text[0] >= 'a' && fin_text[0] <= 'z')
+        fin_text[0] = (char)(fin_text[0] - 'a' + 'A');
+}
+
+/* the file part of a path */
+static const char *base(const char *path)
+{
+    const char *b = path;
+    for (; *path; path++)
+        if (*path == '\\' || *path == '/' || *path == ':')
+            b = path + 1;
+    return b;
+}
 static char lost[DL_NAME_MAX + 2 * MAX_PATH]; /* what a lost connection did to a download */
 
 /* For net.c's "Disconnected" status: the download the connection took
@@ -101,11 +125,11 @@ void dl_tick(void)
 
 /* The download is over on this side: the window keeps the final state
    (the status strip's text), the script may go on. */
-static void done(void)
+static void done(int outcome)
 {
     if (D.phase == P_ACTIVE || D.phase == P_CANCELLING) {
         dlw_progress(D.written, D.size_known, D.size, "");
-        dlw_final(G.status_text);
+        dlw_final(outcome, outcome == DLW_CANCELLED ? "The partial file was deleted." : fin_text);
     }
     D.phase = P_NONE;
     D.owe_accept = D.owe_cancel = 0;
@@ -246,10 +270,12 @@ static void keep_part(const char *why)
     if (D.written == 0) {
         delete_part();
         sww_status("Download of %s failed: %s.", D.name, why);
+        fin("%s.", why);
         return;
     }
     sww_status("Download of %s failed: %s. The %lu bytes received are kept in %s.", D.name, why,
                D.written, D.part);
+    fin("%s. The %lu bytes received are kept in %s.", why, D.written, base(D.part));
     log_line("download %lu: failed (%s); %lu bytes kept in the partial file", (unsigned long)D.id, why,
              D.written);
 }
@@ -265,12 +291,14 @@ static void complete(void)
     if (!exists(D.dest)) {
         if (MoveFileA(D.part, D.dest)) {
             sww_status("Downloaded %s: %lu bytes.", D.dest, D.written);
+            fin("");
             log_line("download %lu: complete, %lu bytes, moved into place", (unsigned long)D.id, D.written);
             D.part[0] = 0;
             return;
         }
         sww_status("Downloaded %lu bytes, but they could not be moved to %s: they are in %s.",
                    D.written, D.dest, D.part);
+        fin("The file could not be moved into place; the %lu bytes are in %s.", D.written, base(D.part));
         log_line("download %lu: complete, MoveFile failed (%lu); kept in the partial file",
                  (unsigned long)D.id, (unsigned long)GetLastError());
         return;
@@ -278,6 +306,8 @@ static void complete(void)
     if (!D.dest_existed) {
         sww_status("Downloaded %lu bytes, but a file appeared at %s meanwhile and is not replaced: they are in %s.",
                    D.written, D.dest, D.part);
+        fin("A file appeared at the destination meanwhile and was not replaced; the bytes are in %s.",
+            base(D.part));
         log_line("download %lu: complete; the destination appeared meanwhile, not replaced", (unsigned long)D.id);
         return;
     }
@@ -293,6 +323,7 @@ static void complete(void)
     }
     if (k >= 99 || !D.old[0] || exists(D.dest)) {
         sww_status("Downloaded %lu bytes, but %s could not be replaced: they are in %s.", D.written, D.dest, D.part);
+        fin("The existing file could not be replaced; the bytes are in %s.", base(D.part));
         log_line("download %lu: complete; the old destination could not be moved aside", (unsigned long)D.id);
         return;
     }
@@ -300,6 +331,8 @@ static void complete(void)
         int back = MoveFileA(D.old, D.dest);
         sww_status("Downloaded %lu bytes, but %s could not be replaced: they are in %s%s%s.", D.written,
                    D.dest, D.part, back ? "" : "; the old file is in ", back ? "" : D.old);
+        fin("The existing file could not be replaced; the bytes are in %s%s%s.", base(D.part),
+            back ? "" : "; the old file is ", back ? "" : base(D.old));
         log_line("download %lu: complete; MoveFile into place failed, old file %s", (unsigned long)D.id,
                  back ? "restored" : "left aside");
         return;
@@ -307,9 +340,11 @@ static void complete(void)
     D.part[0] = 0;
     if (DeleteFileA(D.old)) {
         sww_status("Downloaded %s: %lu bytes (the old file was replaced).", D.dest, D.written);
+        fin("The old file was replaced.");
         log_line("download %lu: complete, %lu bytes, replaced the old file", (unsigned long)D.id, D.written);
     } else {
         sww_status("Downloaded %s: %lu bytes; the old file could not be deleted: it is %s.", D.dest, D.written, D.old);
+        fin("The old file could not be deleted: it is %s.", base(D.old));
         log_line("download %lu: complete; the old file could not be deleted", (unsigned long)D.id);
     }
 }
@@ -441,7 +476,8 @@ void dl_choose(void)
              D.dest_existed ? " (replacing a file)" : "");
     sww_status("Downloading %s to %s ...", D.name, D.dest);
     D.phase = P_ACTIVE;
-    dlw_open(D.name, D.dest);
+    fin_text[0] = 0;
+    dlw_open(D.name, D.dest, D.url);
     send_accept();
     show(1);
 }
@@ -477,6 +513,7 @@ void dl_chunk(const sw_u8 *p, sw_u32 n)
 void dl_end(const sw_msg_download_end *m)
 {
     char msg[SW_DL_MESSAGE_MAX + 1];
+    int outcome;
     sw_u32 i, n = m->message.n < SW_DL_MESSAGE_MAX ? m->message.n : SW_DL_MESSAGE_MAX;
     for (i = 0; i < n; i++)
         msg[i] = (char)(m->message.p[i] < 0x20 || m->message.p[i] > 0x7E ? '?' : m->message.p[i]);
@@ -485,6 +522,7 @@ void dl_end(const sw_msg_download_end *m)
              (unsigned)m->status, (unsigned long)m->total.lo, (unsigned)m->state, n ? ": " : "", msg);
     if (D.phase == P_NONE || D.id != m->download_id)
         return;
+    outcome = DLW_FAILED;
     if (m->state == SW_DLS_OFFERED) {
         /* withdrawn before an answer reached the server (expired, failed):
            an open dialog's choice is then ignored */
@@ -492,10 +530,13 @@ void dl_end(const sw_msg_download_end *m)
         sww_status("The server withdrew the offer of %s%s%s.", D.name, n ? ": " : "", msg);
     } else if (m->state == SW_DLS_CANCELLING) {
         /* declined, or failed to write: the status already says so */
-        if (D.user_cancel)
+        if (D.user_cancel) {
             sww_status("The download of %s was cancelled; its partial file was deleted.", D.name);
+            outcome = DLW_CANCELLED;
+        }
     } else if (m->status == SW_DL_COMPLETE) {
         complete();
+        outcome = D.part[0] ? DLW_NOT_IN_PLACE : DLW_COMPLETE;
     } else {
         char why[SW_DL_MESSAGE_MAX + 64];
         wsprintfA(why, "the server ended it (%s%s%s)",
@@ -503,7 +544,7 @@ void dl_end(const sw_msg_download_end *m)
                   : "failed", n ? ": " : "", msg);
         keep_part(why);
     }
-    done();
+    done(outcome);
 }
 
 /* The connection closed: the transfer failed (no resume). */
@@ -526,8 +567,9 @@ void dl_closed(void)
     log_line("download %lu: ended by the closed connection", (unsigned long)D.id);
     if (D.phase == P_ACTIVE || D.phase == P_CANCELLING) {
         dlw_progress(D.written, D.size_known, D.size, "");
-        dlw_final(lost[0] ? lost : D.user_cancel ? "The download was cancelled; the connection then closed."
-                  : "The connection closed.");
+        dlw_final(D.user_cancel ? DLW_CANCELLED : DLW_FAILED,
+                  D.user_cancel ? "The partial file was deleted; the connection then closed."
+                  : fin_text[0] ? fin_text : "The connection was lost.");
     }
     D.phase = P_NONE;
     D.owe_accept = D.owe_cancel = 0;

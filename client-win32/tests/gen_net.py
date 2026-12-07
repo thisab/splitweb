@@ -34,8 +34,10 @@ Writes, next to the fixtures of gen_scenes.py:
             that does not resolve, correction without restarting, a change during a
             download, local fixture mode and back; it ends on port P+1;
 - NP.TXT    the download progress window: a completed download and its final state,
-            closing while running (kept), the browser used meanwhile, Cancel in the
-            window, a size not announced (no percentage), a failure on the server;
+            rate and time left, closing while running (kept), the browser used
+            meanwhile, Cancel in the window, a size not announced (no percentage), a
+            failure on the server, a long destination, closing when complete, the
+            window's layout, and its screenshots when the display can be read back;
 - NK2.TXT   a new start with the INI file NK saved (collect it): the settings persist.
 
 The server's address is given at generation time (default 127.0.0.1) and is written
@@ -245,26 +247,49 @@ def main():
           got("BIG.BIN", 100000000), "delete BIG.BIN", "nofile BIG.BIN.part", "netstats", "disconnect",
           "mem end", "quit"]
 
-    # the download progress window (C1): numbers, close while running, Cancel, final states
+    # the download progress window (C1, C2): numbers, rate and time left, the source URL, a long
+    # destination, close while running, Cancel, final states, closing when complete, layout, shots
+    longname = "LONG-DESTINATION-NAME-XXXX.BIN"           # fits after "C:\\...\\run\\"
+    verylong = "A" * 60 + "-long-destination-name-" + "B" * 40 + ".BIN"   # wider than the field
     np_ = ["info", f"size {VW} {VH}", "mem start", "type scene.invalid/page", "wait 30", "netstate ready",
-           "dlwin none",
+           "dlwin none", "dlwin autoclose off",
            # complete, size known: the final state stays, Close closes the window
            "dl save P1.BIN", f"go {dl}/size/100000", "wait 60", got("P1.BIN", 100000),
-           "dlwin P1.BIN", "dlwin 100 000 of 100 000 bytes (100%)", "dlwin Downloaded", "dlwin Close|",
+           "dlwin Download complete: file-100000.bin|", "dlwin |http://download.invalid/size/100000|",
+           "dlwin P1.BIN|", "dlwin 100 000 of 100 000 bytes (100%) in ", "dlwin Average transfer rate: ",
+           "dlwin |Download complete.|", "dlwin Close|", "dlwin layout", "dlwin shot DLDONE.BMP",
            "dlwin press", "dlwin none",
-           # running: closing asks (test answer No: nothing changes), the browser stays usable,
-           # then the window's Cancel cancels and deletes the partial file
-           "dl save P2.BIN", f"go {dl}/size/30000000", "sleep 700", "dlwin running", "dlwin of 30 000 000 bytes",
-           "dlwin Downloading", "dlwin Cancel|", "dlwin close no", "dlwin running",
+           # running: rate and time left after 2 s; closing asks (test answer No: nothing changes);
+           # the browser stays usable; the window's Cancel cancels and deletes the partial file
+           "dl save P2.BIN", f"go {dl}/size/30000000", "sleep 2600", "dlwin running", "dlwin of 30 000 000 bytes",
+           "dlwin % of file-30000000.bin|", "dlwin Transfer rate: ", "dlwin Time left: about ",
+           "dlwin Downloading", "dlwin Cancel|", "dlwin layout", "dlwin shot DLRUN.BMP",
+           "dlwin close no", "dlwin running",
            f"go {rects}", "wait 30", f"address {rects}", "dlwin running",
-           "dlwin press", "wait 60", "nofile P2.BIN", "nofile P2.BIN.part", "dlwin was cancelled",
+           "dlwin press", "wait 60", "nofile P2.BIN", "nofile P2.BIN.part",
+           "dlwin Download cancelled: file-30000000.bin|", "dlwin Download cancelled. The partial file was deleted.",
            "dlwin Close|",
-           # size not announced: no percentage; the close question answered Yes cancels
-           "dl save P3.BIN", f"go {dl}/unknown/30000000", "sleep 700", "dlwin size not announced",
-           "dlwin close yes", "wait 60", "nofile P3.BIN.part", "dlwin was cancelled",
+           # size not announced: no percentage, no time left; the close question answered Yes cancels
+           "dl save P3.BIN", f"go {dl}/unknown/30000000", "sleep 1600", "dlwin size not announced",
+           "dlwin Transfer rate: ", "dlwin close yes", "wait 60", "nofile P3.BIN.part", "dlwin Download cancelled.",
            # failed on the server: the partial file is kept, and the window says so
-           "dl save P4.BIN", f"go {dl}/fail/3000", "wait 60", got("P4.BIN.part", 3000), "dlwin failed",
-           "dlwin 3 000 of 6 000 bytes (50%)", "dlwin press", "dlwin none",
+           "dl save P4.BIN", f"go {dl}/fail/3000", "wait 60", got("P4.BIN.part", 3000),
+           "dlwin Download failed: broken.bin|", "dlwin Download failed. The server ended it (failed",
+           "dlwin bytes received are kept in P4.BIN.part.|",
+           "dlwin 3 000 of 6 000 bytes (50%) in ", "dlwin shot DLFAIL.BMP",
+           # a long destination: the whole path is kept in the field, scrolled to its end (logged)
+           f"dl save {longname}", f"go {dl}/size/5000", "wait 60", got(longname, 5000),
+           f"dlwin \\{longname}|", "dlwin |C:\\...", "dlwin layout", "dlwin shot DLLONG.BMP",
+           "dlwin focusdest on", "dlwin full=shown|", "dlwin focusdest off", "dlwin |C:\\...",
+           f"delete {longname}",
+           f"dl save {verylong}", f"go {dl}/size/5000", "wait 60", got(verylong, 5000), "dlwin |...BBBB",
+           "dlwin BBBB.BIN|", f"dlwin \\{verylong}|", "dlwin layout", f"delete {verylong}",
+           # closing when complete: a success closes the window, the status strip keeps the result
+           "dlwin autoclose on", "inikey downloads:autoclose 1", "dl save P5.BIN", f"go {dl}/size/20000",
+           "wait 60", got("P5.BIN", 20000), "dlwin none", "status Downloaded",
+           # ... a failure does not
+           "dl save P6.BIN", f"go {dl}/fail/1000", "wait 60", "dlwin Download failed.", "dlwin autoclose off",
+           "dlwin press", "dlwin none",
            "mem end", "netstats", "disconnect", "quit"]
 
     srv, p0, p1, p2 = a.server, a.port, a.port + 1, a.port + 2
