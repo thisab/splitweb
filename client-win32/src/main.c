@@ -460,6 +460,7 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_QUERYNEWPALETTE:
         /* activated: the identity palette in the foreground, verified, and
            the viewport repainted with the table it allows (D-108) */
+        G.pal_query_msgs++;
         if (!pal_active())
             break;
         pal_realize(G.view ? G.view : h, 1);
@@ -469,6 +470,9 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_PALETTECHANGED:
         /* another window changed the system palette: realize in the
            background; the probe decides between index and colour tables */
+        G.pal_changed_msgs++;
+        if ((HWND)w == h || (HWND)w == G.view)
+            G.pal_changed_own++;
         if (!pal_active() || (HWND)w == h || (HWND)w == G.view)
             break;
         pal_realize(G.view ? G.view : h, 0);

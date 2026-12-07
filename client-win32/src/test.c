@@ -73,9 +73,20 @@
  *                     the foreground back (follow with sleep)
  *   palette fallback|halftone  create the identity palette again, from the
  *                     stand-in layout or from the halftone palette
- *   palette lookups N N rounds of 64 solid colours through the cache: time
- *                     per lookup; more than 64 misses is a failure
+ *   palette lookups N  64 solid colours into an empty cache (cold: one search
+ *                     each), then N rounds of them cached: time per lookup;
+ *                     more than 64 misses is a failure
  *   palette bench N   N draws of a 640x16 PAL8 image with each table
+ *   palette time N    N realizations (with their 256-index verification) and
+ *                     N verifications alone: mean and largest time
+ *   palette activate  the test window goes and this one takes the foreground:
+ *                     time of the activation (WM_QUERYNEWPALETTE handled) and of
+ *                     the repaint that follows
+ *   palette mark      remember the palette message, realization and paint
+ *                     counters
+ *   palette events MAXR MAXP  realizations and viewport paints since the mark
+ *                     (and the messages behind them); more than MAXR or MAXP
+ *                     is a failure (-1: report only)
  *
  * Memory figures are kept apart (D-068, D-081): library charges (a model of
  * the heap), bytes this program requested from its heap, GDI objects it
@@ -116,8 +127,26 @@ void log_open(void)
         out = 0;
 }
 
+/* The log is kept in memory and written when the buffer is nearly full, on a
+ * failure, and at exit: few, larger writes (the flash-storage test machine,
+ * D-108). A program killed by the runner loses what was not written yet. */
+#define LOG_BUF 32768
+static char logbuf[LOG_BUF];
+static DWORD log_n;
+
+static void log_flush(void)
+{
+    DWORD done;
+    if (log_n && logf)
+        WriteFile(logf, logbuf, log_n, &done, NULL);
+    if (log_n && out)
+        WriteFile(out, logbuf, log_n, &done, NULL);
+    log_n = 0;
+}
+
 void log_close(void)
 {
+    log_flush();
     if (logf)
         CloseHandle(logf);
     logf = 0;
@@ -127,7 +156,7 @@ void log_line(const char *fmt, ...)
 {
     char b[1100];
     va_list ap;
-    DWORD n, done;
+    DWORD n;
     if (!logf && !out)
         return;
     va_start(ap, fmt);
@@ -135,10 +164,12 @@ void log_line(const char *fmt, ...)
     va_end(ap);
     b[n++] = '\r';
     b[n++] = '\n';
-    if (logf)
-        WriteFile(logf, b, n, &done, NULL);
-    if (out)
-        WriteFile(out, b, n, &done, NULL);
+    if (log_n + n > LOG_BUF)
+        log_flush();
+    memcpy(logbuf + log_n, b, n);
+    log_n += n;
+    if (b[0] == 'F' && b[1] == 'A' && b[2] == 'I' && b[3] == 'L')
+        log_flush();    /* a failure is on disk even if the run then hangs */
 }
 
 /* ---------------------------------------------------------------- timing */
@@ -930,6 +961,8 @@ static void palette_bench(long n)
     UpdateWindow(G.view);
 }
 
+static unsigned long ev_q, ev_c, ev_o, ev_r, ev_m, ev_p;
+
 static void palette_cmd(char *p)
 {
     char *w = word(&p);
@@ -986,24 +1019,86 @@ static void palette_cmd(char *p)
     } else if (!lstrcmpA(w, "lookups")) {
         long n = num(&p), i;
         const pc_cache *c = pal_get_cache();
-        unsigned long h0 = c->hits, m0 = c->misses, us, nl;
+        unsigned long h0, m0, cold, warm, nl;
         LONGLONG t;
         int k;
         if (n < 1)
             n = 1;
+        pal_test_cache_reset();
+        h0 = c->hits;
+        m0 = c->misses;
+        t = clock_now();
+        for (k = 0; k < 64; k++)
+            pal_color((k * 37) & 255, (k * 91) & 255, (k * 13 + 7) & 255);
+        cold = clock_us(t);
         t = clock_now();
         for (i = 0; i < n; i++)
             for (k = 0; k < 64; k++)
                 pal_color((k * 37) & 255, (k * 91) & 255, (k * 13 + 7) & 255);
-        us = clock_us(t);
+        warm = clock_us(t);
         nl = (unsigned long)n * 64UL;
-        t = clock_now();
-        for (k = 0; k < 256; k++)
-            pc_nearest(pal_entries(), k, 255 - k, (k * 7) & 255);
-        log_line("palette lookups: %lu, %lu ns each; %lu misses, %lu hits; uncached nearest search %lu ns each",
-                 nl, us * 1000UL / nl, c->misses - m0, c->hits - h0, clock_us(t) * 1000UL / 256UL);
+        log_line("palette lookups: cold %lu ns each (64, each a search of the 256 entries), cached %lu ns each (%lu); "
+                 "%lu misses, %lu hits",
+                 cold * 1000UL / 64UL, warm * 1000UL / nl, nl, c->misses - m0, c->hits - h0);
         if (c->misses - m0 > 64)
             fail("palette lookups: the cache did not keep the colours");
+    } else if (!lstrcmpA(w, "time")) {
+        long n = num(&p), i;
+        unsigned long u, sr = 0, mr = 0, sv = 0, mv = 0;
+        int fg = GetForegroundWindow() == G.frame;
+        LONGLONG t;
+        if (n < 1)
+            n = 1;
+        for (i = 0; i < n; i++) {
+            t = clock_now();
+            pal_realize(G.view, fg);
+            u = clock_us(t);
+            sr += u;
+            if (u > mr)
+                mr = u;
+        }
+        for (i = 0; i < n; i++) {
+            t = clock_now();
+            pal_verify();
+            u = clock_us(t);
+            sv += u;
+            if (u > mv)
+                mv = u;
+        }
+        log_line("palette time: %ld %s realizations with verification: mean %lu us, largest %lu us; "
+                 "verification alone: mean %lu us, largest %lu us; entries mapped by the last %lu",
+                 n, fg ? "foreground" : "background", sr / (unsigned long)n, mr, sv / (unsigned long)n, mv,
+                 pal_get_stats()->mapped_last);
+    } else if (!lstrcmpA(w, "activate")) {
+        unsigned long a, r, p0 = G.paints, q0 = G.pal_query_msgs;
+        LONGLONG t = clock_now();
+        pal_test_other(0, G.frame);
+        a = clock_us(t);
+        t = clock_now();
+        UpdateWindow(G.view);
+        r = clock_us(t);
+        log_line("palette activate: activation %lu us (WM_QUERYNEWPALETTE seen %lu), repaint %lu us (%lu paints), "
+                 "%s, entries mapped %lu",
+                 a, G.pal_query_msgs - q0, r, G.paints - p0, pal_verified() ? "verified" : "not verified",
+                 pal_get_stats()->mapped_last);
+    } else if (!lstrcmpA(w, "mark")) {
+        const pal_stats *s = pal_get_stats();
+        ev_q = G.pal_query_msgs;
+        ev_c = G.pal_changed_msgs;
+        ev_o = G.pal_changed_own;
+        ev_r = s->realized_fg + s->realized_bg;
+        ev_m = s->realized_changed;
+        ev_p = G.paints;
+    } else if (!lstrcmpA(w, "events")) {
+        const pal_stats *s = pal_get_stats();
+        long maxr = num(&p), maxp = num(&p);
+        unsigned long r = s->realized_fg + s->realized_bg - ev_r, pt = G.paints - ev_p;
+        log_line("palette events: %lu WM_QUERYNEWPALETTE, %lu WM_PALETTECHANGED (%lu from this program), "
+                 "%lu realizations (%lu mapped entries), %lu viewport paints",
+                 G.pal_query_msgs - ev_q, G.pal_changed_msgs - ev_c, G.pal_changed_own - ev_o, r,
+                 s->realized_changed - ev_m, pt);
+        if ((maxr >= 0 && r > (unsigned long)maxr) || (maxp >= 0 && pt > (unsigned long)maxp))
+            fail("palette events: more realizations or repaints than expected");
     } else if (!lstrcmpA(w, "bench")) {
         long n = num(&p);
         palette_bench(n < 1 ? 1 : n);

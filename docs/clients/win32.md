@@ -166,6 +166,13 @@ palette's nearest entry. A plain `RGB` would be limited to the 20 static colours
 **1-bpp masks** (protocol 1.2 candidate) will use the same palette colours as their
 brush. A plain brush is dithered.
 
+**Known limitation.** The band bitmap, the bit depth and the palette are chosen at
+start-up.
+- A change of display depth or format while the client runs (`WM_DISPLAYCHANGE`) is not
+  handled yet.
+- What the client shows after such a change is untested.
+- This must be fixed before the client negotiates masks (ROADMAP 1.2-M).
+
 **Validated on the host** (`make hosttest`):
 - `tests/test_palcore.c`: layouts, nearest search, cache, correspondence and table
   choice;

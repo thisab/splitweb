@@ -751,6 +751,26 @@ def main():
         "type https://scene.invalid/rects", "status No local fixture for https://scene.invalid/rects",
         "type scene.invalid/rects?a=1#b", "status No local fixture for scene.invalid/rects?a=1#b",
         "quit"]
+    # TR: a minimal direct-colour regression (no screenshots, small fixtures):
+    # rendering compared with the window's shadow, address-bar navigation, a
+    # broken stream, repaint and scroll timing, open/release cycles; the exit
+    # checks heap and GDI balance
+    scripts["TR.TXT"] = [
+        "info", f"size {VW} {VH}", "mem start", "palette expect off", "palette", "shadow",
+        "go http://scene.invalid/rects", "compare",
+        "go http://scene.invalid/text", "compare", "scrollby 37", "compare",
+        "go http://scene.invalid/images-rgb555", "compare",
+        "go http://scene.invalid/images-pal8", "compare",
+        "go http://scene.invalid/images-rgb888", "compare",
+        "go http://scene.invalid/layers", "compare", "scroll 480", "compare", "scroll 0",
+        "go http://scene.invalid/page", "compare", "scrollby 300", "compare", "pan 160", "compare", "pan 0",
+        "type scene.invalid/rects", "status Done: local fixture", "address http://scene.invalid/rects", "compare",
+        "type http://scene.invalid/text", "status Done: local fixture", "address http://scene.invalid/text",
+        "type https://scene.invalid/rects", "status No local fixture for https://scene.invalid/rects",
+        "go http://scene.invalid/broken", "expect ok", "next", "expect fatal",
+        "go http://scene.invalid/page", "paint 3", "scrolltime 10 300", "compare", "palette",
+        "mem scenes", "cycle 10 http://scene.invalid/images-pal8", "cycle 10 http://scene.invalid/page",
+        "palette", "mem end", "quit"]
     # TP: the 8-bit identity palette (D-108), for a 256-colour display; on other
     # displays the palette commands are skipped and "palette expect off" holds
     scripts["TP.TXT"] = [
@@ -759,6 +779,7 @@ def main():
         "palette", "palette other off", "sleep 300",
         "palette session identity", "palette expect index",
         "palette check auto 0", "palette check colours 0",
+        "palette time 20", "palette lookups 100", "palette bench 50",
         # local fixtures (stand-in palette): colour table, window = rendering
         "go http://scene.invalid/images-pal8", "palette expect colours", "compare",
         "go http://scene.invalid/page", "compare",
@@ -766,14 +787,19 @@ def main():
         # this checks the path and the copy to the window, not the colours)
         "go http://scene.invalid/images-pal8", "palette session identity", "paint 3",
         "palette expect index", "compare", "palette",
-        "palette lookups 100", "palette bench 50",
+        # quiet: no palette messages, realizations or paints by themselves
+        "palette mark", "sleep 500", "palette events 0 0",
         # another window realizes other colours: background, colour table
-        "palette other on", "sleep 300", "palette expect colours", "palette check auto -1",
-        "palette check index -1", "compare",
-        "palette other off", "sleep 300", "palette expect index", "palette check auto 0", "compare",
+        "palette mark", "palette other on", "sleep 300", "palette events 2 2",
+        "palette expect colours", "palette check auto -1", "palette check index -1", "compare",
+        "palette time 10",
+        # activation: timed, then counted
+        "palette mark", "palette activate", "sleep 300", "palette events 2 2",
+        "palette expect index", "palette check auto 0", "compare",
         # the same colours in another order: still exact
-        "palette other same", "sleep 300", "palette", "palette check auto 0",
-        "palette other off", "sleep 300", "palette expect index",
+        "palette mark", "palette other same", "sleep 300", "palette events 2 2", "palette",
+        "palette check auto 0",
+        "palette mark", "palette activate", "sleep 300", "palette events 2 2", "palette expect index",
         # a new palette generation: the old session's indices are not trusted
         "palette fallback", "palette expect colours", "palette check auto -1", "palette check index -1",
         "palette session identity", "palette expect index", "palette check auto 0",

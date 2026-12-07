@@ -217,7 +217,9 @@ int pal_realize(HWND w, int foreground)
         return 0;
     dc = GetDC(w);
     old = SelectPalette(dc, hpal, foreground ? FALSE : TRUE);
-    RealizePalette(dc);
+    st.mapped_last = (unsigned long)RealizePalette(dc);
+    if (st.mapped_last)
+        st.realized_changed++;
     SelectPalette(dc, old, TRUE);
     ReleaseDC(w, dc);
     RealizePalette(memdc);
@@ -358,6 +360,11 @@ int pal_test_draw(int table, const pc_rgb decl[PC_N], int *strict)
     if (strict)
         *strict = st_n;
     return worst;
+}
+
+void pal_test_cache_reset(void)
+{
+    pc_cache_reset(&cache);
 }
 
 static HWND other;

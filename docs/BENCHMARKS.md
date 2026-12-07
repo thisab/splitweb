@@ -1279,3 +1279,39 @@ pixels:
 The empty band was 1 499 and 1 490. Details: `docs/m2/MASK_STUDY.md` §14. The study's
 consolidated table is in §15.
 
+
+## Checkpoint 2.5e: Win32 client 8-bit palette (D-108), 2026-12-07
+
+**Host** (no hardware): `make check` in `client-win32`:
+- `palcore`: 1222 checks, 0 failures;
+- `pal.c` against the palette display mock: 45 checks, 0 failures;
+- both under ASan/UBSan;
+- imports on the Windows 95 list, instructions within the 486 and 387 sets.
+
+The test log is now kept in memory and written at exit, when its 32 KiB buffer fills,
+or on a failure line. This limits disk writes on the flash-storage test machine.
+
+### Direct-colour regression, Pentium 233, Windows 98 Lite, 16 bits per pixel (5-6-5)
+
+Run: one W9xRunner job, script `TR.TXT`, client 0.3-2.5e (exe SHA-256 `897928c12c57ed00…`).
+- No screenshots.
+- About 370 KB copied: the program, the INI and eight small scene fixtures.
+- Only the log collected.
+- 10.6 s, exit 0, `RESULT: ok`, 0 errors, 0 checks skipped.
+
+| Check | Result |
+|---|---|
+| Palette module | inactive at 16 bits (`palette expect off`); solid colours RGB, PAL8 with the stand-in colour table |
+| Rendering against the window's shadow | 14 of 14 compares identical: rectangles, text, RGB555, PAL8 (stand-in), RGB888 images, layers at two scroll positions, the page scrolled and panned, after address-bar navigation |
+| Address bar | scheme-less address, typed URL and a missing fixture: the expected status and address |
+| Broken stream | first document accepted, then the stream stopped, as expected |
+| Page repaint, 640×400 | 56.1 ms per full repaint (29 records drawn) |
+| Scrolling, 300 rows | 35.2 ms per scroll (copy) |
+| 20 open/release cycles | heap back to 0 bytes; GDI objects 5 live before and after |
+| Exit | heap live 0, GDI objects live 0 (peak 16, 153 created) |
+
+Not covered by this run:
+- network navigation (protocol unchanged; HELLO differs only for PAL8 on a palette
+  display);
+- the 256-colour path, which waits for the operator's display change: script `TP.TXT`,
+  one job.

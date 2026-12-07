@@ -162,6 +162,7 @@ typedef struct sww_app {
     /* counters of the last paint */
     unsigned long drawn_records, culled_records, text_pieces, bands;
     unsigned long pal8_index_draws, pal8_colour_draws; /* PAL8 images drawn, by table (D-108) */
+    unsigned long pal_query_msgs, pal_changed_msgs, pal_changed_own; /* palette messages seen */
     unsigned long paints; /* WM_PAINT messages of the viewport since the start */
     int errors;                 /* test failures */
     int skipped;                /* checks not possible on this machine */

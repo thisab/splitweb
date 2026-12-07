@@ -21,6 +21,8 @@ typedef struct pal_stats {
     unsigned long realized_fg, realized_bg, verifications, verified_ok, changes_seen;
     int same, ok, strict;        /* last verification: system entries equal,
                                     indices showing their colour, on their own entry */
+    unsigned long mapped_last;   /* entries the last window realization mapped */
+    unsigned long realized_changed; /* realizations that mapped entries */
 } pal_stats;
 
 /* Creates the identity palette if the screen is a 256-colour palette device,
@@ -63,5 +65,7 @@ int pal_test_draw(int table, const pc_rgb decl[PC_N], int *strict);
  * other colours in entries 10-245, 2 with the same colours in another order;
  * 0: it goes away and back gets the foreground. */
 int pal_test_other(int on, HWND back);
+/* Tests: empty the lookup cache (a cold start). */
+void pal_test_cache_reset(void);
 
 #endif

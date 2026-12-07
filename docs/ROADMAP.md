@@ -244,8 +244,17 @@ colours therefore showed only the 20 static colours.
 
 **Status (2026-12-07): implemented (D-108; `client-win32/src/pal.c`, `palcore.c`).**
 - **Host:** `make check` passes, with the palette tests against a palette display mock.
-- **Hardware:** the `TP.TXT` run at 256 colours on the Pentium 233 waits for the
-  operator's display change and confirmation.
+- **Hardware, 16 bits:** the direct-colour regression `TR.TXT` passed on the Pentium
+  233 (`docs/BENCHMARKS.md`).
+- **Hardware, 256 colours:** the `TP.TXT` run waits for the operator's display change
+  and confirmation.
+
+**Known limitation: display changes during a session.**
+- The band, the bit depth and the palette are chosen once at start-up. A change of
+  display depth or format while the client runs (`WM_DISPLAYCHANGE`) is not handled.
+- This is to be addressed before mask capability negotiation is implemented (1.2-M).
+  That checkpoint depends on it: features listed for one display must stay honoured, or
+  the client must reconnect (`PROTOCOL_1_2.md` §7, D-107).
 
 Scope:
 - **Identity palette realization:**
@@ -349,6 +358,12 @@ Acceptance:
 - One short Pentium 233 job with a fragment script, under the storage restrictions.
 
 ### 1.2-M: compact masks (features 9 and 10)
+
+Prerequisite: the Win32 client handles display changes during a session (2.5e, "Known
+limitation"):
+- it detects the new format;
+- it recreates its band, palette and colour caches;
+- it reconnects when it can no longer meet the features it listed.
 
 Scope:
 - libsplitweb: MASK1 and MASK2 resources, `DRAW_MASK`, kinds, compact accounting.
