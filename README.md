@@ -60,6 +60,11 @@ The project is not usable end to end yet. What can be run today:
 
 ## Connecting a client to a server
 
+**Start here:** [`docs/RUNNING.md`](docs/RUNNING.md) has the commands to start a server,
+the client settings for each server, and a manual test procedure. Only the synthetic test
+server exists today; the browsing server, which renders real websites, is not implemented
+yet.
+
 The client connects to a **Splitweb server**, not to websites: websites are typed in the
 client's address bar, and the server fetches them over their usual HTTP and HTTPS ports.
 The Splitweb port is the server's own.

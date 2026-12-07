@@ -271,6 +271,19 @@ handling, key file.
 **Acceptance:** runs on a clean Windows 98 SE install with no extra DLLs, over the secure
 channel, and browses the reference sites; then on real hardware.
 
+## Backlog
+
+Recorded for later; not scheduled in any milestone yet.
+
+- **Simpler server startup and configuration.** Starting a server today means a long
+  Python command with repository paths (`docs/RUNNING.md`). A single entry point with
+  named profiles or a configuration file (server kind, address, port, transport) would
+  spare users from remembering commands and internal paths.
+- **Address-bar history and autocomplete**, kept between runs.
+- **Graphical error pages** for websites that fail to load, with the browsing server.
+- **Menu organization** as the client gains settings and commands.
+- **Download throughput** evaluation, in milestone 2.5d.
+
 ## Milestone 5: measurements
 
 For each reference site and machine, recorded in `BENCHMARKS.md`:
