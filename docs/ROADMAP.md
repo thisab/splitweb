@@ -21,6 +21,13 @@ changes; corrections need demonstrated evidence (D-052).
 
 ## Milestone 2: server
 
+**Status (2026-12-07): phase 1 implemented, awaiting review.** `server/browse.py`
+(`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093): typed addresses and resizing, real
+pages converted from DOMSnapshot, one sandboxed Chromium per session behind a network
+guard, startup checks. Shown legibly on the Pentium III (`docs/BENCHMARKS.md`, "Browsing
+server, milestone 2 phase 1"). Installation and the one-time Chromium sandbox
+prerequisite: `docs/RUNNING.md` section 5. Phases 2 to 8 are not started.
+
 In `server/`:
 - an extractor interface (DOMSnapshot first, the injected JS walker as a second
   implementation);

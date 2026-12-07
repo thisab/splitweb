@@ -8,17 +8,17 @@ documentation examples (`192.0.2.10` stands for the server machine's LAN address
 
 | | Synthetic test server | Browsing server (Chromium) |
 |---|---|---|
-| Status | **available** | **not implemented yet** (milestone 2, in progress; `docs/ROADMAP.md`) |
-| What it serves | built-in test pages, workloads and downloads (`*.invalid` addresses); no internet access, no HTML, CSS or JavaScript | real websites, rendered by Chromium |
-| Program | `tools/synthetic/server.py` | none yet: `server/` is empty |
-| Dependencies | Python 3.11 or later, standard library only; run from a checkout of this repository (it imports `refclient/` and the workload generators) | Python, Playwright and Chromium (planned) |
+| Status | **available** | **available, milestone 2 phase 1**: typed addresses and resizing (section 5) |
+| What it serves | built-in test pages, workloads and downloads (`*.invalid` addresses); no internet access, no HTML, CSS or JavaScript | real websites over HTTP and HTTPS, rendered by Chromium |
+| Program | `tools/synthetic/server.py` | `server/browse.py` |
+| Dependencies | Python 3.11 or later, standard library only; run from a checkout of this repository (it imports `refclient/` and the workload generators) | Python 3.11 or later, the packages of `server/requirements.txt`, Playwright's Chromium headless shell, the Liberation fonts; on some Linux distributions a one-time AppArmor profile (section 5.2) |
 | Transport | development plaintext, **not encrypted**, enabled with `--plaintext` | the same, until the secure transport exists (milestone 2.6) |
-| Default address and port | `127.0.0.1:8091` | planned: the same defaults |
+| Default address and port | `127.0.0.1:8091` | `127.0.0.1:8091` |
 | Used for | milestone 2.5c development, automated tests and its manual acceptance | browsing real sites, from milestone 2 on |
 
-There is no command that browses real websites in this version. The scripts in `spikes/`
-(for example `spikes/extract.py`) are offline experiments that write files: they are not
-servers and the client cannot connect to them.
+Both servers share the protocol and session code (`server/swcore/`) and accept the same
+common options. Run one of them per port. The scripts in `spikes/` (for example
+`spikes/extract.py`) are offline experiments, not servers.
 
 Port 8091 is the development plaintext transport's default; 8090 is reserved for the
 secure transport, which does not exist yet. Either side can use another port, and
@@ -90,8 +90,8 @@ resolves to it), `port` its `--port`. `home` is optional: the page requested at 
 addresses are looked up in `[fixtures]`, which `make fixtures` writes together with the
 fixture files (`client-win32/build/fix/`).
 
-**For the browsing server**, when it exists: the same `[network]` keys, with its address
-and port.
+**For the browsing server**: the same `[network]` keys, with its address and port. `home`
+may be a website address, for example `home=news.ycombinator.com`.
 
 The download window's preference is kept as `autoclose` in `[downloads]`; it needs no
 setting.
@@ -136,3 +136,243 @@ the expectations.
 
 The same checks run unattended through the client's test mode (`client-win32/tests/
 gen_net.py` scripts N1, NC, ND, NK, NP and others, described there).
+
+## 5. The browsing server
+
+`server/browse.py` loads the address typed in the client in Chromium on the server
+machine, converts the page to the protocol's display objects and sends them to the
+client. It is a development service for an isolated network: nothing is encrypted or
+authenticated yet. Do not expose it to the internet, and do not use it for accounts,
+passwords or any sensitive data until the secure transport exists (milestone 2.6).
+
+The steps are kept apart: 5.1 is done once per checkout, 5.2 once per machine by its
+administrator (and again after some upgrades), 5.3 and 5.4 every time, without
+administrator rights.
+
+Paths below are examples: `<repo>` is the checkout of this repository, `<user>` the
+account that runs the server, and `<cache>` Playwright's browser directory (by default
+`/home/<user>/.cache/ms-playwright` on Linux).
+
+### 5.1 Dependencies (once per checkout)
+
+On the server machine (Linux; the instructions are tested on Ubuntu):
+
+```
+cd <repo>
+python3 -m venv .venv
+.venv/bin/pip install -r server/requirements.txt
+.venv/bin/python -m playwright install chromium-headless-shell
+```
+
+The Liberation fonts must be installed system-wide (Debian and Ubuntu package
+`fonts-liberation`; `fc-list | grep -c Liberation` shows them). Chromium draws pages with
+them, and the server reads their character widths (D-091). The packages and their licenses
+are listed in `THIRD_PARTY.md`.
+
+`playwright install` prints where it put Chromium, under `<cache>`, for example
+`<cache>/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell`.
+The number changes with Playwright versions.
+
+### 5.2 One-time operating system prerequisite: the Chromium sandbox
+
+The server always runs Chromium with its sandbox. It has no option to turn the sandbox off
+and never falls back to `--no-sandbox`. On Linux the sandbox needs unprivileged user
+namespaces.
+
+**Who needs this step.** Ubuntu 23.10 and later restrict unprivileged user namespaces to
+programs that an AppArmor profile allows. The stock profiles cover the Chrome and Chromium
+packages of the distribution, not the copy Playwright downloads. Check:
+
+```
+cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+```
+
+- `1`: this step is needed.
+- `0`, or the file does not exist: skip this step. This is the case on Debian, Fedora and
+  most other distributions, and on Ubuntu before 23.10. Run `server/check_sandbox.py`
+  (below) anyway: it says whether the sandbox works.
+
+Do not change that setting: the profile below allows exactly one program and leaves the
+restriction on for everything else.
+
+**Identify the executable and the AppArmor ABI.**
+
+```
+cd <repo>
+.venv/bin/python -m playwright install --dry-run chromium-headless-shell
+grep -h '^abi' /etc/apparmor.d/chrome /etc/apparmor.d/chromium 2>/dev/null | sort -u
+```
+
+The first command prints, under "Chrome Headless Shell", the `Install location` of the
+version this Playwright uses, for example `<cache>/chromium_headless_shell-1255`. The
+executable is `chrome-headless-shell-linux64/chrome-headless-shell` inside it; check that
+it exists with `ls -l`. The second command shows the ABI line of the distribution's own
+browser profiles (for example `abi <abi/5.0>,`); use the same line. Without those
+profiles, `ls /etc/apparmor.d/abi/` lists the ABIs the system has: take the highest plain
+number.
+
+**The profile.** Write `/etc/apparmor.d/splitweb-chromium-headless-shell` (as root), with
+the exact path of the executable, written out in full (no wildcards):
+
+```
+abi <abi/5.0>,
+include <tunables/global>
+
+profile splitweb-chromium-headless-shell /home/<user>/.cache/ms-playwright/chromium_headless_shell-NNNN/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
+  userns,
+  include if exists <local/splitweb-chromium-headless-shell>
+}
+```
+
+It follows the distribution's own Chrome profile: the program stays unconfined (as any
+program without a profile) and may create user namespaces, which is what its sandbox needs.
+
+**Install and activate** (as root):
+
+```
+sudo apparmor_parser -r /etc/apparmor.d/splitweb-chromium-headless-shell
+sudo aa-status | grep splitweb
+```
+
+The profile is loaded at once and again at every boot.
+
+**Verify** (as the user who runs the server, from a normal terminal, without `sudo`):
+
+```
+cd <repo>
+.venv/bin/python server/check_sandbox.py
+```
+
+Expected: the executable path, the browser process's AppArmor label
+`splitweb-chromium-headless-shell (unconfined)`, each renderer with
+`seccomp 2, no_new_privs 1 ... sandboxed`, and the last line `RESULT: sandbox enabled`
+(exit status 0). The check launches Chromium as the server does, asks it for its processes
+(`SystemInfo.getProcessInfo`) and inspects each renderer in `/proc`: a seccomp-BPF filter,
+no_new_privs, and user and PID namespaces of its own. A value it cannot read counts as a
+failure. The GPU and network processes are listed for information.
+
+**Roll back** (as root):
+
+```
+sudo apparmor_parser -R /etc/apparmor.d/splitweb-chromium-headless-shell
+sudo rm /etc/apparmor.d/splitweb-chromium-headless-shell
+```
+
+After this the browsing server refuses to start on such a system (5.5).
+
+**After a Playwright or Chromium upgrade.** A new Playwright version downloads Chromium
+to a new directory (`chromium_headless_shell-NNNN` with another number). The profile names
+the old path, so the new Chromium is not covered, and the server stops at startup with
+"Chromium did not start with its sandbox". Find the new path (as above), change the path
+in the profile, load it again with `apparmor_parser -r`, run `check_sandbox.py`, and
+delete the old browser directory under `<cache>` once no other Playwright installation
+on the machine uses it.
+
+**Security of a directory the user can write.** The profile allows user namespaces to
+whatever file is at that path. Under the user's home directory, any program running as
+that user can replace the file, and that program then gets the same permission. This
+grants only what the restriction withholds (unprivileged user namespaces, which every
+program had before Ubuntu 23.10); it does not give administrator rights. It is acceptable
+on a single-user development machine. It is not acceptable on a shared or production
+machine: there, use the deployment below.
+
+**Production deployment.**
+
+- A dedicated system account without a login shell (for example `splitweb`) runs the
+  server. It holds no other data or credentials.
+- Chromium is installed to a directory that only root can write, with the environment
+  variable `PLAYWRIGHT_BROWSERS_PATH`, for example
+  `sudo PLAYWRIGHT_BROWSERS_PATH=/opt/splitweb/browsers <repo>/.venv/bin/python -m playwright install chromium-headless-shell`,
+  then `chown -R root:root /opt/splitweb` and no write permission for others. The
+  checkout and its `.venv` are root-owned and read-only for the service account as well.
+- The server runs with the same `PLAYWRIGHT_BROWSERS_PATH`, and the AppArmor profile
+  names the executable under `/opt/splitweb/browsers`.
+- The service manager starts it as the service account, bound to the LAN address only,
+  with the firewall allowing the clients' addresses to the port.
+- Even with the network guard (5.3), a firewall or network namespace that keeps the
+  service account away from the LAN's other hosts is advisable.
+
+### 5.3 Configuration
+
+`.venv/bin/python server/browse.py --help` lists the options. Those of the synthetic
+server (`--plaintext`, `--host`, `--port`, `--ping-interval`, `--max-sessions`,
+`--minor`, `--write-chunk`, `--write-delay`) work the same way. Specific to it:
+
+| Option | Effect |
+|---|---|
+| `--load-timeout S` | seconds to wait for a page's load event (default 30); what arrived by then is shown |
+| `--allow-test-origin ADDRESS:PORT` | testing only: also allow this exact non-public address and port, for local test pages; repeatable. Never needed to browse websites |
+
+**Network guard.** Each session's Chromium reaches the network only through the server's
+own filtering proxy (D-092). Every request (the page, redirects, images, scripts, frames,
+fetch, WebSocket) goes to a public internet address only: loopback, private, link-local,
+shared, multicast and reserved addresses are refused, after resolving the name once and
+connecting to the address that was checked. A refused page is shown as an error document
+("refused: the address is not a public internet destination"). HTTPS certificates are
+verified by Chromium as usual. This is a strong measure, not proof of complete
+protection: see D-092 for its limits.
+
+**Each session** starts its own Chromium with a temporary profile (no cookies or history
+are kept), at the client's viewport size, and closes it when the session ends.
+
+### 5.4 Starting the server (no administrator rights)
+
+From the repository's root directory, as the normal user:
+
+```
+.venv/bin/python server/browse.py --plaintext --host 192.0.2.10
+```
+
+It first checks its prerequisites (Liberation fonts installed, Chromium starting with its
+sandbox, renderers sandboxed; about half a second), prints `splitweb browse: Chromium
+sandbox verified (startup ... ms)`, then `splitweb browsing server, development plaintext
+channel (not encrypted), listening on 192.0.2.10:8091`. Without `--host` it listens on
+`127.0.0.1` only. Stop it with Ctrl+C; each session's Chromium is closed with it.
+
+The client's `SPLITWEB.INI` is that of section 3 with this server's address and port.
+Type an address in the client: `news.ycombinator.com`, or
+`en.wikipedia.org/wiki/Intel_80486`. An address without `http://` or `https://` is tried
+with `https://` first, then `http://`.
+
+A quick check from the same machine, without the Windows client:
+
+```
+python3 tools/synthetic/check.py go:news.ycombinator.com resize:800x500
+```
+
+It ends with `0 problems`. The server's log has one line per page: load, capture and
+conversion times, objects, characters replaced, images, and Chromium's and the server's
+memory.
+
+**Automated tests** (no internet needed; they start Chromium, one at a time):
+
+```
+cd server && ../.venv/bin/python -m unittest discover -s tests -t .
+```
+
+### 5.5 Troubleshooting
+
+| Message or symptom | Cause and fix |
+|---|---|
+| `Chromium did not start with its sandbox` at startup | Ubuntu 23.10+: the AppArmor profile is missing, not loaded, or names another path (after an upgrade, 5.2). Run `server/check_sandbox.py`. Also caused by a virtual-memory limit: do not run the server under `ulimit -v` |
+| `a Chromium renderer runs without its sandbox` or `could not be verified` | the check found a renderer without seccomp, no_new_privs or its own namespaces, or could not read `/proc`. Do not use the server; run `check_sandbox.py` and report its output |
+| `the Liberation fonts are not installed` | install `fonts-liberation` (5.1) |
+| `Executable doesn't exist` | Playwright's browser is not installed for this Playwright version: `.venv/bin/python -m playwright install chromium-headless-shell` |
+| the error document "the name could not be resolved" | the address is mistyped, or the server machine has no DNS or internet access |
+| "refused: the address is not a public internet destination" | the site resolves to a local or private address; the network guard refuses those (5.3) |
+| a page loads slowly or partially | the load event did not arrive within `--load-timeout`; the page is shown as it was |
+| the client says the server is busy | more sessions than `--max-sessions` (default 4); each session has its own Chromium (about 300 to 600 MB) |
+
+### 5.6 Differences from the synthetic server, and phase 1 limits
+
+- Real pages instead of built-in ones; nothing else changes for the client.
+- Links are drawn but not clickable yet; Back, Forward and Reload load the address again.
+- No dynamic updates: the page is captured once after loading (and again after a resize).
+- No forms, no downloads (nothing is offered), no fixed or sticky layers.
+- Characters outside windows-1252 are shown as `?`.
+- Not drawn: CSS background images, gradients, rounded corners, shadows, icons drawn with
+  masks; `<img>`, `<svg>`, `<canvas>` and `<video>` appear as pictures cropped from
+  Chromium's rendering.
+- Frames (`<iframe>`) are not shown.
+- A page is laid out at the client's window width; a page wider than the window is
+  clamped.

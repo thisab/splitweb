@@ -56,14 +56,18 @@ The project is not usable end to end yet. What can be run today:
 - **Decode a vector:** `python3 refclient/decode.py protocol/vectors/07_document.vec`
 - **Decode a captured stream:** `python3 refclient/decode.py FILE --direction s2c` (see `--help` for session parameters)
 - **Synthetic server:** `python3 tools/synthetic/server.py --plaintext` (test pages only; options in its `--help` and docstring).
+- **Browsing server:** `.venv/bin/python server/browse.py --plaintext` after the installation in [`docs/RUNNING.md`](docs/RUNNING.md) section 5; check the Chromium sandbox with `.venv/bin/python server/check_sandbox.py`; tests: `cd server && ../.venv/bin/python -m unittest discover -s tests -t .`.
 - **Windows client:** `make` in `client-win32/` with OpenWatcom v2 (see the Makefile); connecting it is described below and in [`docs/clients/win32.md`](docs/clients/win32.md).
 
 ## Connecting a client to a server
 
 **Start here:** [`docs/RUNNING.md`](docs/RUNNING.md) has the commands to start a server,
-the client settings for each server, and a manual test procedure. Only the synthetic test
-server exists today; the browsing server, which renders real websites, is not implemented
-yet.
+the client settings for each server, and a manual test procedure. Two servers exist: the
+synthetic test server (built-in test pages) and the browsing server, which renders real
+websites with Chromium (milestone 2 phase 1: typed addresses and resizing). The browsing
+server's installation, including the one-time Chromium sandbox prerequisite on Ubuntu
+(an AppArmor profile), its startup and troubleshooting are in
+[`docs/RUNNING.md`](docs/RUNNING.md), section 5.
 
 The client connects to a **Splitweb server**, not to websites: websites are typed in the
 client's address bar, and the server fetches them over their usual HTTP and HTTPS ports.
@@ -74,8 +78,8 @@ The Splitweb port is the server's own.
 | Secure channel (mutual authentication, per-client keys) | 8090 | reserved; not implemented yet |
 | Development plaintext (**not encrypted**, isolated networks only) | 8091 | implemented; must be enabled explicitly at both ends |
 
-- **Server:** the development server `tools/synthetic/server.py --plaintext` listens on
-  `127.0.0.1:8091` by default, so only clients on the same machine can reach it. For a
+- **Server:** both servers (`tools/synthetic/server.py --plaintext`, `server/browse.py
+  --plaintext`) listen on `127.0.0.1:8091` by default, so only clients on the same machine can reach them. For a
   client on another machine, give an address of the server that the client can reach with
   `--host` (for example `--host 192.0.2.10`), and another port with `--port` if needed.
   Several servers can run side by side on different ports.

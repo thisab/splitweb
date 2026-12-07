@@ -2586,3 +2586,57 @@ redirects, iframes, fetch, beacons, WebSocket and HTTPS, with a listener on the 
 port recording no connection. Limits: the guard covers what Chromium sends through its
 proxy settings; it is not a claim of complete SSRF protection, and a firewall or
 network namespace remains advisable for deployments.
+
+## D-093 · 2026-12-07 · Browsing server phase 1: conversion and session behaviour
+
+**Context.** Milestone 2 phase 1 (D-091) converts a page loaded in Chromium into a
+protocol document for the Win32 client, without protocol changes and without bitmap
+fallback for text (phase 3).
+
+**Decision.**
+
+- **Extraction.** After the load event and up to 3 s of network idle, the fonts are mapped
+  to Liberation in the page (kerning and ligatures off), then one
+  `DOMSnapshot.captureSnapshot` with computed styles and paint order gives the objects.
+  Objects are sent in snapshot paint order; within one layout object, background and
+  borders before replaced content before text.
+- **Text.** One TEXT per snapshot text box, in windows-1252 with `?` for other
+  characters. Advances come from the Liberation files under the size and position
+  models of the M2 validation; the baseline is the box top plus the font's ascent rounded
+  to whole pixels. A box's leading and trailing white space is resolved from the box
+  width (a rendered space inside a line, a collapsed one at its edges). Justified lines
+  spread the remaining width over their spaces. Glyphs missing from Liberation (drawn by
+  Chromium with a fallback font) share the remaining width of their box, so that the
+  characters after them keep their positions. Runs in fonts the mapping leaves alone
+  (icon fonts) are omitted and counted.
+- **Boxes.** RECT for background colors and borders; partial transparency is blended over
+  white; dashed and dotted styles are kept. A background color shaped by a mask is not
+  drawn (it would show as a solid square). Rounded corners, shadows, gradients and
+  background images are not drawn. Ancestor overflow clipping becomes the object's clip
+  rectangle; visibility and opacity 0 hide.
+- **Pictures.** `<img>`, `<svg>`, `<canvas>` and `<video>` are crops of one full-page
+  screenshot (up to 16 000 px tall), with edges rounded to whole pixels as Chromium paints
+  them, converted to the session's pixel format (exact nearest palette color for PAL8).
+  An image's id is a hash of its content, so that the session's image cache reuses
+  images the client holds across resizes and reloads.
+- **Navigation.** A new tab for each attempt, so that no earlier navigation (Chromium's
+  error page) interrupts it. An address without a scheme is tried with https, then http.
+  A load failure is answered with a short document naming the address and the reason;
+  an address with another scheme gets a non-fatal NAVIGATION_FAILED. RESIZE sets the
+  viewport and captures the same page again without reloading it.
+- **Execution mode.** Phase 1 uses the headless shell only; the headed mode of D-054 is
+  left for when fingerprinting matters.
+
+**Alternatives.** The injected JavaScript walker for all text (slower, D-047); per-image
+screenshots (one capture call each); fetching image files (a second network path to
+guard, and decoding of every format); ERROR messages for load failures (the client shows
+them only in its status strip); reloading on resize (loses the page state and costs a
+load).
+
+**Rationale.** The snapshot path is the one validated in M2 and keeps the conversion of a
+large article under half a second. The width-based corrections keep text origins within
+1/2 px of Chromium on the test pages, including mixed-style lines and fallback glyphs. On
+the Pentium III, Hacker News and the Wikipedia article are legible; naming images by
+content cut the bytes of a resized Wikipedia page from 860 KB to 360 KB. Known gaps:
+mapping inside shadow roots and for content added after the capture (D-048), bitmap
+fallback for omitted runs, and the drawing features listed above.

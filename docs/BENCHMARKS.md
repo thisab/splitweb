@@ -643,3 +643,66 @@ one as `...` and the end of its name; with the focus, both fields held the whole
 **Not established:** the window on Windows 95; its look at other resolutions and with
 large fonts (calculated only); the question shown when closing a running transfer (the
 script answers it); COMCTL32 missing (the text-only fallback is not exercised).
+
+## Browsing server, milestone 2 phase 1, 2026-12-07
+
+The browsing server (`server/browse.py`, D-091 to D-093) against the Win32 client on the
+Pentium III (Windows 98 SE, 640x400 viewport, RGB555, `document_budget` 838860,
+`image_cache` 3 MiB). Client executable SHA-256 `ccd7543ab6ac66f4...`, unchanged since
+2.5c. Server: Linux, Playwright 1.65.3, Chrome Headless Shell 159.0.8154.6 with its
+sandbox verified at startup, one Chromium per session; the server and the client on the
+same LAN. Script `NR.TXT` (`client-win32/tests/gen_net.py`): two local test pages, then
+two public sites typed without a scheme, a resize to 800x500 and back. Two runs, both
+`RESULT: ok`, heap 0 and GDI objects 0 at exit; the figures are from the second run,
+after images were named by content (the first run sent 2.60 MB in all, the second 1.53
+MB). Server times come from the server's log; the client logs no arrival times, so the
+time to a visible document is given as the server's time from request to the last byte
+written (load, capture, conversion and sending; the client draws when the document is
+complete).
+
+**Server side, per session.** Chromium startup 398 ms (plus the startup check, 404 ms,
+once per server start). Chromium resident memory, summed over its processes (shared
+pages counted in each): 304 MB idle, 347 to 381 MB with the small pages, 559 MB with the
+Wikipedia article, 608 MB after the resizes. Server process: 43 to 242 MB; ten
+navigations alternating the two sites on the host stayed between 109 and 245 MB (no
+growth).
+
+### Local test pages (`server/tests/pages`, test origin)
+
+| Page | Load | Capture | Convert | Objects | Bytes | Request to last byte | Client paint (full) | Client committed |
+|---|---|---|---|---|---|---|---|---|
+| text.html | 583 ms | 49 ms | 28 ms | 20 text | 2 587 | 664 ms | 0.5 ms | 1 832 KiB |
+| boxes.html | 588 ms | 90 ms (screenshot 74) | 74 ms | 25 (7 rects, 16 texts, 2 images) | 6 144 | 757 ms | 0.4 ms | 1 836 KiB |
+
+text.html: 5 characters outside windows-1252 sent as `?`, 2 of them drawn by Chromium
+with a fallback font (advances taken from the box width). Text origins on both pages are
+within 1/2 px of Chromium's character boxes (`server/tests/test_convert.py`).
+
+### Public sites (results depend on the day's content)
+
+| Site | Load | Capture | Convert | Objects | Bytes | Request to last byte | Client paint (full) | Scroll 300 px | Client committed |
+|---|---|---|---|---|---|---|---|---|---|
+| news.ycombinator.com | 2 079 ms | 194 ms | 33 ms | 368 (5 rects, 362 texts, 1 image) | 28 350 | 2 311 ms | 1.4 ms | 0.4 ms | 1 856 KiB |
+| en.wikipedia.org/wiki/Intel_80486 | 1 146 ms | 1 139 ms (screenshot 738, snapshot 198, fonts 199) | 296 ms | 2 890 (241 rects, 2 625 texts, 17 images) | 776 794 | 2 857 ms | 3.6 ms | 2.1 ms | 2 584 KiB |
+| the same, resized to 800x500 | relayout | 938 ms | 289 ms | 2 769 (20 images, 4 new) | 360 213 | 1 687 ms | | | 2 720 KiB |
+| the same, back to 640x400 | relayout | 950 ms | 288 ms | 2 890 (1 new image) | 353 774 | 1 745 ms | | | 2 872 KiB |
+
+- Wikipedia: 33 842 characters, 2 sent as `?`; the page is 710 px wide (clamped to the
+  viewport) and 18 541 px tall, within the client's document budget (cost 261 946), so
+  nothing was truncated. Images are about two thirds of its bytes on first load.
+- Hacker News: the vote arrows (CSS background images) are missing; everything else
+  matches Chromium's rendering. Wikipedia: the icons drawn with masks are left out, and
+  a round button appears as a square.
+- Responsiveness during the run: longest input call 33 ms, message-loop gap at most
+  60 ms over 202 probes, pointer latency mean 43 us (max 123 us).
+- Client memory at the end: library live 1.09 MB, committed 2 872 KiB; 0 after
+  disconnecting.
+- Legibility (the primary criterion): the client's renderings of both sites (`shot`,
+  the client's own drawing of the viewport) are legible and match Chromium's layout. The
+  shots are kept with the local records; screenshots of third-party sites are not added
+  to the repository.
+
+Not measured here: Windows 95, the 486, low memory, slower links. The positioning model
+was validated against Chromium on the host; on the client, Arial, Times New Roman and
+Courier New are drawn by Windows at whole-pixel sizes, so glyph shapes differ from
+Liberation's while their origins do not (D-091).
