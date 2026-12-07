@@ -3,7 +3,7 @@
 Status: **plan approved (2026-12-07); checkpoints 3.1 (D-096), 3.2 (D-097) and 3.3
 (D-098) accepted.** Before 3.4: feasibility study 3.4a (accepted) and its repeat on the
 Pentium 233, 3.4a.2 and its band-format follow-up 3.4a.3 (accepted), and the display-depth
-study 3.4a.4 (16 bits done, awaiting review; 8 bits prepared); see 4.6. Section 4 records architectural candidates for
+study 3.4a.4 (16 bits accepted, D-102; 8 bits done, D-103, awaiting review); see 4.6. Section 4 records architectural candidates for
 3.4 (investigation only). No protocol change has been made. Each checkpoint below needs its own authorization. The
 scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
 
@@ -461,16 +461,24 @@ format** (D-101; MASK_STUDY.md §9).
 3.4a.3 and D-101 were accepted on 2026-12-07. Rendering stays on GDI and DIB sections;
 no software renderer.
 
-**3.4a.4 (2026-12-07, 16 bits done, awaiting review): display depths** (D-102;
-MASK_STUDY.md §10–11).
+**3.4a.4 (2026-12-07): display depths** (D-102, accepted; D-103, awaiting review;
+MASK_STUDY.md §10–12).
 - **The program detects the display's format from its raw pixels.** The Pentium 233 at
   16 bits is 5-6-5.
 - **Native 5-6-5 2-bpp composition** is exact and costs the same as 1-bpp (2.28 against
   2.27–2.33 ms per band). RGB555 is faster than both there (1.90–1.95 ms).
 - **1-bpp with a plain brush is non-uniform at 16 bits**, consistent with dithering.
   The nearest-colour brush is untested at 16 bits.
-- **8 bits per pixel** is prepared with the same executable. It runs after the operator
-  changes the display mode and confirms.
+- **8 bits per pixel** (D-103): RGB555 is the fastest content (1.17 ms per band).
+  - 1-bpp is uniform and accurate only in an 8-bit DIB band with the palette as its
+    colour table (1.71 ms per band).
+  - A plain brush on the compatible bitmap is dithered.
+  - A 24-bit band costs about 2.3 ms more per band.
+  - PAL8 drawing was not measured.
+- **The recommended mask architecture across all measured depths** is in MASK_STUDY.md
+  §12. It covers the negotiated feature, 1-bpp mandatory, 2-bpp only for
+  direct-colour displays in their detected format, and GDI/DIB bands in the display's
+  format.
 
 Checkpoint 3.4 itself (specification, extraction pass, client integration) is not
 started. The protocol extension is not implemented.

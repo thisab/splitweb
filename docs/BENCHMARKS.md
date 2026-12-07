@@ -1159,7 +1159,7 @@ The shared configurations agree with 3.4a.2 within about 1 %. Details:
 ## Study 3.4a.4: masks at 16 bits per pixel on the Pentium 233 (D-102), 2026-12-07
 
 **Program and run:**
-- `MASKDEPTH.EXE` (`spikes/m2/maskbench/maskdepth.c`), with the same `MASKS.PAK`, page and
+- `MASKDEP.EXE` (`spikes/m2/maskbench/maskdepth.c`), with the same `MASKS.PAK`, page and
   16-row bands as 3.4a.2 and 3.4a.3;
 - display set to 16 bits per pixel by the operator; the program detected **5-6-5**
   from the raw pixels;
@@ -1190,4 +1190,35 @@ the earlier studies:
   - heap peak 632 KB;
   - at most 19 GDI objects alive, none left at exit.
 
-**8 bits per pixel:** prepared with the same executable, not run yet (§11 of the study).
+### 8 bits per pixel (D-103)
+
+**Run:**
+- the same executable;
+- display set to 256 colours by the operator (palette device, 20 reserved entries);
+- one W9xRunner job, 41 s, exit code 0, one 4.9 KB summary, 0 validation failures.
+
+Details: `docs/m2/MASK_STUDY.md` §11, and the architecture across depths in §12.
+
+µs per band, totals (median of 3 passes):
+
+| | P233, 24 bpp | P233, 16 bpp | P233, 8 bpp |
+|---|---|---|---|
+| empty band | 2 275 | 1 500 | 650 |
+| RGB555 | 3 372 | 1 947 | 1 172 (halftone palette) |
+| 1-bpp | 3 120 | 2 332 | 1 339 (compatible bitmap, coarse colour) / 1 713 (8-bit DIB, accurate) |
+| 2-bpp, display format | 3 031 | 2 280 | not composed |
+| 24-bit DIB band, RGB555 | – | – | 4 025 |
+
+- **Colour.**
+  - RGB555 with the halftone palette: largest error 33, none over 48. With the default
+    palette: largest 111, 12.7 % over 48.
+  - 1-bpp with a plain brush on the compatible bitmap is dithered (66 % of covered
+    pixels non-uniform).
+  - On the 8-bit DIB band, 1-bpp is uniform and within 28.
+- **Speed.** RGB555 is the fastest content at 8 bits. Masks cost 15–46 % more per band.
+  A 24-bit intermediate band is ruled out.
+- **PAL8.** Its drawing against RGB555 was not measured.
+- **Resources:**
+  - bands of 10 240 bytes;
+  - heap peak 682 KB;
+  - at most 14 GDI objects alive, none left at exit.

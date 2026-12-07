@@ -474,7 +474,7 @@ rendering kept on GDI and DIB sections? This section covers the Pentium 233 at 1
 per pixel. 8 bits per pixel is prepared and waits for the display mode to be changed
 (§11).
 
-**Program:** `MASKDEPTH.EXE` (`spikes/m2/maskbench/maskdepth.c`, 40 KB). It uses the same
+**Program:** `MASKDEP.EXE` (`spikes/m2/maskbench/maskdepth.c`, 40 KB). It uses the same
 `MASKS.PAK`, page, 16-row bands and phase timing as `MASKB24.EXE` (§9).
 
 It detects the format instead of assuming it from the bit count:
@@ -615,22 +615,207 @@ Pentium 233 at 24 bits from §9):
 - One machine and one driver.
 - The 1-bpp nearest-colour brush is untested at 16 bits.
 
-## 11. 8 bits per pixel: prepared, not run
+## 11. 8 bits per pixel (3.4a.4)
 
-The same `MASKDEPTH.EXE` selects its 8-bit set from the detected depth. It is waiting
-for the display mode to be changed by the operator. The set compares:
-- the compatible band with the default palette and with a halftone palette realized
-  in the band and the window;
-- RGB555 drawn with GDI colour matching;
-- 1-bpp with a plain brush, which GDI may dither, and with the nearest palette colour
-  (`PALETTERGB`);
-- an 8-bit DIB band with the halftone colours;
-- a 24-bit DIB band converted at transfer.
+**Program and run:**
+- the same `MASKDEP.EXE` (sha256 `f4c57eeb…`), which selects its 8-bit set from the
+  detected depth;
+- the display set to 256 colours by the operator;
+- one W9xRunner job on the Pentium 233: 41 s, exit code 0, one 4.9 KB summary;
+- validation in memory: 0 failures.
 
-No multilevel coverage is composed at 8 bits. The validation reports:
-- uncovered pixels changed;
-- colour uniformity of 1-bpp cells;
-- the error of every path against the exact 8-bit result, over 48 at this depth.
+**Detected display:**
+- 1024x768, 8 bits per pixel, palette device (`RC_PALETTE`), 256 entries, 20 reserved;
+- 9 effective levels per channel through a 256-step ramp with the halftone palette
+  selected. A halftone palette from `CreateHalftonePalette` had 256 entries.
 
-A configuration whose run takes over 4 s is not repeated. The scroll tests stop
-after 150 s.
+**Configurations:**
+- the compatible band (DDB), with the default palette and with the halftone palette
+  realized in the band and the window (`+hp`);
+- an 8-bit DIB band whose colour table is the halftone palette;
+- a 24-bit DIB band, converted at transfer.
+
+Methods: empty, RGB555 (`SetDIBitsToDevice`, GDI colour matching), 1-bpp with a plain
+brush, and 1-bpp with the nearest colour (`GetNearestColor`, as a `PALETTERGB` colour).
+No multilevel coverage is composed at 8 bits. The protocol's PAL8 image format was not
+part of the set (see "Limits").
+
+**Timings** (µs per band, median of 3 passes; fill, content and transfer from the phased
+run; total from the untimed run):
+
+| Band, method | fill | content | transfer | total |
+|---|---|---|---|---|
+| DDB, empty | 52 | 7 | 624 | 650 |
+| DDB, RGB555 | 62 | 568 | 681 | 1 168 |
+| DDB, 1-bpp plain | 60 | 643 | 675 | 1 353 |
+| DDB, 1-bpp nearest | 62 | 639 | 676 | 1 339 |
+| DDB+hp, empty | 51 | 7 | 624 | 650 |
+| DDB+hp, RGB555 | 63 | 896 | 688 | 1 172 |
+| DDB+hp, 1-bpp plain | 60 | 647 | 675 | 1 345 |
+| DDB+hp, 1-bpp nearest | 61 | 656 | 680 | 1 367 |
+| 8-bit DIB+hp, empty | 56 | 8 | 642 | 667 |
+| 8-bit DIB+hp, RGB555 | 60 | 880 | 694 | 1 171 |
+| 8-bit DIB+hp, 1-bpp plain | 61 | 1 164 | 688 | 1 868 |
+| 8-bit DIB+hp, 1-bpp nearest | 61 | 1 011 | 680 | 1 713 |
+| 24-bit DIB+hp, empty | 367 | 8 | 3 017 | 2 905 |
+| 24-bit DIB+hp, RGB555 | 384 | 1 079 | 2 599 | 4 025 |
+
+With the halftone palette, the phased sum of RGB555 (about 1 650) exceeds its untimed
+total (about 1 170) by some 480 µs, against 150 without it and under 60 for the masks.
+The cause was not established. The totals are the reference for comparisons, and the
+phase split of RGB555 under a palette overstates its content.
+
+**Colour accuracy** (60 cells: 12 items over 5 backgrounds). For RGB555, every pixel of
+the item is compared with its 5-bit value. For 1-bpp, covered pixels are compared with
+the item's colour. Tolerance at 8 bits: 48.
+
+| Band, method | largest | mean | pixels over 48 | covered pixels unlike the cell's first |
+|---|---|---|---|---|
+| DDB, RGB555 (default palette) | 111 | 11.1 | 62 255 of 491 045 (12.7 %) | – |
+| DDB+hp, 8-bit DIB+hp, 24-bit DIB+hp: RGB555 | 33 | 2.5 | 0 | – |
+| DDB, 1-bpp plain (either palette) | 151 | 52.8 | 21 445 of 64 115 (33 %) | 42 015 (66 %) |
+| DDB, 1-bpp nearest (either palette) | 95 | 36.0 | 6 330 (9.9 %) | 0 |
+| 8-bit DIB+hp, 1-bpp plain or nearest | 28 | 19.1 | 0 | 0 |
+
+No method changed an uncovered pixel.
+
+**Findings at 8 bits:**
+- **The band is cheap at 8 bits.** The empty band costs 650 µs (1 500 at 16 bits, 2 275
+  at 24). An 8-bit DIB band costs the same as the compatible bitmap.
+- **A 24-bit intermediate band is ruled out.** Its conversion to the palette at transfer
+  costs about 2.3 ms per band more than the compatible bitmap. Empty is 2 905 µs, and
+  RGB555 is 4 025 against 1 170.
+- **RGB555 is the fastest content at 8 bits**, as at 16:
+  - about 520 µs per band over the empty band, for every 8-bit band;
+  - selecting the halftone palette costs nothing in total (1 168 against 1 172);
+  - it cuts the largest error from 111 to 33, and no pixel goes over 48.
+- **1-bpp with a plain brush is dithered.**
+  - On the compatible bitmap, 66 % of covered pixels differ from the cell's first colour.
+  - Errors reach 151, with or without the halftone palette.
+  - That is consistent with GDI dithering solid brushes with the static colours.
+- **The nearest-colour brush is uniform on the compatible bitmap, but coarse.**
+  - Its error (largest 95, mean 36) is the same with and without the halftone palette.
+    So `GetNearestColor` on that memory DC appears to answer from a small fixed set
+    (the static colours), not from the realized palette.
+  - The cause is not established. A colour chosen from the palette directly
+    (`PALETTEINDEX` with `GetNearestPaletteIndex`) was not tried.
+- **The 8-bit DIB band draws 1-bpp correctly with either brush.**
+  - Every cell is uniform, and errors stay within 28, the spacing of the halftone cube.
+    GDI matches the brush to the band's colour table without dithering.
+  - It is the slowest mask path: 1 713 µs with the nearest colour, 1 868 with a plain
+    brush. That is 46–60 % over RGB555 (about 1 050–1 200 µs of content, against about
+    700 on the compatible bitmap).
+- **Masks do not save drawing time at 8 bits.** Against RGB555:
+  - +15 % on the compatible bitmap, with coarse colour;
+  - +46 % on the 8-bit DIB band, with accurate colour.
+
+  For a 400-row viewport (25 bands): 16 ms empty, 29 ms RGB555, 34 ms 1-bpp on the
+  compatible bitmap, 43 ms 1-bpp on the 8-bit DIB band, 101 ms RGB555 in a 24-bit band.
+
+**PAL8 against RGB555:**
+- Not measured as a drawing path. The set drew RGB555 only, and the client's PAL8 path
+  (identity palette, `DIB_PAL_COLORS`, D-035) has no hardware timing at any depth.
+- What the data bound: RGB555's whole content cost at 8 bits is about 520 µs per band,
+  of a total of about 1 170. A PAL8 image can save at most part of that 520, and only
+  if `DIB_PAL_COLORS` drawing is cheaper than GDI's colour matching. That is plausible,
+  but unmeasured.
+- Known without a run:
+  - PAL8 carries half the bytes of RGB555 (D-035, BENCHMARKS);
+  - its colours are the displayed palette's exactly, dithered by the server.
+- Determining the drawing advantage needs one more 8-bit job, with a PAL8 configuration
+  using the identity palette. It is not prepared.
+
+**Comparison with the other depths** (totals, µs per band):
+
+| | Pentium III, 32 bpp | P233, 24 bpp | P233, 16 bpp (5-6-5) | P233, 8 bpp (palette) |
+|---|---|---|---|---|
+| empty band | 16 | 2 275 | 1 500 | 650 |
+| RGB555 | 196 | 3 372 | 1 947 | 1 172 (halftone) |
+| 1-bpp, uniform colour | 134 | 3 120 | 2 332 (plain brush, not uniform) | 1 713 (8-bit DIB, nearest) |
+| 2-bpp in a band of the display's format | 144 | 3 031 | 2 280 | – (not composed) |
+| content of RGB555 / 1-bpp (total minus empty) | 180 / 118 | 1 097 / 845 | 447 / 832 | 522 / 1 046 |
+
+**Resources:**
+- bands of 10 240 bytes (8-bit) and 30 720 bytes (24-bit);
+- heap peak 682 KB;
+- GDI objects: at most 14 alive, 14 657 created (nearly all brushes), none left at exit;
+- validation copies 280 KB;
+- available memory went from 11.2 MB to 9.2 MB over the run.
+
+**Limits:**
+- one machine, one driver, Windows 98 Lite;
+- the halftone palette stands in for the client's identity palette (D-035);
+- the PAL8 image format was not measured;
+- the `GetNearestColor` behaviour on the compatible bitmap is unexplained;
+- the 1-bpp nearest-colour brush is still untested at 16 bits.
+
+## 12. Mask architecture across the measured display modes
+
+The measurements so far:
+- Pentium III at 32 bits (§3);
+- Pentium 233 at 24 bits (§6, §9);
+- Pentium 233 at 16 bits, 5-6-5 (§10);
+- Pentium 233 at 8 bits, palette (§11).
+
+**What holds at every depth:**
+- **Masks save bytes everywhere:**
+  - 1-bpp is 6.6 % of RGB555, and 2-bpp 12.7 %;
+  - on the wire and in the server-managed image cache, which is 640 KiB in the
+    2 MiB profile.
+- **Masks save drawing time only at 24 and 32 bits.**
+  - At 16 and 8 bits, GDI draws RGB555 cheaply, and the mask's cost is mostly per call.
+    There masks draw 0.2–0.5 ms per band slower than RGB555 on the Pentium 233: up to
+    14 ms over a 400-row viewport.
+- **Correct 1-bpp colour depends on the band, not only the brush.**
+  - A plain brush is dithered on a 16-bit compatible bitmap and on an 8-bit one.
+  - A DIB band in the display's format with a matching colour table gives one colour
+    per cell.
+- **Composition in a format other than the display's costs a conversion at transfer.**
+  - 24 bits: about 2.9 ms per band for a 32-bit band;
+  - 16 bits: 1.6 ms for a 32-bit band;
+  - 8 bits: 2.3 ms for a 24-bit band.
+
+**Recommended architecture** (for the protocol proposal of checkpoint 3.4, not
+implemented):
+1. **A negotiated mask feature.**
+   - Clients that do not declare it receive RGB555 or PAL8 as today, so backward
+     compatibility is kept.
+   - The client declares it whenever it can draw 1-bpp. The server decides per item,
+     and may weigh bytes against drawing cost.
+2. **1-bpp mandatory within the feature, 2-bpp optional by measured capability.**
+   - A client declares 2-bpp only if it composes in the display's own format: 32-bit
+     BGRX, 24-bit BGR, 16-bit 5-6-5 or 5-5-5, detected from the display's masks, not
+     from its depth.
+   - Palette displays declare 1-bpp only. Multilevel coverage at 8 bits is deferred.
+3. **Compact wire masks.**
+   - 1 or 2 bits per pixel, the colour given by the drawing operation, shared by
+     content-hash id.
+   - The client's composition format is internal to it, independent of the wire
+     format.
+4. **Rendering stays on GDI and DIB sections** (D-102). Each kind of display has its own
+   band:
+   - **24 and 32 bits:** a DIB band in the display's format, with 2-bpp composed in
+     software and 1-bpp drawn by GDI.
+   - **16 bits:** a DIB band in the detected 5-6-5 or 5-5-5 format.
+   - **8 bits:** an 8-bit DIB band whose colour table is the palette the window
+     realizes, with 1-bpp drawn by GDI against it. This is the only measured path that
+     gives uniform, accurate colour. No intermediate band of another depth.
+5. **The 1-bpp colour is a colour the band can show exactly**, chosen by the client
+   (nearest entry of its palette, or the colour packed to the band's format). A plain
+   brush of an arbitrary colour is not relied on at 16 or 8 bits.
+6. **Not included:**
+   - 4-bpp;
+   - dithered masks;
+   - inferred masks;
+   - a GDI bitmap held per mask;
+   - multilevel masks at 8 bits;
+   - a software renderer;
+   - a fixed 32-bit composition format.
+
+**Open before the specification** (each a short, single-job measurement if approved):
+- PAL8 against RGB555 drawing at 8 bits, with the identity palette;
+- the 1-bpp colour selection at 16 bits (nearest or packed colour against a plain brush);
+- 8 bits with a palette-index brush on the compatible bitmap, which could be faster
+  than the 8-bit DIB band if uniform;
+- a 5-5-5 display;
+- Windows 95 and the 486 baseline.

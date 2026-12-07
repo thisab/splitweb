@@ -3143,7 +3143,7 @@ dominates. On this machine, 2-bpp is a fidelity gain at no speed cost, not a spe
   format, and plain memory put with `SetDIBitsToDevice`. The plain-memory band was
   slightly faster but needs software paths for every item kind.
 - Display depths other than 24 and 32 bits had not been measured.
-- `MASKDEPTH.EXE` measured the Pentium 233 at 16 bits per pixel: one short job, in
+- `MASKDEP.EXE` measured the Pentium 233 at 16 bits per pixel: one short job, in
   memory (MASK_STUDY.md §10).
 
 **Decision.**
@@ -3194,3 +3194,64 @@ The protocol is unchanged, and checkpoint 3.4 is not started.
   than 8.
 
 At 16 bits, masks save bytes but not drawing time against RGB555.
+
+## D-103 · 2026-12-07 · Masks on 8-bit palette displays; mask architecture across display depths (3.4a.4)
+
+**Context.**
+- D-102 left 8-bit palette displays at 1-bpp only, pending a measurement.
+- `MASKDEP.EXE` measured the Pentium 233 at 256 colours in one short job, in memory
+  (MASK_STUDY.md §11). It compared:
+  - the default and halftone palettes;
+  - plain and nearest-colour brushes;
+  - the compatible bitmap, an 8-bit DIB band and a 24-bit DIB band.
+- With 32, 24, 16 and 8 bits measured, the recommended architecture of the mask
+  feature is collected in MASK_STUDY.md §12.
+
+**Decision.**
+
+**8-bit palette displays:**
+- They declare 1-bpp only. Multilevel coverage is deferred.
+- The band is 8-bit: an 8-bit DIB section whose colour table is the palette the window
+  realizes, with 1-bpp drawn by GDI against it.
+- No intermediate band of another depth.
+- The 1-bpp colour is an entry of that palette, chosen by the client.
+
+**Mask feature, all depths** (recommendation for the 3.4 specification):
+- negotiated, with backward compatibility (RGB555 or PAL8 without it);
+- 1-bpp mandatory within it;
+- 2-bpp optional, declared only by a client composing in the display's detected direct
+  format (32 BGRX, 24 BGR, 16 5-6-5 or 5-5-5);
+- compact wire masks with the colour given when drawn, and a client-internal
+  composition format;
+- rendering on GDI and DIB sections, with no software renderer;
+- the 1-bpp colour exactly displayable in the band.
+
+**The server decides per item.** Masks save bytes at every depth, but drawing time only
+at 24 and 32 bits.
+
+The protocol is unchanged, and checkpoint 3.4 is not started.
+
+**Alternatives.**
+- **The compatible bitmap with a nearest-colour brush:**
+  - 1 339 µs per band against 1 713, and uniform;
+  - but `GetNearestColor` there gave the same coarse colours with and without the
+    halftone palette (largest error 95, mean 36). That is not acceptable until a
+    palette-index brush is measured.
+- **The compatible bitmap with a plain brush:** dithered (66 % of covered pixels
+  unlike their cell's first colour, errors up to 151).
+- **A 24-bit intermediate band:** about 2.3 ms per band more for its conversion at
+  transfer (RGB555 4 025 against 1 172 µs).
+- **2-bpp at 8 bits:** deferred. It needs per-pixel palette matching, and the 1-bpp
+  path is already slower than RGB555 there.
+
+**Rationale** (Pentium 233, 8 bits, totals in µs per band):
+- empty band 650;
+- RGB555 1 168–1 172 (halftone palette: largest error 33, none over 48);
+- 1-bpp on the 8-bit DIB band: 1 713 nearest, 1 868 plain, uniform, largest error 28;
+- 1-bpp on the compatible bitmap: 1 339–1 367;
+- no uncovered pixel changed;
+- 0 validation failures.
+
+PAL8 drawing against RGB555 was not measured. Its byte saving (half of RGB555) is known.
+Its drawing advantage, at most part of RGB555's 520 µs of content per band, needs a
+separate measurement with the identity palette (D-035).
