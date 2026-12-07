@@ -1,6 +1,6 @@
 # Mask rendering benchmark (study 3.4a): experimental, not part of the client.
 #
-#   make            ../../out/maskbench/MASKBENCH.EXE (OpenWatcom v2: WATCOM must
+#   make            ../../out/maskbench/MASKBENCH.EXE and SYSINFO.EXE (OpenWatcom v2: WATCOM must
 #                   point to the install and its binl64 directory be on PATH)
 #   make hosttest   host build of the composition core and its check against the
 #                   Python reference (needs the extractor's MASKS.PAK)
@@ -16,7 +16,12 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 
 .PHONY: all hosttest check
 
-all: $(O)/MASKBENCH.EXE
+all: $(O)/MASKBENCH.EXE $(O)/SYSINFO.EXE
+
+$(O)/SYSINFO.EXE: sysinfo.c
+	mkdir -p $(O)/obj
+	$(OWINC) wcc386 $(APPFL) -fo=$(O)/obj/sysinfo.obj sysinfo.c
+	cd $(O)/obj && wlink option quiet system nt name ../SYSINFO.EXE file sysinfo.obj
 
 $(O)/MASKBENCH.EXE: maskbench.c maskcore.c maskcore.h
 	mkdir -p $(O)/obj
@@ -32,3 +37,4 @@ hosttest: maskcore.c maskcore.h hosttest.c
 
 check: all
 	$(PYTHON) check_exe.py $(O)/MASKBENCH.EXE
+	$(PYTHON) check_exe.py $(O)/SYSINFO.EXE

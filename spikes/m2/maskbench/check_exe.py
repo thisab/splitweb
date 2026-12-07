@@ -8,7 +8,8 @@ Windows 95:
 - GDI32: CreateBitmap, CreateDIBSection (introduced with Windows 95 and NT 3.5),
   CreateSolidBrush, PatBlt;
 - KERNEL32 (from the C runtime's console support): ReadConsoleInputA, SetConsoleMode,
-  part of the Windows 95 console API.
+  part of the Windows 95 console API; GetSystemInfo (SYSINFO.EXE), core Win32 since
+  Windows NT 3.1 and Windows 95.
 GdiFlush is not imported: it is looked up at run time and skipped if absent.
 """
 import os
@@ -19,7 +20,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "client-win32", "tests")
 import check_exe as c  # noqa: E402
 
 c.WIN95["GDI32.DLL"] |= {"CreateBitmap", "CreateDIBSection", "CreateSolidBrush", "PatBlt"}
-c.WIN95["KERNEL32.DLL"] |= {"ReadConsoleInputA", "SetConsoleMode"}
+c.WIN95["KERNEL32.DLL"] |= {"ReadConsoleInputA", "SetConsoleMode", "GetSystemInfo"}
 
 
 def main():
