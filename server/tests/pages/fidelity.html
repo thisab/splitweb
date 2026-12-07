@@ -46,6 +46,15 @@
    canvas <canvas id="cv" width="40" height="16"></canvas>,
    <span class="round">rounded button</span></p>
 
+<p>a diagram with labels:
+<svg id="diagram" width="220" height="60" viewBox="0 0 440 120" style="vertical-align:middle">
+  <rect x="2" y="2" width="436" height="116" fill="#eef" stroke="#336" stroke-width="4"/>
+  <g transform="translate(20,0)"><text x="0" y="80" font-size="64" fill="#c00">1234</text>
+  <text x="220" y="80" font-size="64" fill="#060">5678</text></g>
+</svg>
+twice the same icon: <svg class="same" width="16" height="16" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" fill="#a50"/></svg>
+<svg class="same" width="16" height="16" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" fill="#a50"/></svg></p>
+
 <h2 id="stack">3. Stacking and paint order</h2>
 <div class="stack"><div class="under"></div><div class="over"></div>
   <p class="mid">Text in z-index 1, between a box at z -1 and a box at z 2 that should cover its end.</p></div>
@@ -55,6 +64,7 @@
 <p class="cover"><a href="links.html#b">a link covered by a white veil</a><span class="veil"></span></p>
 <p>visible <span class="hidden">HIDDEN TEXT</span> visible <span style="opacity:0">TRANSPARENT</span> end</p>
 <p><span class="rot">rotated text</span> after</p>
+<p style="position:relative">visually hidden copy:<span style="position:absolute;clip:rect(1px,1px,1px,1px);padding:1px 0 0 0">HIDDENCOPY</span> (not shown)</p>
 
 <h2 id="uni">5. Unicode</h2>
 <p>Latin-1: café naïve über. Greek: α β γ Δ Ω. Arrows: ← → ⇒. Math: ∑ ∫ √ ∞ ≤ ≥ ≠ ≈ ∈ ∀ ∃ ⊂ × ÷ ±.</p>

@@ -112,6 +112,22 @@ def shot(page, crop):
     return img.crop((0, 0, img.width, min(img.height, crop)))
 
 
+def protocol_bytes(page, a):
+    """The document as the session would send it to a fresh Win32 client (swcore
+    build(): document budget, image cache, fonts): bytes and the counts it reports."""
+    from collections import OrderedDict
+    from swcore.session import P, Session
+    s = Session.__new__(Session)
+    s.features, s.faces = [P.F_STICKY], set(range(1, 13))
+    s.budget, s.image_cache, s.fmt = 838860, a.image_cache, a.format
+    s.cache, s.used, s.next_image, s.fonts, s.revision = OrderedDict(), 0, 1, {}, 0
+    s.cmax, s.vw = 65536, a.width
+    frames, objs, st = Session.build(s, page, page.url)
+    images = sum(len(f) for f in frames if int.from_bytes(f[4:6], "little") in (P.REGISTER_IMAGE, P.IMAGE_DATA))
+    return {"bytes": sum(len(f) for f in frames), "image_bytes": images, "objects": len(objs),
+            "document_cost": sum(P.document_cost(o) for o in objs), "image_cache_used": s.used, **st}
+
+
 def side_by_side(a, b):
     from PIL import Image
     out = Image.new("RGB", (a.width + b.width + 8, max(a.height, b.height)), (255, 0, 255))
@@ -128,6 +144,12 @@ def main():
     ap.add_argument("--height", type=int, default=400)
     ap.add_argument("--crop", type=int, default=2400)
     ap.add_argument("--resize", default=None, metavar="WxH")
+    ap.add_argument("--format", type=int, default=2,
+                    help="pixel format of the bitmaps (PROTOCOL.md 4.1; default 2, RGB555, the Win32 client's)")
+    ap.add_argument("--image-cache", type=int, default=3 * 1024 * 1024,
+                    help="the client's image cache in bytes, the bitmap budget (default 3 MiB, the Win32 client's)")
+    ap.add_argument("--save-capture", action="store_true",
+                    help="also write NN-capture.pkl (the capture, for converting it again offline)")
     ap.add_argument("--no-site-shot", action="store_true",
                     help="skip NN-site.png (its full-page screenshot runs before the capture)")
     ap.add_argument("--allow-test-origin", type=parse_origin, action="append", default=[])
@@ -165,16 +187,21 @@ def main():
             cap, tm = capture(b.page, b.cdp)
             mapped = shot(b.page, a.crop)
             mapped.save(os.path.join(a.out, f"{i:02d}-mapped.png"))
+            if a.save_capture:
+                import pickle
+                with open(os.path.join(a.out, f"{i:02d}-capture.pkl"), "wb") as f:
+                    pickle.dump({k: v for k, v in cap.items() if k != "screenshot_img"}, f)
             t1 = time.monotonic()
-            conv = Converter(fonts, CLIENT_FACES, 4, [])
+            conv = Converter(fonts, CLIENT_FACES, a.format, [], image_budget=a.image_cache)
             conv.prepare(cap)
             page, st = conv.to_page(cap, cap["url"])
             tm["convert_ms"] = int((time.monotonic() - t1) * 1000)
+            rec["protocol"] = protocol_bytes(page, a)
             rec["capture"], rec["stats"] = tm, st
             rec["page_px"] = [page.w // 64, page.h // 64]
             rec["objects"] = len(page.objects)
             rec["image_bytes"] = sum(len(d) for _, _, d in page.images.values())
-            split = render(page, fonts, height=min(page.h // 64, a.crop))
+            split = render(page, fonts, fmt=a.format, height=min(page.h // 64, a.crop))
             split.save(os.path.join(a.out, f"{i:02d}-split.png"))
             side_by_side(mapped, split).save(os.path.join(a.out, f"{i:02d}-pair.png"))
             if a.resize:
@@ -187,7 +214,7 @@ def main():
                 cap2, tm2 = capture(b.page, b.cdp)
                 r.update(tm2)
                 t1 = time.monotonic()
-                conv = Converter(fonts, CLIENT_FACES, 4, [])
+                conv = Converter(fonts, CLIENT_FACES, a.format, [], image_budget=a.image_cache)
                 conv.prepare(cap2)
                 page2, _ = conv.to_page(cap2, cap2["url"])
                 r["convert_ms"] = int((time.monotonic() - t1) * 1000)

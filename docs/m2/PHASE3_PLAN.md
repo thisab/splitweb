@@ -1,6 +1,7 @@
 # Milestone 2 phase 3: fidelity investigation and checkpoint plan
 
-Status: **investigation done; plan awaiting review.** No graphical correction and no
+Status: **plan approved (2026-12-07); checkpoint 3.1 implemented (D-096), awaiting
+review.** No graphical correction and no
 protocol change has been made. Each checkpoint below needs its own authorization. The
 scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
 
@@ -159,6 +160,17 @@ checkpoint. Except where marked, no checkpoint changes the protocol or the clien
 - Selective fallback for small graphical icons: masked elements and icon-font runs up to
   about 48x48 px, cropped instead of omitted.
 - Tests: fixture §2, the vitalik diagram, G1 logos. Measure the image bytes added.
+
+**Done (D-096).** Implemented as proposed. Three changes from the proposal:
+- **Text in unmapped fonts:** a one-line run of any width (not only up to 48x48)
+  becomes a bitmap. G1's brand bar uses a font the mapping does not reach, probably in a
+  shadow root; the mapping itself is left to 3.3.
+- **CSS `clip: rect()`** is honoured. MathJax hides its copy for screen readers with it,
+  and that copy drew `?` over the formula bitmaps.
+- **Selection:** the budget is filled from the top, and a bitmap that does not fit is
+  skipped.
+
+Results are in `BENCHMARKS.md`, "Phase 3 checkpoint 3.1".
 
 ### 3.2 Resize path (D7 and latency)
 

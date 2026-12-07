@@ -139,8 +139,8 @@ class Worker(threading.Thread):
         if self.stale(job):
             return
         t2 = time.monotonic()
-        fonts, face_info, fmt, palette = self.convert_args
-        conv = Converter(fonts, face_info, fmt, palette)
+        fonts, face_info, fmt, palette, image_cache = self.convert_args
+        conv = Converter(fonts, face_info, fmt, palette, image_budget=image_cache)
         conv.prepare(cap)
         page, st = conv.to_page(cap, cap["url"])
         t3 = time.monotonic()
@@ -151,6 +151,8 @@ class Worker(threading.Thread):
                  f"{st['chars']} chars, {st['replaced_chars']} replaced, "
                  f"{st['fallback_glyphs']} fallback glyphs, {st['icon_runs']} icon-font runs omitted, "
                  f"{st['clipped_out']} clipped out, {st['frames_skipped']} frames not shown, "
+                 f"{st['bitmaps']} bitmaps {st['bitmap_kinds']} ({st['bitmap_reused']} reused, "
+                 f"{st['bitmap_over_budget']} over budget, {st['bitmap_bytes']} bytes), "
                  f"{st['links']} links in {st['regions']} regions ({st['regions_covered']} covered); "
                  f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
                  f"server {own_rss_kib() // 1024} MB resident")

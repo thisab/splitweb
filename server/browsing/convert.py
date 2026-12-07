@@ -12,12 +12,14 @@ Objects produced:
   drawn);
 - TEXT for each text box, in windows-1252 (other characters become "?", counted), with
   advances from the Liberation font files under the fxpos model (M2 text validation);
-- DRAW_IMAGE for <img>, <svg>, <canvas> and <video> boxes, cropped from the screenshot.
+- DRAW_IMAGE for <img>, <svg>, <canvas> and <video> boxes, and for small masked icons
+  and single lines of text in fonts the mapping left alone (icon fonts), cropped from the screenshot by the selective bitmap fallback
+  (browsing/bitmaps.py, D-096), within the client's image cache. The descendants of a
+  replaced element (the shapes and <text> of an inline SVG) are not converted.
 Overflow clipping of ancestors becomes the object's clip rectangle; elements made
 invisible by visibility or opacity 0 are skipped. Partially transparent colors are
 blended over white.
 """
-import hashlib
 import io
 import math
 import time
@@ -33,9 +35,18 @@ STYLE_PROPS = [
     "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
     "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
     "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+    "clip",
 ]
 S = {p: i for i, p in enumerate(STYLE_PROPS)}
 REPLACED = {"IMG", "SVG", "CANVAS", "VIDEO"}
+ICON_MAX = 48                     # px: masked boxes up to this size, and text lines in unmapped
+                                  # fonts up to this height, become bitmaps
+
+
+def is_replaced(name):
+    """DOMSnapshot gives HTML element names in upper case and SVG ones as written
+    ("svg"), so the comparison ignores case."""
+    return name.upper() in REPLACED
 SCREENSHOT_MAX_HEIGHT = 16000     # px of the page captured for images
 WHITE = (255, 255, 255)
 
@@ -113,7 +124,11 @@ def capture(page, cdp):
     shot = None
     strings, doc = snap["strings"], snap["documents"][0]
     names = doc["nodes"].get("nodeName", [])
-    if any(strings[names[n]] in REPLACED for n in doc["layout"]["nodeIndex"] if n < len(names)):
+    lay = doc["layout"]
+    masks = [S["mask-image"], S["-webkit-mask-image"]]
+    if any(is_replaced(strings[names[n]]) for n in lay["nodeIndex"] if n < len(names)) \
+            or (mapped or {}).get("icon") \
+            or any(len(st_) > k and st_[k] >= 0 and strings[st_[k]] not in ("none", "") for st_ in lay["styles"] for k in masks):
         t0 = time.monotonic()
         h = min(int(math.ceil(doc.get("contentHeight", 0))), SCREENSHOT_MAX_HEIGHT)
         w = int(math.ceil(doc.get("contentWidth", 0)))
@@ -126,8 +141,11 @@ def capture(page, cdp):
 
 
 class Converter:
-    def __init__(self, fonts, face_info, fmt, palette):
+    def __init__(self, fonts, face_info, fmt, palette, image_budget=None):
+        """image_budget: bytes of image cost (PROTOCOL.md 4.3) the bitmaps of one page may
+        use, normally the client's image cache; None: no limit."""
         self.fonts, self.face_info, self.fmt, self.palette = fonts, face_info, fmt, palette
+        self.image_budget = image_budget
 
     def to_page(self, cap, announced):
         """(Page, statistics) for a capture."""
@@ -191,6 +209,33 @@ class Converter:
                 style_of[n] = [strings[i] if i >= 0 else "" for i in lay["styles"][li]]
         paint = lay.get("paintOrders") or [0] * len(lay["nodeIndex"])
         self.memo = {}
+        doc_w, doc_h = doc.get("contentWidth", 0), doc.get("contentHeight", 0)
+        from .bitmaps import Bitmaps
+        bm = Bitmaps(cap.get("screenshot_img"), self.fmt, self.palette, self.image_budget,
+                     page_area=max(1.0, doc_w * doc_h))
+        replaced_memo = {}          # node -> the node or one of its ancestors is replaced
+
+        def replaced_or_inside(n):
+            first, path = n, []
+            while n >= 0 and n not in replaced_memo:
+                path.append(n)
+                n = parent[n] if n < len(parent) else -1
+            res = replaced_memo[n] if n >= 0 else False
+            for q in reversed(path):            # from the top down
+                res = res or (q < len(names) and is_replaced(names[q]))
+                replaced_memo[q] = res
+            return replaced_memo[first] if first >= 0 else False
+
+        def within_replaced(n):
+            """True if a strict ancestor of node n is a replaced element: its content is
+            in that element's bitmap (the shapes and text of an inline SVG)."""
+            return replaced_or_inside(parent[n] if 0 <= n < len(parent) else -1)
+
+        def bitmap(kind, order, phase, x, y, w, h, clip):
+            def target(o):
+                if o is not None:
+                    add(order, phase, o, clip)
+            return bm.request(kind, x, y, w, h, clip, target)
 
         def content_state(n):
             """(clip rect px or None, invisible) for the contents of node n."""
@@ -208,7 +253,18 @@ class Converter:
                 bt, br, bb, bl = (px(s[S[f"border-{k}-width"]]) for k in ("top", "right", "bottom", "left"))
                 box = (x + bl, y + bt, max(0.0, w - bl - br), max(0.0, h - bt - bb))
                 clip = intersect(clip, box) if clip else box
-            self.memo[n] = (clip, invisible)
+            if s and n in layout_of and s[S["position"]] in ("absolute", "fixed") \
+                    and s[S["clip"]].startswith("rect("):
+                # CSS 2 clip (used to hide content visually, as MathJax's copy for
+                # screen readers): edges relative to the border box, "auto" = the edge
+                x, y, w, h = lay["bounds"][layout_of[n]]
+                parts = s[S["clip"]][5:].rstrip(")").replace(",", " ").split()
+                if len(parts) == 4:
+                    t, r, b, l = (None if v == "auto" else px(v) for v in parts)
+                    t, l = 0.0 if t is None else t, 0.0 if l is None else l
+                    r, b = w if r is None else r, h if b is None else b
+                    box = (x + l, y + t, max(0.0, r - l), max(0.0, b - t))
+                    clip = intersect(clip, box) if clip else box
             return clip, invisible
 
         # document background (the root's, else the body's: CSS backgrounds 2.11.2)
@@ -236,10 +292,11 @@ class Converter:
             objs.append((order, phase, seq, o))
             seq += 1
 
-        doc_w, doc_h = doc.get("contentWidth", 0), doc.get("contentHeight", 0)
         # element boxes: backgrounds, borders, replaced content
         for li, n in enumerate(lay["nodeIndex"]):
             if layout_of.get(n) != li or n >= len(names) or not names[n] or names[n].startswith("#"):
+                continue
+            if within_replaced(n):
                 continue
             s = style_of[n]
             x, y, w, h = lay["bounds"][li]
@@ -254,7 +311,7 @@ class Converter:
                     st["clipped_out"] += 1
                     continue
             order = paint[li]
-            if names[n] in REPLACED or (names[n] == "A" and s[S["display"]] != "inline"):
+            if is_replaced(names[n]) or (names[n] == "A" and s[S["display"]] != "inline"):
                 region(order, n, (x, y, w, h), clip)
             fill = parse_color(s[S["background-color"]])
             if fill is None:
@@ -271,22 +328,22 @@ class Converter:
                     any_border = True
             has_fill = fill is not None and fill[3] > 0 and n != bg_node
             if has_fill and (s[S["mask-image"]] not in ("none", "") or s[S["-webkit-mask-image"]] not in ("none", "")):
-                has_fill = False        # a color shaped by a mask (icons): not drawn in phase 1
-                st["masked"] += 1
+                # a color shaped by a mask (icons): a bitmap when small, else not drawn
+                has_fill = False
+                if not (w <= ICON_MAX and h <= ICON_MAX and bitmap("mask", order, 1, x, y, w, h, clip)):
+                    st["masked"] += 1
             if has_fill or any_border:
                 add(order, 0, {"op": P().RECT, "bounds": (fx(x), fx(y), fx(w), fx(h)),
                                "flags": 1 if has_fill else 0,
                                "fill": over_white(fill) if has_fill else (0, 0, 0), "borders": borders},
                     clip)
                 st["rects"] += 1
-            if (has_fill or names[n] in REPLACED) and s[S["position"]] in ("absolute", "fixed", "sticky") \
+            if (has_fill or is_replaced(names[n])) and s[S["position"]] in ("absolute", "fixed", "sticky") \
                     and s[S["pointer-events"]] != "none":
                 # a positioned box drawn over links hides them from clicks
                 blockers.append((order, intersect(clip, (x, y, w, h)) if clip else (x, y, w, h)))
-            if names[n] in REPLACED and cap.get("screenshot_img") is not None:
-                o = self.crop(cap["screenshot_img"], x, y, w, h, clip)
-                if o:
-                    add(order, 1, o, clip)
+            if is_replaced(names[n]):
+                bitmap(names[n].lower(), order, 1, x, y, w, h, clip)
         # text boxes
         fonts, font_ids = {}, {}
         for k, li in enumerate(tb["layoutIndex"]):
@@ -305,13 +362,19 @@ class Converter:
             if collapse:
                 body = " ".join(body.split())
             x, y, w, h = tb["bounds"][k]
+            if within_replaced(n):
+                st["replaced_text"] = st.get("replaced_text", 0) + 1
+                continue
             clip, invisible = content_state(parent[n] if n < len(parent) else -1)
             if invisible or s[S["visibility"]] != "visible":
                 continue
             region(paint[li], n, (x, y, w, h), clip)
             face = self.fonts.face(s[S["font-family"]], s[S["font-weight"]], s[S["font-style"]])
             if face is None:
-                st["icon_runs"] += 1
+                # a font the mapping left alone (an icon font, or a page font it did not
+                # reach): one line of it as a bitmap, else left out
+                if not (h <= ICON_MAX and bitmap("font", paint[li], 2, x, y, w, h, clip)):
+                    st["icon_runs"] += 1
                 continue
             kind, bold, italic, ttf = face
             fid = client_face(self.face_info, kind, bold, italic)
@@ -397,6 +460,8 @@ class Converter:
                                "advances": adv_fx}, clip)
             st["texts"] += 1
             st["chars"] += len(data)
+        self.images = bm.resolve()
+        st.update(bm.stats)
         objs.sort(key=lambda e: (e[0], e[1], e[2]))
         out = [o for _, _, _, o in objs]
         # Link regions after everything drawn, in their content's paint order: the last
@@ -431,7 +496,6 @@ class Converter:
         page = Page(announced, title, fx(max(doc_w, 1)), fx(max(doc_h, 1)), bg, fonts,
                     self.images, out)
         page.links = links      # target_node -> full URL, for CLICK
-        st["images"] = len(self.images)
         return page, st
 
     images = None
@@ -444,25 +508,6 @@ class Converter:
             cap["screenshot_img"] = Image.open(io.BytesIO(cap["screenshot"])).convert("RGB")
         else:
             cap["screenshot_img"] = None
-
-    def crop(self, img, x, y, w, h, clip):
-        # Chromium paints replaced content snapped to whole pixels: round both edges
-        x0, y0 = max(0, round(x)), max(0, round(y))
-        x1, y1 = min(img.width, round(x + w)), min(img.height, round(y + h))
-        if clip is not None:
-            x0, y0 = max(x0, round(clip[0])), max(y0, round(clip[1]))
-            x1 = min(x1, round(clip[0] + clip[2]))
-            y1 = min(y1, round(clip[1] + clip[3]))
-        if x1 - x0 < 1 or y1 - y0 < 1 or x1 - x0 > 65535 or y1 - y0 > 65535:
-            return None
-        part = img.crop((x0, y0, x1, y1))
-        data = pack(part, self.fmt, self.palette)
-        # The id names the content: the session's image cache, keyed by page and id,
-        # then reuses an image the client already holds (a resize or a reload of the same
-        # page) instead of sending it again.
-        lid = (x1 - x0, y1 - y0, hashlib.sha1(data).hexdigest()[:20])
-        self.images[lid] = (x1 - x0, y1 - y0, data)
-        return {"op": P().DRAW_IMAGE, "image_id": lid, "dest": (x0 * 64, y0 * 64, (x1 - x0) * 64, (y1 - y0) * 64)}
 
 
 def display_url(url):

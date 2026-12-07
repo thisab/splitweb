@@ -803,3 +803,48 @@ screenshot probes): ok. Heap and GDI objects 0 at exit in every run.
 Not observed: the cursor's appearance on screen (screen captures do not include the
 cursor; the check compares handles); Windows 95, where `LoadCursor` for `IDC_HAND` is
 expected to fail and the built-in hand to be used (static reasoning, untested).
+
+## Browsing server, phase 3 checkpoint 3.1 (selective bitmaps, D-096), 2026-12-07
+
+Host only; the client is unchanged.
+- **Tool:** `server/tests/compare.py`, one load per page at 640x400. Bitmaps are in
+  RGB555 with the Win32 client's 3 MiB image cache as the budget. "Bytes sent" is the
+  document as the session encodes it for a fresh client (images, fonts and objects).
+- **Comparison:** each capture was converted twice, by the previous converter and by
+  the new one, so the comparison excludes live-site variability.
+- **Pages:** the deterministic fixture `server/tests/pages/fidelity.html`, g1.globo.com
+  and the vitalik.eth.limo article on sub-n-log-n multiplication.
+
+| Page | Bitmaps before → after | By kind (after) | Shared | Over budget | Bytes sent before → after | Image cache used | Document cost before → after |
+|---|---|---|---|---|---|---|---|
+| fixture | 2 → 7 (6 images) | svg 4, img 1, canvas 1, mask 1 | 1 | 0 | 9 767 → 37 817 | 30 112 | 8 462 → 8 436 |
+| G1 | 8 → 20 | img 8, font 8, svg 4 | 0 | 0 | 728 115 → 759 977 | 725 324 | 32 747 → 33 235 |
+| vitalik article | 1 → 175 (128 images) | svg 175 | 47 | 7 | 890 445 → 3 139 078 | 3 044 776 of 3 145 728 | 179 247 → 133 523 |
+
+**Visible changes against Chromium**
+- **Fixture:** the inline SVG, the masked icon and the SVG diagram appear at their size
+  and place. Before, the diagram's labels were drawn as 64 px text across the line. The
+  two identical icons share one image, and the visually hidden text is no longer drawn.
+- **G1:** the brand bar (nine names in the site's own font), the g1 logo and the search
+  and account icons appear. The hero photograph and other CSS background images are
+  still missing (checkpoint 3.5).
+- **vitalik article:**
+  - The FFT diagrams appear as in Chromium, instead of 571 scattered labels.
+  - The MathJax formulas (SVG) appear as images at their place in the line, instead of
+    `?` runs. One formula image is shared 47 times.
+  - The 7 formulas at the bottom of the page that do not fit the client's image cache
+    are left out (blank).
+  - The document is 3.1 MB, against 0.9 MB before: about 1 s more on the Pentium III at
+    the 3 MB/s measured for downloads (estimate, not measured).
+
+**Extraction time on the host**
+- The screenshot is now also taken for pages with masks or unmapped fonts (pages with
+  images already had it).
+- G1: 366–450 ms; vitalik: 713–734 ms.
+- Conversion stayed within 80–300 ms, as before.
+
+**Memory**
+- The comparison process peaked at 282 MB resident (Python, Pillow, the decoded
+  screenshot), and Chromium at 0.7–1.0 GB, as before.
+- On the client, image memory stays within the negotiated cache: the bitmaps are
+  chosen within it.

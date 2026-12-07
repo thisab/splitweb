@@ -61,7 +61,7 @@ class BrowseSession(Session):
     # ----------------------------------------------------------- hooks
     def after_hello(self):
         from browsing.worker import Worker
-        args = (self.fonts_db(), self.face_info, self.fmt, self.palette)
+        args = (self.fonts_db(), self.face_info, self.fmt, self.palette, self.image_cache)
         self.worker = Worker(self.sid, self.a, lambda: (self.vw, self.vh), args,
                              lambda: self.gen, lambda s: log(self.sid, s))
         self.worker.start()

@@ -72,16 +72,62 @@ class ConvertTest(unittest.TestCase):
         cls.alive = cls.browser.close()
         cls.srv.shutdown()
 
-    def convert(self, name):
+    def convert(self, name, fmt=4, budget=None, cap=None):
         from browsing.convert import Converter, capture
         from render import CLIENT_FACES
         b = self.browser
-        b.page.goto(f"http://127.0.0.1:{self.port}/{name}", wait_until="load")
-        cap, _ = capture(b.page, b.cdp)
-        conv = Converter(self.fonts, CLIENT_FACES, 4, [])
+        if cap is None:
+            b.page.goto(f"http://127.0.0.1:{self.port}/{name}", wait_until="load")
+            cap, _ = capture(b.page, b.cdp)
+        conv = Converter(self.fonts, CLIENT_FACES, fmt, [], image_budget=budget)
         conv.prepare(cap)
         page, st = conv.to_page(cap, cap["url"])
+        self.cap = cap
         return page, st, b.page.evaluate(CHARS_JS)
+
+    def test_bitmaps(self):
+        """Selective bitmap fallback (D-096) on the fidelity fixture: inline SVG drawn as
+        a bitmap at its box, its text not converted, identical bitmaps shared, the
+        image budget applied from the top, never a page-sized bitmap."""
+        from swcore.session import P
+        page, st, _ = self.convert("fidelity.html", fmt=2)
+        kinds = st["bitmap_kinds"]
+        self.assertGreaterEqual(kinds.get("svg", 0), 4, kinds)     # circle, diagram, the same icon twice
+        self.assertEqual((kinds.get("img"), kinds.get("canvas"), kinds.get("mask")), (1, 1, 1), kinds)
+        texts = b" ".join(o["text"] for o in page.objects if o["op"] == P.TEXT)
+        self.assertNotIn(b"1234", texts)        # the diagram's <text>: inside its bitmap
+        self.assertNotIn(b"5678", texts)
+        self.assertGreater(st["replaced_text"], 0)
+        self.assertNotIn(b"HIDDENCOPY", texts)  # CSS clip: rect(1px, 1px, 1px, 1px)
+        self.assertGreaterEqual(st["bitmap_reused"], 1)
+        draws = [o for o in page.objects if o["op"] == P.DRAW_IMAGE]
+        box = self.browser.page.evaluate(
+            "() => { const r = document.getElementById('diagram').getBoundingClientRect();"
+            " return [r.left + scrollX, r.top + scrollY, r.width, r.height]; }")
+        want = tuple(v * 64 for v in (round(box[0]), round(box[1]),
+                                      round(box[0] + box[2]) - round(box[0]),
+                                      round(box[1] + box[3]) - round(box[1])))
+        self.assertIn(want, [o["dest"] for o in draws])
+        same = self.browser.page.evaluate(
+            "() => [...document.querySelectorAll('svg.same')].map(e => { const r = e.getBoundingClientRect();"
+            " return [Math.round(r.left + scrollX), Math.round(r.top + scrollY)]; })")
+        ids = {o["dest"][:2]: o["image_id"] for o in draws}
+        a, b = (ids[(x * 64, y * 64)] for x, y in same)
+        self.assertEqual(a, b)                  # one image, drawn twice
+        area = page.w * page.h
+        self.assertTrue(all(o["dest"][2] * o["dest"][3] <= area / 2 for o in draws))
+        # a budget for a few bitmaps: the top ones are kept, the rest left out, counted
+        budget = 3000
+        page2, st2, _ = self.convert(None, fmt=2, budget=budget, cap=self.cap)
+        self.assertGreater(st2["bitmap_over_budget"], 0)
+        cost = sum(P.image_cost(w, h, 2) for w, h, _ in page2.images.values())
+        self.assertLessEqual(cost, budget)
+        # taken from the top; one that does not fit is skipped, smaller ones below may fit
+        kept = [o["dest"][1] for o in page2.objects if o["op"] == P.DRAW_IMAGE]
+        fits = [o["dest"][1] for o in draws
+                if P.image_cost(o["dest"][2] // 64, o["dest"][3] // 64, 2) <= budget]
+        self.assertTrue(kept)
+        self.assertEqual(min(kept), min(fits))
 
     def drift(self, page, chars):
         """Largest distance between a TEXT character's origin and Chromium's box of the
@@ -126,7 +172,8 @@ class ConvertTest(unittest.TestCase):
         page, st, chars = self.convert("boxes.html")
         worst, _ = self.drift(page, chars)
         self.assertLessEqual(worst, 0.5, f"drift {worst:.3f} px")
-        self.assertEqual(st["images"], 2)
+        self.assertEqual(st["images"], 3)      # two <img> and the small masked icon (D-096)
+        self.assertEqual(st["bitmap_kinds"], {"img": 2, "mask": 1})
         self.assertEqual(page.bg, (0xf6, 0xf6, 0xef))
         texts = [o for o in page.objects if o["op"] == 0x0302]
         self.assertFalse(any(b"invisible" in o["text"] for o in texts))
@@ -135,12 +182,12 @@ class ConvertTest(unittest.TestCase):
         rects = [o for o in page.objects if o["op"] == 0x0301]
         self.assertIn((128, 128, 255), [r["fill"] for r in rects])   # rgba(0,0,255,.5) over white
         self.assertNotIn((51, 51, 51), [r["fill"] for r in rects if r["flags"] & 1])  # masked icon
-        self.assertEqual(st["masked"], 1)
+        self.assertEqual(st["masked"], 0)      # the small masked icon is a bitmap now (D-096)
         self.assertIn(2, [b[1] for r in rects for b in r["borders"]])  # dashed
         self.assertIn(3, [b[1] for r in rects for b in r["borders"]])  # dotted
         imgs = [o for o in page.objects if o["op"] == 0x0303]
         sizes = sorted((page.images[o["image_id"]][0], page.images[o["image_id"]][1]) for o in imgs)
-        self.assertEqual(sizes, [(24, 16), (48, 32)])
+        self.assertEqual(sizes, [(20, 20), (24, 16), (48, 32)])     # masked icon, two <img>
         self.assertGreater(page.h, 1500 * 64)
         orders = [o["paint_order"] for o in page.objects]
         self.assertEqual(orders, sorted(orders))

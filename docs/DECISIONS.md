@@ -2741,3 +2741,61 @@ any later switch can bring one back).
 the same feedback on Windows 95 with an API that exists there. Reusing the click hit test
 keeps hover and click consistent after scrolling and replacement. The timer runs only
 while a link is hovered.
+
+## D-096 · 2026-12-07 · Browsing server: selective bitmap fallback (phase 3, checkpoint 3.1)
+
+**Context.** The phase 3 investigation (`docs/m2/PHASE3_PLAN.md`) found three problems:
+- inline `<svg>` was never drawn, because DOMSnapshot reports SVG element names in lower
+  case and the conversion compared them in upper case;
+- the `<text>` of an SVG was converted as page text, unscaled and scattered;
+- masked icons and text in fonts the mapping does not reach were left out.
+
+Later checkpoints (mathematics, background images) also need bitmaps.
+
+**Decision.**
+
+- **Identification.** Replaced elements (`img`, `svg`, `canvas`, `video`) are recognized
+  regardless of case. Their descendants (an SVG's shapes and `<text>`) are not
+  converted: they are part of the element's bitmap.
+- **What gets a bitmap.** `server/browsing/bitmaps.py` crops content the primitives
+  cannot express from Chromium's full-page screenshot, at the element's box: rounded
+  edges, the ancestors' clip applied, the element's paint order. Cases:
+  - replaced elements;
+  - masked boxes up to 48x48 px;
+  - single lines (up to 48 px high) of text in a font the mapping left alone: icon
+    fonts, and page fonts it did not reach.
+
+  The screenshot is taken when any of these is present.
+- **Choosing the bitmaps.** The converter only requests bitmaps; they are chosen after
+  conversion:
+  - from the top of the page down, within an image budget equal to the client's
+    `image_cache` (PROTOCOL.md §4.3 costs, in the client's pixel format);
+  - a bitmap that does not fit is left out and counted, and smaller ones below it may
+    still be taken;
+  - identical crops share one image id (content hash), are charged once, and are drawn
+    as often as needed;
+  - no bitmap covers more than half of the page area.
+
+  The session's existing document-budget and image-cache handling (§9.8, §10.5) still
+  applies when sending.
+- **Clipping and transparency.** The CSS `clip: rect(...)` of absolutely or fixed
+  positioned elements is applied to their content. It hides content visually, as
+  MathJax does with its copy for screen readers, which otherwise drew `?` over the
+  formula bitmaps. The protocol has no transparency, so a bitmap holds what Chromium
+  painted in its box, the background included.
+- **Logging.** Bitmap counts by kind, reuses, budget refusals and bytes are logged per
+  document and reported by `tests/compare.py`.
+
+**Alternatives.**
+- A separate screenshot per element (`clip`): exact for overlapping content, but one
+  capture call per bitmap.
+- Rasterizing SVG on the server from its markup: a new dependency, and wrong wherever
+  CSS styles the SVG.
+- Converting SVG primitives to RECT/TEXT: covers only rectangles and unrotated text.
+- Strict top-first selection that stops at the first bitmap that does not fit: leaves
+  budget unused.
+
+**Rationale.** The screenshot is already taken for images. Cropping it reproduces
+exactly what Chromium shows, with no new dependency and no protocol change. Selection
+from the top keeps what the reader sees first when the client's cache is the limit.
+Native text and primitives stay native everywhere else.
