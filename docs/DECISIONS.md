@@ -2507,3 +2507,36 @@ while showing only what the client measures. A modeless, non-activating window k
 navigation usable during long transfers. Asking before closing a running transfer makes
 cancellation always explicit, and keeping the end state visible lets the user see where
 a failed download's bytes are.
+
+## D-091 · 2026-12-07 · Milestone 2: browsing server plan and its first decisions
+
+**Context.** Milestone 2.5c is accepted. The browsing server, which renders real
+websites with Chromium, is the next priority; `docs/m2/MVP_PLAN.md` proposes eight
+phases toward an end-to-end MVP on the Windows 98 SE test machine.
+
+**Decision.**
+
+- The eight phases are the initial roadmap of milestone 2's server work. Only phase 1
+  (one real page rendered on the client: typed addresses and resizing; no clicks,
+  dynamic updates, forms or downloads) is authorized. Each later phase is planned again
+  from the previous one's findings. Milestones 2.5d and 2.6 remain pending.
+- Server structure, sessions, fonts, character encoding and security as listed in
+  `docs/m2/MVP_PLAN.md`, "Approved decisions": one shared protocol and session
+  implementation for both servers; one Chromium per client session with a temporary
+  profile; Liberation fonts as metric-compatible substitutes for the client's Arial,
+  Times New Roman and Courier New (PROTOCOL.md §8.3 server policy), positioning accuracy
+  kept distinct from rendering fidelity; `?` for characters outside windows-1252 in
+  phase 1; non-global destinations refused for every request the browser makes, with
+  certificate verification and Chromium's sandbox enabled.
+
+**Alternatives.** A second session implementation for the browsing server (two protocol
+implementations to keep in step); a shared browser with contexts from the start
+(optimizing before measuring); checking only the URL typed by the user (redirects,
+subresources and DNS reach other destinations); disabling Chromium's sandbox when the
+host restricts it.
+
+**Rationale.** The synthetic server already implements and tests everything the
+protocol needs; the browsing server only needs to produce pages. A narrow first phase
+shows on the real client what real pages require, which then guides the later phases.
+A server that browses the internet on behalf of LAN clients must not become a way into
+the LAN, and the plaintext transport makes that more important, not less.
