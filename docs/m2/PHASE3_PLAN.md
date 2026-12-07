@@ -2,7 +2,7 @@
 
 Status: **plan approved (2026-12-07); checkpoints 3.1 (D-096), 3.2 (D-097) and 3.3
 (D-098) accepted.** Before 3.4: feasibility study 3.4a (accepted) and its repeat on the
-Pentium 233, 3.4a.2 (awaiting review); see 4.6. Section 4 records architectural candidates for
+Pentium 233, 3.4a.2 (accepted), and the band-format follow-up 3.4a.3 (awaiting review); see 4.6. Section 4 records architectural candidates for
 3.4 (investigation only). No protocol change has been made. Each checkpoint below needs its own authorization. The
 scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
 
@@ -444,5 +444,18 @@ the primary performance reference (D-100; MASK_STUDY.md §6–8).
 - A band in the display's own format is the next measurement, if approved, under the
   machine's storage restriction.
 
+3.4a.2 was accepted on 2026-12-07, together with the 1-bpp baseline and the optional
+2-bpp capability in principle, as candidates within a negotiated mask feature.
+
+**3.4a.3 (2026-12-07, awaiting review): 2-bpp composition in a band of the display's
+format** (D-101; MASK_STUDY.md §9).
+- One short job on the Pentium 233.
+- Composed straight into a 24-bit band, 2-bpp is the fastest mask content and the
+  fastest way to scroll: 3.03 ms per band, against 3.12 ms for 1-bpp and 3.37 ms for
+  RGB555.
+- The 32-bit band's conversion (about 2.9 ms per band) was the whole loss seen in
+  3.4a.2.
+- Output is validated in memory: all cells exact.
+
 Checkpoint 3.4 itself (specification, extraction pass, client integration) is not
-started.
+started. The protocol extension is not implemented.

@@ -3074,3 +3074,64 @@ error was observed there during benchmarking with disk writes (cause not confirm
 
 The protocol is unchanged. The extension proposal is to be prepared only with
 approval.
+
+## D-101 · 2026-12-07 · Mask feature candidates; 2-bpp composed in the display's format (3.4a.3)
+
+**Context.**
+- Study 3.4a.2 (D-100) found 2-bpp composition the cheapest mask content on the
+  Pentium 233, but measured it only in a 32-bit band, whose transfer to the 24-bit
+  display was slow.
+- The 1-bpp baseline and the optional 2-bpp capability of D-100 were accepted in
+  principle.
+- A follow-up benchmark, `MASKB24.EXE`, measured 2-bpp composition straight into a
+  24-bit band: one short job, results kept in memory (MASK_STUDY.md §9).
+
+**Decision.**
+
+**Mask feature (candidates, not implemented).**
+- Masks are candidates within a feature negotiated at session start.
+- A client that does not negotiate it, including every existing client, keeps receiving
+  RGB555 bitmaps exactly as today.
+- A client that negotiates it declares its depths:
+  - 1-bpp coverage masks: the baseline, required of every client that takes the
+    feature;
+  - 2-bpp coverage masks: optional, sent only to clients that declare them.
+    Otherwise the server sends the 1-bpp threshold.
+- D-100's rules for both stand: the colour is given when drawn, masks are shared by
+  content hash, and they come only from genuine coverage of single-coloured content.
+  4-bpp and dithered masks are not included.
+
+**Composition on Win32.**
+- A Win32 client that declares 2-bpp composes it in a band of the display's own pixel
+  format. A 32-bit band on a 24-bit display is not used.
+- The candidate bands for a 24-bit display:
+  - a 24-bit DIB section, drawn by GDI and composed in software;
+  - or 24-bit plain memory put with `SetDIBitsToDevice`, which needs software paths for
+    every item kind.
+- The client declares 2-bpp only for display formats it can compose. 16-bit formats are
+  unmeasured, and 8-bit palettes are excluded.
+
+The protocol is unchanged. The specification (messages, capability negotiation,
+image-cache accounting, the server's extraction pass) is to be prepared only with
+approval.
+
+**Alternatives.**
+- **A 32-bit band on every display:** 6.1 ms per band on the Pentium 233, of which
+  about 2.9 ms is the 32→24-bit conversion.
+- **Composition through a work area of the display's format:** 3.8 ms per band; the
+  two copies per item and band cost more than the blending.
+- **1-bpp only:** loses anti-aliased fidelity (mean error 4.9 against 1.7) on clients
+  that compose it at no extra cost.
+- **Masks sent without negotiation:** older clients would receive drawing operations
+  they cannot decode.
+
+**Rationale** (Pentium 233, 24-bit display, µs per band, median of 3 passes):
+- composed in a 24-bit band, 2-bpp takes 3 031 µs per band, against 3 120 for 1-bpp
+  and 3 372 for RGB555;
+- with the band in plain memory, 2-bpp takes 2 885 µs;
+- blending costs about 770 µs at 24 or 32 bits; the band format alone decides the
+  transfer cost;
+- all 540 validation cells are exact.
+
+The gains are modest because the transfer to the display (about 1.95 ms per band)
+dominates. On this machine, 2-bpp is a fidelity gain at no speed cost, not a speed gain.

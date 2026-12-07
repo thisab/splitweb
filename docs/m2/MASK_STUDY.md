@@ -281,7 +281,8 @@ measure it; it is not run, pending approval (§8).
     threshold. A slow client is then never sent bytes it would throw away. This
     replaces the 3.4a idea of always transmitting 2-bpp and letting clients threshold.
   - The Win32 client does not enable it until a native-format band has been measured
-    on the Pentium 233.
+    on the Pentium 233. That measurement is §9: composed in a 24-bit band, 2-bpp is
+    the fastest content there.
 - **Common rules for both:**
   - the colour is given by the drawing operation;
   - masks are shared by content-hash ids;
@@ -318,7 +319,150 @@ after every line. Further runs there should:
 
 `MASKBENCH.EXE` is not to be rerun there unchanged.
 
+The follow-up measurement (§9) ran under these rules: one job of 51 s, one summary
+file of 3.6 KB written once at the end.
+
 **Proposed next measurement, if approved:**
 - a variant of the benchmark with a band in the display's own format;
 - buffered summary output only;
 - a few short runs.
+
+## 9. A band in the display's own format (3.4a.3)
+
+**Question.** On the Pentium 233's 24-bit display, does 2-bpp composition straight into
+a 24-bit band avoid the cost of the 32-bit band's conversion (§6)?
+
+**Program:** `MASKB24.EXE` (`spikes/m2/maskbench/maskb24.c`, 33 KB).
+- The workload is the same as `MASKBENCH.EXE`'s: the same `MASKS.PAK`, page layout
+  (640x2473 px, 104 placed items) and 155 bands of 16 rows.
+- `maskcore` composes over 3- or 4-byte pixels with the same code
+  (`mc_compose_px`). The host test checks that both give the same pixels for every
+  item, background and depth.
+- Per band, three phases are timed apart, with `GdiFlush` before each timestamp:
+  - fill: the band cleared to white;
+  - content: the items drawn or composed;
+  - transfer: the band copied to the window.
+- Each configuration also runs once per pass without phase timestamps. That gives the
+  total time, free of the timer's cost of about 50–70 µs per band.
+- Three passes. Results stay in memory, and one summary file is written at the end.
+
+**Bands** (640x16):
+
+| Band | What it is |
+|---|---|
+| `ddb` | compatible bitmap, the display's format, as the client paints today |
+| `d32` | 32-bit DIB section, `MASKBENCH`'s `m2b` band |
+| `d24` | 24-bit DIB section |
+| `m24` | 24-bit rows in plain memory, put on the window with `SetDIBitsToDevice`; cleared with `memset`; no GDI object |
+
+**Methods:**
+- `rgb`: RGB555 with `SetDIBitsToDevice`.
+- `m1`: 1-bpp with `StretchDIBits` and ROP 0xE20746.
+- `c32` and `c24`: 2-bpp composed in a 32- or 24-bit work area, copied from and back to
+  the band.
+- `dir`: 2-bpp composed straight into the band's pixels.
+
+**Run:**
+- one W9xRunner job on the Pentium 233, 50.9 s, exit code 0;
+- 24 bits per pixel display;
+- 12.7 MB of physical memory available at the start;
+- QueryPerformanceCounter at 7.7 µs per call.
+
+**Results**, µs per band, median of 3 passes. The pass totals agree within 2 %, with
+one outlier of +11 % in a `ddb rgb` pass:
+
+| Band and method | Fill | Content | Transfer | Total |
+|---|---|---|---|---|
+| `ddb` empty | 367 | 7 | 1 942 | 2 275 |
+| `ddb` RGB555 | 363 | 1 104 | 1 942 | 3 372 |
+| `ddb` 1-bpp | 358 | 826 | 1 980 | 3 120 |
+| `ddb` 2-bpp via 32-bit copies | 365 | 2 118 | 1 937 | 4 387 |
+| `ddb` 2-bpp via 24-bit copies | 366 | 1 514 | 1 939 | 3 789 |
+| `d32` empty | 532 | 8 | 4 839 | 5 356 |
+| `d32` 2-bpp | 536 | 774 | 4 845 | 6 115 |
+| `d24` empty | 366 | 7 | 1 966 | 2 285 |
+| `d24` RGB555 | 361 | 1 093 | 1 950 | 3 351 |
+| `d24` 1-bpp | 363 | 789 | 1 977 | 3 083 |
+| **`d24` 2-bpp** | 358 | 768 | 1 950 | **3 031** |
+| `m24` empty | 168 | 10 | 1 987 | 2 113 |
+| **`m24` 2-bpp** | 172 | 766 | 1 983 | **2 885** |
+
+The configurations that 3.4a.2 also ran agree with it within about 1 % (for example
+empty 2 275 against 2 288, RGB555 3 372 against 3 363, 2-bpp in the 32-bit band 6 115
+against 6 077). The workloads are equivalent.
+
+**Findings:**
+- **The conversion was the whole difference.**
+  - Transfer of a 24-bit band costs 1.95 ms, the same as a compatible bitmap.
+  - Transfer of a 32-bit band costs 4.84 ms. The 32→24-bit conversion therefore costs
+    about 2.9 ms per band.
+- **Blending itself does not depend on the pixel size:** 766–774 µs per band, at 24 or
+  32 bits.
+- **In a 24-bit band, 2-bpp is the fastest content:**
+  - 2-bpp: 768 µs;
+  - 1-bpp: 789 µs (826 in the compatible bitmap);
+  - RGB555: 1 093 µs.
+- **Totals:**
+  - 2-bpp in a 24-bit DIB section: 3.03 ms per band;
+  - 1-bpp in the compatible bitmap: 3.12 ms;
+  - RGB555 in the compatible bitmap: 3.37 ms.
+
+  The gains are small, because the transfer (about 1.95 ms) and the fill dominate.
+- **A plain-memory band is the fastest:** 2.89 ms per band.
+  - `SetDIBitsToDevice` transfers it as fast as `BitBlt` transfers a bitmap.
+  - Clearing with `memset` costs 170 µs, against about 360 µs for `PatBlt`.
+  - It needs no GDI object for the band.
+  - It cannot be drawn into with GDI, so RGB555 and 1-bpp items would need their own
+    software paths.
+- **The copy path stays slower even at 24 bits:** 1 514 µs of content, against 768 µs
+  for direct composition, because of two `BitBlt` calls per item and band.
+- **A 400-row viewport (25 bands):**
+
+  | Band and method | Viewport |
+  |---|---|
+  | 2-bpp, plain-memory band | 72 ms |
+  | 2-bpp, 24-bit DIB band | 76 ms |
+  | 1-bpp, compatible band | 78 ms |
+  | RGB555, compatible band | 84 ms |
+  | 2-bpp, 32-bit DIB band | 153 ms |
+
+**Validation, in memory:**
+- Method:
+  - each item over each of the five backgrounds;
+  - drawn in 16-row strips;
+  - transferred to a compatible bitmap and read back through a 32-bit DIB section;
+  - compared with the `maskcore` composition.
+- All 540 cells match, over 9 band/method pairs.
+- Every mask pixel is exact (tolerance 0 at 24 bits).
+- RGB555 pixels are within 7 of the 5-bit value in both the compatible bitmap and the
+  24-bit DIB section:
+  - 81 % equal bit replication (`v<<3 | v>>2`);
+  - the rest follow another rounding.
+
+**Resources:**
+- Bands: 30 720 bytes at 24 bits, against 40 960 at 32.
+- Work areas: 14 592 bytes (24-bit), against 19 456 (32-bit).
+- Heap peak: 678 KB:
+  - the pack: 284 KB;
+  - the validation buffers: 350 KB;
+  - the plain-memory band and the dithered masks.
+- GDI objects:
+  - at most 21 alive;
+  - 4 898 created in all, nearly all of them the brush of each 1-bpp draw;
+  - none left at exit.
+- Available physical memory fell by 0.5 MB during the run.
+
+**Limits:**
+- One machine, one display depth (24 bits), one job.
+- A 16-bit display needs its own composition (5-5-5 or 5-6-5), not measured.
+- An 8-bit palette display cannot compose.
+- The window was the only drawing target. Scrolling with `ScrollWindowEx`, as the client
+  does, was not part of the benchmark.
+
+**Consequence for §7:**
+- 2-bpp is worth offering on the Pentium 233 when the client composes in a band of the
+  display's format. On a 24-bit display that band is a 24-bit DIB section or plain
+  memory; on a 32-bit display, a 32-bit band (as measured on the Pentium III).
+- A client whose display has another format declares 1-bpp only.
+- The 1-bpp baseline and the optional 2-bpp capability remain candidates for a
+  negotiated mask feature (D-101). Nothing is implemented.

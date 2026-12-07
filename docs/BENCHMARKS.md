@@ -1117,3 +1117,41 @@ Item content only (minus the empty band of the same kind), Pentium 233 / Pentium
 - **The display:** a band copy on the Pentium 233 costs about 140 times the Pentium
   III's, and it dominates scrolling there. A 400-row viewport takes about 57 ms empty,
   78 ms with 1-bpp masks and 84 ms with RGB555 content.
+
+## Study 3.4a.3: 2-bpp masks in a 24-bit band on the Pentium 233 (D-101), 2026-12-07
+
+**Question:** does 2-bpp composition straight into a band of the display's format (24-bit
+here) avoid the 32-bit band's conversion seen in 3.4a.2?
+
+**Program and run:**
+- `MASKB24.EXE` (`spikes/m2/maskbench/maskb24.c`), with the same `MASKS.PAK`, page and
+  16-row bands as 3.4a.2;
+- one W9xRunner job, 50.9 s, exit code 0;
+- one 3.6 KB summary written at the end, nothing else.
+
+The shared configurations agree with 3.4a.2 within about 1 %. Details:
+`docs/m2/MASK_STUDY.md` §9.
+
+µs per band, median of 3 passes:
+
+| Band, method | Fill | Content | Transfer | Total |
+|---|---|---|---|---|
+| compatible, empty | 367 | 7 | 1 942 | 2 275 |
+| compatible, RGB555 | 363 | 1 104 | 1 942 | 3 372 |
+| compatible, 1-bpp | 358 | 826 | 1 980 | 3 120 |
+| compatible, 2-bpp via 24-bit copies | 366 | 1 514 | 1 939 | 3 789 |
+| 32-bit DIB, 2-bpp | 536 | 774 | 4 845 | 6 115 |
+| 24-bit DIB, 2-bpp | 358 | 768 | 1 950 | 3 031 |
+| 24-bit plain memory, 2-bpp | 172 | 766 | 1 983 | 2 885 |
+
+- **The 32→24-bit conversion** costs about 2.9 ms per band. Without it, the 2-bpp
+  blending (about 770 µs) is the cheapest content.
+- **A 400-row viewport:**
+  - 2-bpp: 76 ms in a 24-bit DIB band, 72 ms in plain memory;
+  - 1-bpp: 78 ms;
+  - RGB555: 84 ms.
+- **Validation in memory:** 540 of 540 cells correct, every mask pixel exact.
+- **Resources:**
+  - bands of 30 720 bytes;
+  - heap peak 678 KB;
+  - at most 21 GDI objects alive, none left at exit.
