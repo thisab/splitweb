@@ -17,6 +17,7 @@ Overflow clipping of ancestors becomes the object's clip rectangle; elements mad
 invisible by visibility or opacity 0 are skipped. Partially transparent colors are
 blended over white.
 """
+import hashlib
 import io
 import math
 import time
@@ -380,8 +381,12 @@ class Converter:
         if x1 - x0 < 1 or y1 - y0 < 1 or x1 - x0 > 65535 or y1 - y0 > 65535:
             return None
         part = img.crop((x0, y0, x1, y1))
-        lid = len(self.images) + 1
-        self.images[lid] = (x1 - x0, y1 - y0, pack(part, self.fmt, self.palette))
+        data = pack(part, self.fmt, self.palette)
+        # The id names the content: the session's image cache, keyed by page and id,
+        # then reuses an image the client already holds (a resize or a reload of the same
+        # page) instead of sending it again.
+        lid = (x1 - x0, y1 - y0, hashlib.sha1(data).hexdigest()[:20])
+        self.images[lid] = (x1 - x0, y1 - y0, data)
         return {"op": P().DRAW_IMAGE, "image_id": lid, "dest": (x0 * 64, y0 * 64, (x1 - x0) * 64, (y1 - y0) * 64)}
 
 

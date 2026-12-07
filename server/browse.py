@@ -110,7 +110,7 @@ class BrowseSession(Session):
         t2 = time.monotonic()
         conv = Converter(self.fonts_db(), self.face_info, self.fmt, self.palette)
         conv.prepare(cap)
-        page, st = conv.to_page(cap, f"{self.next_key()}:{cap['url']}")
+        page, st = conv.to_page(cap, cap["url"])
         t3 = time.monotonic()
         self.history[self.at] = (key, cap["url"])
         mem = b.memory_kib()
@@ -132,7 +132,7 @@ class BrowseSession(Session):
 
     # ----------------------------------------------------------- helpers
     def next_key(self):
-        """A key unique to each conversion: the session's image cache is keyed by page."""
+        """A key for a page the server builds itself (error documents)."""
         self.loads += 1
         return self.loads
 

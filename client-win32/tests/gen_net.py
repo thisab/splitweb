@@ -39,6 +39,11 @@ Writes, next to the fixtures of gen_scenes.py:
             failure on the server, a long destination, closing when complete, the
             window's layout, and its screenshots when the display can be read back;
 - NK2.TXT   a new start with the INI file NK saved (collect it): the settings persist.
+- NR.TXT    milestone 2 phase 1, against the browsing server (server/browse.py): the
+            local test pages of server/tests/pages on the server's test origin
+            (--pages, default 127.0.0.1:8097, as seen from the server), then Hacker News
+            and the Wikipedia article on the Intel 80486 (internet access needed on the
+            server), a resize, with memory, paint and scrolling times and shots.
 
 The server's address is given at generation time (default 127.0.0.1) and is written
 only into these generated files, never into the repository. N1 expects a server
@@ -92,6 +97,8 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--server", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8091)
+    ap.add_argument("--pages", default="127.0.0.1:8097",
+                    help="the browsing server's test origin serving server/tests/pages (NR.TXT)")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -328,7 +335,17 @@ def main():
            "inikey home scene.invalid/rects", "type scene.invalid/page", "wait 30", "netstate ready",
            f"address {page}", "disconnect", "quit"]
 
-    for name, lines in (("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
+    nr = ["info", f"size {VW} {VH}", "mem start", "shadow", "inputprobe on", "netstate idle"]
+    for k, (addr, shot) in enumerate(((f"{a.pages}/text.html", "R1"), (f"{a.pages}/boxes.html", "R2"),
+                                      ("news.ycombinator.com", "R3"),
+                                      ("en.wikipedia.org/wiki/Intel_80486", "R4")), 1):
+        nr += [f"type {addr}", "wait 120", "netstate ready", f"mem doc{k}", "paint 3",
+               f"shot {shot}.BMP", "compare", "scrolltime 10 300", "scroll 0"]
+    nr += ["scrollby 1500", "shot R5.BMP", "scroll 0",
+           f"size {VW + 160} {VH + 100}", "wait 120", "mem resized", "shot R6.BMP", "compare",
+           f"size {VW} {VH}", "wait 120", "mem end", "netstats", "disconnect", "mem closed", "quit"]
+
+    for name, lines in (("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
                         ("NB.TXT", nb), ("NC.TXT", nc), ("NV.TXT", nv), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_)):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     (out / "NPROBES.JSN").write_text(json.dumps(nprobes, indent=1))
