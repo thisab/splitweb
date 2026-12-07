@@ -39,7 +39,7 @@ def regions(browser, url, w, h):
         pass
     cap, _ = capture(browser.page, browser.cdp)
     conv = Converter(Fonts(), CLIENT_FACES, 2, [])
-    conv.prepare(cap)
+    conv.prepare(cap, page=browser.page, cdp=browser.cdp)
     page, _ = conv.to_page(cap, cap["url"])
     return [([v / 64 for v in o["bounds"]], page.links[o["target_node"]])
             for o in page.objects if o["op"] == 0x0304]

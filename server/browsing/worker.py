@@ -15,7 +15,9 @@ import time
 from urllib.parse import urldefrag
 
 SETTLE_MAX_MS = 3000
-RELAYOUT_MS = 300
+RELAYOUT_MS = 300           # at most, after a viewport change (settle())
+STABLE_POLL_MS = 50
+MAX_RELAYOUTS = 3           # viewport changes followed within one request
 
 
 def same_document(a, b):
@@ -23,8 +25,30 @@ def same_document(a, b):
 
 
 class Result:
-    def __init__(self, gen, page=None, url=None, error=None):
+    def __init__(self, gen, page=None, url=None, error=None, size=None):
         self.gen, self.page, self.url, self.error = gen, page, url, error
+        self.size = size            # (w, h) of the viewport the page was laid out for
+
+
+SIGNATURE_JS = """() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight,
+  document.body ? document.body.getElementsByTagName('*').length : 0]"""
+TWO_FRAMES_JS = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))"
+
+
+def settle(page, max_ms=RELAYOUT_MS):
+    """After a viewport change: two animation frames (the new layout is painted), then
+    until the page's size and element count stop changing for one poll, at most max_ms.
+    Pages that lay themselves out again from a resize handler with a delay longer than
+    this are captured before that."""
+    t0 = time.monotonic()
+    page.evaluate(TWO_FRAMES_JS)
+    sig = page.evaluate(SIGNATURE_JS)
+    while (time.monotonic() - t0) * 1000 + STABLE_POLL_MS <= max_ms:
+        page.wait_for_timeout(STABLE_POLL_MS)
+        now = page.evaluate(SIGNATURE_JS)
+        if now == sig:
+            break
+        sig = now
 
 
 class Worker(threading.Thread):
@@ -119,7 +143,7 @@ class Worker(threading.Thread):
         if not job["reload"] and same_document(self.tab_url, job["url"]) \
                 and urldefrag(self.tab_url)[1] == urldefrag(job["url"])[1]:
             note = "relayout"
-            self.fit_viewport(force_wait=False)
+            size = self.fit_viewport()
         else:
             self.tab_url = None
             err = self.navigate(job)
@@ -131,19 +155,30 @@ class Worker(threading.Thread):
                 return
             self.tab_url = b.page.url
             note = f"load {int((time.monotonic() - t0) * 1000)} ms"
-            self.fit_viewport(force_wait=False)
+            size = self.fit_viewport()
+        # A RESIZE that arrives during the capture or conversion is followed here: the
+        # work is done again at the newest size (at most MAX_RELAYOUTS times; the
+        # session checks the size of the result once more, D-097).
+        for attempt in range(MAX_RELAYOUTS):
+            if attempt:
+                note += f", laid out again for {self.viewport()[0]}x{self.viewport()[1]}"
+                size = self.fit_viewport()
+            if self.stale(job):
+                return
+            t1 = time.monotonic()
+            cap, tm = capture(b.page, b.cdp)
+            if self.stale(job):
+                return
+            t2 = time.monotonic()
+            fonts, face_info, fmt, palette, image_cache = self.convert_args
+            conv = Converter(fonts, face_info, fmt, palette, image_budget=image_cache)
+            conv.prepare(cap, page=b.page, cdp=b.cdp)
+            page, st = conv.to_page(cap, cap["url"])
+            t3 = time.monotonic()
+            if self.stale(job) or tuple(self.viewport()) == size:
+                break
         if self.stale(job):
             return
-        t1 = time.monotonic()
-        cap, tm = capture(b.page, b.cdp)
-        if self.stale(job):
-            return
-        t2 = time.monotonic()
-        fonts, face_info, fmt, palette, image_cache = self.convert_args
-        conv = Converter(fonts, face_info, fmt, palette, image_budget=image_cache)
-        conv.prepare(cap)
-        page, st = conv.to_page(cap, cap["url"])
-        t3 = time.monotonic()
         mem = b.memory_kib()
         self.log(f"{cap['url']}: {note}, capture {int((t2 - t1) * 1000)} ms {tm}, "
                  f"convert {int((t3 - t2) * 1000)} ms; {len(page.objects)} objects "
@@ -152,22 +187,22 @@ class Worker(threading.Thread):
                  f"{st['fallback_glyphs']} fallback glyphs, {st['icon_runs']} icon-font runs omitted, "
                  f"{st['clipped_out']} clipped out, {st['frames_skipped']} frames not shown, "
                  f"{st['bitmaps']} bitmaps {st['bitmap_kinds']} ({st['bitmap_reused']} reused, "
-                 f"{st['bitmap_over_budget']} over budget, {st['bitmap_bytes']} bytes), "
+                 f"{st['bitmap_over_budget']} over budget, {st['bitmap_bytes']} bytes; "
+                 f"{st.get('captures', 0)} captures of {st.get('captured_px', 0)} px in {st.get('capture_ms', 0)} ms), "
                  f"{st['links']} links in {st['regions']} regions ({st['regions_covered']} covered); "
                  f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
                  f"server {own_rss_kib() // 1024} MB resident")
-        self.post(Result(job["gen"], page=page, url=cap["url"]))
+        self.post(Result(job["gen"], page=page, url=cap["url"], size=size))
 
-    def fit_viewport(self, force_wait):
+    def fit_viewport(self):
         """Sets the tab to the latest client viewport (a RESIZE may arrive during a load)
-        and lets the page lay itself out again."""
+        and lets the page lay itself out again; returns that (w, h)."""
         b = self.browser
         w, h = self.viewport()
         if (b.page.viewport_size or {}) != {"width": w, "height": h}:
             b.resize(w, h)
-            b.page.wait_for_timeout(RELAYOUT_MS)
-        elif force_wait:
-            b.page.wait_for_timeout(RELAYOUT_MS)
+            settle(b.page)
+        return (w, h)
 
     def navigate(self, job):
         """Loads the job's URL (then its http alternative); None, or the reason it failed."""

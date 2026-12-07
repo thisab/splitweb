@@ -80,7 +80,7 @@ class ConvertTest(unittest.TestCase):
             b.page.goto(f"http://127.0.0.1:{self.port}/{name}", wait_until="load")
             cap, _ = capture(b.page, b.cdp)
         conv = Converter(self.fonts, CLIENT_FACES, fmt, [], image_budget=budget)
-        conv.prepare(cap)
+        conv.prepare(cap, page=b.page, cdp=b.cdp)
         page, st = conv.to_page(cap, cap["url"])
         self.cap = cap
         return page, st, b.page.evaluate(CHARS_JS)

@@ -2799,3 +2799,61 @@ Later checkpoints (mathematics, background images) also need bitmaps.
 exactly what Chromium shows, with no new dependency and no protocol change. Selection
 from the top keeps what the reader sees first when the client's cache is the limit.
 Native text and primitives stay native everywhere else.
+
+## D-097 · 2026-12-07 · Browsing server: resize handling and band captures (phase 3, checkpoint 3.2)
+
+**Context.** The phase 3 investigation found two problems:
+- **D7, a dropped RESIZE:** a RESIZE that arrived while a relayout was in progress was
+  dropped if the worker had already read the viewport size. The client then kept a
+  document laid out for the old size, and no new layout followed.
+- **Resize latency:** one cause was a fixed 300 ms wait after each viewport change.
+  Another was a full-page screenshot, capped at 16 000 px, taken for every page with
+  bitmaps (D-096).
+
+**Decision.**
+
+- **Following a RESIZE.**
+  - The worker records the viewport size each result is laid out for. After capturing
+    and converting, it compares that size with the latest one and does the work again
+    at the newest size, up to three times per request.
+  - The session discards a result whose size differs from the client's current
+    viewport. It never sends it, and lays the same entry out again at its effective
+    URL, so the page is not reloaded.
+  - Generation numbers (D-094) still discard results of abandoned requests.
+  - A RESIZE received while a request is in progress starts nothing (coalescing, as
+    before). A RESIZE to the size of the document shown starts nothing either.
+- **Waiting after a viewport change.** Instead of a fixed 300 ms: two animation frames,
+  then polls every 50 ms until the page's scroll size and element count stop changing,
+  at most 300 ms.
+- **Capturing bitmap pixels.** Pixels come from screenshots of bands of the live page
+  that cover the requested boxes, taken after the snapshot and conversion pass.
+  - **Method:** CDP `Page.captureScreenshot` with `clip` and `captureBeyondViewport`
+    (browser_protocol.json; the latter is marked experimental), without Playwright's
+    per-call preparation.
+  - **Merging:** boxes are merged into one band while the gap between them is smaller
+    than 1 000 000 pixels at the band's width (`BAND_MERGE_PX`, from host
+    measurements: one call costs about as much as a million more pixels in a call).
+  - **Size limit:** a band is at most 8192 px high.
+  - **Pages beyond 16 000 px:** they now get their bitmaps below that height.
+  - **The full-page screenshot** remains available (`capture(full_shot=True)`) for
+    stored captures and comparisons.
+
+**Alternatives.**
+- One full-page screenshot: equal time on large bitmap-dense pages, but higher peak
+  memory and the 16 000 px cap.
+- One capture per box: about 100 ms per call on large pages.
+- Playwright's `page.screenshot(clip=...)`: twice the per-call time of CDP.
+- Presenting a result of the wrong size, then laying out again: one redundant document
+  on the wire.
+- Keeping the fixed wait: about 200 ms more per resize.
+
+**Rationale.** Measured on the fidelity fixture and five live pages (BENCHMARKS,
+"checkpoint 3.2"):
+- the band crops are pixel-identical to the full screenshot's;
+- layouts after the shorter wait were identical to those after 300 ms, except for one
+  animated dot on Wikipedia;
+- peak memory is lower in both the server process and Chromium;
+- capture time is lower on sparse pages and about equal on dense ones.
+
+The result-size check makes the newest viewport win without sending an outdated
+document.

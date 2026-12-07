@@ -57,6 +57,7 @@ class BrowseSession(Session):
         self.alt = {}               # https key -> http alternative for addresses typed without a scheme
         self.links = {}             # target_node -> URL, of the document shown
         self.last_page = None       # the page of the document shown (fragment navigation)
+        self.shown_size = None      # (w, h) the document shown was laid out for
 
     # ----------------------------------------------------------- hooks
     def after_hello(self):
@@ -143,7 +144,12 @@ class BrowseSession(Session):
         self.vw, self.vh = msg["width"], msg["height"]
         log(self.sid, f"RESIZE {self.vw}x{self.vh}")
         if self.job:
-            return              # the load in progress is captured at the new size
+            # coalesced: the worker lays the page out again at the newest size before
+            # posting, and tick() checks the result's size (D-097)
+            return
+        if self.shown >= 0 and self.shown_size == (self.vw, self.vh):
+            log(self.sid, "RESIZE: the document shown is already laid out for this size")
+            return
         if self.shown >= 0:
             self.at = self.shown
             self.request(self.shown, new=False)
@@ -187,6 +193,17 @@ class BrowseSession(Session):
                 continue        # abandoned: never replaces a newer document
             job, self.job = self.job, None
             idx = job["index"]
+            if not res.error and res.size is not None and res.size != (self.vw, self.vh):
+                # laid out for a size the client no longer has: never shown; the same
+                # entry is laid out again (its effective URL, so no new load)
+                log(self.sid, f"result for {res.size[0]}x{res.size[1]} discarded: the viewport is "
+                              f"now {self.vw}x{self.vh}")
+                self.history[idx] = (res.url, res.url)
+                self.gen += 1
+                self.job = {"gen": self.gen, "index": idx, "new": job["new"], "t0": job["t0"]}
+                self.worker.submit({"gen": self.gen, "url": res.url, "alt": None,
+                                    "reload": False, "referer": None})
+                continue
             if res.error:
                 from browsing.convert import message_page
                 page = message_page(self.fonts_db(), self.face_info, f"error:{self.next_key()}",
@@ -198,6 +215,7 @@ class BrowseSession(Session):
                 self.history[idx] = (res.url, res.url)      # the effective URL
                 self.last_page = page
             self.at = self.shown = idx
+            self.shown_size = res.size if not res.error else (self.vw, self.vh)
             self.links = getattr(page, "links", {})
             self.present(page, job["t0"])
 

@@ -2,7 +2,8 @@
 
 Usage (from server/, needs the Chromium sandbox prerequisite of docs/RUNNING.md):
   ../.venv/bin/python tests/compare.py OUTDIR URL [URL ...] [--width 640 --height 400]
-      [--crop 2400] [--resize 800x500] [--allow-test-origin 127.0.0.1:8097]
+      [--crop 2400] [--resize 800x500] [--modes full,bands] [--band-merge-px N]
+      [--waits fixed,settle] [--allow-test-origin 127.0.0.1:8097]
 
 For each URL, in one sandboxed Chromium behind the network guard (as the browsing
 server), it writes into OUTDIR:
@@ -12,9 +13,11 @@ server), it writes into OUTDIR:
   NN-split.png   the converted Page drawn on the host (tests/render.py: Liberation glyphs,
                  no layers; not the Windows 98 renderer);
   NN-pair.png    mapped and split side by side;
-and prints one JSON line: conversion statistics, DOM diagnostics (features the
-conversion does not draw) and, with --resize, the timings of a relayout at the new size
-broken into its steps. Pages are cut at --crop px. Live sites differ between loads;
+and prints one JSON line: DOM diagnostics (features the conversion does not draw) and,
+per capture mode, timings, peak memory (this process and Chromium, sampled), bitmap
+counts and protocol bytes; with several modes, whether their images and geometry are
+identical; with --resize, a relayout per wait mode, with the bytes it costs in a session
+that already holds the page. Pages are cut at --crop px. Live sites differ between loads;
 the output describes one load.
 """
 import argparse
@@ -112,9 +115,10 @@ def shot(page, crop):
     return img.crop((0, 0, img.width, min(img.height, crop)))
 
 
-def protocol_bytes(page, a):
-    """The document as the session would send it to a fresh Win32 client (swcore
-    build(): document budget, image cache, fonts): bytes and the counts it reports."""
+def emulated_session(a):
+    """A session state as for a fresh Win32 client (swcore build(): document budget,
+    image cache, fonts), to measure what documents cost on the wire. Its cache persists
+    between documents, as in a real session."""
     from collections import OrderedDict
     from swcore.session import P, Session
     s = Session.__new__(Session)
@@ -122,10 +126,87 @@ def protocol_bytes(page, a):
     s.budget, s.image_cache, s.fmt = 838860, a.image_cache, a.format
     s.cache, s.used, s.next_image, s.fonts, s.revision = OrderedDict(), 0, 1, {}, 0
     s.cmax, s.vw = 65536, a.width
+    return s
+
+
+def protocol_bytes(page, a, s=None):
+    """Bytes and counts of page sent in session state s (a fresh one by default)."""
+    from swcore.session import P, Session
+    s = s or emulated_session(a)
+    reused = sum(1 for k in {(page.url, o["image_id"]) for o in page.objects if o["op"] == P.DRAW_IMAGE}
+                 if k in s.cache)
     frames, objs, st = Session.build(s, page, page.url)
     images = sum(len(f) for f in frames if int.from_bytes(f[4:6], "little") in (P.REGISTER_IMAGE, P.IMAGE_DATA))
     return {"bytes": sum(len(f) for f in frames), "image_bytes": images, "objects": len(objs),
-            "document_cost": sum(P.document_cost(o) for o in objs), "image_cache_used": s.used, **st}
+            "document_cost": sum(P.document_cost(o) for o in objs), "image_cache_used": s.used,
+            "images_already_held": reused, **st}
+
+
+class Peak:
+    """Largest resident memory, sampled every 20 ms, of this process and of the
+    browser's processes (their pids, as last listed by the Browser)."""
+    def __init__(self, pids):
+        import threading
+        self.pids, self.self_kib, self.chromium_kib, self.stop_ = pids, 0, 0, False
+        self.t = threading.Thread(target=self.run, daemon=True)
+        self.t.start()
+
+    def run(self):
+        from browsing.chromium import proc_rss_kib
+        while not self.stop_:
+            self.self_kib = max(self.self_kib, proc_rss_kib(os.getpid()) or 0)
+            self.chromium_kib = max(self.chromium_kib, sum(proc_rss_kib(p) or 0 for p in self.pids))
+            time.sleep(0.02)
+
+    def stop(self):
+        self.stop_ = True
+        self.t.join()
+        return {"peak_self_mb": self.self_kib // 1024, "peak_chromium_mb": self.chromium_kib // 1024}
+
+
+def extract(b, a, fonts, mode):
+    """Captures and converts the page as loaded; mode "full" (one full-page screenshot)
+    or "bands" (screenshots of the bitmap areas only)."""
+    from browsing.convert import Converter, capture
+    from render import CLIENT_FACES
+    b.memory_kib()      # refreshes the pid list
+    peak = Peak([p for _, p in b.pids])
+    t0 = time.monotonic()
+    cap, tm = capture(b.page, b.cdp, full_shot=(mode == "full"))
+    t1 = time.monotonic()
+    conv = Converter(fonts, CLIENT_FACES, a.format, [], image_budget=a.image_cache)
+    conv.prepare(cap, page=None if mode == "full" else b.page, cdp=b.cdp)
+    if mode in ("bands", "bands-pw") and conv.source is not None:
+        conv.source.merge_px = a.band_merge_px
+        conv.source.method = "playwright" if mode == "bands-pw" else "cdp"
+    page, st = conv.to_page(cap, cap["url"])
+    tm["convert_ms"] = int((time.monotonic() - t1) * 1000)       # band captures included
+    tm["total_ms"] = int((time.monotonic() - t0) * 1000)
+    for k in ("captures", "captured_px", "capture_ms"):
+        tm[k] = st.get(k, 0)
+    tm.update(peak.stop())
+    return cap, page, st, tm
+
+
+def diff(a, b):
+    """How two geometries differ: counts of objects only in one, and a few of each."""
+    from collections import Counter
+    ca, cb = Counter(a), Counter(b)
+    only_a, only_b = list((ca - cb).elements()), list((cb - ca).elements())
+    show = lambda xs: [str(x)[:90] for x in xs[:4]]
+    return {"only_first": len(only_a), "only_last": len(only_b),
+            "first": show(only_a), "last": show(only_b)}
+
+
+def geometry(page):
+    """What a layout looks like, for comparing two of them: drawn objects' positions."""
+    out = []
+    for o in page.objects:
+        if o["op"] == 0x0302:
+            out.append(("T", o["x"], o["baseline"], o["text"]))
+        elif o["op"] in (0x0301, 0x0303):
+            out.append(("R" if o["op"] == 0x0301 else "I", tuple(o.get("bounds") or o.get("dest"))))
+    return out
 
 
 def side_by_side(a, b):
@@ -149,20 +230,32 @@ def main():
     ap.add_argument("--image-cache", type=int, default=3 * 1024 * 1024,
                     help="the client's image cache in bytes, the bitmap budget (default 3 MiB, the Win32 client's)")
     ap.add_argument("--save-capture", action="store_true",
-                    help="also write NN-capture.pkl (the capture, for converting it again offline)")
+                    help="also write NN-capture.pkl (with mode full: for converting it again offline)")
+    ap.add_argument("--modes", default="bands",
+                    help="capture modes to run and compare, of: full (one full-page screenshot), "
+                         "bands (the bitmap areas only, CDP), bands-pw (the same with Playwright's "
+                         "screenshot); default bands, as the server")
+    ap.add_argument("--band-merge-px", type=int, default=None,
+                    help="bands are merged when the gap between them is below this many pixels "
+                         "(default: the server's)")
+    ap.add_argument("--waits", default="settle",
+                    help="with --resize, waits to run and compare, of: fixed (300 ms), settle "
+                         "(the server's); default settle")
     ap.add_argument("--no-site-shot", action="store_true",
                     help="skip NN-site.png (its full-page screenshot runs before the capture)")
     ap.add_argument("--allow-test-origin", type=parse_origin, action="append", default=[])
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    if a.band_merge_px is None:
+        from browsing.bitmaps import BAND_MERGE_PX
+        a.band_merge_px = BAND_MERGE_PX
 
     from browsing.chromium import Browser
-    from browsing.convert import Converter, capture
     from browsing.fonts import Fonts
     from browsing.netguard import Policy
     from browsing.worker import RELAYOUT_MS, SETTLE_MAX_MS
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
-    from render import CLIENT_FACES, render
+    from render import render
 
     fonts = Fonts()
     b = Browser(Policy(a.allow_test_origin), a.width, a.height)
@@ -184,46 +277,61 @@ def main():
             rec["dom"] = b.page.evaluate(DIAG_JS)
             if not a.no_site_shot:
                 shot(b.page, a.crop).save(os.path.join(a.out, f"{i:02d}-site.png"))
-            cap, tm = capture(b.page, b.cdp)
+            runs = {}
+            for mode in a.modes.split(","):
+                cap, page, st, tm = extract(b, a, fonts, mode)
+                runs[mode] = (cap, page)
+                rec[mode] = {"timing": tm, "bitmaps": st["bitmaps"], "kinds": st["bitmap_kinds"],
+                             "reused": st["bitmap_reused"], "over_budget": st["bitmap_over_budget"],
+                             "protocol": protocol_bytes(page, a)}
+            if len(runs) > 1:
+                pages = [p for _, p in runs.values()]
+                rec["same_images"] = all(set(p.images) == set(pages[0].images) for p in pages)
+                rec["same_geometry"] = all(geometry(p) == geometry(pages[0]) for p in pages)
+                rec["geometry_diff"] = diff(geometry(pages[0]), geometry(pages[-1]))
+            cap, page = list(runs.values())[-1]
+            st = rec[list(runs)[-1]]
             mapped = shot(b.page, a.crop)
             mapped.save(os.path.join(a.out, f"{i:02d}-mapped.png"))
-            if a.save_capture:
+            if a.save_capture and cap.get("screenshot"):
                 import pickle
                 with open(os.path.join(a.out, f"{i:02d}-capture.pkl"), "wb") as f:
-                    pickle.dump({k: v for k, v in cap.items() if k != "screenshot_img"}, f)
-            t1 = time.monotonic()
-            conv = Converter(fonts, CLIENT_FACES, a.format, [], image_budget=a.image_cache)
-            conv.prepare(cap)
-            page, st = conv.to_page(cap, cap["url"])
-            tm["convert_ms"] = int((time.monotonic() - t1) * 1000)
-            rec["protocol"] = protocol_bytes(page, a)
-            rec["capture"], rec["stats"] = tm, st
+                    pickle.dump(cap, f)
             rec["page_px"] = [page.w // 64, page.h // 64]
-            rec["objects"] = len(page.objects)
-            rec["image_bytes"] = sum(len(d) for _, _, d in page.images.values())
             split = render(page, fonts, fmt=a.format, height=min(page.h // 64, a.crop))
             split.save(os.path.join(a.out, f"{i:02d}-split.png"))
             side_by_side(mapped, split).save(os.path.join(a.out, f"{i:02d}-pair.png"))
             if a.resize:
+                # A relayout as after RESIZE, with each way of waiting, in a session that
+                # already holds this page: what the resize costs on the wire.
+                import copy
+                from browsing.worker import settle
+                sess = emulated_session(a)
+                protocol_bytes(page, a, sess)
                 rw, rh = (int(v) for v in a.resize.lower().split("x"))
-                r = {}
-                t0 = time.monotonic()
-                b.resize(rw, rh)
-                b.page.wait_for_timeout(RELAYOUT_MS)
-                r["resize_wait_ms"] = int((time.monotonic() - t0) * 1000)
-                cap2, tm2 = capture(b.page, b.cdp)
-                r.update(tm2)
-                t1 = time.monotonic()
-                conv = Converter(fonts, CLIENT_FACES, a.format, [], image_budget=a.image_cache)
-                conv.prepare(cap2)
-                page2, _ = conv.to_page(cap2, cap2["url"])
-                r["convert_ms"] = int((time.monotonic() - t1) * 1000)
-                r["objects"] = len(page2.objects)
-                r["image_bytes"] = sum(len(d) for _, _, d in page2.images.values())
-                r["total_ms"] = int((time.monotonic() - t0) * 1000)
-                rec["relayout"] = r
-                b.resize(a.width, a.height)
-                b.page.wait_for_timeout(RELAYOUT_MS)
+                rec["relayout"], geoms = {}, {}
+                for wait in a.waits.split(","):
+                    r = {}
+                    t0 = time.monotonic()
+                    b.resize(rw, rh)
+                    if wait == "fixed":
+                        b.page.wait_for_timeout(RELAYOUT_MS)
+                    else:
+                        settle(b.page)
+                    r["wait_ms"] = int((time.monotonic() - t0) * 1000)
+                    _, page2, st2, tm2 = extract(b, a, fonts, a.modes.split(",")[-1])
+                    r["timing"] = tm2
+                    r["total_ms"] = int((time.monotonic() - t0) * 1000)
+                    r["bitmaps"], r["reused"] = st2["bitmaps"], st2["bitmap_reused"]
+                    r["protocol"] = protocol_bytes(page2, a, copy.deepcopy(sess))
+                    geoms[wait] = geometry(page2)
+                    rec["relayout"][wait] = r
+                    b.resize(a.width, a.height)
+                    b.page.wait_for_timeout(RELAYOUT_MS)
+                if len(geoms) > 1:
+                    g = list(geoms.values())
+                    rec["relayout"]["same_geometry"] = all(x == g[0] for x in g)
+                    rec["relayout"]["geometry_diff"] = diff(g[0], g[-1])
             rec["chromium_mb"] = b.memory_kib() // 1024
             print(json.dumps(rec, ensure_ascii=False), flush=True)
     finally:

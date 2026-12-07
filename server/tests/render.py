@@ -49,6 +49,8 @@ def render(page, fonts, fmt=4, palette=(), height=None):
             layer = Image.new("RGB", img.size)
             layer.paste(img)
         d = ImageDraw.Draw(layer)
+        rect = d.rectangle
+        d.rectangle = lambda xy, fill: rect(xy, fill=fill) if xy[2] >= xy[0] and xy[3] >= xy[1] else None
         if o["op"] == 0x0301:
             x, y, bw, bh = (v / 64 for v in o["bounds"])
             if o["flags"] & 1:

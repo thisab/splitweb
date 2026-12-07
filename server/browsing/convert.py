@@ -110,8 +110,11 @@ def over_white(c):
     return tuple(int(round(v * a + 255 * (1 - a))) for v in (r, g, b))
 
 
-def capture(page, cdp):
-    """Snapshot of the loaded page: dict for to_page(), plus timings in ms."""
+def capture(page, cdp, full_shot=False):
+    """Snapshot of the loaded page: dict for to_page(), plus timings in ms. With
+    full_shot, also a screenshot of the whole page (up to SCREENSHOT_MAX_HEIGHT) when it
+    has content for bitmaps, for converting the capture later without the page;
+    otherwise the converter takes the pixels it needs from the live page (prepare())."""
     t = {}
     t0 = time.monotonic()
     mapped = page.evaluate(MAP_FONTS_JS)
@@ -126,9 +129,9 @@ def capture(page, cdp):
     names = doc["nodes"].get("nodeName", [])
     lay = doc["layout"]
     masks = [S["mask-image"], S["-webkit-mask-image"]]
-    if any(is_replaced(strings[names[n]]) for n in lay["nodeIndex"] if n < len(names)) \
+    if full_shot and (any(is_replaced(strings[names[n]]) for n in lay["nodeIndex"] if n < len(names)) \
             or (mapped or {}).get("icon") \
-            or any(len(st_) > k and st_[k] >= 0 and strings[st_[k]] not in ("none", "") for st_ in lay["styles"] for k in masks):
+            or any(len(st_) > k and st_[k] >= 0 and strings[st_[k]] not in ("none", "") for st_ in lay["styles"] for k in masks)):
         t0 = time.monotonic()
         h = min(int(math.ceil(doc.get("contentHeight", 0))), SCREENSHOT_MAX_HEIGHT)
         w = int(math.ceil(doc.get("contentWidth", 0)))
@@ -211,7 +214,7 @@ class Converter:
         self.memo = {}
         doc_w, doc_h = doc.get("contentWidth", 0), doc.get("contentHeight", 0)
         from .bitmaps import Bitmaps
-        bm = Bitmaps(cap.get("screenshot_img"), self.fmt, self.palette, self.image_budget,
+        bm = Bitmaps(self.source, self.fmt, self.palette, self.image_budget,
                      page_area=max(1.0, doc_w * doc_h))
         replaced_memo = {}          # node -> the node or one of its ancestors is replaced
 
@@ -500,14 +503,22 @@ class Converter:
 
     images = None
 
-    def prepare(self, cap):
-        """Decodes the screenshot once (Pillow), before to_page()."""
+    def prepare(self, cap, page=None, cdp=None):
+        """Chooses where bitmap pixels come from, before to_page(): the capture's
+        full-page screenshot if it has one, else the live page (band screenshots of
+        the requested boxes only; the page must keep the snapshot's layout until
+        to_page() returns), else none (no bitmaps)."""
+        from .bitmaps import BandSource, ShotSource
         self.images = {}
+        doc = cap["snapshot"]["documents"][0]
         if cap.get("screenshot"):
             from PIL import Image
-            cap["screenshot_img"] = Image.open(io.BytesIO(cap["screenshot"])).convert("RGB")
+            self.source = ShotSource(Image.open(io.BytesIO(cap["screenshot"])).convert("RGB"))
+        elif page is not None:
+            self.source = BandSource(page, int(math.ceil(doc.get("contentWidth", 0))),
+                                     int(math.ceil(doc.get("contentHeight", 0))), cdp=cdp)
         else:
-            cap["screenshot_img"] = None
+            self.source = None
 
 
 def display_url(url):

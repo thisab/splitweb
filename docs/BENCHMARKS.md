@@ -848,3 +848,76 @@ Host only; the client is unchanged.
   screenshot), and Chromium at 0.7–1.0 GB, as before.
 - On the client, image memory stays within the negotiated cache: the bitmaps are
   chosen within it.
+
+## Browsing server, phase 3 checkpoint 3.2 (resize and band captures, D-097), 2026-12-07
+
+Host only; the client is unchanged.
+- **Tool:** `server/tests/compare.py`, 640x400, RGB555 bitmaps with a 3 MiB image-cache
+  budget.
+- **Modes:** each page is extracted in both modes on one load:
+  - `full`: one full-page screenshot, as after checkpoint 3.1;
+  - `bands`: CDP band captures, the new default.
+
+  The relayout to 800x500 is measured with both waits (`fixed` 300 ms, `settle`) and
+  costed in an emulated session that already holds the page.
+- **Order effect:** within a load, the first extraction pays for the initial font
+  mapping, so the comparison below leaves the `fonts` step out.
+- **Variability:** one load per page; live sites vary.
+
+**Extraction (snapshot, capture and conversion, without font mapping), one process:**
+
+| Page | Full | Bands | Band captures | Bitmaps full / bands | Bytes sent full / bands |
+|---|---|---|---|---|---|
+| fidelity fixture | 161 ms | 67 ms | 1, 59 kpx | 7 / 7 | 37 817 / 37 817 |
+| g1.globo.com | 718 ms | 601 ms | 1, 2.7 Mpx | 20 / 20 | 760 154 / 760 154 |
+| news.ycombinator.com | 207 ms | 97 ms | 1 | 1 / 1 | 47 197 / 47 197 |
+| Wikipedia, Schönhage–Strassen | 1 074 ms | 703 ms | 2, 0.6 Mpx | 17 / 17 | 506 845 / 506 541 |
+| vitalik article | 1 285 ms | 1 284 ms | 2, 9.9 Mpx | 175 / 174 | 3 139 078 / 3 109 725 |
+| Wikipedia, Intel 80486 | 1 392 ms | 974 ms | 4, 3.1 Mpx | 32 / 35 | 852 861 / 863 568 |
+
+- **Identical output:** where both modes cover the same area, the images and geometry
+  are identical.
+- **Differences** come from the full screenshot's 16 000 px limit:
+  - the 80486 article (18 541 px) gets three more images below it in band mode;
+  - on vitalik (17 363 px), one more formula falls outside the image budget, because
+    the budget is now shared with the bitmaps below 16 000 px.
+
+**Peak resident memory, each mode in its own process** (sampled every 20 ms):
+
+| Page | Server process, full / bands | Chromium, full / bands | Snapshot + capture + conversion, full / bands |
+|---|---|---|---|
+| g1.globo.com | 98 / 92 MB | 985 / 980 MB | 828 / 822 ms |
+| vitalik article | 132 / 102 MB | 694 / 585 MB | 1 390 / 1 499 ms |
+| Wikipedia, Intel 80486 | 121 / 73 MB | 703 / 546 MB | 1 400 / 1 481 ms |
+
+In separate processes, band capture is 6–8 % slower than one full screenshot on the two
+bitmap-dense long pages, equal on G1, and faster on sparse pages (above).
+
+**Playwright against CDP:** before the merge rule, the same five G1 bands took 1 101 ms
+through Playwright's `page.screenshot(clip)` and 485 ms through CDP
+`Page.captureScreenshot`. About 100 ms per call remains on large pages.
+
+**Relayout to 800x500, fixed wait against settle:**
+
+| Page | Wait (fixed / settle) | Relayout total (fixed / settle) | Bytes after resize | Images already held / new |
+|---|---|---|---|---|
+| fidelity fixture | 305 / 82 ms | 347 / 124 ms | 7 699 | 6 / 0 |
+| g1.globo.com | 329 / 133 ms | 1 161 / 904 ms | 1 148 783 | 10 / 11 |
+| news.ycombinator.com | 309 / 92 ms | 430 / 193 ms | 43 936 | 0 / 1 |
+| Wikipedia, Schönhage–Strassen | 311 / 99 ms | 1 134 / 898 ms | 386 949 | 10 / 8 |
+| vitalik article | 322 / 100 ms | 1 820 / 1 529 ms | 3 202 661 | 21 / 28 |
+| Wikipedia, Intel 80486 | 314 / 100 ms | 1 344 / 1 174 ms | 426 726 | 25 / 3 |
+
+- **Same layouts:** the layouts after both waits were identical on four pages. On both
+  Wikipedia pages, a single small square near the bookmark icon (3.5 px and 18 px) was
+  present only after the fixed wait: an animated indicator, not layout.
+- **Image reuse after resize:** images whose pixels do not change with the width
+  (icons, formulas) are reused (content-hash ids). Those cropped at a new size are sent
+  again: G1's photographs, and vitalik's diagrams, which scale with the width.
+- **The race (D7):** covered by `server/tests/test_resize.py`. A viewport change during
+  the first capture leads to a second capture at the new size, and only that result is
+  posted. The session discards an outdated result and lays the entry out again, and
+  ignores a RESIZE to the size shown.
+- **Remaining resize time on the server:** snapshot, bitmap captures and conversion,
+  0.1–1.5 s, plus about 0.1 s of settling. On the client: transfer and decoding (not
+  measured in this checkpoint).

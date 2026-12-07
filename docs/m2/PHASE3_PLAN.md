@@ -1,7 +1,8 @@
 # Milestone 2 phase 3: fidelity investigation and checkpoint plan
 
-Status: **plan approved (2026-12-07); checkpoint 3.1 implemented (D-096), awaiting
-review.** No graphical correction and no
+Status: **plan approved (2026-12-07); checkpoint 3.1 accepted (D-096); checkpoint 3.2
+implemented (D-097), awaiting review.** Section 4 records architectural candidates for
+3.3 and 3.4 (investigation only). No graphical correction and no
 protocol change has been made. Each checkpoint below needs its own authorization. The
 scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
 
@@ -185,6 +186,20 @@ Results are in `BENCHMARKS.md`, "Phase 3 checkpoint 3.1".
 - Kept separate from 3.1 because it is server-only and independent of rendering. It can
   run first if the resize delay matters more than icons.
 
+**Done (D-097).**
+- D7 is fixed in the worker and in the session.
+- The fixed wait became a settle check (two animation frames, then a stability poll,
+  at most 300 ms).
+- Bitmap pixels come from band captures (CDP) of the requested areas only.
+- Font mapping on a relayout is cheaper because the page is already mapped. It was not
+  skipped, because new elements may appear.
+
+Results are in `BENCHMARKS.md`, "checkpoint 3.2". What remains of resize latency:
+- the snapshot (0.2–0.3 s on large pages);
+- the bitmap captures (0.3–0.9 s on bitmap-dense pages);
+- images re-cropped at the new width (G1: 11 new images, 1.1 MB);
+- on the client, transfer and decoding (not measured here).
+
 ### 3.3 Unicode and font fidelity (D5, D6, part of D3)
 
 - Normalize text (NFC).
@@ -265,3 +280,78 @@ Results are in `BENCHMARKS.md`, "Phase 3 checkpoint 3.1".
 - Running JavaScript on the client.
 - `:hover` effects.
 - Scroll position (separate proposal).
+
+## 4. Architectural candidates for checkpoints 3.3 and 3.4 (investigation only)
+
+Recorded on 2026-12-07 after checkpoint 3.1. Its opaque RGB555 bitmaps made the vitalik
+article 3.1 MB, against 0.9 MB, and filled the client's 3 MiB image cache: 175 formula
+and diagram bitmaps, mostly one colour on white.
+
+Nothing here is implemented. Any new pixel format, transparency semantics, resource type
+or protocol message needs its own specification and explicit approval. The Symbol font,
+for example, would need a per-font charset in `TEXT`.
+
+### 4.1 Compact monochrome and coverage masks
+
+- **1-bpp masks** with a foreground colour: the client draws the colour through the
+  mask, so the page background is not baked into the bitmap.
+  - Candidates on Windows 95: a monochrome DIB used with `BitBlt` raster operations
+    (for example `SRCAND`/`SRCPAINT` with a colour brush), or `MaskBlt` where present.
+  - Each must be checked on Windows 95, with a fallback.
+- **2-bpp or 4-bpp coverage masks** for anti-aliased content, composed in software over
+  the band being drawn. They are bounded by the band size; their cost on a 486 must be
+  measured.
+- **Detection:** automatic detection of single-colour content (formulas, icons, logos,
+  diagrams) from the crop's pixels: few colours, one dominant foreground, background
+  equal to the page's.
+- **Client storage:** compact, expanded only for the rows being drawn.
+- **Measure:** memory saved against drawing cost on the Pentium III and, by estimate, on
+  a 486.
+
+### 4.2 Reusable glyph resources
+
+- MathJax SVG output defines each glyph once (`<defs>`, `<use>`): the same glyph shape
+  appears many times across formulas.
+- Unsupported glyphs could be rasterized individually and reused through the existing
+  image cache (content-hash ids, D-096), rather than a separate glyph cache.
+- **Identity** is the rendered glyph (its pixels at its size and colour, or the mask),
+  not the Unicode code point: one code point has several shapes (fonts, sizes, math
+  variants), and different code points can render alike.
+
+### 4.3 Hybrid ("DVI-like") mathematical representation
+
+Chromium's layout is reused; no TeX or mathematical layout engine is written. Per
+expression, the cheapest faithful combination of:
+- native `TEXT` for characters and fonts the client has (after 3.3's mappings);
+- `RECT` for fraction bars, rules and simple lines;
+- reusable compact masks (4.1, 4.2) for unsupported glyphs;
+- a bitmap of the whole expression (D-096) for radicals, stretched delimiters and
+  complex layouts, or when decomposition costs more than it saves or loses fidelity.
+
+The Windows Symbol font (Greek, many operators) stays a candidate native representation.
+The per-font charset it needs is deferred until measurements justify it.
+
+### 4.4 Evaluation criteria
+
+Each alternative is compared on:
+- wire size, including the effect of compression;
+- client memory actually used, and image-cache and resource metadata overhead;
+- graphical object count, and rendering and composition cost on the client;
+- extraction and rasterization time on the server;
+- visual fidelity against Chromium;
+- reuse across expressions and across documents;
+- aggregate bitmap coverage of the page.
+
+The per-bitmap limit (half the page) does not stop many bitmaps from covering most of a
+page together. Coverage is measured before any further limit is decided.
+
+Opaque bitmaps with captured backgrounds have limits:
+- content overlapping them;
+- fixed and sticky layers (3.7), whose bitmaps would carry the background they had at
+  capture time;
+- content that changes after capture.
+
+Masks without a baked background avoid most of these.
+
+Mechanisms are preferred that are generic (masks, shared image resources) and also suit
+future DOS, Win16 and Amiga clients, not Win32 alone. Whole pages are never rasterized.
