@@ -524,7 +524,11 @@ class Session:
         page = self.page(url)
         if page is None:
             return
-        announced = self.history[self.at][1]    # page() may record the final URL
+        self.present(page, t0)
+
+    def present(self, page, t0):
+        """Sends page as the document of the entry self.shown."""
+        url, announced = self.history[self.shown]   # page() may have recorded the final URL
         frames, objs, st = self.build(page, announced)
         data = b"".join(frames)
         self.deliver(url, data)

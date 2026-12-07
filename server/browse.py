@@ -16,25 +16,20 @@ fonts, Chromium starting with its sandbox, renderers sandboxed) and exits with a
 if one is missing.
 """
 import argparse
+import select
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from swcore.session import Session, add_common_args, log, serve  # noqa: E402
+from swcore.session import Closed, Session, add_common_args, log, serve  # noqa: E402
+from browsing.worker import same_document  # noqa: E402
 from browsing.netguard import Policy  # noqa: E402
 
 LOAD_TIMEOUT_MS = 30000
-SETTLE_MAX_MS = 3000
 
-
-def own_rss_kib():
-    with open("/proc/self/status") as f:
-        for line in f:
-            if line.startswith("VmRSS:"):
-                return int(line.split()[1])
-    return 0
 
 
 def parse_origin(s):
@@ -45,23 +40,37 @@ def parse_origin(s):
 
 
 class BrowseSession(Session):
+    """A client session of the browsing server. The session history (swcore) is the
+    only history; Chromium's own is not used: every load is a fresh navigation of the
+    entry's URL (D-094). Chromium runs on the session's worker thread
+    (browsing/worker.py); a request in progress is self.job, and its result is used only
+    if its generation is still current."""
     PEER_NAME = b"splitweb-browse"
 
     def __init__(self, sock, sid, args):
         super().__init__(sock, sid, args)
-        self.browser = None
-        self.loaded = None          # history key of the page in Chromium
+        self.worker = None
+        self.gen = 0
+        self.job = None             # {gen, index, new, t0} of the request in progress
         self.reloading = False
         self.loads = 0
         self.alt = {}               # https key -> http alternative for addresses typed without a scheme
         self.links = {}             # target_node -> URL, of the document shown
+        self.last_page = None       # the page of the document shown (fragment navigation)
 
     # ----------------------------------------------------------- hooks
     def after_hello(self):
-        from browsing.chromium import Browser
-        self.browser = Browser(self.a.policy, self.vw, self.vh, lambda s: log(self.sid, s))
-        log(self.sid, f"Chromium started in {self.browser.startup_ms} ms "
-                      f"(viewport {self.vw}x{self.vh}, {self.browser.memory_kib() // 1024} MB resident)")
+        from browsing.worker import Worker
+        args = (self.fonts_db(), self.face_info, self.fmt, self.palette)
+        self.worker = Worker(self.sid, self.a, lambda: (self.vw, self.vh), args,
+                             lambda: self.gen, lambda s: log(self.sid, s))
+        self.worker.start()
+        self.worker.ready.wait(120)
+        if self.worker.browser is None:
+            raise Closed(f"Chromium did not start: {self.worker.start_error}")
+        b = self.worker.browser
+        log(self.sid, f"Chromium started in {b.startup_ms} ms "
+                      f"(viewport {self.vw}x{self.vh}, {b.memory_kib() // 1024} MB resident)")
 
     def resolve(self, typed):
         """http and https only. An address without a scheme is tried with https, then
@@ -85,57 +94,129 @@ class BrowseSession(Session):
         """The full URL of the clicked link (the region's href is for display only)."""
         return self.links.get(region["target_node"])
 
+    def go(self, typed):
+        """A typed address or a link. The address of the document shown reloads it; a
+        fragment of it is a new entry without reloading (D-094)."""
+        r = self.resolve(typed)
+        if r and self.shown >= 0 and self.last_page is not None:
+            target = norm(r[0])
+            current = norm(self.history[self.shown][1])
+            if target == current and "#" not in r[0]:
+                log(self.sid, f"{r[0]}: the address shown, reloaded")
+                self.on_reload({})
+                return
+            if same_document(target, current) and "#" in r[0]:
+                self.abandon()
+                if target == current:
+                    log(self.sid, f"{r[0]}: the fragment shown, nothing to do")
+                    return
+                del self.history[self.shown + 1:]
+                self.history.append((r[0], r[0]))
+                self.at = self.shown = len(self.history) - 1
+                log(self.sid, f"{r[0]}: fragment of the document shown, not reloaded "
+                              f"(the client cannot be scrolled to it)")
+                self.present(self.last_page, time.monotonic())
+                return
+        super().go(typed)
+
+    def open_entry(self, r):
+        self.request(self.at, new=True)
+
+    def show(self):
+        """BACK, FORWARD, RELOAD, RESIZE: (re)load the entry self.at on the worker."""
+        idx = self.at
+        url = self.history[idx][1]
+        if not self.reloading and self.last_page is not None and self.shown >= 0 \
+                and same_document(url, self.history[self.shown][1]) \
+                and norm(url) != norm(self.history[self.shown][1]):
+            self.shown = idx        # another fragment of the document shown
+            self.present(self.last_page, time.monotonic())
+            return
+        self.request(idx, new=False)
+
     def on_reload(self, msg):
         self.reloading = True
         super().on_reload(msg)
+        self.reloading = False
 
-    def page(self, key):
-        from browsing.convert import Converter, capture, message_page
-        b = self.browser
-        t0 = time.monotonic()
-        if (b.page.viewport_size or {}) != {"width": self.vw, "height": self.vh}:
-            b.resize(self.vw, self.vh)
-        note = ""
-        if key != self.loaded or self.reloading:
-            self.reloading = False
-            err = self.navigate(key)
-            if err:
-                self.loaded = None
-                log(self.sid, f"load failed: {err}")
-                return message_page(self.fonts_db(), self.face_info, f"error:{self.next_key()}", self.vw,
-                                    "The page could not be loaded",
-                                    [self.history[self.at][1], err])
-            note = f"load {int((time.monotonic() - t0) * 1000)} ms"
-            self.loaded = key
+    def on_resize(self, msg):
+        self.vw, self.vh = msg["width"], msg["height"]
+        log(self.sid, f"RESIZE {self.vw}x{self.vh}")
+        if self.job:
+            return              # the load in progress is captured at the new size
+        if self.shown >= 0:
+            self.at = self.shown
+            self.request(self.shown, new=False)
+
+    def on_stop(self, msg):
+        if self.job:
+            log(self.sid, f"STOP: abandoned {self.history[self.job['index']][1]}")
         else:
-            b.page.wait_for_timeout(300)        # relayout after a resize
-            note = "relayout"
-        t1 = time.monotonic()
-        cap, tm = capture(b.page, b.cdp)
-        t2 = time.monotonic()
-        conv = Converter(self.fonts_db(), self.face_info, self.fmt, self.palette)
-        conv.prepare(cap)
-        page, st = conv.to_page(cap, cap["url"])
-        t3 = time.monotonic()
-        self.history[self.at] = (key, cap["url"])
-        self.links = page.links
-        mem = b.memory_kib()
-        log(self.sid, f"{cap['url']}: {note}, capture {int((t2 - t1) * 1000)} ms {tm}, "
-                      f"convert {int((t3 - t2) * 1000)} ms; {len(page.objects)} objects "
-                      f"({st['rects']} rects, {st['texts']} texts, {st['images']} images), "
-                      f"{st['chars']} chars, {st['replaced_chars']} replaced, "
-                      f"{st['fallback_glyphs']} fallback glyphs, {st['icon_runs']} icon-font runs omitted, "
-                      f"{st['clipped_out']} clipped out, {st['frames_skipped']} frames not shown, "
-                      f"{st['links']} links in {st['regions']} regions; "
-                      f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
-                      f"server {own_rss_kib() // 1024} MB resident")
-        return page
+            log(self.sid, "STOP: nothing in progress")
+        self.abandon()
+
+    def abandon(self):
+        """Abandons the request in progress: its result will be discarded, the browser's
+        connections are cut, and a new entry it was loading is removed."""
+        if not self.job:
+            return
+        job, self.job = self.job, None
+        self.gen += 1
+        self.worker.interrupt()
+        if job["new"] and job["index"] < len(self.history):
+            del self.history[job["index"]:]
+        self.at = self.shown if 0 <= self.shown < len(self.history) else len(self.history) - 1
+
+    def request(self, idx, new):
+        if self.job:
+            self.abandon()
+        self.gen += 1
+        key, url = self.history[idx]
+        referer = self.history[self.shown][1] if new and self.shown >= 0 else None
+        self.job = {"gen": self.gen, "index": idx, "new": new, "t0": time.monotonic()}
+        self.at = idx
+        self.worker.submit({"gen": self.gen, "url": url, "alt": self.alt.get(url),
+                            "reload": self.reloading, "referer": referer})
+
+    def tick(self):
+        super().tick()
+        if self.worker is None:
+            return
+        for res in self.worker.take():
+            if not self.job or res.gen != self.job["gen"]:
+                continue        # abandoned: never replaces a newer document
+            job, self.job = self.job, None
+            idx = job["index"]
+            if res.error:
+                from browsing.convert import message_page
+                page = message_page(self.fonts_db(), self.face_info, f"error:{self.next_key()}",
+                                    self.vw, "The page could not be loaded",
+                                    [self.history[idx][1], res.error])
+                self.last_page = None
+            else:
+                page = res.page
+                self.history[idx] = (res.url, res.url)      # the effective URL
+                self.last_page = page
+            self.at = self.shown = idx
+            self.links = getattr(page, "links", {})
+            self.present(page, job["t0"])
+
+    def poll(self, timeout):
+        """Waits for the client or for the worker's results."""
+        if self.worker is None:
+            return super().poll(timeout)
+        r, _, _ = select.select([self.sock, self.worker.wake_r], [], [], timeout)
+        if self.sock in r:
+            super().poll(0)
+        else:
+            self.idle()
 
     def close(self):
-        if self.browser:
-            alive = self.browser.close()
+        if self.worker:
+            self.gen += 1
+            alive = self.worker.stop()
             log(self.sid, "Chromium closed" + (f"; processes still alive: {alive}" if alive else ""))
-            self.browser = None
+            self.worker = None
 
     # ----------------------------------------------------------- helpers
     def next_key(self):
@@ -152,55 +233,11 @@ class BrowseSession(Session):
             cls._fonts = Fonts()
         return cls._fonts
 
-    def navigate(self, key):
-        """Loads key (then its http alternative); None, or the reason it failed."""
-        from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
-        b = self.browser
-        err = None
-        for url in [key] + ([self.alt[key]] if key in self.alt else []):
-            b.fresh_page()
-            b.guard.take()
-            try:
-                r = b.page.goto(url, wait_until="load", timeout=self.a.load_timeout * 1000)
-            except PlaywrightTimeout:
-                if b.page.url in ("about:blank", ""):
-                    err = f"no answer within {self.a.load_timeout} s"
-                    continue
-                log(self.sid, f"{url}: load event not reached in {self.a.load_timeout} s, showing what arrived")
-                return None
-            except PlaywrightError as e:
-                err = self.explain(str(e).splitlines()[0], b.guard.take())
-                continue
-            if r is not None and r.headers.get("x-splitweb-refused") == "1":
-                ev = [t for k, t in b.guard.take() if k == "refused"]
-                err = ("the name could not be resolved" if ev and all("cannot resolve" in t for t in ev)
-                       else "refused: the address is not a public internet destination")
-                continue
-            try:
-                b.page.wait_for_load_state("networkidle", timeout=SETTLE_MAX_MS)
-            except PlaywrightTimeout:
-                pass
-            return None
-        return err
 
-    @staticmethod
-    def explain(msg, events):
-        refused = [t for k, t in events if k == "refused"]
-        if refused and ("TUNNEL" in msg or "PROXY" in msg):
-            if all("cannot resolve" in t for t in refused):
-                return "the name could not be resolved"
-            return "refused: the address is not a public internet destination"
-        for code, text in (("ERR_NAME_NOT_RESOLVED", "the name could not be resolved"),
-                           ("ERR_CONNECTION_REFUSED", "the site refused the connection"),
-                           ("ERR_TUNNEL_CONNECTION_FAILED", "the site could not be reached"),
-                           ("ERR_CERT", "the site's certificate is not valid"),
-                           ("ERR_TIMED_OUT", "the connection timed out"),
-                           ("ERR_UNSAFE_PORT", "Chromium does not connect to this port"),
-                           ("ERR_SSL", "no secure connection could be made"),
-                           ("ERR_ABORTED", "the load was aborted (perhaps a download)")):
-            if code in msg:
-                return f"{text} ({msg.split('net::')[-1].split()[0]})"
-        return msg[:200]
+def norm(url):
+    """A URL for comparison: lower-case scheme and host, "/" for an empty path."""
+    p = urlsplit(url)
+    return urlunsplit((p.scheme.lower(), p.netloc.lower(), p.path or "/", p.query, p.fragment))
 
 
 def main():

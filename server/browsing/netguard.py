@@ -115,6 +115,9 @@ class _Handler(socketserver.BaseRequestHandler):
             method, target, version = lines[0].decode("latin-1").split(" ")
         except ValueError:
             return self.reply(400, "malformed request line")
+        if g.blocked:
+            g.note("stopped", f"{method} {target[:120]}")
+            return self.reply(403, "the load was stopped")
         try:
             if method == "CONNECT":
                 host, _, port = target.rpartition(":")
@@ -146,11 +149,18 @@ class _Handler(socketserver.BaseRequestHandler):
         except (OSError, ValueError) as e:
             g.note("failed", f"{method} {target[:120]}: {e}")
             return self.reply(502, f"cannot connect: {e}")
+        pair = (c, up)
+        with g.lock:
+            g.active.add(pair)
         try:
+            if g.blocked:       # stopped while this connection was being made
+                return
             up.settimeout(None)
             c.settimeout(None)
             _relay(c, up)
         finally:
+            with g.lock:
+                g.active.discard(pair)
             up.close()
 
     def reply(self, code, text):
@@ -175,7 +185,9 @@ class Guard:
     def __init__(self, policy, log=None):
         self.policy, self.log = policy, log
         self.lock = threading.Lock()
-        self.events = []        # (kind, text): allowed, refused, failed
+        self.events = []        # (kind, text): allowed, refused, failed, stopped
+        self.active = set()     # (client, upstream) sockets being relayed
+        self.blocked = False
         self.srv = _Server(("127.0.0.1", 0), _Handler)
         self.srv.guard = self
         self.port = self.srv.server_address[1]
@@ -188,13 +200,29 @@ class Guard:
     def note(self, kind, text):
         with self.lock:
             self.events.append((kind, text))
-        if self.log and kind != "allowed":
+        if self.log and kind not in ("allowed", "stopped"):
             self.log(f"network guard: {kind} {text}")
 
     def take(self):
         with self.lock:
             ev, self.events = self.events, []
         return ev
+
+    def abort(self):
+        """Stops everything the browser is loading: closes the connections being relayed
+        and refuses new requests until resume(). Callable from any thread."""
+        with self.lock:
+            self.blocked = True
+            pairs = list(self.active)
+        for pair in pairs:
+            for sock in pair:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def resume(self):
+        self.blocked = False
 
     def chromium_args(self):
         return [f"--proxy-server=http://127.0.0.1:{self.port}",
