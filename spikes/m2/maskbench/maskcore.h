@@ -44,6 +44,17 @@ void mc_compose(const mc_item *it, int bits, int r0, int r1, mc_u8 *dst, long ds
 /* The same over pixels of px bytes (4: BGRX, 3: BGR as in a 24-bit DIB). */
 void mc_compose_px(const mc_item *it, int bits, int r0, int r1, mc_u8 *dst, long dst_step, int px);
 
+/* 16-bit pixels (little-endian words): MC_F555 x-r5-g5-b5, MC_F565 r5-g6-b5. Packing
+ * truncates; unpacking replicates the top bits into the low ones (v << 3 | v >> 2). */
+#define MC_F555 0
+#define MC_F565 1
+mc_u16 mc_pack16(int fmt, int r, int g, int b);
+void mc_unpack16(int fmt, mc_u16 v, mc_u8 *r, mc_u8 *g, mc_u8 *b);
+
+/* As mc_compose over 16-bit pixels of format fmt: a fully covered pixel takes the packed
+ * colour; a partly covered one is unpacked, blended as in mc_compose and packed. */
+void mc_compose16(const mc_item *it, int bits, int r0, int r1, mc_u8 *dst, long dst_step, int fmt);
+
 /* 2x2 ordered dither of the 2-bpp mask into a 1-bpp mask, same layout: bit set where
  * coverage > {0, 2; 3, 1}[y % 2][x % 2] (rows from the top). */
 void mc_dither(const mc_item *it, mc_u8 *out);

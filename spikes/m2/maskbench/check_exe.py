@@ -11,6 +11,9 @@ Windows 95:
   part of the Windows 95 console API; GetSystemInfo (SYSINFO.EXE), core Win32 since
   Windows NT 3.1 and Windows 95; GetFileSize, GetProcessHeap (MASKB24.EXE), core
   Win32 since Windows NT 3.1 and Windows 95.
+- GDI32 (MASKDEP.EXE): GetBitmapBits, GetNearestColor, GetPaletteEntries, SelectPalette,
+  RealizePalette, from the Windows 3.x GDI and kept in Win32; CreateHalftonePalette,
+  introduced with Windows 95 and NT 3.5.
 - USER32: PeekMessageA (MASKB24.EXE), core Win32 since Windows NT 3.1 and Windows 95.
 GdiFlush is not imported: it is looked up at run time and skipped if absent.
 """
@@ -21,7 +24,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "client-win32", "tests"))
 import check_exe as c  # noqa: E402
 
-c.WIN95["GDI32.DLL"] |= {"CreateBitmap", "CreateDIBSection", "CreateSolidBrush", "PatBlt"}
+c.WIN95["GDI32.DLL"] |= {"CreateBitmap", "CreateDIBSection", "CreateSolidBrush", "PatBlt",
+                         "GetBitmapBits", "GetNearestColor", "GetPaletteEntries", "SelectPalette",
+                         "RealizePalette", "CreateHalftonePalette"}
 c.WIN95["KERNEL32.DLL"] |= {"ReadConsoleInputA", "SetConsoleMode", "GetSystemInfo",
                             "GetFileSize", "GetProcessHeap"}
 c.WIN95["USER32.DLL"] |= {"PeekMessageA"}

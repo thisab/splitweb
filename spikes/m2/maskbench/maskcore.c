@@ -105,6 +105,66 @@ void mc_compose_px(const mc_item *it, int bits, int r0, int r1, mc_u8 *dst, long
     }
 }
 
+mc_u16 mc_pack16(int fmt, int r, int g, int b)
+{
+    if (fmt == MC_F565)
+        return (mc_u16)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    return (mc_u16)(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+}
+
+void mc_unpack16(int fmt, mc_u16 v, mc_u8 *r, mc_u8 *g, mc_u8 *b)
+{
+    int r5, g6, b5 = v & 31;
+    if (fmt == MC_F565) {
+        r5 = (v >> 11) & 31;
+        g6 = (v >> 5) & 63;
+        *g = (mc_u8)((g6 << 2) | (g6 >> 4));
+    } else {
+        r5 = (v >> 10) & 31;
+        g6 = (v >> 5) & 31;
+        *g = (mc_u8)((g6 << 3) | (g6 >> 2));
+    }
+    *r = (mc_u8)((r5 << 3) | (r5 >> 2));
+    *b = (mc_u8)((b5 << 3) | (b5 >> 2));
+}
+
+void mc_compose16(const mc_item *it, int bits, int r0, int r1, mc_u8 *dst, long dst_step, int fmt)
+{
+    static const int w2[4] = {0, 85, 171, 256};
+    int wt[16], max = (1 << bits) - 1, per = 8 / bits, x, r, k;
+    const mc_u8 *mask = bits == 1 ? it->m1 : bits == 2 ? it->m2 : it->m4;
+    mc_u32 stride = mc_stride(it->w, bits);
+    mc_u16 full = mc_pack16(fmt, it->r, it->g, it->b);
+    for (k = 0; k <= max; k++)
+        wt[k] = bits == 2 ? w2[k] : (k == max ? 256 : k * 256 / max);
+    for (r = r0; r < r1; r++, dst += dst_step) {
+        const mc_u8 *row = mask + stride * (mc_u32)(it->h - 1 - r);
+        for (x = 0; x < it->w; x += per) {
+            int byte = row[x / per], n = it->w - x < per ? it->w - x : per, j;
+            mc_u8 *p = dst + 2L * x;
+            if (byte == 0)
+                continue;
+            for (j = 0; j < n; j++, p += 2) {
+                int c = (byte >> (8 - bits * (j + 1))) & max;
+                mc_u16 v;
+                if (c == 0)
+                    continue;
+                if (c == max) {
+                    v = full;
+                } else {
+                    int a = wt[c], na = 256 - a;
+                    mc_u8 pr, pg, pb;
+                    mc_unpack16(fmt, (mc_u16)(p[0] | (p[1] << 8)), &pr, &pg, &pb);
+                    v = mc_pack16(fmt, (pr * na + it->r * a) >> 8, (pg * na + it->g * a) >> 8,
+                                  (pb * na + it->b * a) >> 8);
+                }
+                p[0] = (mc_u8)(v & 0xFF);
+                p[1] = (mc_u8)(v >> 8);
+            }
+        }
+    }
+}
+
 void mc_dither(const mc_item *it, mc_u8 *out)
 {
     static const int bayer[2][2] = {{0, 2}, {3, 1}};

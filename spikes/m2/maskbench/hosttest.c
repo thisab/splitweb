@@ -106,6 +106,62 @@ int main(int argc, char **argv)
         if (bad)
             return 1;
     }
+    /* 16-bit composition against the 32-bit one over unpacked pixels, packed again */
+    {
+        long bad = 0, partial = 0;
+        int fmt;
+        for (fmt = MC_F555; fmt <= MC_F565; fmt++)
+            for (i = 0; i < p.count; i++)
+                for (m = 0; m < 3; m++)
+                    for (k = 0; k < MC_BG_COUNT; k++) {
+                        mc_item *it = &p.item[i];
+                        size_t npx = (size_t)it->w * (size_t)it->h, q;
+                        unsigned char *a = (unsigned char *)malloc(npx * 4), *b = (unsigned char *)malloc(npx * 2);
+                        int r, c;
+                        if (!a || !b)
+                            return 1;
+                        for (r = 0; r < it->h; r++)
+                            for (c = 0; c < it->w; c++) {
+                                size_t o = (size_t)r * (size_t)it->w + (size_t)c;
+                                mc_u8 rr, gg, bb;
+                                mc_u16 v;
+                                mc_bg_pixel(k, c, r, it->w, &rr, &gg, &bb);
+                                v = mc_pack16(fmt, rr, gg, bb);
+                                b[2 * o] = (unsigned char)(v & 0xFF);
+                                b[2 * o + 1] = (unsigned char)(v >> 8);
+                                mc_unpack16(fmt, v, &a[4 * o + 2], &a[4 * o + 1], &a[4 * o]);
+                            }
+                        mc_compose_px(it, bits[m], 0, it->h, a, 4L * it->w, 4);
+                        mc_compose16(it, bits[m], 0, it->h, b, 2L * it->w, fmt);
+                        for (q = 0; q < npx; q++) {
+                            mc_u16 want = mc_pack16(fmt, a[4 * q + 2], a[4 * q + 1], a[4 * q]);
+                            mc_u16 got = (mc_u16)(b[2 * q] | (b[2 * q + 1] << 8));
+                            if (want != got)
+                                bad++;
+                            if (mc_cov(m == 0 ? it->m1 : m == 1 ? it->m2 : it->m4, it->w, it->h, bits[m],
+                                       (int)(q % (size_t)it->w), (int)(q / (size_t)it->w)) % ((1 << bits[m]) - 1))
+                                partial++;
+                        }
+                        free(a);
+                        free(b);
+                    }
+        printf("16-bit composition (5-5-5 and 5-6-5) against 32-bit: %ld pixels differ (%ld partly covered"
+               " pixels checked)\n", bad, partial);
+        if (bad || !partial)
+            return 1;
+        /* packing round trip: every 16-bit value survives unpack + pack */
+        for (fmt = MC_F555; fmt <= MC_F565; fmt++) {
+            long v;
+            for (v = 0; v < 65536L; v++) {
+                mc_u8 rr, gg, bb;
+                mc_u16 w = (mc_u16)(fmt == MC_F555 ? v & 0x7FFF : v);
+                mc_unpack16(fmt, w, &rr, &gg, &bb);
+                if (mc_pack16(fmt, rr, gg, bb) != w)
+                    return 1;
+            }
+        }
+        printf("16-bit unpack + pack: identity for every value of both formats\n");
+    }
     printf("%d items, sheets %dx%d\n", p.count, sw, sh);
     return 0;
 }

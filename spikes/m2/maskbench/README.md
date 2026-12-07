@@ -39,6 +39,20 @@ protocol. Findings: `docs/m2/MASK_STUDY.md`; decision: D-099.
     every background in memory;
   - storage: no stdio, no images. It writes only `MASKB24.TXT` (a few KB), once, at the
     end.
+- `maskdepth.c`: `MASKDEP.EXE` (3.4a.4), display depths:
+  - detects the format from the raw pixels;
+  - at 16 bits: 5-5-5 and 5-6-5 DIB bands, native plain memory, a native work area,
+    and 24/32-bit bands;
+  - at 8 bits: default and halftone palettes, plain and nearest-colour brushes, 8-bit
+    and 24-bit DIB bands;
+  - at 24/32 bits: a short reference set.
+
+  Per band it times fill, content and transfer apart. It validates in the display's raw
+  format, bit for bit where it composes in that format. It writes only `MASKDEP.TXT`,
+  once, at the end.
+- `mock/`: a host mock of the GDI calls `MASKDEP.EXE` uses. `make mocktest` runs the
+  program in every display mode under sanitizers, plus a negative build that must be
+  caught.
 - `hosttest.c`, `check_host.py`: host build of the core, checked bit for bit against
   the Python reference of the same composition.
 - `check_exe.py`: imports (Windows 95 list) and instructions (486 + 387) of the exe,
@@ -59,6 +73,7 @@ WATCOM=<openwatcom> PATH=<openwatcom>/binl64:$PATH make check
 ../../../.venv/bin/python analyze.py ../../out/maskbench RESULTDIR
 ```
 
+`MASKDEP.EXE` likewise needs only `MASKS.PAK`; about 56 s on the Pentium 233 at 16 bits.
 `MASKB24.EXE` needs only `MASKS.PAK` in its working directory and runs for about 50 s on
 the Pentium 233. `MASKBENCH.EXE` reads and writes only its working directory. It opens a 640x400 window
 and runs for about 3 seconds on a Pentium III.
