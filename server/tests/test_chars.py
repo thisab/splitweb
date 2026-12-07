@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from browsing.chars import classify  # noqa: E402
+from browsing.chars import classify, glyph_spans  # noqa: E402
 
 
 def kinds(text, **kw):
@@ -50,6 +50,15 @@ class CharsTest(unittest.TestCase):
             (b"T", ("Serif", False, True)), (b"a", ("Serif", True, False)),
             (b"a", ("Sans", False, False)), (b"a", ("Mono", False, False)),
             (b"h", ("Serif", False, True))])
+
+    def test_glyph_runs_keep_joiners(self):
+        # ZWNJ inside an Arabic word stays in the run's text (it changes the shaping);
+        # a space ends the run
+        items = classify("\u0645\u064a\u200c\u062e a \u03b1\u03b2")
+        spans = glyph_spans(items)
+        self.assertEqual(spans[0], ("\u0645\u064a\u200c\u062e", 3, 0))
+        self.assertEqual(spans[3], spans[0])
+        self.assertEqual(spans[7], ("\u03b1\u03b2", 2, 7))
 
 
 if __name__ == "__main__":

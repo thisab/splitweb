@@ -2954,3 +2954,20 @@ example, assistive MathML) is skipped before classification.
 
 The compact-mask study recorded in PHASE3_PLAN §4.5 informs a future protocol decision.
 It changes nothing in the protocol.
+
+**Amendment (2026-12-07, after acceptance): shaping.** Dropping a format character
+only concerns what is sent. Chromium's layout and shaping are unaffected, because the
+page text is never edited. Measuring unsupported characters one by one did lose
+shaping, though:
+- an isolated Arabic letter is wider than the form Chromium draws in context;
+- a zero-width non-joiner or joiner changes those forms, and a Devanagari conjunct
+  depends on them.
+
+A run of adjacent unsupported characters, with the dropped characters inside it, is
+therefore measured as one string in the run's font. Its width is shared by its
+characters, and its ink box is applied at its start. The run is one bitmap of
+Chromium's shaped pixels.
+
+On the fixture, the previous per-character measurement left an Arabic word's bitmap
+4 px short. Now it covers Chromium's box of the word, and the text after it is within
+0.5 px (`test_shaping`).

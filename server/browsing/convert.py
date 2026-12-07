@@ -27,7 +27,7 @@ import re
 import time
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
-from .chars import classify
+from .chars import classify, glyph_spans
 from .fonts import client_face, size_key
 
 STYLE_PROPS = [
@@ -451,9 +451,12 @@ class Converter:
             if r is None or r[3] is None or r[4] <= 0:
                 continue
             kind, bold, italic, ttf = r[3]
-            for c, how, _, _ in classify(r[2]):
-                if how == "glyph" or (how == "text" and len(c) == 1 and ttf.advance(ord(c), r[4]) is None):
-                    need.add((canvas_font(kind, bold, italic, r[4]), c))
+            cf = canvas_font(kind, bold, italic, r[4])
+            items = classify(r[2])
+            for c, how, _, _ in items:
+                if how == "text" and len(c) == 1 and ttf.advance(ord(c), r[4]) is None:
+                    need.add((cf, c))
+            need.update((cf, text) for text, _, _ in glyph_spans(items).values())
         meas = self.measure(cap, need) if need else {}
         st["measured_chars"] = len(need)
 
@@ -502,21 +505,32 @@ class Converter:
             # is the original character's, so substitutions do not move the layout
             advs, data, missing, glyphs, variants = [], bytearray(), [], [], []
             ink, shifts = {}, {}
-            for c, how, b, variant in classify(body, at_end=k + 1 < len(tb["layoutIndex"])
-                                               and tb["layoutIndex"][k + 1] == li):
+            items = classify(body, at_end=k + 1 < len(tb["layoutIndex"]) and tb["layoutIndex"][k + 1] == li)
+            gspans, span_seen = glyph_spans(items), set()
+            for ii, (c, how, b, variant) in enumerate(items):
                 if how == "drop":
                     st["dropped_chars"] += 1
                     continue
                 a = ttf.advance(ord(c[0]), size) if len(c) == 1 or how == "text" else None
-                m = meas.get((cfont, c))
-                if a is None and m:
-                    a = m[0]
+                m = None
+                if how == "glyph":
+                    # a run of glyphs: measured as one string, its width shared by its
+                    # glyphs (the run is one bitmap); its ink box kept at its start
+                    text, n_g, first = gspans[ii]
+                    m = meas.get((cfont, text))
+                    if m:
+                        a = m[0] / n_g
+                        if first not in span_seen:
+                            ink[len(advs)] = m
+                        span_seen.add(first)
+                else:
+                    m = meas.get((cfont, c))
+                    if a is None and m:
+                        a = m[0]
                 if a is None:
                     missing.append(len(advs))
                 if how == "glyph":
                     glyphs.append(len(advs))
-                    if m:
-                        ink[len(advs)] = m
                     b = b" "
                 elif b != c.encode("cp1252", "replace") and c not in "\t\n\r":
                     st["compat_chars" if variant is None else "math_letters"] += 1

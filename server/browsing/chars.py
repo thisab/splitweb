@@ -144,3 +144,28 @@ def classify(text, at_end=False):
             continue
         out.append((c, "glyph", b"", None))
     return out
+
+
+def glyph_spans(items):
+    """{index of an item: (text, number of glyphs, index of the first)} for each run of "glyph" items of
+    classify(), dropped items inside a run included in its text: the run is measured
+    and drawn as Chromium shaped it (joiners, marks and contextual forms of a script
+    such as Arabic apply across the run), not character by character. Keyed by every
+    glyph item of the run."""
+    out, i, n = {}, 0, len(items)
+    while i < n:
+        if items[i][1] != "glyph":
+            i += 1
+            continue
+        j = last = i
+        while j < n and items[j][1] in ("glyph", "drop"):
+            if items[j][1] == "glyph":
+                last = j
+            j += 1
+        run = items[i:last + 1]
+        span = ("".join(c for c, _, _, _ in run), sum(1 for it in run if it[1] == "glyph"), i)
+        for k in range(i, last + 1):
+            if items[k][1] == "glyph":
+                out[k] = span
+        i = last + 1
+    return out

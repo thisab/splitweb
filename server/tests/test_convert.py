@@ -178,6 +178,35 @@ class ConvertTest(unittest.TestCase):
         # x and q with a mark (no windows-1252 form): bitmaps, spaces in the text
         self.assertIn(b"Mark:    .", joined)
 
+    def test_shaping(self):
+        """Joiners, marks and contextual forms keep Chromium's shaping (D-098): a run of
+        unsupported characters is measured and drawn as one shaped string, so its
+        bitmap covers Chromium's box of it, and the text after it stays in place."""
+        from swcore.session import P
+        page, st, _ = self.convert("fidelity.html", fmt=2)
+        boxes = self.browser.page.evaluate("""() => Object.fromEntries(['ar', 'ar2', 'hi', 'after'].map(id => {
+            const r = document.getElementById(id).getBoundingClientRect();
+            return [id, [r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY]]; }))""")
+        draws = [o["dest"] for o in page.objects if o["op"] == P.DRAW_IMAGE]
+        for key in ("ar", "ar2", "hi"):
+            x0, y0, x1, y1 = boxes[key]
+            near = [d for d in draws if abs(d[1] / 64 + d[3] / 128 - (y0 + y1) / 2) < 6
+                    and d[0] / 64 < x1 and d[0] / 64 + d[2] / 64 > x0]
+            self.assertTrue(near, key)
+            left = min(d[0] for d in near) / 64
+            right = max(d[0] + d[2] for d in near) / 64
+            self.assertLessEqual(left, x0 + 1, key)      # the run's bitmap covers the word
+            self.assertGreaterEqual(right, x1 - 1, key)
+        ax0, ay0, _, ay1 = boxes["after"]
+        found = []
+        for o in page.objects:
+            if o["op"] == P.TEXT and b"after" in o["text"] and ay0 <= o["baseline"] / 64 <= ay1:
+                i = o["text"].index(b"after")
+                found.append((o["x"] + sum(o["advances"][:i])) / 64)
+        self.assertTrue(found)
+        self.assertLessEqual(min(abs(f - ax0) for f in found), 0.5)
+        self.assertIn(b"office", b" ".join(o["text"] for o in page.objects if o["op"] == P.TEXT))
+
     def test_text(self):
         page, st, chars = self.convert("text.html")
         worst, n = self.drift(page, chars)

@@ -1,9 +1,9 @@
 # Milestone 2 phase 3: fidelity investigation and checkpoint plan
 
-Status: **plan approved (2026-12-07); checkpoints 3.1 (D-096) and 3.2 (D-097) accepted;
-checkpoint 3.3 implemented (D-098), awaiting review.** Section 4 records architectural
-candidates for 3.4 (investigation only) and, in 4.5, the cost study made in 3.3. No
-protocol change has been made. Each checkpoint below needs its own authorization. The
+Status: **plan approved (2026-12-07); checkpoints 3.1 (D-096), 3.2 (D-097) and 3.3
+(D-098) accepted.** Before 3.4, the feasibility study 3.4a (Win32 mask rendering and
+mask extraction) is under way; see 4.6. Section 4 records architectural candidates for
+3.4 (investigation only). No protocol change has been made. Each checkpoint below needs its own authorization. The
 scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
 
 ## 1. Method
@@ -408,3 +408,12 @@ vitalik and G1 (numbers in BENCHMARKS, "checkpoint 3.3"). Nothing is implemented
 
 A mask format, its colour and transparency semantics and its resource type need a
 specification and approval before any implementation.
+
+Review of 4.5 (2026-12-07, at the acceptance of 3.3):
+- **Prioritized:** generic 1-bpp and 2-bpp masks, over a specialized glyph-cache
+  architecture.
+- **Deferred:** the Symbol font, and decomposing expressions into individual glyphs.
+  Their 27 % extra storage saving does not justify 3.3 times the draw objects.
+- **Separate future candidate:** conventional bitmap compression (for example a
+  zlib-like or run-length image encoding). It helps the wire, not client storage, and
+  is independent of masks.
