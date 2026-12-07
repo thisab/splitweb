@@ -5,9 +5,9 @@
  * foreground (only from a DC of the foreground window, without the background
  * flag), which takes entries 10-245 in order for its entries and broadcasts
  * WM_PALETTECHANGED to the other windows when the system palette changed;
- * realization in the background or in a memory DC, which keeps an entry's
- * system entry while it still holds the entry's colour and otherwise maps it
- * to the nearest system colour; 8-bit compatible bitmaps holding system indices;
+ * realization in the background or in a memory DC, which keeps the palette's
+ * last mapping (as Windows 98 does) unless UnrealizeObject was called, and
+ * then maps every entry to the nearest system colour; 8-bit compatible bitmaps holding system indices;
  * DIB_PAL_COLORS (through the DC's palette map) and DIB_RGB_COLORS (nearest
  * logical entry, then its map); WM_QUERYNEWPALETTE on SetForegroundWindow;
  * objects that cannot be deleted while selected. Not modelled: anything else. */
@@ -20,7 +20,7 @@
 #define K_BMP 2
 
 struct mock_obj {
-    int kind, sel, stock;
+    int kind, sel, stock, unrealized;
     PALETTEENTRY e[256];
     int n, map[256];
     int w, h;
@@ -39,6 +39,7 @@ struct mock_win {
 struct cls {
     char name[32];
     WNDPROC proc;
+    HINSTANCE inst;
 };
 
 int mock_bpp = 8, mock_no_halftone;
@@ -262,19 +263,35 @@ UINT RealizePalette(HDC dc)
             }
             p->map[i] = found;
         }
+        p->unrealized = 0;
         changed = memcmp(before, sysp, sizeof(sysp)) != 0;
         if (changed)
             broadcast(dc->w, WM_PALETTECHANGED);
         return (UINT)(next - 10);
     }
-    /* background or memory DC: an entry keeps its system entry while that
-       still holds its colour (as measured on Windows 98: realizing the
-       foreground palette again in a memory DC keeps index i on entry i,
-       MASK_STUDY.md §13); otherwise the nearest system colour */
-    for (i = 0; i < p->n; i++)
-        if (dist(&sysp[p->map[i]], p->e[i].peRed, p->e[i].peGreen, p->e[i].peBlue))
-            p->map[i] = nearest_sys(p->e[i].peRed, p->e[i].peGreen, p->e[i].peBlue);
-    return 0;
+    /* background or memory DC, as observed on Windows 98 (MASK_STUDY.md §13
+       and the 2.5e 256-colour run): a palette keeps the mapping of its last
+       realization, even after another window changed the system palette;
+       only after UnrealizeObject is every entry mapped again, to the nearest
+       system colour. A palette never realized has the mapping CreatePalette
+       gave it. */
+    if (p->unrealized) {
+        for (i = 0; i < p->n; i++) {
+            int k = nearest_sys(p->e[i].peRed, p->e[i].peGreen, p->e[i].peBlue);
+            changed += k != p->map[i];
+            p->map[i] = k;
+        }
+        p->unrealized = 0;
+    }
+    return (UINT)changed;
+}
+
+BOOL UnrealizeObject(HGDIOBJ o)
+{
+    if (!o || o->kind != K_PAL)
+        return FALSE;
+    o->unrealized = 1;
+    return TRUE;
 }
 
 HBITMAP CreateCompatibleBitmap(HDC dc, int w, int h)
@@ -444,6 +461,7 @@ int RegisterClassA(const WNDCLASSA *c)
         if (!classes[i].name[0]) {
             strncpy(classes[i].name, c->lpszClassName, sizeof(classes[i].name) - 1);
             classes[i].proc = c->lpfnWndProc;
+            classes[i].inst = c->hInstance;
             return 1;
         }
     return 0;
@@ -454,8 +472,9 @@ HWND CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int
 {
     int i, k;
     (void)ex; (void)title; (void)style; (void)x; (void)y; (void)w; (void)h; (void)parent; (void)menu;
-    (void)inst; (void)param;
-    for (k = 0; k < 8 && strcmp(classes[k].name, cls); k++)
+    (void)param;
+    /* an application class is found by name and instance, as in Windows */
+    for (k = 0; k < 8 && (strcmp(classes[k].name, cls) || classes[k].inst != inst); k++)
         ;
     if (k == 8)
         return 0;

@@ -82,6 +82,16 @@
  *   palette activate  the test window goes and this one takes the foreground:
  *                     time of the activation (WM_QUERYNEWPALETTE handled) and of
  *                     the repaint that follows
+ *   palette nearest [auto|index|colours]  indices 0-255 drawn and read back:
+ *                     how many show the system colour nearest to the session's
+ *                     colour; any index left on its own entry although a
+ *                     closer colour exists (stale) is a failure
+ *   palette rgbdiag   report only, any depth: an RGB555 gradient drawn in one
+ *                     call against 16-row slices, two parts split at a row,
+ *                     and the whole image moved; at 8 bits also whether each
+ *                     pixel is its source's nearest system colour
+ *   palette seams     report only: the document's rows drawn as one area and
+ *                     as two (as a scroll draws an exposed strip)
  *   palette mark      remember the palette message, realization and paint
  *                     counters
  *   palette events MAXR MAXP  realizations and viewport paints since the mark
@@ -961,6 +971,233 @@ static void palette_bench(long n)
     UpdateWindow(G.view);
 }
 
+/* RGB555 images on a palette display: does GDI's conversion depend on how an
+ * image is sliced into calls, or on where it lands? Report only (2.5e
+ * diagnosis): every count compares raw device pixels of the same image drawn
+ * in two ways. */
+#define DG_W 192
+#define DG_H 96
+#define DG_BW 224              /* scratch bitmap: room for shifts */
+#define DG_BH 128
+static struct {
+    BITMAPINFOHEADER h;
+    DWORD pad[4];
+} dgh;
+static sw_u8 dg_img[DG_W * DG_H * 2];
+
+static void dg_draw(int x, int y, int r0, int r1)
+{
+    /* rows r0..r1-1 of the top-down image, as draw_image slices them */
+    dgh.h.biHeight = r1 - r0;
+    SetDIBitsToDevice(G.memdc, x, y + r0, DG_W, (DWORD)(r1 - r0), 0, 0, 0, (UINT)(r1 - r0),
+                      dg_img + (unsigned long)(DG_H - r1) * DG_W * 2, (BITMAPINFO *)&dgh, DIB_RGB_COLORS);
+}
+
+static void dg_clear(void)
+{
+    RECT r;
+    r.left = r.top = 0;
+    r.right = DG_BW;
+    r.bottom = DG_BH;
+    SetBkColor(G.memdc, pal_color(0, 0, 0));
+    ExtTextOutA(G.memdc, 0, 0, ETO_OPAQUE, &r, "", 0, NULL);
+}
+
+/* differing pixels of the image area between a (at ax, ay) and b (at bx, by) */
+static long dg_diff(const sw_u8 *a, int ax, int ay, const sw_u8 *b, int bx, int by, int bpp)
+{
+    long d = 0;
+    int x, y, k;
+    for (y = 0; y < DG_H; y++)
+        for (x = 0; x < DG_W; x++)
+            for (k = 0; k < bpp; k++)
+                if (a[((long)(ay + y) * DG_BW + ax + x) * bpp + k] != b[((long)(by + y) * DG_BW + bx + x) * bpp + k]) {
+                    d++;
+                    break;
+                }
+    return d;
+}
+
+static void palette_rgbdiag(void)
+{
+    int bpp = (G.bpp + 7) / 8, x, y, i, sh;
+    unsigned long size = (unsigned long)DG_BW * DG_BH * (unsigned long)bpp;
+    sw_u8 *ref, *cur;
+    HDC screen;
+    HBITMAP bm, old;
+    POINT org;
+    static const int splits[] = { 1, 7, 16, 37, 64 };
+    static const int shifts[] = { 1, 2, 3, 4, 8, 16 };
+    char line[700];
+    if (G.bpp != 8 && G.bpp != 16 && G.bpp != 24 && G.bpp != 32) {
+        log_line("palette rgbdiag: skipped at %d bits", G.bpp);
+        return;
+    }
+    for (y = 0; y < DG_H; y++)
+        for (x = 0; x < DG_W; x++) {
+            unsigned r = (unsigned)(x * 31 / (DG_W - 1)), g = (unsigned)(y * 31 / (DG_H - 1)),
+                     b = (unsigned)((x + y) * 31 / (DG_W + DG_H - 2));
+            unsigned v = (r << 10) | (g << 5) | b;
+            sw_u8 *p = dg_img + ((unsigned long)(DG_H - 1 - y) * DG_W + x) * 2;   /* bottom-up */
+            p[0] = (sw_u8)(v & 255);
+            p[1] = (sw_u8)(v >> 8);
+        }
+    memset(&dgh, 0, sizeof(dgh));
+    dgh.h.biSize = sizeof(BITMAPINFOHEADER);
+    dgh.h.biWidth = DG_W;
+    dgh.h.biPlanes = 1;
+    dgh.h.biBitCount = 16;
+    dgh.h.biCompression = BI_RGB;
+    ref = (sw_u8 *)mem_alloc(0, size);
+    cur = (sw_u8 *)mem_alloc(0, size);
+    screen = GetDC(NULL);
+    bm = (HBITMAP)gdi_new(CreateCompatibleBitmap(screen, DG_BW, DG_BH));
+    ReleaseDC(NULL, screen);
+    if (!ref || !cur || !bm) {
+        fail("palette rgbdiag: no memory");
+        mem_free(0, ref, size);
+        mem_free(0, cur, size);
+        gdi_delete(bm);
+        return;
+    }
+    old = (HBITMAP)SelectObject(G.memdc, bm);
+    SetViewportOrgEx(G.memdc, 0, 0, &org);
+    /* reference: the whole image in one call at (0, 0) */
+    dg_clear();
+    dg_draw(0, 0, 0, DG_H);
+    GetBitmapBits(bm, (LONG)size, ref);
+    /* slicing: 16-row slices, and two parts split at row k, same place */
+    dg_clear();
+    for (y = 0; y < DG_H; y += 16)
+        dg_draw(0, 0, y, y + 16 < DG_H ? y + 16 : DG_H);
+    GetBitmapBits(bm, (LONG)size, cur);
+    wsprintfA(line, "palette rgbdiag: %dx%d RGB555 gradient at %d bits; slicing: 16-row slices %ld pixels differ from one call;",
+              DG_W, DG_H, G.bpp, dg_diff(ref, 0, 0, cur, 0, 0, bpp));
+    for (i = 0; i < (int)(sizeof(splits) / sizeof(splits[0])); i++) {
+        dg_clear();
+        dg_draw(0, 0, 0, splits[i]);
+        dg_draw(0, 0, splits[i], DG_H);
+        GetBitmapBits(bm, (LONG)size, cur);
+        wsprintfA(line + lstrlenA(line), " split at %d: %ld;", splits[i], dg_diff(ref, 0, 0, cur, 0, 0, bpp));
+    }
+    log_line("%s", line);
+    /* position: the whole image one call, shifted down and right */
+    lstrcpyA(line, "palette rgbdiag: position: whole image moved by");
+    for (i = 0; i < (int)(sizeof(shifts) / sizeof(shifts[0])); i++) {
+        long dy, dx;
+        sh = shifts[i];
+        dg_clear();
+        dg_draw(0, sh, 0, DG_H);
+        GetBitmapBits(bm, (LONG)size, cur);
+        dy = dg_diff(ref, 0, 0, cur, 0, sh, bpp);
+        dg_clear();
+        dg_draw(sh, 0, 0, DG_H);
+        GetBitmapBits(bm, (LONG)size, cur);
+        dx = dg_diff(ref, 0, 0, cur, sh, 0, bpp);
+        wsprintfA(line + lstrlenA(line), " %d rows %ld, %d columns %ld;", sh, dy, sh, dx);
+    }
+    log_line("%s", line);
+    /* the mapping: is each pixel the nearest system colour of its source? */
+    if (G.bpp == 8 && pal_active()) {
+        static PALETTEENTRY pe[256];
+        pc_rgb sys[256];
+        long notnear = 0, distinct = 0;
+        static sw_u8 seen[256];
+        HDC s2 = GetDC(NULL);
+        GetSystemPaletteEntries(s2, 0, 256, pe);
+        ReleaseDC(NULL, s2);
+        for (i = 0; i < 256; i++) {
+            sys[i].r = pe[i].peRed;
+            sys[i].g = pe[i].peGreen;
+            sys[i].b = pe[i].peBlue;
+            seen[i] = 0;
+        }
+        for (y = 0; y < DG_H; y++)
+            for (x = 0; x < DG_W; x++) {
+                const sw_u8 *p = dg_img + ((unsigned long)(DG_H - 1 - y) * DG_W + x) * 2;
+                unsigned v = p[0] | (p[1] << 8);
+                int r = (int)((v >> 10) & 31), g = (int)((v >> 5) & 31), b = (int)(v & 31), k, got;
+                r = (r << 3) | (r >> 2);
+                g = (g << 3) | (g >> 2);
+                b = (b << 3) | (b >> 2);
+                got = ref[(long)y * DG_BW + x];
+                k = pc_nearest(sys, r, g, b);
+                if (sys[got].r != sys[k].r || sys[got].g != sys[k].g || sys[got].b != sys[k].b)
+                    notnear++;
+                if (!seen[got]) {
+                    seen[got] = 1;
+                    distinct++;
+                }
+            }
+        log_line("palette rgbdiag: mapping: %ld of %d pixels not the nearest system colour of their source, %ld distinct indices",
+                 notnear, DG_W * DG_H, distinct);
+    }
+    SetViewportOrgEx(G.memdc, org.x, org.y, NULL);
+    SelectObject(G.memdc, old);
+    gdi_delete(bm);
+    mem_free(0, ref, size);
+    mem_free(0, cur, size);
+}
+
+/* The client's own path on the document shown: viewport rows y0..y0+n drawn
+ * as one area, and as two areas split at row k (as when a scroll exposes a
+ * strip and the rest was drawn before): differing pixels. Report only. */
+static void palette_seams(void)
+{
+    int bpp = (G.bpp + 7) / 8, w = G.vw < G.band_w ? G.vw : G.band_w, n = 96, j, i, y0;
+    unsigned long row = (unsigned long)G.band_w * (unsigned long)bpp, size = row * (unsigned long)n;
+    sw_u8 *a, *b;
+    static const int ks[] = { 1, 16, 37 };
+    char line[700];
+    RECT r;
+    if (!G.s || !sw_session_document(G.s) || G.band_h < n || (G.band_w * bpp) % 2) {
+        log_line("palette seams: skipped (no document, or the band is too small)");
+        return;
+    }
+    a = (sw_u8 *)mem_alloc(0, size);
+    b = (sw_u8 *)mem_alloc(0, size);
+    if (!a || !b) {
+        mem_free(0, a, size);
+        mem_free(0, b, size);
+        fail("palette seams: no memory");
+        return;
+    }
+    lstrcpyA(line, "palette seams: the document's rows drawn as one area and as two:");
+    for (y0 = 0; y0 + n <= G.vh; y0 += 128) {
+        r.left = 0;
+        r.right = w;
+        r.top = y0;
+        r.bottom = y0 + n;
+        draw_area(&r);
+        GetBitmapBits(G.band, (LONG)size, a);
+        for (i = 0; i < (int)(sizeof(ks) / sizeof(ks[0])); i++) {
+            long d = 0;
+            int x;
+            /* the top part, then the rest drawn at the band's top and placed below */
+            r.top = y0;
+            r.bottom = y0 + ks[i];
+            draw_area(&r);
+            GetBitmapBits(G.band, (LONG)(row * (unsigned long)ks[i]), b);
+            r.top = y0 + ks[i];
+            r.bottom = y0 + n;
+            draw_area(&r);
+            GetBitmapBits(G.band, (LONG)(row * (unsigned long)(n - ks[i])), b + row * (unsigned long)ks[i]);
+            for (j = 0; j < n; j++)
+                for (x = 0; x < w * bpp; x++)
+                    if (a[row * (unsigned long)j + (unsigned long)x] != b[row * (unsigned long)j + (unsigned long)x]) {
+                        d++;
+                        x += bpp - 1 - (x % bpp);
+                    }
+            wsprintfA(line + lstrlenA(line), " rows %d-%d split at +%d: %ld;", y0, y0 + n - 1, ks[i], d);
+        }
+    }
+    log_line("%s", line);
+    mem_free(0, a, size);
+    mem_free(0, b, size);
+    InvalidateRect(G.view, NULL, FALSE);
+    UpdateWindow(G.view);
+}
+
 static unsigned long ev_q, ev_c, ev_o, ev_r, ev_m, ev_p;
 
 static void palette_cmd(char *p)
@@ -968,6 +1205,14 @@ static void palette_cmd(char *p)
     char *w = word(&p);
     if (!w) {
         palette_state();
+        return;
+    }
+    if (!lstrcmpA(w, "rgbdiag")) {
+        palette_rgbdiag();
+        return;
+    }
+    if (!lstrcmpA(w, "seams")) {
+        palette_seams();
         return;
     }
     if (!pal_active() && lstrcmpA(w, "expect")) {
@@ -1008,6 +1253,24 @@ static void palette_cmd(char *p)
             fail("palette check: not possible");
         else if (max >= 0 && err > max)
             fail("palette check: colours differ from the session's palette");
+    } else if (!lstrcmpA(w, "nearest")) {
+        /* palette nearest [auto|index|colours]: every index must show the
+           nearest available colour or at least not a stale entry */
+        char *k = word(&p);
+        int table = draw_pal8_table(), stale = 0, nb;
+        pc_rgb col[256];
+        if (k && !lstrcmpA(k, "index"))
+            table = PC_TABLE_INDEX;
+        else if (k && !lstrcmpA(k, "colours"))
+            table = PC_TABLE_COLOURS;
+        draw_session_colours(col);
+        nb = pal_test_nearest(table, col, &stale);
+        log_line("palette nearest: %s table, %d of 256 indices show the nearest system colour, %d stale",
+                 table_name(table), nb, stale);
+        if (nb < 0)
+            fail("palette nearest: not possible");
+        else if (stale)
+            fail("palette nearest: indices left on stale entries");
     } else if (!lstrcmpA(w, "other")) {
         char *k = word(&p);
         if (!pal_test_other(!k ? 0 : !lstrcmpA(k, "on") ? 1 : !lstrcmpA(k, "same") ? 2 : 0, G.frame))

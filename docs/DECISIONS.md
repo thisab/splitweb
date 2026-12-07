@@ -3563,3 +3563,41 @@ colour table when PAL8 is chosen.
   different palette.
 - The colour table is exact whenever the declared colours are on screen, and otherwise
   gives the nearest available colours.
+
+## D-109 · 2026-12-07 · Win32 client: remap the palette before background realization (2.5e)
+
+**Context.** In the 256-colour run on the Pentium 233 (Windows 98 Lite), another window
+realized a palette of other colours in the foreground. The client then realized its
+palette in the background, as D-108 specified:
+- the mapping stayed the identity, so every index named its own system entry, which now
+  held a foreign colour;
+- the probe found 20 of 256 indices correct and selected the colour table;
+- the colour table resolves through the same palette mapping, so both tables showed
+  foreign colours, with a largest channel error of 255.
+
+**Decision.**
+
+**Remap before every background realization.** The client calls `UnrealizeObject` on its
+palette before every background realization (`WM_PALETTECHANGED` from another window).
+The next `RealizePalette` then maps every entry to the nearest colour available.
+
+**Requirement while another application owns the system palette:**
+- exact colours are not required;
+- the client shows the best available mapping and never leaves an index on a stale
+  entry;
+- foreground realization on reactivation restores the exact colours, as measured.
+
+**Host mock.** It models the observed behaviour, and the test command `palette nearest`
+checks for stale indices.
+
+**Alternatives.**
+- **Accepting stale colours in the background:** shows arbitrary colours, not the
+  nearest ones.
+- **Deleting and recreating the palette on each change:** costs GDI objects and a new
+  generation, which would also drop the index table for the session.
+- **`UpdateColors`:** remaps only the window's existing screen pixels, approximately;
+  later paints still go through the stale mapping.
+
+**Rationale.** `UnrealizeObject` is the documented way to make a palette be mapped again
+as if never realized. It is in the GDI of Windows 3.x and Windows 95, and costs one call
+per palette change.

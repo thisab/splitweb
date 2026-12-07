@@ -10,6 +10,7 @@
 static int fails, checks;
 static long gdi_live;
 static int repaints;
+static int deaf;      /* the frame ignores WM_PALETTECHANGED (to see the stale mapping) */
 static HWND frame;
 
 HGDIOBJ gdi_new(HGDIOBJ o)
@@ -52,7 +53,7 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         repaints++;
         return TRUE;
     }
-    if (m == WM_PALETTECHANGED && pal_active() && (HWND)w != h) {
+    if (m == WM_PALETTECHANGED && pal_active() && (HWND)w != h && !deaf) {
         pal_realize(h, 0);
         repaints++;
     }
@@ -133,6 +134,27 @@ int main(void)
         pal_color(i % 50, 0, 255 - i % 50);
     check(c->misses == 52 && c->hits == 950, "colour: cache misses once per colour");
 
+    /* Windows 98 as observed: a background realization without UnrealizeObject
+       keeps the old mapping; every index stays on its own entry, which now
+       holds the other window's colour (20 of 256 right: the statics) */
+    deaf = 1;
+    check(pal_test_other(1, frame), "stale: other window created");
+    check(RealizePalette(mem) == 0, "stale: a realization without UnrealizeObject maps nothing");
+    pal_verify();
+    check(st->strict == 256 && st->ok == 20, "stale: indices on their own entries, 20 colours right");
+    err = pal_test_draw(PC_TABLE_COLOURS, decl1, &strict);
+    /* the hardware also kept all 256 on their own entries with the colour
+       table; the mock sends duplicate colours to the first equal entry */
+    check(err == 255, "stale: the colour table goes through the same stale mapping");
+    {
+        int stale = 0;
+        pal_test_nearest(PC_TABLE_COLOURS, decl1, &stale);
+        check(stale > 0, "stale: the nearest check reports the stale indices");
+    }
+    deaf = 0;
+    pal_test_other(0, frame);
+    check(pal_verified(), "stale: reactivation restores the identity");
+
     /* another window realizes other colours: background, not verified */
     rep0 = repaints;
     check(pal_test_other(1, frame), "other colours: window created");
@@ -140,7 +162,17 @@ int main(void)
     check(!pal_verified() && st->ok < 256, "other colours: correspondence lost");
     check(table_for(g1) == PC_TABLE_COLOURS, "other colours: colour table");
     err = pal_test_draw(PC_TABLE_COLOURS, decl1, &strict);
-    check(err > 0, "other colours: the declared colours are no longer all on screen");
+    check(err > 0 && err < 255, "other colours: nearest colours, not the stale ones");
+    check(strict < 256, "other colours: indices remapped (no stale index)");
+    {
+        int e2, s2;
+        e2 = pal_test_draw(PC_TABLE_INDEX, decl1, &s2);
+        check(e2 == err && s2 == strict, "other colours: index and colour tables give the same remapped colours");
+    }
+    {
+        int stale = -1, nb = pal_test_nearest(PC_TABLE_COLOURS, decl1, &stale);
+        check(nb == 256 && stale == 0, "other colours: every index shows the nearest available colour, none stale");
+    }
     {
         /* the colour table shows, for every index, the nearest system colour */
         const PALETTEENTRY *sys = mock_system_palette();

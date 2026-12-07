@@ -7,6 +7,9 @@
  *   20 static colours at the ends;
  * - the palette has those entries, the 236 middle ones PC_NOCOLLAPSE, so
  *   realized in the foreground index i lands on system entry i;
+ * - a background realization is preceded by UnrealizeObject, so the entries
+ *   are mapped again to the nearest colours another window left (Windows 98
+ *   otherwise keeps the old mapping);
  * - after every realization a probe draws indices 0-255 through the index
  *   table into a 256x1 bitmap of the screen's format and reads them back: the
  *   index table is used only while every index shows its declared colour.
@@ -215,6 +218,12 @@ int pal_realize(HWND w, int foreground)
     int was = verified;
     if (!active)
         return 0;
+    /* In the background Windows 98 keeps a realized palette's old mapping
+       (2.5e hardware run): its indices would keep naming system entries that
+       now hold another window's colours. UnrealizeObject makes the next
+       realization map every entry again, to the nearest colours available. */
+    if (!foreground)
+        UnrealizeObject(hpal);
     dc = GetDC(w);
     old = SelectPalette(dc, hpal, foreground ? FALSE : TRUE);
     st.mapped_last = (unsigned long)RealizePalette(dc);
@@ -367,6 +376,41 @@ void pal_test_cache_reset(void)
     pc_cache_reset(&cache);
 }
 
+static long sqd(const PALETTEENTRY *s, const pc_rgb *c)
+{
+    long dr = (long)s->peRed - c->r, dg = (long)s->peGreen - c->g, db = (long)s->peBlue - c->b;
+    return dr * dr + dg * dg + db * db;
+}
+
+int pal_test_nearest(int table, const pc_rgb decl[PC_N], int *stale)
+{
+    static PALETTEENTRY pe[PC_N];
+    static BYTE raw[PC_N];
+    HDC screen;
+    int i, k, best_n = 0, st_n = 0;
+    if (pal_test_draw(table, decl, 0) < 0)
+        return -1;
+    /* the probe still holds what pal_test_draw drew */
+    if (GetBitmapBits(probe, PC_N, raw) != PC_N)
+        return -1;
+    screen = GetDC(NULL);
+    GetSystemPaletteEntries(screen, 0, PC_N, pe);
+    ReleaseDC(NULL, screen);
+    for (i = 0; i < PC_N; i++) {
+        long shown = sqd(&pe[raw[i]], &decl[i]), best = shown;
+        for (k = 0; k < PC_N; k++)
+            if (sqd(&pe[k], &decl[i]) < best)
+                best = sqd(&pe[k], &decl[i]);
+        if (shown == best)
+            best_n++;
+        else if (raw[i] == i)
+            st_n++;     /* kept its own entry although a closer colour exists */
+    }
+    if (stale)
+        *stale = st_n;
+    return best_n;
+}
+
 static HWND other;
 static HPALETTE other_pal;
 
@@ -386,10 +430,11 @@ int pal_test_other(int on, HWND back)
         WNDCLASSA wc;
         HDC dc;
         HPALETTE old;
+        HINSTANCE inst = GetModuleHandleA(NULL);   /* every call, not only the first */
         if (!registered) {
             memset(&wc, 0, sizeof(wc));
             wc.lpfnWndProc = other_proc;
-            wc.hInstance = GetModuleHandleA(NULL);
+            wc.hInstance = inst;
             wc.lpszClassName = "SwPalOther";
             if (!RegisterClassA(&wc))
                 return 0;
@@ -398,7 +443,7 @@ int pal_test_other(int on, HWND back)
         other_pal = make_palette(ident, on == 2 ? 1 : 2);
         other = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "SwPalOther", "", WS_POPUP | WS_VISIBLE,
                                 GetSystemMetrics(SM_CXSCREEN) - 8, GetSystemMetrics(SM_CYSCREEN) - 8, 8, 8,
-                                NULL, NULL, wc.hInstance, NULL);
+                                NULL, NULL, inst, NULL);
         if (!other || !other_pal) {
             pal_test_other(0, back);
             return 0;

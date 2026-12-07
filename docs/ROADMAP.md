@@ -250,18 +250,26 @@ colours therefore showed only the 20 static colours.
   - Correspondence, foreground accuracy, the generation rule, activation, timings,
     cache reuse, notification counts and GDI balance passed.
   - Two checks failed, and one finding needs a correction. Open items, to review:
-    - **Background remap.** After another window's foreground realization, the
-      background realization kept the identity mapping, so both tables showed foreign
-      colours.
-      - Proposal: call `UnrealizeObject` on the palette before the background
-        `RealizePalette`, so that GDI remaps to the nearest colours.
-      - Then make the mock model the observed behaviour, and run one more job.
-    - **RGB images at 256 colours** are converted by GDI in a way that depends on how
-      they are sliced into drawing calls (hypothesis). Network mode requests PAL8 at 8
-      bits, so this affects local RGB fixtures and the compare method. Not yet
-      diagnosed.
-    - **Test helper:** `palette other same` passed an uninitialized instance handle.
-      Fix it, then repeat that case.
+    - **Background remap: corrected on the host (D-109).** After another window's
+      foreground realization, the background realization had kept the identity mapping,
+      so both tables showed foreign colours.
+      - `UnrealizeObject` now precedes every background realization.
+      - The mock models the observed behaviour.
+      - A new test command, `palette nearest`, fails if an index stays on its own entry
+        although a closer colour exists.
+      - The hardware confirmation is pending.
+    - **RGB images at 256 colours: diagnosis prepared, cause not established yet.**
+      Network mode requests PAL8 at 8 bits, so this affects local RGB fixtures and the
+      compare method. Two report-only commands run before the unchanged compare:
+      - `palette rgbdiag`: an RGB555 gradient drawn whole against 16-row slices, two
+        parts split at several rows, and the whole image moved; it also checks whether
+        each pixel is its source's nearest system colour;
+      - `palette seams`: the document's rows drawn as one area against two, as when a
+        scroll exposes a strip.
+
+      The validation criterion is not changed.
+    - **Test helper: fixed.** `palette other same` now always passes the module's
+      instance handle. The mock now requires it, and that case is repeated in TP.
 
 **Known limitation: display changes during a session.**
 - The band, the bit depth and the palette are chosen once at start-up. A change of

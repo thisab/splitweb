@@ -58,6 +58,7 @@ WIN95 = {
         DeleteObject EnumFontFamiliesA ExtTextOutA GetBitmapBits GetDIBits GetDeviceCaps GetPaletteEntries
         GetPixel GetRegionData GetStockObject GetSystemPaletteEntries
         GetTextExtentPoint32A GetTextMetricsA RealizePalette SelectClipRgn SelectObject SelectPalette
+        UnrealizeObject
         SetBkColor SetBkMode
         SetDIBitsToDevice SetPixel SetRectRgn SetStretchBltMode SetTextAlign SetTextColor
         SetViewportOrgEx StretchDIBits
@@ -80,7 +81,7 @@ WSOCK32_DYNAMIC = set("""
 COMDLG32_DYNAMIC = {"GetSaveFileNameA"}
 
 # Palette functions (src/pal.c, D-108). CreatePalette, GetPaletteEntries,
-# GetSystemPaletteEntries, RealizePalette, SelectPalette and GetBitmapBits were already
+# GetSystemPaletteEntries, RealizePalette, SelectPalette, UnrealizeObject and GetBitmapBits were already
 # in the 16-bit GDI of Windows 3.x and are in the Win32 GDI of Windows 95;
 # SetForegroundWindow (test mode only) is in the Windows 95 USER32.
 # CreateHalftonePalette is not imported: it is resolved in GDI32.DLL with

@@ -65,6 +65,10 @@ int pal_test_draw(int table, const pc_rgb decl[PC_N], int *strict);
  * other colours in entries 10-245, 2 with the same colours in another order;
  * 0: it goes away and back gets the foreground. */
 int pal_test_other(int on, HWND back);
+/* Tests: draw the indices with that table and count those showing the
+ * nearest system colour to their declared colour; *stale = those still on
+ * their own entry although a closer colour exists. -1: not possible. */
+int pal_test_nearest(int table, const pc_rgb decl[PC_N], int *stale);
 /* Tests: empty the lookup cache (a cold start). */
 void pal_test_cache_reset(void);
 

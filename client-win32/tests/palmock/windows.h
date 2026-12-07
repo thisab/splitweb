@@ -74,6 +74,7 @@ UINT GetPaletteEntries(HPALETTE, UINT, UINT, PALETTEENTRY *);
 HPALETTE CreatePalette(const LOGPALETTE *);
 HPALETTE SelectPalette(HDC, HPALETTE, BOOL);
 UINT RealizePalette(HDC);
+BOOL UnrealizeObject(HGDIOBJ);
 HBITMAP CreateCompatibleBitmap(HDC, int, int);
 HDC CreateCompatibleDC(HDC);
 BOOL DeleteDC(HDC);

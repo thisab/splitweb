@@ -144,8 +144,18 @@ maps to the nearest available colours.
 
 **Activation and palette changes:**
 - **`WM_QUERYNEWPALETTE`:** realize in the foreground, verify, repaint.
-- **`WM_PALETTECHANGED` from another window:** realize in the background, verify,
-  repaint. The colour table is used while the probe fails.
+- **`WM_PALETTECHANGED` from another window:** `UnrealizeObject` on the palette, then
+  realize in the background, verify, repaint. The colour table is used while the probe
+  fails.
+  - Without `UnrealizeObject`, Windows 98 keeps the palette's old mapping in the
+    background, so every index still names its own system entry, which now holds the
+    other window's colour. Both tables then showed foreign colours (largest error 255,
+    2.5e hardware run).
+  - `UnrealizeObject` makes the next realization map every entry to the nearest colour
+    available.
+  - While another application owns the system palette, exact colours are not required.
+    The client must show the best available mapping, never stale indices, and the exact
+    colours again once it is reactivated (D-109).
 - **`WM_PAINT`:** select and realize the palette in the paint DC, and select the old
   palette back before `EndPaint`.
 - **Background colours.** While the window is in the background, other windows may
@@ -180,6 +190,10 @@ start-up.
   palette display. It covers foreground and background realization, the
   `WM_PALETTECHANGED` broadcast, the probe, a new generation, missing halftone,
   `PALETTEINDEX` lookups and GDI object balance.
+  - The mock follows the Windows 98 behaviour observed on hardware: a background or
+    memory-DC realization keeps the last mapping unless `UnrealizeObject` was called.
+  - It finds window classes by name and instance, as Windows does.
+  - The previous `pal.c` fails 8 of its checks.
 
 On the hardware the test script `TP.TXT` (`palette` commands of `src/test.c`) repeats
 these checks at 256 colours.
