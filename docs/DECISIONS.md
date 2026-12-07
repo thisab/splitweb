@@ -2857,3 +2857,100 @@ Native text and primitives stay native everywhere else.
 
 The result-size check makes the newest viewport win without sending an outdated
 document.
+
+## D-098 · 2026-12-07 · Browsing server: Unicode and font fidelity (phase 3, checkpoint 3.3)
+
+**Context.** The phase 3 investigation found these defects:
+- **D5:** zero-width characters and combining marks were sent as stray `?`.
+- **D6:** characters with a faithful windows-1252 equivalent were sent as `?`. These
+  included the non-breaking hyphen, minus, prime, asterisk operator and dot operator.
+- **D3 (simple identifiers):** MathML's mathematical italic letters were sent as `?`.
+- **Other characters outside windows-1252:** Greek, arrows, relations, CJK and emoji
+  were also sent as `?`.
+
+Unmapped page fonts were drawn as bitmap runs (D-096). On G1 they turned out to be
+pseudo-elements with a font of their own, which an inline style cannot reach. Shadow
+roots were not traversed.
+
+Checkpoint 3.3 also found that DOMSnapshot gives text-box offsets in UTF-16 code units.
+The converter sliced code points, so every box after a character outside the BMP (an
+emoji, a mathematical letter) in the same text node was shifted.
+
+**Decision.** The text of a run is normalized (NFC) and split into clusters: a base
+character with the marks, variation selectors, emoji modifiers and joined characters
+that render with it (`server/browsing/chars.py`). Each cluster is one of the following:
+
+- **Native text.** Covers windows-1252 characters, plus a hand-chosen table of
+  characters with the same look and meaning in windows-1252:
+  - hyphens and the minus sign as `-`;
+  - the prime as `'`, the double prime as `"`;
+  - the asterisk operator as `*`;
+  - dot operators as `·`;
+  - division and fraction slashes as `/`;
+  - ratio as `:`, divides as `|`;
+  - figure dash and horizontal bar as en and em dash;
+  - spaces of other widths as a space;
+  - the modifier apostrophe as `’`.
+
+  Plain, bold, italic and bold-italic letters and digits of the Mathematical
+  Alphanumeric Symbols block (serif, sans-serif, monospace) and U+210E are drawn as the
+  ASCII letter in the face their name gives. The run is cut into `TEXT` objects where
+  the face changes.
+
+  Relations, arrows, Greek, script, fraktur, double-struck, superscripts other than
+  ¹ ² ³, and a character with a mark that windows-1252 cannot express are never
+  substituted.
+- **Dropped.** Format characters (Cf: zero-width space and joiners, word joiner, BOM,
+  bidi controls, invisible operators) take no room. A soft hyphen is dropped inside a
+  line and drawn as `-` where Chromium broke the line at it.
+- **Glyph.** The cluster has no native form. It becomes a space in the text, and
+  Chromium's pixels of its cell become a bitmap (D-096 mechanism, kind `glyph`):
+  - adjacent glyphs are one bitmap;
+  - the bitmap is grown to the ink box where measured, and drawn before the run;
+  - identical bitmaps are shared by content hash;
+  - glyph requests are resolved before other bitmaps, within 1/8 of the image budget
+    (`GLYPH_SHARE`), because they are small and part of what the text says;
+  - only when no bitmap can be made is a `?` written in its place.
+
+**Advances and layout.** The advance is always the original character's, never the
+replacement's:
+- from the Liberation face where it has the character;
+- otherwise from Chromium: one `page.evaluate` per page measures every such cluster
+  with canvas `measureText` in the run's font. This gives the width and ink box with
+  Chromium's font fallback. The results are stored in the capture.
+- otherwise from the box width, as before.
+
+A substituted character is centred in its original cell. Text clipped to nothing (for
+example, assistive MathML) is skipped before classification.
+
+**Font mapping.**
+- Open shadow roots are traversed, and each receives the kerning and ligature rule.
+- A `::before`, `::after` or `::marker` pseudo-element with a non-icon font of its own
+  marks its element with `data-sw-<pseudo>`, and a static rule maps it to Liberation.
+- Closed shadow roots cannot be reached.
+
+**Text-box offsets** are converted from UTF-16 units.
+
+**Alternatives.**
+- One bitmap per run with any unsupported character: more pixels, and it hides native
+  text.
+- One bitmap per glyph without merging neighbours: more objects, and little extra reuse,
+  because Chromium positions glyphs at subpixel offsets.
+- Wider substitution (`<=` for `≤`, `->` for `→`, Greek letters by name): changes
+  appearance or meaning and moves the layout.
+- Advances spread from the box width only (the previous method): this misplaced text
+  when the box also held a trailing space.
+- Native Windows Symbol font: deferred (protocol change, per-font charset). On the
+  measured pages the glyph bitmaps cost 2–15 KB.
+
+**Rationale.** Measured old against new on the same captures (BENCHMARKS, "checkpoint
+3.3"):
+- stray `?` disappear from the fixture, Wikipedia and HN, except those in the page text
+  itself;
+- vitalik's 364 replaced characters are reduced to glyph bitmaps;
+- the layout is unchanged;
+- the cost is a few kilobytes of glyph bitmaps per page and about 25 % more conversion
+  time on large pages.
+
+The compact-mask study recorded in PHASE3_PLAN §4.5 informs a future protocol decision.
+It changes nothing in the protocol.

@@ -1,8 +1,8 @@
 # Milestone 2 phase 3: fidelity investigation and checkpoint plan
 
-Status: **plan approved (2026-12-07); checkpoint 3.1 accepted (D-096); checkpoint 3.2
-implemented (D-097), awaiting review.** Section 4 records architectural candidates for
-3.3 and 3.4 (investigation only). No graphical correction and no
+Status: **plan approved (2026-12-07); checkpoints 3.1 (D-096) and 3.2 (D-097) accepted;
+checkpoint 3.3 implemented (D-098), awaiting review.** Section 4 records architectural
+candidates for 3.4 (investigation only) and, in 4.5, the cost study made in 3.3. No
 protocol change has been made. Each checkpoint below needs its own authorization. The
 scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
 
@@ -220,6 +220,22 @@ Results are in `BENCHMARKS.md`, "checkpoint 3.2". What remains of resize latency
   symbols). Using it natively would need a per-font charset in `TEXT`, which is a
   protocol change. Proposed only if the bitmap fallback proves too costly.
 
+Outcome (D-098):
+- **Implemented as planned, with these refinements:**
+  - unsupported characters are bitmaps of their own cells, merged with neighbours,
+    rather than of the whole run;
+  - their advances and ink boxes are measured in Chromium (canvas `measureText`);
+  - glyph bitmaps go first within 1/8 of the image budget.
+- **Also fixed:**
+  - text-box offsets are UTF-16 units: a pre-existing shift after characters outside
+    the BMP;
+  - fonts of pseudo-elements and open shadow roots are now mapped. G1's unmapped runs
+    were `::before` counters, not shadow DOM.
+- **Letter-spacing variation on the Pentium III:** not changed. It comes from the
+  client's rounding of glyph positions and needs a client-side decision.
+- **Symbol font:** on the measured pages the glyph bitmaps cost 2–15 KB, so the bitmap
+  fallback is not too costly. The Symbol font stays deferred.
+
 ### 3.4 Mathematical expressions and diagrams (D3, D4)
 
 - Rasterize each `<math>` element (native MathML, as on Wikipedia) and each MathJax or
@@ -355,3 +371,40 @@ Masks without a baked background avoid most of these.
 
 Mechanisms are preferred that are generic (masks, shared image resources) and also suit
 future DOS, Win16 and Amiga clients, not Win32 alone. Whole pages are never rasterized.
+
+### 4.5 Cost study (checkpoint 3.3)
+
+Measured with `server/tests/maskstudy.py` on stored captures of the fixture, Wikipedia,
+vitalik and G1 (numbers in BENCHMARKS, "checkpoint 3.3"). Nothing is implemented.
+
+- **Most formula bitmaps are two-coloured.** On vitalik, 138 of 147 bitmaps are
+  two-coloured: 2.8 of 6.0 MB of RGB555. The rest are coloured diagrams and stay
+  opaque bitmaps.
+- **Bit depth matters most.** Relative to RGB555, wire size and client storage are:
+  - 7 % for a 1-bpp mask;
+  - 13 % for 2-bpp;
+  - 26 % for 4-bpp.
+
+  The error against Chromium (mean of the largest channel, 0–255) on formulas is 7.5,
+  4.8 and 2.9 respectively, against RGB555's 0.9.
+  - 2-bpp is the best size/fidelity balance for anti-aliased formulas.
+  - 1-bpp suits small icons and is the simplest to draw on Windows 95 (monochrome
+    bitmap with `BitBlt` raster operations).
+- **Compression helps the wire, not the client.** zlib reduces RGB555 formula bitmaps
+  20× on the wire, but client storage is unchanged. Masks are needed for the client's
+  3 MiB cache.
+- **Deduplication of glyph pieces adds little.** Cutting expressions at empty columns
+  and holding each distinct 2-bpp piece once saves 27 % on vitalik against whole 2-bpp
+  expressions, but needs 3.3× the draw objects. It costs more than whole 1-bpp masks.
+  Chromium positions glyphs at subpixel offsets, so the same glyph often has different
+  pixels. Reuse would need glyph identity from the source (MathJax `<use>` references,
+  4.2) and rasterization at whole-pixel positions, not cropping.
+- **Whole-expression masks** need the fewest objects. With the existing content-hash
+  reuse they are the simplest step for 3.4.
+- **Not yet measured:**
+  - client drawing cost of masks, 1-bpp `BitBlt` against 2-bpp software composition,
+    on the Pentium III and by estimate on a 486;
+  - pixel-identical reuse across documents.
+
+A mask format, its colour and transparency semantics and its resource type need a
+specification and approval before any implementation.

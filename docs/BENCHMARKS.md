@@ -921,3 +921,117 @@ through Playwright's `page.screenshot(clip)` and 485 ms through CDP
 - **Remaining resize time on the server:** snapshot, bitmap captures and conversion,
   0.1–1.5 s, plus about 0.1 s of settling. On the client: transfer and decoding (not
   measured in this checkpoint).
+
+## Browsing server, phase 3 checkpoint 3.3 (Unicode and fonts, D-098), 2026-12-07
+
+Host only; the client and the protocol are unchanged.
+
+**Method.**
+- **Captures:** `server/tests/compare.py --modes full --save-capture` stored one live
+  load of each page at 640x400, with a full-page screenshot and the character
+  measurements.
+- **Old against new:** each stored capture was converted with the checkpoint 3.2
+  converter (HEAD before 3.3, loaded as a separate package) and with the new one,
+  using RGB555 and a 3 MiB image budget for the new one. Live pages vary between loads;
+  the comparison does not, since both conversions read the same capture.
+- **Counts:**
+  - `?` counts the question marks in the `TEXT` objects, including those in the page's
+    own text;
+  - "replaced" counts the characters the converter itself turned into `?`.
+
+**Old against new conversion of the same capture:**
+
+| Page | `?` in text, old / new | Replaced, old / new | Glyph chars (bitmaps) | Compatible | Math letters | Dropped | Bytes, old / new |
+|---|---|---|---|---|---|---|---|
+| fidelity fixture | 72 / 0 | 72 / 0 | 37 (36) | 9 | 20 | 7 | 38 825 / 55 979 |
+| news.ycombinator.com | 2 / 1 | 1 / 0 | 0 | 1 | 0 | 0 | 46 472 / 46 472 |
+| Wikipedia, Schönhage–Strassen | 43 / 1 | 42 / 0 | 5 (5) | 1 | 0 | 36 | 506 845 / 509 293 |
+| vitalik article | 14 / 11 | 364 / 2 | 5 (3) | 0 | 0 | 0 | see below |
+| g1.globo.com | 1 / 1 | 0 / 0 | 0 | 0 | 0 | 0 | 1 029 835 / 1 029 835 |
+
+- **Remaining `?`:**
+  - those left on HN, Wikipedia and vitalik are question marks in the pages' own text;
+  - vitalik's 2 replaced characters are "≠" at y ≈ 16 500 px, beyond the stored
+    screenshot's 16 000 px. In the live band mode below, all 5 glyphs are made.
+- **Old vitalik counts:** the old converter's 364 replaced characters on vitalik were
+  mostly assistive MathML hidden by `clip: rect(1px, 1px, 1px, 1px)`. Such text is now
+  skipped before classification, so it no longer counts.
+- **Bytes on vitalik** are dominated by the formula SVG bitmaps and depend on the budget
+  (old run without a budget: 3 237 816 B with 89 images omitted by the session; new:
+  3 140 419 B, none omitted).
+- **Fixture bytes:** the fixture grows by 17 KB, its 36 glyph bitmaps (Greek, arrows,
+  operators, emoji, CJK, marks).
+- **Wikipedia:** "approximations of ?" now shows π. The 36 dropped characters are U+2060
+  word joiners in reference brackets and U+2061.
+- **G1:** its numbered list counters are `::before` pseudo-elements in `glbOpenSans`.
+  The mapping now reaches them. In this load they were absent from the visible area, so
+  the counts are equal.
+- **Conversion time without capture** (offline, same process): Wikipedia 289 → 372 ms,
+  vitalik 271 → 338 ms. The increase comes from the classification pre-pass and the
+  per-cluster work.
+
+**Live band mode** (production path, one load each, `compare.py --modes bands`):
+
+| Page | Snapshot | Convert incl. band captures | Captures | Bitmaps (glyph) | Over budget | Bytes | Peak server / Chromium |
+|---|---|---|---|---|---|---|---|
+| fidelity fixture | 8 ms | 143 ms | 1 | 43 (36) | 0 | 55 979 | 56 / 377 MB |
+| news.ycombinator.com | 38 ms | 105 ms | 1 | 2 (0) | 0 | 46 472 | 75 / 384 MB |
+| Wikipedia, Schönhage–Strassen | 317 ms | 1 037 ms | 2 | 22 (5) | 0 | 509 293 | 105 / 579 MB |
+| vitalik article | 281 ms | 1 363 ms | 3 | 179 (5) | 8 | 3 111 892 | 186 / 626 MB |
+
+The 8 bitmaps over budget on vitalik are formula SVGs, as in checkpoint 3.2. Glyphs go
+first within 1/8 of the budget.
+
+**Compact bitmap study** (`server/tests/maskstudy.py`, investigation only, no format
+implemented):
+- **Scope:** all bitmaps of four stored captures, as RGB888 crops.
+- **Two-colour bitmaps:** a bitmap counts as two-coloured if, after a 3-pixel
+  horizontal average (which removes Chromium's subpixel colour fringes), 95 % of its
+  pixels lie within 24 units of the line between the border's background and the
+  farthest colour.
+- **Masks:** for those, 1-, 2- and 4-bpp coverage masks (rows padded to 32 bits) are
+  compared with RGB555.
+- **Costs:**
+  - wire size counts the pixels plus 34 B of image frames per resource, a 4-byte colour
+    per resource or draw, and 39 B per `DRAW_IMAGE`;
+  - client storage counts 64 + stride × height per resource (`image_cost`);
+  - "zlib" is the pixel data compressed at level 6, as a compressing transport would
+    carry it.
+- **Error:** the mean of the largest channel error against Chromium's pixels (0–255),
+  and the share of pixels off by more than 48. RGB555's own error is 0.4–4.4.
+
+| Page | Bitmap area of page | Two-colour / all bitmaps | RGB555 wire (zlib px) | 1-bpp | 2-bpp | 4-bpp | 2-bpp deduplicated pieces | Resources / draws: whole, pieces |
+|---|---|---|---|---|---|---|---|---|
+| fidelity fixture | 2.1 % | 11 / 42 | 7 134 (1 159) | 1 682 (333) | 1 818 (459) | 2 546 (618) | 1 380 | 11 / 12, 10 / 12 |
+| Wikipedia, Schönhage–Strassen | 2.9 % | 12 / 21 | 18 604 (3 763) | 2 412 (823) | 3 648 (1 307) | 5 752 (2 094) | 4 715 | 12 / 12, 31 / 31 |
+| vitalik article | 27.1 % | 138 / 147 | 2 783 124 (136 107) | 196 820 (20 521) | 368 484 (37 952) | 713 476 (66 560) | 270 344 | 138 / 176, 361 / 586 |
+| g1.globo.com | 16.7 % | 7 / 20 | 98 087 (2 947) | 7 011 (535) | 13 339 (800) | 25 339 (1 256) | 12 811 | 7 / 7, 11 / 11 |
+
+Error of the two-colour bitmaps (mean / share > 48):
+
+| Kind (page) | 1-bpp | 2-bpp | 4-bpp |
+|---|---|---|---|
+| formula SVGs (vitalik, 135) | 7.5 / 5.2 % | 4.8 / 2.2 % | 2.9 / 1.5 % |
+| glyphs (fixture, 6 two-colour of 36) | 13.6 / 10.0 % | 8.3 / 2.5 % | 5.1 / 0.8 % |
+| masked icons (Wikipedia, 8) | 5.2 / 4.8 % | 2.1 / 0 % | 0.4 / 0 % |
+
+**Study observations:**
+- **Formula bitmaps:** on vitalik (converted here without a budget), 138 of 147
+  bitmaps are two-coloured: 2.8 of 6.0 MB of RGB555. The other 9 are large coloured
+  diagrams.
+  - **Masks:** a 1-bpp mask needs 7 % of RGB555's wire size and client storage, and a
+    2-bpp mask 13 %.
+  - **Client cache:** those 2.8 MB would take 0.2–0.37 MB of client image cache.
+- **Compression:** compression of RGB555 alone gives 20× on these bitmaps on the wire,
+  but nothing in client storage. Masks with compression give 70–135×.
+- **Deduplicated pieces:** cutting at empty columns and deduplicating 2-bpp pieces saves
+  27 % against whole 2-bpp expressions on vitalik, but needs 3.3× the draws (586 / 176).
+  It costs more than whole 1-bpp masks. Reuse is limited because glyphs are drawn at
+  subpixel offsets and touching glyphs form one piece. On the small sets (fixture, G1)
+  pieces are about equal to whole masks; on Wikipedia they cost more.
+- **Glyph bitmaps:** most of the fixture's glyph bitmaps are not two-coloured (emoji,
+  coloured link text, LCD fringes on small glyphs), so masks fit them less well than
+  formulas.
+- **Rendering cost on the client** is not measured. A 1-bpp mask maps to a monochrome
+  bitmap and a `BitBlt` raster operation, both available on Windows 95. 2- and 4-bpp
+  coverage needs software composition into the band being drawn.
