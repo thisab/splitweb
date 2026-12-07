@@ -14,6 +14,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
+| 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented and host-validated (D-108); 256-colour hardware run pending |
 | 1.2 | Protocol 1.2: scroll position and coverage masks (checkpoints below) | specification candidate accepted in principle, not frozen (`docs/m2/PROTOCOL_1_2.md`, D-106, D-107); only 2.5e authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
@@ -234,12 +235,17 @@ proposes revised constants if the model is far from reality.
 target, and the minimal client shows the synthetic documents and the reference sites
 (captured streams) on the test machine, with measurements recorded.
 
-### 2.5e: 8-bit palette management in the Win32 client (recorded, not started)
+### 2.5e: 8-bit palette management in the Win32 client (implemented, host-validated; 256-colour hardware run pending)
 
 A production-client correction, separate from the mask work, that needs no protocol
-change (D-104, D-105; measured in `docs/m2/MASK_STUDY.md` §13). Today the client declares
-the stand-in palette (D-079) and realizes none. At 8 bits its images therefore show only
-the 20 static colours.
+change (D-104, D-105; measured in `docs/m2/MASK_STUDY.md` §13). Before it, the client
+declared the stand-in palette (D-079) and realized none. At 8 bits its images and solid
+colours therefore showed only the 20 static colours.
+
+**Status (2026-12-07): implemented (D-108; `client-win32/src/pal.c`, `palcore.c`).**
+- **Host:** `make check` passes, with the palette tests against a palette display mock.
+- **Hardware:** the `TP.TXT` run at 256 colours on the Pentium 233 waits for the
+  operator's display change and confirmation.
 
 Scope:
 - **Identity palette realization:**
@@ -285,8 +291,8 @@ Acceptance (focused):
 - No protocol, vector, libsplitweb or server change. The 256-colour job runs only after
   the operator sets that display mode and confirms.
 
-Not started; it needs its own authorization. It is independent of protocol 1.2 and comes
-first in the order below.
+It is independent of protocol 1.2 and comes first in the order below. Authorized and
+implemented 2026-12-07. Its acceptance waits for the hardware run.
 
 ## Protocol 1.2: scroll position and coverage masks (planned, not authorized)
 

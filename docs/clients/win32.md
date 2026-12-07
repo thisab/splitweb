@@ -42,7 +42,7 @@ work with the fallback alone.
 |---|---|
 | VIEWPORT | client area of the main window, below the address bar |
 | PIXEL_FORMATS | phase B (D-086): `[PAL8]` under the 2 MiB profile or at 8 bits or fewer, `[RGB555]` otherwise. Planned: 24 or 32 → `[RGB888, RGB555]`; 4 or fewer → `[PAL8]` with a 16-entry palette |
-| PALETTE | only for PAL8: phase B sends the stand-in palette (D-079); planned, the realized identity palette (below) |
+| PALETTE | only for PAL8: the realized identity palette on a 256-colour palette display (D-108, below); otherwise the stand-in palette (D-079) |
 | CHARSETS | `[windows-1252]`; planned, `[windows-1252, cp437]` if an OEM font is declared |
 | LIMITS | phase B: `max_message`, `image_cache` and `document_budget` of the memory profile. Planned: from the INI file, with defaults scaled to `GlobalMemoryStatus` |
 | FONT | one entry per usable face (below) |
@@ -100,35 +100,82 @@ is that of a 24-bit DIB.
 
 ### 8-bit displays: identity palette
 
-The client must send exactly the colors that PAL8 index `i` produces on screen, and draw
-PAL8 images without color matching. The approach is the identity palette:
+The client must send exactly the colours that PAL8 index `i` produces on screen, and
+draw PAL8 images without colour matching while that holds. Implemented in
+`src/pal.c` and `src/palcore.c` (ROADMAP 2.5e, D-108). It is active only on a
+256-colour palette display: `RC_PALETTE`, `SIZEPALETTE` 256, 8 bits per pixel.
 
-1. Create the halftone palette: `CreateHalftonePalette` (**to verify** on Windows 95;
-   fallback: `CreatePalette` with the refclient's layout of the 20 static colors, a
-   6×6×6 cube and 20 grays). Select it into the window DC and realize it with
-   `RealizePalette`.
-2. Read the resulting **system palette**: `GetSystemPaletteEntries(hdc, 0, 256)`. Entries
-   0–9 and 246–255 are the 20 static colors.
-3. Create a new logical palette with those 256 entries, the static ones unflagged and the
-   other 236 with `PC_NOCOLLAPSE`. Select and realize it: logical index `i` is now system
-   index `i`.
-4. Send these 256 entries as PALETTE. Draw PAL8 images with `DIB_PAL_COLORS` and a shared
-   color table of the indices 0–255, so pixel `i` is shown as system entry `i`.
+**Creating the palette**, at start-up:
+1. The colours come from the halftone palette. `CreateHalftonePalette` is resolved in
+   GDI32 at run time, and its 256 entries are read with `GetPaletteEntries`.
+   - Where the function or its 256 entries are missing (**to verify** on Windows 95),
+     the client uses the reference client's stand-in layout instead.
+   - In both cases, entries 0–9 and 246–255 are the system's 20 static colours, read
+     with `GetSystemPaletteEntries`.
+   - The colours do not depend on which window is in the foreground at start-up.
+2. A logical palette is created with these entries: the static ones unflagged, the
+   other 236 with `PC_NOCOLLAPSE`. It is selected into the band's memory DC, and later
+   into the test shadow.
+3. Realized in the foreground, logical index `i` is system index `i`. Measured on
+   Windows 98 (study 3.4a.5, D-104).
 
-Measured on Windows 98 at 256 colours (study 3.4a.5, D-104):
-- the procedure gives index `i` on system entry `i`;
-- PAL8 drawn with `DIB_PAL_COLORS` is exact and 23 % faster per band than RGB555.
+**Declaring it.** In network mode, HELLO declares these 256 entries as PALETTE whenever
+PAL8 is chosen: at 8 bits or fewer, or under the 2 MiB profile. Local fixtures, and PAL8
+on displays without the palette, keep the stand-in palette (D-079), drawn with a colour
+table.
 
-The client does not do this yet (D-079): it declares the stand-in palette and realizes
-none, so at 8 bits its images show only the 20 static colours. Use `DIB_PAL_COLORS` only
-while this palette is the realized one. Otherwise draw with the declared colours as a
-`DIB_RGB_COLORS` table. 1-bpp masks need a `PALETTERGB` or `PALETTEINDEX` brush; a plain
-brush is dithered.
+**Verification.** After every realization (`pal_realize`), a probe draws indices 0–255
+with `DIB_PAL_COLORS` into a 256×1 compatible bitmap, reads it back raw
+(`GetBitmapBits`), and compares each pixel's system colour with the declared colour.
+- The correspondence counts as guaranteed only if all 256 indices show their colour.
+- It counts colours, not slots: an index on another system entry of the same colour is
+  correct.
 
-The window handles `WM_QUERYNEWPALETTE` (realize again, repaint) and `WM_PALETTECHANGED`
-(realize in the background, repaint). In the background other windows may change the
-system palette and colors may shift. That is accepted: the protocol has no palette
-renegotiation in 1.0.
+**PAL8 drawing.** The index table (`DIB_PAL_COLORS`, indices 0–255) is used only when
+all three hold:
+- the session declared the identity palette;
+- the palette is still that generation. A palette created again, for example the
+  fallback layout in tests, starts a new generation, so indices declared against the
+  old one are never sent through the new one;
+- the last verification passed.
+
+Otherwise the session's declared colours are used as a `DIB_RGB_COLORS` table, which GDI
+maps to the nearest available colours.
+
+**Activation and palette changes:**
+- **`WM_QUERYNEWPALETTE`:** realize in the foreground, verify, repaint.
+- **`WM_PALETTECHANGED` from another window:** realize in the background, verify,
+  repaint. The colour table is used while the probe fails.
+- **`WM_PAINT`:** select and realize the palette in the paint DC, and select the old
+  palette back before `EndPaint`.
+- **Background colours.** While the window is in the background, other windows may
+  change the system palette and colours may shift. That is accepted: the protocol has
+  no palette renegotiation.
+
+**Solid colours** (fills, borders, text, placeholders) are `PALETTEINDEX` of the
+palette's nearest entry. A plain `RGB` would be limited to the 20 static colours.
+- The nearest entry is found by the client's own search over the 256 entries, rather
+  than `GetNearestPaletteIndex` (68 µs per call on the Pentium 233). The search's cost
+  is measured by the `palette lookups` test command; it has not yet been measured on
+  hardware.
+- The result is cached per colour: 512 slots, cleared when 384 are in use.
+- The cache is reset whenever the palette is created again. Realization does not
+  invalidate it, because the logical palette's entries do not change and GDI applies
+  the new mapping to `PALETTEINDEX` itself.
+
+**1-bpp masks** (protocol 1.2 candidate) will use the same palette colours as their
+brush. A plain brush is dithered.
+
+**Validated on the host** (`make hosttest`):
+- `tests/test_palcore.c`: layouts, nearest search, cache, correspondence and table
+  choice;
+- `tests/test_pal.c`: `pal.c` itself against `tests/palmock`, a model of an 8-bit
+  palette display. It covers foreground and background realization, the
+  `WM_PALETTECHANGED` broadcast, the probe, a new generation, missing halftone,
+  `PALETTEINDEX` lookups and GDI object balance.
+
+On the hardware the test script `TP.TXT` (`palette` commands of `src/test.c`) repeats
+these checks at 256 colours.
 
 ## Text
 

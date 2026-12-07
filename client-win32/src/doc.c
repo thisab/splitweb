@@ -231,6 +231,7 @@ int doc_open(const char *file, const char *url)
         return 0;
     }
     lstrcpyA(G.file_name, name);
+    draw_session_palette(0);    /* fixtures are generated for the stand-in */
     G.feeding = 1;
     G.step = 1;
     sww_title();

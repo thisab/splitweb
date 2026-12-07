@@ -57,6 +57,26 @@
  *   linkcursor builtin  use the built-in hand (the Windows 95 fallback) even
  *                     where the system has one
  *
+ * 8-bit palette (D-108); on other displays every check is skipped:
+ *   palette           the palette state: source, generation, verification,
+ *                     table in use, PAL8 draws by table, lookup cache, GDI
+ *   palette session identity|standin  the palette the session's PAL8 images
+ *                     use (local fixtures: standin; network: as declared)
+ *   palette expect index|colours|off  the table PAL8 images use now
+ *   palette check [auto|index|colours] MAX  indices 0-255 drawn with that
+ *                     table and read back raw: the largest channel error of
+ *                     the system colour shown against the session's colour
+ *                     must be at most MAX (-1: report only)
+ *   palette other on|same|off  another window realizes a palette in the
+ *                     foreground: on, other colours; same, the same colours
+ *                     in another order; off: it goes and this window takes
+ *                     the foreground back (follow with sleep)
+ *   palette fallback|halftone  create the identity palette again, from the
+ *                     stand-in layout or from the halftone palette
+ *   palette lookups N N rounds of 64 solid colours through the cache: time
+ *                     per lookup; more than 64 misses is a failure
+ *   palette bench N   N draws of a 640x16 PAL8 image with each table
+ *
  * Memory figures are kept apart (D-068, D-081): library charges (a model of
  * the heap), bytes this program requested from its heap, GDI objects it
  * holds and the computed size of its band bitmap, committed pages of the
@@ -65,8 +85,10 @@
 #include <string.h>
 #include <stdarg.h>
 #include "sw_win.h"
+#include "pal.h"
 
 static int screen_readable(void);
+static void palette_state(void);
 static HANDLE logf, out;
 static char script[16384];
 static char *line_at;
@@ -166,6 +188,7 @@ void test_info(void)
              (unsigned long)(ms.dwTotalPhys / 1024), (unsigned long)(ms.dwAvailPhys / 1024));
     log_line("info: faces declared %d; band %dx%d at %d bits", G.faces, G.band_w, G.band_h, G.bpp);
     log_line("info: screen read-back %s", screen_readable() ? "yes" : "no (wshot and compare use the shadow, if any)");
+    palette_state();
 }
 
 /* Committed pages below 2 GiB (the private arena on Windows 9x), from
@@ -305,6 +328,7 @@ static void shadow_free(void)
 {
     if (!G.shadow_dc)
         return;
+    pal_forget_memory(G.shadow_dc);
     SelectObject(G.shadow_dc, G.shadow_old);
     gdi_delete(G.shadow);
     DeleteDC(G.shadow_dc);
@@ -339,6 +363,7 @@ static int shadow_make(void)
         return 0;
     }
     G.shadow_old = (HBITMAP)SelectObject(G.shadow_dc, G.shadow);
+    pal_select_memory(G.shadow_dc);     /* its pixels must match the band's */
     G.shadow_w = G.vw;
     G.shadow_h = G.vh;
     r.left = r.top = 0;
@@ -816,6 +841,177 @@ static void size_viewport(int w, int h)
         fail("shadow: not recreated");
 }
 
+/* ---------------------------------------------------------------- palette */
+
+static const char *table_name(int t)
+{
+    return t == PC_TABLE_INDEX ? "index" : "colours";
+}
+
+static void palette_state(void)
+{
+    const pal_stats *s = pal_get_stats();
+    const pc_cache *c = pal_get_cache();
+    if (!pal_active()) {
+        log_line("palette: inactive (%d bits): solid colours RGB, PAL8 with colour tables", G.bpp);
+        return;
+    }
+    log_line("palette: identity from %s, generation %lu, %s; realized %lu foreground, %lu background; "
+             "%lu verifications, %lu verified; last: %d system entries equal, %d indices show their colour, "
+             "%d on their own entry",
+             pal_from_halftone() ? "halftone" : "stand-in layout", pal_generation(),
+             pal_verified() ? "verified" : "not verified", s->realized_fg, s->realized_bg, s->verifications,
+             s->verified_ok, s->same, s->ok, s->strict);
+    log_line("palette: PAL8 table now %s; PAL8 draws %lu index, %lu colours; lookups cached %u, "
+             "%lu hits, %lu misses, %lu clears, %lu resets; GDI objects live %ld",
+             table_name(draw_pal8_table()), G.pal8_index_draws, G.pal8_colour_draws, c->n, c->hits, c->misses,
+             c->clears, c->resets, G.gdi_live);
+}
+
+static void palette_reinit(int fallback)
+{
+    HDC screen = GetDC(NULL);
+    pal_init(screen, G.memdc, fallback);
+    ReleaseDC(NULL, screen);
+    if (G.shadow_dc)
+        pal_select_memory(G.shadow_dc);
+    pal_realize(G.view, GetForegroundWindow() == G.frame);
+    InvalidateRect(G.view, NULL, FALSE);
+    UpdateWindow(G.view);
+}
+
+static void palette_bench(long n)
+{
+    static struct {
+        BITMAPINFOHEADER h;
+        WORD idx[256];
+    } ib;
+    static struct {
+        BITMAPINFOHEADER h;
+        RGBQUAD c[256];
+    } cb;
+    static sw_u8 img[640 * 16];
+    pc_rgb col[256];
+    unsigned long us[2];
+    LONGLONG t;
+    long i;
+    int k, x, y;
+    for (y = 0; y < 16; y++)
+        for (x = 0; x < 640; x++)
+            img[y * 640 + x] = (sw_u8)((x / 3 + y * 7) & 255);
+    draw_session_colours(col);
+    memset(&ib, 0, sizeof(ib));
+    ib.h.biSize = sizeof(BITMAPINFOHEADER);
+    ib.h.biWidth = 640;
+    ib.h.biHeight = 16;
+    ib.h.biPlanes = 1;
+    ib.h.biBitCount = 8;
+    ib.h.biCompression = BI_RGB;
+    ib.h.biClrUsed = 256;
+    cb.h = ib.h;
+    for (k = 0; k < 256; k++) {
+        ib.idx[k] = (WORD)k;
+        cb.c[k].rgbRed = col[k].r;
+        cb.c[k].rgbGreen = col[k].g;
+        cb.c[k].rgbBlue = col[k].b;
+        cb.c[k].rgbReserved = 0;
+    }
+    SetViewportOrgEx(G.memdc, 0, 0, NULL);
+    for (k = 0; k < 2; k++) {
+        t = clock_now();
+        for (i = 0; i < n; i++)
+            SetDIBitsToDevice(G.memdc, 0, 0, 640, 16, 0, 0, 0, 16, img,
+                              k ? (BITMAPINFO *)&cb : (BITMAPINFO *)&ib, k ? DIB_RGB_COLORS : DIB_PAL_COLORS);
+        us[k] = clock_us(t);
+    }
+    log_line("palette bench: %ld draws of 640x16 PAL8: index table %lu us each, colour table %lu us each",
+             n, us[0] / (unsigned long)n, us[1] / (unsigned long)n);
+    InvalidateRect(G.view, NULL, FALSE);
+    UpdateWindow(G.view);
+}
+
+static void palette_cmd(char *p)
+{
+    char *w = word(&p);
+    if (!w) {
+        palette_state();
+        return;
+    }
+    if (!pal_active() && lstrcmpA(w, "expect")) {
+        log_line("palette %s: skipped, no identity palette on this display", w);
+        G.skipped++;
+        return;
+    }
+    if (!lstrcmpA(w, "session")) {
+        char *k = word(&p);
+        draw_session_palette(k && !lstrcmpA(k, "identity"));
+        InvalidateRect(G.view, NULL, FALSE);
+        UpdateWindow(G.view);
+        palette_state();
+    } else if (!lstrcmpA(w, "expect")) {
+        char *k = word(&p);
+        const char *now = !pal_active() ? "off" : table_name(draw_pal8_table());
+        log_line("palette expect: %s, now %s", k ? k : "?", now);
+        if (!pal_active() && k && lstrcmpA(k, "off")) {
+            log_line("palette expect: skipped, no identity palette on this display");
+            G.skipped++;
+        } else if (!k || lstrcmpA(k, now))
+            fail("palette: not the expected PAL8 table");
+    } else if (!lstrcmpA(w, "check")) {
+        char *k = word(&p);
+        long max;
+        int table = draw_pal8_table(), strict = 0, err;
+        pc_rgb col[256];
+        if (k && !lstrcmpA(k, "index"))
+            table = PC_TABLE_INDEX;
+        else if (k && !lstrcmpA(k, "colours"))
+            table = PC_TABLE_COLOURS;
+        max = num(&p);
+        draw_session_colours(col);
+        err = pal_test_draw(table, col, &strict);
+        log_line("palette check: %s table, largest channel error %d, %d of 256 indices on their own entry (max %ld)",
+                 table_name(table), err, strict, max);
+        if (err < 0)
+            fail("palette check: not possible");
+        else if (max >= 0 && err > max)
+            fail("palette check: colours differ from the session's palette");
+    } else if (!lstrcmpA(w, "other")) {
+        char *k = word(&p);
+        if (!pal_test_other(!k ? 0 : !lstrcmpA(k, "on") ? 1 : !lstrcmpA(k, "same") ? 2 : 0, G.frame))
+            fail("palette other: not possible");
+        palette_state();
+    } else if (!lstrcmpA(w, "fallback") || !lstrcmpA(w, "halftone")) {
+        palette_reinit(!lstrcmpA(w, "fallback"));
+        palette_state();
+    } else if (!lstrcmpA(w, "lookups")) {
+        long n = num(&p), i;
+        const pc_cache *c = pal_get_cache();
+        unsigned long h0 = c->hits, m0 = c->misses, us, nl;
+        LONGLONG t;
+        int k;
+        if (n < 1)
+            n = 1;
+        t = clock_now();
+        for (i = 0; i < n; i++)
+            for (k = 0; k < 64; k++)
+                pal_color((k * 37) & 255, (k * 91) & 255, (k * 13 + 7) & 255);
+        us = clock_us(t);
+        nl = (unsigned long)n * 64UL;
+        t = clock_now();
+        for (k = 0; k < 256; k++)
+            pc_nearest(pal_entries(), k, 255 - k, (k * 7) & 255);
+        log_line("palette lookups: %lu, %lu ns each; %lu misses, %lu hits; uncached nearest search %lu ns each",
+                 nl, us * 1000UL / nl, c->misses - m0, c->hits - h0, clock_us(t) * 1000UL / 256UL);
+        if (c->misses - m0 > 64)
+            fail("palette lookups: the cache did not keep the colours");
+    } else if (!lstrcmpA(w, "bench")) {
+        long n = num(&p);
+        palette_bench(n < 1 ? 1 : n);
+    } else {
+        fail("palette: unknown subcommand");
+    }
+}
+
 static void run(char *line)
 {
     char *p = line, *cmd = word(&p);
@@ -914,6 +1110,8 @@ static void run(char *line)
                  : cur == view_arrow_cursor() ? "arrow" : "another cursor", G.hover);
         if (cur != want)
             fail("cursor: not the expected cursor");
+    } else if (!lstrcmpA(cmd, "palette")) {
+        palette_cmd(p);
     } else if (!lstrcmpA(cmd, "linkcursor")) {
         if (lstrcmpA(p, "builtin"))
             fail("linkcursor: expected builtin");

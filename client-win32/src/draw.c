@@ -10,9 +10,15 @@
  * before a GDI call, so device coordinates stay far within the 16 bits of
  * Windows 9x GDI. Fills use ExtTextOut(ETO_OPAQUE): no brushes. Text goes
  * through the library's text cursor in pieces of SWW_TEXT_PIECE characters
- * (D-077). Images are the sink's bottom-up DIBs, drawn by row slices. */
+ * (D-077). Images are the sink's bottom-up DIBs, drawn by row slices.
+ *
+ * On 256-colour palette displays (pal.c, D-108) solid colours are palette
+ * indices, and PAL8 images use an index table only while the session declared
+ * the identity palette and its correspondence is verified; otherwise the
+ * colours the session declared. Elsewhere colours are plain RGB, as before. */
 #include <string.h>
 #include "sw_win.h"
+#include "pal.h"
 
 typedef char sww_check_int[(sizeof(sw_i32) == sizeof(INT)) ? 1 : -1];
 
@@ -21,12 +27,69 @@ static struct {
     RGBQUAD pal[256];
 } bmi;
 
-static RGBQUAD pal8[256];
+static struct {
+    BITMAPINFOHEADER h;
+    WORD idx[256];
+} ibmi;     /* PAL8 through the index table (DIB_PAL_COLORS) */
 
-/* The stand-in palette of PAL8 images, as declared in HELLO (D-079). */
-const RGBQUAD *draw_palette(void)
+static RGBQUAD pal8[256];       /* the stand-in palette (D-079) */
+static RGBQUAD sess_pal[256];   /* the palette the current session declared */
+static int sess_ident;          /* it is the identity palette ... */
+static unsigned long sess_gen;  /* ... of this generation */
+
+static void to_quads(RGBQUAD *q, const pc_rgb *c)
 {
-    return pal8;
+    int i;
+    for (i = 0; i < 256; i++) {
+        q[i].rgbRed = c[i].r;
+        q[i].rgbGreen = c[i].g;
+        q[i].rgbBlue = c[i].b;
+        q[i].rgbReserved = 0;
+    }
+}
+
+/* The palette of the session's PAL8 images: the identity palette (network
+ * sessions on a palette display) or the stand-in (local fixtures, and every
+ * other case). */
+void draw_session_palette(int identity)
+{
+    sess_ident = identity && pal_active();
+    sess_gen = sess_ident ? pal_generation() : 0;
+    if (sess_ident)
+        to_quads(sess_pal, pal_entries());
+    else
+        memcpy(sess_pal, pal8, sizeof(pal8));
+}
+
+/* The PALETTE to declare in HELLO, 3 bytes per entry; makes it the session's
+ * palette. Returns 1 for the identity palette, 0 for the stand-in. */
+int draw_declare_palette(sw_u8 *rgb)
+{
+    int i;
+    draw_session_palette(1);
+    for (i = 0; i < 256; i++) {
+        rgb[3 * i] = sess_pal[i].rgbRed;
+        rgb[3 * i + 1] = sess_pal[i].rgbGreen;
+        rgb[3 * i + 2] = sess_pal[i].rgbBlue;
+    }
+    return sess_ident;
+}
+
+/* PC_TABLE_INDEX or PC_TABLE_COLOURS: how PAL8 images are drawn now. */
+int draw_pal8_table(void)
+{
+    return pc_table(sess_ident, sess_gen, pal_generation(), pal_verified());
+}
+
+/* Tests: the session's PAL8 colours. */
+void draw_session_colours(pc_rgb *out)
+{
+    int i;
+    for (i = 0; i < 256; i++) {
+        out[i].r = sess_pal[i].rgbRed;
+        out[i].g = sess_pal[i].rgbGreen;
+        out[i].b = sess_pal[i].rgbBlue;
+    }
 }
 
 /* ------------------------------------------------------------ GDI objects */
@@ -49,45 +112,19 @@ void gdi_delete(HGDIOBJ o)
 }
 
 /* The stand-in PAL8 palette of the reference client (refclient/splitweb/
- * palette.py): 10 static colors, a 6x6x6 cube, 20 grays, 10 static colors.
- * Local fixtures are generated for it; PAL8 images are drawn with it as RGB
- * colors (the identity palette is deferred, D-079). */
+ * palette.py). Local fixtures are generated for it. */
 static void make_palette(void)
 {
-    static const unsigned char lo[10][3] = {
-        { 0, 0, 0 }, { 128, 0, 0 }, { 0, 128, 0 }, { 128, 128, 0 }, { 0, 0, 128 },
-        { 128, 0, 128 }, { 0, 128, 128 }, { 192, 192, 192 }, { 192, 220, 192 }, { 166, 202, 240 } };
-    static const unsigned char hi[10][3] = {
-        { 255, 251, 240 }, { 160, 160, 164 }, { 128, 128, 128 }, { 255, 0, 0 }, { 0, 255, 0 },
-        { 255, 255, 0 }, { 0, 0, 255 }, { 255, 0, 255 }, { 0, 255, 255 }, { 255, 255, 255 } };
-    int i, n = 0, r, g, b;
-    for (i = 0; i < 10; i++, n++) {
-        pal8[n].rgbRed = lo[i][0];
-        pal8[n].rgbGreen = lo[i][1];
-        pal8[n].rgbBlue = lo[i][2];
-    }
-    for (r = 0; r < 6; r++)
-        for (g = 0; g < 6; g++)
-            for (b = 0; b < 6; b++, n++) {
-                pal8[n].rgbRed = (BYTE)(51 * r);
-                pal8[n].rgbGreen = (BYTE)(51 * g);
-                pal8[n].rgbBlue = (BYTE)(51 * b);
-            }
-    for (i = 1; i <= 20; i++, n++) {
-        BYTE v = (BYTE)((i * 512 + 21) / 42);   /* round(i * 256 / 21) */
-        pal8[n].rgbRed = pal8[n].rgbGreen = pal8[n].rgbBlue = v;
-    }
-    for (i = 0; i < 10; i++, n++) {
-        pal8[n].rgbRed = hi[i][0];
-        pal8[n].rgbGreen = hi[i][1];
-        pal8[n].rgbBlue = hi[i][2];
-    }
+    pc_rgb c[256];
+    pc_standin(c, 0);
+    to_quads(pal8, c);
 }
 
 int draw_init(void)
 {
     HDC screen = GetDC(NULL);
     unsigned long bytes;
+    int i;
     int sh = GetSystemMetrics(SM_CYSCREEN);
     G.bpp = GetDeviceCaps(screen, BITSPIXEL) * GetDeviceCaps(screen, PLANES);
     G.band_w = GetSystemMetrics(SM_CXSCREEN);
@@ -123,10 +160,20 @@ int draw_init(void)
     SetTextAlign(G.memdc, TA_BASELINE | TA_LEFT | TA_NOUPDATECP);
     SetStretchBltMode(G.memdc, COLORONCOLOR);
     make_palette();
+    memcpy(sess_pal, pal8, sizeof(pal8));
     memset(&bmi, 0, sizeof(bmi));
     bmi.h.biSize = sizeof(BITMAPINFOHEADER);
     bmi.h.biPlanes = 1;
     bmi.h.biCompression = BI_RGB;
+    memset(&ibmi, 0, sizeof(ibmi));
+    ibmi.h = bmi.h;
+    ibmi.h.biBitCount = 8;
+    ibmi.h.biClrUsed = 256;
+    for (i = 0; i < 256; i++)
+        ibmi.idx[i] = (WORD)i;
+    screen = GetDC(NULL);
+    pal_init(screen, G.memdc, 0);
+    ReleaseDC(NULL, screen);
     log_line("drawing: screen %dx%d at %d bits, band %dx%d (%lu bytes, cap %lu)",
              GetSystemMetrics(SM_CXSCREEN), sh, G.bpp, G.band_w, G.band_h,
              (unsigned long)G.band_h * bytes, G.draw_cap);
@@ -148,6 +195,7 @@ void draw_fonts_release(void)
 void draw_free(void)
 {
     draw_fonts_release();
+    pal_free();
     if (G.memdc) {
         SelectObject(G.memdc, G.font_old);
         SelectObject(G.memdc, G.band_old);
@@ -222,7 +270,7 @@ static void fill(const sw_drect *d, sw_u8 r, sw_u8 g, sw_u8 b)
     rc.top = d->y0;
     rc.right = d->x1;
     rc.bottom = d->y1;
-    SetBkColor(G.memdc, RGB(r, g, b));
+    SetBkColor(G.memdc, pal_color(r, g, b));
     ExtTextOutA(G.memdc, 0, 0, ETO_OPAQUE, &rc, "", 0, NULL);
 }
 
@@ -340,7 +388,7 @@ static void draw_text(const sw_rec *rec, sw_i32 ox, sw_i32 oy)
     G.drawn_records++;
     base = sw_sat_add(sw_fx_round(t->baseline), oy);
     SelectObject(G.memdc, wf->h);
-    SetTextColor(G.memdc, RGB(t->r, t->g, t->b));
+    SetTextColor(G.memdc, pal_color(t->r, t->g, t->b));
     rc.left = cl.x0;
     rc.top = cl.y0;
     rc.right = cl.x1;
@@ -430,6 +478,8 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
     sw_u32 stride;
     int bits;
     const sw_u8 *pix;
+    BITMAPINFO *info = (BITMAPINFO *)&bmi;
+    UINT use = DIB_RGB_COLORS;
     sw_rect_device(&b->dest, &d);
     shift(&d, ox, oy);
     if (sw_drect_empty(&d) || !clip_of(rec, ox, oy, &cl) || !sw_drect_intersect(&d, &cl, &v)) {
@@ -453,15 +503,24 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
     bmi.h.biWidth = iw;
     bmi.h.biBitCount = (WORD)bits;
     bmi.h.biClrUsed = bits == 8 ? 256 : 0;
-    if (bits == 8)
-        memcpy(bmi.pal, pal8, sizeof(pal8));
+    if (bits == 8) {
+        if (draw_pal8_table() == PC_TABLE_INDEX) {
+            info = (BITMAPINFO *)&ibmi;
+            use = DIB_PAL_COLORS;
+            G.pal8_index_draws++;
+        } else {
+            memcpy(bmi.pal, sess_pal, sizeof(sess_pal));
+            G.pal8_colour_draws++;
+        }
+    }
+    ibmi.h.biWidth = iw;
     if (dw == iw && dh == ih) {
         /* 1:1: the visible rows, as a slice of the bottom-up block */
         sw_i32 ty0 = v.y0 - d.y0, ty1 = v.y1 - d.y0;
-        bmi.h.biHeight = ty1 - ty0;
+        bmi.h.biHeight = ibmi.h.biHeight = ty1 - ty0;
         SetDIBitsToDevice(G.memdc, (int)v.x0, (int)v.y0, (DWORD)(v.x1 - v.x0), (DWORD)(ty1 - ty0),
                           (int)(v.x0 - d.x0), 0, 0, (UINT)(ty1 - ty0),
-                          pix + (sw_u32)(ih - ty1) * stride, (BITMAPINFO *)&bmi, DIB_RGB_COLORS);
+                          pix + (sw_u32)(ih - ty1) * stride, info, use);
     } else {
         /* stretched: the source rows and columns that cover the visible part,
            to their place in the destination, clipped to it */
@@ -471,13 +530,13 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
         sw_i32 ey0 = d.y0 + MulDiv(sy0, (int)dh, (int)ih), ey1 = d.y0 + MulDiv(sy1, (int)dh, (int)ih);
         if (sx1 <= sx0 || sy1 <= sy0)
             return;
-        bmi.h.biHeight = sy1 - sy0;
+        bmi.h.biHeight = ibmi.h.biHeight = sy1 - sy0;
         SetRectRgn(G.rgn, (int)(v.x0 - area->left), (int)(v.y0 - area->top),
                    (int)(v.x1 - area->left), (int)(v.y1 - area->top));
         SelectClipRgn(G.memdc, G.rgn);
         StretchDIBits(G.memdc, (int)ex0, (int)ey0, (int)(ex1 - ex0), (int)(ey1 - ey0), sx0, 0,
                       sx1 - sx0, sy1 - sy0, pix + (sw_u32)(ih - sy1) * stride,
-                      (BITMAPINFO *)&bmi, DIB_RGB_COLORS, SRCCOPY);
+                      info, use, SRCCOPY);
         SelectClipRgn(G.memdc, NULL);
     }
 }

@@ -7,8 +7,9 @@
 #                   (default 127.0.0.1; given on the command line, never stored)
 #   make package    build/pkg: the program, its INI, fixtures and scripts
 #   make check      import and instruction checks of the executable, and the
-#                   host tests of the download file-name rules and of the
-#                   connection settings checks (hosttest)
+#                   host tests of the download file-name rules, the
+#                   connection settings checks and the 8-bit palette module
+#                   against a palette display mock (hosttest)
 #   make clean
 #
 # The library is compiled with its own strict flags (-za); the backend needs
@@ -20,8 +21,10 @@ B       = build
 PYTHON ?= python3
 SW_SERVER ?= 127.0.0.1
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode
-APPSRC  = main doc view draw test net dl dlwin dlname settings cfgcheck
+APPSRC  = main doc view draw test net dl dlwin dlname settings cfgcheck pal palcore
 HOSTCC ?= cc
+# the palette host tests run with the sanitizers where the host compiler has them
+SANFL  ?= -g -fsanitize=address,undefined
 LIBFL   = -q -bt=nt -4r -fpc -ox -za -wx -we -I$(LIBDIR)/include
 APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc
 OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
@@ -30,7 +33,7 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 
 all: $(B)/SPLITWEB.EXE
 
-$(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h \
+$(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/pal.h src/palcore.h \
                    $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) $(LIBDIR)/include/splitweb.h
 	mkdir -p $(B)/obj
 	for f in $(LIBSRC); do \
@@ -62,6 +65,12 @@ hosttest:
 	$(B)/test_dlname
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror -Isrc -o $(B)/test_cfgcheck src/cfgcheck.c tests/test_cfgcheck.c
 	$(B)/test_cfgcheck
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -o $(B)/test_palcore src/palcore.c tests/test_palcore.c
+	$(B)/test_palcore
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Itests/palmock -Isrc -o $(B)/test_pal \
+	    src/pal.c src/palcore.c tests/palmock/palmock.c tests/test_pal.c
+	$(B)/test_pal > $(B)/test_pal.log || { cat $(B)/test_pal.log; exit 1; }
+	tail -1 $(B)/test_pal.log
 
 clean:
 	rm -rf $(B)

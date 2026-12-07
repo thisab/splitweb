@@ -751,6 +751,34 @@ def main():
         "type https://scene.invalid/rects", "status No local fixture for https://scene.invalid/rects",
         "type scene.invalid/rects?a=1#b", "status No local fixture for scene.invalid/rects?a=1#b",
         "quit"]
+    # TP: the 8-bit identity palette (D-108), for a 256-colour display; on other
+    # displays the palette commands are skipped and "palette expect off" holds
+    scripts["TP.TXT"] = [
+        "info", f"size {VW} {VH}", "mem start", "shadow", "sleep 300",
+        # the state after start-up, then an explicit activation (WM_QUERYNEWPALETTE)
+        "palette", "palette other off", "sleep 300",
+        "palette session identity", "palette expect index",
+        "palette check auto 0", "palette check colours 0",
+        # local fixtures (stand-in palette): colour table, window = rendering
+        "go http://scene.invalid/images-pal8", "palette expect colours", "compare",
+        "go http://scene.invalid/page", "compare",
+        # the index table on a document (its pixels are the stand-in's indices:
+        # this checks the path and the copy to the window, not the colours)
+        "go http://scene.invalid/images-pal8", "palette session identity", "paint 3",
+        "palette expect index", "compare", "palette",
+        "palette lookups 100", "palette bench 50",
+        # another window realizes other colours: background, colour table
+        "palette other on", "sleep 300", "palette expect colours", "palette check auto -1",
+        "palette check index -1", "compare",
+        "palette other off", "sleep 300", "palette expect index", "palette check auto 0", "compare",
+        # the same colours in another order: still exact
+        "palette other same", "sleep 300", "palette", "palette check auto 0",
+        "palette other off", "sleep 300", "palette expect index",
+        # a new palette generation: the old session's indices are not trusted
+        "palette fallback", "palette expect colours", "palette check auto -1", "palette check index -1",
+        "palette session identity", "palette expect index", "palette check auto 0",
+        "palette halftone", "palette session identity", "palette expect index", "palette check auto 0",
+        "mem palette", "cycle 5 http://scene.invalid/images-pal8", "palette", "mem end", "quit"]
     for name, lines in scripts.items():
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     ini = ["[fixtures]"] + [f"f{i + 1}={u} {f}" for i, (u, f) in enumerate(fixtures)]

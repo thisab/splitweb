@@ -491,7 +491,7 @@ static void send_hello(void)
     int nf = 0;
     sw_u8 fmt[1];
     sw_u8 rgb[3 * 256];
-    int pal8 = G.prof->mib <= 2 || G.bpp <= 8, i;
+    int pal8 = G.prof->mib <= 2 || G.bpp <= 8, i, ident = 0;
     v.dwOSVersionInfoSize = sizeof(v);
     if (GetVersionExA(&v) && v.dwPlatformId == VER_PLATFORM_WIN32_WINDOWS)
         plat = v.dwMinorVersion >= 90 ? "windows-me" : v.dwMinorVersion >= 10 ? "windows-98" : "windows-95";
@@ -504,13 +504,12 @@ static void send_hello(void)
     fmt[0] = (sw_u8)(pal8 ? SW_PF_PAL8 : SW_PF_RGB555);
     sw_tlv_pixel_formats(&w, fmt, 1);
     if (pal8) {
-        const RGBQUAD *p = draw_palette();
-        for (i = 0; i < 256; i++) {
-            rgb[3 * i] = p[i].rgbRed;
-            rgb[3 * i + 1] = p[i].rgbGreen;
-            rgb[3 * i + 2] = p[i].rgbBlue;
-        }
+        /* the realized identity palette on a palette display, else the
+           stand-in (D-108) */
+        ident = draw_declare_palette(rgb);
         sw_tlv_palette(&w, rgb, 256);
+    } else {
+        draw_session_palette(0);
     }
     sw_tlv_charsets(&w, &cs, 1);
     sw_tlv_limits(&w, (sw_u32)G.prof->max_message, (sw_u32)(G.prof->cache_kib * 1024UL),
@@ -524,7 +523,7 @@ static void send_hello(void)
     sw_w_frame_end(&w);
     G.s->dec.prm.offered = offer;       /* HELLO_ACK is checked against it */
     log_line("network: protocol 1.%u; HELLO, viewport %ux%u, %s, max_message %lu, image_cache %lu, document_budget %lu, %d faces",
-             (unsigned)G.s->dec.minor, (unsigned)hello_w, (unsigned)hello_h, pal8 ? "PAL8 (stand-in palette)" : "RGB555",
+             (unsigned)G.s->dec.minor, (unsigned)hello_w, (unsigned)hello_h, pal8 ? (ident ? "PAL8 (identity palette)" : "PAL8 (stand-in palette)") : "RGB555",
              G.prof->max_message, G.prof->cache_kib * 1024UL, doc_budget_units(), G.faces);
     out_end(&w, "HELLO");
 }

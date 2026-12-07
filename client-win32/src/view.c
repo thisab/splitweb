@@ -10,6 +10,7 @@
  * baseline that ScrollWindowEx will be checked against. */
 #include <string.h>
 #include "sw_win.h"
+#include "pal.h"
 
 #ifndef WM_MOUSEWHEEL
 #define WM_MOUSEWHEEL 0x020A
@@ -441,9 +442,11 @@ static void paint(HWND h)
         RECT r[PAINT_RECTS];
     } rd;
     DWORD n = 0;
+    HPALETTE old_pal;
     if (GetUpdateRgn(h, G.rgn, FALSE) == COMPLEXREGION)
         n = GetRegionData(G.rgn, sizeof(rd), (RGNDATA *)&rd);
     BeginPaint(h, &ps);
+    old_pal = pal_paint_begin(ps.hdc);
     G.paints++;
     G.drawn_records = G.culled_records = G.text_pieces = G.bands = 0;
     if (n && rd.rdh.iType == RDH_RECTANGLES && rd.rdh.nCount > 1 && rd.rdh.nCount <= PAINT_RECTS) {
@@ -457,6 +460,7 @@ static void paint(HWND h)
     } else if (ps.rcPaint.right > ps.rcPaint.left && ps.rcPaint.bottom > ps.rcPaint.top) {
         draw_paint(ps.hdc, &ps.rcPaint);
     }
+    pal_paint_end(ps.hdc, old_pal);
     EndPaint(h, &ps);
 }
 

@@ -8,9 +8,10 @@
 
 #include <windows.h>
 #include "splitweb.h"
+#include "palcore.h"
 
 #define SWW_NAME    "Splitweb"
-#define SWW_VERSION "0.3-2.5cC"
+#define SWW_VERSION "0.3-2.5e"
 
 #define WM_APP_FEED   (WM_APP + 1)   /* read and decode the next piece of input */
 #define WM_APP_SCRIPT (WM_APP + 2)   /* run the next test-script command */
@@ -160,6 +161,7 @@ typedef struct sww_app {
 
     /* counters of the last paint */
     unsigned long drawn_records, culled_records, text_pieces, bands;
+    unsigned long pal8_index_draws, pal8_colour_draws; /* PAL8 images drawn, by table (D-108) */
     unsigned long paints; /* WM_PAINT messages of the viewport since the start */
     int errors;                 /* test failures */
     int skipped;                /* checks not possible on this machine */
@@ -279,7 +281,10 @@ void draw_fonts_release(void);
 void draw_area(const RECT *r);
 void draw_paint(HDC hdc, const RECT *r);
 int draw_rec_rows(const sw_rec *rec, sw_i32 *top, sw_i32 *bottom);
-const RGBQUAD *draw_palette(void);
+void draw_session_palette(int identity);
+int draw_declare_palette(sw_u8 *rgb);
+int draw_pal8_table(void);
+void draw_session_colours(pc_rgb *out);
 HGDIOBJ gdi_new(HGDIOBJ o);
 void gdi_delete(HGDIOBJ o);
 

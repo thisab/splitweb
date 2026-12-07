@@ -50,13 +50,15 @@ WIN95 = {
         GetSystemMetrics SetRect SystemParametersInfoA GetWindowRect GetFocus GetWindowTextA GetWindowTextLengthA IntersectRect InvalidateRect IsDialogMessageA IsIconic IsWindowEnabled IsWindowVisible KillTimer
         LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
         RegisterClassA ReleaseDC ScrollDC ScrollWindowEx SendMessageA SetFocus SetCursorPos SetScrollInfo SetTimer
-        SetWindowLongA SetWindowPos SetWindowTextA ShowWindow TranslateAcceleratorA
+        SetForegroundWindow SetWindowLongA SetWindowPos SetWindowTextA ShowWindow TranslateAcceleratorA
         TranslateMessage UpdateWindow wvsprintfA wsprintfA
     """,
     "GDI32.DLL": """
-        BitBlt CreateCompatibleBitmap CreateCompatibleDC CreateFontA CreateRectRgn DeleteDC
-        DeleteObject EnumFontFamiliesA ExtTextOutA GetDIBits GetDeviceCaps GetPixel GetRegionData GetStockObject
-        GetTextExtentPoint32A GetTextMetricsA SelectClipRgn SelectObject SetBkColor SetBkMode
+        BitBlt CreateCompatibleBitmap CreateCompatibleDC CreateFontA CreatePalette CreateRectRgn DeleteDC
+        DeleteObject EnumFontFamiliesA ExtTextOutA GetBitmapBits GetDIBits GetDeviceCaps GetPaletteEntries
+        GetPixel GetRegionData GetStockObject GetSystemPaletteEntries
+        GetTextExtentPoint32A GetTextMetricsA RealizePalette SelectClipRgn SelectObject SelectPalette
+        SetBkColor SetBkMode
         SetDIBitsToDevice SetPixel SetRectRgn SetStretchBltMode SetTextAlign SetTextColor
         SetViewportOrgEx StretchDIBits
     """,
@@ -76,6 +78,15 @@ WSOCK32_DYNAMIC = set("""
 # first needed and resolves GetSaveFileNameA, present in the COMDLG32.DLL of Windows 95
 # (OPENFILENAME given with its Windows 95 size).
 COMDLG32_DYNAMIC = {"GetSaveFileNameA"}
+
+# Palette functions (src/pal.c, D-108). CreatePalette, GetPaletteEntries,
+# GetSystemPaletteEntries, RealizePalette, SelectPalette and GetBitmapBits were already
+# in the 16-bit GDI of Windows 3.x and are in the Win32 GDI of Windows 95;
+# SetForegroundWindow (test mode only) is in the Windows 95 USER32.
+# CreateHalftonePalette is not imported: it is resolved in GDI32.DLL with
+# GetProcAddress, and the stand-in layout is used where it is missing (Windows 95:
+# not verified on hardware).
+GDI32_DYNAMIC = {"CreateHalftonePalette"}
 
 # Exported by Windows 9x KERNEL32 but not implemented there (they fail). Imported by
 # the OpenWatcom C runtime, not called by this program; the same runtime, with the same
@@ -171,6 +182,12 @@ def main():
         ok = False
     else:
         print(f"COMDLG32.DLL (loaded at run time): {' '.join(sorted(COMDLG32_DYNAMIC))}")
+    missing = [f for f in sorted(GDI32_DYNAMIC) if b"\0" + f.encode() + b"\0" not in data]
+    if b"GDI32.DLL\0" not in data or missing:
+        print("FAIL: the dynamically resolved GDI functions differ from the list:", missing)
+        ok = False
+    else:
+        print(f"GDI32.DLL (resolved at run time): {' '.join(sorted(GDI32_DYNAMIC))}")
     lines = disassemble(path)
     tables = jump_tables(lines)
     if tables:

@@ -20,6 +20,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include "sw_win.h"
+#include "pal.h"
 
 sww_app G;
 
@@ -455,6 +456,24 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             G.errors++;
             DestroyWindow(h);
         }
+        return 0;
+    case WM_QUERYNEWPALETTE:
+        /* activated: the identity palette in the foreground, verified, and
+           the viewport repainted with the table it allows (D-108) */
+        if (!pal_active())
+            break;
+        pal_realize(G.view ? G.view : h, 1);
+        if (G.view)
+            InvalidateRect(G.view, NULL, FALSE);
+        return TRUE;
+    case WM_PALETTECHANGED:
+        /* another window changed the system palette: realize in the
+           background; the probe decides between index and colour tables */
+        if (!pal_active() || (HWND)w == h || (HWND)w == G.view)
+            break;
+        pal_realize(G.view ? G.view : h, 0);
+        if (G.view)
+            InvalidateRect(G.view, NULL, FALSE);
         return 0;
     case WM_DESTROY:
         PostQuitMessage(0);

@@ -3484,3 +3484,82 @@ The candidate is not frozen. The freeze is checkpoint 1.2-F.
 **Rationale.**
 - Every rule keeps the negotiated semantics exact, or ends the session.
 - No valid 1.0 or 1.1 stream changes meaning.
+
+## D-108 · 2026-12-07 · Win32 client: 8-bit identity palette, verified index tables and palette colours (2.5e)
+
+**Context.**
+- At 256 colours the client declared the stand-in palette (D-079) and realized none,
+  so its images and solid colours showed only the 20 static colours.
+- The mask study measured the remedy on the Pentium 233 (MASK_STUDY.md §13, D-104):
+  - an identity palette gives index `i` on system entry `i`;
+  - PAL8 through an index table is exact and the fastest 8-bit path;
+  - an index table shows wrong colours when the indices are interpreted against a palette
+    other than the one they were declared for, while a colour table stays exact;
+  - `GetNearestPaletteIndex` costs 68 µs per call.
+- Checkpoint 2.5e was authorized with no protocol change.
+
+**Decision.**
+
+**Palette.**
+- On a 256-colour palette display, the client builds its identity palette from the
+  halftone palette's entries (`CreateHalftonePalette`, resolved at run time).
+- Where that function or its 256 entries are missing, it uses the stand-in layout.
+- In both cases the system's 20 static colours sit at the ends, and the middle 236
+  entries are `PC_NOCOLLAPSE`.
+- The colours are fixed when the palette is created and do not depend on the foreground
+  window at the time.
+- In network mode, HELLO declares them as PALETTE.
+
+**Guaranteed correspondence.** After every realization, a probe draws indices 0–255
+through the index table into a bitmap of the screen's format, reads it back raw, and
+compares the system colour of every pixel with the declared colour. The correspondence
+is guaranteed only while all 256 match.
+
+**Table choice.** PAL8 images use `DIB_PAL_COLORS` only when:
+- the session declared the identity palette;
+- the palette is still the generation it declared;
+- the last probe passed.
+
+Otherwise they use `DIB_RGB_COLORS` with the session's declared colours.
+
+**Activation and palette changes:**
+- `WM_QUERYNEWPALETTE` realizes in the foreground, probes and repaints.
+- `WM_PALETTECHANGED` from another window realizes in the background, probes and
+  repaints.
+- Paints select and realize the palette in their DC.
+
+**Solid colours.**
+- At 8 bits, fills, borders and text use `PALETTEINDEX` of the nearest entry. The
+  client finds the entry with its own search and caches the result per colour.
+- The cache is reset when the palette is created again. Realization does not change
+  the logical entries, so it does not invalidate the cache.
+
+**Other displays.** Nothing changes: plain `RGB` colours, with the stand-in palette and a
+colour table when PAL8 is chosen.
+
+**Tests.**
+- Portable rules (`palcore.c`) and the Win32 module (`pal.c`) are tested on the host. The
+  Win32 module runs against a palette display mock that models foreground and
+  background realization.
+- The hardware script `TP.TXT` runs at 256 colours only after the operator sets that
+  display mode.
+
+**Alternatives.**
+- **Building the identity palette from the system palette after realizing the halftone
+  palette,** as the study did: correct only if the window is in the foreground at that
+  moment.
+- **Trusting the realization without a probe:** relies on undocumented driver
+  behaviour.
+- **Requiring the exact system slot** (index `i` on entry `i`): would reject correct
+  mappings to a duplicate colour.
+- **`GetNearestPaletteIndex` per lookup:** costs 68 µs a call. `PALETTERGB` brushes and
+  colours were also measured slower than `PALETTEINDEX` (MASK_STUDY.md §13).
+- **Invalidating the cache on every palette message:** needless, since the logical
+  palette is unchanged.
+
+**Rationale.**
+- The probe turns the guarantee into a measurement made on the running system.
+- The generation rule covers the one measured hazard: indices interpreted against a
+  different palette.
+- The colour table is exact whenever the declared colours are on screen, and otherwise
+  gives the nearest available colours.
