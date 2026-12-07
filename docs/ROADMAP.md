@@ -14,7 +14,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
-| 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108); 16-bit regression passed; 256-colour run: 2 failures and a background-remap finding, under review |
+| 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-109); 16-bit regression passed; second 256-colour run: background remap still not effective, RGB555 compare cause not established; under review |
 | 1.2 | Protocol 1.2: scroll position and coverage masks (checkpoints below) | specification candidate accepted in principle, not frozen (`docs/m2/PROTOCOL_1_2.md`, D-106, D-107); only 2.5e authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
@@ -235,7 +235,7 @@ proposes revised constants if the model is far from reality.
 target, and the minimal client shows the synthetic documents and the reference sites
 (captured streams) on the test machine, with measurements recorded.
 
-### 2.5e: 8-bit palette management in the Win32 client (implemented, host-validated; 256-colour hardware run pending)
+### 2.5e: 8-bit palette management in the Win32 client (implemented; 256-colour validation failed, under review)
 
 A production-client correction, separate from the mask work, that needs no protocol
 change (D-104, D-105; measured in `docs/m2/MASK_STUDY.md` §13). Before it, the client
@@ -246,30 +246,51 @@ colours therefore showed only the 20 static colours.
 - **Host:** `make check` passes, with the palette tests against a palette display mock.
 - **Hardware, 16 bits:** the direct-colour regression `TR.TXT` passed on the Pentium
   233 (`docs/BENCHMARKS.md`).
-- **Hardware, 256 colours:** `TP.TXT` ran once (`docs/BENCHMARKS.md`).
-  - Correspondence, foreground accuracy, the generation rule, activation, timings,
-    cache reuse, notification counts and GDI balance passed.
-  - Two checks failed, and one finding needs a correction. Open items, to review:
-    - **Background remap: corrected on the host (D-109).** After another window's
-      foreground realization, the background realization had kept the identity mapping,
-      so both tables showed foreign colours.
-      - `UnrealizeObject` now precedes every background realization.
-      - The mock models the observed behaviour.
-      - A new test command, `palette nearest`, fails if an index stays on its own entry
-        although a closer colour exists.
-      - The hardware confirmation is pending.
-    - **RGB images at 256 colours: diagnosis prepared, cause not established yet.**
-      Network mode requests PAL8 at 8 bits, so this affects local RGB fixtures and the
-      compare method. Two report-only commands run before the unchanged compare:
-      - `palette rgbdiag`: an RGB555 gradient drawn whole against 16-row slices, two
-        parts split at several rows, and the whole image moved; it also checks whether
-        each pixel is its source's nearest system colour;
-      - `palette seams`: the document's rows drawn as one area against two, as when a
-        scroll exposes a strip.
+- **Hardware, 256 colours:** `TP.TXT` ran twice, once before and once after the D-109
+  corrections (`docs/BENCHMARKS.md`).
+  - Passed in both runs: correspondence, foreground accuracy, the generation rule,
+    activation and restoration of the exact colours, timings, cache reuse, notification
+    counts (no redundant cycles) and GDI balance. The test helper fix (D-109) works.
+  - Open items, to review (nothing changed after the second run):
+    - **Background remap: D-109 not effective on Windows 98.** With `UnrealizeObject`
+      before the background realization, every index still stayed on its own system
+      entry. 234 of 256 indices were stale (236 with a rearranged palette), and the
+      background realization took about 30 ms instead of 0.33 ms. The cause is not
+      established. Candidates:
+      - the realization in the band's memory DC after the window's realization keeps
+        or re-imposes the identity mapping;
+      - Windows 98 keeps the mapping per DC, not per palette.
 
-      The validation criterion is not changed.
-    - **Test helper: fixed.** `palette other same` now always passes the module's
-      instance handle. The mock now requires it, and that case is repeated in TP.
+      Proposed diagnosis (test code only, one job, needs approval): probe after the
+      background realization in a fresh memory DC, after reselecting the palette, and
+      with a newly created copy of the palette.
+
+      If no mapping by GDI works, a client-side remap is possible. While the probe
+      shows every index on its own entry, the client would:
+      - choose for each declared colour the nearest current system entry (one search
+        per `WM_PALETTECHANGED`, about 256 × 51 µs, roughly 13 ms);
+      - draw PAL8 through that index table;
+      - draw solid colours with `PALETTEINDEX` of those entries.
+
+      This is a design proposal, not decided.
+    - **RGB images at 256 colours: cause not established.** Measured:
+      - GDI's conversion is deterministic and independent of slicing, split rows and
+        position; it is not a pure nearest-colour search;
+      - the renderer has no seams;
+      - so neither position-dependent dithering nor scrolling is involved.
+
+      The window copy written at paint time differs from a fresh offscreen rendering
+      (33 669 pixels, the same in both runs). The candidates are the palette state at
+      paint time and the shadow round trip, both on the comparison side.
+
+      Proposed diagnosis (test code only, needs approval):
+      - a full repaint immediately before the compare;
+      - a shadow round-trip check (band → shadow → band against the band);
+      - raw 8-bit index read-back of both sides, recording the differing index pairs.
+
+      The compare criterion is unchanged.
+  - The manual-net package keeps the executable of the first run (`897928c1…`); it is
+    not updated while the validation fails.
 
 **Known limitation: display changes during a session.**
 - The band, the bit depth and the palette are chosen once at start-up. A change of

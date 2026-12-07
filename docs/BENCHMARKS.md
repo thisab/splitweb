@@ -1365,3 +1365,71 @@ Run: one W9xRunner job, script `TP.TXT`, same executable as the 16-bit regressio
      mapping.
    - The probe detected the loss correctly. The host mock assumed a remap and does not
      reproduce this behaviour.
+
+### 256 colours, second run (D-109 executable), Pentium 233, Windows 98 Lite
+
+Run: one W9xRunner job, script `TP.TXT` with the RGB diagnostics, client 0.3-2.5e
+with the D-109 corrections (exe SHA-256 `97d282ebcd4fcdd3…`).
+- About 330 KB copied, only the log collected (17.5 KB), no screenshots.
+- 7.1 s, exit 1: **`RESULT: FAILED`, 5 errors**. Not retried, per the storage
+  restrictions.
+- Display unchanged: 1024×768, 256 colours.
+
+**Passed:**
+
+| Check | Result |
+|---|---|
+| Identity palette, foreground | 256 of 256 system entries equal, 256 indices show their colour, 256 on their own entry; index and colour tables exact (error 0) |
+| Realization with 256-index verification, foreground | mean 340 µs (largest 590); verification alone mean 258 µs (largest 364) |
+| Colour lookups | cold 51.0 µs each (64 colours), cached 0.275 µs each; 64 misses then 6 400 hits |
+| PAL8 drawing, 640×16 | index table 218 µs, colour table 227 µs per draw |
+| Full repaint, PAL8 document, index table | 37.5 ms (640×400) |
+| PAL8 fixture, both tables; window after each palette change | window (shadow) identical to the offscreen rendering (4 compares, one of them during another window's palette) |
+| Quiet interval, 500 ms | 0 palette messages, 0 realizations, 0 paints |
+| Another window realizes a palette (other colours, and the same colours in another order) | each time 1 `WM_PALETTECHANGED`, 1 background realization, 1 viewport paint; the probe found 20 of 256 indices correct and selected the colour table |
+| Activation (`WM_QUERYNEWPALETTE`), twice | 11.5 ms and 14.5 ms including the foreground realization (234 and 236 entries mapped) and the verification; repaint 36.3 and 33.8 ms; exact colours restored (error 0, index table) |
+| After each activation | 1 realization and 1 paint; the `WM_PALETTECHANGED` caused by this program ignored; no further cycles |
+| New palette generation (stand-in layout) | old session: colour table (error 25: nearest colours; the index table would give 255); new session: index table, error 0 |
+| Test helper `palette other same` | the window is created on the second use (D-109 fix confirmed) |
+| Resources | heap back to 0 after the open/release cycles; GDI objects live 7 before and after; exit heap 0, GDI 0 (peak 19) |
+
+**Failures:**
+
+1. **Background remap (D-109) not effective.** With `UnrealizeObject` before the
+   background realization, the result was the same as without it:
+   - 20 of 256 indices showed their colour, all 256 still on their own system entry;
+   - `palette nearest` (colour table and index table): 22 of 256 indices showed the
+     nearest system colour, 234 stale; after the rearranged palette, 20 nearest, 236
+     stale;
+   - with the same colours in another order, the colour table gave a largest channel
+     error of 255, although every declared colour was present in the system palette;
+   - the background realization with verification now takes 29.8 ms on average
+     (largest 30.1 ms), against 329 µs without `UnrealizeObject` in the first run. The
+     verification alone stayed at 265 µs.
+
+   Restoration on reactivation is unaffected. The cause of the kept mapping is not
+   established (see ROADMAP 2.5e).
+2. **The page fixture's compare differed again in 33 669 pixels** (first at 0,64), the
+   same count as in the first run.
+
+**RGB555 diagnosis** (report only; the compare criterion is unchanged):
+- **Slicing:** an RGB555 gradient (192×96) drawn in 16-row slices, and split in two at
+  rows 1, 7, 16, 37 and 64, gave 0 different pixels from one call.
+- **Position:** the whole image moved by 1, 2, 3, 4, 8 and 16 rows or columns gave 0
+  different pixels.
+- **Mapping:** GDI's conversion is not a pure nearest-colour search: 3 188 of 18 432
+  pixels were not the nearest system colour of their source; 86 distinct indices were
+  used.
+- **Renderer seams:** the page's rows drawn as one area and as two (rows 0–95, 128–223
+  and 256–351, split at +1, +16 and +37) gave 0 different pixels.
+
+Conclusions so far:
+- The RGB-to-palette conversion is deterministic and does not depend on band
+  boundaries, slices or position. That rules out position- or slice-dependent
+  dithering, and it means scrolling is not affected by it.
+- The renderer draws the same pixels however an area is divided.
+- The window copy (shadow) was written at paint time and differs from a fresh offscreen
+  rendering. The remaining candidates are the palette state at paint time, or the
+  shadow round trip (band → shadow → band). That is, the comparison methodology rather
+  than GDI dithering or the renderer. **Not established**; a further diagnosis is
+  proposed in ROADMAP 2.5e.

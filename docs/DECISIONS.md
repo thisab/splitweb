@@ -3601,3 +3601,11 @@ checks for stale indices.
 **Rationale.** `UnrealizeObject` is the documented way to make a palette be mapped again
 as if never realized. It is in the GDI of Windows 3.x and Windows 95, and costs one call
 per palette change.
+
+**Outcome (hardware, 2026-12-07).**
+- On the Pentium 233 with Windows 98 Lite, `UnrealizeObject` before the background
+  realization did not change the mapping: every index stayed on its own system entry,
+  and 234 of 256 indices were stale.
+- The background realization took about 30 ms instead of 0.33 ms.
+- The test-helper correction and the restoration on reactivation were confirmed.
+- The remap requirement above stands; the mechanism is open (ROADMAP 2.5e).
