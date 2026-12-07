@@ -1222,3 +1222,44 @@ Details: `docs/m2/MASK_STUDY.md` §11, and the architecture across depths in §1
   - bands of 10 240 bytes;
   - heap peak 682 KB;
   - at most 14 GDI objects alive, none left at exit.
+
+## Study 3.4a.5: palettes, PAL8 and brush colours at 8 bits (D-104), 2026-12-07
+
+**Program and run:**
+- `MASKPAL.EXE` (`spikes/m2/maskbench/palbench.c`), with the same `MASKS.PAK`, page and
+  16-row bands as 3.4a.4;
+- the Pentium 233 at 256 colours;
+- one W9xRunner job, 27 s, exit code 0, one 7 KB summary, 0 validation failures.
+
+Details: `docs/m2/MASK_STUDY.md` §13.
+
+µs per band, totals (median of 3 passes):
+
+| | none (the client today) | identity palette realized |
+|---|---|---|
+| empty band | 641 | 643 |
+| RGB555 | 1 170 | 1 188 |
+| PAL8, colour table | 1 051 (stand-in) | 977 (identity), 1 056 (stand-in) |
+| PAL8, index table | – | 916 |
+| 1-bpp, palette brush | – | 1 476–1 485 |
+| 1-bpp, 8-bit DIB band | – | 1 687 |
+
+- **Storage of the workload** (12 items):
+  - RGB555 196 616 bytes of data, PAL8 98 484, 1-bpp 12 940, 2-bpp 24 960;
+  - wire bytes within 1 % of the data;
+  - PALETTE 776 bytes once.
+- **Colour.**
+  - With no palette realized, images show only the 20 static colours (errors up to
+    102–111).
+  - With the identity palette, PAL8 is exact and RGB555 within 33.
+  - Palette brushes give exact, uniform 1-bpp colour. Plain brushes are dithered.
+- **Palette steps:**
+  - first realization 25–29 ms; steady state 10 µs;
+  - `GetNearestPaletteIndex` 68 µs per call.
+- **Resources:**
+  - heap peak 669 KB;
+  - at most 12 GDI objects alive, none left at exit.
+
+**16 bits:** a brush colour test is prepared in the same executable, not run (§14 of the
+study).
+

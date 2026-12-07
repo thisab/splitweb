@@ -3,7 +3,9 @@
 Status: **plan approved (2026-12-07); checkpoints 3.1 (D-096), 3.2 (D-097) and 3.3
 (D-098) accepted.** Before 3.4: feasibility study 3.4a (accepted) and its repeat on the
 Pentium 233, 3.4a.2 and its band-format follow-up 3.4a.3 (accepted), and the display-depth
-study 3.4a.4 (16 bits accepted, D-102; 8 bits done, D-103, awaiting review); see 4.6. Section 4 records architectural candidates for
+study 3.4a.4 (16 bits accepted, D-102; 8 bits accepted in principle, D-103), and
+3.4a.5 (palettes, PAL8 and brush colours at 8 bits done, D-104, awaiting review; the
+16-bit brush test prepared); see 4.6. Section 4 records architectural candidates for
 3.4 (investigation only). No protocol change has been made. Each checkpoint below needs its own authorization. The
 scroll-position protocol proposal is in `SCROLL_PROPOSAL.md`.
 
@@ -479,6 +481,24 @@ MASK_STUDY.md §10–12).
   §12. It covers the negotiated feature, 1-bpp mandatory, 2-bpp only for
   direct-colour displays in their detected format, and GDI/DIB bands in the display's
   format.
+
+**3.4a.5 (2026-12-07, 8 bits done, awaiting review): palettes, PAL8 and brush colours**
+(D-104; MASK_STUDY.md §13–14).
+- **The identity palette of D-035 works on this system.** Index `i` lands on system
+  entry `i` exactly. Realization costs about 25 ms, once per activation.
+- **PAL8 against RGB555** at 8 bits, with the same content: PAL8 is half the bytes and
+  23 % faster per band with an index table (0.92 against 1.19 ms), and exact in colour.
+  - An index table is right only while the image's palette is the realized one.
+  - A colour table stays exact when it is not, at 0.06 ms more per band.
+- **The client today realizes no palette.** At 8 bits its RGB555 and PAL8 images come
+  out in the 20 static colours (errors up to 102–111). This is a known gap of the
+  identity palette deferred in D-079, not changed here.
+- **1-bpp needs a palette brush at 8 bits** (`PALETTEINDEX` or `PALETTERGB`): exact and
+  uniform on the compatible bitmap, 1.48 ms per band.
+  - Plain brushes are dithered, even of an exact palette colour.
+  - The 8-bit DIB band of D-103 is exact too but 0.2 ms slower, and is replaced.
+- **The 16-bit brush colour test** is prepared in the same executable. It runs after the
+  operator sets the display back to 16 bits.
 
 Checkpoint 3.4 itself (specification, extraction pass, client integration) is not
 started. The protocol extension is not implemented.

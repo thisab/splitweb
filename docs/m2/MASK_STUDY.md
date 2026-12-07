@@ -797,13 +797,23 @@ implemented):
    - **24 and 32 bits:** a DIB band in the display's format, with 2-bpp composed in
      software and 1-bpp drawn by GDI.
    - **16 bits:** a DIB band in the detected 5-6-5 or 5-5-5 format.
-   - **8 bits:** an 8-bit DIB band whose colour table is the palette the window
-     realizes, with 1-bpp drawn by GDI against it. This is the only measured path that
-     gives uniform, accurate colour. No intermediate band of another depth.
-5. **The 1-bpp colour is a colour the band can show exactly**, chosen by the client
-   (nearest entry of its palette, or the colour packed to the band's format). A plain
-   brush of an arbitrary colour is not relied on at 16 or 8 bits.
-6. **Not included:**
+   - **8 bits:** the compatible bitmap with the client's identity palette realized,
+     and 1-bpp drawn with a palette-index or palette-RGB brush (§13, which replaces the
+     8-bit DIB band first recommended here from §11). No intermediate band of another
+     depth.
+5. **The 1-bpp colour is a colour the band can show exactly**, chosen by the client:
+   - at 8 bits, a `PALETTERGB` brush, or a `PALETTEINDEX` brush with the index looked
+     up once and cached (§13);
+   - at 16 bits, the colour packed to the band's format (to be confirmed by §14).
+
+   A plain brush is not relied on at 16 or 8 bits. At 8 bits it is dithered even for
+   an exact palette colour.
+6. **PAL8 for palette displays** (§13), outside the mask feature and already in the
+   protocol:
+   - the client realizes its identity palette and declares it;
+   - it draws PAL8 with a colour table while its palette may not be the realized one,
+     and an index table only while it is.
+7. **Not included:**
    - 4-bpp;
    - dithered masks;
    - inferred masks;
@@ -812,10 +822,198 @@ implemented):
    - a software renderer;
    - a fixed 32-bit composition format.
 
-**Open before the specification** (each a short, single-job measurement if approved):
-- PAL8 against RGB555 drawing at 8 bits, with the identity palette;
-- the 1-bpp colour selection at 16 bits (nearest or packed colour against a plain brush);
-- 8 bits with a palette-index brush on the compatible bitmap, which could be faster
-  than the 8-bit DIB band if uniform;
-- a 5-5-5 display;
-- Windows 95 and the 486 baseline.
+**Open before the specification:**
+- PAL8 against RGB555 at 8 bits, and palette-index brushes: measured (§13);
+- the 1-bpp colour selection at 16 bits: prepared (§14), not run;
+- a 5-5-5 display, Windows 95 and the 486 baseline: deferred.
+
+## 13. Palettes, PAL8 and brush colours at 8 bits (3.4a.5)
+
+**Program and run:**
+- `MASKPAL.EXE` (`spikes/m2/maskbench/palbench.c`, 47 KB, sha256 `c3c360b8…`);
+- the same `MASKS.PAK`, page and 16-row bands as §10–11;
+- the Pentium 233 still at 256 colours;
+- one W9xRunner job: 27 s, exit code 0, one 7 KB summary, 0 validation failures;
+- the program's window was the foreground window (`SetForegroundWindow` reported
+  failure, but `GetForegroundWindow` returned the window).
+
+**Equivalent content.** The PAL8 images are made in memory from the RGB555 items, by
+the server's rule (exact nearest palette entry, first on ties). There are two sets:
+- one for the client's stand-in palette (D-079, what it declares today);
+- one for the identity palette the program builds.
+
+They carry the same pixels as the RGB555 items, so differences are the format's.
+
+**Palette states:**
+- **none:** the window's default palette, as the Win32 client draws today. The client
+  realizes no palette.
+- **id:** the identity palette of `docs/clients/win32.md`, realized in the window and the
+  band.
+- **shift** (validation only): the same colours with entries 10–245 in reverse order.
+  It is realized after the image was made, so the image's palette is no longer the
+  realized one.
+
+### Palette steps
+
+| Step | Time |
+|---|---|
+| `CreateHalftonePalette` | 0.20 ms |
+| halftone selected and realized in the window (256 entries mapped) | 28.7 ms |
+| `GetSystemPaletteEntries` | 139 µs |
+| identity palette created (`CreatePalette`) | 211 µs |
+| identity selected and realized (256 entries mapped) | 25.2 ms |
+| `RealizePalette` again, steady state (20 calls) | median 10 µs, largest 59 µs |
+| `GetNearestPaletteIndex` | 67.7 µs per call |
+
+- After realization the system palette holds all 256 identity entries as sent, with no
+  repeated colour.
+- A row of indices 0–255 lands on system entries 0–255 exactly. This holds both with
+  `DIB_PAL_COLORS` and with `DIB_RGB_COLORS` and the identity colours. D-035's procedure
+  works on this system and driver (Windows 98; Windows 95 unverified).
+- The stand-in palette differs little from the identity one: the largest channel error
+  is 51, the mean 1.0.
+- A realization that changes the system palette costs about 25–29 ms. It happens when
+  the window activates, not per frame.
+- `GetNearestPaletteIndex` is slow on this machine (68 µs). A client looks a colour up
+  once and caches it, never per draw.
+
+### Storage
+
+The workload's 12 items, once each, by PROTOCOL.md §4.2–4.3, §7.1 and §9.4:
+
+| Format | data_size | image_cost | wire, max_message 16 KiB | wire, 64 KiB |
+|---|---|---|---|---|
+| RGB555 | 196 616 | 197 384 | 197 150 | 197 080 |
+| PAL8 | 98 484 (50.1 %) | 99 252 | 98 948 | 98 920 |
+| 1-bpp mask (same accounting assumed) | 12 940 (6.6 %) | 13 708 | 13 348 | 13 348 |
+| 2-bpp mask (same accounting assumed) | 24 960 (12.7 %) | 25 728 | 25 368 | 25 368 |
+
+- PAL8 adds the PALETTE capability once (776 bytes in HELLO).
+- The client keeps one colour table (1 024 bytes) or one index table (512 bytes).
+- Real pages agree: Wikipedia's images measured 628.2 KiB as RGB555 and 316.0 KiB as
+  PAL8 in 2.5b (BENCHMARKS).
+- The PAL8 copies of this program take 196 968 bytes for both sets, exactly their
+  data_size.
+
+### Timings
+
+µs per band, median of 3 passes. The total is from the untimed run; content is the total
+minus the empty band of the same band and state.
+
+| State, method | fill | content (phased) | transfer | total | content |
+|---|---|---|---|---|---|
+| none, empty | 49 | 8 | 623 | 641 | – |
+| none, RGB555 | 57 | 582 | 684 | 1 170 | 529 |
+| none, PAL8 stand-in, colour table (the client today) | 56 | 368 | 680 | 1 051 | 410 |
+| id, empty | 48 | 7 | 620 | 643 | – |
+| id, RGB555 | 58 | 899 | 697 | 1 188 | 545 |
+| **id, PAL8 identity, index table (`DIB_PAL_COLORS`)** | 54 | 239 | 670 | **916** | **273** |
+| id, PAL8 identity, colour table (`DIB_RGB_COLORS`) | 53 | 290 | 672 | 977 | 334 |
+| id, PAL8 stand-in, colour table | 57 | 378 | 678 | 1 056 | 413 |
+| id, 1-bpp, palette-index brush | 56 | 800 | 677 | 1 485 | 842 |
+| id, 1-bpp, palette-RGB brush | 57 | 771 | 683 | 1 476 | 833 |
+| id, 1-bpp, plain brush of the exact palette colour | 56 | 835 | 682 | 1 525 | 882 |
+| id, 8-bit DIB band, empty | 49 | 7 | 642 | 654 | – |
+| id, 8-bit DIB band, 1-bpp exact colour | 52 | 987 | 686 | 1 687 | 1 033 |
+
+- The palette-index, exact-colour and 8-bit DIB rows include one
+  `GetNearestPaletteIndex` per draw. That is 2.41 draws per band, about 163 µs per band.
+- With the index cached, the palette-index brush would take about 1 320 µs and the
+  8-bit DIB band about 1 520. These are estimates, not measured.
+- As in §11, the phased RGB555 sum under a realized palette exceeds its total. The
+  totals are the reference.
+
+### Colour accuracy
+
+Validation over 12 items, with 5 backgrounds for masks. "Intended" is the colour the
+method is meant to show: the image palette's entry for PAL8, the nearest identity colour
+for palette brushes, the item's colour otherwise. "Source" is the RGB555 source or the
+item's colour. Largest / mean / pixels over 48.
+
+| State, method | intended | source | uniform cells |
+|---|---|---|---|
+| none, RGB555 | 111 / 11.1 / 12.7 % | same | – |
+| none, PAL8 stand-in, colour table | 102 / 10.0 / 12.1 % | 123 / 10.3 / 11.3 % | – |
+| none, PAL8 identity, colour table | 102 / 10.0 / 11.2 % | 123 / 10.2 / 11.0 % | – |
+| id, RGB555 | 33 / 2.5 / 0 | same | – |
+| id, PAL8 identity, index table | **0** (every pixel on its own system entry) | 33 / 2.5 / 0 | – |
+| id, PAL8 identity, colour table | **0** | 33 / 2.5 / 0 | – |
+| id, PAL8 stand-in, colour table | 8 / 0.0 / 0 | 32 / 2.6 / 0 | – |
+| shift, PAL8 identity, index table | **255 / 30.3 / 17.7 %** | 255 / 30.0 / 17.7 % | – |
+| shift, PAL8 identity, colour table | 0 | 33 / 2.5 / 0 | – |
+| id, 1-bpp, palette-index or palette-RGB brush | 0 (0 of 64 115 off) | 28 / 19.1 / 0 | all |
+| id, 8-bit DIB band, 1-bpp exact colour | 0 | 28 / 19.1 / 0 | all |
+| id, 1-bpp, plain brush of the exact palette colour | 153 / 28.1 / 15.1 % | 151 / 45.4 / 20.2 % | no: 77 % of pixels uneven |
+| id, 1-bpp, plain brush of the item's colour | 151 / 52.8 / 33 % | same | no: 66 % uneven |
+
+No mask method changed an uncovered pixel.
+
+### Findings
+
+- **The client's 8-bit colour today is limited to the 20 static colours.** With no
+  palette realized, RGB555 and PAL8 both come out with errors up to 102–111, and 12 % of
+  pixels off by more than 48. Realizing the identity palette, as D-035 plans, brings
+  RGB555 to an error of 33 and PAL8 to exact. Colour, not speed, is the main gain.
+- **PAL8 has a measurable advantage over RGB555 on a palette display:**
+  - half the bytes on the wire and in the cache;
+  - **23 % less drawing time per band** with the index table (916 against 1 188 µs; its
+    content is half of RGB555's);
+  - 18 % less with the colour table (977);
+  - exact colours where RGB555 is matched by GDI.
+
+  For a 400-row viewport (25 bands): 22.9 ms with PAL8, 29.7 ms with RGB555.
+- **An index table (`DIB_PAL_COLORS`) is right only while the image's palette is the
+  realized one.**
+  - With the palette shifted, every pixel still lands on its own index. But those
+    entries now hold other colours: errors up to 255, 17.7 % of pixels off by more
+    than 48.
+  - A colour table (`DIB_RGB_COLORS` with the declared colours) stays exact under the
+    shift, because GDI matches by colour. It costs 61 µs per band more.
+  - With no palette realized, both kinds of image drop to the static colours.
+- **A stand-in palette that is not the realized one is tolerable with a colour table**:
+  an intended error of at most 8, and 1 056 µs per band.
+- **1-bpp masks need a palette brush on a palette display.**
+  - `PALETTEINDEX` and `PALETTERGB` brushes give every covered pixel exactly the nearest
+    identity colour.
+  - A plain brush is dithered even when its colour is exactly a palette entry: 77 % of
+    covered pixels are uneven.
+  - The 8-bit DIB band is also exact, but 200 µs per band slower than the compatible
+    bitmap. It is not needed.
+- **Masks stay slower than images at 8 bits.**
+  - 1-bpp with a palette brush: 1 476–1 485 µs per band, about 1 320 with a cached
+    index;
+  - against 1 188 for RGB555 and 916 for PAL8 (+24 % and +61 % as measured).
+  - At 8 bits, masks save bytes only: 6.6 % of RGB555 and 13 % of PAL8.
+- **Resources:**
+  - heap peak 669 KB (284 KB of it the pack, 197 KB the PAL8 copies);
+  - at most 12 GDI objects alive, none left at exit;
+  - available memory 9.6 → 8.9 MB.
+
+### Limits
+
+- One system (Windows 98, this driver). The identity procedure is unverified on
+  Windows 95.
+- The PAL8 images are made from the RGB555 items, not from the original 24-bit pixels.
+- The shifted palette stands in for another application changing the system palette.
+  Real background behaviour (`WM_PALETTECHANGED`) was not exercised.
+- Brush and index caching are estimated, not measured.
+
+## 14. 16 bits: brush colour test (3.4a.5), prepared, not run
+
+`MASKPAL.EXE` selects a minimal 16-bit set from the detected display. It draws 1-bpp
+masks on the compatible bitmap and on a DIB band in the detected format (5-6-5 or
+5-5-5), with four brush colours:
+- the item's colour as given (plain);
+- `GetNearestColor`;
+- the colour cut to the display's levels and widened by bit replication;
+- cut with zero low bits.
+
+The validation reports, per method:
+- covered pixels unlike the cell's first (dithering);
+- covered pixels whose word differs from the colour's word packed by truncation;
+- the error against the item's colour.
+
+It shows which colour choice, if any, a 16-bit driver draws without dithering. It runs
+only after the display is set back to 16 bits by the operator. It is one job, writing
+one summary.
+

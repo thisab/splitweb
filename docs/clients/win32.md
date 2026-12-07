@@ -115,6 +115,16 @@ PAL8 images without color matching. The approach is the identity palette:
 4. Send these 256 entries as PALETTE. Draw PAL8 images with `DIB_PAL_COLORS` and a shared
    color table of the indices 0–255, so pixel `i` is shown as system entry `i`.
 
+Measured on Windows 98 at 256 colours (study 3.4a.5, D-104):
+- the procedure gives index `i` on system entry `i`;
+- PAL8 drawn with `DIB_PAL_COLORS` is exact and 23 % faster per band than RGB555.
+
+The client does not do this yet (D-079): it declares the stand-in palette and realizes
+none, so at 8 bits its images show only the 20 static colours. Use `DIB_PAL_COLORS` only
+while this palette is the realized one. Otherwise draw with the declared colours as a
+`DIB_RGB_COLORS` table. 1-bpp masks need a `PALETTERGB` or `PALETTEINDEX` brush; a plain
+brush is dithered.
+
 The window handles `WM_QUERYNEWPALETTE` (realize again, repaint) and `WM_PALETTECHANGED`
 (realize in the background, repaint). In the background other windows may change the
 system palette and colors may shift. That is accepted: the protocol has no palette

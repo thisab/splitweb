@@ -3255,3 +3255,68 @@ The protocol is unchanged, and checkpoint 3.4 is not started.
 PAL8 drawing against RGB555 was not measured. Its byte saving (half of RGB555) is known.
 Its drawing advantage, at most part of RGB555's 520 µs of content per band, needs a
 separate measurement with the identity palette (D-035).
+
+## D-104 · 2026-12-07 · Palette displays: identity palette, PAL8 drawing and 1-bpp palette brushes (3.4a.5)
+
+**Context.**
+- D-103 left two questions for 8-bit palette displays: PAL8 drawing against RGB555, and
+  1-bpp brush colours on the compatible bitmap.
+- D-035 planned an identity palette for the Win32 client. D-079 deferred it, so the
+  client today declares a stand-in palette and realizes none.
+- `MASKPAL.EXE` measured the Pentium 233 at 256 colours in one short job, in memory
+  (MASK_STUDY.md §13). The PAL8 images carry the same content as the RGB555 items, made
+  by the server's mapping rule.
+
+**Decision.**
+
+**Identity palette.** The procedure of D-035 is confirmed on Windows 98 with this
+driver: index `i` displays as system entry `i`. Windows 95 remains to be verified.
+
+**PAL8 at 8 bits.** PAL8 is the preferred image format on palette displays:
+- half the bytes of RGB555;
+- 23 % less drawing time per band with an index table;
+- exact colours.
+
+The client:
+- draws PAL8 with an index table (`DIB_PAL_COLORS`) only while its own identity palette
+  is the realized one;
+- otherwise uses a colour table of the declared colours (`DIB_RGB_COLORS`). It is
+  matched by colour, so it stays exact if the palette is merely rearranged, and
+  degrades gracefully otherwise.
+
+**1-bpp masks at 8 bits** (amends D-103):
+- drawn on the compatible bitmap, with the identity palette realized;
+- with a `PALETTERGB` brush, or a `PALETTEINDEX` brush whose index is looked up once
+  and cached;
+- not on an 8-bit DIB band, and never with a plain brush.
+
+**The mask feature is unchanged:**
+- 1-bpp only on palette displays;
+- the server weighs bytes against drawing cost. Masks are 6.6 % of RGB555's bytes and
+  13 % of PAL8's, but slower to draw than either at 8 bits.
+
+The protocol and the production renderer are unchanged. The client's missing identity
+palette is recorded as a known gap for later work.
+
+**Alternatives.**
+- **The 8-bit DIB band (D-103):** exact, but 1 687 against 1 485 µs per band.
+- **A plain brush of the exact palette colour:** dithered on the compatible bitmap (77 %
+  of covered pixels uneven, errors up to 153).
+- **An index table in all cases:** 61 µs per band faster than a colour table. But when
+  another palette arrangement is realized, its pixels keep their indices and change
+  colour (errors up to 255, 17.7 % of pixels off by more than 48).
+- **RGB555 on palette displays:** twice the bytes and 1 188 against 916 µs per band.
+
+**Rationale** (Pentium 233, 256 colours, totals in µs per band):
+- empty band 641–643;
+- with the identity palette realized:
+  - RGB555 1 188;
+  - PAL8 with an index table 916, with a colour table 977;
+  - 1-bpp with a palette brush 1 476–1 485, of which about 163 µs per band are an
+    uncached `GetNearestPaletteIndex` (68 µs per call);
+- with no palette realized (the client today):
+  - RGB555 1 170 and PAL8 1 051;
+  - colour errors up to 102–111, 12 % of pixels off by more than 48;
+- no uncovered pixel changed;
+- 0 validation failures.
+
