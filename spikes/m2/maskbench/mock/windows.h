@@ -44,6 +44,7 @@ typedef struct {
 } BITMAPINFOHEADER;
 /* the colour table / masks follow the header as DWORDs in this mock (masks, or 0x00RRGGBB) */
 typedef struct { BITMAPINFOHEADER bmiHeader; DWORD bmiColors[1]; } BITMAPINFO;
+typedef struct { WORD palVersion, palNumEntries; PALETTEENTRY palPalEntry[1]; } LOGPALETTE;
 typedef struct { HWND hwnd; UINT message; WPARAM wParam; LPARAM lParam; } MSG;
 typedef struct {
     UINT style; WNDPROC lpfnWndProc; int cbClsExtra, cbWndExtra; HINSTANCE hInstance; void *hIcon;
@@ -66,6 +67,9 @@ typedef struct { DWORD dwLength, dwMemoryLoad, dwTotalPhys, dwAvailPhys; } MEMOR
 #define BI_RGB 0
 #define BI_BITFIELDS 3
 #define DIB_RGB_COLORS 0
+#define DIB_PAL_COLORS 1
+#define PC_NOCOLLAPSE 4
+#define CS_OWNDC 0x20
 #define SRCCOPY 0x00CC0020UL
 #define WHITENESS 0x00FF0062UL
 #define BLACKNESS 0x00000042UL
@@ -104,6 +108,11 @@ HPALETTE CreateHalftonePalette(HDC);
 UINT GetPaletteEntries(HPALETTE, UINT, UINT, PALETTEENTRY *);
 HPALETTE SelectPalette(HDC, HPALETTE, BOOL);
 UINT RealizePalette(HDC);
+UINT GetSystemPaletteEntries(HDC, UINT, UINT, PALETTEENTRY *);
+HPALETTE CreatePalette(const LOGPALETTE *);
+UINT GetNearestPaletteIndex(HPALETTE, COLORREF);
+BOOL SetForegroundWindow(HWND);
+HWND GetForegroundWindow(void);
 int GetDeviceCaps(HDC, int);
 HDC GetDC(HWND);
 int ReleaseDC(HWND, HDC);

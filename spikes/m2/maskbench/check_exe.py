@@ -1,4 +1,4 @@
-"""Static checks of MASKBENCH.EXE with the helpers of the client's checker
+"""Static checks of the benchmark executables (MASKBENCH.EXE and the others) with the helpers of the client's checker
 (client-win32/tests/check_exe.py): every import on the Windows 95 list, and nothing
 beyond the 486 integer and 387 floating-point instruction sets (D-064). The client's
 checks of its run-time loaded Winsock and common-dialog functions do not apply.
@@ -14,7 +14,10 @@ Windows 95:
 - GDI32 (MASKDEP.EXE): GetBitmapBits, GetNearestColor, GetPaletteEntries, SelectPalette,
   RealizePalette, from the Windows 3.x GDI and kept in Win32; CreateHalftonePalette,
   introduced with Windows 95 and NT 3.5.
-- USER32: PeekMessageA (MASKB24.EXE), core Win32 since Windows NT 3.1 and Windows 95.
+- GDI32 (MASKPAL.EXE): CreatePalette, GetNearestPaletteIndex, GetSystemPaletteEntries,
+  palette functions of the Windows 3.0 GDI kept in Win32.
+- USER32: PeekMessageA (MASKB24.EXE), core Win32 since Windows NT 3.1 and Windows 95;
+  GetForegroundWindow, SetForegroundWindow (MASKPAL.EXE), likewise.
 GdiFlush is not imported: it is looked up at run time and skipped if absent.
 """
 import os
@@ -26,10 +29,11 @@ import check_exe as c  # noqa: E402
 
 c.WIN95["GDI32.DLL"] |= {"CreateBitmap", "CreateDIBSection", "CreateSolidBrush", "PatBlt",
                          "GetBitmapBits", "GetNearestColor", "GetPaletteEntries", "SelectPalette",
-                         "RealizePalette", "CreateHalftonePalette"}
+                         "RealizePalette", "CreateHalftonePalette", "CreatePalette",
+                         "GetNearestPaletteIndex", "GetSystemPaletteEntries"}
 c.WIN95["KERNEL32.DLL"] |= {"ReadConsoleInputA", "SetConsoleMode", "GetSystemInfo",
                             "GetFileSize", "GetProcessHeap"}
-c.WIN95["USER32.DLL"] |= {"PeekMessageA"}
+c.WIN95["USER32.DLL"] |= {"PeekMessageA", "GetForegroundWindow", "SetForegroundWindow"}
 
 
 def main():
