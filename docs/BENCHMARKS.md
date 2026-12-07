@@ -1035,3 +1035,47 @@ Error of the two-colour bitmaps (mean / share > 48):
 - **Rendering cost on the client** is not measured. A 1-bpp mask maps to a monochrome
   bitmap and a `BitBlt` raster operation, both available on Windows 95. 2- and 4-bpp
   coverage needs software composition into the band being drawn.
+
+## Study 3.4a: mask extraction and Win32 mask rendering (D-099), 2026-12-07
+
+Details and method: `docs/m2/MASK_STUDY.md`; code: `spikes/m2/maskbench/`. The client
+and the protocol are unchanged.
+
+**Hardware:** Pentium III 933 MHz, Windows 98 SE, display at 32 bits per pixel. Two
+runs of `MASKBENCH.EXE` through W9xRunner, 12 fixture items; the runs agree within
+1–2 %.
+
+Scrolling, the whole 640x2473 page of 104 items in 16-row bands, µs per band:
+
+| Empty | RGB555 opaque | 1-bpp `StretchDIBits` ROP | 1-bpp cached bitmap | 2-bpp dithered | 2-bpp via copies | 2-bpp in DIB band | 4-bpp via copies |
+|---|---|---|---|---|---|---|---|
+| 16 | 198 | 134 | 134 | 133 | 184 | 144 | 287 |
+
+Fidelity on the hardware sheets, mean error against the exact composition, white /
+dark / stripes backgrounds:
+
+| Representation | white | dark | stripes |
+|---|---|---|---|
+| RGB555 opaque | 7.4 | 206.2 | 158.1 |
+| 1-bpp | 4.9 | 1.2 | 3.5 |
+| 2-bpp | 1.7 | 0.4 | 1.2 |
+| 4-bpp | 0.4 | 0.1 | 0.3 |
+
+All mask outputs were identical to the host simulation.
+
+**Storage** of the 12 items: RGB555 196 616 B, 1-bpp 6.6 %, 2-bpp 12.7 %, 4-bpp
+25 %.
+
+**Extraction** (host), share of single-coloured items, and how often inference from
+flattened screenshots got them wrong:
+
+| Page | Single-coloured, by genuine coverage | Missed by inference | Wrongly accepted by inference |
+|---|---|---|---|
+| vitalik | 56 of 60 | 0 | 2 |
+| Wikipedia | 55 of 59 | 44 | 1 |
+| fixture | 9 of 12 | 3 | 1 |
+
+**Host checks:**
+- the host build of the composition core is identical to the Python reference;
+- `MASKBENCH.EXE` imports only Windows 95 functions, and uses nothing beyond the 486
+  and 387 instruction sets.

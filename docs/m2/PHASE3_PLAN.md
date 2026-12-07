@@ -417,3 +417,19 @@ Review of 4.5 (2026-12-07, at the acceptance of 3.3):
 - **Separate future candidate:** conventional bitmap compression (for example a
   zlib-like or run-length image encoding). It helps the wire, not client storage, and
   is independent of masks.
+
+### 4.6 Study 3.4a (mask extraction and Win32 rendering)
+
+Done on 2026-12-07, awaiting review. Results are in `MASK_STUDY.md` and the decision in
+D-099:
+- masks come from genuine coverage (the element painted alone over a transparent
+  background), never inferred from flattened screenshots;
+- on the Pentium III, 1-bpp masks (`StretchDIBits`, ROP 0xE20746) and 2-bpp masks
+  composed in a DIB-section band draw faster than RGB555 opaque bitmaps;
+- masks stay faithful over any background;
+- the recommended representation is a generic coverage mask, 2 bits per pixel as
+  transmitted (1 bit for binary content), with its colour given when drawn.
+  Clients that cannot compose threshold it.
+
+Checkpoint 3.4 itself (specification, extraction pass, client integration) is not
+started.

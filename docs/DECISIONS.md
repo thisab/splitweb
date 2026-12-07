@@ -2971,3 +2971,56 @@ Chromium's shaped pixels.
 On the fixture, the previous per-character measurement left an Arabic word's bitmap
 4 px short. Now it covers Chromium's box of the word, and the text after it is within
 0.5 px (`test_shaping`).
+
+## D-099 · 2026-12-07 · Compact bitmaps: direction after checkpoint 3.3 and study 3.4a
+
+**Context.** Checkpoint 3.3 was accepted, with these decisions:
+- generic 1-bpp and 2-bpp masks are prioritized over a specialized glyph-cache
+  architecture;
+- the Symbol font and decomposition into individual glyphs are deferred: 27 % more
+  storage saving does not justify 3.3 times the draw objects;
+- conventional bitmap compression is recorded as a separate future candidate.
+
+Before checkpoint 3.4, study 3.4a checked mask extraction and rendering
+(`docs/m2/MASK_STUDY.md`, `spikes/m2/maskbench/`). It touched neither the protocol nor
+the client.
+
+**Decision (direction for the 3.4 specification, not implemented).**
+- **The candidate representation** is a generic coverage mask:
+  - 2 bits per pixel as transmitted, 1 bit allowed for binary content;
+  - its colour is given when it is drawn;
+  - it is shared through content-hash ids;
+  - it is used only for single-coloured content, and multi-coloured content stays an
+    opaque bitmap.
+- **Masks come only from genuine coverage:** the element painted alone over a
+  transparent default background (`Emulation.setDefaultBackgroundColorOverride`). The
+  extractor checks that the element painted, and falls back to removing backgrounds
+  only. Coverage inferred from flattened screenshots is not used.
+- **On the Win32 client:**
+  - 1-bpp is drawn with `StretchDIBits` and ROP 0xE20746, with no GDI object per mask;
+  - 2-bpp is composed in software into a band that is a DIB section;
+  - a client that cannot compose thresholds 2-bpp to 1 bit.
+
+**Alternatives.**
+- Inferred masks: they missed 44 of 55 single-coloured items on Wikipedia, and accepted
+  multi-coloured images with coverage errors up to 0.95.
+- 4-bpp: twice the composition cost of 2-bpp for an error of 0.4 instead of 1.7.
+- Dithering 2-bpp to 1 bit: worse than thresholding.
+- One GDI bitmap per mask: same speed as `StretchDIBits`, but one handle per mask in
+  Windows 9x's small GDI heap.
+- Composition through copies of the band: about 30 % slower than composing in a
+  DIB-section band.
+
+**Rationale.** Measured on the Pentium III (Windows 98 SE, 32 bits per pixel):
+- scrolling bands cost 134 µs with 1-bpp masks, 144 µs with 2-bpp composed in the
+  band, and 198 µs with RGB555 opaque bitmaps;
+- the GDI output matched the simulation exactly;
+- masks were faithful over all five backgrounds, while opaque bitmaps were faithful
+  only over their own;
+- storage is 6.6 % (1-bpp) and 12.7 % (2-bpp) of RGB555.
+
+Not measured: 8- and 16-bit displays, Windows 95, and a 486; the 486 figures are a
+calculated estimate.
+
+Any mask resource or drawing message still needs its own specification in
+PROTOCOL.md and explicit approval.
