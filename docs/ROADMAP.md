@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 1.2 | Protocol 1.2: scroll position and coverage masks (checkpoints below) | specification candidate accepted in principle, not frozen (`docs/m2/PROTOCOL_1_2.md`, D-106, D-107); only 2.5e authorized |
+| 1.2 | Protocol 1.2: scroll position and coverage masks (checkpoints below) | specification candidate accepted in principle, not frozen (`docs/m2/PROTOCOL_1_2.md`, D-106, D-107); only 2.5e authorized. Under review: one experimental 0.x protocol with an exact version match, merging 1.2 (`docs/m2/PROTOCOL_0X_PROPOSAL.md`) |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
