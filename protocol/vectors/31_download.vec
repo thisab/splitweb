@@ -1,4 +1,4 @@
-#! direction=s2c preamble=no max_message=65536 minor=1 features=7 credit=1:20,2:0,3:0,4:24 max_size=4:4294967295
+#! direction=s2c preamble=no max_message=65536 features=7 credit=1:20,2:0,3:0,4:24 max_size=4:4294967295
 # Downloads (10.8). 1: known size 20, accepted with 16 bytes of credit and 4 more
 # granted after the first bytes were written; three chunks, COMPLETE. A document is sent
 # between two chunks. 2: declined by the client, closed with CANCELLED. 3: a known size

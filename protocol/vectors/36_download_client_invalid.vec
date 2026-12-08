@@ -1,4 +1,4 @@
-#! direction=c2s preamble=no max_message=65536 minor=1 features=7 received=4:0
+#! direction=c2s preamble=no max_message=65536 features=7 received=4:0
 # Negative client messages (10.8.2, 10.8.3): a credit before the accept; a zero
 # credit; a second accept; a credit and a second cancel after the cancel; id 0; an
 # invalid cancel reason; an id lower than one already used; credit that makes the

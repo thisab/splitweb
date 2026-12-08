@@ -1,4 +1,4 @@
-"""Splitweb protocol 1.1 codec: framing, message schemas, TLV capabilities, encoder,
+"""Splitweb protocol 0.1 codec: framing, message schemas, TLV capabilities, encoder,
 decoder, a stream checker and the canonical description used by the test vectors.
 docs/PROTOCOL.md is the source of truth; section numbers below refer to it.
 
@@ -13,11 +13,12 @@ import codecs
 import struct
 
 MAGIC = b"SPWB"
-VERSION = (1, 1)
+VERSION = (0, 1)
 HEADER_SIZE = 6
 MIN_MAX_MESSAGE = 8192
 MAX_FONT_IDS = 64
 OPTIONAL_BIT = 0x8000
+PLATFORM_OPS = 0xF000    # 0xF000-0xFFFF: platform-specific and experimental, skipped if unknown
 
 PREAMBLE_STATUS = {0: "OK", 1: "VERSION_UNSUPPORTED", 2: "SERVER_BUSY"}
 
@@ -32,17 +33,21 @@ CHARSETS = {
 }
 UTF8 = 6
 
-# §4.1 pixel formats: id -> (name, bits per pixel, defined in 1.0)
-PIXEL_FORMATS = {1: ("PAL8", 8, True), 2: ("RGB555", 16, True), 3: ("RGB565", 16, True),
-                 4: ("RGB888", 24, True), 5: ("MONO1", 1, False), 6: ("GRAY8", 8, False),
-                 7: ("RGBA8888", 32, False)}
+# §4.1 pixel formats: id -> (name, bits per pixel, kind). Kind "pixel" (defined),
+# "reserved", or "coverage" (mask resources of §9.9, specified, not implemented here).
+PIXEL_FORMATS = {1: ("PAL8", 8, "pixel"), 2: ("RGB555", 16, "pixel"), 3: ("RGB565", 16, "pixel"),
+                 4: ("RGB888", 24, "pixel"), 5: ("MONO1", 1, "reserved"), 6: ("GRAY8", 8, "reserved"),
+                 7: ("RGBA8888", 32, "reserved"), 8: ("MASK1", 1, "coverage"),
+                 9: ("MASK2", 2, "coverage")}
 PAL8, RGB555, RGB565, RGB888 = 1, 2, 3, 4
 
 # §5.9 features
+# (6 is reserved: formerly NAVIGATION_CONTROLS; 8-10 are specified, not implemented here)
 FEATURES = {1: "SEMANTIC_TEXT", 2: "STICKY_LAYERS", 3: "IMAGE_STRETCH", 4: "IMPLICIT_ADVANCES",
-            5: "DEGRADED_TEXT", 6: "NAVIGATION_CONTROLS", 7: "DOWNLOADS"}
-F_SEMANTIC, F_STICKY, F_STRETCH, F_IMPLICIT, F_DEGRADED, F_NAV, F_DOWNLOADS = 1, 2, 3, 4, 5, 6, 7
-FEATURE_MINOR = {F_NAV: 1, F_DOWNLOADS: 1}   # features defined after 1.0: the minor that defines them
+            5: "DEGRADED_TEXT", 7: "DOWNLOADS", 8: "SCROLL_POSITION", 9: "MASKS", 10: "MASKS_2BPP"}
+F_SEMANTIC, F_STICKY, F_STRETCH, F_IMPLICIT, F_DEGRADED, F_DOWNLOADS = 1, 2, 3, 4, 5, 7
+F_SCROLL, F_MASKS, F_MASKS_2BPP = 8, 9, 10
+FEATURE_REQUIRES = {F_MASKS_2BPP: F_MASKS}
 
 # §10.8 downloads
 DL_SIZE_KNOWN = 1
@@ -81,9 +86,13 @@ HELLO_ACK, BEGIN_DOCUMENT, END_DOCUMENT, ERROR = 0x0201, 0x0202, 0x0203, 0x0204
 RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER = 0x0301, 0x0302, 0x0303, 0x0304, 0x0305
 DEFINE_FONT, REGISTER_IMAGE, IMAGE_DATA, FREE_IMAGE = 0x0401, 0x0402, 0x0403, 0x0404
 SEMANTIC_TEXT = 0x8301
-FORWARD, RELOAD, STOP = 0x0107, 0x0108, 0x0109                                   # 1.1
-DOWNLOAD_ACCEPT, DOWNLOAD_CREDIT, DOWNLOAD_CANCEL = 0x010A, 0x010B, 0x010C        # 1.1
-DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END = 0x0205, 0x0206, 0x0207              # 1.1
+FORWARD, RELOAD, STOP = 0x0107, 0x0108, 0x0109
+DOWNLOAD_ACCEPT, DOWNLOAD_CREDIT, DOWNLOAD_CANCEL = 0x010A, 0x010B, 0x010C
+DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END = 0x0205, 0x0206, 0x0207
+SCROLL_TO, DRAW_MASK = 0x0208, 0x0306
+# Messages of features specified but not implemented here (§11.2): defined, so not
+# UNSUPPORTED_MESSAGE, but never valid, since their feature is never enabled.
+UNIMPLEMENTED_OPS = {SCROLL_TO: ("SCROLL_TO", F_SCROLL), DRAW_MASK: ("DRAW_MASK", F_MASKS)}
 
 OBJ_HEADER = [("object_id", "u32"), ("parent_id", "u32"), ("paint_order", "u32"),
               ("header_flags", "u8"), ("clip", "optclip")]
@@ -147,11 +156,12 @@ SCHEMAS = {
                                            ("total", "u64"), ("message", "bstr16a")]),
 }
 # messages of a feature (§7.1): sent only when it is enabled
-FEATURE_OF = {FORWARD: F_NAV, RELOAD: F_NAV, STOP: F_NAV, DOWNLOAD_ACCEPT: F_DOWNLOADS,
+FEATURE_OF = {DOWNLOAD_ACCEPT: F_DOWNLOADS,
               DOWNLOAD_CREDIT: F_DOWNLOADS, DOWNLOAD_CANCEL: F_DOWNLOADS, DOWNLOAD_OFFER: F_DOWNLOADS,
               DOWNLOAD_DATA: F_DOWNLOADS, DOWNLOAD_END: F_DOWNLOADS}
 DOWNLOAD_S2C = {DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END}
 NAMES = {op: s[0] for op, s in SCHEMAS.items()}
+NAMES.update({op: n for op, (n, _) in UNIMPLEMENTED_OPS.items()})
 OBJECT_OPS = {RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER, SEMANTIC_TEXT}
 RESOURCE_OPS = {DEFINE_FONT, REGISTER_IMAGE, IMAGE_DATA, FREE_IMAGE}
 INT = {"u8": "<B", "u16": "<H", "u32": "<I", "u64": "<Q", "fx": "<i", "ufx16": "<H"}
@@ -314,7 +324,7 @@ def decode_tlvs(data: bytes):
 
 
 def parse_tlv(t: int, raw: bytes):
-    """Decode a known TLV value. Returns (value dict, extra bytes ignored).
+    """Decode a known TLV value. Returns (value dict, bytes left after its fields).
     Raises ProtocolError if the value is shorter than its fields."""
     r = Reader(raw, f"TLV {TLV_NAMES[t]}")
     v = {}
@@ -513,17 +523,13 @@ class Session:
 
     def __init__(self, direction, preamble=False, max_message=65536, charset=1, pixel_format=1,
                  palette=256, features=(), image_cache=None, document_budget=0, faces=None,
-                 viewport=None, minor=0, offered=None, credit=None, max_size=None, received=None):
+                 viewport=None, offered=None, credit=None, max_size=None, received=None):
         self.direction, self.preamble, self.max_message = direction, preamble, max_message
         self.charset, self.pixel_format, self.palette = charset, pixel_format, palette
         self.features = set(features)
         self.image_cache, self.document_budget = image_cache, document_budget
         self.faces = faces          # None = unknown; else {face_id: (scalable, {size: table})}
         self.viewport = viewport    # None = unknown; else (w, h)
-        # The receiver's own minor version: s2c, the minor the client sent; c2s, the server's.
-        # Without a preamble it is the negotiated minor. 0 keeps the 1.0 vectors as they were.
-        self.minor = minor
-        self.negotiated = minor
         self.offered = None if offered is None else set(offered)  # s2c: features in HELLO
         self.credit = dict(credit or {})       # s2c: download_id -> credit granted (G); absent = 0
         self.max_size = dict(max_size or {})   # s2c: download_id -> max_size; absent = no limit
@@ -543,8 +549,6 @@ class Session:
             kw["image_cache"] = int(meta["image_cache"], 0)
         if "features" in meta:
             kw["features"] = ints(meta["features"])
-        if "minor" in meta:
-            kw["minor"] = int(meta["minor"])
         if "offered" in meta:
             kw["offered"] = ints(meta["offered"])
         for k in ("credit", "max_size", "received"):
@@ -627,14 +631,18 @@ class StreamChecker:
                 p.append(f"TLV {TLV_NAMES[t]} appears more than once")
             seen.add(t)
             if t not in TLV_NAMES:
+                if range_kind(t, 0x6FFF) == "reserved":
+                    p.append(f"TLV type 0x{t:04x} is not defined")
                 continue
             if t not in TLV_ALLOWED[m["op"]]:
                 p.append(f"TLV {TLV_NAMES[t]} is not valid in {NAMES[m['op']]}")
             try:
-                e["value"], e["extra"] = parse_tlv(t, e["raw"])
+                e["value"], extra = parse_tlv(t, e["raw"])
             except ProtocolError as err:
                 p.append(str(err))
                 continue
+            if extra:
+                p.append(f"TLV {TLV_NAMES[t]} has {extra} bytes after its fields")
             out.append(e)
         return {e["type"]: e["value"] for e in out if e["type"] != T_FONT}, \
             [e["value"] for e in out if e["type"] == T_FONT]
@@ -652,8 +660,9 @@ class StreamChecker:
             if not pf["formats"]:
                 p.append("PIXEL_FORMATS is empty")
             for x in pf["formats"]:
-                if x in PIXEL_FORMATS and not PIXEL_FORMATS[x][2]:
-                    p.append(f"pixel format {format_name(x)} is reserved in 1.0")
+                if x in PIXEL_FORMATS and PIXEL_FORMATS[x][2] != "pixel":
+                    p.append(f"pixel format {format_name(x)} is {PIXEL_FORMATS[x][2]}, not a pixel format"
+                             if PIXEL_FORMATS[x][2] == "coverage" else f"pixel format {format_name(x)} is reserved")
                 elif x not in PIXEL_FORMATS and range_kind(x, 0x6F, (0x70, 0x7F), (0x80, 0xFE)) in ("reserved", "invalid"):
                     p.append(f"pixel format {x} is {range_kind(x, 0x6F, (0x70, 0x7F), (0x80, 0xFE))}")
             if PAL8 in pf["formats"] and T_PALETTE not in caps:
@@ -680,17 +689,22 @@ class StreamChecker:
         """Returns the features that the list can enable in this session."""
         if v is None:
             return set()
-        usable = set()
+        usable, seen = set(), set()
         for x in v["features"]:
+            if x in seen:
+                p.append(f"feature {feature_name(x)} listed twice")
+                continue
+            seen.add(x)
             if x not in FEATURES and range_kind(x, 0x6FFF) in ("reserved", "invalid"):
                 p.append(f"feature {x} is {range_kind(x, 0x6FFF)}")
-            elif FEATURE_MINOR.get(x, 0) > self.s.negotiated:
-                p.append(f"feature {FEATURES[x]} is defined in 1.{FEATURE_MINOR[x]}, "
-                         f"after the negotiated version 1.{self.s.negotiated}")
-            elif ack and self.s.offered is not None and x in FEATURES and x not in self.s.offered:
+            elif ack and self.s.offered is not None and x not in self.s.offered:
                 p.append(f"feature {feature_name(x)} enabled but not offered by the client")
             else:
                 usable.add(x)
+        for x, req in sorted(FEATURE_REQUIRES.items()):
+            if x in seen and req not in seen:
+                p.append(f"feature {FEATURES[x]} without {FEATURES[req]}, which it requires")
+                usable.discard(x)
         return usable
 
     def check_font(self, v, face_ids, p):
@@ -703,7 +717,7 @@ class StreamChecker:
         if v["style"] & ~3 or v["flags"] & ~1:
             p.append(f"{who}: undefined style or flag bits set")
         if v["charset"] not in CHARSETS:
-            p.append(f"{who}: charset {v['charset']} not defined in 1.0")
+            p.append(f"{who}: charset {v['charset']} not defined")
         if not v["strikes"] and not v["flags"] & 1:
             p.append(f"{who}: a face without SCALABLE needs at least one strike")
         sizes = set()
@@ -728,9 +742,9 @@ class StreamChecker:
         if m["ping_interval"] == 0:
             p.append("ping_interval must be at least 1")
         if m["charset"] not in CHARSETS:
-            p.append(f"session charset {m['charset']} is not defined in 1.0")
-        if m["pixel_format"] not in PIXEL_FORMATS or not PIXEL_FORMATS[m["pixel_format"]][2]:
-            p.append(f"session pixel format {format_name(m['pixel_format'])} is not defined in 1.0")
+            p.append(f"session charset {m['charset']} is not defined")
+        if m["pixel_format"] not in PIXEL_FORMATS or PIXEL_FORMATS[m["pixel_format"]][2] != "pixel":
+            p.append(f"session pixel format {format_name(m['pixel_format'])} is not a defined pixel format")
         self.s.features = self.check_features(caps.get(T_FEATURES), p, ack=True)
         self.s.charset, self.s.pixel_format = m["charset"], m["pixel_format"]
 
@@ -866,7 +880,7 @@ class StreamChecker:
     def check_error(self, m, p, sender):
         code = m["code"]
         if code not in ERROR_CODES:
-            p.append(f"error code {code} is not defined in 1.0 (handled as fatal={m['fatal']})")
+            p.append(f"error code {code} is not defined (handled as fatal={m['fatal']})")
         else:
             name, by, fatal = ERROR_CODES[code]
             if by not in ("both", sender):
@@ -954,8 +968,8 @@ class StreamChecker:
         if fmt != self.s.pixel_format:
             p.append(f"format {format_name(fmt)} is not the session pixel format "
                      f"{format_name(self.s.pixel_format)}")
-        if fmt not in PIXEL_FORMATS or not PIXEL_FORMATS[fmt][2]:
-            p.append(f"pixel format {format_name(fmt)} is not defined in 1.0: image not registered")
+        if fmt not in PIXEL_FORMATS or PIXEL_FORMATS[fmt][2] != "pixel":
+            p.append(f"pixel format {format_name(fmt)} is not a defined pixel format: image not registered")
             return
         want = image_stride(m["width"], fmt) * m["height"]
         if m["data_size"] != want:
@@ -1085,11 +1099,11 @@ class StreamChecker:
 
     def obj_interactive_region(self, f, m, p):
         if m["kind"] not in REGION_KINDS:
-            p.append(f"region kind {m['kind']} is {'invalid' if m['kind'] == 0 else 'not defined in 1.0'}")
+            p.append(f"region kind {m['kind']} is {'invalid' if m['kind'] == 0 else 'not defined'}")
         if m["action"] not in REGION_ACTIONS:
             p.append(f"region action {m['action']} is {'invalid' if m['action'] == 0 else 'reserved'}")
         if m["flags"]:
-            p.append("region flags must be 0 in 1.0")
+            p.append("region flags must be 0")
         if m["kind"] != 1 and m["href"]:
             p.append("href is only for LINK regions")
         if len(m["href"]) > 1024:
@@ -1130,11 +1144,9 @@ def decode_preamble(data, s: Session):
     if s.direction == "c2s":
         pre["reserved"] = word
         problems = ["preamble reserved field is not 0"] if word else []
-        if major != VERSION[0]:
-            return pre, 8, problems + [f"major version {major} not supported: "
+        if (major, minor) != VERSION:
+            return pre, 8, problems + [f"version {major}.{minor} not supported: "
                                        "the server answers VERSION_UNSUPPORTED"], False
-        s.negotiated = min(minor, s.minor)
-        pre["negotiated"] = (major, s.negotiated)
         return pre, 8, problems, True
     pre["status"] = word
     if word:
@@ -1149,10 +1161,8 @@ def decode_preamble(data, s: Session):
         elif len(data) > end:
             problems.append(f"{len(data) - end} bytes after a refusing preamble")
         return pre, end, problems, False
-    if major != VERSION[0] or minor > s.minor:
+    if (major, minor) != VERSION:
         return pre, 8, [f"server accepted version {major}.{minor}, which this client did not offer"], False
-    s.negotiated = minor
-    pre["negotiated"] = (major, minor)
     return pre, 8, [], True
 
 
@@ -1235,16 +1245,18 @@ class StreamDecoder:
             f.charset = self.s.charset    # before a HELLO_ACK in this frame changes it
             frames.append(f)
             failed = None
-            if op not in SCHEMAS:
-                rr = reserved_op(op)
-                what = f"reserved: {rr}" if rr else "unknown"
-                if op & OPTIONAL_BIT:
-                    f.skipped = f"skipped (optional, {what})"
+            if op in UNIMPLEMENTED_OPS:
+                name, feat = UNIMPLEMENTED_OPS[op]
+                failed = f"{name} without the {FEATURES[feat]} feature: PROTOCOL_VIOLATION"
+            elif op not in SCHEMAS:
+                if op >= PLATFORM_OPS:
+                    f.skipped = "skipped (platform-specific or experimental)"
                     if self.checker.closed:
                         f.problems.append("frame after a fatal error (the connection is closed)")
                     continue
-                f.skipped = f"rejected (critical, {what})"
-                failed = "unknown critical message: UNSUPPORTED_MESSAGE"
+                rr = reserved_op(op)
+                f.skipped = f"rejected (reserved: {rr})" if rr else "rejected (not defined)"
+                failed = "unknown message: UNSUPPORTED_MESSAGE"
             elif SCHEMAS[op][1] not in ("both", self.s.direction):
                 failed = f"{NAMES[op]} is not valid in direction {self.s.direction}: PROTOCOL_VIOLATION"
             else:
@@ -1333,7 +1345,9 @@ def describe_tlv(e, msg_op):
     head = f"  tlv {name or 'UNKNOWN'} (0x{t:04x}) len={len(raw)}"
     if name is None or "value" not in e:
         kind = "invalid" if t in (0, 0xFFFF) else range_kind(t, 0x6FFF)
-        return [head + (f": {kind}, ignored" if name is None else ": not decoded")]
+        if name is not None:
+            return [head + ": not decoded"]
+        return [head + (f": {kind}, ignored" if kind in ("platform-specific", "experimental") else f": {kind}")]
     v, lines = e["value"], []
 
     def add(k, val):
@@ -1376,8 +1390,6 @@ def describe_tlv(e, msg_op):
         add("platform", q(v["platform"]))
     elif t == T_FEATURES:
         add("features", fmt_list(feature_name(x) for x in v["features"]))
-    if e.get("extra"):
-        lines.append(f"    (+{e['extra']} bytes from a later minor version, ignored)")
     return [head] + lines
 
 
@@ -1488,8 +1500,6 @@ def describe_stream(data: bytes, session: Session) -> str:
         out.append(line)
         if "reason" in pre:
             out.append(f"  reason: {q(pre['reason'])}")
-        if "negotiated" in pre:
-            out.append("  negotiated: %d.%d" % pre["negotiated"])
     for i, f in enumerate(frames, 1):
         name = NAMES.get(f.op, "UNKNOWN")
         out.append(f"#{i} {name} op=0x{f.op:04x} len={f.length}")

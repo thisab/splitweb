@@ -1,6 +1,6 @@
-stream s2c, 156 bytes
+stream s2c, 149 bytes
 #1 UNKNOWN op=0xf00d len=3
-  skipped (optional, unknown)
+  skipped (platform-specific or experimental)
 #2 BEGIN_DOCUMENT op=0x0202 len=26
   revision: 1
   width: 800
@@ -10,9 +10,7 @@ stream s2c, 156 bytes
   cost: 32
   url: ""
   title: ""
-#3 UNKNOWN op=0x8502 len=2
-  skipped (optional, reserved: patches)
-#4 RECT op=0x0301 len=66
+#3 RECT op=0x0301 len=66
   object_id: 1
   parent_id: 0
   paint_order: 1
@@ -24,12 +22,12 @@ stream s2c, 156 bytes
   border_bottom: none
   border_left: none
   cost: 32
-#5 END_DOCUMENT op=0x0203 len=12
+#4 END_DOCUMENT op=0x0203 len=12
   revision: 1
   object_count: 1
   build_ms: 0
-#6 UNKNOWN op=0x0a01 len=1
-  rejected (critical, unknown)
-  !! unknown critical message: UNSUPPORTED_MESSAGE, connection closed
+#5 UNKNOWN op=0x8502 len=2
+  rejected (reserved: patches)
+  !! unknown message: UNSUPPORTED_MESSAGE, connection closed
 !! 10 bytes after the failure were not processed
--- 6 frames, 2 problems
+-- 5 frames, 2 problems

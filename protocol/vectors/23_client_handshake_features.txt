@@ -1,7 +1,6 @@
-stream c2s, 75 bytes
-PREAMBLE magic="SPWB" version=1.1
-  negotiated: 1.1
-#1 HELLO op=0x0101 len=61
+stream c2s, 73 bytes
+PREAMBLE magic="SPWB" version=0.1
+#1 HELLO op=0x0101 len=59
   tlv VIEWPORT (0x0001) len=4
     size: 640x480
   tlv PIXEL_FORMATS (0x0002) len=2
@@ -12,6 +11,6 @@ PREAMBLE magic="SPWB" version=1.1
     max_message: 65536
     image_cache: 1048576
     document_budget: none
-  tlv FEATURES (0x0008) len=10
-    features: [STICKY_LAYERS, IMAGE_STRETCH, NAVIGATION_CONTROLS, DOWNLOADS]
+  tlv FEATURES (0x0008) len=8
+    features: [STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS]
 -- 1 frames, 0 problems

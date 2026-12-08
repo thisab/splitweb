@@ -1,4 +1,4 @@
-# Splitweb display protocol, version 1.1
+# Splitweb display protocol, version 0.1
 
 This document is the normative specification of the wire protocol between a Splitweb
 server, which runs a web engine and owns page state, and a Splitweb client, which draws a
@@ -10,19 +10,30 @@ carried by a secure channel whose boundary is defined in §6.1. The channel itse
 planned in `docs/SECURITY.md`.
 
 Every protocol change starts in this document and in `protocol/vectors/`, and only then
-goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward for this version).
+goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward; D-114 for the
+0.x series).
 
-**Status: version 1.0 is frozen** (D-052). It is not changed for speculative reasons. A
-correction is made only when implementation work demonstrates a concrete ambiguity, defect
-or limitation, and the evidence and rationale are recorded in `docs/DECISIONS.md` first.
-Wire semantics never change silently, and the expected results in `protocol/vectors/` are
-never adjusted merely to match an implementation.
+**Status: experimental, version 0.1** (D-114). Splitweb has no installed base: every
+client and server is built from this repository. While the major version is 0:
+- this document describes one version, the current one;
+- any change may break compatibility, and every change to the wire format or to the
+  meaning of a message, field or value increments the minor version;
+- peers speak exactly one version and refuse any other at the preamble (§6.2, §6.3).
 
-**Version 1.1** (D-080, D-087) adds two negotiated features under the minor-version rules
-of §6.2: NAVIGATION_CONTROLS (`FORWARD`, `RELOAD`, `STOP`, §10.7) and DOWNLOADS
-(server-mediated file transfers, §10.8). Nothing defined in 1.0 changes. A session that
-negotiates 1.0, or 1.1 without these features, behaves exactly as 1.0. Additions of 1.1
-are marked **(1.1)**; everything else is 1.0.
+Changes are still made here and in `protocol/vectors/` first, with their rationale in
+`docs/DECISIONS.md`. Wire semantics never change silently, and the expected results in
+`protocol/vectors/` are never adjusted merely to match an implementation.
+
+**Earlier specifications** are kept in Git history, not as requirements:
+- version 1.0 as of commit `88fec31`, and version 1.1 as of commit `b90ea85`;
+- the 1.2 candidate, `docs/m2/PROTOCOL_1_2.md`, as of commit `fd9d7cf`, merged here as
+  §9.9 and §10.9;
+- the scroll and mask proposals it superseded, `docs/m2/SCROLL_PROPOSAL.md` and
+  `docs/m2/MASK_PROPOSAL.md`, as of commit `9391363`.
+
+**Specified, not implemented.** Coverage masks (§9.9, features 9 and 10) and scroll
+position (§10.9, feature 8) are specified but not implemented. No implementation in this
+repository lists or enables them (§5.10).
 
 ## 0. Conventions
 
@@ -34,7 +45,7 @@ all capitals, as shown here.
 "Peer" means either end of the connection. Hexadecimal numbers are written `0x…`. Sizes are
 in bytes unless stated otherwise.
 
-Primitive types: `u8`, `u16`, `u32`, `u64` (unsigned; `u64` from 1.1), `i32` (two's
+Primitive types: `u8`, `u16`, `u32`, `u64` (unsigned), `i32` (two's
 complement); all multi-byte
 integers are **little-endian**. Messages are serialized field by field, with no implicit
 padding. `bstr8` is a `u8` length followed by that many bytes; `bstr16` likewise with a
@@ -45,7 +56,7 @@ padding. `bstr8` is a `u8` length followed by that many bytes; `bstr16` likewise
 - The server is the authoritative owner of page state, including layout. The client holds
   a **retained display tree**: a flat, ordered list of objects for the current document,
   which it repaints, scrolls and hit-tests locally.
-- A **document** is the complete display tree of one page state. Version 1.0 always sends
+- A **document** is the complete display tree of one page state. This version always sends
   whole documents. Each document has a **revision** that increases within a session.
 - The display tree carries three independent kinds of content:
   - **visual** objects (rectangles, text runs, images), which say how the page looks;
@@ -62,7 +73,7 @@ padding. `bstr8` is a `u8` length followed by that many bytes; `bstr16` likewise
 
 ### 2.1 Units
 
-The unit of length is the **CSS pixel** of the server's layout. In version 1.0 one CSS pixel
+The unit of length is the **CSS pixel** of the server's layout. In this version one CSS pixel
 equals one device pixel of the client.
 
 ### 2.2 The `fx` type
@@ -163,20 +174,24 @@ used.
 
 ### 4.1 Registry
 
-| id | Name | Bits per pixel | Status |
-|---|---|---|---|
-| 1 | PAL8 | 8 | defined |
-| 2 | RGB555 | 16 | defined |
-| 3 | RGB565 | 16 | defined |
-| 4 | RGB888 | 24 | defined |
-| 5 | MONO1 | 1 | reserved for a future version |
-| 6 | GRAY8 | 8 | reserved for a future version |
-| 7 | RGBA8888 | 32 | reserved for a future version |
-| 8–0x6F | reserved | | |
-| 0x70–0x7F | platform-specific | | |
-| 0x80–0xFE | experimental | | |
+| id | Name | Bits per pixel | Kind | Status |
+|---|---|---|---|---|
+| 1 | PAL8 | 8 | pixel | defined |
+| 2 | RGB555 | 16 | pixel | defined |
+| 3 | RGB565 | 16 | pixel | defined |
+| 4 | RGB888 | 24 | pixel | defined |
+| 5 | MONO1 | 1 | pixel | reserved |
+| 6 | GRAY8 | 8 | pixel | reserved |
+| 7 | RGBA8888 | 32 | pixel | reserved |
+| 8 | MASK1 | 1 | coverage | defined, feature 9 (§9.9); specified, not implemented |
+| 9 | MASK2 | 2 | coverage | defined, feature 10 (§9.9); specified, not implemented |
+| 10–0x6F | reserved | | | |
+| 0x70–0x7F | platform-specific | | | |
+| 0x80–0xFE | experimental | | | |
 
 A peer MUST NOT send a format it has not negotiated. Reserved formats MUST NOT be sent.
+Only a pixel format can be the session pixel format. Coverage formats are the mask
+resources of §9.9, laid out as that section says.
 
 ### 4.2 Layout
 
@@ -225,8 +240,7 @@ u8  value[length]
 
 A TLV list fills the rest of its message payload: entries follow each other until the
 payload ends exactly. An entry whose length runs past the end of the payload is a protocol
-violation. Inside a known entry, a value shorter than its fields is a protocol violation;
-bytes after the defined fields MUST be ignored (later minor versions MAY append fields).
+violation. Inside a known entry, a value shorter or longer than its fields is a protocol violation.
 
 | Type range | Use |
 |---|---|
@@ -235,8 +249,10 @@ bytes after the defined fields MUST be ignored (later minor versions MAY append 
 | 0x7000–0x7FFF | platform-specific, defined by client profiles |
 | 0x8000–0xFFFE | experimental |
 
-Receivers MUST ignore entries of unknown type. An entry not marked repeatable MUST appear at
-most once.
+An entry of a standard type that this table does not define is a protocol violation.
+Platform-specific and experimental entries (0x7000–0xFFFE) are permitted: a receiver that
+does not implement such a type ignores the entry. An entry not marked repeatable MUST
+appear at most once.
 
 | Type | Name | Sent in | Repeatable | Required |
 |---|---|---|---|---|
@@ -328,17 +344,41 @@ NOT use a feature that is not enabled.
 | 3 | IMAGE_STRETCH | a `DRAW_IMAGE` destination may differ from the image size (§9.3) |
 | 4 | IMPLICIT_ADVANCES | `TEXT` may omit advances and refer to the client's advance table (§9.3) |
 | 5 | DEGRADED_TEXT | the client accepts degraded rendering of incompatible text (§8.3) |
-| 6 | NAVIGATION_CONTROLS (1.1) | the client may send `FORWARD`, `RELOAD` and `STOP` (§10.7) |
-| 7 | DOWNLOADS (1.1) | the server may offer downloads; both peers send the download messages (§10.8) |
-| 8–0x6FFF | reserved | |
+| 6 | reserved | formerly NAVIGATION_CONTROLS; the navigation controls are part of every session (§10.7) |
+| 7 | DOWNLOADS | the server may offer downloads; both peers send the download messages (§10.8) |
+| 8 | SCROLL_POSITION | the server may send `SCROLL_TO` (§10.9). **Specified, not implemented** |
+| 9 | MASKS | MASK1 resources and `DRAW_MASK` (§9.9). **Specified, not implemented** |
+| 10 | MASKS_2BPP | MASK2 resources (§9.9); requires 9. **Specified, not implemented** |
+| 11–0x6FFF | reserved | |
 | 0x7000–0x7FFF | platform-specific | |
 | 0x8000–0xFFFE | experimental | |
 
 - A `HELLO_ACK` that enables a feature the client did not list in `HELLO` is a
-  `PROTOCOL_VIOLATION`. A server MUST NOT enable a feature defined after the negotiated
-  version (§6.2).
-- (1.1) A client MUST NOT list a feature defined in 1.1 in `HELLO` unless it has
-  received a server preamble with status 0 and minor ≥ 1 (§6.4).
+  `PROTOCOL_VIOLATION`.
+- A feature id that appears twice in one list is a `PROTOCOL_VIOLATION`.
+- **Dependencies.** A list that contains a feature without the feature it requires (10
+  without 9) is a `PROTOCOL_VIOLATION`, in `HELLO` and in `HELLO_ACK`. The receiver
+  checks this when it decodes the list, before any other use of it.
+- Features are otherwise independent. The server enables any subset of the client's list
+  that it implements and that satisfies the dependencies; enabling none is valid.
+- A client lists a feature only if it implements it. For MASKS and MASKS_2BPP that means
+  meeting §9.9.5 for MASK1, and for MASK2 on its display.
+
+### 5.10 Unknown and unimplemented capability values
+
+- **Defined values only.** Every value in `PIXEL_FORMATS`, `CHARSETS` and `FEATURES` MUST
+  be defined in this document, or lie in the platform-specific or experimental range of
+  its registry. A reserved or invalid value is a `PROTOCOL_VIOLATION`. That includes
+  feature 6, the reserved pixel formats 5–7, and the coverage formats 8 and 9 in
+  `PIXEL_FORMATS`.
+- **Unimplemented values are not errors.** A defined, platform-specific or experimental
+  value that the receiver does not implement is skipped:
+  - the server selects the first charset and the first pixel format it supports;
+  - it never enables a feature it does not implement.
+- **Not yet implemented.** Features 8, 9 and 10 are defined (§9.9, §10.9) but not
+  implemented by this repository's clients and servers, which neither list nor enable
+  them.
+- **Other unknown content.** Unknown TLV types follow §5.1, and unknown messages §7.1.
 
 ## 6. Connection, versions and handshake
 
@@ -406,18 +446,21 @@ channel provides none of the properties above.
 
 ### 6.2 Versions
 
-The protocol version is `major.minor`. This document defines **1.1**; what it does not
-mark (1.1) is 1.0.
+The protocol version is `major.minor`. This document defines **0.1**.
 
-- A **minor** version MAY add optional messages, TLV types, TLV fields at the end of an
-  entry, features, error codes and values in ranges marked reserved. It MUST NOT change the
-  layout or meaning of anything defined by an earlier minor version of the same major.
-  Additions that a receiver could not skip (critical messages, new fields in existing
-  messages, new values in existing fields) MUST be guarded by a feature (§5.9).
-- A **major** version MAY change anything except the preamble (§6.3).
-- The **negotiated version** of a session is the client's major and
-  `min(client minor, server minor)`. Neither peer may use anything defined after the
-  negotiated version.
+- **While the major is 0, any change may break compatibility** with every earlier
+  version, except the preamble (§6.3). Every change to the wire format, or to the meaning
+  of a message, field or value, increments the minor version.
+- **Exact match.** A session runs at exactly one version:
+  - a server accepts a client preamble only with its own major and minor;
+  - a client accepts a server preamble with status 0 only with its own major and minor.
+
+  There is no negotiation of a lower version, and no rule for older peers.
+- **Capabilities** are negotiated in `HELLO` and `HELLO_ACK` (§5, §6.4), independently of
+  the version.
+- **Freezing.** A later major version that freezes the protocol may define compatible
+  minor versions again. Until then, builds of different versions refuse each other at
+  the preamble, with a reason that names both versions.
 
 ### 6.3 Preamble (frozen)
 
@@ -438,8 +481,8 @@ Server → client, 8 bytes, plus a reason when refusing:
 | Field | Type | Value |
 |---|---|---|
 | magic | 4 bytes | `53 50 57 42` |
-| major | `u8` | status 0: the client's major. Otherwise: the highest major the server supports |
-| minor | `u8` | status 0: the negotiated minor. Otherwise: the server's minor for that major |
+| major | `u8` | the server's major version (with status 0, equal to the client's) |
+| minor | `u8` | the server's minor version (with status 0, equal to the client's) |
 | status | `u16` | 0 OK, 1 VERSION_UNSUPPORTED, 2 SERVER_BUSY |
 | reason | `bstr16` (ascii) | **only if status ≠ 0**; the server then closes the connection |
 
@@ -447,9 +490,14 @@ Server → client, 8 bytes, plus a reason when refusing:
   It SHOULD close a connection whose preamble has not arrived within 10 seconds.
 - A client that receives a wrong magic MUST close the connection and report that the peer
   is not a Splitweb server.
-- A client that receives status 0 with a major other than its own, or with a minor
-  greater than the one it sent, MUST close the connection: the server accepted a version
-  the client did not offer.
+- A server that receives a preamble with another major or minor version answers status
+  1 `VERSION_UNSUPPORTED`, with a reason that names both versions (for example
+  `client 1.1 not supported; server speaks 0.1`), and closes the connection. It reads
+  nothing after the client preamble.
+- A client that receives status 0 with a major or minor other than its own MUST close
+  the connection: the server accepted a version the client did not offer.
+- A client that receives status 1 SHOULD show the reason to the user: it names the
+  versions to match.
 - After both preambles with status 0, each direction carries only frames.
 
 ### 6.4 HELLO and HELLO_ACK
@@ -460,12 +508,10 @@ example, no charset or pixel format in common).
 
 **HELLO** (`0x0101`, C → S): the payload is a TLV list (§5).
 
-The client MAY send `HELLO` right after its preamble, before the server preamble arrives,
-or wait for the server preamble. (1.1) Before the server preamble the client does not
-know the negotiated version, and a 1.0 server does not know the features of 1.1, so a
-client that sends `HELLO` first MUST list only features defined in 1.0. A client that
-wants a 1.1 feature sends `HELLO` after a server preamble with status 0 and minor ≥ 1,
-which costs one round trip when connecting.
+The client SHOULD send `HELLO` right after its preamble, without waiting for the server
+preamble, and lists every feature it implements. The version is fixed by the preamble
+(§6.2), so nothing in `HELLO` depends on the server's answer. If the server refuses the
+preamble, it closes the connection without reading `HELLO`.
 
 **HELLO_ACK** (`0x0201`, S → C):
 
@@ -479,7 +525,30 @@ which costs one round trip when connecting.
 | reserved | `u8` | 0 |
 | tlvs | TLV list | FEATURES (enabled subset), PEER_INFO, others |
 
-All images of the session use the session pixel format.
+All pixel images of the session use the session pixel format. Coverage resources (§9.9)
+use a coverage format, only with its feature.
+
+### 6.5 Capabilities for the session's lifetime
+
+Capabilities and features are fixed for the session. There is no renegotiation message.
+- **The client remains bound by every enabled feature.** If its display changes (depth,
+  format, palette), it MAY switch to another drawing implementation, but only one that
+  still meets every enabled feature's semantics, including the MASK2 tolerance of §9.9.5.
+- **If it cannot**, it MUST end the session and open a new one, which renegotiates its
+  features (below).
+  - It MUST NOT reduce MASK2 to two levels, or otherwise draw outside §9.9.5, in the
+    meantime.
+  - Until the new session shows a document, it MAY keep the pixels already on screen. It
+    MAY also leave masks it can no longer draw correctly undrawn.
+- **MASK1, `color`, and solid fills** stay well-defined on any display, since §9.9.5 rule
+  2 ties masks to the client's own fills.
+- **PAL8 sessions:** if the displayed palette no longer matches the declared `PALETTE`,
+  PAL8 colours may shift. This is accepted, with no renegotiation.
+- **Renegotiation.** A client that wants different capabilities closes the connection
+  and opens a new session, which sends a new `HELLO`.
+  - The server treats it as any new session: empty cache, no shared state (§10.5).
+  - The client may then request its current URL again with `NAVIGATE`.
+- **Viewport size** changes keep using `RESIZE` (§10.4).
 
 ## 7. Framing and message classes
 
@@ -493,19 +562,24 @@ u16 opcode
 u8  payload[length]
 ```
 
-- **Bit 15 of the opcode** gives the message class. 0: **critical**; a receiver that does
-  not know the opcode MUST fail the connection with `UNSUPPORTED_MESSAGE` (fatal, subject =
-  opcode). 1: **optional**; a receiver that does not know the opcode MUST skip it using
-  `length` and continue.
+- **Unknown opcodes.** A receiver that gets an opcode this document does not define
+  MUST fail the connection with `UNSUPPORTED_MESSAGE` (fatal, subject = opcode). The one
+  exception is the range 0xF000–0xFFFF (optional platform-specific and experimental
+  messages): a receiver that does not implement such an opcode MUST skip it using
+  `length` and continue. Opcodes 0x7000–0x7FFF are used only after a feature that enables
+  them has been negotiated.
+- **Bit 15 of the opcode** marks the **optional** class. A defined optional message
+  (`SEMANTIC_TEXT`) is decoded and checked like any other; a receiver that does not use
+  its content MAY then ignore it.
 - The frame size `6 + length` MUST NOT exceed the receiver's `max_message`. A receiver that
   gets a larger frame MUST report `MESSAGE_TOO_LARGE` (fatal) and close.
 - A payload shorter than its message's fields, or longer (except where the last field
   extends to the end of the payload), is a `PROTOCOL_VIOLATION` (fatal).
 - A known message sent in the wrong direction, or in the wrong state (§9.1), is a
   `PROTOCOL_VIOLATION`.
-- (1.1) A message of a feature that the session has not enabled is a message in the
-  wrong state: `PROTOCOL_VIOLATION`. A peer that does not implement the version that
-  defines it reports `UNSUPPORTED_MESSAGE` instead. Both are fatal.
+- A message of a feature that the session has not enabled is a message in the wrong
+  state: a fatal `PROTOCOL_VIOLATION`. That includes `SCROLL_TO` and `DRAW_MASK` in every
+  session of an implementation that does not implement them.
 
 ### 7.2 Opcode ranges
 
@@ -520,9 +594,9 @@ u8  payload[length]
 | 0x0500–0x09FF | critical | **reserved**: 0x05 patches, 0x06 form controls, 0x07 scroll events and overscan, 0x08 local interactions, 0x09 status |
 | 0x0A00–0x6FFF | critical | reserved |
 | 0x7000–0x7FFF | critical | platform-specific and experimental; only after a feature that enables them is negotiated |
-| 0x8000–0x89FF | optional | optional counterparts of 0x0000–0x09FF, same split |
+| 0x8000–0x89FF | optional | optional counterparts of 0x0000–0x09FF, same split; only the messages of §7.3 |
 | 0x8A00–0xEFFF | optional | reserved |
-| 0xF000–0xFFFF | optional | platform-specific and experimental |
+| 0xF000–0xFFFF | optional | platform-specific and experimental; skipped when not implemented (§7.1) |
 
 ### 7.3 Message table
 
@@ -536,24 +610,26 @@ u8  payload[length]
 | 0x0104 | RESIZE | C → S | §10.4 |
 | 0x0105 | BACK | C → S | §10.4 |
 | 0x0106 | CLIENT_ERROR | C → S | §10.6 |
-| 0x0107 | FORWARD | C → S, feature 6 (1.1) | §10.7 |
-| 0x0108 | RELOAD | C → S, feature 6 (1.1) | §10.7 |
-| 0x0109 | STOP | C → S, feature 6 (1.1) | §10.7 |
-| 0x010A | DOWNLOAD_ACCEPT | C → S, feature 7 (1.1) | §10.8 |
-| 0x010B | DOWNLOAD_CREDIT | C → S, feature 7 (1.1) | §10.8 |
-| 0x010C | DOWNLOAD_CANCEL | C → S, feature 7 (1.1) | §10.8 |
+| 0x0107 | FORWARD | C → S | §10.7 |
+| 0x0108 | RELOAD | C → S | §10.7 |
+| 0x0109 | STOP | C → S | §10.7 |
+| 0x010A | DOWNLOAD_ACCEPT | C → S, feature 7 | §10.8 |
+| 0x010B | DOWNLOAD_CREDIT | C → S, feature 7 | §10.8 |
+| 0x010C | DOWNLOAD_CANCEL | C → S, feature 7 | §10.8 |
 | 0x0201 | HELLO_ACK | S → C | §6.4 |
 | 0x0202 | BEGIN_DOCUMENT | S → C | §9.1 |
 | 0x0203 | END_DOCUMENT | S → C | §9.1 |
 | 0x0204 | ERROR | S → C | §10.6 |
-| 0x0205 | DOWNLOAD_OFFER | S → C, feature 7 (1.1) | §10.8 |
-| 0x0206 | DOWNLOAD_DATA | S → C, feature 7 (1.1) | §10.8 |
-| 0x0207 | DOWNLOAD_END | S → C, feature 7 (1.1) | §10.8 |
+| 0x0205 | DOWNLOAD_OFFER | S → C, feature 7 | §10.8 |
+| 0x0206 | DOWNLOAD_DATA | S → C, feature 7 | §10.8 |
+| 0x0207 | DOWNLOAD_END | S → C, feature 7 | §10.8 |
+| 0x0208 | SCROLL_TO | S → C, feature 8; specified, not implemented | §10.9 |
 | 0x0301 | RECT | S → C | §9.3 |
 | 0x0302 | TEXT | S → C | §9.3 |
 | 0x0303 | DRAW_IMAGE | S → C | §9.3 |
 | 0x0304 | INTERACTIVE_REGION | S → C | §9.5 |
 | 0x0305 | LAYER | S → C | §9.6 |
+| 0x0306 | DRAW_MASK | S → C, feature 9; specified, not implemented | §9.9 |
 | 0x0401 | DEFINE_FONT | S → C | §8.2 |
 | 0x0402 | REGISTER_IMAGE | S → C | §9.4 |
 | 0x0403 | IMAGE_DATA | S → C | §9.4 |
@@ -635,9 +711,12 @@ END_DOCUMENT
 - Objects (`0x03xx` and `0x83xx`) MUST be sent in non-decreasing `paint_order`; clients MAY
   rely on this and append without sorting.
 - Outside a document the server sends only `HELLO_ACK`, `ERROR`, `PING`, `PONG`,
-  `FREE_IMAGE`, optional messages and, (1.1) with DOWNLOADS, `DOWNLOAD_OFFER`,
+  `FREE_IMAGE`, optional messages and, with DOWNLOADS, `DOWNLOAD_OFFER`,
   `DOWNLOAD_DATA` and `DOWNLOAD_END`. Download messages never appear inside a document. Inside a document only the frames above, `PING`,
   `PONG`, optional messages and a fatal `ERROR` may appear. Documents do not nest.
+- With SCROLL_POSITION, `SCROLL_TO` appears inside or outside a document as §10.9 says.
+  With MASKS, `DRAW_MASK` is an object, and all `IMAGE_DATA` of a mask MUST arrive before
+  the first `DRAW_MASK` referencing it.
 - The client MAY keep showing the previous document until `END_DOCUMENT`, or render
   progressively; after `END_DOCUMENT` it MUST show exactly the new document. A connection
   that closes inside a document leaves that document incomplete.
@@ -647,7 +726,7 @@ END_DOCUMENT
 | Field | Type | Meaning |
 |---|---|---|
 | revision | `u32` | strictly increasing within the session |
-| width | `fx` | document width; in 1.0 at most the viewport width (wider pages are clamped) |
+| width | `fx` | document width; at most the viewport width (wider pages are clamped) |
 | height | `fx` | document height |
 | background | `color` | canvas color |
 | flags | `u16` | bit 0 WIDTH_CLAMPED, bit 1 TRUNCATED (§9.8); others 0 |
@@ -712,7 +791,8 @@ placeholder for an image it does not hold (§10.5).
 ### 9.4 Images
 
 **REGISTER_IMAGE** (`0x0402`): `u32 image_id` (≠ 0, not currently registered),
-`u16 width` (≥ 1), `u16 height` (≥ 1), `u8 format` (the session pixel format),
+`u16 width` (≥ 1), `u16 height` (≥ 1), `u8 format` (the session pixel format, or a coverage format with its
+feature, §9.9.2),
 `u8 reserved`, `u32 data_size` (equal to `stride × height`, §4.2).
 
 **IMAGE_DATA** (`0x0403`): `u32 image_id`, `u32 offset`, then data to the end of the
@@ -734,11 +814,11 @@ how the element is drawn.
 | bounds | `fxrect` | one rectangle; an element that wraps sends one region per line box |
 | kind | `u8` | 1 LINK, 2 BUTTON, 3 TEXT_INPUT, 4 CHECKBOX, 5 SELECT; 0 invalid; 6–0x7F reserved; 0x80–0xFF experimental |
 | action | `u8` | 1 REMOTE_CLICK; 0 invalid; 2–0xFF reserved |
-| flags | `u16` | per-kind state; 0 in 1.0 |
+| flags | `u16` | per-kind state; 0 in this version |
 | target_node | `u32` | the server's id for the element, opaque to the client; 0 = none |
 | href | `bstr16` (ascii) | LINK: the URL for display, at most 1024 bytes. Other kinds: empty |
 
-- In 1.0 the server emits LINK regions only. Clients MUST accept every defined kind and
+- In this version the server emits LINK regions only. Clients MUST accept every defined kind and
   MAY treat any REMOTE_CLICK region like a link.
 - REMOTE_CLICK: a click inside the region is sent as `CLICK` (§10.3); nothing else happens
   locally.
@@ -768,7 +848,7 @@ at document y `p` is drawn at device y:
 | FIXED | `round(p)` |
 | STICKY | `round(p) − sy + shift`, `shift = clamp(sy + round(sticky_top) − B, 0, max(0, round(limit_bottom) − (B + H)))` |
 
-Horizontal positions never scroll in 1.0. Without STICKY_LAYERS the server sends sticky
+Horizontal positions never scroll in this version. Without STICKY_LAYERS the server sends sticky
 content as ordinary document content. Hit testing gives priority to the layer with the
 highest `paint_order` whose on-screen bounds contain the point.
 
@@ -817,6 +897,157 @@ allocate storage once.
   `CLIENT_ERROR OUT_OF_MEMORY` (non-fatal, subject = revision) once per document, keep what
   it could store and show the document as incomplete. The server SHOULD then use half of
   its previous budget for the rest of the session, and MAY resend the document.
+
+### 9.9 Coverage masks (features 9 and 10)
+
+**Status: specified, not implemented.** No implementation in this repository lists or
+enables MASKS or MASKS_2BPP yet (§5.10).
+
+#### 9.9.1 Resource formats and layout
+
+| id | Name | Bits per pixel | Value of a pixel |
+|---|---|---|---|
+| 8 | MASK1 | 1 | `v` ∈ {0, 1}; coverage `v` |
+| 9 | MASK2 | 2 | `v` ∈ {0, 1, 2, 3}; coverage `v / 3` |
+
+**Layout** (the §4.2 rules, completed for sub-byte pixels):
+- rows top row first;
+- `stride = floor((width × bpp + 31) / 32) × 4`, `data_size = stride × height`;
+- MASK1: pixel `x` of a row is bit `7 − (x mod 8)` of byte `floor(x / 8)` (the most
+  significant bit is the leftmost pixel);
+- MASK2: pixel `x` is bits `7 − 2·(x mod 4)` (high) and `6 − 2·(x mod 4)` (low) of byte
+  `floor(x / 4)`, value = high × 2 + low;
+- the bits after a row's last pixel, and the padding bytes up to the stride, MUST be
+  sent as 0 and MUST be ignored by the receiver (not checked).
+
+Sizes for width `w` and height `h`:
+
+| Format | stride | Largest data_size (`w = h = 65535`) |
+|---|---|---|
+| MASK1 | `floor((w + 31) / 32) × 4` | 8 192 × 65 535 = 536 862 720 |
+| MASK2 | `floor((2w + 31) / 32) × 4` | 16 384 × 65 535 = 1 073 725 440 |
+
+Both fit in 31 bits, so the mask formulas cannot overflow a 32-bit unsigned computation
+(§11.1).
+
+#### 9.9.2 Registration and resource rules
+
+- **`REGISTER_IMAGE.format`.** It MUST be one of:
+  - the session pixel format;
+  - MASK1, while MASKS is enabled;
+  - MASK2, while MASKS_2BPP is enabled.
+
+  Any other value is a `PROTOCOL_VIOLATION`.
+- **Messages.** `IMAGE_DATA` and `FREE_IMAGE` apply to masks unchanged: chunking, order,
+  completeness, and the image id space (§9.4).
+- **`PIXEL_FORMATS`.** A client MUST NOT list a coverage format there (§5.10).
+- **Kind of reference.** A resource's kind is fixed by its `REGISTER_IMAGE`.
+  - `DRAW_IMAGE` referencing a held coverage resource is a `PROTOCOL_VIOLATION`.
+  - `DRAW_MASK` referencing a held pixel image is a `PROTOCOL_VIOLATION`.
+- **Missing resources.** `DRAW_MASK` referencing an id the client does not hold
+  (never registered, freed, or refused under §10.5) is not an error.
+  - The client MUST draw nothing for it: every destination pixel stays unchanged. No
+    placeholder is drawn, since masks often stand for text-like content.
+  - The client SHOULD record a local diagnostic (a log line or a counter). It sends
+    nothing to the server.
+  - This rule covers only ids the client does not hold. It does not relax any other
+    check:
+    - a held pixel image named by `DRAW_MASK` stays a kind violation;
+    - a mask whose data is incomplete stays a violation;
+    - a malformed message stays a violation;
+    - a `dest` size other than the resource's stays a violation.
+  - Pixel images keep the client-chosen placeholder of §10.5.
+- **Completeness.** All `IMAGE_DATA` of a mask MUST arrive before the first `DRAW_MASK`
+  referencing it (§9.1).
+
+#### 9.9.3 DRAW_MASK (`0x0306`, S → C, feature 9)
+
+| Field | Type | Meaning |
+|---|---|---|
+| header | | §9.2 |
+| image_id | `u32` | a coverage resource |
+| color | `color` | opaque; reserved byte 0 (§9.2) |
+| dest | `fxrect` | `dest.w` = `width × 64` and `dest.h` = `height × 64` of the resource, always |
+
+- The payload is 37 bytes, or 53 with HAS_CLIP.
+- Masks are never stretched, whether or not IMAGE_STRETCH is enabled.
+- A `dest` whose size differs from the held resource's is a `PROTOCOL_VIOLATION`.
+- `dest.x + dest.w` and `dest.y + dest.h` MUST lie within the `fx` range. A receiver
+  that finds otherwise reports a `PROTOCOL_VIOLATION`.
+
+#### 9.9.4 Placement, alignment, clipping and order
+
+- **Device rectangle.** With `x0 = round(dest.x)` and `y0 = round(dest.y)` (§2.3), the
+  mask covers columns `x0 … x0 + width − 1` and rows `y0 … y0 + height − 1`. Because
+  `dest.w` is a whole number of pixels, `round(dest.x + dest.w) = x0 + width`.
+- **Alignment.** Source pixel `(i, j)` (row `j` from the top) maps to device pixel
+  `(x0 + i, y0 + j)`. No resampling, no filtering, no sub-pixel offset.
+- **Clipping.** Only device pixels inside the object's clip are changed: its clip if
+  HAS_CLIP, its layer's, and the area the client is painting. A pixel's result depends
+  only on its own coverage, `color` and destination pixel. So drawing a mask in parts
+  (bands, tiles, scrolled regions) MUST give the same pixels as drawing it whole.
+- **Order.** `DRAW_MASK` is an object. It is painted in paint order with all other
+  objects of its layer, and composed with layers as §9.6 defines. Its destination pixel
+  is the result of painting everything below it.
+
+#### 9.9.5 Drawing semantics
+
+For a pixel with coverage value `v`, mask maximum `m` (1 for MASK1, 3 for MASK2), and
+mask `color` C:
+1. **`v = 0`:** the destination pixel MUST be left unchanged, bit for bit.
+2. **`v = m`:** the pixel MUST be painted exactly as this client paints a solid fill of
+   C at that pixel (a `RECT` with HAS_FILL and fill C). Masks and fills of one colour are
+   then indistinguishable.
+3. **`0 < v < m`** (MASK2, `v` = 1 or 2): the **reference value** of each 8-bit channel
+   is
+
+   ```
+   R = floor((v × c + (3 − v) × d + 1) / 3)        integer arithmetic
+   ```
+
+   - `c` is the channel of C and `d` the channel of the destination pixel, both on 8
+     bits.
+   - The weights are exactly 0, 1/3, 2/3 and 1. The `+ 1` rounds to the nearest
+     integer; the numerator over 3 never ends in exactly one half.
+   - `d` is the destination as the client represents it, widened to 8 bits as §4.2 reads
+     channel values: an `n`-bit level `q` stands for `round(q × 255 / (2ⁿ − 1))`. For an
+     indexed display, `d` is the displayed entry's colour.
+
+**Tolerance for partial coverage:**
+- **Direct-colour display** with `n`-bit channels: let `q_ref` be `R` quantized to the
+  display, `floor(R × (2ⁿ − 1) / 255 + 1/2)`. The stored level `q` of each channel MUST
+  satisfy `|q − q_ref| ≤ 1`: one native quantization level.
+- **Indexed display:** the displayed colour MUST be the colour the client would show for
+  a solid fill of the reference colour `(R_r, R_g, R_b)`.
+
+Clients that cannot meet this MUST NOT list MASKS_2BPP.
+
+**MASK1** has no partial values. Its pixels follow rules 1 and 2 only.
+
+#### 9.9.6 Storage accounting
+
+- **Image cache (§4.3, §10.5).** `image_cost = 64 + data_size`, with `data_size` the
+  compact size of §9.9.1. Masks and pixel images share the one `image_cache` budget and
+  its rules: server-managed, no client eviction, `CACHE_OVERFLOW` and `OUT_OF_MEMORY`
+  refusal, and the missing-resource rules (§9.9.2 for masks, §10.5 for pixel images).
+- **Client storage.** A client MAY store a mask in any representation. Its
+  `image_cache` is declared in image-cost units, so a client that expands masks (to its
+  display depth, say) must allow for it when choosing `image_cache`. Keeping masks at
+  their compact size is RECOMMENDED.
+- **Document cost (§9.8).** `DRAW_MASK` costs 32, as any object.
+- **Server bookkeeping (informative).** One mask resource may be drawn in any number of
+  colours and places. A server may keep one id per content hash.
+
+#### 9.9.7 Server policy (informative)
+
+- **Eligibility.** Masks are for content that is one colour over its background, with
+  coverage measured from the browser's rendering, never inferred from opaque pixels.
+- **Threshold.** How a MASK2 coverage becomes MASK1 when only MASKS is enabled is server
+  policy. The study used coverage ≥ 1/2.
+- **Preference.** A server SHOULD prefer masks where they are beneficial, but is not
+  required to use them. Choosing a mask or an opaque image per item is server policy:
+  - masks are always smaller;
+  - on some displays they draw slower than opaque images (`docs/m2/MASK_STUDY.md` §15).
 
 ## 10. Session messages
 
@@ -891,9 +1122,10 @@ The server manages the client's image cache:
 A non-fatal `ERROR` MUST NOT appear inside a document. Receivers MUST handle unknown codes
 according to `fatal`.
 
-### 10.7 Navigation controls (1.1)
+### 10.7 Navigation controls
 
-Only with the NAVIGATION_CONTROLS feature. All three messages have an empty payload.
+Part of every session: a client MAY send these messages, and a server MUST handle them.
+All three have an empty payload.
 
 The server owns the session history. `NAVIGATE`, and navigations that follow a `CLICK` or
 that the page starts itself, create entries; a new entry made from an entry that is not
@@ -901,7 +1133,7 @@ the last drops the entries after it. The client keeps no history.
 
 - **FORWARD** (`0x0107`): session history forward, the counterpart of `BACK` (§10.4). The
   answer is a new document or a non-fatal `ERROR`. It is ignored when there is no next
-  entry. `BACK` keeps its 1.0 meaning.
+  entry.
 - **RELOAD** (`0x0108`): the server loads and lays out again the history entry of the
   latest document it has sent, without creating an entry. A navigation in progress is
   abandoned first. The answer is a new document, whose `url` is the effective URL (it
@@ -926,7 +1158,7 @@ current one before a document with that URL arrives.
 None of the navigation messages, nor the replacement of a document, affects a download
 (§10.8).
 
-### 10.8 Downloads (1.1)
+### 10.8 Downloads
 
 Only with the DOWNLOADS feature. The server's browser obtains the file; the client never
 contacts the web site. The transfer shares the session's connection with documents, and
@@ -1096,6 +1328,72 @@ A client MAY decline any offer, for example one whose known `size` it cannot sto
 
 How a client stores files is described in its profile (`docs/clients/`).
 
+### 10.9 Scroll position (feature 8)
+
+**Status: specified, not implemented.** No implementation in this repository lists or
+enables SCROLL_POSITION yet (§5.10).
+
+**SCROLL_TO** (`0x0208`, S → C):
+
+| Field | Type | Meaning |
+|---|---|---|
+| revision | `u32` | the document it applies to |
+| x | `fx` | horizontal scroll position in document coordinates, ≥ 0 |
+| y | `fx` | vertical scroll position in document coordinates, ≥ 0 |
+| reason | `u8` | 0 INITIAL, 1 FRAGMENT; 2 RESTORE is reserved; others reserved |
+| flags | `u8` | bit 0 URL_ONLY; others 0 |
+| url | `bstr16` (ascii) | the new URL to show; empty = unchanged. Encoded as `BEGIN_DOCUMENT.url`, at most 1024 bytes |
+
+The payload is 14 bytes plus `url`.
+
+**Placement:**
+- **INITIAL** appears only inside a document (between `BEGIN_DOCUMENT` and
+  `END_DOCUMENT`), with `revision` equal to that document's.
+  - `flags` and `url` MUST be 0 and empty.
+  - At most one per document.
+  - The client applies it at `END_DOCUMENT`, instead of the top; a client that renders
+    progressively MAY apply it earlier.
+- **FRAGMENT** appears only outside a document.
+  - If `revision` equals the last completed document's, the client scrolls to `(x, y)`
+    without changing the document. With URL_ONLY it keeps its scroll position and only
+    shows `url`.
+  - A non-empty `url` replaces the URL shown.
+- A `SCROLL_TO` of any other revision (older, incomplete or not yet seen) is ignored
+  without error.
+
+**Document identity.**
+- `SCROLL_TO` creates no revision and changes no object or region.
+- A `CLICK` sent before or after it stays valid.
+- It is not an object: it has no paint order and no document cost.
+
+**Clamping.**
+- The client clamps `y` to `[0, max(0, height − viewport height)]`, and `x` likewise,
+  with the dimensions of the document as received.
+- Clamping is not an error: a `RESIZE` may be in transit.
+- Scroll positions are applied in whole device pixels (§2.3).
+
+**Violations:**
+- `x < 0` or `y < 0`;
+- a reserved `reason` (including 2);
+- reserved `flags` bits;
+- INITIAL outside a document, or FRAGMENT inside one;
+- INITIAL with URL_ONLY or a non-empty `url`;
+- a second INITIAL in one document;
+- `url` longer than 1024 bytes, or not ASCII;
+- a truncated or over-long payload;
+- `SCROLL_TO` in a session without feature 8.
+
+**Interactions:**
+- A new document (including after `RESIZE`) starts at its top unless it carries an
+  INITIAL.
+- `STOP` does not withdraw a `SCROLL_TO` already sent.
+
+**Server policy (informative):**
+- the position is taken from the browser after the fragment navigation, at the client's
+  viewport size;
+- when the fragment names no element, the server sends no INITIAL for a new document,
+  and FRAGMENT with URL_ONLY for the same document.
+
 ## 11. Conformance
 
 `protocol/vectors/` holds byte streams with their expected decoding. Each vector `NN_name`
@@ -1104,10 +1402,40 @@ encodings), the bytes (`.bin`) and the expected canonical description (`.txt`). 
 first line gives the direction, whether the stream starts with a preamble, and the
 receiver's session parameters (limits, charset, pixel format, features, palette size).
 
-(1.1) The metadata of a 1.1 vector also gives the negotiated version and, for a download
-vector in the server-to-client direction, the credit the client granted, which the stream
-itself does not carry.
+The metadata of a download vector in the server-to-client direction also gives the
+credit the client granted, which the stream itself does not carry. Vectors are for the
+current version only; a stream whose preamble has another version is refused (§6.3).
 
 A decoder conforms when its canonical description of every `.bin` equals the `.txt`.
 Negative vectors list the problems a conforming checker reports. A conforming client also
 meets every MUST in this document; the vectors do not test rendering.
+
+### 11.1 Integer arithmetic
+
+A receiver MUST compute these without overflow: in 64-bit arithmetic, or with checked
+32-bit operations that treat overflow as failure.
+
+| Quantity | Check |
+|---|---|
+| `stride × height` (every format) | equal to `data_size`. A product above 2³² − 1 cannot be equal, so it is a `PROTOCOL_VIOLATION` (RGB888 can exceed 32 bits) |
+| sum of `IMAGE_DATA` offsets and lengths | within `data_size`, computed without wrapping |
+| `64 + data_size` and the running cache total | compared with `image_cache` without wrapping; an overflow means the budget is exceeded |
+| `dest.x + dest.w`, `dest.y + dest.h` (`DRAW_MASK`) | within the `fx` range (§9.9.3) |
+| device coordinates `x0 + i`, `y0 + j` (`DRAW_MASK`) | computed in at least 32 bits; pixels outside the painted area are clipped, never wrapped |
+| `SCROLL_TO` x, y | ≥ 0; clamping (§10.9) is done after validation |
+| mask reference value `R` | at most `3 × 255 + 1 = 766` before division |
+
+### 11.2 Features specified but not implemented
+
+When an implementation adds them:
+- **its decoder** validates §5.9 (dependencies), §9.9.2–9.9.3, §10.9 and §11.1, decodes
+  `SCROLL_TO` and `DRAW_MASK` only with their features, and treats coverage resources in
+  the image table with their kind;
+- **a client that enables SCROLL_POSITION** applies INITIAL, FRAGMENT and URL_ONLY, and
+  clamps as §10.9 requires;
+- **a client that enables MASKS** paints MASK1 by §9.9.4–9.9.5. **MASKS_2BPP** adds MASK2
+  within the tolerance of §9.9.5, also after a display change (§6.5);
+- **a server that enables MASKS** sends only coverage resources and `DRAW_MASK` that
+  satisfy §9.9. Its choice of when to use them is free (§9.9.7).
+
+Their vectors are added with the implementation, before its code (`docs/ROADMAP.md`).

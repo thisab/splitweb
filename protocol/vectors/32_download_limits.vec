@@ -1,4 +1,4 @@
-#! direction=s2c preamble=no max_message=65536 minor=1 features=7 credit=5:64,6:8,7:8 max_size=5:16
+#! direction=s2c preamble=no max_message=65536 features=7 credit=5:64,6:8,7:8 max_size=5:16
 # Ends of a download (10.8.3, 10.8.4). 5: unknown size, max_size 16: the server stops at
 # 16 bytes with TOO_LARGE. 6: the client cancelled after 4 bytes; 4 more were already on
 # the way and arrive (the client discards them), then CANCELLED with their total. 7: a

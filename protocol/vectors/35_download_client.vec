@@ -1,4 +1,4 @@
-#! direction=c2s preamble=no max_message=65536 minor=1 features=7
+#! direction=c2s preamble=no max_message=65536 features=7
 # The client's download messages (10.8.1): download 1 accepted with 16 KiB of credit and
 # a 4 GiB - 1 limit, topped up by 8 KiB, then cancelled by the user; download 2 declined;
 # download 3 accepted and topped up.

@@ -126,7 +126,7 @@ class FramingTests(unittest.TestCase):
     def test_preambles(self):
         self.assertEqual(P.client_preamble(1, 0), b"SPWB\x01\x00\x00\x00")
         self.assertEqual(P.server_preamble(1, 1, 0, reason=b"no"), b"SPWB\x01\x00\x01\x00\x02\x00no")
-        self.assertEqual(P.client_preamble(), b"SPWB\x01\x01\x00\x00")   # this codec is 1.1
+        self.assertEqual(P.client_preamble(), b"SPWB\x00\x01\x00\x00")   # this codec is 0.1
 
     def test_short_payload_is_fatal(self):
         data = struct.pack("<IH", 2, P.PING) + b"\0\0" + P.encode_frame({"op": P.PING, "token": 1})
@@ -285,38 +285,53 @@ class CompatibilityTests(unittest.TestCase):
         probs = all_problems(run(P.encode_frame(hello(*BASIC_HELLO, BASIC_HELLO[0])), "c2s"))
         self.assertIn("TLV VIEWPORT appears more than once", probs)
 
-    def test_unknown_tlvs_and_extension_bytes_ignored(self):
+    def test_platform_and_experimental_tlvs_ignored(self):
         h = hello(*BASIC_HELLO)
-        h["tlvs"][3]["raw"] += b"\x01\x02"                       # appended by a later minor
-        h["tlvs"] += [{"type": 0x0042, "raw": b"x"}, {"type": 0x9000, "raw": b""}]
+        h["tlvs"] += [{"type": 0x7042, "raw": b"x"}, {"type": 0x9000, "raw": b""}]
         self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [])
 
-    def test_optional_unknown_skipped_inside_document(self):
+    def test_undefined_tlv_and_extra_bytes_are_violations(self):
+        h = hello(*BASIC_HELLO)
+        h["tlvs"][3]["raw"] += b"\x01\x02"
+        h["tlvs"] += [{"type": 0x0042, "raw": b"x"}]
+        self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")),
+                         ["TLV LIMITS has 2 bytes after its fields", "TLV type 0x0042 is not defined"])
+
+    def test_platform_message_skipped_inside_document(self):
         data = stream(doc(32), struct.pack("<IH", 2, 0xF123) + b"ab", rect(1), end(1))
         _, frames, problems = run(data)
         self.assertEqual(all_problems((None, frames, problems)), [])
-        self.assertEqual(frames[1].skipped, "skipped (optional, unknown)")
+        self.assertEqual(frames[1].skipped, "skipped (platform-specific or experimental)")
 
-    def test_unknown_critical_fails(self):
-        for op in (0x0000, 0x0306, 0x0501, 0x7001):
+    def test_undefined_message_fails(self):
+        for op in (0x0000, 0x0a01, 0x0501, 0x7001, 0x8502, 0xEFFF):
             with self.subTest(op=hex(op)):
                 _, frames, _ = run(struct.pack("<IH", 0, op))
                 self.assertIn("UNSUPPORTED_MESSAGE", frames[0].problems[0])
 
-    def test_minor_negotiation(self):
-        pre, _, problems = P.decode_stream(P.client_preamble(1, 9), P.Session("c2s", preamble=True))
-        self.assertEqual((pre["negotiated"], problems), ((1, 0), []))
+    def test_unimplemented_feature_messages_are_violations(self):
+        for op in (P.SCROLL_TO, P.DRAW_MASK):
+            with self.subTest(op=hex(op)):
+                _, frames, _ = run(struct.pack("<IH", 0, op))
+                self.assertIn("PROTOCOL_VIOLATION", frames[0].problems[0])
 
-    def test_server_must_not_accept_a_newer_minor(self):
-        _, _, problems = P.decode_stream(P.server_preamble(0, 1, 2), P.Session("s2c", preamble=True))
-        self.assertTrue(problems)
+    def test_exact_version_match(self):
+        for major, minor in ((0, 1), (0, 0), (0, 2), (1, 0), (1, 1)):
+            with self.subTest(version=(major, minor)):
+                ok = (major, minor) == P.VERSION
+                _, _, problems = P.decode_stream(P.client_preamble(major, minor),
+                                                 P.Session("c2s", preamble=True))
+                self.assertEqual(not problems, ok)
+                _, _, problems = P.decode_stream(P.server_preamble(0, major, minor),
+                                                 P.Session("s2c", preamble=True))
+                self.assertEqual(not problems, ok)
 
     def test_hello_ack_sets_session(self):
         ack = {"op": P.HELLO_ACK, "session_id": 1, "max_message": 65536, "ping_interval": 10,
                "charset": P.UTF8, "pixel_format": P.RGB888,
                "tlvs": [P.encode_tlv(P.T_FEATURES, {"features": [P.F_SEMANTIC]})]}
         s = P.Session("s2c", preamble=True)
-        P.decode_stream(P.server_preamble(0, 1, 0) + P.encode_frame(ack), s)
+        P.decode_stream(P.server_preamble(0) + P.encode_frame(ack), s)
         self.assertEqual((s.charset, s.pixel_format, s.features), (P.UTF8, P.RGB888, {P.F_SEMANTIC}))
 
     def test_features_gate_messages(self):
@@ -330,18 +345,24 @@ class CompatibilityTests(unittest.TestCase):
     def test_feature_registry(self):
         h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [5]}))
         self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [])
-        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [8]}))
-        self.assertIn("feature 8 is reserved", all_problems(run(P.encode_frame(h), "c2s")))
-        # 6 and 7 are defined in 1.1: usable only in a session negotiated at 1.1 (§5.9)
-        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [6, 7]}))
+        for bad, why in ((6, "feature 6 is reserved"), (11, "feature 11 is reserved"),
+                         (0, "feature 0 is invalid")):
+            h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [bad]}))
+            self.assertIn(why, all_problems(run(P.encode_frame(h), "c2s")))
+        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [7, 8, 9, 10, 0x8001]}))
+        self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [])
+        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [7, 7, 10]}))
         self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [
-            "feature NAVIGATION_CONTROLS is defined in 1.1, after the negotiated version 1.0",
-            "feature DOWNLOADS is defined in 1.1, after the negotiated version 1.0"])
-        self.assertEqual(all_problems(run(P.encode_frame(h), "c2s", minor=1)), [])
+            "feature DOWNLOADS listed twice", "feature MASKS_2BPP without MASKS, which it requires"])
+
+    def test_coverage_formats_are_not_pixel_formats(self):
+        h = hello(*BASIC_HELLO[:1], (P.T_PIXEL_FORMATS, {"formats": [P.RGB565, 8]}), *BASIC_HELLO[2:])
+        self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")),
+                         ["pixel format MASK1 is coverage, not a pixel format"])
 
     def test_unknown_error_code_follows_fatal_field(self):
         e = {"op": P.ERROR, "code": 99, "fatal": 0, "subject": 0, "message": b""}
-        self.assertIn("error code 99 is not defined in 1.0 (handled as fatal=0)", all_problems(run(stream(e))))
+        self.assertIn("error code 99 is not defined (handled as fatal=0)", all_problems(run(stream(e))))
 
 
 class LimitTests(unittest.TestCase):

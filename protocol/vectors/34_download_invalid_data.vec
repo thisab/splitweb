@@ -1,4 +1,4 @@
-#! direction=s2c preamble=no max_message=65536 minor=1 features=7 credit=1:8,2:100 max_size=2:10
+#! direction=s2c preamble=no max_message=65536 features=7 credit=1:8,2:100 max_size=2:10
 # Negative data (10.8.5): an offset gap; data beyond the credit; another download's id;
 # an empty chunk; data beyond the known size; a COMPLETE whose total differs from what
 # was sent and from the size; data beyond max_size.

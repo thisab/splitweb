@@ -1,4 +1,4 @@
-stream s2c, 57 bytes
-PREAMBLE magic="SPWB" version=1.0 status=VERSION_UNSUPPORTED
-  reason: "client major 2 not supported; server speaks 1.0"
+stream s2c, 53 bytes
+PREAMBLE magic="SPWB" version=0.1 status=VERSION_UNSUPPORTED
+  reason: "client 1.1 not supported; server speaks 0.1"
 -- 0 frames, 0 problems

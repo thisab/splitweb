@@ -1,6 +1,5 @@
 stream s2c, 84 bytes
-PREAMBLE magic="SPWB" version=1.0 status=OK
-  negotiated: 1.0
+PREAMBLE magic="SPWB" version=0.1 status=OK
 #1 HELLO_ACK op=0x0201 len=60
   session_id: 7
   max_message: 1048576

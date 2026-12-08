@@ -1,4 +1,4 @@
-#! direction=s2c preamble=no max_message=65536 minor=1 features=7
+#! direction=s2c preamble=no max_message=65536 features=7
 # Negative offers (10.8.5): a reserved flag and a size without SIZE_KNOWN; a second
 # offer while the first is open; an offer inside a document; an id that does not
 # increase; id 0; a filename with a control byte; an END for no open download.

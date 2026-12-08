@@ -1,7 +1,7 @@
 #! direction=s2c preamble=yes max_message=65536
-# The server accepts 1.0 and answers HELLO_ACK: windows-1252, PAL8, three of the four
+# The server accepts 0.1 and answers HELLO_ACK: windows-1252, PAL8, three of the four
 # features the client offered. Then a keepalive.
-raw "SPWB"  u8 1 0  u16 0             # magic, major, negotiated minor, status OK
+raw "SPWB"  u8 0 1  u16 0             # magic, major, minor, status OK
 frame 0x0201 {                        # HELLO_ACK
   u32 7 1048576                       # session_id, max_message
   u16 15                              # ping_interval

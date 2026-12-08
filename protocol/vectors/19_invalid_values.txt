@@ -44,7 +44,7 @@ stream s2c, 464 bytes
   format: MONO1
   data_size: 4
   !! format MONO1 is not the session pixel format RGB555
-  !! pixel format MONO1 is not defined in 1.0: image not registered
+  !! pixel format MONO1 is not a defined pixel format: image not registered
 #7 REGISTER_IMAGE op=0x0402 len=14
   image_id: 3
   width: 1
@@ -120,7 +120,7 @@ stream s2c, 464 bytes
   target_node: 0
   href: ""
   cost: 32
-  !! region kind 9 is not defined in 1.0
+  !! region kind 9 is not defined
 #15 RECT op=0x0301 len=66
   object_id: 4
   parent_id: 0
