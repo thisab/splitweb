@@ -1,5 +1,5 @@
 stream c2s, 42 bytes
-PREAMBLE magic="SPWB" version=0.1
+PREAMBLE magic="SPWB" version=0.2
 #1 HELLO op=0x0101 len=19
   !! TLV 0x0002 at offset 10 has length 50, only 3 bytes left: PROTOCOL_VIOLATION, connection closed
 !! 9 bytes after the failure were not processed

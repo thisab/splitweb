@@ -1,0 +1,8 @@
+#! direction=s2c preamble=yes max_message=65536 offered=2,3,7,8
+# The server accepts 0.2 and enables SCROLL_POSITION (feature 8) with the other three
+# features the client offered (5.9, 10.9).
+raw "SPWB"  u8 0 2  u16 0             # version 0.2, status OK
+frame 0x0201 {                        # HELLO_ACK
+  u32 7 65536  u16 30  u16 1  u8 2 0
+  u16 8  u32 10   u16 4  u16 2 3 7 8  # FEATURES enabled
+}

@@ -2,7 +2,7 @@
 # The client sends HELLO right after its preamble, without waiting for the server's
 # (6.4), and lists the features it implements: STICKY_LAYERS, IMAGE_STRETCH and
 # DOWNLOADS. The navigation controls need no feature (10.7).
-raw "SPWB"  u8 0 1  u16 0             # magic, major, minor, reserved
+raw "SPWB"  u8 0 2  u16 0             # magic, major, minor, reserved
 frame 0x0101 {                        # HELLO
   u16 1  u32 4    u16 640 480         # VIEWPORT
   u16 2  u32 2    u8 1  u8 2          # PIXEL_FORMATS: RGB555

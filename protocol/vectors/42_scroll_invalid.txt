@@ -1,0 +1,142 @@
+stream s2c, 1536 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=45
+  revision: 1
+  width: 640
+  height: 2000
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: "http://a.invalid/p"
+  title: "P"
+#2 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 0
+  build_ms: 0
+#3 SCROLL_TO op=0x0208 len=16
+  revision: 1
+  x: 0
+  y: -1
+  reason: FRAGMENT
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! negative scroll position
+#4 SCROLL_TO op=0x0208 len=16
+  revision: 1
+  x: 0
+  y: 10
+  reason: RESERVED(2)
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! scroll reason 2 is reserved
+#5 SCROLL_TO op=0x0208 len=16
+  revision: 1
+  x: 0
+  y: 10
+  reason: FRAGMENT
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! undefined SCROLL_TO flags set
+#6 SCROLL_TO op=0x0208 len=16
+  revision: 1
+  x: 0
+  y: 10
+  reason: INITIAL
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! INITIAL outside a document
+#7 BEGIN_DOCUMENT op=0x0202 len=45
+  revision: 2
+  width: 640
+  height: 2000
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: "http://a.invalid/q"
+  title: "Q"
+#8 SCROLL_TO op=0x0208 len=16
+  revision: 1
+  x: 0
+  y: 10
+  reason: FRAGMENT
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! FRAGMENT inside a document
+#9 SCROLL_TO op=0x0208 len=16
+  revision: 9
+  x: 0
+  y: 10
+  reason: INITIAL
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! INITIAL for revision 9 inside document 2
+#10 SCROLL_TO op=0x0208 len=16
+  revision: 2
+  x: 0
+  y: 10
+  reason: INITIAL
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! second INITIAL in one document
+#11 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 0
+  build_ms: 0
+#12 BEGIN_DOCUMENT op=0x0202 len=45
+  revision: 3
+  width: 640
+  height: 2000
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: "http://a.invalid/r"
+  title: "R"
+#13 SCROLL_TO op=0x0208 len=36
+  revision: 3
+  x: 0
+  y: 10
+  reason: INITIAL
+  flags: [URL_ONLY]
+  url: "http://a.invalid/r#x"
+  scroll: invalid, not applied
+  !! INITIAL with URL_ONLY or a url
+#14 END_DOCUMENT op=0x0203 len=12
+  revision: 3
+  object_count: 0
+  build_ms: 0
+#15 SCROLL_TO op=0x0208 len=1041
+  revision: 3
+  x: 0
+  y: 10
+  reason: FRAGMENT
+  flags: []
+  url: "http://a.invalid/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  scroll: invalid, not applied
+  !! url longer than 1024 bytes
+#16 SCROLL_TO op=0x0208 len=37
+  revision: 3
+  x: 0
+  y: 10
+  reason: FRAGMENT
+  flags: []
+  url: "http://a.invalid/caf\xe9"
+  scroll: invalid, not applied
+  !! url is not printable ascii
+#17 SCROLL_TO op=0x0208 len=17
+  revision: 3
+  x: 0
+  y: 10
+  reason: FRAGMENT
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! 1 trailing bytes in payload
+#18 SCROLL_TO op=0x0208 len=14
+  !! payload too short: need 2 bytes at offset 14, have 0: PROTOCOL_VIOLATION, connection closed
+-- 18 frames, 12 problems

@@ -3839,3 +3839,64 @@ is built from this repository. The proposal is `docs/m2/PROTOCOL_0X_PROPOSAL.md`
 - Builds of different versions still refuse each other cleanly through the frozen
   preamble, with a reason the user can act on. A stable major can restore minor-version
   rules when installed clients exist.
+
+## D-115 · 2026-12-08 · Protocol 0.2: scroll position implemented
+
+**Context.** `SCROLL_TO` and SCROLL_POSITION (feature 8) were specified in `PROTOCOL.md`
+§10.9 but not implemented (D-114). A link to a fragment of the document shown produced
+a new copy of the same document at its top (D-094), and an address with a fragment
+opened at the top of the page. Checkpoint 0.x-S implements the feature.
+
+**Decision.**
+- **Version 0.2.** Implementing the feature changes the wire format, so the minor is
+  incremented (D-114). 0.1 and 0.2 builds refuse each other at the preamble.
+- **Feature 8** is listed by the Win32 client and enabled by the servers when offered.
+  Without it nothing changes: a fragment of the document shown is sent as a new
+  document, and no `SCROLL_TO` is ever sent.
+- **Clarifications of §10.9:**
+  - an INITIAL whose `revision` is not that of the document it appears in is a
+    violation;
+  - a document stopped or abandoned before `END_DOCUMENT` applies nothing;
+  - the payload is 16 bytes plus the length of `url`.
+- **Canonical description.** Each `SCROLL_TO` frame states whether it applies (INITIAL
+  at `END_DOCUMENT`, FRAGMENT to the last completed document), is ignored (another
+  revision), or is invalid. Both decoders report the same, so the vectors cover the
+  revision rule. The device-pixel position after clamping is checked by the Python
+  reference client's tests, not by the vectors: the decoders do not know the viewport.
+- **Vectors:** 39 handshake, 40 INITIAL, 41 FRAGMENT, URL_ONLY and ignored revisions,
+  42 violations, 43 clamping, 44 `SCROLL_TO` without the feature. The planned mask
+  vectors move to 45–57.
+- **Server policy.**
+  - The target of a fragment is the first element whose `id` equals the fragment (as
+    written, then percent-decoded), else the first `a` element with that `name`; its
+    position is the top-left corner of its first layout box, taken from the capture
+    the document was converted from, so it matches the document's coordinates. The
+    horizontal position is 0 unless the target lies beyond the viewport's width.
+    `scroll-margin` and `scroll-padding` are not taken into account.
+  - The fragment `top` (in any case) and an empty fragment mean the top of the
+    document.
+  - A loaded address whose fragment has a target gets an INITIAL; one without a
+    target opens at the top.
+  - A link or typed address to another fragment of the document shown, and Back or
+    Forward between entries of the same document, send FRAGMENT with the target's
+    position, or with URL_ONLY when the entry has no fragment or the fragment has no
+    target. A link to the fragment already shown scrolls to it again, as in a desktop
+    browser.
+  - The scroll position of a history entry is not restored (reason 2 RESTORE stays
+    reserved): Back to an entry without a fragment keeps the current position.
+
+**Alternatives.**
+- **Ignoring an INITIAL of another revision** instead of a violation: inside a document
+  no other revision can be meant, so it can only be a server defect.
+- **Positions measured by script after Chromium's own fragment navigation:** follows
+  `scroll-margin` exactly, but needs the live page in the state it was converted from;
+  the capture's layout boxes are always consistent with the document sent.
+- **Scrolling to the top on Back to an entry without a fragment:** a guess either way;
+  keeping the position matches the server policy of §10.9 for fragments without a target.
+
+**Rationale.**
+- The client already scrolls locally; the feature only tells it where to start, so the
+  change is small on the client and removes a full document transfer for every
+  in-page link.
+- One minor per feature keeps the exact-match rule simple: a build either has the
+  feature in its version or refuses the peer.

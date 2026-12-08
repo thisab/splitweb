@@ -13,7 +13,7 @@ import codecs
 import struct
 
 MAGIC = b"SPWB"
-VERSION = (0, 1)
+VERSION = (0, 2)
 HEADER_SIZE = 6
 MIN_MAX_MESSAGE = 8192
 MAX_FONT_IDS = 64
@@ -90,9 +90,13 @@ FORWARD, RELOAD, STOP = 0x0107, 0x0108, 0x0109
 DOWNLOAD_ACCEPT, DOWNLOAD_CREDIT, DOWNLOAD_CANCEL = 0x010A, 0x010B, 0x010C
 DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END = 0x0205, 0x0206, 0x0207
 SCROLL_TO, DRAW_MASK = 0x0208, 0x0306
-# Messages of features specified but not implemented here (§11.2): defined, so not
+# Messages of features specified but not implemented here (§11.3): defined, so not
 # UNSUPPORTED_MESSAGE, but never valid, since their feature is never enabled.
-UNIMPLEMENTED_OPS = {SCROLL_TO: ("SCROLL_TO", F_SCROLL), DRAW_MASK: ("DRAW_MASK", F_MASKS)}
+UNIMPLEMENTED_OPS = {DRAW_MASK: ("DRAW_MASK", F_MASKS)}
+# §10.9 scroll position
+SCROLL_REASONS = {0: "INITIAL", 1: "FRAGMENT"}
+SCROLL_URL_ONLY = 1
+SCROLL_URL_MAX = 1024
 
 OBJ_HEADER = [("object_id", "u32"), ("parent_id", "u32"), ("paint_order", "u32"),
               ("header_flags", "u8"), ("clip", "optclip")]
@@ -154,11 +158,13 @@ SCHEMAS = {
                                              ("data", "rest")]),
     DOWNLOAD_END: ("DOWNLOAD_END", "s2c", [("download_id", "u32"), ("status", "u8"), (None, "res8"),
                                            ("total", "u64"), ("message", "bstr16a")]),
+    SCROLL_TO: ("SCROLL_TO", "s2c", [("revision", "u32"), ("x", "fx"), ("y", "fx"), ("reason", "u8"),
+                                     ("flags", "u8"), ("url", "bstr16a")]),
 }
 # messages of a feature (§7.1): sent only when it is enabled
 FEATURE_OF = {DOWNLOAD_ACCEPT: F_DOWNLOADS,
               DOWNLOAD_CREDIT: F_DOWNLOADS, DOWNLOAD_CANCEL: F_DOWNLOADS, DOWNLOAD_OFFER: F_DOWNLOADS,
-              DOWNLOAD_DATA: F_DOWNLOADS, DOWNLOAD_END: F_DOWNLOADS}
+              DOWNLOAD_DATA: F_DOWNLOADS, DOWNLOAD_END: F_DOWNLOADS, SCROLL_TO: F_SCROLL}
 DOWNLOAD_S2C = {DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END}
 NAMES = {op: s[0] for op, s in SCHEMAS.items()}
 NAMES.update({op: n for op, (n, _) in UNIMPLEMENTED_OPS.items()})
@@ -595,6 +601,8 @@ class StreamChecker:
         self.dl_last = 0             # s2c: highest download_id offered
         self.cdl = {}                # c2s: download_id -> {"accepted", "cancelled", "granted"}
         self.cdl_last = 0            # c2s: highest download_id used
+        self.completed = None        # the last completed document {"revision", "width", "height"}
+        self.position = None         # §10.9 reference: the scroll position, device pixels
 
     def check(self, f: Frame):
         p, m, op = f.problems, f.msg, f.op
@@ -920,7 +928,8 @@ class StreamChecker:
             p.append("url is not printable ascii")
         self.last_revision = m["revision"]
         self.doc = {"revision": m["revision"], "objects": 0, "ids": set(), "layers": set(),
-                    "order": None, "cost": 0, "announced": m["cost"]}
+                    "order": None, "cost": 0, "announced": m["cost"], "width": m["width"],
+                    "height": m["height"], "initials": 0, "initial": None}
 
     def on_end_document(self, f, m, p):
         d = self.doc
@@ -934,6 +943,54 @@ class StreamChecker:
         if d["cost"] != d["announced"]:
             p.append(f"objects cost {d['cost']} but BEGIN_DOCUMENT announced {d['announced']}")
         self.doc = None
+        self.completed = d
+        self.position = self.clamp(d, *(d["initial"] or (0, 0)))
+
+    # ------------------------------------------------ scroll position (§10.9)
+    def clamp(self, d, x, y):
+        """The device-pixel position a client scrolls to in document d (§10.9, §2.3),
+        at the session's viewport."""
+        vw, vh = self.s.viewport or (0, 0)
+        return (min(fx_round(x), max(0, fx_round(d["width"]) - vw)),
+                min(fx_round(y), max(0, fx_round(d["height"]) - vh)))
+
+    def on_scroll_to(self, f, m, p):
+        rev, reason, flags, url = m["revision"], m["reason"], m["flags"], m["url"]
+        if m["x"] < 0 or m["y"] < 0:
+            p.append("negative scroll position")
+        if reason not in SCROLL_REASONS:
+            p.append(f"scroll reason {reason} is reserved")
+        if flags & ~SCROLL_URL_ONLY:
+            p.append("undefined SCROLL_TO flags set")
+        if len(url) > SCROLL_URL_MAX:
+            p.append(f"url longer than {SCROLL_URL_MAX} bytes")
+        if any(b > 0x7F or b < 0x20 for b in url):
+            p.append("url is not printable ascii")
+        d = self.doc
+        if reason == 0:
+            if d is None:
+                p.append("INITIAL outside a document")
+            else:
+                if rev != d["revision"]:
+                    p.append(f"INITIAL for revision {rev} inside document {d['revision']}")
+                d["initials"] += 1
+                if d["initials"] > 1:
+                    p.append("second INITIAL in one document")
+            if flags & SCROLL_URL_ONLY or url:
+                p.append("INITIAL with URL_ONLY or a url")
+        elif reason == 1 and d is not None:
+            p.append("FRAGMENT inside a document")
+        if p:       # this frame's problems, including the feature and its decoding
+            f.notes.append("scroll: invalid, not applied")
+        elif reason == 0:
+            d["initial"] = (m["x"], m["y"])
+            f.notes.append(f"scroll: applies to revision {rev} at END_DOCUMENT")
+        elif self.completed is None or rev != self.completed["revision"]:
+            f.notes.append(f"scroll: ignored (revision {rev} is not the last completed document)")
+        else:
+            f.notes.append(f"scroll: applies to revision {rev}")
+            if not flags & SCROLL_URL_ONLY:
+                self.position = self.clamp(self.completed, m["x"], m["y"])
 
     def on_define_font(self, f, m, p):
         fid = m["font_id"]
@@ -1482,6 +1539,10 @@ def describe_fields(m: dict, charset: int):
             add(fname, fmt_bits(v, ["SIZE_KNOWN"]))
         elif op == DOWNLOAD_END and fname == "status":
             add(fname, DL_STATUS.get(v, f"RESERVED({v}), handled as FAILED"))
+        elif op == SCROLL_TO and fname == "reason":
+            add(fname, SCROLL_REASONS.get(v, f"RESERVED({v})"))
+        elif op == SCROLL_TO and fname == "flags":
+            add(fname, fmt_bits(v, ["URL_ONLY"]))
         elif op == DOWNLOAD_CANCEL and fname == "reason":
             add(fname, DL_REASONS.get(v, f"RESERVED({v}), handled as OTHER" if v else "INVALID(0)"))
         else:

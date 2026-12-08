@@ -126,7 +126,7 @@ class FramingTests(unittest.TestCase):
     def test_preambles(self):
         self.assertEqual(P.client_preamble(1, 0), b"SPWB\x01\x00\x00\x00")
         self.assertEqual(P.server_preamble(1, 1, 0, reason=b"no"), b"SPWB\x01\x00\x01\x00\x02\x00no")
-        self.assertEqual(P.client_preamble(), b"SPWB\x00\x01\x00\x00")   # this codec is 0.1
+        self.assertEqual(P.client_preamble(), b"SPWB\x00\x02\x00\x00")   # this codec is 0.2
 
     def test_short_payload_is_fatal(self):
         data = struct.pack("<IH", 2, P.PING) + b"\0\0" + P.encode_frame({"op": P.PING, "token": 1})
@@ -310,13 +310,13 @@ class CompatibilityTests(unittest.TestCase):
                 self.assertIn("UNSUPPORTED_MESSAGE", frames[0].problems[0])
 
     def test_unimplemented_feature_messages_are_violations(self):
-        for op in (P.SCROLL_TO, P.DRAW_MASK):
+        for op in (P.DRAW_MASK,):
             with self.subTest(op=hex(op)):
                 _, frames, _ = run(struct.pack("<IH", 0, op))
                 self.assertIn("PROTOCOL_VIOLATION", frames[0].problems[0])
 
     def test_exact_version_match(self):
-        for major, minor in ((0, 1), (0, 0), (0, 2), (1, 0), (1, 1)):
+        for major, minor in ((0, 1), (0, 0), (0, 2), (0, 3), (1, 0), (1, 1)):
             with self.subTest(version=(major, minor)):
                 ok = (major, minor) == P.VERSION
                 _, _, problems = P.decode_stream(P.client_preamble(major, minor),
@@ -469,3 +469,45 @@ class ReferenceFixTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScrollTests(unittest.TestCase):
+    """§10.9 in the reference client: where it scrolls to (device pixels, clamped)."""
+
+    def positions(self, name):
+        vec = next((ROOT / "protocol" / "vectors").glob(name + "_*.vec"))
+        import vecasm
+        src = vec.read_text(encoding="ascii")
+        d = P.StreamDecoder(P.Session.from_meta(vecasm.read_meta(src)))
+        data, out, pos = vecasm.assemble(src), [], 0
+        while pos + 6 <= len(data):     # one frame at a time: the position after each
+            end = pos + 6 + struct.unpack_from("<I", data, pos)[0]
+            for f in d.feed(data[pos:end]):
+                out.append((P.NAMES.get(f.op), d.checker.position))
+            pos = end
+        return out
+
+    def test_initial_applies_at_end_document(self):
+        pos = self.positions("40")
+        self.assertEqual(pos[2], ("SCROLL_TO", None))        # not before END_DOCUMENT
+        self.assertEqual(pos[3], ("END_DOCUMENT", (0, 800)))
+        self.assertEqual(pos[5], ("END_DOCUMENT", (0, 0)))    # the next document: its top
+
+    def test_fragment_url_only_and_stale(self):
+        pos = [p for _, p in self.positions("41")]
+        self.assertEqual(pos[0], None)                        # before any document: ignored
+        self.assertEqual(pos[3], (0, 1200))
+        self.assertEqual(pos[4], (0, 1200))                   # URL_ONLY keeps the position
+        self.assertEqual(pos[5], (0, 2401))                   # 2400.5 rounds up (2.3)
+        self.assertEqual(pos[7], (0, 0))                      # document 2 starts at its top
+        self.assertEqual(pos[8], (0, 0))                      # stale: ignored
+        self.assertEqual(pos[9], (0, 0))                      # not yet seen: ignored
+
+    def test_clamp(self):
+        pos = self.positions("43")
+        self.assertEqual(pos[2], ("END_DOCUMENT", (0, 600)))
+        self.assertEqual(pos[3], ("SCROLL_TO", (0, 201)))
+
+    def test_invalid_never_applies(self):
+        pos = [p for _, p in self.positions("42")]
+        self.assertTrue(all(p in (None, (0, 0)) for p in pos), pos)

@@ -1,5 +1,5 @@
 stream c2s, 1268 bytes
-PREAMBLE magic="SPWB" version=0.1
+PREAMBLE magic="SPWB" version=0.2
 #1 HELLO op=0x0101 len=1254
   tlv VIEWPORT (0x0001) len=4
     size: 800x600
@@ -28,7 +28,7 @@ PREAMBLE magic="SPWB" version=0.1
     charset: windows-1252
     strike 15: ascent=12 descent=3 advances=single-byte, 11 glyphs: 0x20=8 0x30=8 0x31=8 0x32=8 0x33=8 0x34=8 0x35=8 0x36=8 0x37=8 0x38=8 0x39=8
   tlv PEER_INFO (0x0007) len=29
-    name: "splitweb-refclient 0.1"
+    name: "splitweb-refclient 0.2"
     platform: "linux"
   tlv FEATURES (0x0008) len=10
     features: [SEMANTIC_TEXT, STICKY_LAYERS, IMAGE_STRETCH, IMPLICIT_ADVANCES]

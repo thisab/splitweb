@@ -1,4 +1,4 @@
-# Splitweb display protocol, version 0.1
+# Splitweb display protocol, version 0.2
 
 This document is the normative specification of the wire protocol between a Splitweb
 server, which runs a web engine and owns page state, and a Splitweb client, which draws a
@@ -13,7 +13,7 @@ Every protocol change starts in this document and in `protocol/vectors/`, and on
 goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward; D-114 for the
 0.x series).
 
-**Status: experimental, version 0.1** (D-114). Splitweb has no installed base: every
+**Status: experimental, version 0.2** (D-114, D-115). Splitweb has no installed base: every
 client and server is built from this repository. While the major version is 0:
 - this document describes one version, the current one;
 - any change may break compatibility, and every change to the wire format or to the
@@ -26,14 +26,15 @@ Changes are still made here and in `protocol/vectors/` first, with their rationa
 
 **Earlier specifications** are kept in Git history, not as requirements:
 - version 1.0 as of commit `88fec31`, and version 1.1 as of commit `b90ea85`;
+- version 0.1 (the 0.x restart, without the scroll position) as of commit `e4794a8`;
 - the 1.2 candidate, `docs/m2/PROTOCOL_1_2.md`, as of commit `fd9d7cf`, merged here as
   §9.9 and §10.9;
 - the scroll and mask proposals it superseded, `docs/m2/SCROLL_PROPOSAL.md` and
   `docs/m2/MASK_PROPOSAL.md`, as of commit `9391363`.
 
-**Specified, not implemented.** Coverage masks (§9.9, features 9 and 10) and scroll
-position (§10.9, feature 8) are specified but not implemented. No implementation in this
-repository lists or enables them (§5.10).
+**Specified, not implemented.** Coverage masks (§9.9, features 9 and 10) are specified
+but not implemented. No implementation in this repository lists or enables them (§5.10).
+Scroll position (§10.9, feature 8) is implemented as of 0.2.
 
 ## 0. Conventions
 
@@ -346,7 +347,7 @@ NOT use a feature that is not enabled.
 | 5 | DEGRADED_TEXT | the client accepts degraded rendering of incompatible text (§8.3) |
 | 6 | reserved | formerly NAVIGATION_CONTROLS; the navigation controls are part of every session (§10.7) |
 | 7 | DOWNLOADS | the server may offer downloads; both peers send the download messages (§10.8) |
-| 8 | SCROLL_POSITION | the server may send `SCROLL_TO` (§10.9). **Specified, not implemented** |
+| 8 | SCROLL_POSITION | the server may send `SCROLL_TO` (§10.9) |
 | 9 | MASKS | MASK1 resources and `DRAW_MASK` (§9.9). **Specified, not implemented** |
 | 10 | MASKS_2BPP | MASK2 resources (§9.9); requires 9. **Specified, not implemented** |
 | 11–0x6FFF | reserved | |
@@ -446,7 +447,7 @@ channel provides none of the properties above.
 
 ### 6.2 Versions
 
-The protocol version is `major.minor`. This document defines **0.1**.
+The protocol version is `major.minor`. This document defines **0.2**.
 
 - **While the major is 0, any change may break compatibility** with every earlier
   version, except the preamble (§6.3). Every change to the wire format, or to the meaning
@@ -492,7 +493,7 @@ Server → client, 8 bytes, plus a reason when refusing:
   is not a Splitweb server.
 - A server that receives a preamble with another major or minor version answers status
   1 `VERSION_UNSUPPORTED`, with a reason that names both versions (for example
-  `client 1.1 not supported; server speaks 0.1`), and closes the connection. It decodes
+  `client 0.1 not supported; server speaks 0.2`), and closes the connection. It decodes
   nothing after the client preamble. Because the client may already have sent `HELLO`
   (§6.4), the server SHOULD first shut down its sending side and discard what arrives
   until the client closes, for a bounded time: closing with unread input can reset the
@@ -582,8 +583,8 @@ u8  payload[length]
 - A known message sent in the wrong direction, or in the wrong state (§9.1), is a
   `PROTOCOL_VIOLATION`.
 - A message of a feature that the session has not enabled is a message in the wrong
-  state: a fatal `PROTOCOL_VIOLATION`. That includes `SCROLL_TO` and `DRAW_MASK` in every
-  session of an implementation that does not implement them.
+  state: a fatal `PROTOCOL_VIOLATION`. That includes `SCROLL_TO` without SCROLL_POSITION,
+  and `DRAW_MASK` in every session of an implementation that does not implement MASKS.
 
 ### 7.2 Opcode ranges
 
@@ -627,7 +628,7 @@ u8  payload[length]
 | 0x0205 | DOWNLOAD_OFFER | S → C, feature 7 | §10.8 |
 | 0x0206 | DOWNLOAD_DATA | S → C, feature 7 | §10.8 |
 | 0x0207 | DOWNLOAD_END | S → C, feature 7 | §10.8 |
-| 0x0208 | SCROLL_TO | S → C, feature 8; specified, not implemented | §10.9 |
+| 0x0208 | SCROLL_TO | S → C, feature 8 | §10.9 |
 | 0x0301 | RECT | S → C | §9.3 |
 | 0x0302 | TEXT | S → C | §9.3 |
 | 0x0303 | DRAW_IMAGE | S → C | §9.3 |
@@ -1334,9 +1335,6 @@ How a client stores files is described in its profile (`docs/clients/`).
 
 ### 10.9 Scroll position (feature 8)
 
-**Status: specified, not implemented.** No implementation in this repository lists or
-enables SCROLL_POSITION yet (§5.10).
-
 **SCROLL_TO** (`0x0208`, S → C):
 
 | Field | Type | Meaning |
@@ -1348,7 +1346,7 @@ enables SCROLL_POSITION yet (§5.10).
 | flags | `u8` | bit 0 URL_ONLY; others 0 |
 | url | `bstr16` (ascii) | the new URL to show; empty = unchanged. Encoded as `BEGIN_DOCUMENT.url`, at most 1024 bytes |
 
-The payload is 14 bytes plus `url`.
+The payload is 16 bytes plus the length of `url`.
 
 **Placement:**
 - **INITIAL** appears only inside a document (between `BEGIN_DOCUMENT` and
@@ -1356,7 +1354,8 @@ The payload is 14 bytes plus `url`.
   - `flags` and `url` MUST be 0 and empty.
   - At most one per document.
   - The client applies it at `END_DOCUMENT`, instead of the top; a client that renders
-    progressively MAY apply it earlier.
+    progressively MAY apply it earlier. A document stopped or abandoned before its
+    `END_DOCUMENT` applies nothing.
 - **FRAGMENT** appears only outside a document.
   - If `revision` equals the last completed document's, the client scrolls to `(x, y)`
     without changing the document. With URL_ONLY it keeps its scroll position and only
@@ -1381,6 +1380,7 @@ The payload is 14 bytes plus `url`.
 - a reserved `reason` (including 2);
 - reserved `flags` bits;
 - INITIAL outside a document, or FRAGMENT inside one;
+- INITIAL whose `revision` is not that of the document it appears in;
 - INITIAL with URL_ONLY or a non-empty `url`;
 - a second INITIAL in one document;
 - `url` longer than 1024 bytes, or not ASCII;
@@ -1429,14 +1429,21 @@ A receiver MUST compute these without overflow: in 64-bit arithmetic, or with ch
 | `SCROLL_TO` x, y | ≥ 0; clamping (§10.9) is done after validation |
 | mask reference value `R` | at most `3 × 255 + 1 = 766` before division |
 
-### 11.2 Features specified but not implemented
+### 11.2 Scroll position
 
-When an implementation adds them:
-- **its decoder** validates §5.9 (dependencies), §9.9.2–9.9.3, §10.9 and §11.1, decodes
-  `SCROLL_TO` and `DRAW_MASK` only with their features, and treats coverage resources in
-  the image table with their kind;
-- **a client that enables SCROLL_POSITION** applies INITIAL, FRAGMENT and URL_ONLY, and
-  clamps as §10.9 requires;
+- **A decoder** decodes `SCROLL_TO` only with SCROLL_POSITION and validates §10.9 and
+  §11.1. Its canonical description says whether the message applies (INITIAL to the
+  open document, FRAGMENT to the last completed one) or is ignored (§10.9).
+- **A client that enables SCROLL_POSITION** applies INITIAL, FRAGMENT and URL_ONLY, and
+  clamps as §10.9 requires.
+- **A server that enables SCROLL_POSITION** sends `SCROLL_TO` only as §10.9 places it.
+
+### 11.3 Features specified but not implemented
+
+When an implementation adds masks:
+- **its decoder** validates §5.9 (dependencies), §9.9.2–9.9.3 and §11.1, decodes
+  `DRAW_MASK` only with MASKS, and treats coverage resources in the image table with
+  their kind;
 - **a client that enables MASKS** paints MASK1 by §9.9.4–9.9.5. **MASKS_2BPP** adds MASK2
   within the tolerance of §9.9.5, also after a display change (§6.5);
 - **a server that enables MASKS** sends only coverage resources and `DRAW_MASK` that

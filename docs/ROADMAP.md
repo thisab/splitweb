@@ -363,41 +363,35 @@ Vector 38 `image_size_overflow` (§11.1) was added on 2026-12-08: the largest RG
 products that fit in 32 bits (65535 × 21845 and 21845 × 65535), accepted, and two
 products above 2³² − 1 with `data_size` equal to the product modulo 2³², violations.
 
-**Planned vectors** (numbered after the existing 38, each `.vec` with its `.bin` and
+**Planned vectors** (numbered after the existing ones, each `.vec` with its `.bin` and
 expected `.txt`, decoded identically by the Python reference and libsplitweb):
-- Scroll (0.x-S):
-  - 39 `scroll_handshake`: `HELLO_ACK` enabling 8;
-  - 40 `scroll_initial`: INITIAL inside a document, applied at `END_DOCUMENT`;
-  - 41 `scroll_fragment`: FRAGMENT with a new URL; URL_ONLY; a stale revision, ignored;
-  - 42 `scroll_invalid`: negative `y`, reason 2, a reserved flag; INITIAL outside a
-    document, FRAGMENT inside one; two INITIALs; INITIAL with a URL; a 1025-byte URL, a
-    truncated payload; `SCROLL_TO` without feature 8;
-  - 43 `scroll_clamp` (reference rendering check): a position beyond the document,
-    clamped.
+- Scroll (0.x-S): added 2026-12-08 with protocol 0.2 (D-115):
+  - 39 `scroll_handshake`, 40 `scroll_initial`, 41 `scroll_fragment`, 42
+    `scroll_invalid`, 43 `scroll_clamp`, 44 `scroll_without_feature`.
 - Masks (0.x-M):
-  - 44 `mask_handshake`: sessions enabling {9}, {9, 10} and {8, 9, 10};
-  - 45 `mask1_basic`: MASK1 of width 13 (padding bits zero), in two `IMAGE_DATA`
+  - 45 `mask_handshake`: sessions enabling {9}, {9, 10} and {8, 9, 10};
+  - 46 `mask1_basic`: MASK1 of width 13 (padding bits zero), in two `IMAGE_DATA`
     chunks, drawn with `DRAW_MASK`, then `FREE_IMAGE`;
-  - 46 `mask1_padding_ignored`: the same mask with nonzero padding bits, decoded the
+  - 47 `mask1_padding_ignored`: the same mask with nonzero padding bits, decoded the
     same;
-  - 47 `mask2_values`: MASK2 with all four values in one row, drawn in two colours;
-  - 48 `mask_clip_layer`: `DRAW_MASK` with HAS_CLIP inside a STICKY `LAYER`, and a
+  - 48 `mask2_values`: MASK2 with all four values in one row, drawn in two colours;
+  - 49 `mask_clip_layer`: `DRAW_MASK` with HAS_CLIP inside a STICKY `LAYER`, and a
     fractional `dest.x` (§9.9 rounding);
-  - 49 `mask_feature_gates`: MASK1 without 9, MASK2 with 9 but without 10, `DRAW_MASK`
+  - 50 `mask_feature_gates`: MASK1 without 9, MASK2 with 9 but without 10, `DRAW_MASK`
     without 9; violations;
-  - 50 `mask_kinds`: `DRAW_MASK` of a pixel image, `DRAW_IMAGE` of a mask; violations;
-  - 51 `mask_missing`: `DRAW_MASK` of an unknown and of a freed id; nothing drawn, a
+  - 51 `mask_kinds`: `DRAW_MASK` of a pixel image, `DRAW_IMAGE` of a mask; violations;
+  - 52 `mask_missing`: `DRAW_MASK` of an unknown and of a freed id; nothing drawn, a
     local diagnostic, no problem;
-  - 52 `mask_dest_invalid`: a `dest` size other than the mask's; `dest.x + dest.w` past
+  - 53 `mask_dest_invalid`: a `dest` size other than the mask's; `dest.x + dest.w` past
     the `fx` range; violations;
-  - 53 `mask_incomplete`: `DRAW_MASK` before the last `IMAGE_DATA`; a violation;
-  - 54 `mask_sizes`: the largest MASK2 `data_size` (declared, not sent) and a
+  - 54 `mask_incomplete`: `DRAW_MASK` before the last `IMAGE_DATA`; a violation;
+  - 55 `mask_sizes`: the largest MASK2 `data_size` (declared, not sent) and a
     mismatching `data_size`, computed without overflow;
-  - 55 `mask_cache`: masks and pixel images filling `image_cache` exactly, then one
+  - 56 `mask_cache`: masks and pixel images filling `image_cache` exactly, then one
     more refused with `CACHE_OVERFLOW`;
-  - 56 `mask_document_cost`: a document whose `cost` includes `DRAW_MASK` objects, and
+  - 57 `mask_document_cost`: a document whose `cost` includes `DRAW_MASK` objects, and
     the overflow case.
-- Rendering references (Python reference client, not wire vectors): vectors 45–48 over
+- Rendering references (Python reference client, not wire vectors): vectors 46–49 over
   a known background; MASK1 exact; MASK2 equal to the reference formula (§9.9); drawing
   in 16-row bands identical to drawing whole.
 
@@ -415,7 +409,7 @@ Scope:
   path.
 
 Acceptance:
-- Vectors 39–43 decode identically in the Python reference and libsplitweb.
+- Vectors 39–44 decode identically in the Python reference and libsplitweb.
 - `sw_test` passes, including the malformed `SCROLL_TO` cases, under ASan/UBSan on the
   host.
 - A client without feature 8 receives no `SCROLL_TO`.
@@ -446,7 +440,7 @@ Scope:
   - which features it lists, by display.
 
 Acceptance:
-- **Vectors.** 44–56 decode identically in both decoders.
+- **Vectors.** 45–57 decode identically in both decoders.
 - **Rendering references:**
   - MASK1 exact;
   - MASK2 equal to the reference formula;
