@@ -492,8 +492,12 @@ Server → client, 8 bytes, plus a reason when refusing:
   is not a Splitweb server.
 - A server that receives a preamble with another major or minor version answers status
   1 `VERSION_UNSUPPORTED`, with a reason that names both versions (for example
-  `client 1.1 not supported; server speaks 0.1`), and closes the connection. It reads
-  nothing after the client preamble.
+  `client 1.1 not supported; server speaks 0.1`), and closes the connection. It decodes
+  nothing after the client preamble. Because the client may already have sent `HELLO`
+  (§6.4), the server SHOULD first shut down its sending side and discard what arrives
+  until the client closes, for a bounded time: closing with unread input can reset the
+  connection, and the client can then lose the refusal. The same applies to
+  `SERVER_BUSY`.
 - A client that receives status 0 with a major or minor other than its own MUST close
   the connection: the server accepted a version the client did not offer.
 - A client that receives status 1 SHOULD show the reason to the user: it names the

@@ -236,6 +236,7 @@ class Session:
             # 6.2, 6.3: exact match only; the reason names both versions
             reason = f"client {major}.{minor} not supported; server speaks {P.VERSION[0]}.{P.VERSION[1]}"
             self.send(P.server_preamble(1, reason=reason.encode("ascii")))
+            refuse_close(self.sock)
             raise Closed(f"client version {major}.{minor} refused")
         self.send(P.server_preamble(0))
         first = True
@@ -665,6 +666,26 @@ class Session:
         return b if len(b) <= self.cmax else None
 
 
+def refuse_close(sock, limit=1 << 20, seconds=2.0):
+    """After a refusing preamble: the client may already have sent HELLO (6.4), which is
+    not read. Closing with unread input makes TCP send a reset, and a client can then lose
+    the refusal and its reason. So the sending side is shut down first, and what the client
+    sent is read and discarded until it closes, for at most `seconds` and `limit` bytes."""
+    deadline = time.monotonic() + seconds
+    try:
+        sock.shutdown(socket.SHUT_WR)
+        while limit > 0:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([sock], [], [], left)[0]:
+                break
+            got = sock.recv(min(65536, limit))
+            if not got:
+                break
+            limit -= len(got)
+    except OSError:
+        pass
+
+
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         srv = self.server
@@ -682,6 +703,7 @@ class Handler(socketserver.BaseRequestHandler):
             try:
                 sock.recv(8)
                 sock.sendall(P.server_preamble(2, P.VERSION[0], P.VERSION[1], b"too many sessions"))
+                refuse_close(sock)
             except OSError:
                 pass
             log(sid, "refused: SERVER_BUSY")
