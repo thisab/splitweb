@@ -40,8 +40,10 @@ STYLE_PROPS = [
     "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
     "clip",
     "-webkit-text-fill-color", "-webkit-text-stroke-width", "-webkit-text-stroke-color",
-    "text-shadow", "background-clip", "background-image",
+    "text-shadow", "background-clip", "background-image", "white-space-collapse",
 ]
+PRESERVED = {"preserve", "preserve-spaces", "break-spaces"}     # white-space-collapse values
+                                                                # that keep spaces and tabs
 # the properties whose values are colours, and text-shadow, whose value starts with one
 COLOR_PROPS = ["color", "background-color", "border-top-color", "border-right-color",
                "border-bottom-color", "border-left-color", "-webkit-text-fill-color",
@@ -529,22 +531,32 @@ class Converter:
                 bitmap(names[n].lower(), order, 1, x, y, w, h, clip)
         # text boxes
         def run_text(k, li):
-            """(styles, raw text, body, face, size) of text box k, or None if it has no
-            text. body: white space collapsed as the style says, text-transform applied."""
+            """(styles, raw text, body, face, size, kept) of text box k, or None if it has
+            no text. body: white space collapsed as the style says, text-transform
+            applied. kept: spaces and tabs are preserved (white-space-collapse): they are
+            content, at the box's edges too. Chromium makes each such tab a box of its
+            own, sized by tab-size; a box of white space alone draws nothing, and the
+            next box has its own position."""
             ti = lay["text"][li]
             if ti < 0:
                 return None
             s = [strings[i] if i >= 0 else "" for i in lay["styles"][li]]
             raw = utf16_slice(strings[ti], tb["start"][k], tb["length"][k])
-            body = raw.strip(HTML_WS)
-            if not body:
-                return None
-            if s[S["white-space"]] in ("normal", "nowrap", "pre-line", ""):
+            wsc = s[S["white-space-collapse"]]
+            kept = wsc in PRESERVED if wsc else s[S["white-space"]] in ("pre", "pre-wrap", "break-spaces")
+            if kept:
+                body = raw.strip("\n\r\f")
+                if not body.strip(HTML_WS):
+                    return None
+            else:
+                body = raw.strip(HTML_WS)
+                if not body:
+                    return None
                 body = WS_RUN.sub(" ", body)
             tt = s[S["text-transform"]]
             body = body.upper() if tt == "uppercase" else body.lower() if tt == "lowercase" else body
             face = self.fonts.face(s[S["font-family"]], s[S["font-weight"]], s[S["font-style"]])
-            return s, raw, body, face, size_key(px(s[S["font-size"]]))
+            return s, raw, body, face, size_key(px(s[S["font-size"]])), kept
 
         # characters Chromium drew from another font: measured once for the page
         need = set()
@@ -568,7 +580,7 @@ class Converter:
             if r is None:
                 continue
             # HTML white space only (HTML_WS): a no-break or thin space is content
-            s, raw, body, face, size = r
+            s, raw, body, face, size, kept = r
             n = lay["nodeIndex"][li]
             x, y, w, h = tb["bounds"][k]
             if within_replaced(n):
@@ -641,6 +653,8 @@ class Converter:
                     st["dropped_chars"] += 1
                     continue
                 a = ttf.advance(ord(c[0]), size) if len(c) == 1 or how == "text" else None
+                if c == "\t":
+                    a = None        # a preserved tab within a box: its share of the box width
                 m = None
                 if how == "glyph":
                     # a run of glyphs: measured as one string, its width shared by its
@@ -682,7 +696,7 @@ class Converter:
             # combination closest to it is used, and the text starts after a rendered
             # leading space.
             sp = (ttf.advance(32, size) or 0) + ls + wsp
-            lead_ws, trail_ws = raw[:1] in HTML_WS, raw[-1:] in HTML_WS
+            lead_ws, trail_ws = (False, False) if kept else (raw[:1] in HTML_WS, raw[-1:] in HTML_WS)
             core = sum(advs)
             lead = 0.0
             if s[S["text-align"]] == "justify":

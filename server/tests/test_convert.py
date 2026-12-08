@@ -171,6 +171,32 @@ class ConvertTest(unittest.TestCase):
         self.assertTrue(any(near(o["borders"][0][2], (255, 0, 0)) and o["borders"][0][0] == 4 * 64
                             for o in rects))
 
+    def test_white_space(self):
+        """Spaces and tabs are kept where white-space-collapse preserves them (pre,
+        pre-wrap, break-spaces; tabs sized by tab-size, as Chromium lays them out), and
+        collapsed elsewhere: each marker starts where Chromium draws it."""
+        from swcore.session import P
+        page, st, _ = self.convert("ws.html")
+        js = """(m) => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          for (let t; (t = w.nextNode()); ) { const i = t.data.indexOf(m); if (i < 0) continue;
+            const r = document.createRange(); r.setStart(t, i); r.setEnd(t, i + 1);
+            const b = r.getBoundingClientRect(); return [b.left + scrollX, b.top + scrollY]; } }"""
+        texts = [o for o in page.objects if o["op"] == P.TEXT]
+        for m in "ABCDEFGHIJKLMN":
+            mark = b"MARK" + m.encode()
+            o = next(o for o in texts if mark in o["text"])
+            i = o["text"].index(mark)
+            got = (o["x"] + sum(o["advances"][:i])) / 64
+            want = self.browser.page.evaluate(js, mark.decode())
+            self.assertLessEqual(abs(got - want[0]), 1, (mark, o["text"], got, want))
+        starts = {m: next(o["text"] for o in texts if b"MARK" + m in o["text"]) for m in (b"A", b"G", b"I", b"L", b"M")}
+        self.assertTrue(starts[b"A"].startswith(b"    MARKA"))
+        self.assertTrue(starts[b"G"].startswith(b"        MARKG"))
+        self.assertTrue(starts[b"I"].startswith(b"   MARKI"))
+        self.assertTrue(starts[b"L"].startswith(b"MARKL"))        # collapsed
+        self.assertTrue(starts[b"M"].startswith(b"MARKM"))
+        self.assertFalse([o for o in texts if not o["text"].strip()])   # no box of white space alone
+
     def test_bitmaps(self):
         """Selective bitmap fallback (D-096) on the fidelity fixture: inline SVG drawn as
         a bitmap at its box, its text not converted, identical bitmaps shared, the

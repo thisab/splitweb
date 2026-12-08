@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>White space</title>
+<style>
+  body { margin: 0; font: 16px Arial, sans-serif; }
+  pre { margin: 4px 10px; padding-left: 6px; font: 16px "Courier New", monospace; }
+  p, div { margin: 4px 10px; }
+</style></head>
+<body>
+<pre id="a">    MARKA four spaces</pre>
+<pre id="b" style="tab-size: 4">	MARKB one tab, tab-size 4</pre>
+<pre id="c" style="tab-size: 8">ab	MARKC a tab after two characters</pre>
+<pre id="d" style="tab-size: 24px">x	MARKD tab-size as a length</pre>
+<pre id="e"><span>  </span><span>MARKE</span> after a span of spaces</pre>
+<pre id="f"><span>def</span>	<span>MARKF</span> a tab between spans</pre>
+<pre id="g">line one
+        MARKG eight spaces on the second line</pre>
+<pre id="h">  x  	MARKH spaces then a tab</pre>
+<pre id="i" style="font-family: Arial">   MARKI proportional font</pre>
+<div id="j" style="white-space: pre-wrap; width: 400px">      MARKJ pre-wrap, six spaces</div>
+<div id="k" style="white-space: break-spaces">   MARKK break-spaces</div>
+<p id="l">      MARKL normal white space collapses</p>
+<div id="m" style="white-space: pre-line">      MARKM pre-line collapses spaces</div>
+<p id="n">before <span>   MARKN</span> inside a line</p>
+</body></html>

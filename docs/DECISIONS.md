@@ -3759,3 +3759,30 @@ out blank. The colour scheme was examined first:
 - Revealing changes layout only where the page asked Chromium to estimate sizes.
 - Chromium is the reference for what the page looks like: its colour resolution and
   pixels keep the conversion consistent with the screenshot comparisons.
+
+## D-113 · 2026-12-07 · Browsing server: preserved white space
+
+**Context.** The conversion stripped the leading and trailing white space of every text
+box. In `white-space: pre` code, leading spaces are indentation, and it was lost: GitHub
+source lines were drawn at the line start.
+
+**Decision.**
+- A text box keeps its spaces and tabs when its computed `white-space-collapse` is
+  `preserve`, `preserve-spaces` or `break-spaces`. Without that property, `white-space`
+  `pre`, `pre-wrap` or `break-spaces` is used.
+- Only line breaks are removed at its edges.
+- A box of white space alone is not drawn.
+- A tab inside a box with other text takes its share of the box width.
+- Other boxes are collapsed as before.
+
+**Alternatives.**
+- **Computing tab stops in the server** from `tab-size` and the line's start:
+  - Chromium already gives each preserved tab its own box with the resulting width;
+  - recomputing would duplicate its rules (minimum distance, `text-indent`, spans).
+- **Replacing leading white space with a shifted start position:** equivalent on the
+  screen, but trailing and inner spaces in preserved text would still be handled apart.
+
+**Rationale.**
+- Chromium's text boxes are the reference for positions.
+- Keeping the preserved characters with their advances keeps each character where
+  Chromium put it, with no rule of the server's own about tabs.

@@ -737,9 +737,22 @@ hidden MathML.
 - **Special characters** (lines 31–51) are misplaced or replaced: `∀` drawn as `'`,
   `ℝ` and `𝓡` runs shifted or wrong. They vary with the width, and are worse at
   1280x800 than at 640x400.
-- **Leading indentation** in `white-space: pre` code is collapsed to at most one space
-  (lines 12, 34, 39–40). Leading spaces are content there, but the conversion strips
-  them.
+- **Leading indentation** in `white-space: pre` code was collapsed to at most one space
+  (lines 12, 34, 39–40). Corrected later (D-113): see below.
+
+**White space (D-113).**
+- Text boxes whose `white-space-collapse` preserves spaces (`pre`, `pre-wrap`,
+  `break-spaces`) keep their spaces and tabs, at the edges too. Other boxes collapse as
+  before.
+- Chromium lays out each preserved tab as a text box of its own, sized by `tab-size`
+  (checked with 4, 8 and `24px`). A box of white space alone draws nothing, and the
+  text after it keeps Chromium's position. A tab inside a mixed box takes its share of
+  the box width.
+- **Fixture `ws.html`** (test `test_white_space`): 14 markers in `pre` with spaces, tabs
+  and spans, a second line, a proportional font, `pre-wrap`, `break-spaces`, `normal`
+  and `pre-line`. Each starts within 1 px of Chromium's position; the previous converter
+  was 28.8 px off on the first.
+- **GitHub at 640x400, 1000x600 and 1280x800:** the indentation matches Chromium.
 
 ### 5.7 Input for checkpoint 3.4
 
