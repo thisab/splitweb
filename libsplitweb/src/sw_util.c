@@ -280,10 +280,38 @@ int sw_format_bpp(sw_u8 format)
     }
 }
 
+int sw_resource_bpp(sw_u8 format)
+{
+    switch (format) {
+    case SW_PF_MASK1: return 1;
+    case SW_PF_MASK2: return 2;
+    default: return sw_format_bpp(format);
+    }
+}
+
+int sw_format_is_mask(sw_u8 format)
+{
+    return format == SW_PF_MASK1 || format == SW_PF_MASK2;
+}
+
+sw_u8 sw_mask_value(const sw_u8 *row, sw_u8 format, sw_u32 x)
+{
+    if (format == SW_PF_MASK1)
+        return (sw_u8)((row[x / 8U] >> (7U - x % 8U)) & 1U);
+    return (sw_u8)((row[x / 4U] >> (6U - 2U * (x % 4U))) & 3U);
+}
+
+sw_u8 sw_mask_mix(sw_u8 v, sw_u8 c, sw_u8 d)
+{
+    /* at most 3 * 255 + 1 = 766 before the division (11.1) */
+    unsigned n = (unsigned)v * c + (3U - v) * d + 1U;
+    return (sw_u8)(n / 3U);
+}
+
 sw_wide sw_image_data_size(sw_u16 width, sw_u16 height, sw_u8 format)
 {
     /* stride = floor((width * bpp + 31) / 32) * 4; width * 24 + 31 fits */
-    sw_u32 bits = (sw_u32)width * (sw_u32)sw_format_bpp(format) + 31UL;
+    sw_u32 bits = (sw_u32)width * (sw_u32)sw_resource_bpp(format) + 31UL;
     sw_u32 stride = (bits / 32UL) * 4UL;
     return sw_wide_mul(stride, (sw_u32)height);
 }

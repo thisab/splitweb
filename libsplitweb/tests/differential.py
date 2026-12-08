@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "refclient"))
 from splitweb.protocol import Session, describe_stream  # noqa: E402
 
-FEATURES = {0: [], 1: [1, 2], 2: [1, 2, 3, 4, 5, 7], 3: [3]}
+FEATURES = {0: [], 1: [1, 2], 2: [1, 2, 3, 4, 5, 7, 8, 9, 10], 3: [3]}
 
 
 def session_for(hdr0, hdr1, session):

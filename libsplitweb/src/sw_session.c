@@ -365,7 +365,7 @@ static void on_register(sw_session *s, const sw_msg_register_image *g)
     void *h;
     if (im && im->state == SW_IMG_LIVE)
         VIOL(s, SW_P_IMAGE_TWICE, g->image_id, 0);
-    if (s->stopped || !sw_format_bpp(g->format))
+    if (s->stopped || !sw_resource_bpp(g->format))
         return;
     if (im)
         img_release(s, im);
@@ -466,6 +466,11 @@ static void img_span(sw_session *s, sw_image *im, const sw_image_info *info,
     /* pixel bytes of a row; the rest of the stride is padding */
     sw_u32 rowbytes = (sw_u32)im->width * (fmt == SW_PF_PAL8 ? 1U : fmt == SW_PF_RGB888 ? 3U : 2U);
     sw_u32 i;
+    if (sw_format_is_mask(fmt)) {
+        /* 9.9.1: every value is valid, and padding bits are not checked */
+        s->prm.sink.write(s->prm.sink.user, im->handle, info, y, x, p, n);
+        return;
+    }
     if (!strict(s) && !(im->flags & IF_PAD_FOUND) && x + n > rowbytes) {
         for (i = (x > rowbytes ? x : rowbytes); i < x + n; i++) {
             if (p[i - x]) {
@@ -711,6 +716,7 @@ static const sw_obj_header *obj_header(const sw_message *m)
     case SW_OP_RECT: return &m->u.rect.h;
     case SW_OP_TEXT: return &m->u.text.h;
     case SW_OP_DRAW_IMAGE: return &m->u.draw_image.h;
+    case SW_OP_DRAW_MASK: return &m->u.draw_mask.h;
     case SW_OP_INTERACTIVE_REGION: return &m->u.region.h;
     case SW_OP_LAYER: return &m->u.layer.h;
     default: return &m->u.semantic.h;
@@ -759,11 +765,34 @@ static void on_object(sw_session *s, const sw_message *m)
             s_report(s, SW_P_DRAW_UNREGISTERED, SW_SEV_INFO, g->image_id, 0, 0, 0, 0);
             break;
         }
+        if (sw_format_is_mask(im->format)) {
+            VIOL(s, SW_P_DRAW_IMAGE_MASK, g->image_id, 0);    /* 9.9.2: kinds */
+            break;
+        }
         if (!im->complete)
             VIOL(s, SW_P_DRAW_INCOMPLETE, g->image_id, 0);
         if (!(s->dec.features & SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH))
             && (g->dest.w != (sw_i32)im->width * 64 || g->dest.h != (sw_i32)im->height * 64))
             VIOL(s, SW_P_DRAW_STRETCH, 0, 0);
+        break;
+    }
+    case SW_OP_DRAW_MASK: {
+        const sw_msg_draw_mask *g = &m->u.draw_mask;
+        const sw_image *im = img_find(s, g->image_id);
+        if (!im || im->state != SW_IMG_LIVE) {
+            /* 9.9.2: not held (never registered, freed or refused): not an
+               error; nothing is drawn, and the client logs it */
+            s_report(s, SW_P_MASK_MISSING, SW_SEV_INFO, g->image_id, 0, 0, 0, 0);
+            break;
+        }
+        if (!sw_format_is_mask(im->format)) {
+            VIOL(s, SW_P_DRAW_MASK_PIXEL, g->image_id, 0);
+            break;
+        }
+        if (!im->complete)
+            VIOL(s, SW_P_MASK_INCOMPLETE, g->image_id, 0);
+        if (g->dest.w != (sw_i32)im->width * 64 || g->dest.h != (sw_i32)im->height * 64)
+            VIOL(s, SW_P_MASK_SIZE, 0, 0);             /* masks are never stretched */
         break;
     }
     case SW_OP_SEMANTIC_TEXT:
@@ -825,6 +854,7 @@ static void on_message(sw_session *s)
     case SW_OP_RECT:
     case SW_OP_TEXT:
     case SW_OP_DRAW_IMAGE:
+    case SW_OP_DRAW_MASK:
     case SW_OP_INTERACTIVE_REGION:
     case SW_OP_LAYER:
     case SW_OP_SEMANTIC_TEXT:

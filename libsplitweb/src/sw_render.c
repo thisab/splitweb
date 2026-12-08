@@ -282,6 +282,7 @@ static const sw_rect *rec_bounds(const sw_rec *r)
     switch (r->type) {
     case SW_REC_RECT: return &((const sw_rec_rect *)b)->bounds;
     case SW_REC_IMAGE: return &((const sw_rec_image *)b)->dest;
+    case SW_REC_MASK: return &((const sw_rec_mask *)b)->dest;
     case SW_REC_REGION: return &((const sw_rec_region *)b)->bounds;
     case SW_REC_LAYER: return &((const sw_rec_layer *)b)->bounds;
     case SW_REC_SEMANTIC: return &((const sw_rec_semantic *)b)->bounds;

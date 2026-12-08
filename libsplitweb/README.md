@@ -1,6 +1,6 @@
 # libsplitweb
 
-Portable C89 library for the Splitweb display protocol 0.2 (`docs/PROTOCOL.md`, which is
+Portable C89 library for the Splitweb display protocol 0.3 (`docs/PROTOCOL.md`, which is
 normative). Design: `docs/ARCHITECTURE.md` §2. Decisions: `docs/DECISIONS.md` D-057 to
 D-062.
 
@@ -10,7 +10,7 @@ capability TLV, structural validation, and the session rules that need only cons
 state. The display tree, the image cache, the font table and the Win32 backend are later
 stages (2.5b and 2.5c).
 
-**Protocol 0.2** (D-114, D-115): the library accepts only a server preamble with exactly its
+**Protocol 0.3** (D-114 to D-116): the library accepts only a server preamble with exactly its
 own version (`SW_VERSION_MAJOR`, `SW_VERSION_MINOR`), checks the features against
 `params.offered` (repeats, the reserved id 6 and MASKS_2BPP without MASKS are
 violations), decodes the navigation and download messages, keeps the state of the
@@ -21,8 +21,19 @@ state and the credit bound before encoding the message. No native 64-bit type is
 `SCROLL_TO` (SCROLL_POSITION, §10.9) is decoded and checked; each message carries its
 disposition (`SW_SCROLL_INVALID`, `SW_SCROLL_AT_END` for an INITIAL of the open document,
 `SW_SCROLL_NOW` for a FRAGMENT of the last completed document, `SW_SCROLL_IGNORED`), and
-the client clamps the position to its viewport. `DRAW_MASK` is specified but not
-implemented: its feature is never enabled, so it is a protocol violation.
+the client clamps the position to its viewport.
+
+**Coverage masks** (MASKS and MASKS_2BPP, §9.9; D-116): MASK1 and MASK2 resources are
+registered in the image table with their kind, need their feature, are stored at their
+compact `data_size` (the default sink keeps them as sent), and are charged the same
+`image_cost` against `image_cache` as pixel images. Mask padding is not checked.
+`DRAW_MASK` is checked (feature, kind, completeness, size equal to the mask's, `dest`
+end within the `fx` range) and stored as an `SW_REC_MASK` record (image id, colour,
+destination); a mask record does not make a layer take the pointer in `sw_hit_test`. A
+`DRAW_MASK` of an id that is not held is not an error: the session reports
+`SW_P_MASK_MISSING` as information for the client's log, and the client draws nothing.
+`sw_mask_value` reads a pixel's coverage and `sw_mask_mix` computes the reference value
+`R` of §9.9.5. The library draws nothing: rendering belongs to the client (0.x-M2).
 
 ## Layout
 

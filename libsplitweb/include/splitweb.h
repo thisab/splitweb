@@ -1,5 +1,5 @@
 /*
- * libsplitweb: portable C89 library for the Splitweb display protocol 0.2.
+ * libsplitweb: portable C89 library for the Splitweb display protocol 0.3.
  *
  * Milestone 2.5a: the decoder for the client's direction (server to client):
  * preamble, framing, field-by-field decoding of every message and capability,
@@ -61,7 +61,7 @@ typedef struct sw_wide {
 /* ------------------------------------------------------------- constants */
 
 #define SW_VERSION_MAJOR 0
-#define SW_VERSION_MINOR 2
+#define SW_VERSION_MINOR 3
 #define SW_HEADER_SIZE 6
 #define SW_MIN_MAX_MESSAGE 8192UL
 #define SW_MAX_FONT_IDS 64
@@ -101,7 +101,7 @@ typedef struct sw_wide {
 #define SW_OP_DOWNLOAD_OFFER     0x0205U
 #define SW_OP_DOWNLOAD_DATA      0x0206U
 #define SW_OP_DOWNLOAD_END       0x0207U
-/* Specified, not implemented (11.2): never valid, as their features are never enabled */
+/* Scroll position (10.9, feature 8) and coverage masks (9.9, feature 9) */
 #define SW_OP_SCROLL_TO          0x0208U
 #define SW_OP_DRAW_MASK          0x0306U
 
@@ -117,6 +117,9 @@ typedef struct sw_wide {
 #define SW_PF_RGB555 2
 #define SW_PF_RGB565 3
 #define SW_PF_RGB888 4
+/* coverage formats (9.9.1): mask resources, never a session pixel format */
+#define SW_PF_MASK1  8
+#define SW_PF_MASK2  9
 
 #define SW_FEAT_SEMANTIC_TEXT     1
 #define SW_FEAT_STICKY_LAYERS     2
@@ -125,7 +128,6 @@ typedef struct sw_wide {
 #define SW_FEAT_DEGRADED_TEXT     5
 /* 6 is reserved (formerly NAVIGATION_CONTROLS) */
 #define SW_FEAT_DOWNLOADS         7
-/* specified, not implemented (11.2): never offered or enabled by this library's users */
 #define SW_FEAT_SCROLL_POSITION   8
 #define SW_FEAT_MASKS             9
 #define SW_FEAT_MASKS_2BPP        10  /* requires 9 */
@@ -257,6 +259,7 @@ enum sw_problem_code {
     SW_P_IMAGE_FORMAT_UNDEFINED,   /* v0 format                            */
     SW_P_IMAGE_DATA_SIZE,       /* v0 data_size, v1:v2 stride*height (wide) */
     SW_P_IMAGE_EMPTY_CHUNK,
+    SW_P_IMAGE_MASK_FEATURE,    /* v0 coverage format, v1 the feature it needs */
     /* frame scope: objects */
     SW_P_OBJECT_ID_ZERO,
     SW_P_HEADER_FLAGS,
@@ -280,6 +283,7 @@ enum sw_problem_code {
     SW_P_LAYER_STICKY_FEATURE,
     SW_P_SEMANTIC_FEATURE,
     SW_P_SEMANTIC_FLAGS,
+    SW_P_MASK_DEST_RANGE,       /* DRAW_MASK dest ends outside the fx range */
     /* frame scope: features and downloads (10.8.5) */
     SW_P_FEATURE_REPEATED,      /* v0 feature                              */
     SW_P_FEATURE_REQUIRES,      /* v0 feature, v1 the feature it requires  */
@@ -338,6 +342,12 @@ enum sw_problem_code {
     SW_P_OBJECT_ID_TWICE,       /* v0 object id                            */
     SW_P_PARENT_NOT_LAYER,      /* v0 parent id                            */
     SW_P_VISUAL_UNKNOWN,        /* v0 visual id                            */
+    SW_P_DRAW_IMAGE_MASK,       /* v0 image id: DRAW_IMAGE of a mask       */
+    SW_P_DRAW_MASK_PIXEL,       /* v0 image id: DRAW_MASK of a pixel image */
+    SW_P_MASK_INCOMPLETE,       /* v0 image id                             */
+    SW_P_MASK_SIZE,             /* DRAW_MASK dest size differs from the mask's */
+    SW_P_MASK_MISSING,          /* v0 image id: not held, nothing drawn (9.9.2);
+                                   informational, a local diagnostic       */
     /* session: client resource limits (not protocol violations) */
     SW_P_IMAGE_NOMEM,           /* v0 image id: refused, OUT_OF_MEMORY     */
     SW_P_DOC_NOMEM,             /* v0 revision: document incomplete, OUT_OF_MEMORY */
@@ -448,6 +458,13 @@ typedef struct sw_msg_draw_image {
     sw_u32 image_id;
     sw_rect dest;
 } sw_msg_draw_image;
+
+typedef struct sw_msg_draw_mask {
+    sw_obj_header h;
+    sw_u32 image_id;
+    sw_color color;
+    sw_rect dest;
+} sw_msg_draw_mask;
 
 typedef struct sw_msg_region {
     sw_obj_header h;
@@ -566,6 +583,7 @@ typedef struct sw_message {
         sw_msg_rect rect;
         sw_msg_text text;
         sw_msg_draw_image draw_image;
+        sw_msg_draw_mask draw_mask;
         sw_msg_region region;
         sw_msg_layer layer;
         sw_msg_semantic semantic;
@@ -779,9 +797,21 @@ sw_i32 sw_text_advance(const sw_msg_text *t, sw_u16 i);
 /* Document cost of an object message (9.8). */
 sw_u32 sw_object_cost(const sw_message *m);
 
-/* Bits per pixel of a defined format (1-4), else 0. */
+/* Bits per pixel of a defined pixel format (8, 16 or 24), else 0. */
 int sw_format_bpp(sw_u8 format);
-/* stride * height for a defined format, as a wide value. */
+/* Bits per pixel of a resource format: a pixel format or a coverage format
+   (MASK1 1, MASK2 2), else 0. */
+int sw_resource_bpp(sw_u8 format);
+/* 1 if the format is a coverage format (9.9.1). */
+int sw_format_is_mask(sw_u8 format);
+/* Coverage value of pixel x of one row of a mask (9.9.1): 0-1 for MASK1, 0-3
+   for MASK2. row points at the row's first byte; x < width. */
+sw_u8 sw_mask_value(const sw_u8 *row, sw_u8 format, sw_u32 x);
+/* Reference value R of one 8-bit channel for MASK2 coverage v (0-3), mask
+   colour channel c and destination channel d (9.9.5):
+   floor((v * c + (3 - v) * d + 1) / 3). v = 0 gives d, v = 3 gives c. */
+sw_u8 sw_mask_mix(sw_u8 v, sw_u8 c, sw_u8 d);
+/* stride * height for a resource format, as a wide value. */
 sw_wide sw_image_data_size(sw_u16 width, sw_u16 height, sw_u8 format);
 
 /* Wide arithmetic. */
@@ -922,7 +952,7 @@ typedef struct sw_image {
     sw_u16 pad_row;           /* checker: first row with non-zero padding */
     sw_u16 bad_x, bad_y;      /* checker: first invalid pixel */
     sw_u8 bad_value;
-    sw_u8 format;             /* as registered (SW_PF_*) */
+    sw_u8 format;             /* as registered (SW_PF_*); MASK1/MASK2: a mask */
     sw_u8 state;              /* SW_IMG_* */
     sw_u8 flags;              /* internal */
     sw_u8 complete;           /* filled == data_size */
@@ -951,6 +981,7 @@ typedef struct sw_font {
 #define SW_REC_REGION   4
 #define SW_REC_LAYER    5
 #define SW_REC_SEMANTIC 6
+#define SW_REC_MASK     7
 
 #define SW_RF_CLIP    0x01
 #define SW_RF_BORDERS 0x02    /* RECT: borders follow the body */
@@ -989,6 +1020,12 @@ typedef struct sw_rec_image {
     sw_u32 image_id;
     sw_rect dest;
 } sw_rec_image;
+
+typedef struct sw_rec_mask {
+    sw_u32 image_id;
+    sw_rect dest;
+    sw_u8 r, g, b, pad;       /* the mask colour */
+} sw_rec_mask;
 
 typedef struct sw_rec_region {
     sw_rect bounds;

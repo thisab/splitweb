@@ -1174,7 +1174,7 @@ static void test_encoders(void)
     sw_tlv_font_begin(&w, 2, 1, 0, 1, "Fixedsys", 1);
     sw_tlv_font_strike(&w, 15, 768, 192, 1, tab_f, 0);
     sw_w_tlv_end(&w);
-    sw_tlv_peer_info(&w, "splitweb-refclient 0.2", "linux");
+    sw_tlv_peer_info(&w, "splitweb-refclient 0.3", "linux");
     sw_tlv_features(&w, ft01, 4);
     sw_w_tlv_begin(&w, 0x7123);
     sw_w_bytes(&w, plat01, 3);
@@ -1212,9 +1212,9 @@ static void test_encoders(void)
     sw_w_frame_end(&w);
     check_vector_bytes("04_", &w);
 
-    /* 05: a 0.1 preamble (the previous version), then an empty HELLO frame */
+    /* 05: a 0.2 preamble (the previous version), then an empty HELLO frame */
     sw_w_init(&w, buf, sizeof(buf), 65536);
-    sw_enc_preamble(&w, 0, 1);
+    sw_enc_preamble(&w, 0, 2);
     sw_w_frame_begin(&w, SW_OP_HELLO);
     sw_w_frame_end(&w);
     check_vector_bytes("05_", &w);
@@ -1926,6 +1926,306 @@ static void test_scroll(void)
     CHECK(strcmp(got, "0") == 0, "scroll: without SCROLL_POSITION, not applied");
 }
 
+/* ------------------------------------------------------------------ masks */
+
+static unsigned long put_register(sw_u8 *b, unsigned long at, unsigned long id, unsigned w,
+                                  unsigned h, unsigned fmt, unsigned long size)
+{
+    at = put_hdr(b, at, SW_OP_REGISTER_IMAGE, 14);
+    at = put_le(b, at, id, 4);
+    at = put_le(b, at, w, 2);
+    at = put_le(b, at, h, 2);
+    at = put_le(b, at, fmt, 1);
+    at = put_le(b, at, 0, 1);
+    return put_le(b, at, size, 4);
+}
+
+static unsigned long put_idata(sw_u8 *b, unsigned long at, unsigned long id, unsigned long off,
+                              const sw_u8 *p, unsigned long n)
+{
+    at = put_hdr(b, at, SW_OP_IMAGE_DATA, 8 + n);
+    at = put_le(b, at, id, 4);
+    at = put_le(b, at, off, 4);
+    memcpy(b + at, p, (size_t)n);
+    return at + n;
+}
+
+/* DRAW_MASK at whole pixels (x, y) of w x h, colour rgb, in layer parent. */
+static unsigned long put_mask(sw_u8 *b, unsigned long at, unsigned long oid, unsigned long parent,
+                              unsigned long id, unsigned long rgb, long x, long y, long w, long h)
+{
+    at = put_hdr(b, at, SW_OP_DRAW_MASK, 37);
+    at = put_le(b, at, oid, 4);
+    at = put_le(b, at, parent, 4);
+    at = put_le(b, at, oid, 4);
+    at = put_le(b, at, 0, 1);
+    at = put_le(b, at, id, 4);
+    at = put_le(b, at, rgb & 0xFFFFFFUL, 4);
+    at = put_le(b, at, (unsigned long)(x * 64) & 0xFFFFFFFFUL, 4);
+    at = put_le(b, at, (unsigned long)(y * 64) & 0xFFFFFFFFUL, 4);
+    at = put_le(b, at, (unsigned long)(w * 64) & 0xFFFFFFFFUL, 4);
+    return put_le(b, at, (unsigned long)(h * 64) & 0xFFFFFFFFUL, 4);
+}
+
+/* BEGIN_DOCUMENT announcing cost, or END_DOCUMENT with count objects. */
+static unsigned long put_doc2(sw_u8 *b, unsigned long at, unsigned long rev, int end,
+                              unsigned long n)
+{
+    at = put_doc(b, at, rev, end);
+    put_le(b, at - 8, n, 4);                 /* END object_count / BEGIN cost */
+    return at;
+}
+
+typedef struct mask_run {
+    int fatal;
+    sw_u16 problem;          /* the stop's problem */
+    int missing;             /* SW_P_MASK_MISSING reports */
+} mask_run;
+
+static void mask_on_problem(void *user, const sw_problem *p)
+{
+    mask_run *r = (mask_run *)user;
+    if (p->code == SW_P_MASK_MISSING)
+        r->missing++;
+}
+
+/* Feeds b[0..n) to a strict session with the given features and image cache;
+ * keep: leave the session initialized for inspection. */
+static void mask_session(sw_session *s, sw_allocator *a, sw_u16 features, sw_u32 cache,
+                         const sw_u8 *b, unsigned long n, mask_run *r)
+{
+    sw_session_params sp;
+    size_t used;
+    unsigned long pos = 0;
+    int ev;
+    memset(r, 0, sizeof(*r));
+    sw_session_params_default(&sp);
+    sp.dec.preamble = 0;
+    sp.dec.strict = 1;
+    sp.dec.features = features;
+    sp.dec.pixel_format = SW_PF_RGB555;
+    sp.dec.on_problem = mask_on_problem;
+    sp.dec.problem_user = r;
+    sp.image_cache = cache;
+    sw_sink_default(&sp.sink);
+    if (sw_session_init(s, a, &sp) != SW_OK) {
+        CHECK(0, "masks: session init");
+        return;
+    }
+    while (pos < n) {
+        ev = sw_session_feed(s, b + pos, (sw_size)(n - pos), &used);
+        pos += (unsigned long)used;
+        if (ev == SW_EV_FATAL) {
+            r->fatal = 1;
+            r->problem = s->fatal.problem;
+            break;
+        }
+        if (ev == SW_EV_NEED_INPUT)
+            break;
+    }
+}
+
+static void test_masks(void)
+{
+    static sw_u8 b[4096];
+    static const sw_u8 m1[12] = { 0xac, 0xe8, 0, 0, 0x7f, 0xf0, 0, 0, 0x80, 0x08, 0, 0 };
+    static const sw_u8 m2[4] = { 0x1b, 0xe0, 0, 0 };
+    static const sw_u8 px[4] = { 0xff, 0x7f, 0, 0 };
+    const sw_u16 MASKS = SW_FEATURE_BIT(SW_FEAT_MASKS);
+    const sw_u16 BOTH = (sw_u16)(MASKS | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP));
+    sw_session s;
+    sw_allocator a;
+    sw_testalloc ta;
+    mask_run r;
+    unsigned long at, v, c, d, bad = 0;
+    unsigned i;
+    sw_wide w;
+    const sw_image *im;
+    const sw_doc *doc;
+    const sw_rec *rec;
+    sw_iter it;
+    sw_hit hit;
+    sw_u32 live0;
+
+    /* formats and sizes (9.9.1) */
+    CHECK(sw_resource_bpp(SW_PF_MASK1) == 1 && sw_resource_bpp(SW_PF_MASK2) == 2
+          && sw_resource_bpp(SW_PF_RGB888) == 24 && sw_resource_bpp(5) == 0,
+          "masks: resource bits per pixel");
+    CHECK(sw_format_bpp(SW_PF_MASK1) == 0 && sw_format_bpp(SW_PF_MASK2) == 0,
+          "masks: coverage formats are not pixel formats");
+    CHECK(sw_format_is_mask(8) && sw_format_is_mask(9) && !sw_format_is_mask(1)
+          && !sw_format_is_mask(10), "masks: kinds");
+    w = sw_image_data_size(65535, 65535, SW_PF_MASK2);
+    CHECK(w.hi == 0 && w.lo == 1073725440UL, "masks: largest MASK2 data_size");
+    w = sw_image_data_size(65535, 65535, SW_PF_MASK1);
+    CHECK(w.hi == 0 && w.lo == 536862720UL, "masks: largest MASK1 data_size");
+    w = sw_image_data_size(13, 3, SW_PF_MASK1);
+    CHECK(w.lo == 12, "masks: MASK1 13x3 stride 4");
+    w = sw_image_data_size(17, 1, SW_PF_MASK2);
+    CHECK(w.lo == 8, "masks: MASK2 17x1 stride 8");
+
+    /* coverage values (vector 48 and 46) */
+    {
+        static const sw_u8 want2[6] = { 0, 1, 2, 3, 3, 2 };
+        static const char *rows[3] = { "1010110011101", "0111111111110", "1000000000001" };
+        unsigned y;
+        for (i = 0; i < 6; i++)
+            CHECK(sw_mask_value(m2, SW_PF_MASK2, i) == want2[i], "masks: MASK2 value");
+        for (y = 0; y < 3; y++)
+            for (i = 0; i < 13; i++)
+                CHECK(sw_mask_value(m1 + 4 * y, SW_PF_MASK1, i) == (sw_u8)(rows[y][i] - '0'),
+                      "masks: MASK1 value");
+    }
+
+    /* the reference value R (9.9.5), every input */
+    for (v = 0; v < 4; v++)
+        for (c = 0; c < 256; c++)
+            for (d = 0; d < 256; d++)
+                if (sw_mask_mix((sw_u8)v, (sw_u8)c, (sw_u8)d) != (v * c + (3 - v) * d + 1) / 3)
+                    bad++;
+    CHECK(bad == 0, "masks: R for every v, c, d");
+    CHECK(sw_mask_mix(1, 255, 0) == 85 && sw_mask_mix(2, 255, 0) == 170
+          && sw_mask_mix(0, 9, 200) == 200 && sw_mask_mix(3, 9, 200) == 9, "masks: R values");
+
+    /* storage: compact data, image cost, records, hit testing */
+    sw_testalloc_init(&ta, &a);
+    at = put_doc2(b, 0, 1, 0, 96);
+    at = put_register(b, at, 20, 13, 3, SW_PF_MASK1, 12);
+    at = put_idata(b, at, 20, 0, m1, 8);
+    at = put_idata(b, at, 20, 8, m1 + 8, 4);
+    at = put_register(b, at, 30, 6, 1, SW_PF_MASK2, 4);
+    at = put_idata(b, at, 30, 0, m2, 4);
+    at = put_hdr(b, at, SW_OP_LAYER, 39);              /* a FIXED layer holding only a mask */
+    at = put_le(b, at, 1, 4); at = put_le(b, at, 0, 4); at = put_le(b, at, 1, 4);
+    at = put_le(b, at, 0, 1);
+    at = put_le(b, at, 0, 4); at = put_le(b, at, 0, 4);
+    at = put_le(b, at, 640UL * 64, 4); at = put_le(b, at, 40UL * 64, 4);
+    at = put_le(b, at, 1, 1); at = put_le(b, at, 0, 1);
+    at = put_le(b, at, 0, 4); at = put_le(b, at, 0, 4);
+    at = put_mask(b, at, 2, 1, 20, 0x800000UL, 10, 20, 13, 3);   /* colour 0, 0, 128 */
+    at = put_mask(b, at, 3, 0, 30, 0x0000C8UL, 0, 100, 6, 1);
+    at = put_doc2(b, at, 1, 1, 3);
+    mask_session(&s, &a, BOTH, 64 + 12 + 64 + 4, b, at, &r);
+    CHECK(!r.fatal && r.missing == 0, "masks: valid stream accepted");
+    im = sw_session_image(&s, 20);
+    CHECK(im && im->format == SW_PF_MASK1 && im->data_size == 12 && im->complete
+          && memcmp(im->handle, m1, 12) == 0, "masks: MASK1 stored compactly");
+    im = sw_session_image(&s, 30);
+    CHECK(im && im->format == SW_PF_MASK2 && im->data_size == 4 && im->complete,
+          "masks: MASK2 stored compactly");
+    CHECK(s.image_used.hi == 0 && s.image_used.lo == 64 + 12 + 64 + 4,
+          "masks: image cost at the compact size fills image_cache exactly");
+    doc = sw_session_document(&s);
+    i = 0;
+    for (rec = doc ? sw_doc_first(doc, &it) : 0; rec; rec = sw_doc_next(&it)) {
+        if (rec->type == SW_REC_MASK) {
+            const sw_rec_mask *mk = (const sw_rec_mask *)sw_rec_body(rec);
+            if (i == 0)
+                CHECK(mk->image_id == 20 && mk->r == 0 && mk->g == 0 && mk->b == 128
+                      && mk->dest.x == 640 && mk->dest.w == 13 * 64 && rec->layer == 1,
+                      "masks: record of the first DRAW_MASK");
+            else
+                CHECK(mk->image_id == 30 && mk->r == 200 && rec->layer == 0,
+                      "masks: record of the second DRAW_MASK");
+            i++;
+        }
+    }
+    CHECK(i == 2, "masks: two mask records");
+    CHECK(!sw_hit_test(doc, 0, 12, 21, &hit), "masks: a mask does not take the pointer");
+    sw_session_release(&s);
+    CHECK(ta.live == 0, "masks: no leak");
+
+    /* the mask's storage is charged at its compact size */
+    sw_testalloc_init(&ta, &a);
+    at = put_doc(b, 0, 1, 0);
+    mask_session(&s, &a, MASKS, SW_NO_LIMIT, b, at, &r);
+    live0 = s.mem.live;
+    at = put_register(b, 0, 7, 4000, 1000, SW_PF_MASK1, 500UL * 1000);
+    {
+        size_t used;
+        sw_session_feed(&s, b, (sw_size)at, &used);
+    }
+    CHECK(sw_session_image(&s, 7) != 0
+          && s.mem.live - live0 == sw_mem_charge(&s.mem, 500UL * 1000),
+          "masks: default sink charges data_size");
+    sw_session_release(&s);
+    CHECK(ta.live == 0, "masks: no leak (charge)");
+
+    /* strict mode: violations stop; a missing mask does not */
+    {
+        struct { const char *what; sw_u16 features; int kind; sw_u16 problem; } cases[] = {
+            { "DRAW_MASK without MASKS", SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS), 0, SW_P_FEATURE_MISSING },
+            { "MASK1 without MASKS", SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS), 1, SW_P_IMAGE_MASK_FEATURE },
+            { "MASK2 without MASKS_2BPP", 0, 2, SW_P_IMAGE_MASK_FEATURE },
+            { "DRAW_MASK of a pixel image", 0, 3, SW_P_DRAW_MASK_PIXEL },
+            { "DRAW_IMAGE of a mask", 0, 4, SW_P_DRAW_IMAGE_MASK },
+            { "DRAW_MASK before all data", 0, 5, SW_P_MASK_INCOMPLETE },
+            { "DRAW_MASK of another size", 0, 6, SW_P_MASK_SIZE },
+            { "dest past the fx range", 0, 7, SW_P_MASK_DEST_RANGE },
+            { "missing mask", 0, 8, 0 }
+        };
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            sw_u16 f = cases[i].features ? cases[i].features : MASKS;
+            int objs = cases[i].kind == 1 || cases[i].kind == 2 ? 0 : 1;
+            at = put_doc2(b, 0, 1, 0, 32UL * objs);
+            switch (cases[i].kind) {
+            case 0:
+                at = put_mask(b, at, 1, 0, 99, 0, 0, 0, 1, 1);
+                break;
+            case 1:
+                at = put_register(b, at, 1, 8, 1, SW_PF_MASK1, 4);
+                break;
+            case 2:
+                at = put_register(b, at, 1, 4, 1, SW_PF_MASK2, 4);
+                break;
+            case 3:
+                at = put_register(b, at, 1, 1, 1, SW_PF_RGB555, 4);
+                at = put_idata(b, at, 1, 0, px, 4);
+                at = put_mask(b, at, 1, 0, 1, 0, 0, 0, 1, 1);
+                break;
+            case 4:
+                at = put_register(b, at, 1, 1, 1, SW_PF_MASK1, 4);
+                at = put_idata(b, at, 1, 0, px, 4);
+                at = put_hdr(b, at, SW_OP_DRAW_IMAGE, 33);
+                at = put_le(b, at, 1, 4); at = put_le(b, at, 0, 4); at = put_le(b, at, 1, 4);
+                at = put_le(b, at, 0, 1); at = put_le(b, at, 1, 4);
+                at = put_le(b, at, 0, 4); at = put_le(b, at, 0, 4);
+                at = put_le(b, at, 64, 4); at = put_le(b, at, 64, 4);
+                break;
+            case 5:
+                at = put_register(b, at, 1, 8, 2, SW_PF_MASK1, 8);
+                at = put_idata(b, at, 1, 0, px, 4);
+                at = put_mask(b, at, 1, 0, 1, 0, 0, 0, 8, 2);
+                break;
+            case 6:
+                at = put_register(b, at, 1, 8, 1, SW_PF_MASK1, 4);
+                at = put_idata(b, at, 1, 0, px, 4);
+                at = put_mask(b, at, 1, 0, 1, 0, 0, 0, 9, 1);
+                break;
+            case 7:
+                at = put_register(b, at, 1, 8, 1, SW_PF_MASK1, 4);
+                at = put_idata(b, at, 1, 0, px, 4);
+                at = put_mask(b, at, 1, 0, 1, 0, 33554431L, 0, 8, 1);
+                break;
+            default:
+                at = put_mask(b, at, 1, 0, 42, 0, 0, 0, 1, 1);
+                break;
+            }
+            at = put_doc2(b, at, 1, 1, objs);
+            sw_testalloc_init(&ta, &a);
+            mask_session(&s, &a, f, SW_NO_LIMIT, b, at, &r);
+            if (cases[i].problem)
+                CHECK(r.fatal && r.problem == cases[i].problem && s.fatal.client_error
+                      == SW_ERR_PROTOCOL_VIOLATION, cases[i].what);
+            else
+                CHECK(!r.fatal && r.missing == 1, cases[i].what);
+            sw_session_release(&s);
+            CHECK(ta.live == 0, "masks: no leak (strict)");
+        }
+    }
+    printf("masks: formats, coverage, R, compact storage, records, strict mode\n");
+}
+
 int main(int argc, char **argv)
 {
     int applicable = 0, not_applicable = 0, i;
@@ -1984,6 +2284,7 @@ int main(int argc, char **argv)
     test_downloads();
     printf("downloads: streaming, credit, races, exact version and feature negotiation\n");
     test_scroll();
+    test_masks();
     printf("scroll position: dispositions, violations, strict mode, feature gate\n");
     test_lifecycle();
     if (!quiet)

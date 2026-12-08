@@ -64,6 +64,7 @@ static sw_u8 sw_severity(sw_u16 code, const sw_u32 *v)
         return SW_SEV_FATAL;
     case SW_P_UNKNOWN_STATUS:
     case SW_P_ERROR_UNKNOWN_CODE:
+    case SW_P_MASK_MISSING:
         return SW_SEV_INFO;
     case SW_P_DOC_OVER_BUDGET:
         return SW_SEV_RESPONSE;
@@ -223,7 +224,7 @@ static int sw_is_s2c(sw_u16 op)
     case SW_OP_DEFINE_FONT: case SW_OP_REGISTER_IMAGE: case SW_OP_IMAGE_DATA: case SW_OP_FREE_IMAGE:
     case SW_OP_SEMANTIC_TEXT:
     case SW_OP_DOWNLOAD_OFFER: case SW_OP_DOWNLOAD_DATA: case SW_OP_DOWNLOAD_END:
-    case SW_OP_SCROLL_TO:
+    case SW_OP_SCROLL_TO: case SW_OP_DRAW_MASK:
         return 1;
     default:
         return 0;
@@ -250,7 +251,7 @@ static sw_u16 sw_feature_of(sw_u16 op)
 
 static int sw_is_object(sw_u16 op)
 {
-    return (op >= SW_OP_RECT && op <= SW_OP_LAYER) || op == SW_OP_SEMANTIC_TEXT;
+    return (op >= SW_OP_RECT && op <= SW_OP_DRAW_MASK) || op == SW_OP_SEMANTIC_TEXT;
 }
 
 /* -------------------------------------------------------------- decoding */
@@ -403,6 +404,12 @@ static int sw_decode_payload(sw_decoder *d, const sw_u8 *p, sw_u32 len, sw_probl
         sw_rd_header(&r, &m->u.draw_image.h);
         m->u.draw_image.image_id = sw_rd_u32(&r);
         sw_rd_rect(&r, &m->u.draw_image.dest);
+        break;
+    case SW_OP_DRAW_MASK:
+        sw_rd_header(&r, &m->u.draw_mask.h);
+        m->u.draw_mask.image_id = sw_rd_u32(&r);
+        sw_rd_color(d, &r, &m->u.draw_mask.color);
+        sw_rd_rect(&r, &m->u.draw_mask.dest);
         break;
     case SW_OP_INTERACTIVE_REGION: {
         sw_msg_region *g = &m->u.region;
@@ -714,9 +721,15 @@ static void sw_check_register_image(sw_decoder *d)
         FRAME_P(d, SW_P_IMAGE_ID_ZERO);
     if (g->width == 0 || g->height == 0)
         FRAME_P(d, SW_P_IMAGE_ZERO_SIZE);
-    if (g->format != d->pixel_format)
+    if (sw_format_is_mask(g->format)) {
+        /* 9.9.2: MASK1 with MASKS, MASK2 with MASKS_2BPP */
+        sw_u16 need = g->format == SW_PF_MASK1 ? SW_FEAT_MASKS : SW_FEAT_MASKS_2BPP;
+        if (!(d->features & SW_FEATURE_BIT(need)))
+            FRAME_P2(d, SW_P_IMAGE_MASK_FEATURE, g->format, need);
+    } else if (g->format != d->pixel_format) {
         FRAME_P2(d, SW_P_IMAGE_NOT_SESSION_FORMAT, g->format, d->pixel_format);
-    if (!sw_format_bpp(g->format)) {
+    }
+    if (!sw_resource_bpp(g->format)) {
         FRAME_P1(d, SW_P_IMAGE_FORMAT_UNDEFINED, g->format);
         return;
     }
@@ -740,6 +753,7 @@ static void sw_check_object(sw_decoder *d)
     case SW_OP_RECT: h = &m->u.rect.h; break;
     case SW_OP_TEXT: h = &m->u.text.h; break;
     case SW_OP_DRAW_IMAGE: h = &m->u.draw_image.h; break;
+    case SW_OP_DRAW_MASK: h = &m->u.draw_mask.h; break;
     case SW_OP_INTERACTIVE_REGION: h = &m->u.region.h; break;
     case SW_OP_LAYER: h = &m->u.layer.h; break;
     default: h = &m->u.semantic.h; break;
@@ -792,6 +806,15 @@ static void sw_check_object(sw_decoder *d)
     case SW_OP_DRAW_IMAGE:
         sw_check_negative(d, &m->u.draw_image.dest, SW_FIELD_DEST);
         break;
+    case SW_OP_DRAW_MASK: {
+        /* 9.9.3, 11.1: dest.x + dest.w and dest.y + dest.h within the fx range */
+        const sw_rect *r = &m->u.draw_mask.dest;
+        sw_i32 sum;
+        sw_check_negative(d, r, SW_FIELD_DEST);
+        if (!sw_add_i32(r->x, r->w, &sum) || !sw_add_i32(r->y, r->h, &sum))
+            FRAME_P(d, SW_P_MASK_DEST_RANGE);
+        break;
+    }
     case SW_OP_INTERACTIVE_REGION: {
         const sw_msg_region *g = &m->u.region;
         sw_check_negative(d, &g->bounds, SW_FIELD_BOUNDS);
@@ -1428,11 +1451,8 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
                     ev = SW_EV_SKIPPED;
                 break;
             }
-            if (d->op == SW_OP_DRAW_MASK) {
-                FRAME_P2(d, SW_P_UNIMPLEMENTED_MESSAGE, d->op, sw_feature_of(d->op));
-                ev = sw_stop(d, SW_STOP_PROTOCOL, SW_P_UNIMPLEMENTED_MESSAGE,
-                             SW_ERR_PROTOCOL_VIOLATION, d->op, 1);
-            } else if (sw_is_c2s(d->op)) {
+            /* (SW_P_UNIMPLEMENTED_MESSAGE: no message of 0.3 is unimplemented) */
+            if (sw_is_c2s(d->op)) {
                 FRAME_P1(d, SW_P_WRONG_DIRECTION, d->op);
                 ev = sw_stop(d, SW_STOP_PROTOCOL, SW_P_WRONG_DIRECTION,
                              SW_ERR_PROTOCOL_VIOLATION, d->op, 1);

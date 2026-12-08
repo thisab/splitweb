@@ -588,6 +588,13 @@ static void ds_problem(ds *s, const sw_problem *p)
         ds_wide(s, v[1], v[2]);
         break;
     case SW_P_IMAGE_EMPTY_CHUNK: ds_puts(s, "empty IMAGE_DATA chunk"); break;
+    case SW_P_IMAGE_MASK_FEATURE:
+        ds_puts(s, "format ");
+        ds_format_name(s, v[0]);
+        ds_puts(s, " without the ");
+        ds_feature_name(s, v[1]);
+        ds_puts(s, " feature");
+        break;
     case SW_P_OBJECT_ID_ZERO: ds_puts(s, "object_id 0 is invalid"); break;
     case SW_P_HEADER_FLAGS: ds_puts(s, "undefined header_flags set"); break;
     case SW_P_PAINT_ORDER:
@@ -631,6 +638,7 @@ static void ds_problem(ds *s, const sw_problem *p)
         ds_puts(s, "SEMANTIC_TEXT without the SEMANTIC_TEXT feature");
         break;
     case SW_P_SEMANTIC_FLAGS: ds_puts(s, "undefined SEMANTIC_TEXT flags set"); break;
+    case SW_P_MASK_DEST_RANGE: ds_puts(s, "dest ends outside the fx range"); break;
     case SW_P_FEATURE_REPEATED:
         ds_puts(s, "feature ");
         ds_feature_name(s, v[0]);
@@ -794,6 +802,21 @@ static void ds_problem(ds *s, const sw_problem *p)
         break;
     case SW_P_VISUAL_UNKNOWN:
         ds_fmt(s, "visual_id %lu is not an object sent earlier", (unsigned long)v[0]);
+        break;
+    case SW_P_DRAW_IMAGE_MASK:
+        ds_fmt(s, "image %lu is a mask: DRAW_IMAGE needs a pixel image", (unsigned long)v[0]);
+        break;
+    case SW_P_DRAW_MASK_PIXEL:
+        ds_fmt(s, "image %lu is a pixel image: DRAW_MASK needs a mask", (unsigned long)v[0]);
+        break;
+    case SW_P_MASK_INCOMPLETE:
+        ds_fmt(s, "mask %lu drawn before all its data arrived", (unsigned long)v[0]);
+        break;
+    case SW_P_MASK_SIZE:
+        ds_puts(s, "dest size differs from the mask size (masks are never stretched)");
+        break;
+    case SW_P_MASK_MISSING:
+        ds_fmt(s, "mask %lu not held: nothing drawn", (unsigned long)v[0]);
         break;
     case SW_P_IMAGE_NOMEM:
         ds_fmt(s, "image %lu cannot be stored: the client answers OUT_OF_MEMORY",
@@ -1145,6 +1168,13 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
         ds_fmt(s, "  image_id: %lu\n", (unsigned long)m->u.draw_image.image_id);
         ds_line_rect(s, "dest", &m->u.draw_image.dest);
         break;
+    case SW_OP_DRAW_MASK:
+        ds_header(s, &m->u.draw_mask.h);
+        ds_fmt(s, "  image_id: %lu\n  color: ", (unsigned long)m->u.draw_mask.image_id);
+        ds_color(s, &m->u.draw_mask.color);
+        ds_puts(s, "\n");
+        ds_line_rect(s, "dest", &m->u.draw_mask.dest);
+        break;
     case SW_OP_INTERACTIVE_REGION: {
         const sw_msg_region *g = &m->u.region;
         ds_header(s, &g->h);
@@ -1308,10 +1338,10 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
     default:
         break;
     }
-    if (m->op >= SW_OP_RECT && (m->op <= SW_OP_LAYER || m->op == SW_OP_SEMANTIC_TEXT))
+    if (m->op >= SW_OP_RECT && (m->op <= SW_OP_DRAW_MASK || m->op == SW_OP_SEMANTIC_TEXT))
         ds_fmt(s, "  cost: %lu\n", (unsigned long)m->cost);
     /* notes, as the reference checker adds them */
-    if (m->op == SW_OP_REGISTER_IMAGE && sw_format_bpp(m->u.register_image.format)) {
+    if (m->op == SW_OP_REGISTER_IMAGE && sw_resource_bpp(m->u.register_image.format)) {
         const sw_msg_register_image *g = &m->u.register_image;
         sw_wide c = sw_image_data_size(g->width, g->height, g->format);
         sw_wide c2 = sw_wide_add(c, 64);
@@ -1374,7 +1404,7 @@ static int rank(unsigned code)
     case SW_P_OBJECT_ID_TWICE: case SW_P_PARENT_NOT_LAYER:
         return 2;
     case SW_P_FONT_SIZE: case SW_P_FONT_DECORATION:
-    case SW_P_IMAGE_ZERO_SIZE: case SW_P_IMAGE_NOT_SESSION_FORMAT:
+    case SW_P_IMAGE_ZERO_SIZE: case SW_P_IMAGE_NOT_SESSION_FORMAT: case SW_P_IMAGE_MASK_FEATURE:
     case SW_P_IMAGE_FORMAT_UNDEFINED: case SW_P_IMAGE_DATA_SIZE:
     case SW_P_HEADER_FLAGS: case SW_P_PAINT_ORDER: case SW_P_NEGATIVE_RECT:
         return 3;
@@ -1385,7 +1415,7 @@ static int rank(unsigned code)
     case SW_P_REGION_KIND: case SW_P_REGION_ACTION: case SW_P_REGION_FLAGS:
     case SW_P_REGION_HREF_KIND: case SW_P_REGION_HREF_LONG: case SW_P_LAYER_PARENT:
     case SW_P_LAYER_MODE: case SW_P_LAYER_FIXED_VALUES: case SW_P_LAYER_STICKY_FEATURE:
-    case SW_P_SEMANTIC_FEATURE: case SW_P_SEMANTIC_FLAGS:
+    case SW_P_SEMANTIC_FEATURE: case SW_P_SEMANTIC_FLAGS: case SW_P_MASK_DEST_RANGE:
         return 5;
     case SW_P_VISUAL_UNKNOWN:
         return 6;
@@ -1416,12 +1446,23 @@ static void frame_problems(ctx *c)
             c->frame.v[j] = c->frame.v[j - 1];
         c->frame.v[j] = t;
     }
+    /* a missing mask is a note of the reference checker, not a problem (9.9.2);
+       notes come before the problems */
     for (i = 0; i < c->frame.n; i++) {
-        ds_puts(&c->frames, "  !! ");
+        if (c->frame.v[i].code != SW_P_MASK_MISSING)
+            continue;
+        ds_puts(&c->frames, "  note: ");
         ds_problem(&c->frames, &c->frame.v[i]);
         ds_puts(&c->frames, "\n");
     }
-    c->nproblems += c->frame.n;
+    for (i = 0; i < c->frame.n; i++) {
+        if (c->frame.v[i].code == SW_P_MASK_MISSING)
+            continue;
+        ds_puts(&c->frames, "  !! ");
+        ds_problem(&c->frames, &c->frame.v[i]);
+        ds_puts(&c->frames, "\n");
+        c->nproblems++;
+    }
     c->frame.n = 0;
 }
 
@@ -1912,8 +1953,22 @@ static const char *const DEFERRED[][2] = {
     { "dest size differs from the image size without IMAGE_STRETCH", "" },
     { "object_id ", " used twice" },
     { "parent_id ", " is not a LAYER sent earlier" },
-    { "visual_id ", " is not an object sent earlier" }
+    { "visual_id ", " is not an object sent earlier" },
+    { "image ", " is a mask: DRAW_IMAGE needs a pixel image" },
+    { "image ", " is a pixel image: DRAW_MASK needs a mask" },
+    { "mask ", " drawn before all its data arrived" },
+    { "dest size differs from the mask size (masks are never stretched)", "" }
 };
+
+/* A note of the session's image table (9.9.2): not a problem, so it is removed
+   without changing the problem count. */
+static int is_deferred_note(const char *line, size_t len)
+{
+    static const char pre[] = "  note: mask ", suf[] = " not held: nothing drawn";
+    size_t pl = sizeof(pre) - 1, sl = sizeof(suf) - 1;
+    return len >= pl + sl && strncmp(line, pre, pl) == 0
+           && strncmp(line + len - sl, suf, sl) == 0;
+}
 
 static int is_deferred(const char *line, size_t len)
 {
@@ -1949,6 +2004,8 @@ char *sw_filter_deferred(const char *expected, int *removed)
         size_t len = nl ? (size_t)(nl - p) : strlen(p);
         if (is_deferred(p, len)) {
             nrem++;
+        } else if (is_deferred_note(p, len)) {
+            /* removed, not counted */
         } else if (strncmp(p, "-- ", 3) == 0) {
             unsigned long fr, pr;
             if (sscanf(p, "-- %lu frames, %lu problems", &fr, &pr) == 2)
@@ -1989,8 +2046,10 @@ unsigned long sw_fuzz_params(const unsigned char hdr[2], sw_params *p)
     if (fs == 1)
         p->features = (sw_u16)(SW_FEATURE_BIT(1) | SW_FEATURE_BIT(2));
     else if (fs == 2) {
-        /* every implemented feature: 1-5 and 7 */
-        p->features = (sw_u16)(0x1F | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS));
+        /* every implemented feature: 1-5 and 7-10 */
+        p->features = (sw_u16)(0x1F | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS)
+                               | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION)
+                               | SW_FEATURE_BIT(SW_FEAT_MASKS) | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP));
     }
     else if (fs == 3)
         p->features = (sw_u16)SW_FEATURE_BIT(3);
