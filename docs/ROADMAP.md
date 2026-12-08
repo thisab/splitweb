@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration accepted 2026-12-08. 0.x-S (protocol 0.2, scroll position, D-115) implemented 2026-12-08, validated on the host and on the Pentium 233 (one job); awaiting review. Coverage masks are specified in `PROTOCOL.md`, not implemented (checkpoint 0.x-M below) |
+| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol, vectors, Python reference, libsplitweb) authorized; 0.x-M2 (Win32) and 0.x-M3 (server, hardware) not authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -27,8 +27,8 @@ changes; corrections need demonstrated evidence (D-052).
 Stop, redirects, one history; D-094).** Phase 3 (`docs/m2/PHASE3_PLAN.md`):
 checkpoints 3.1 to 3.3 are accepted and the mask feasibility study is closed (D-105).
 The protocol is one experimental version, now 0.2 (D-114, D-115). The scroll position
-is implemented (0.x-S); coverage masks are specified in `PROTOCOL.md` and not
-implemented. Checkpoint 0.x-M, and 3.4 after it, are planned below under "Protocol 0.x". Each checkpoint is authorized separately. Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
+is implemented (0.x-S). Coverage masks are split into checkpoints 0.x-M1 to 0.x-M3, and
+3.4 follows them; all are planned below under "Protocol 0.x". Each checkpoint is authorized separately. Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
 typed addresses and resizing, real pages converted from DOMSnapshot, one sandboxed
 Chromium per session behind a network guard, startup checks. Measured on the Pentium III
 in `docs/BENCHMARKS.md`, "Browsing server, milestone 2 phase 1". Installation and the
@@ -274,7 +274,7 @@ colours therefore showed only the 20 static colours.
 **Known limitation: display changes during a session.**
 - The band, the bit depth and the palette are chosen once at start-up. A change of
   display depth or format while the client runs (`WM_DISPLAYCHANGE`) is not handled.
-- This is to be addressed before mask capability negotiation is implemented (0.x-M).
+- This is to be addressed before mask capability negotiation is implemented (0.x-M2).
   That checkpoint depends on it: features listed for one display must stay honoured, or
   the client must reconnect (`PROTOCOL.md` §6.5, D-107).
 
@@ -325,7 +325,7 @@ Acceptance (focused):
 It is independent of the protocol changes and comes first in the order below. Authorized and
 implemented 2026-12-07. Its acceptance waits for the hardware run.
 
-## Protocol 0.x: scroll position and coverage masks (0.x-S implemented; 0.x-M not authorized)
+## Protocol 0.x: scroll position and coverage masks (0.x-S accepted; 0.x-M1 authorized)
 
 The specification is in `PROTOCOL.md` (§9.9, §10.9; D-106, D-107, D-114), marked
 specified but not implemented. Until a checkpoint implements a feature, no client or
@@ -337,7 +337,8 @@ review:
 1. **2.5e**, the client palette correction (above). It needs no protocol change and
    comes first. Masks at 8 bits depend on its cached palette brushes.
 2. **0.x-S**, the scroll-position feature (8).
-3. **0.x-M**, the compact mask features (9 and 10).
+3. **0.x-M1, 0.x-M2, 0.x-M3**, the compact mask features (9 and 10): protocol and
+   library, then the Win32 client, then the server and hardware.
 4. **3.4**, mathematical rendering improvements (`docs/m2/PHASE3_PLAN.md`).
 
 **Migration to 0.1 (D-114), validated on the host 2026-12-08:** Python reference tests;
@@ -355,7 +356,7 @@ in the status strip, reconnection, Back, Forward, Reload and Stop, image-cache r
 resource accounting all passed. A protocol 1.x server closes without draining, so the
 client loses its reason there (recorded, not a 0.1 defect).
 
-0.x-S and 0.x-M are independent of each other. The order only keeps one change in
+0.x-S and the mask checkpoints are independent of each other. The order only keeps one change in
 review at a time. For every checkpoint, the current vectors, the synthetic server
 checks and the existing scripts keep their results.
 
@@ -368,7 +369,7 @@ expected `.txt`, decoded identically by the Python reference and libsplitweb):
 - Scroll (0.x-S): added 2026-12-08 with protocol 0.2 (D-115):
   - 39 `scroll_handshake`, 40 `scroll_initial`, 41 `scroll_fragment`, 42
     `scroll_invalid`, 43 `scroll_clamp`, 44 `scroll_without_feature`.
-- Masks (0.x-M):
+- Masks (0.x-M1):
   - 45 `mask_handshake`: sessions enabling {9}, {9, 10} and {8, 9, 10};
   - 46 `mask1_basic`: MASK1 of width 13 (padding bits zero), in two `IMAGE_DATA`
     chunks, drawn with `DRAW_MASK`, then `FREE_IMAGE`;
@@ -397,7 +398,9 @@ expected `.txt`, decoded identically by the Python reference and libsplitweb):
 
 ### 0.x-S: scroll position (feature 8)
 
-**Status: implemented 2026-12-08 as protocol 0.2 (D-115), awaiting review.** Results:
+**Status: accepted 2026-12-08 (protocol 0.2, D-115).** Known limitation: the server
+always sends x = 0, and documents are clamped to the viewport width, so a fragment
+target beyond the right edge is not reached (D-115). Results:
 - Vectors 39–44 (handshake, INITIAL, FRAGMENT, invalid frames, clamping, a client
   without feature 8) decode identically in the Python reference and libsplitweb; every
   preamble vector moved to 0.2.
@@ -435,53 +438,76 @@ Acceptance:
 
 ### 0.x-M: compact masks (features 9 and 10)
 
-Prerequisite: the Win32 client handles display changes during a session (2.5e, "Known
-limitation"):
-- it detects the new format;
-- it recreates its band, palette and colour caches;
-- it reconnects when it can no longer meet the features it listed.
+Split into three checkpoints, each authorized and reviewed separately. Until 0.x-M2 and
+0.x-M3, no production component lists or enables features 9 and 10: the Win32 client
+does not list them, and the servers do not enable them (`PROTOCOL.md` §5.9: a client
+lists a feature only if it implements it).
+
+#### 0.x-M1: protocol, vectors, Python reference and libsplitweb
 
 Scope:
-- `PROTOCOL.md`: the minor incremented, features 9 and 10 no longer marked "not
-  implemented".
-- libsplitweb: MASK1 and MASK2 resources, `DRAW_MASK`, kinds, compact accounting.
-- Python reference client: the reference renderer of §9.9, with exact `R`.
-- Browsing server:
-  - extraction of single-colour content as masks (`MASK_STUDY.md`);
-  - its threshold and choice of resource as server policy (§9.9);
-  - fallback to pixel images when the features are not enabled.
-- Win32 client:
-  - drawing as in `docs/clients/win32.md`, "Coverage masks";
-  - which features it lists, by display.
+- `PROTOCOL.md`: the minor incremented (0.3), features 9 and 10 no longer marked "not
+  implemented"; `DRAW_MASK` without MASKS is an ordinary feature violation.
+- Vectors 45–57; every preamble vector moves to 0.3.
+- Python reference: decoding and checking of MASK1/MASK2 resources and `DRAW_MASK`
+  (kinds, feature gates, dependencies, sizes, completeness, missing masks, cache and
+  document cost), and the reference renderer of §9.9 with exact `R`.
+- libsplitweb: the same checks; mask resources in the image table at their compact
+  size, sharing the image-cost budget; `DRAW_MASK` records in the display tree;
+  portable helpers for reading coverage and computing `R`.
 
 Acceptance:
-- **Vectors.** 45–57 decode identically in both decoders.
-- **Rendering references:**
-  - MASK1 exact;
-  - MASK2 equal to the reference formula;
-  - drawing in 16-row bands identical to drawing whole.
-- **Robustness:** `sw_test` and fuzzing of mask payloads, under ASan/UBSan.
-- **Storage.** Cache and document accounting match §9.9, and vector 55 fills
-  `image_cache` exactly.
-- **Server.** With masks enabled, on the 3.3 fixture and the reference math pages,
-  report against the 3.3 baseline:
-  - wire size;
-  - `image_cache` use;
-  - formulas left blank by the budget;
-  - visual comparison (`server/tests/compare.py`).
+- Vectors 45–57 decode identically in both decoders; the existing vectors keep their
+  results apart from the version.
+- Rendering references (Python): MASK1 exact; MASK2 equal to the reference formula;
+  drawing in 16-row bands identical to drawing whole; zero coverage leaves the
+  destination unchanged.
+- `sw_test` under GCC, Clang and ASan/UBSan, the big-endian build and the differential
+  test pass; mask payloads are among the fuzz seeds.
+- Storage: masks are charged their compact `image_cost`; vector 56 fills `image_cache`
+  exactly.
+- Host only; no hardware run.
 
-  Without masks, output is unchanged.
-- **Win32**, validated in memory in test mode as in the study:
-  - 0 changed pixels at zero coverage;
-  - solid-fill equality at full coverage;
-  - MASK2 within one level of the display's quantization per component.
+#### 0.x-M2: Win32 rendering and display-dependent negotiation
 
-  Checked at 16 bits (5-6-5) and at 24 or 32 bits, and at 8 bits after 2.5e. Drawing
-  cost per band is in the class the study measured.
+Prerequisite and **mandatory consideration**: display-format changes during an active
+session (2.5e, "Known limitation"). The features a client lists depend on its display
+(§5.9, `docs/clients/win32.md`), and `PROTOCOL.md` §6.5 binds it to them for the whole
+session. 0.x-M2 must therefore:
+- detect a change of depth, format or palette (`WM_DISPLAYCHANGE`, palette messages);
+- recreate its band, palette and colour caches;
+- keep honouring every enabled feature with another drawing path, or end the session
+  and reconnect so that `HELLO` lists what the new display supports;
+- never reduce MASK2 to two levels or draw outside §9.9.5 in the meantime.
+
+Scope: drawing as in `docs/clients/win32.md`, "Coverage masks"; the features it lists,
+by display.
+
+Acceptance, validated in memory in test mode as in the study:
+- 0 changed pixels at zero coverage;
+- solid-fill equality at full coverage;
+- MASK2 within one level of the display's quantization per component;
+- a display change during a session handled as above.
+
+Checked at 16 bits (5-6-5) and at 24 or 32 bits, and at 8 bits with the 2.5e palette.
+Drawing cost per band in the class the study measured.
+
+#### 0.x-M3: server integration and physical validation
+
+Scope:
+- extraction of single-colour content as masks (`MASK_STUDY.md`), coverage measured
+  from the browser's rendering;
+- its threshold and choice of resource as server policy (§9.9.7);
+- fallback to pixel images when the features are not enabled.
+
+Acceptance:
+- With masks enabled, on the 3.3 fixture and the reference math pages, against the 3.3
+  baseline: wire size, `image_cache` use, formulas left blank by the budget, visual
+  comparison (`server/tests/compare.py`). Without masks, output is unchanged.
 - **Hardware.** One short Pentium 233 job per display depth used, each only after the
   operator sets the mode and confirms, plus T1, N1 and ND regressions.
 
-### 3.4: mathematical rendering (after 0.x-M)
+### 3.4: mathematical rendering (after 0.x-M3)
 
 The hybrid representation of `docs/m2/PHASE3_PLAN.md` §4.3:
 - native `TEXT` where the client has the characters;
@@ -499,7 +525,7 @@ It is defined in detail when it is authorized. Input recorded from the 2.5e manu
 Acceptance:
 - On the 3.3 fixture, the Wikipedia MathML pages and the vitalik article: no `?` in
   formulas, and no formula left blank by the budget.
-- Wire size and cache use against 0.x-M.
+- Wire size and cache use against 0.x-M3.
 - A visual comparison with Chromium.
 - One short hardware job.
 
@@ -589,7 +615,7 @@ Recorded for later; not scheduled in any milestone yet.
   selection and replacement of the whole address.
 
 These usability items stay deferred until the planned protocol and rendering work
-(0.x-S, 0.x-M, milestone 2 phase 3) is complete.
+(0.x-S, 0.x-M1 to 0.x-M3, milestone 2 phase 3) is complete.
 - **Graphical error pages** for websites that fail to load, with the browsing server.
 - **Menu organization** as the client gains settings and commands.
 - **Download throughput** evaluation, in milestone 2.5d.

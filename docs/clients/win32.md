@@ -193,7 +193,7 @@ start-up.
 - A change of display depth or format while the client runs (`WM_DISPLAYCHANGE`) is not
   handled yet.
 - What the client shows after such a change is untested.
-- This must be fixed before the client negotiates masks (ROADMAP 0.x-M).
+- This must be fixed before the client negotiates masks (ROADMAP 0.x-M2, a mandatory part of that checkpoint).
 
 **Validated on the host** (`make hosttest`):
 - `tests/test_palcore.c`: layouts, nearest search, cache, correspondence and table
@@ -502,7 +502,7 @@ every `HELLO`.
 How this client would meet `PROTOCOL.md` §9.9 (features 9 and 10). It is informative,
 and is written from the mask study (`docs/m2/MASK_STUDY.md` §13–15, D-101 to D-105). The
 normative rules are in `PROTOCOL.md`. Nothing here is implemented: the client does not
-list these features (ROADMAP, "Protocol 0.x", checkpoint 0.x-M).
+list these features (ROADMAP, "Protocol 0.x", checkpoint 0.x-M2).
 
 ### Features listed in HELLO
 

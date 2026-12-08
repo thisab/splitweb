@@ -3870,9 +3870,13 @@ opened at the top of the page. Checkpoint 0.x-S implements the feature.
   - The target of a fragment is the first element whose `id` equals the fragment (as
     written, then percent-decoded), else the first `a` element with that `name`; its
     position is the top-left corner of its first layout box, taken from the capture
-    the document was converted from, so it matches the document's coordinates. The
-    horizontal position is always 0: converted documents are no wider than the
-    viewport (WIDTH_CLAMPED), so a target never lies beyond it.
+    the document was converted from, so it matches the document's coordinates.
+  - **Horizontal position (current implementation limitation).** The server always
+    sends x = 0. Web pages can overflow horizontally; today the converted document is
+    clamped to the viewport width (WIDTH_CLAMPED), so content beyond it is not shown
+    and a target there cannot be scrolled to. The protocol allows any x ≥ 0; a later
+    change that keeps wider documents (with horizontal scrolling in the client) can
+    send the target's x without a wire change.
     `scroll-margin` and `scroll-padding` are not taken into account.
   - The fragment `top` (in any case) and an empty fragment mean the top of the
     document.
