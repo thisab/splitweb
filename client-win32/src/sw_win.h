@@ -266,6 +266,7 @@ void mem_free(void *user, void *p, sw_size n);
 LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l);
 void view_document_changed(void);
 void view_scroll_to(sw_i32 y, int update);
+void view_place(sw_i32 x, sw_i32 y);
 void view_pan_to(sw_i32 x, int update);
 int view_hit(int c, int r, sw_hit *hit);
 void view_click(int c, int r);

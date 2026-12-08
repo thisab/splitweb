@@ -2043,6 +2043,18 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "scrollby")) {
         view_scroll_to(G.sy + num(&p), 1);
         log_line("scroll: sy %ld", (long)G.sy);
+    } else if (!lstrcmpA(cmd, "position")) {
+        /* position X Y: the view must be scrolled to exactly (X, Y) */
+        long x = num(&p), y = num(&p);
+        log_line("position: sx %ld, sy %ld", (long)G.sx, (long)G.sy);
+        if (x != (long)G.sx || y != (long)G.sy)
+            fail("position: not the expected scroll position");
+    } else if (!lstrcmpA(cmd, "docs")) {
+        /* docs N: exactly N documents received so far */
+        n = num(&p);
+        log_line("docs: %lu", G.docs);
+        if ((unsigned long)n != G.docs)
+            fail("docs: not the expected number of documents");
     } else if (!lstrcmpA(cmd, "pan")) {
         view_pan_to(num(&p), 1);
         log_line("pan: sx %ld", (long)G.sx);

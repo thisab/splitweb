@@ -455,12 +455,11 @@ static sw_u16 clamp16(int v, int lo, int hi)
 }
 
 /* Features this client implements and lists in HELLO (5.9, 5.10). The
-   navigation controls need none; scroll positioning and masks are not
-   implemented and never listed. */
+   navigation controls need none; masks are not implemented and never listed. */
 static sw_u16 offered(void)
 {
     return (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH)
-                    | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS));
+                    | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS) | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION));
 }
 
 /* A feature the server enabled in this session. */

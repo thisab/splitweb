@@ -289,6 +289,52 @@ static void doc_url(char *u)
     u[n] = 0;
 }
 
+/* The INITIAL position of the document being received (10.9): applied at its
+   END_DOCUMENT, forgotten at the next BEGIN_DOCUMENT or when it never ends. */
+static struct {
+    int valid;
+    sw_u32 revision;
+    sw_i32 x, y;
+} initial;
+
+/* SCROLL_TO (10.9): the decoder has checked it and says whether it applies. */
+static void scroll_to(const sw_msg_scroll_to *t)
+{
+    if (t->disposition == SW_SCROLL_AT_END) {
+        initial.valid = 1;
+        initial.revision = t->revision;
+        initial.x = sw_fx_round(t->x);
+        initial.y = sw_fx_round(t->y);
+        return;
+    }
+    if (t->disposition != SW_SCROLL_NOW) {
+        log_line("network: SCROLL_TO for revision %lu ignored (not the document shown)",
+                 (unsigned long)t->revision);
+        return;
+    }
+    if (!(t->flags & SW_SCROLL_URL_ONLY)) {
+        view_pan_to(sw_fx_round(t->x), 0);
+        view_scroll_to(sw_fx_round(t->y), 0);
+    }
+    if (t->url.n) {
+        char u[SWW_URL_MAX + 1];
+        int n = t->url.n < SWW_URL_MAX ? (int)t->url.n : SWW_URL_MAX;
+        memcpy(u, t->url.p, (size_t)n);     /* ascii, checked by the decoder */
+        u[n] = 0;
+        if (G.net)
+            lstrcpyA(G.url, u);
+        sww_set_address(u);
+    }
+    log_line("network: SCROLL_TO FRAGMENT revision %lu%s, at %ld,%ld: %s", (unsigned long)t->revision,
+             (t->flags & SW_SCROLL_URL_ONLY) ? " (address only)" : "", (long)G.sx, (long)G.sy, G.url);
+    if (G.net) {
+        G.loading = 0;      /* the answer to a navigation request */
+        sww_status("Done: %s", G.url);
+        G.net_events++;
+        script_kick();
+    }
+}
+
 static void message(void)
 {
     const sw_message *m = &G.s->dec.msg;
@@ -315,7 +361,11 @@ static void message(void)
     case SW_OP_DOWNLOAD_END:
         dl_end(&m->u.download_end);
         break;
+    case SW_OP_SCROLL_TO:
+        scroll_to(&m->u.scroll_to);
+        break;
     case SW_OP_BEGIN_DOCUMENT:
+        initial.valid = 0;
         if (G.net)
             sww_status("Receiving a document from the server ...");
         else
@@ -323,6 +373,13 @@ static void message(void)
         break;
     case SW_OP_END_DOCUMENT:
         G.docs++;
+        if (initial.valid && initial.revision == m->u.end.revision) {
+            view_document_changed();        /* the new document, at its top */
+            view_place(initial.x, initial.y);
+            log_line("network: INITIAL position %ld,%ld, at %ld,%ld", (long)initial.x, (long)initial.y,
+                     (long)G.sx, (long)G.sy);
+        }
+        initial.valid = 0;
         if (G.net) {
             char u[SWW_URL_MAX + 1];
             const sw_doc *d = sw_session_document(G.s);

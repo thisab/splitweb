@@ -25,14 +25,20 @@ Writes, next to the fixtures of gen_scenes.py:
             lost connection;
 - NL.TXT    one 100 000 000-byte download, with memory before and after; the file is
             checked, then deleted;
-- N01.TXT   protocol 0.1 on hardware (D-114), one short run with NETV.INI: a server of
+- N01.TXT   the protocol version on hardware (D-114), one short run with NETV.INI: a server of
             another 0.x version (--old-port, tools/synthetic/other_version.py) refuses
             the client twice with its reason; a build of the 1.x series (--legacy-port)
             is tried once, its outcome logged, not asserted (it closes without draining);
-            the Settings move the client to the 0.1 server (--port), which accepts it;
+            the Settings move the client to the server of this version (--port), which
+            accepts it;
             a document, an image page, Back, Forward, Reload, Stop during a slow load,
             the image page again (the server reuses the cached images), memory and GDI
             accounting; no screenshots, no downloads;
+- NF.TXT    the scroll position (protocol 0.2, D-115), one short run with NET.INI: a page
+            opened at a fragment (INITIAL), links to other fragments of it, to a missing
+            target and to the end (clamped), Back and Forward between fragments, a typed
+            fragment, RELOAD and another page and back (a new document at the fragment);
+            the number of documents shows that fragments send none; no screenshots;
 - NK.TXT    the Connection settings dialog and connection errors (run with NET.INI;
             servers on --port P and P+1, a program that is not a Splitweb server on
             P+2, nothing on 8099): invalid values, another port, refused, not a
@@ -110,7 +116,8 @@ def main():
     ap.add_argument("--server", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8091)
     ap.add_argument("--old-port", type=int, default=8095,
-                    help="a server of another 0.x protocol version, for N01.TXT (NETV.INI)")
+                    help="a server of another 0.x protocol version (other_version.py 0.3), for "
+                         "N01.TXT (NETV.INI)")
     ap.add_argument("--legacy-port", type=int, default=8096,
                     help="a server of the 1.x series, for N01.TXT")
     ap.add_argument("--pages", default="127.0.0.1:8097",
@@ -382,13 +389,13 @@ def main():
     n01 = ["info", f"size {VW} {VH}", "mem start", "netstate idle", f"endpoint {a.server} {a.old_port}",
            # another protocol version: refused with the server's reason, twice
            "type scene.invalid/page", "wait 30", "netstate idle", "status incompatible protocol",
-           "status version 0.1", "status server speaks 0.2", "mem refused1",
+           f"status version {GS.P.VERSION[0]}.{GS.P.VERSION[1]}", "status server speaks 0.3", "mem refused1",
            "type scene.invalid/page", "wait 30", "netstate idle", "status incompatible protocol",
-           "status server speaks 0.2", "mem refused2",
+           "status server speaks 0.3", "mem refused2",
            # a 1.x build: refused; how it closes is logged only
            f"settings ok plaintext {a.server} {a.legacy_port} scene.invalid/page", "wait 30",
            "netstate idle", "mem refused3",
-           # the 0.1 server: the settings move the session and request the home page
+           # the server of this version: the settings move the session and request the home page
            f"settings ok plaintext {a.server} {a.port} scene.invalid/page", "wait 30", "netstate ready",
            f"endpoint {a.server} {a.port}", f"address {page}", "buttons 1 1 1 0", "mem doc1",
            # document replacement and images
@@ -404,6 +411,31 @@ def main():
            f"go {imgs}", "wait 30", f"address {imgs}", "mem images3",
            "netstats", "disconnect", "netstate idle", "buttons 0 0 0 0", "mem end", "quit"]
 
+    # the scroll position (D-115) on scene.invalid/sections: links in document
+    # coordinates, clicked in window coordinates at the scroll position set before
+    GS.scene_sections()
+    sec = "http://scene.invalid/sections"
+    top = GS.SECTION_TOP
+    end_y = min(3150, 3200 - VH)
+
+    def at(label, sy):
+        x, y, w, h = GS.SECTION_LINKS[label]
+        return f"click {int(x + w / 2)} {int(y + h / 2 - sy)}"
+    nf = ["info", f"size {VW} {VH}", "mem start", "netstate idle",
+          "type scene.invalid/sections#s3", "wait 30", "netstate ready", "docs 1", f"position 0 {top[2]}", f"address {sec}#s3",
+          "scroll 1000", at("To section 4", 1000), "wait 30", "docs 1", f"position 0 {top[3]}",
+          f"address {sec}#s4", f"status Done: {sec}#s4", "buttons 1 1 1 0",
+          "back", "wait 30", "docs 1", f"position 0 {top[2]}", f"address {sec}#s3",
+          "forward", "wait 30", "docs 1", f"position 0 {top[3]}", f"address {sec}#s4",
+          "scroll 0", at("Missing target", 0), "wait 30", "docs 1", "position 0 0", f"address {sec}#missing",
+          at("End of the page", 0), "wait 30", "docs 1", f"position 0 {end_y}", f"address {sec}#end",
+          "mem fragments",
+          "type scene.invalid/sections#s2", "wait 30", "docs 1", f"position 0 {top[1]}", f"address {sec}#s2",
+          "reload", "wait 30", "docs 2", f"position 0 {top[1]}", f"address {sec}#s2",
+          f"go {rects2}", "wait 30", "docs 3", "position 0 0", f"address {rects2}",
+          "back", "wait 30", "docs 4", f"position 0 {top[1]}", f"address {sec}#s2",
+          "mem end", "netstats", "disconnect", "netstate idle", "quit"]
+
     nr = ["info", f"size {VW} {VH}", "mem start", "shadow", "inputprobe on", "netstate idle"]
     for k, (addr, shot) in enumerate(((f"{a.pages}/text.html", "R1"), (f"{a.pages}/boxes.html", "R2"),
                                       ("news.ycombinator.com", "R3"),
@@ -414,7 +446,7 @@ def main():
            f"size {VW + 160} {VH + 100}", "wait 120", "mem resized", "shot R6.BMP", "compare",
            f"size {VW} {VH}", "wait 120", "mem end", "netstats", "disconnect", "mem closed", "quit"]
 
-    for name, lines in (("N01.TXT", n01), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
+    for name, lines in (("N01.TXT", n01), ("NF.TXT", nf), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
                         ("NB.TXT", nb), ("NC.TXT", nc), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_), ("NH.TXT", nh),
                         ("NH2.TXT", nh[:1] + ["linkcursor builtin"] + nh[1:])):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")

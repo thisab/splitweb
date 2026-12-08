@@ -330,6 +330,20 @@ void view_scroll_to(sw_i32 y, int update)
         UpdateWindow(G.view);
 }
 
+/* Places the document shown at (x, y) device pixels, clamped to it (an INITIAL
+ * position, PROTOCOL.md 10.9): a new document is repainted whole anyway, so
+ * nothing is copied. */
+void view_place(sw_i32 x, sw_i32 y)
+{
+    G.sx = x < 0 ? 0 : x > max_x() ? max_x() : x;
+    G.sy = y < 0 ? 0 : y > max_y() ? max_y() : y;
+    if (G.view) {
+        bars();
+        InvalidateRect(G.view, NULL, FALSE);
+    }
+    view_refresh_hover();
+}
+
 void view_pan_to(sw_i32 x, int update)
 {
     if (x > max_x())
