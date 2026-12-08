@@ -128,5 +128,80 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(frames[0].problems, [])
 
 
+class RefuseCloseTest(unittest.TestCase):
+    """The drain after a refusal (swcore.session.refuse_close): an absolute deadline,
+    bounded reads, an immediate end at EOF, and no effect on other threads."""
+
+    def setUp(self):
+        sys.path.insert(0, os.path.join(ROOT, "server"))
+        from swcore.session import refuse_close
+        self.refuse_close = refuse_close
+        self.a, self.b = socket.socketpair()
+
+    def tearDown(self):
+        self.a.close()
+        self.b.close()
+
+    def timed(self, **kw):
+        import time
+        t0 = time.monotonic()
+        self.refuse_close(self.a, **kw)
+        return time.monotonic() - t0
+
+    def test_eof_ends_at_once(self):
+        self.b.sendall(b"HELLO" * 100)
+        self.b.shutdown(socket.SHUT_WR)
+        self.assertLess(self.timed(seconds=2.0), 0.2)
+        self.assertEqual(self.b.recv(10), b"")          # the server's side is shut down
+
+    def test_absolute_deadline_with_a_trickling_client(self):
+        import threading
+        import time
+        stop = threading.Event()
+
+        def trickle():                                  # a byte every 50 ms, never closing
+            while not stop.is_set():
+                try:
+                    self.b.send(b"x")
+                except OSError:
+                    return
+                time.sleep(0.05)
+        t = threading.Thread(target=trickle)
+        t.start()
+        try:
+            took = self.timed(seconds=0.5)
+        finally:
+            stop.set()
+            t.join()
+        self.assertGreaterEqual(took, 0.45)
+        self.assertLess(took, 0.8)
+
+    def test_byte_limit(self):
+        self.b.setblocking(False)
+        sent = 0
+        try:
+            while sent < 300000:
+                sent += self.b.send(b"y" * 65536)
+        except BlockingIOError:
+            pass
+        self.assertLess(self.timed(seconds=2.0, limit=4096), 0.2)   # stops at the limit, not at EOF
+
+    def test_other_threads_continue(self):
+        import threading
+        ticks = []
+        stop = threading.Event()
+
+        def other():
+            while not stop.is_set():
+                ticks.append(1)
+                stop.wait(0.01)
+        t = threading.Thread(target=other)
+        t.start()
+        self.timed(seconds=0.3)                         # nothing sent, nothing closed: the full wait
+        stop.set()
+        t.join()
+        self.assertGreater(len(ticks), 10)
+
+
 if __name__ == "__main__":
     unittest.main()

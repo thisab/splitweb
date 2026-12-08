@@ -356,12 +356,12 @@ refusal message) awaits an authorized hardware job.
 review at a time. For every checkpoint, the current vectors, the synthetic server
 checks and the existing scripts keep their results.
 
-**Planned vectors** (numbered after the existing 37, each `.vec` with its `.bin` and
+Vector 38 `image_size_overflow` (§11.1) was added on 2026-12-08: the largest RGB888
+products that fit in 32 bits (65535 × 21845 and 21845 × 65535), accepted, and two
+products above 2³² − 1 with `data_size` equal to the product modulo 2³², violations.
+
+**Planned vectors** (numbered after the existing 38, each `.vec` with its `.bin` and
 expected `.txt`, decoded identically by the Python reference and libsplitweb):
-- 38 `image_size_overflow` (§11.1): RGB888 with `stride × height` above 2³² − 1 and
-  `data_size` equal to the product modulo 2³², a violation; the largest RGB888 image
-  whose product fits in 32 bits, accepted. Both decoders already compute the product
-  without overflow; the vector is added with the next protocol change.
 - Scroll (0.x-S):
   - 39 `scroll_handshake`: `HELLO_ACK` enabling 8;
   - 40 `scroll_initial`: INITIAL inside a document, applied at `END_DOCUMENT`;
@@ -412,7 +412,7 @@ Scope:
   path.
 
 Acceptance:
-- Vectors 38–43 decode identically in the Python reference and libsplitweb.
+- Vectors 39–43 decode identically in the Python reference and libsplitweb.
 - `sw_test` passes, including the malformed `SCROLL_TO` cases, under ASan/UBSan on the
   host.
 - A client without feature 8 receives no `SCROLL_TO`.
