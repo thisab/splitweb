@@ -3,17 +3,16 @@
 Usage:
   python3 tools/synthetic/server.py --plaintext [--host 127.0.0.1] [--port 8091]
          [--ping-interval S] [--write-chunk N] [--write-delay MS] [--max-sessions N]
-         [--minor 0|1] [--offer-timeout S]
+         [--offer-timeout S]
 
-It speaks protocol 1.1 (1.0 with --minor 0) over the development plaintext channel only (PROTOCOL.md 6.1),
+It speaks protocol 0.1, and only 0.1 (PROTOCOL.md 6.2), over the development plaintext channel only (PROTOCOL.md 6.1),
 which must be selected explicitly with --plaintext. It listens on 127.0.0.1:8091 unless
 --host and --port say otherwise. 127.0.0.1 is reachable from this machine only: clients
 on other machines need --host set to an address of this host that they can reach (on an
 isolated network: nothing is encrypted). The client must be set to the same address and
 port (client-win32: Settings, Connection, or [network] in SPLITWEB.INI). 8091 is the
 development plaintext default; 8090 is reserved for the secure transport, which does not
-exist yet. Several instances can run on different ports, for example one with --minor 0
-on 8092 next to a 1.1 server on 8091. It has no Chromium, HTML, CSS, JavaScript or website access: it serves the
+exist yet. Several instances can run on different ports. It has no Chromium, HTML, CSS, JavaScript or website access: it serves the
 synthetic pages below, built for each session from what the client negotiated.
 
 Pages (one document each):
@@ -43,8 +42,9 @@ a width over the viewport clamped (WIDTH_CLAMPED).
 --write-chunk and --write-delay send in small pieces with pauses, so the client
 receives fragmented frames as over a slow link.
 
-Protocol 1.1, when the client offers the features (PROTOCOL.md 10.7, 10.8):
-  NAVIGATION_CONTROLS  FORWARD moves forward in the history; RELOAD sends the entry of the
+Navigation controls (always, PROTOCOL.md 10.7) and downloads (when the client offers the
+feature, 10.8):
+  FORWARD, RELOAD, STOP  FORWARD moves forward in the history; RELOAD sends the entry of the
                        last document again (a new revision); STOP abandons a page that is
                        still loading. http://test.invalid/slow takes 5 s to "load" (the S09
                        page then follows), so that STOP and RELOAD have something to stop.

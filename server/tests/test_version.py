@@ -1,0 +1,132 @@
+"""Protocol 0.1 handshake through the shared server core (D-114), with the synthetic server:
+exact version match with a readable refusal, HELLO right after the preamble, only
+implemented features enabled, and the HELLO rules of PROTOCOL.md 5.1, 5.9 and 5.10.
+No Chromium. Run from server/."""
+import os
+import socket
+import struct
+import subprocess
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "refclient"))
+
+from splitweb import protocol as P  # noqa: E402
+
+BASIC = [P.encode_tlv(P.T_VIEWPORT, {"width": 640, "height": 400}),
+         P.encode_tlv(P.T_PIXEL_FORMATS, {"formats": [P.RGB555]}),
+         P.encode_tlv(P.T_CHARSETS, {"charsets": [1]}),
+         P.encode_tlv(P.T_LIMITS, {"max_message": 65536, "image_cache": 1 << 20, "document_budget": 0})]
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class VersionTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.port = free_port()
+        cls.srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "synthetic", "server.py"),
+                                    "--plaintext", "--port", str(cls.port)],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        line = ""
+        while "listening" not in line:
+            line = cls.srv.stdout.readline()
+            if not line and cls.srv.poll() is not None:
+                raise RuntimeError("the synthetic server exited before listening")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.terminate()
+        cls.srv.wait(10)
+        cls.srv.stdout.close()
+
+    def exchange(self, data):
+        """Sends data at once; returns everything the server sends until it closes or
+        HELLO_ACK has arrived."""
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        try:
+            s.sendall(data)
+            got = b""
+            while True:
+                b = s.recv(65536)
+                if not b:
+                    return got
+                got += b
+                if len(got) > 8 and got[6:8] == b"\0\0":
+                    d = P.StreamDecoder(P.Session("s2c", preamble=True))
+                    frames = d.feed(got)
+                    if any(f.op == P.HELLO_ACK for f in frames):
+                        return got
+        finally:
+            s.close()
+
+    def hello(self, *extra, features=None):
+        tl = list(BASIC) + list(extra)
+        if features is not None:
+            tl.append(P.encode_tlv(P.T_FEATURES, {"features": features}))
+        return P.encode_frame({"op": P.HELLO, "tlvs": tl})
+
+    def frames(self, got, offered=None):
+        d = P.StreamDecoder(P.Session("s2c", preamble=True, offered=offered))
+        frames = d.feed(got)
+        return d.pre, frames
+
+    def test_other_versions_refused_with_reason(self):
+        for major, minor in ((1, 1), (1, 0), (0, 2), (0, 0), (2, 1)):
+            with self.subTest(version=(major, minor)):
+                got = self.exchange(P.client_preamble(major, minor) + self.hello(features=[6, 7]))
+                self.assertEqual(got[:8], P.server_preamble(1)[:8])     # 0.1, VERSION_UNSUPPORTED
+                n = struct.unpack_from("<H", got, 8)[0]
+                self.assertEqual(got[10:10 + n].decode(),
+                                 f"client {major}.{minor} not supported; server speaks 0.1")
+                self.assertEqual(len(got), 10 + n)                       # nothing more
+
+    def test_hello_with_the_preamble_enables_implemented_features_only(self):
+        offered = [2, 3, 7, 8, 9, 10, 0x8003]
+        got = self.exchange(P.client_preamble() + self.hello(features=offered))
+        pre, frames = self.frames(got, offered)
+        self.assertEqual((pre["major"], pre["minor"], pre["status"]), (0, 1, 0))
+        ack = frames[0]
+        self.assertEqual((ack.op, ack.problems), (P.HELLO_ACK, []))
+        feats = [e for e in ack.msg["tlvs"] if e["type"] == P.T_FEATURES][0]
+        self.assertEqual(P.parse_tlv(P.T_FEATURES, feats["raw"])[0]["features"], [2, 3, 7])
+
+    def test_hello_rules_are_violations(self):
+        feats = lambda *ids: P.encode_tlv(P.T_FEATURES, {"features": list(ids)})
+        peer = P.encode_tlv(P.T_PEER_INFO, {"name": b"t", "platform": b"t"})
+        cases = [
+            (BASIC + [feats(2, 6)], "feature 6 is reserved"),
+            (BASIC + [feats(2, 2)], "feature STICKY_LAYERS listed twice"),
+            (BASIC + [feats(10)], "feature MASKS_2BPP without MASKS, which it requires"),
+            (BASIC + [dict(peer, raw=peer["raw"] + b"XY")], "TLV PEER_INFO has 2 bytes after its fields"),
+            (BASIC + [{"type": 0x0042, "raw": b"x"}], "TLV type 0x0042 is not defined"),
+            ([BASIC[0], P.encode_tlv(P.T_PIXEL_FORMATS, {"formats": [P.RGB555, 8]})] + BASIC[2:],
+             "pixel format MASK1 is coverage, not a pixel format"),
+        ]
+        for tl, why in cases:
+            with self.subTest(why=why):
+                got = self.exchange(P.client_preamble() + P.encode_frame({"op": P.HELLO, "tlvs": tl}))
+                _, frames = self.frames(got)
+                err = [f for f in frames if f.op == P.ERROR]
+                self.assertEqual(len(err), 1, [hex(f.op) for f in frames])
+                self.assertEqual((err[0].msg["code"], err[0].msg["fatal"]), (1, 1))
+                self.assertIn(why, err[0].msg["message"].decode())
+
+    def test_platform_and_experimental_content_is_accepted(self):
+        got = self.exchange(P.client_preamble()
+                            + self.hello({"type": 0x7001, "raw": b"\5"}, {"type": 0x8001, "raw": b""},
+                                         features=[2, 0x7002])
+                            + struct.pack("<IH", 2, 0xF00D) + b"ab")
+        _, frames = self.frames(got, [2, 0x7002])
+        self.assertEqual([f.op for f in frames], [P.HELLO_ACK])
+        self.assertEqual(frames[0].problems, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

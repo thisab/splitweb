@@ -29,8 +29,9 @@ from splitweb import protocol as P  # noqa: E402
 SERVER_MAX_MESSAGE = 65536
 CHARSET = 1                                  # windows-1252
 FORMATS = {P.PAL8: "pal8", P.RGB555: "rgb555", P.RGB565: "rgb565", P.RGB888: "rgb888"}
-FEATURES = {P.F_STICKY, P.F_STRETCH}
-FEATURES_11 = {P.F_NAV, P.F_DOWNLOADS}
+# The features this server implements and enables when offered (5.9, 5.10). The navigation
+# controls need no feature; SCROLL_POSITION and the masks are specified, not implemented.
+FEATURES = {P.F_STICKY, P.F_STRETCH, P.F_DOWNLOADS}
 DL_CHUNK = 8192
 U32_MAX = 0xFFFFFFFF
 DOC_OPS = {P.RECT, P.TEXT, P.DRAW_IMAGE, P.INTERACTIVE_REGION, P.LAYER}
@@ -158,7 +159,6 @@ class Session:
         self.dl = None                  # the open download
         self.dl_last = 0
         self.ping_token = 0
-        self.minor = 0
         self.features = []
 
     # transport
@@ -232,11 +232,12 @@ class Session:
         if pre[:4] != P.MAGIC:
             raise Closed("not a Splitweb client (magic)")
         major, minor = pre[4], pre[5]
-        if major != P.VERSION[0]:
-            self.send(P.server_preamble(1, P.VERSION[0], P.VERSION[1], b"only protocol 1.x"))
+        if (major, minor) != P.VERSION:
+            # 6.2, 6.3: exact match only; the reason names both versions
+            reason = f"client {major}.{minor} not supported; server speaks {P.VERSION[0]}.{P.VERSION[1]}"
+            self.send(P.server_preamble(1, reason=reason.encode("ascii")))
             raise Closed(f"client version {major}.{minor} refused")
-        self.minor = min(minor, self.a.minor)
-        self.send(P.server_preamble(0, major, self.minor))
+        self.send(P.server_preamble(0))
         first = True
         while True:
             f = self.next_frame()
@@ -249,11 +250,11 @@ class Session:
                     self.poll(0.2)
                 continue
             op, payload = f
-            if op in P.FEATURE_OF and self.minor < 1:
-                self.error(9, 1, op, f"unsupported message 0x{op:04x}")     # as a 1.0 server
             if op not in P.SCHEMAS or op & 0xFF00 not in (0x0000, 0x0100):
-                if op & P.OPTIONAL_BIT:
+                if op >= P.PLATFORM_OPS:      # 7.1: platform-specific and experimental
                     continue
+                if op in P.UNIMPLEMENTED_OPS or op in P.SCHEMAS:
+                    self.error(1, 1, op, f"{P.NAMES[op]} is not a client message")
                 self.error(9, 1, op, f"unsupported message 0x{op:04x}")
             try:
                 msg, problems = P.decode_payload(op, payload)
@@ -272,6 +273,14 @@ class Session:
         self.error(1, 1, msg["op"], f"{P.NAMES[msg['op']]} is not a client message")
 
     def on_hello(self, msg):
+        # TLV, capability-value and feature rules (5.1, 5.9, 5.10), as the reference checks them
+        problems = []
+        P.StreamChecker(P.Session("c2s")).on_hello(None, msg, problems)
+        # a missing capability is UNSUPPORTED_CAPABILITY (6.4), reported below
+        problems = [x for x in problems if not x.startswith("required TLV")
+                    and x != "PIXEL_FORMATS lists PAL8 but PALETTE is missing"]
+        if problems:
+            self.error(1, 1, P.HELLO, "; ".join(problems))
         caps = {}
         for e in msg["tlvs"]:
             if e["type"] in P.TLV_NAMES:
@@ -297,11 +306,10 @@ class Session:
         self.face_info = {f["face_id"]: (f["family"].decode("ascii", "replace"), f["style"])
                           for f in caps.get(P.T_FONT, []) if f["charset"] == CHARSET}
         offered = set(caps[P.T_FEATURES][0]["features"]) if P.T_FEATURES in caps else set()
-        # 5.9: never a feature defined after the negotiated version
-        self.features = sorted(offered & (FEATURES | (FEATURES_11 if self.minor >= 1 else set())))
+        self.features = sorted(offered & FEATURES)      # 5.10: only implemented features
         self.ping = self.a.ping_interval
         peer = caps.get(P.T_PEER_INFO, [{"name": b"?", "platform": b"?"}])[0]
-        log(self.sid, f"protocol 1.{self.minor}; HELLO from {peer['name'].decode('ascii', 'replace')} "
+        log(self.sid, f"protocol {P.VERSION[0]}.{P.VERSION[1]}; HELLO from {peer['name'].decode('ascii', 'replace')} "
                       f"({peer['platform'].decode('ascii', 'replace')}): viewport {self.vw}x{self.vh}, "
                       f"format {FORMATS[self.fmt]}, max_message {self.cmax}, image_cache {self.image_cache}, "
                       f"document_budget {self.budget}, faces {sorted(self.faces)}, features {self.features}")
@@ -701,7 +709,7 @@ class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
-def add_common_args(ap, default_minor=None):
+def add_common_args(ap):
     """The command-line options every server has."""
     ap.add_argument("--plaintext", action="store_true",
                     help="use the development plaintext channel (required: no other channel exists)")
@@ -711,9 +719,6 @@ def add_common_args(ap, default_minor=None):
     ap.add_argument("--write-chunk", type=int, default=0, help="send in pieces of N bytes")
     ap.add_argument("--write-delay", type=int, default=0, help="pause N ms after each piece")
     ap.add_argument("--max-sessions", type=int, default=4)
-    ap.add_argument("--minor", type=int, choices=(0, 1),
-                    default=P.VERSION[1] if default_minor is None else default_minor,
-                    help="highest minor version offered (0 emulates a 1.0 server)")
     ap.add_argument("--offer-timeout", type=int, default=300,
                     help="seconds an unanswered download offer stays open (default 300)")
 

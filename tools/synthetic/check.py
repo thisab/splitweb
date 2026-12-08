@@ -3,11 +3,11 @@
 Usage:
   python3 tools/synthetic/check.py [--host 127.0.0.1] [--port 8091] [--format rgb555]
          [--max-message N] [--image-cache N] [--document-budget N] [--viewport WxH]
-         [--no-sticky] [--no-stretch] [--faces 1,2,...] [--minor 0|1] [--no-nav]
+         [--no-sticky] [--no-stretch] [--faces 1,2,...]
          [--no-downloads] [--credit N] [--max-size N] ACTION...
 
 Actions: go:URL, back, resize:WxH, click:X,Y[,LAYER] (document coordinates, pixels),
-ping:TOKEN; with protocol 1.1: forward, reload, stop, wait:SECONDS (read what arrives
+ping:TOKEN, forward, reload, stop, wait:SECONDS (read what arrives
 meanwhile), and dl:URL[,MODE] which navigates to a download address and answers the offer:
 MODE accept (default; credit after every frame, as for data written), reject, ignore
 (leave the offer unanswered), cancel@N
@@ -18,8 +18,9 @@ written with a leading "_" (_forward, for a message the server must ignore: foll
 ping or wait to see that nothing arrives). _dl starts a download without waiting for its
 end, so that documents can be requested while it runs; dlend then waits for that end.
 
-The client offers its own minor version (--minor, default 1) in the preamble, and sends
-HELLO after the server's preamble, with the 1.1 features only when 1.1 was negotiated.
+The client sends its preamble (protocol 0.1) and HELLO at once, without waiting for the
+server's preamble (PROTOCOL.md 6.4). A refusal (status 1 or 2) is printed with its reason
+and ends the check with exit status 2.
 
 The server-to-client stream is checked as it arrives by the reference decoder against the
 declared capabilities (refclient/splitweb/protocol.py, StreamDecoder). Download data is
@@ -76,8 +77,6 @@ def main():
     ap.add_argument("--no-sticky", action="store_true")
     ap.add_argument("--no-stretch", action="store_true")
     ap.add_argument("--faces", default=",".join(str(i) for i in range(1, 13)))
-    ap.add_argument("--minor", type=int, choices=(0, 1), default=1)
-    ap.add_argument("--no-nav", action="store_true")
     ap.add_argument("--no-downloads", action="store_true")
     ap.add_argument("--credit", type=int, default=16384, help="initial download credit")
     ap.add_argument("--max-size", type=int, default=P.U64_MAX)
@@ -86,7 +85,8 @@ def main():
     vw, vh = (int(x) for x in a.viewport.split("x"))
     fmt = FMT[a.format]
     faces = [int(x) for x in a.faces.split(",") if x]
-    feats = [f for f, off in ((P.F_STICKY, a.no_sticky), (P.F_STRETCH, a.no_stretch)) if not off]
+    feats = [f for f, off in ((P.F_STICKY, a.no_sticky), (P.F_STRETCH, a.no_stretch),
+                              (P.F_DOWNLOADS, a.no_downloads)) if not off]
     tl = [P.encode_tlv(P.T_VIEWPORT, {"width": vw, "height": vh}),
           P.encode_tlv(P.T_PIXEL_FORMATS, {"formats": [fmt]}),
           P.encode_tlv(P.T_CHARSETS, {"charsets": [1]}),
@@ -100,27 +100,40 @@ def main():
                                           "family": fam, "strikes": []}))
 
     s = socket.create_connection((a.host, a.port), timeout=30)
-    s.sendall(P.client_preamble(minor=a.minor))
+    tl.append(P.encode_tlv(P.T_FEATURES, {"features": feats}))
+    s.sendall(P.client_preamble() + P.encode_frame({"op": P.HELLO, "tlvs": tl}))
     pre = b""
     while len(pre) < 8:
         b = s.recv(8 - len(pre))
         if not b:
             raise SystemExit("connection closed by the server")
         pre += b
-    if pre[:4] != P.MAGIC or pre[6] != 0:
-        raise SystemExit(f"server refused: {pre!r}")
-    if pre[5] > a.minor:
-        raise SystemExit(f"server answered 1.{pre[5]} to 1.{a.minor}")
-    print(f"protocol 1.{pre[5]}")
-    if pre[5] >= 1:
-        feats += [f for f, off in ((P.F_NAV, a.no_nav), (P.F_DOWNLOADS, a.no_downloads)) if not off]
+    if pre[:4] != P.MAGIC:
+        raise SystemExit(f"not a Splitweb server: {pre!r}")
+    if pre[6] or pre[7]:
+        reason = b""
+        try:
+            while True:
+                b = s.recv(4096)
+                if not b:
+                    break
+                reason += b
+        except OSError:
+            pass
+        n = int.from_bytes(reason[:2], "little")
+        print(f"server refused (status {pre[6] | pre[7] << 8}, version {pre[4]}.{pre[5]}): "
+              f"{reason[2:2 + n].decode('ascii', 'replace')}")
+        raise SystemExit(2)
+    if (pre[4], pre[5]) != P.VERSION:
+        raise SystemExit(f"server accepted {pre[4]}.{pre[5]}, which this client did not offer")
+    print(f"protocol {pre[4]}.{pre[5]}")
 
     # Everything the server sends is decoded and checked as it arrives by the reference
     # (StreamDecoder); each frame is dropped once handled, so memory does not grow with the
     # length of the session or of a download.
     sess = P.Session("s2c", preamble=True, max_message=a.max_message, image_cache=a.image_cache,
                      document_budget=a.document_budget, palette=256,
-                     faces={f: (True, {}) for f in faces}, viewport=None, minor=a.minor, offered=feats)
+                     faces={f: (True, {}) for f in faces}, viewport=None, offered=feats)
     dec = P.StreamDecoder(sess)
     pending = deque(dec.feed(pre))
     count = {"bytes": len(pre), "frames": 0, "problems": 0}
@@ -241,8 +254,6 @@ def main():
             if deadline and time.monotonic() > deadline:
                 return None
 
-    tl.append(P.encode_tlv(P.T_FEATURES, {"features": feats}))
-    s.sendall(P.encode_frame({"op": P.HELLO, "tlvs": tl}))
     try:
         frames_until({P.HELLO_ACK})
         for act in a.actions:
