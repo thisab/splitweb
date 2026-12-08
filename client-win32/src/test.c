@@ -1076,7 +1076,14 @@ static void sys_entries(PALETTEENTRY *pe, pc_rgb *sys)
 
 /* Solid colours (fills and text) through the drawing palette now in use:
  * every pixel must show the nearest system colour of its fill or text colour,
- * in the foreground and in the background (D-110). */
+ * in the foreground and in the background (D-110), and the glyphs must
+ * actually be in the bitmap: at least SOLID_MIN_GLYPH pixels of the text
+ * colour per pair. The band's DC draws text at its baseline (TA_BASELINE,
+ * draw.c), so the text is placed at the font's ascent below the top. */
+#define SOLID_W 64
+#define SOLID_H 32
+#define SOLID_MIN_GLYPH 20
+
 static void palette_solid(void)
 {
     static const sw_u8 pairs[][6] = {
@@ -1084,59 +1091,76 @@ static void palette_solid(void)
         { 200, 40, 40, 250, 240, 200 }, { 90, 90, 90, 220, 230, 210 }, { 10, 120, 60, 255, 250, 240 },
         { 128, 0, 128, 192, 192, 192 }, { 240, 200, 30, 20, 20, 90 } };
     static PALETTEENTRY pe[256];
-    static sw_u8 raw[64 * 16];
+    static sw_u8 raw[SOLID_W * SOLID_H];
     pc_rgb sys[256];
+    TEXTMETRICA tm;
     HDC screen;
     HBITMAP bm, old;
+    HFONT oldf;
     POINT org;
     RECT r;
-    int k, bad = 0, missing = 0, i;
+    int k, bad = 0, thin = 0, alike = 0, i, base, fewest = SOLID_W * SOLID_H;
     if (G.bpp != 8 || !pal_active()) {
         log_line("palette solid: skipped (not a palette display)");
         return;
     }
     sys_entries(pe, sys);
     screen = GetDC(NULL);
-    bm = (HBITMAP)gdi_new(CreateCompatibleBitmap(screen, 64, 16));
+    bm = (HBITMAP)gdi_new(CreateCompatibleBitmap(screen, SOLID_W, SOLID_H));
     ReleaseDC(NULL, screen);
     if (!bm) {
         fail("palette solid: no bitmap");
         return;
     }
     old = (HBITMAP)SelectObject(G.memdc, bm);
+    oldf = (HFONT)SelectObject(G.memdc, GetStockObject(ANSI_VAR_FONT));
+    GetTextMetricsA(G.memdc, &tm);
     SetViewportOrgEx(G.memdc, 0, 0, &org);
+    base = 2 + (int)tm.tmAscent;   /* the baseline: glyphs from row 2 down */
     r.left = r.top = 0;
-    r.right = 64;
-    r.bottom = 16;
+    r.right = SOLID_W;
+    r.bottom = SOLID_H;
     for (k = 0; k < (int)(sizeof(pairs) / sizeof(pairs[0])); k++) {
         const sw_u8 *c = pairs[k];
-        int t = pc_nearest(sys, c[0], c[1], c[2]), b = pc_nearest(sys, c[3], c[4], c[5]), seen_t = 0, seen_b = 0;
+        int t = pc_nearest(sys, c[0], c[1], c[2]), b = pc_nearest(sys, c[3], c[4], c[5]), nt = 0;
+        int same = sys[t].r == sys[b].r && sys[t].g == sys[b].g && sys[t].b == sys[b].b;
         SetTextColor(G.memdc, pal_color(c[0], c[1], c[2]));
         SetBkColor(G.memdc, pal_color(c[3], c[4], c[5]));
-        ExtTextOutA(G.memdc, 1, 0, ETO_OPAQUE, &r, "MWMW", 4, NULL);
+        ExtTextOutA(G.memdc, 2, base, ETO_OPAQUE, &r, "MWMW", 4, NULL);
         SelectObject(G.memdc, old);
         GetBitmapBits(bm, sizeof(raw), raw);
         SelectObject(G.memdc, bm);
-        for (i = 0; i < 64 * 16; i++) {
+        for (i = 0; i < SOLID_W * SOLID_H; i++) {
             const pc_rgb *s = &sys[raw[i]];
             int is_t = s->r == sys[t].r && s->g == sys[t].g && s->b == sys[t].b;
             int is_b = s->r == sys[b].r && s->g == sys[b].g && s->b == sys[b].b;
-            seen_t |= is_t;
-            seen_b |= is_b;
+            if (is_t && !is_b)
+                nt++;
             if (!is_t && !is_b)
                 bad++;
         }
-        if (!seen_t || !seen_b)
-            missing++;
+        if (same)
+            alike++;    /* both nearest colours equal: glyphs cannot be told apart */
+        else {
+            if (nt < fewest)
+                fewest = nt;
+            if (nt < SOLID_MIN_GLYPH)
+                thin++;
+        }
     }
     SetViewportOrgEx(G.memdc, org.x, org.y, NULL);
+    SelectObject(G.memdc, oldf);
     SelectObject(G.memdc, old);
     gdi_delete(bm);
-    log_line("palette solid: %s drawing palette, %d fill and text colour pairs: %d pixels not the nearest system "
-             "colour of their fill or text colour, %d pairs with a colour missing",
-             pal_background() ? "system-colour" : "identity", k, bad, missing);
-    if (bad || missing)
+    log_line("palette solid: %s drawing palette, %d fill and text colour pairs (font height %ld, baseline row %d): "
+             "%d pixels not the nearest system colour of their fill or text colour; glyph pixels in the text "
+             "colour at least %d per pair, %d pairs below %d, %d pairs with equal nearest colours",
+             pal_background() ? "system-colour" : "identity", k, (long)tm.tmHeight, base, bad,
+             fewest == SOLID_W * SOLID_H ? 0 : fewest, thin, SOLID_MIN_GLYPH, alike);
+    if (bad)
         fail("palette solid: fills or text not drawn in the nearest available colour");
+    else if (thin || alike == k || tm.tmHeight + 2 > SOLID_H)
+        fail("palette solid: the glyphs were not sampled");
 }
 
 /* RGB555 images through the drawing palette now in use: the largest channel
