@@ -9,6 +9,7 @@
 #include <windows.h>
 #include "splitweb.h"
 #include "palcore.h"
+#include "mask.h"
 
 #define SWW_NAME    "Splitweb"
 #define SWW_VERSION "0.3-2.5e"
@@ -142,6 +143,9 @@ typedef struct sww_app {
     HDC memdc;
     HBITMAP band, band_old;
     int band_w, band_h, bpp;
+    mp_u8 *band_bits;           /* the band's pixels if it is a DIB section (D-117) */
+    long band_stride;
+    int mask_off;               /* test: masks not drawn (mask verify) */
     HRGN rgn;
     HGDIOBJ font_old;
     unsigned long fonts_created;
@@ -224,6 +228,7 @@ int dlw_test_layout(void);
 HWND dlw_window(void);
 void net_click(const sw_hit *hit, sw_u32 revision);
 void net_resized(void);
+void net_check_caps(const char *why);
 void net_pong(sw_u32 token);
 void net_client_error(sw_u16 code, sw_u32 subject);
 void net_ready(sw_u32 max_message, sw_u16 ping_interval);
@@ -287,6 +292,9 @@ void draw_session_palette(int identity);
 int draw_declare_palette(sw_u8 *rgb);
 int draw_pal8_table(void);
 void draw_session_colours(pc_rgb *out);
+int draw_display_changed(const char *why);
+int draw_mask_place(const sw_rec *rec, const RECT *area, sw_drect *d, sw_drect *v);
+void draw_test_fill(int x0, int y0, int x1, int y1, int r, int g, int b);
 HGDIOBJ gdi_new(HGDIOBJ o);
 void gdi_delete(HGDIOBJ o);
 
@@ -300,6 +308,9 @@ void test_info(void);
 void test_mem(const char *label);
 void test_mirror_scroll(int dx, int dy);
 void test_release(void);
+void test_display_changing(int done);
+void test_fail(const char *what);
+void test_mask_cmd(char *p);
 void script_kick(void);
 void script_timer(UINT id);
 void test_input_seen(void);

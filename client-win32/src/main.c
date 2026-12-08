@@ -484,6 +484,11 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 InvalidateRect(G.view, NULL, FALSE);
         }
         return 0;
+    case WM_DISPLAYCHANGE:
+        /* the band, palette and mask format follow the display; the session
+           is renegotiated if its mask features no longer fit (6.5, D-117) */
+        draw_display_changed("WM_DISPLAYCHANGE");
+        break;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;

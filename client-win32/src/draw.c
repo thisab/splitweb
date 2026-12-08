@@ -15,7 +15,11 @@
  * On 256-colour palette displays (pal.c, D-108) solid colours are palette
  * indices, and PAL8 images use an index table only while the session declared
  * the identity palette and its correspondence is verified; otherwise the
- * colours the session declared. Elsewhere colours are plain RGB, as before. */
+ * colours the session declared. Elsewhere colours are plain RGB, as before.
+ *
+ * Coverage masks (mask.c, D-117): on a direct-colour display in a format the
+ * client composes in, the band is a DIB section in that format, and masks are
+ * composed into its pixels; on the palette display MASK1 is drawn by GDI. */
 #include <string.h>
 #include "sw_win.h"
 #include "pal.h"
@@ -125,8 +129,9 @@ int draw_init(void)
     HDC screen = GetDC(NULL);
     unsigned long bytes;
     int i;
-    int sh = GetSystemMetrics(SM_CYSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN), kind;
     G.bpp = GetDeviceCaps(screen, BITSPIXEL) * GetDeviceCaps(screen, PLANES);
+    kind = mask_init(screen);
     G.band_w = GetSystemMetrics(SM_CXSCREEN);
     bytes = (unsigned long)G.band_w * (unsigned long)((G.bpp + 7) / 8);
     G.band_h = (int)(G.draw_cap / (bytes ? bytes : 1));
@@ -147,7 +152,9 @@ int draw_init(void)
         G.gdi_live++;
         G.gdi_created++;
     }
-    G.band = (HBITMAP)gdi_new(CreateCompatibleBitmap(screen, G.band_w, G.band_h));
+    /* a DIB section in the display's own format where masks are composed,
+       else the compatible bitmap (D-117) */
+    G.band = mask_band_create(screen, G.band_w, G.band_h, &G.band_bits, &G.band_stride);
     ReleaseDC(NULL, screen);
     G.rgn = (HRGN)gdi_new(CreateRectRgn(0, 0, 1, 1));
     if (!G.memdc || !G.band || !G.rgn) {
@@ -174,9 +181,11 @@ int draw_init(void)
     screen = GetDC(NULL);
     pal_init(screen, G.memdc, 0);
     ReleaseDC(NULL, screen);
-    log_line("drawing: screen %dx%d at %d bits, band %dx%d (%lu bytes, cap %lu)",
+    log_line("drawing: screen %dx%d at %d bits, band %dx%d (%lu bytes, cap %lu), %s",
              GetSystemMetrics(SM_CXSCREEN), sh, G.bpp, G.band_w, G.band_h,
-             (unsigned long)G.band_h * bytes, G.draw_cap);
+             (unsigned long)G.band_h * bytes, G.draw_cap,
+             G.band_bits ? mp_name(mask_kind()) : "compatible bitmap");
+    (void)kind;
     return 1;
 }
 
@@ -205,8 +214,33 @@ void draw_free(void)
     }
     gdi_delete(G.band);
     gdi_delete(G.rgn);
+    mask_free();
     G.band = 0;
     G.rgn = 0;
+    G.band_bits = 0;
+    G.band_stride = 0;
+}
+
+/* WM_DISPLAYCHANGE (6.5): the band, palette and mask format follow the new
+ * display; a session whose mask features the new renderer cannot draw is
+ * renegotiated (net.c). */
+int draw_display_changed(const char *why)
+{
+    int ok;
+    HDC screen = GetDC(NULL);
+    log_line("display changed (%s): %d bits per pixel; drawing resources made again", why,
+             GetDeviceCaps(screen, BITSPIXEL) * GetDeviceCaps(screen, PLANES));
+    ReleaseDC(NULL, screen);
+    test_display_changing(0);
+    draw_free();
+    ok = draw_init();
+    test_display_changing(1);
+    if (ok && pal_active() && G.view)
+        pal_realize(G.view, GetForegroundWindow() == G.frame);
+    if (G.view)
+        InvalidateRect(G.view, NULL, FALSE);
+    net_check_caps("the display changed");
+    return ok;
 }
 
 /* ----------------------------------------------------------------- fonts */
@@ -357,7 +391,7 @@ int draw_rec_rows(const sw_rec *rec, sw_i32 *top, sw_i32 *bottom)
             return 0;
         return sw_text_rows(rec, wf->above, wf->below, top, bottom);
     }
-    if (rec->type != SW_REC_RECT && rec->type != SW_REC_IMAGE)
+    if (rec->type != SW_REC_RECT && rec->type != SW_REC_IMAGE && rec->type != SW_REC_MASK)
         return 0;
     return sw_rec_rows(rec, top, bottom);
 }
@@ -541,6 +575,69 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
     }
 }
 
+/* A coverage mask (9.9.4): the device rectangle is the resource's size at
+ * round(dest.x), round(dest.y); only pixels inside the clip and the band
+ * change. A mask not held draws nothing (9.9.2). */
+static void draw_mask(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area)
+{
+    const sw_rec_mask *b = (const sw_rec_mask *)sw_rec_body(rec);
+    const sw_image *im;
+    sw_drect d, cl, v;
+    mask_band mb;
+    sw_rect_device(&b->dest, &d);
+    shift(&d, ox, oy);
+    if (sw_drect_empty(&d) || !clip_of(rec, ox, oy, &cl) || !sw_drect_intersect(&d, &cl, &v)) {
+        G.culled_records++;
+        return;
+    }
+    G.drawn_records++;
+    if (G.mask_off)
+        return;
+    im = sw_session_image(G.s, b->image_id);
+    if (im && (sw_sat_sub(d.x1, d.x0) != im->width || sw_sat_sub(d.y1, d.y0) != im->height))
+        return;     /* the decoder refuses such a document (9.9.3) */
+    mb.dc = G.memdc;
+    mb.bits = G.band_bits;
+    mb.stride = G.band_stride;
+    mb.h = G.band_h;
+    mb.left = area->left;
+    mb.top = area->top;
+    mask_draw(&mb, im, &d, &v, b->r, b->g, b->b);
+}
+
+/* Tests (mask verify): a mask record's device rectangle d and the part v a
+ * paint of area draws, in viewport coordinates; 0 if none. */
+int draw_mask_place(const sw_rec *rec, const RECT *area, sw_drect *d, sw_drect *v)
+{
+    const sw_doc *doc = G.s ? sw_session_document(G.s) : 0;
+    const sw_rec_mask *b;
+    sw_drect cl;
+    sw_i32 oy;
+    if (!doc || rec->type != SW_REC_MASK)
+        return 0;
+    b = (const sw_rec_mask *)sw_rec_body(rec);
+    band.x0 = area->left;
+    band.y0 = area->top;
+    band.x1 = area->right;
+    band.y1 = area->bottom;
+    oy = sw_layer_offset(doc, rec->layer, G.sy);
+    sw_rect_device(&b->dest, d);
+    shift(d, -G.sx, oy);
+    return !sw_drect_empty(d) && clip_of(rec, -G.sx, oy, &cl) && sw_drect_intersect(d, &cl, v);
+}
+
+/* Tests: a solid fill exactly as records are filled, in band pixels. */
+void draw_test_fill(int x0, int y0, int x1, int y1, int r, int g, int b)
+{
+    sw_drect d;
+    SetViewportOrgEx(G.memdc, 0, 0, NULL);
+    d.x0 = x0;
+    d.y0 = y0;
+    d.x1 = x1;
+    d.y1 = y1;
+    fill(&d, (sw_u8)r, (sw_u8)g, (sw_u8)b);
+}
+
 /* ----------------------------------------------------------------- paint */
 
 /* Draws the viewport area *r (at most one band) into the memory DC, whose
@@ -599,7 +696,8 @@ void draw_area(const RECT *r)
     for (i = 0, rec = vis_n >= 0 ? (vis_n ? vis[0] : 0) : sw_doc_first(d, &it); rec;
          rec = vis_n >= 0 ? (++i < vis_n ? vis[i] : 0) : sw_doc_next(&it)) {
         sw_i32 oy, ox = -G.sx;
-        if (rec->type != SW_REC_RECT && rec->type != SW_REC_TEXT && rec->type != SW_REC_IMAGE)
+        if (rec->type != SW_REC_RECT && rec->type != SW_REC_TEXT && rec->type != SW_REC_IMAGE
+            && rec->type != SW_REC_MASK)
             continue;
         oy = sw_layer_offset(d, rec->layer, G.sy);
         if (rec->type == SW_REC_TEXT) {
@@ -613,8 +711,10 @@ void draw_area(const RECT *r)
         if (rec->type == SW_REC_RECT) {
             G.drawn_records++;
             draw_rect(rec, ox, oy);
-        } else {
+        } else if (rec->type == SW_REC_IMAGE) {
             draw_image(rec, ox, oy, r);
+        } else {
+            draw_mask(rec, ox, oy, r);
         }
     }
 }
@@ -623,6 +723,8 @@ void draw_paint(HDC hdc, const RECT *rc)
 {
     RECT a;
     int x, y;
+    if (!G.memdc || !G.band)
+        return;     /* the drawing resources could not be made again */
     visible_list(rc);
     for (y = rc->top; y < rc->bottom; y += G.band_h) {
         for (x = rc->left; x < rc->right; x += G.band_w) {

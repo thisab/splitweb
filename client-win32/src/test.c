@@ -427,6 +427,19 @@ void test_release(void)
     shadow_free();
 }
 
+/* A display change makes the drawing resources again (draw.c): the shadow,
+ * which holds the old drawing palette and format, is made again with them. */
+void test_display_changing(int done)
+{
+    static int had;
+    if (!done) {
+        had = G.shadow_dc != 0;
+        shadow_free();
+    } else if (had && !shadow_make()) {
+        log_line("shadow: not made again after the display change");
+    }
+}
+
 /* The source of window checks: the screen where it can be read back,
  * else the shadow if there is one of the viewport's size, else none (-1). */
 static int window_source(void)
@@ -714,6 +727,11 @@ static void fail(const char *what)
 {
     G.errors++;
     log_line("FAIL: %s", what);
+}
+
+void test_fail(const char *what)
+{
+    fail(what);
 }
 
 /* ------------------------------------------------------- downloads
@@ -2128,6 +2146,8 @@ static void run(char *line)
                  : cur == view_arrow_cursor() ? "arrow" : "another cursor", G.hover);
         if (cur != want)
             fail("cursor: not the expected cursor");
+    } else if (!lstrcmpA(cmd, "mask")) {
+        test_mask_cmd(p);
     } else if (!lstrcmpA(cmd, "palette")) {
         palette_cmd(p);
     } else if (!lstrcmpA(cmd, "linkcursor")) {

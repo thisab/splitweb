@@ -21,7 +21,7 @@ B       = build
 PYTHON ?= python3
 SW_SERVER ?= 127.0.0.1
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode
-APPSRC  = main doc view draw test net dl dlwin dlname settings cfgcheck pal palcore
+APPSRC  = main doc view draw test net dl dlwin dlname settings cfgcheck pal palcore mask maskpx tmask
 HOSTCC ?= cc
 # the palette host tests run with the sanitizers where the host compiler has them
 SANFL  ?= -g -fsanitize=address,undefined

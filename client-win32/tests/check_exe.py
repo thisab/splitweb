@@ -54,7 +54,8 @@ WIN95 = {
         TranslateMessage UpdateWindow wvsprintfA wsprintfA
     """,
     "GDI32.DLL": """
-        BitBlt CreateCompatibleBitmap CreateCompatibleDC CreateFontA CreatePalette CreateRectRgn DeleteDC
+        BitBlt CreateCompatibleBitmap CreateCompatibleDC CreateDIBSection CreateFontA CreatePalette
+        CreateRectRgn CreateSolidBrush DeleteDC
         DeleteObject EnumFontFamiliesA ExtTextOutA GetBitmapBits GetDIBits GetDeviceCaps GetPaletteEntries
         GetPixel GetRegionData GetStockObject GetSystemPaletteEntries
         GetTextExtentPoint32A GetTextMetricsA RealizePalette SelectClipRgn SelectObject SelectPalette
@@ -87,7 +88,13 @@ COMDLG32_DYNAMIC = {"GetSaveFileNameA"}
 # CreateHalftonePalette is not imported: it is resolved in GDI32.DLL with
 # GetProcAddress, and the stand-in layout is used where it is missing (Windows 95:
 # not verified on hardware).
-GDI32_DYNAMIC = {"CreateHalftonePalette"}
+#
+# Coverage masks (src/mask.c, D-117): CreateDIBSection (the band in the display's
+# format) is in the Win32 GDI of Windows 95; CreateSolidBrush was already in the GDI
+# of Windows 3.x. GdiFlush, before the client reads or writes the band's pixels,
+# is resolved with GetProcAddress as in the 3.4a mask study (its absence only
+# skips the flush).
+GDI32_DYNAMIC = {"CreateHalftonePalette", "GdiFlush"}
 
 # Exported by Windows 9x KERNEL32 but not implemented there (they fail). Imported by
 # the OpenWatcom C runtime, not called by this program; the same runtime, with the same

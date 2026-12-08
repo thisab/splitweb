@@ -455,11 +455,42 @@ static sw_u16 clamp16(int v, int lo, int hi)
 }
 
 /* Features this client implements and lists in HELLO (5.9, 5.10). The
-   navigation controls need none; masks are not implemented and never listed. */
+   navigation controls need none; the mask features only as the renderer
+   supports them on this display now (D-117). */
 static sw_u16 offered(void)
 {
-    return (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH)
-                    | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS) | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION));
+    int caps = mask_caps();
+    sw_u16 f = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH)
+                        | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS) | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION));
+    if (caps & MASK_CAP_1BPP)
+        f = (sw_u16)(f | SW_FEATURE_BIT(SW_FEAT_MASKS));
+    if ((caps & MASK_CAP_1BPP) && (caps & MASK_CAP_2BPP))
+        f = (sw_u16)(f | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP));
+    return f;
+}
+
+/* The session's enabled features must stay drawable for its lifetime (6.5).
+   When the display changed so that they are not (or HELLO_ACK enabled them
+   after a change), the session is closed and the page requested again over a
+   new one, which offers what the renderer supports now; a mask is never drawn
+   with fewer levels than negotiated. */
+void net_check_caps(const char *why)
+{
+    static char again[SWW_URL_MAX + 1];
+    if (G.net_state != NET_READY || !G.s)
+        return;
+    if (mask_session_ok((unsigned long)G.s->dec.features, mask_caps())) {
+        log_line("network: %s; the session's features 0x%x stay drawable", why, (unsigned)G.s->dec.features);
+        return;
+    }
+    log_line("network: %s; the session's features 0x%x cannot be drawn (renderer caps %d): reconnecting",
+             why, (unsigned)G.s->dec.features, mask_caps());
+    lstrcpyA(again, G.url);
+    net_close("the display no longer supports the session's mask features; reconnecting");
+    if (again[0])
+        sww_navigate(again);
+    else if (G.home[0])
+        sww_navigate(G.home);
 }
 
 /* A feature the server enabled in this session. */
@@ -519,9 +550,9 @@ static void send_hello(void)
     sw_tlv_features(&w, features, (sw_u16)nf);
     sw_w_frame_end(&w);
     G.s->dec.prm.offered = offer;       /* HELLO_ACK is checked against it */
-    log_line("network: protocol %u.%u; HELLO, viewport %ux%u, %s, max_message %lu, image_cache %lu, document_budget %lu, %d faces",
+    log_line("network: protocol %u.%u; HELLO, viewport %ux%u, %s, max_message %lu, image_cache %lu, document_budget %lu, %d faces, features 0x%x",
              (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR, (unsigned)hello_w, (unsigned)hello_h, pal8 ? (ident ? "PAL8 (identity palette)" : "PAL8 (stand-in palette)") : "RGB555",
-             G.prof->max_message, G.prof->cache_kib * 1024UL, doc_budget_units(), G.faces);
+             G.prof->max_message, G.prof->cache_kib * 1024UL, doc_budget_units(), G.faces, (unsigned)offer);
     out_end(&w, "HELLO");
 }
 
@@ -720,6 +751,18 @@ void net_ready(sw_u32 max_message, sw_u16 ping_interval)
     sww_status("Connected to %s:%u (%s).", G.server, (unsigned)G.port, G.tr->name);
     sww_title();
     sww_nav_buttons();
+    if (!mask_session_ok((unsigned long)G.s->dec.features, mask_caps())) {
+        /* the display changed between HELLO and HELLO_ACK: a new session,
+           for the request that waits or else the page shown */
+        static char again[SWW_URL_MAX + 1];
+        log_line("network: HELLO_ACK enabled features 0x%x the display no longer supports (renderer caps %d): reconnecting",
+                 (unsigned)G.s->dec.features, mask_caps());
+        lstrcpyA(again, pending_len >= 0 ? pending : G.url);
+        net_close("the display no longer supports the session's mask features; reconnecting");
+        if (again[0])
+            sww_navigate(again);
+        return;
+    }
     if (pending_len >= 0) {
         pending_len = -1;
         net_navigate(pending);
