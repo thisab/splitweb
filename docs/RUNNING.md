@@ -56,12 +56,25 @@ Useful options (`--help` lists them all; the server's docstring lists every page
 | `--max-sessions 0` | refuse every session (the client shows "the server is busy") |
 | `--write-chunk N --write-delay MS` | send in small pieces, as over a slow link |
 
+| `--ping-interval S` | keepalive interval (default 30 s) |
+| `--offer-timeout S` | unanswered download offers expire (default 300 s) |
+
 The protocol is experimental (version 0.1, D-114): the client, the synthetic server and
 the browsing server must be built from the same commit's protocol version. A client of
 another version is refused, and its status strip names both versions; the manual
 packages must be rebuilt whenever the protocol changes.
-| `--ping-interval S` | keepalive interval (default 30 s) |
-| `--offer-timeout S` | unanswered download offers expire (default 300 s) |
+
+To see that refusal, `tools/synthetic/other_version.py` runs the same synthetic server
+as another 0.x version; it refuses every client of the current version:
+
+```
+python3 tools/synthetic/other_version.py 0.2 --plaintext --host 192.0.2.10 --port 8093
+```
+
+The client then shows "incompatible protocol: the server does not support version 0.1.
+It says: client 0.1 not supported; server speaks 0.2". A server built before the 0.1
+migration (protocol 1.x) closes the connection without the reason; the client then
+reports only that the server closed the connection.
 
 A quick check from the same machine, without the Windows client:
 
@@ -133,6 +146,8 @@ Against the synthetic server; nothing here needs the internet.
 | | Settings, Connection: port 8091 again | the page is requested again and shown |
 | | stop the server (Ctrl+C), then navigate | the connection is reported lost or refused; the last page stays shown |
 | | start the server again, navigate | a new session; the page is shown |
+| Version refusal | Settings, Connection: port 8093, with `other_version.py 0.2` running there (section 2), OK | "incompatible protocol … server speaks 0.2"; no session; the shown page stays |
+| | Settings, Connection: port 8091 again | a new session; the page is shown |
 | Fixture mode | Settings, Connection: None, OK | no connection; local fixture mode |
 
 **Finish.** Close the client and stop the server with Ctrl+C. Record what differed from

@@ -1617,3 +1617,27 @@ Reveal of `content-visibility: auto`, colours resolved by Chromium, transparent 
 - Colour resolution: 0–16 ms per capture.
 - The browsing server with the scripted client (GitHub, RGB888, 640x400 then
   1000x600): 107 270 bytes, 0 problems.
+
+## Protocol 0.1 on hardware (D-114), 2026-12-08
+
+One job of the test script N01 (`client-win32/tests/gen_net.py`) on the Pentium 233
+(Intel family 5 model 4, 64 MB, Windows 98 Lite, reported as 4.10.2222 "A"). Client
+0.3-2.5e, protocol 0.1, SHA-256 `86170323666d7d6e31711631d5efaf721daf96b8af08046d08affc1f7f84ad93`,
+163 840 bytes. Three synthetic servers on the LAN: 0.1, a 0.2 emulation
+(`tools/synthetic/other_version.py`) and a 1.1 build from Git (commit 9391363). Log
+only, no screenshots; 12 895 bytes collected. Run time 11.6 s, exit 0, `RESULT: ok`
+(0 errors).
+
+Display, detected and not changed: 1024x768, 24 bits per pixel, no palette device,
+96 dpi, screen read-back available. The 2.5e palette code is inactive at this depth.
+
+| Check | Result |
+|---|---|
+| Refusal by the 0.2 server, twice | status strip: "incompatible protocol: the server does not support version 0.1. It says: client 0.1 not supported; server speaks 0.2"; no session; program heap 40 224 bytes and 3 GDI objects after each refusal (no growth) |
+| Refusal by the 1.1 server | "the server closed the connection" only: that build closes without reading the client's bytes, so the reason is lost (server log: client version 0.1 refused). Recorded, not asserted |
+| Reconnection to the 0.1 server | session with features 2, 3 and 7; the home page (103 records) shown |
+| Navigation | NAVIGATE, BACK, FORWARD, RELOAD each produced a new document; STOP during `test.invalid/slow` abandoned the load and kept the shown page ("Stopped.") |
+| Image cache | `images-rgb555` first visit 16 198 bytes with 2 images registered; the two later visits 386 bytes each, 0 registered (images reused from the client cache) |
+| Resource accounting | library charged live 219 664 bytes (peak 236 544) after the first image page, unchanged after Back, the revisit and the end; GDI objects 14 live (11 fonts); private committed memory 1 824 KiB at start, 2 116 KiB at the end |
+| Exit | heap live 0, GDI objects live 0 (peak 14) |
+| Network | sent 1 872, received 186 133 bytes; longest input call 21.6 ms; the 1 s message-loop gap is a scripted sleep |

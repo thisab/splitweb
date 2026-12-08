@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.1: one experimental version, exact version match (D-114) | migration implemented 2026-12-08 (spec, vectors, Python reference, libsplitweb, servers, Win32 client), validated on the host; awaiting review. Scroll position and coverage masks are specified in `PROTOCOL.md`, not implemented (checkpoints 0.x-S and 0.x-M below) |
+| 0.x | Protocol 0.1: one experimental version, exact version match (D-114) | migration implemented 2026-12-08 (spec, vectors, Python reference, libsplitweb, servers, Win32 client), validated on the host and on the Pentium 233 (one job); awaiting review. Scroll position and coverage masks are specified in `PROTOCOL.md`, not implemented (checkpoints 0.x-S and 0.x-M below) |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -348,9 +348,12 @@ reason naming both versions; implemented features only; the strict `HELLO` rules
 synthetic `check.py` session and a browsing-server session with 0 problems; the Win32
 client's build with its instruction check (486 and 387 only); fixtures and workloads
 decoded by the reference. Builds of the previous version (1.1, from Git) and of 0.1
-refuse each other in both directions. Not run on the physical machine: the Win32
-client's network behaviour under 0.1 (HELLO sent with the preamble, the buttons, the
-refusal message) awaits an authorized hardware job.
+refuse each other in both directions. Physical validation 2026-12-08, one job on the
+Pentium 233 (Windows 98 Lite, 24 bits per pixel; `docs/BENCHMARKS.md`, "Protocol 0.1
+on hardware"): handshake and documents, two refusals by a 0.2 server with both versions
+in the status strip, reconnection, Back, Forward, Reload and Stop, image-cache reuse and
+resource accounting all passed. A protocol 1.x server closes without draining, so the
+client loses its reason there (recorded, not a 0.1 defect).
 
 0.x-S and 0.x-M are independent of each other. The order only keeps one change in
 review at a time. For every checkpoint, the current vectors, the synthetic server
