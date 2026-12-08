@@ -293,6 +293,7 @@ static const char *const FEATURE_NAMES[] = {
 };
 static const char *const DL_STATUS[] = { "COMPLETE", "CANCELLED", "FAILED", "TOO_LARGE" };
 static const char *const SIZE_KNOWN[] = { "SIZE_KNOWN" };
+static const char *const URL_ONLY[] = { "URL_ONLY" };
 static const char *const ERROR_NAMES[] = {
     0, "PROTOCOL_VIOLATION", "MESSAGE_TOO_LARGE", "UNSUPPORTED_CAPABILITY", "NAVIGATION_FAILED",
     "LOAD_TIMEOUT", "SERVER_BUSY", "INTERNAL", "CACHE_OVERFLOW", "UNSUPPORTED_MESSAGE",
@@ -712,6 +713,18 @@ static void ds_problem(ds *s, const sw_problem *p)
         ds_puts(s, " but size ");
         ds_wide(s, v[2], v[3]);
         break;
+    /* SCROLL_TO (10.9) */
+    case SW_P_SCROLL_NEGATIVE: ds_puts(s, "negative scroll position"); break;
+    case SW_P_SCROLL_REASON: ds_fmt(s, "scroll reason %lu is reserved", (unsigned long)v[0]); break;
+    case SW_P_SCROLL_FLAGS: ds_puts(s, "undefined SCROLL_TO flags set"); break;
+    case SW_P_SCROLL_URL_LONG: ds_puts(s, "url longer than 1024 bytes"); break;
+    case SW_P_SCROLL_INITIAL_OUTSIDE: ds_puts(s, "INITIAL outside a document"); break;
+    case SW_P_SCROLL_INITIAL_REVISION:
+        ds_fmt(s, "INITIAL for revision %lu inside document %lu", (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_SCROLL_INITIAL_TWICE: ds_puts(s, "second INITIAL in one document"); break;
+    case SW_P_SCROLL_INITIAL_URL: ds_puts(s, "INITIAL with URL_ONLY or a url"); break;
+    case SW_P_SCROLL_FRAGMENT_INSIDE: ds_puts(s, "FRAGMENT inside a document"); break;
     /* session (2.5b) */
     case SW_P_FONT_REDEFINED:
         ds_fmt(s, "font_id %lu redefined in this session", (unsigned long)v[0]);
@@ -1249,6 +1262,39 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
         ds_puts(s, "\n");
         break;
     }
+    case SW_OP_SCROLL_TO: {
+        const sw_msg_scroll_to *t = &m->u.scroll_to;
+        ds_fmt(s, "  revision: %lu\n", (unsigned long)t->revision);
+        ds_line_fx(s, "x", t->x);
+        ds_line_fx(s, "y", t->y);
+        if (t->reason == SW_SCROLL_INITIAL)
+            ds_puts(s, "  reason: INITIAL\n");
+        else if (t->reason == SW_SCROLL_FRAGMENT)
+            ds_puts(s, "  reason: FRAGMENT\n");
+        else
+            ds_fmt(s, "  reason: RESERVED(%u)\n", (unsigned)t->reason);
+        ds_puts(s, "  flags: ");
+        ds_bits(s, t->flags, URL_ONLY, 1);
+        ds_puts(s, "\n  url: ");
+        ds_q(s, t->url.p, t->url.n, 0);
+        ds_puts(s, "\n");
+        switch (t->disposition) {
+        case SW_SCROLL_AT_END:
+            ds_fmt(s, "  scroll: applies to revision %lu at END_DOCUMENT\n", (unsigned long)t->revision);
+            break;
+        case SW_SCROLL_NOW:
+            ds_fmt(s, "  scroll: applies to revision %lu\n", (unsigned long)t->revision);
+            break;
+        case SW_SCROLL_IGNORED:
+            ds_fmt(s, "  scroll: ignored (revision %lu is not the last completed document)\n",
+                   (unsigned long)t->revision);
+            break;
+        default:
+            ds_puts(s, "  scroll: invalid, not applied\n");
+            break;
+        }
+        break;
+    }
     case SW_OP_SEMANTIC_TEXT: {
         const sw_msg_semantic *t = &m->u.semantic;
         ds_header(s, &t->h);
@@ -1347,6 +1393,9 @@ static int rank(unsigned code)
     case SW_P_STR_UNDEFINED_BYTE: case SW_P_STR_FORBIDDEN_BYTE:
         return 7;
     case SW_P_URL_NOT_ASCII: case SW_P_TEXT_IMPLICIT_FEATURE:
+    case SW_P_SCROLL_INITIAL_OUTSIDE: case SW_P_SCROLL_INITIAL_REVISION:
+    case SW_P_SCROLL_INITIAL_TWICE: case SW_P_SCROLL_INITIAL_URL:
+    case SW_P_SCROLL_FRAGMENT_INSIDE:
         return 8;
     case SW_P_DL_URL_LONG:                      /* after the filename's string checks */
         return 7;

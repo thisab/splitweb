@@ -223,6 +223,7 @@ static int sw_is_s2c(sw_u16 op)
     case SW_OP_DEFINE_FONT: case SW_OP_REGISTER_IMAGE: case SW_OP_IMAGE_DATA: case SW_OP_FREE_IMAGE:
     case SW_OP_SEMANTIC_TEXT:
     case SW_OP_DOWNLOAD_OFFER: case SW_OP_DOWNLOAD_DATA: case SW_OP_DOWNLOAD_END:
+    case SW_OP_SCROLL_TO:
         return 1;
     default:
         return 0;
@@ -466,6 +467,17 @@ static int sw_decode_payload(sw_decoder *d, const sw_u8 *p, sw_u32 len, sw_probl
         sw_rd_bstr16(&r, &o->url);
         break;
     }
+    case SW_OP_SCROLL_TO: {
+        sw_msg_scroll_to *t = &m->u.scroll_to;
+        t->revision = sw_rd_u32(&r);
+        t->x = sw_rd_i32(&r);
+        t->y = sw_rd_i32(&r);
+        t->reason = sw_rd_u8(&r);
+        t->flags = sw_rd_u8(&r);
+        sw_rd_bstr16(&r, &t->url);
+        t->disposition = SW_SCROLL_INVALID;
+        break;
+    }
     case SW_OP_DOWNLOAD_END: {
         sw_msg_download_end *e = &m->u.download_end;
         e->download_id = sw_rd_u32(&r);
@@ -665,6 +677,7 @@ static void sw_check_begin(sw_decoder *d)
     d->doc_announced = b->cost;
     d->doc_have_order = 0;
     d->doc_order = 0;
+    d->doc_initials = 0;
 }
 
 static void sw_check_end(sw_decoder *d)
@@ -689,6 +702,8 @@ static void sw_check_end(sw_decoder *d)
         }
     }
     d->in_doc = 0;
+    d->have_completed = 1;
+    d->completed_revision = d->doc_revision;
 }
 
 static void sw_check_register_image(sw_decoder *d)
@@ -822,6 +837,46 @@ static void sw_check_object(sw_decoder *d)
 static void sw_check_offer(sw_decoder *d);
 static void sw_check_data(sw_decoder *d);
 static void sw_check_dl_end(sw_decoder *d);
+static void sw_check_url(sw_decoder *d, const sw_str *u);
+
+/* SCROLL_TO (10.9), in the reference checker's order; then whether it applies. */
+static void sw_check_scroll(sw_decoder *d)
+{
+    sw_msg_scroll_to *t = &d->msg.u.scroll_to;
+    if (t->x < 0 || t->y < 0)
+        FRAME_P(d, SW_P_SCROLL_NEGATIVE);
+    if (t->reason > SW_SCROLL_FRAGMENT)
+        FRAME_P1(d, SW_P_SCROLL_REASON, t->reason);
+    if (t->flags & ~SW_SCROLL_URL_ONLY)
+        FRAME_P(d, SW_P_SCROLL_FLAGS);
+    if (t->url.n > SW_SCROLL_URL_MAX)
+        FRAME_P(d, SW_P_SCROLL_URL_LONG);
+    sw_check_url(d, &t->url);
+    if (t->reason == SW_SCROLL_INITIAL) {
+        if (!d->in_doc) {
+            FRAME_P(d, SW_P_SCROLL_INITIAL_OUTSIDE);
+        } else {
+            if (t->revision != d->doc_revision)
+                FRAME_P2(d, SW_P_SCROLL_INITIAL_REVISION, t->revision, d->doc_revision);
+            if (d->doc_initials < 255)
+                d->doc_initials++;
+            if (d->doc_initials > 1)
+                FRAME_P(d, SW_P_SCROLL_INITIAL_TWICE);
+        }
+        if ((t->flags & SW_SCROLL_URL_ONLY) || t->url.n)
+            FRAME_P(d, SW_P_SCROLL_INITIAL_URL);
+    } else if (t->reason == SW_SCROLL_FRAGMENT && d->in_doc) {
+        FRAME_P(d, SW_P_SCROLL_FRAGMENT_INSIDE);
+    }
+    if (d->frame_violation)
+        t->disposition = SW_SCROLL_INVALID;
+    else if (t->reason == SW_SCROLL_INITIAL)
+        t->disposition = SW_SCROLL_AT_END;
+    else if (!d->have_completed || t->revision != d->completed_revision)
+        t->disposition = SW_SCROLL_IGNORED;
+    else
+        t->disposition = SW_SCROLL_NOW;
+}
 
 static void sw_check(sw_decoder *d)
 {
@@ -846,6 +901,7 @@ static void sw_check(sw_decoder *d)
     case SW_OP_DOWNLOAD_OFFER: sw_check_offer(d); break;
     case SW_OP_DOWNLOAD_DATA: sw_check_data(d); break;
     case SW_OP_DOWNLOAD_END: sw_check_dl_end(d); break;
+    case SW_OP_SCROLL_TO: sw_check_scroll(d); break;
     case SW_OP_HELLO_ACK: sw_check_hello_ack(d); break;
     case SW_OP_ERROR: sw_check_error(d); break;
     case SW_OP_BEGIN_DOCUMENT: sw_check_begin(d); break;
@@ -1372,7 +1428,7 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
                     ev = SW_EV_SKIPPED;
                 break;
             }
-            if (d->op == SW_OP_SCROLL_TO || d->op == SW_OP_DRAW_MASK) {
+            if (d->op == SW_OP_DRAW_MASK) {
                 FRAME_P2(d, SW_P_UNIMPLEMENTED_MESSAGE, d->op, sw_feature_of(d->op));
                 ev = sw_stop(d, SW_STOP_PROTOCOL, SW_P_UNIMPLEMENTED_MESSAGE,
                              SW_ERR_PROTOCOL_VIOLATION, d->op, 1);

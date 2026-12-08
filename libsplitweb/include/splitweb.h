@@ -61,7 +61,7 @@ typedef struct sw_wide {
 /* ------------------------------------------------------------- constants */
 
 #define SW_VERSION_MAJOR 0
-#define SW_VERSION_MINOR 1
+#define SW_VERSION_MINOR 2
 #define SW_HEADER_SIZE 6
 #define SW_MIN_MAX_MESSAGE 8192UL
 #define SW_MAX_FONT_IDS 64
@@ -306,6 +306,16 @@ enum sw_problem_code {
     SW_P_DL_MESSAGE_LONG,
     SW_P_DL_TOTAL,              /* v0:v1 total, v2:v3 bytes received       */
     SW_P_DL_COMPLETE_SIZE,      /* v0:v1 total, v2:v3 size                 */
+    /* frame scope: SCROLL_TO (10.9) */
+    SW_P_SCROLL_NEGATIVE,
+    SW_P_SCROLL_REASON,         /* v0 reason (reserved)                    */
+    SW_P_SCROLL_FLAGS,
+    SW_P_SCROLL_URL_LONG,
+    SW_P_SCROLL_INITIAL_OUTSIDE,
+    SW_P_SCROLL_INITIAL_REVISION, /* v0 revision, v1 the open document's   */
+    SW_P_SCROLL_INITIAL_TWICE,
+    SW_P_SCROLL_INITIAL_URL,
+    SW_P_SCROLL_FRAGMENT_INSIDE,
     /* session (milestone 2.5b): checks that need the tables */
     SW_P_FONT_REDEFINED,        /* v0 font id                              */
     SW_P_FACE_UNDECLARED,       /* v0 face id                              */
@@ -520,6 +530,24 @@ typedef struct sw_msg_download_end {
     sw_u8 state;         /* the client's state of the download before it: SW_DLS_* */
 } sw_msg_download_end;
 
+/* SCROLL_TO (10.9). disposition, set by the decoder: */
+#define SW_SCROLL_INVALID 0     /* a violation in this frame: not applied         */
+#define SW_SCROLL_AT_END  1     /* INITIAL: applies at END_DOCUMENT of revision   */
+#define SW_SCROLL_NOW     2     /* FRAGMENT for the last completed document       */
+#define SW_SCROLL_IGNORED 3     /* FRAGMENT for another revision                 */
+#define SW_SCROLL_INITIAL  0
+#define SW_SCROLL_FRAGMENT 1
+#define SW_SCROLL_URL_ONLY 1    /* flags */
+#define SW_SCROLL_URL_MAX  1024
+typedef struct sw_msg_scroll_to {
+    sw_u32 revision;
+    sw_i32 x, y;         /* fx, document coordinates; clamp before use */
+    sw_u8 reason;        /* SW_SCROLL_INITIAL, SW_SCROLL_FRAGMENT; others reserved */
+    sw_u8 flags;
+    sw_str url;          /* ascii; empty = unchanged */
+    sw_u8 disposition;   /* SW_SCROLL_* above */
+} sw_msg_scroll_to;
+
 typedef struct sw_message {
     sw_u16 op;
     sw_u32 length;       /* payload length */
@@ -548,6 +576,7 @@ typedef struct sw_message {
         sw_msg_download_offer download_offer;
         sw_msg_download_data download_data;
         sw_msg_download_end download_end;
+        sw_msg_scroll_to scroll_to;
     } u;
 } sw_message;
 
@@ -683,6 +712,9 @@ typedef struct sw_decoder {
     sw_u8 doc_have_order;
     sw_u32 doc_order;
     sw_u8 doc_overflow_sent;
+    sw_u8 doc_initials;      /* INITIAL frames in the open document (10.9) */
+    sw_u8 have_completed;
+    sw_u32 completed_revision; /* the last completed document */
     sw_download dl;
 
     /* per-frame */

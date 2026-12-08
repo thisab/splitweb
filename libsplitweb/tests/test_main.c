@@ -1174,7 +1174,7 @@ static void test_encoders(void)
     sw_tlv_font_begin(&w, 2, 1, 0, 1, "Fixedsys", 1);
     sw_tlv_font_strike(&w, 15, 768, 192, 1, tab_f, 0);
     sw_w_tlv_end(&w);
-    sw_tlv_peer_info(&w, "splitweb-refclient 0.1", "linux");
+    sw_tlv_peer_info(&w, "splitweb-refclient 0.2", "linux");
     sw_tlv_features(&w, ft01, 4);
     sw_w_tlv_begin(&w, 0x7123);
     sw_w_bytes(&w, plat01, 3);
@@ -1212,9 +1212,9 @@ static void test_encoders(void)
     sw_w_frame_end(&w);
     check_vector_bytes("04_", &w);
 
-    /* 05: a 0.2 preamble, then an empty HELLO frame */
+    /* 05: a 0.1 preamble (the previous version), then an empty HELLO frame */
     sw_w_init(&w, buf, sizeof(buf), 65536);
-    sw_enc_preamble(&w, 0, 2);
+    sw_enc_preamble(&w, 0, 1);
     sw_w_frame_begin(&w, SW_OP_HELLO);
     sw_w_frame_end(&w);
     check_vector_bytes("05_", &w);
@@ -1752,6 +1752,180 @@ static void test_downloads(void)
     CHECK(w.err == SW_W_RANGE, "encoder: zero credit refused");
 }
 
+/* SCROLL_TO (10.9): what the decoder says about each message, strict mode and
+ * the feature gate. Vectors 39-44 cover the descriptions. */
+static unsigned long put_doc(sw_u8 *b, unsigned long at, unsigned long rev, int end)
+{
+    if (end) {
+        at = put_hdr(b, at, SW_OP_END_DOCUMENT, 12);
+        at = put_le(b, at, rev, 4);
+        at = put_le(b, at, 0, 4);
+        return put_le(b, at, 0, 4);
+    }
+    at = put_hdr(b, at, SW_OP_BEGIN_DOCUMENT, 4 + 8 + 4 + 2 + 4 + 2 + 2);
+    at = put_le(b, at, rev, 4);
+    at = put_le(b, at, 640UL * 64, 4);
+    at = put_le(b, at, 2000UL * 64, 4);
+    at = put_le(b, at, 0xFFFFFFUL, 4);
+    at = put_le(b, at, 0, 2);
+    at = put_le(b, at, 0, 4);
+    at = put_le(b, at, 0, 2);
+    return put_le(b, at, 0, 2);
+}
+
+static unsigned long put_scroll(sw_u8 *b, unsigned long at, unsigned long rev, long x, long y,
+                                int reason, int flags, const char *url)
+{
+    unsigned long n = (unsigned long)strlen(url);
+    at = put_hdr(b, at, SW_OP_SCROLL_TO, 16 + n);
+    at = put_le(b, at, rev, 4);
+    at = put_le(b, at, (unsigned long)x & 0xFFFFFFFFUL, 4);
+    at = put_le(b, at, (unsigned long)y & 0xFFFFFFFFUL, 4);
+    at = put_le(b, at, (unsigned long)reason, 1);
+    at = put_le(b, at, (unsigned long)flags, 1);
+    at = put_le(b, at, n, 2);
+    memcpy(b + at, url, (size_t)n);
+    return at + n;
+}
+
+/* Feeds b[0..n) and returns the dispositions of the SCROLL_TO messages, one
+ * digit each (SW_SCROLL_*), or "F" at a fatal stop. */
+static void scroll_run(const sw_params *p, const sw_u8 *b, unsigned long n, char *out)
+{
+    sw_decoder d;
+    sw_allocator a;
+    sw_testalloc ta;
+    size_t used;
+    unsigned long pos = 0;
+    int ev;
+    sw_testalloc_init(&ta, &a);
+    sw_init(&d, &a, p);
+    *out = 0;
+    while (pos < n) {
+        ev = sw_feed(&d, b + pos, (sw_size)(n - pos), &used);
+        pos += (unsigned long)used;
+        if (ev == SW_EV_MESSAGE && d.msg.op == SW_OP_SCROLL_TO) {
+            *out++ = (char)('0' + d.msg.u.scroll_to.disposition);
+            *out = 0;
+        } else if (ev == SW_EV_FATAL) {
+            *out++ = 'F';
+            *out = 0;
+            break;
+        } else if (ev == SW_EV_NEED_INPUT) {
+            break;
+        }
+    }
+    sw_release(&d);
+    CHECK(ta.live == 0, "scroll: no leak");
+}
+
+static void test_scroll(void)
+{
+    static sw_u8 b[4096];
+    char got[32];
+    sw_params p;
+    unsigned long at;
+    const sw_u16 SCROLL = SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION);
+
+    dl_params(&p, SCROLL);
+    p.strict = 0;
+    /* FRAGMENT before any document, INITIAL, FRAGMENT now, stale, unseen */
+    at = put_scroll(b, 0, 1, 0, 64, 1, 0, "");
+    at = put_doc(b, at, 1, 0);
+    at = put_scroll(b, at, 1, 0, 800 * 64, 0, 0, "");
+    at = put_doc(b, at, 1, 1);
+    at = put_scroll(b, at, 1, 0, 64, 1, 0, "http://a.invalid/#x");
+    at = put_scroll(b, at, 1, 0, 0, 1, 1, "http://a.invalid/#y");
+    at = put_doc(b, at, 2, 0);
+    at = put_doc(b, at, 2, 1);
+    at = put_scroll(b, at, 1, 0, 64, 1, 0, "");
+    at = put_scroll(b, at, 3, 0, 64, 1, 0, "");
+    scroll_run(&p, b, at, got);
+    CHECK(strcmp(got, "312233") == 0, "scroll: dispositions");
+
+    /* the INITIAL count is per document: a new BEGIN_DOCUMENT resets it */
+    at = put_doc(b, 0, 1, 0);
+    at = put_scroll(b, at, 1, 0, 64, 0, 0, "");
+    at = put_doc(b, at, 2, 0);       /* BEGIN inside a document: a violation, ignored here */
+    at = put_scroll(b, at, 2, 0, 64, 0, 0, "");
+    at = put_doc(b, at, 2, 1);
+    scroll_run(&p, b, at, got);
+    CHECK(strcmp(got, "11") == 0, "scroll: INITIAL count per document");
+
+    /* each violation: not applied; strict mode stops at it */
+    {
+        static const struct { long x, y; int reason, flags; const char *url; int inside; } bad[] = {
+            { 0, -1, 1, 0, "", 0 }, { -64, 0, 1, 0, "", 0 }, { 0, 0, 2, 0, "", 0 },
+            { 0, 0, 255, 0, "", 0 }, { 0, 0, 1, 2, "", 0 }, { 0, 0, 1, 0x80, "", 0 },
+            { 0, 0, 0, 0, "", 0 }, { 0, 0, 1, 0, "", 1 }, { 0, 0, 0, 1, "", 1 },
+            { 0, 0, 0, 0, "http://a.invalid/", 1 }, { 0, 0, 1, 0, "http://a.invalid/\x7f\x80", 0 }
+        };
+        int k, ok_lax = 1, ok_strict = 1;
+        for (k = 0; k < (int)(sizeof(bad) / sizeof(bad[0])); k++) {
+            at = put_doc(b, 0, 1, 0);
+            if (!bad[k].inside)
+                at = put_doc(b, at, 1, 1);
+            at = put_scroll(b, at, 1, bad[k].x, bad[k].y, bad[k].reason, bad[k].flags, bad[k].url);
+            p.strict = 0;
+            scroll_run(&p, b, at, got);
+            if (strcmp(got, "0") != 0)
+                ok_lax = 0;
+            p.strict = 1;
+            scroll_run(&p, b, at, got);
+            if (strcmp(got, "F") != 0)
+                ok_strict = 0;
+        }
+        CHECK(ok_lax, "scroll: violations are not applied");
+        CHECK(ok_strict, "scroll: strict mode stops at a violation");
+    }
+    /* a url of 1025 bytes; 1024 is valid */
+    {
+        static char url[1026];
+        memset(url, 'a', 1025);
+        url[1025] = 0;
+        at = put_doc(b, 0, 1, 0);
+        at = put_doc(b, at, 1, 1);
+        at = put_scroll(b, at, 1, 0, 0, 1, 0, url);
+        p.strict = 1;
+        scroll_run(&p, b, at, got);
+        CHECK(strcmp(got, "F") == 0, "scroll: url of 1025 bytes");
+        url[1024] = 0;
+        at = put_doc(b, 0, 1, 0);
+        at = put_doc(b, at, 1, 1);
+        at = put_scroll(b, at, 1, 0, 0, 1, 0, url);
+        scroll_run(&p, b, at, got);
+        CHECK(strcmp(got, "2") == 0, "scroll: url of 1024 bytes");
+    }
+    /* truncated and over-long payloads */
+    at = put_doc(b, 0, 1, 0);
+    at = put_doc(b, at, 1, 1);
+    at = put_hdr(b, at, SW_OP_SCROLL_TO, 15);
+    memset(b + at, 0, 15);
+    at += 15;
+    p.strict = 0;
+    scroll_run(&p, b, at, got);
+    CHECK(strcmp(got, "F") == 0, "scroll: truncated payload is fatal");
+    at = put_doc(b, 0, 1, 0);
+    at = put_doc(b, at, 1, 1);
+    at = put_hdr(b, at, SW_OP_SCROLL_TO, 17);
+    memset(b + at, 0, 17);
+    b[at + 12] = 1;                  /* FRAGMENT, empty url, then one byte more */
+    at += 17;
+    scroll_run(&p, b, at, got);
+    CHECK(strcmp(got, "0") == 0, "scroll: a trailing byte is a violation");
+
+    /* without the feature: a violation, fatal in strict mode */
+    dl_params(&p, 0);
+    at = put_doc(b, 0, 1, 0);
+    at = put_doc(b, at, 1, 1);
+    at = put_scroll(b, at, 1, 0, 64, 1, 0, "");
+    scroll_run(&p, b, at, got);
+    CHECK(strcmp(got, "F") == 0, "scroll: without SCROLL_POSITION, strict");
+    p.strict = 0;
+    scroll_run(&p, b, at, got);
+    CHECK(strcmp(got, "0") == 0, "scroll: without SCROLL_POSITION, not applied");
+}
+
 int main(int argc, char **argv)
 {
     int applicable = 0, not_applicable = 0, i;
@@ -1809,6 +1983,8 @@ int main(int argc, char **argv)
     printf("encoders: c2s vectors byte for byte, ranges and limits\n");
     test_downloads();
     printf("downloads: streaming, credit, races, exact version and feature negotiation\n");
+    test_scroll();
+    printf("scroll position: dispositions, violations, strict mode, feature gate\n");
     test_lifecycle();
     if (!quiet)
         measurements();
