@@ -616,6 +616,56 @@ def scene_page(s=None):
     s.document(W, fy + 90, pre + objs, url=PAGE_URL, title=b"The Splitweb Gazette (synthetic page)")
     return s.out
 
+SECTIONS_URL = b"http://scene.invalid/sections"
+SECTION_TOP = [400 + 560 * i for i in range(5)]     # y of the headings s1..s5
+SECTION_LINKS = {}  # label: (x, y, w, h) of the links, document coordinates (network scripts)
+
+
+def scene_sections(s=None):
+    """A page of five sections with fragment targets s1..s5 and end, and links to them,
+    to the top and to a missing fragment (scroll position, D-115). 640 x 3200."""
+    s = s or Stream()
+    objs, pre = [], []
+
+    def font(face, size, deco=0):
+        fid, f = s.font(face, size, deco)
+        pre.extend(f)
+        return fid
+
+    def line(face, size, x, base, txt, color=BLACK, deco=0):
+        objs.append(text(font(face, size, deco), x, base, txt, advances(face, size, txt), color))
+        return sum(advances(face, size, txt))
+
+    def link(label, x, base, frag):
+        w = line(1, 14, x, base, label, (0, 51, 153), deco=1)
+        objs.append(region(x - 2, base - 15, w + 4, 20, SECTIONS_URL + b"#" + frag))
+        SECTION_LINKS[label.decode()] = (x - 2, base - 15, w + 4, 20)
+        return w
+
+    W, H, NAVY = 640, 3200, (31, 58, 95)
+    objs.append(rect(0, 0, W, 48, NAVY))
+    line(6, 24, 16, 34, b"Sections", WHITE)
+    y = 80
+    for i in range(5):
+        link(b"Section %d" % (i + 1), 24, y, b"s%d" % (i + 1))
+        y += 24
+    link(b"Missing target", 24, y, b"missing")
+    link(b"End of the page", 200, y, b"end")
+    for i, top in enumerate(SECTION_TOP):
+        objs.append(rect(0, top, W, 36, (200, 204, 212)))
+        line(2, 20, 16, top + 26, b"Section %d" % (i + 1), NAVY)
+        for k in range(6):
+            line(5, 16, 16, top + 70 + 24 * k, b"Line %d of section %d." % (k + 1, i + 1))
+        link(b"Back to top %d" % (i + 1), 16, top + 240, b"top")
+        if i == 1:
+            link(b"To section 4", 200, top + 240, b"s4")
+    objs.append(rect(0, H - 50, W, 50, (52, 56, 64)))
+    line(1, 13, 16, H - 20, b"End of the page.", (220, 220, 220))
+    s.anchors = {"s%d" % (i + 1): (0, px(t)) for i, t in enumerate(SECTION_TOP)}
+    s.anchors["end"] = (0, px(H - 50))
+    s.document(W, H, pre + objs, url=SECTIONS_URL, title=b"Sections (fragment targets)")
+    return s.out
+
 def scene_broken():
     """A document whose fourth object repeats an object id: a violation."""
     s = Stream()

@@ -20,12 +20,10 @@ import select
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from swcore.session import Closed, Session, add_common_args, log, serve  # noqa: E402
-from browsing.worker import same_document  # noqa: E402
+from swcore.session import Closed, Session, add_common_args, log, norm, same_document, serve  # noqa: E402
 from browsing.netguard import Policy  # noqa: E402
 
 LOAD_TIMEOUT_MS = 30000
@@ -56,7 +54,6 @@ class BrowseSession(Session):
         self.loads = 0
         self.alt = {}               # https key -> http alternative for addresses typed without a scheme
         self.links = {}             # target_node -> URL, of the document shown
-        self.last_page = None       # the page of the document shown (fragment navigation)
         self.shown_size = None      # (w, h) the document shown was laid out for
 
     # ----------------------------------------------------------- hooks
@@ -97,27 +94,13 @@ class BrowseSession(Session):
 
     def go(self, typed):
         """A typed address or a link. The address of the document shown reloads it; a
-        fragment of it is a new entry without reloading (D-094)."""
+        fragment of it is handled by the session core without a load (D-094, D-115)."""
         r = self.resolve(typed)
-        if r and self.shown >= 0 and self.last_page is not None:
-            target = norm(r[0])
-            current = norm(self.history[self.shown][1])
-            if target == current and "#" not in r[0]:
-                log(self.sid, f"{r[0]}: the address shown, reloaded")
-                self.on_reload({})
-                return
-            if same_document(target, current) and "#" in r[0]:
-                self.abandon()
-                if target == current:
-                    log(self.sid, f"{r[0]}: the fragment shown, nothing to do")
-                    return
-                del self.history[self.shown + 1:]
-                self.history.append((r[0], r[0]))
-                self.at = self.shown = len(self.history) - 1
-                log(self.sid, f"{r[0]}: fragment of the document shown, not reloaded "
-                              f"(the client cannot be scrolled to it)")
-                self.present(self.last_page, time.monotonic())
-                return
+        if r and self.shown >= 0 and self.last_page is not None and "#" not in r[0] \
+                and norm(r[0]) == norm(self.history[self.shown][1]):
+            log(self.sid, f"{r[0]}: the address shown, reloaded")
+            self.on_reload({})
+            return
         super().go(typed)
 
     def open_entry(self, r):
@@ -126,12 +109,10 @@ class BrowseSession(Session):
     def show(self):
         """BACK, FORWARD, RELOAD, RESIZE: (re)load the entry self.at on the worker."""
         idx = self.at
-        url = self.history[idx][1]
-        if not self.reloading and self.last_page is not None and self.shown >= 0 \
-                and same_document(url, self.history[self.shown][1]) \
-                and norm(url) != norm(self.history[self.shown][1]):
+        if not self.reloading and idx != self.shown and self.last_page is not None and self.shown >= 0 \
+                and same_document(norm(self.history[idx][1]), norm(self.history[self.shown][1])):
             self.shown = idx        # another fragment of the document shown
-            self.present(self.last_page, time.monotonic())
+            self.show_fragment()
             return
         self.request(idx, new=False)
 
@@ -209,15 +190,15 @@ class BrowseSession(Session):
                 page = message_page(self.fonts_db(), self.face_info, f"error:{self.next_key()}",
                                     self.vw, "The page could not be loaded",
                                     [self.history[idx][1], res.error])
-                self.last_page = None
             else:
                 page = res.page
                 self.history[idx] = (res.url, res.url)      # the effective URL
-                self.last_page = page
             self.at = self.shown = idx
             self.shown_size = res.size if not res.error else (self.vw, self.vh)
             self.links = getattr(page, "links", {})
             self.present(page, job["t0"])
+            if res.error:
+                self.last_page = None   # an error page has no fragments: a link to one loads
 
     def poll(self, timeout):
         """Waits for the client or for the worker's results."""
@@ -250,12 +231,6 @@ class BrowseSession(Session):
             from browsing.fonts import Fonts
             cls._fonts = Fonts()
         return cls._fonts
-
-
-def norm(url):
-    """A URL for comparison: lower-case scheme and host, "/" for an empty path."""
-    p = urlsplit(url)
-    return urlunsplit((p.scheme.lower(), p.netloc.lower(), p.path or "/", p.query, p.fragment))
 
 
 def main():

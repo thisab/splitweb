@@ -4,7 +4,7 @@ Usage:
   python3 tools/synthetic/check.py [--host 127.0.0.1] [--port 8091] [--format rgb555]
          [--max-message N] [--image-cache N] [--document-budget N] [--viewport WxH]
          [--no-sticky] [--no-stretch] [--faces 1,2,...]
-         [--no-downloads] [--credit N] [--max-size N] ACTION...
+         [--no-downloads] [--no-scroll] [--credit N] [--max-size N] ACTION...
 
 Actions: go:URL, back, resize:WxH, click:X,Y[,LAYER] (document coordinates, pixels),
 ping:TOKEN, forward, reload, stop, wait:SECONDS (read what arrives
@@ -12,13 +12,16 @@ meanwhile), and dl:URL[,MODE] which navigates to a download address and answers 
 MODE accept (default; credit after every frame, as for data written), reject, ignore
 (leave the offer unanswered), cancel@N
 (cancel after N bytes), or stall@N (stop granting credit after N bytes, then cancel).
-After go, back, forward, reload, resize and click the client waits for END_DOCUMENT or
-ERROR; after dl for DOWNLOAD_END or ERROR. stop waits for nothing, and so does any action
+After go, back, forward, reload, resize and click the client waits for END_DOCUMENT,
+ERROR or a SCROLL_TO FRAGMENT (the answer to a fragment of the document shown, when
+SCROLL_POSITION is enabled; --no-scroll does not offer it); after dl for DOWNLOAD_END or
+ERROR. Each SCROLL_TO is printed with what the reference says about it and the position
+a client of the declared viewport scrolls to (clamped, device pixels). stop waits for nothing, and so does any action
 written with a leading "_" (_forward, for a message the server must ignore: follow it with
 ping or wait to see that nothing arrives). _dl starts a download without waiting for its
 end, so that documents can be requested while it runs; dlend then waits for that end.
 
-The client sends its preamble (protocol 0.1) and HELLO at once, without waiting for the
+The client sends its preamble (protocol 0.2) and HELLO at once, without waiting for the
 server's preamble (PROTOCOL.md 6.4). A refusal (status 1 or 2) is printed with its reason
 and ends the check with exit status 2.
 
@@ -78,6 +81,7 @@ def main():
     ap.add_argument("--no-stretch", action="store_true")
     ap.add_argument("--faces", default=",".join(str(i) for i in range(1, 13)))
     ap.add_argument("--no-downloads", action="store_true")
+    ap.add_argument("--no-scroll", action="store_true", help="do not offer SCROLL_POSITION")
     ap.add_argument("--credit", type=int, default=16384, help="initial download credit")
     ap.add_argument("--max-size", type=int, default=P.U64_MAX)
     ap.add_argument("actions", nargs="+")
@@ -86,7 +90,7 @@ def main():
     fmt = FMT[a.format]
     faces = [int(x) for x in a.faces.split(",") if x]
     feats = [f for f, off in ((P.F_STICKY, a.no_sticky), (P.F_STRETCH, a.no_stretch),
-                              (P.F_DOWNLOADS, a.no_downloads)) if not off]
+                              (P.F_DOWNLOADS, a.no_downloads), (P.F_SCROLL, a.no_scroll)) if not off]
     tl = [P.encode_tlv(P.T_VIEWPORT, {"width": vw, "height": vh}),
           P.encode_tlv(P.T_PIXEL_FORMATS, {"formats": [fmt]}),
           P.encode_tlv(P.T_CHARSETS, {"charsets": [1]}),
@@ -133,7 +137,7 @@ def main():
     # length of the session or of a download.
     sess = P.Session("s2c", preamble=True, max_message=a.max_message, image_cache=a.image_cache,
                      document_budget=a.document_budget, palette=256,
-                     faces={f: (True, {}) for f in faces}, viewport=None, offered=feats)
+                     faces={f: (True, {}) for f in faces}, viewport=(vw, vh), offered=feats)
     dec = P.StreamDecoder(sess)
     pending = deque(dec.feed(pre))
     count = {"bytes": len(pre), "frames": 0, "problems": 0}
@@ -247,9 +251,21 @@ def main():
                       f"{msg['height'] / 64:.0f} flags {msg['flags']} cost {msg['cost']}")
             if op == P.ERROR:
                 print(f"  ERROR {msg['code']}: {msg['message'].decode()}")
+            if op == P.SCROLL_TO:
+                note = next((n for n in f.notes if n.startswith("scroll:")), "")
+                print(f"  SCROLL_TO {P.SCROLL_REASONS.get(msg['reason'], msg['reason'])} revision "
+                      f"{msg['revision']} {msg['x'] / 64:g},{msg['y'] / 64:g}"
+                      f"{' URL_ONLY' if msg['flags'] & P.SCROLL_URL_ONLY else ''}"
+                      f"{' ' + msg['url'].decode('ascii', 'replace') if msg['url'] else ''}: {note[8:]}")
+                if msg["reason"] == 1:
+                    print(f"  position {dec.checker.position}")
+                    if P.SCROLL_TO in stop:
+                        return op
+            if op == P.END_DOCUMENT:
+                print(f"  position {dec.checker.position}")
             if op in (P.DOWNLOAD_OFFER, P.DOWNLOAD_DATA, P.DOWNLOAD_END):
                 on_download(op, msg)
-            if op in stop:
+            if op in stop and op != P.SCROLL_TO:   # SCROLL_TO: only a FRAGMENT answers (above)
                 return op
             if deadline and time.monotonic() > deadline:
                 return None
@@ -268,6 +284,7 @@ def main():
             elif kind == "resize":
                 w, h = (int(x) for x in arg.split("x"))
                 s.sendall(P.encode_frame({"op": P.RESIZE, "width": w, "height": h}))
+                sess.viewport = (w, h)
             elif kind == "click":
                 v = [float(x) for x in arg.split(",")]
                 s.sendall(P.encode_frame({"op": P.CLICK, "revision": revision,
@@ -311,7 +328,7 @@ def main():
             else:
                 raise SystemExit(f"unknown action {act!r}")
             if not nowait:
-                frames_until({P.END_DOCUMENT, P.ERROR})
+                frames_until({P.END_DOCUMENT, P.ERROR, P.SCROLL_TO})
     except Closed as e:
         print(f"  {e}")
     s.close()

@@ -5,7 +5,7 @@ Usage:
          [--ping-interval S] [--write-chunk N] [--write-delay MS] [--max-sessions N]
          [--offer-timeout S]
 
-It speaks protocol 0.1, and only 0.1 (PROTOCOL.md 6.2), over the development plaintext channel only (PROTOCOL.md 6.1),
+It speaks protocol 0.2, and only 0.2 (PROTOCOL.md 6.2), over the development plaintext channel only (PROTOCOL.md 6.1),
 which must be selected explicitly with --plaintext. It listens on 127.0.0.1:8091 unless
 --host and --port say otherwise. 127.0.0.1 is reachable from this machine only: clients
 on other machines need --host set to an address of this host that they can reach (on an
@@ -17,6 +17,8 @@ synthetic pages below, built for each session from what the client negotiated.
 
 Pages (one document each):
   http://scene.invalid/page            the synthetic web page (S09)
+  http://scene.invalid/sections        five sections with fragment targets #s1..#s5 and
+                                       #end, and links to them, to #top and to #missing
   http://scene.invalid/rects, text, layers, tall, images-rgb555, images-pal8,
                       images-rgb888    the rendering scenes (images in the session's
                                        pixel format, whatever the name says)
@@ -26,7 +28,10 @@ Pages (one document each):
                                        then the connection is closed
 
 Addresses without a scheme are looked up with https://, then http:// (D-085); a query
-or fragment that names no page of its own is kept in the announced URL. The server
+or fragment that names no page of its own is kept in the announced URL. With
+SCROLL_POSITION (D-115), a page opened with a fragment that has a target starts there
+(INITIAL), and a link, address, BACK or FORWARD to another fragment of the document shown
+scrolls to it (FRAGMENT) instead of sending the document again. The server
 keeps the session's history (NAVIGATE and followed links push, BACK pops), answers
 CLICK by hit-testing the regions it sent, and RESIZE by sending the current page again.
 
@@ -83,6 +88,7 @@ DL_PREFIX = "http://download.invalid/"
 DL_CHUNK = 8192
 SCENES = {
     "http://scene.invalid/page": lambda s: GS.scene_page(s=s),
+    "http://scene.invalid/sections": lambda s: GS.scene_sections(s=s),
     "http://scene.invalid/rects": lambda s: GS.scene_rects(GS.Shots(), s=s),
     "http://scene.invalid/text": lambda s: GS.scene_text(GS.Shots(), s=s),
     "http://scene.invalid/layers": lambda s: GS.scene_layers(GS.Shots(), s=s),
@@ -122,7 +128,8 @@ class Recorder:
             o["paint_order"] = i
             o.setdefault("header_flags", 1 if o.get("clip") else 0)
             o.setdefault("clip", None)
-        self.page = Page(url.decode("ascii"), title, GS.px(w), GS.px(h), bg, self.fonts, self.images, objs)
+        self.page = Page(url.decode("ascii"), title, GS.px(w), GS.px(h), bg, self.fonts, self.images, objs,
+                         getattr(self, "anchors", None))
 
 
 class Capture(GW.Gen):
@@ -240,7 +247,7 @@ def download_for(url):
 class SyntheticSession(Session):
     """The synthetic pages, downloads and test pages over the shared session (D-091)."""
 
-    PEER_NAME = b"splitweb-synthetic 0.1"
+    PEER_NAME = b"splitweb-synthetic 0.2"
 
     def resolve(self, typed):
         return resolve(typed)

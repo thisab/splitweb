@@ -20,7 +20,7 @@ import traceback
 import zlib
 from collections import OrderedDict
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import unquote, urldefrag, urljoin, urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "refclient"))
@@ -30,8 +30,8 @@ SERVER_MAX_MESSAGE = 65536
 CHARSET = 1                                  # windows-1252
 FORMATS = {P.PAL8: "pal8", P.RGB555: "rgb555", P.RGB565: "rgb565", P.RGB888: "rgb888"}
 # The features this server implements and enables when offered (5.9, 5.10). The navigation
-# controls need no feature; SCROLL_POSITION and the masks are specified, not implemented.
-FEATURES = {P.F_STICKY, P.F_STRETCH, P.F_DOWNLOADS}
+# controls need no feature; the masks are specified, not implemented.
+FEATURES = {P.F_STICKY, P.F_STRETCH, P.F_DOWNLOADS, P.F_SCROLL}
 DL_CHUNK = 8192
 U32_MAX = 0xFFFFFFFF
 DOC_OPS = {P.RECT, P.TEXT, P.DRAW_IMAGE, P.INTERACTIVE_REGION, P.LAYER}
@@ -48,11 +48,38 @@ def log(sid, text):
 class Page:
     """One document, independent of any session: page-local font and image ids."""
 
-    def __init__(self, url, title, w, h, bg, fonts, images, objects):
+    def __init__(self, url, title, w, h, bg, fonts, images, objects, anchors=None):
         self.url, self.title, self.w, self.h, self.bg = url, title, w, h, bg
         self.fonts = fonts      # local id -> (face, size fx, strike, decoration)
         self.images = images    # local id -> (width, height, data in the page's format)
         self.objects = objects  # object dicts in paint order, local ids
+        self.anchors = anchors or {}    # fragment name -> (x, y) fx of its target (D-115)
+
+
+def same_document(a, b):
+    """Two URLs that differ at most in their fragment."""
+    return bool(a and b) and urldefrag(a)[0] == urldefrag(b)[0]
+
+
+def norm(url):
+    """A URL for comparison: lower-case scheme and host, "/" for an empty path."""
+    p = urlsplit(url)
+    return urlunsplit((p.scheme.lower(), p.netloc.lower(), p.path or "/", p.query, p.fragment))
+
+
+def fragment_target(page, url):
+    """The (x, y) fx a URL's fragment scrolls to in page (D-115): the element with that id
+    (as written, then percent-decoded), "top" or an empty fragment for the top; None
+    when the URL has no fragment or the fragment names nothing."""
+    if "#" not in url:
+        return None
+    frag = url.split("#", 1)[1]
+    for name in (frag, unquote(frag)):
+        if name in page.anchors:
+            return page.anchors[name]
+    if frag == "" or unquote(frag).lower() == "top":
+        return (0, 0)
+    return None
 
 
 def encode_pixels(w, h, pixel, fmt, palette):
@@ -155,6 +182,7 @@ class Session:
         self.history, self.at = [], -1
         self.sent = None                # (revision, objects sent) of the last document
         self.shown = -1                 # history entry of the last document sent
+        self.last_page = None           # the Page of the last document sent, for fragments
         self.pending = None             # (deadline, entry) of a page still loading
         self.dl = None                  # the open download
         self.dl_last = 0
@@ -352,11 +380,54 @@ class Session:
         if self.is_download(r[0]):
             self.offer(r[1])
             return
+        if self.fragment_of_shown(r):
+            return
         self.abandon()
         del self.history[self.at + 1:]
         self.history.append(r)
         self.at = len(self.history) - 1
         self.open_entry(r)
+
+    # fragments of the document shown (D-094, D-115)
+    def fragment_of_shown(self, r):
+        """A link or address to a fragment of the document shown: a new history entry
+        without a new load. Returns False when r is another document."""
+        if self.shown < 0 or self.last_page is None or "#" not in r[1]:
+            return False
+        current = self.history[self.shown][1]
+        if not same_document(norm(r[1]), norm(current)):
+            return False
+        self.abandon()
+        if norm(r[1]) == norm(current):
+            log(self.sid, f"{r[1]}: the fragment shown, scrolled to again")
+            if P.F_SCROLL in self.features:
+                self.scroll_to_fragment()
+            return True
+        del self.history[self.shown + 1:]
+        self.history.append(r)
+        self.at = self.shown = len(self.history) - 1
+        self.show_fragment()
+        return True
+
+    def show_fragment(self):
+        """The entry self.shown is another fragment of the document shown: with
+        SCROLL_POSITION a FRAGMENT, else the same page again as a new document."""
+        if P.F_SCROLL in self.features:
+            self.scroll_to_fragment()
+        else:
+            log(self.sid, f"{self.history[self.shown][1]}: fragment of the document shown, sent again "
+                          f"(the client did not enable SCROLL_POSITION)")
+            self.present(self.last_page, time.monotonic())
+
+    def scroll_to_fragment(self):
+        url = self.history[self.shown][1]
+        t = fragment_target(self.last_page, url)
+        x, y = t if t else (0, 0)
+        self.send(self.frame({"op": P.SCROLL_TO, "revision": self.sent[0], "x": x, "y": y,
+                              "reason": 1, "flags": 0 if t else P.SCROLL_URL_ONLY,
+                              "url": url.encode("ascii", "replace")[:P.SCROLL_URL_MAX]}))
+        log(self.sid, f"SCROLL_TO FRAGMENT {url}: " + (f"{x / 64:.0f},{y / 64:.0f}" if t else
+                                                        "no target, address only"))
 
     def abandon(self):
         """Abandons a page still loading: it never became the current entry."""
@@ -527,6 +598,11 @@ class Session:
 
     # documents
     def show(self):
+        if self.at != self.shown and self.shown >= 0 and self.last_page is not None \
+                and same_document(norm(self.history[self.at][1]), norm(self.history[self.shown][1])):
+            self.shown = self.at        # BACK or FORWARD to another fragment of the document shown
+            self.show_fragment()
+            return
         url = self.history[self.at][0]
         self.shown = self.at
         t0 = time.monotonic()
@@ -542,6 +618,7 @@ class Session:
         data = b"".join(frames)
         self.deliver(url, data)
         self.sent = (self.revision, objs)
+        self.last_page = page
         log(self.sid, f"document {self.revision} {announced}: {len(objs)} objects, {len(data)} bytes, "
                       f"{st}, {int((time.monotonic() - t0) * 1000)} ms")
 
@@ -659,7 +736,13 @@ class Session:
                             "url": announced.encode("ascii", "replace"), "title": page.title})
         end = self.frame({"op": P.END_DOCUMENT, "revision": self.revision, "object_count": len(objs),
                           "build_ms": 0})
-        return [begin] + frames + fonts_new + [e for _, e in out] + [end], objs, st
+        initial = []
+        t = fragment_target(page, announced) if P.F_SCROLL in self.features else None
+        if t and t != (0, 0):
+            initial = [self.frame({"op": P.SCROLL_TO, "revision": self.revision, "x": t[0], "y": t[1],
+                                   "reason": 0, "flags": 0, "url": b""})]
+            st["initial"] = f"{t[0] / 64:.0f},{t[1] / 64:.0f}"
+        return [begin] + frames + fonts_new + [e for _, e in out] + initial + [end], objs, st
 
     def frame_or_none(self, o):
         b = P.encode_frame(o)

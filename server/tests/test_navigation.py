@@ -1,5 +1,7 @@
 """Phase 2 end to end (D-094): links, history, redirects, fragments, failed loads and STOP,
-through server/browse.py and the reference checker (0 problems). Local pages only
+through server/browse.py and the reference checker (0 problems). The client does not
+offer SCROLL_POSITION here, so a fragment of the document shown comes as a new document
+(D-115; test_scroll covers the feature). Local pages only
 (tests/pagesrv.py); needs the Chromium sandbox (no ulimit -v). Run from server/."""
 import os
 import re
@@ -44,7 +46,8 @@ class NavigationTest(unittest.TestCase):
                        "resize:800x500", "back", "click:20,20"]
             t0 = time.monotonic()
             r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "synthetic", "check.py"),
-                                "--port", str(sp)] + actions, capture_output=True, text=True, timeout=240)
+                                "--port", str(sp), "--no-scroll"] + actions,
+                               capture_output=True, text=True, timeout=240)
             elapsed = time.monotonic() - t0
             out = r.stdout + r.stderr
             self.assertIn(" 0 problems", out, out[-3000:])
@@ -69,7 +72,7 @@ class NavigationTest(unittest.TestCase):
             log = start + srv.communicate(timeout=30)[0]
             web.shutdown()
         self.assertIn("STOP: abandoned", log)
-        self.assertIn("fragment of the document shown, not reloaded", log)
+        self.assertIn("fragment of the document shown, sent again", log)
         self.assertIn("the address shown, reloaded", log)
         self.assertNotIn("slow page", log)
         self.assertNotIn("internal error", log)

@@ -296,6 +296,33 @@ def capture(page, cdp, full_shot=False):
             "revealed": revealed, "title": page.title(), "url": page.url}, t
 
 
+ANCHOR_SCAN = 64     # nodes after a target without a box searched for one
+
+
+def fragment_targets(names, attrs, strings, layout_of, bounds):
+    """{fragment name: (x, y) fx} for the elements a URL fragment can name (D-115): the
+    first element with an id, else the first <a> with a name, in document order. The
+    position is the top of the element's first layout box (an element without one, such
+    as an empty inline element, takes the next box in document order). The horizontal
+    position is 0: a document is never wider than the client's viewport."""
+    ids, named = {}, {}
+    for n, a in enumerate(attrs):
+        for i in range(0, len(a) - 1, 2):
+            k = strings[a[i]].lower()
+            if k == "id" or (k == "name" and n < len(names) and names[n] == "A"):
+                v = strings[a[i + 1]]
+                d = ids if k == "id" else named
+                if v and v not in d:
+                    d[v] = n
+    out = {}
+    for d in (named, ids):          # ids take precedence
+        for v, n in d.items():
+            m = next((m for m in range(n, min(n + ANCHOR_SCAN, len(names))) if m in layout_of), None)
+            if m is not None:
+                out[v] = (0, fx(max(0.0, bounds[layout_of[m]][1])))
+    return out
+
+
 class Converter:
     def __init__(self, fonts, face_info, fmt, palette, image_budget=None):
         """image_budget: bytes of image cost (PROTOCOL.md 4.3) the bitmaps of one page may
@@ -828,8 +855,10 @@ class Converter:
         for i, o in enumerate(out):
             o["object_id"], o["paint_order"] = i + 1, i
         title = (cap.get("title") or "").encode("cp1252", "replace")[:255]
+        anchors = fragment_targets(names, attrs, strings, layout_of, lay["bounds"])
+        st["anchors"] = len(anchors)
         page = Page(announced, title, fx(max(doc_w, 1)), fx(max(doc_h, 1)), bg, fonts,
-                    self.images, out)
+                    self.images, out, anchors)
         page.links = links      # target_node -> full URL, for CLICK
         return page, st
 

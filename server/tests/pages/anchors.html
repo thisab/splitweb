@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Fragment targets</title>
+<style>
+body { margin: 0; font: 16px "Liberation Sans", Arial, sans-serif; height: 3000px; position: relative; }
+.at { position: absolute; }
+p { margin: 0; }
+</style></head>
+<body>
+<a class="at" style="left:10px;top:10px" href="#deep">To the id far down</a>
+<a class="at" style="left:10px;top:40px" href="#named">To the named anchor</a>
+<a class="at" style="left:10px;top:70px" href="#empty">To the empty element</a>
+<a class="at" style="left:10px;top:100px" href="#caf%C3%A9">To the encoded id</a>
+<a class="at" style="left:10px;top:130px" href="#missing">To a missing target</a>
+<a class="at" style="left:10px;top:160px" href="#end">To the end</a>
+<a class="at" style="left:300px;top:10px" href="text.html">Another page</a>
+<p class="at" style="left:10px;top:900px" id="deep">The element with id deep.</p>
+<div class="at" style="left:10px;top:1300px"><a name="named"></a>After the named anchor.</div>
+<p class="at" style="left:10px;top:1700px"><span id="empty"></span>After an empty span.</p>
+<p class="at" style="left:10px;top:2100px" id="café">The element with an encoded id.</p>
+<p class="at" style="left:10px;top:2950px" id="end">The end.</p>
+<p class="at" style="left:400px;top:900px" id="deep">A second element with id deep (not the target).</p>
+</body></html>
