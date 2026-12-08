@@ -39,6 +39,10 @@ position is part of the same 1.2 candidate.
   - the Wikipedia Intel 80486 article
 
   Live content differs between loads.
+- **Added to the live corpus** after the 2.5e manual tests (§5):
+  - www.noemamag.com/intellectual-debt-after-generative-ai/
+  - github.com/openai/math/blob/main/lean/OAI/Geometry/SmoothPoincare.lean
+  - katex.org/docs/supported
 - **Hardware:** no new hardware runs. For Hacker News, the client's screenshot from the
   phase 1 hardware run was used.
 
@@ -512,3 +516,152 @@ MASK_STUDY.md §10–12).
 
 Checkpoint 3.4 itself (specification, extraction pass, client integration) is not
 started. The protocol extension is not implemented.
+
+## 5. Manual acceptance findings after 2.5e (2026-12-07)
+
+Observations from the operator's manual browsing tests, with the display depth of each,
+then the host investigation. The investigation used `compare.py` (now with
+`--color-scheme`), the browsing server with the scripted client, and replays through
+libsplitweb. There were no hardware runs.
+
+| Page | Display | Observation |
+|---|---|---|
+| g1.globo.com | 256 colours | significant visual improvement (the 2.5e palette) |
+| Noema article | 24 bits | page title right, navigation completed, content completely blank |
+| GitHub `SmoothPoincare.lean` | 24 bits | white background, only a few isolated characters |
+| KaTeX supported functions | 24 bits | ordinary text readable; incomplete expressions, missing characters, detached accents, apparently empty table cells |
+
+**Not related to 2.5e.** At 24 bits the palette code of 2.5e is inactive; the client
+offers RGB888 there.
+
+### 5.1 Colour scheme
+
+- Chromium's context was already light by default (`prefers-color-scheme: light`). It is
+  now stated explicitly for the Splitweb context only (D-111).
+- **Under `dark`:**
+  - Noema and KaTeX do not change.
+  - GitHub switches to its dark theme. It converts correctly, with its own dark
+    backgrounds and light text (1000x600, light and dark compared).
+- **Dark mode is not the cause** of any of the three failures.
+- The fixture `server/tests/pages/dark.html`, a page with its own dark background, keeps
+  its colours (host test `test_color_scheme`).
+
+### 5.2 GitHub: `content-visibility: auto` (server extraction; cause established)
+
+- GitHub's code view sets `content-visibility: auto` on four elements.
+- Chromium skips painting such content while it is off-screen. At 640x400 the code
+  starts at y=408, below the viewport. Chromium's own full-page capture, and therefore
+  the server's capture, has a blank code area: 0 dark pixels in the code band.
+- **Paint order.** DOMSnapshot gives skipped content paint order 0. Its text (265 TEXT
+  objects) and its glyph bitmaps are therefore ordered first, then covered by the white
+  `BODY` and code-section rectangles.
+  - The stream is correct as a protocol message: RGB888, 50 934 bytes, 0 problems; the
+    libsplitweb replay is clean.
+  - It faithfully describes a blank page.
+- **At 1000x600** the code starts inside the viewport and converts completely.
+- **The isolated characters** the client showed were not identified. The 640x400
+  stream has some text ordered after the section (for example a narrow "File metadata
+  and controls" heading), which is consistent with the observation.
+- **Window size and colour format.** The result depends on the window size, not on the
+  colour format.
+- **Host test with a stylesheet override** (`content-visibility: visible`):
+  - code band 0 → 47 612 dark pixels;
+  - page height 2 882 → 2 102 px (the placeholder sizes go away).
+- **Proposed correction P1 (not implemented).** Before the capture:
+  - set `content-visibility: visible` inline on each element whose computed value is
+    `auto`;
+  - leave `hidden`, which is deliberate hiding, unchanged;
+  - settle again.
+
+  It belongs in the capture step of the worker. A fixture page and a host test go
+  with it.
+- **Separate observation, not investigated:** at 1000x600, lines 39–57 of the same file
+  show misplaced or substituted glyphs, for example `∀` drawn as `'` and runs of `ℝ`
+  shifted. This is the glyph path of 3.3.
+
+### 5.3 Noema (not reproduced on the host)
+
+- **Host conversion.** Light and dark, at 640x400 and 1000x600: it matches Chromium. The
+  article text is black and grey on white.
+- **Full sessions** through the browsing server with the scripted client:
+
+  | Format | Bytes | Frames | Problems |
+  |---|---|---|---|
+  | RGB888 | 3 242 008 | 998 | 0 |
+  | PAL8 | 1 449 630 | 946 | 0 |
+
+- **Replay** through libsplitweb with the client's default 8 MiB profile: no document,
+  cache or memory overflow.
+- **Images at RGB888:** about 3.03 MB of the 3 MiB image cache:
+  - the 602x754 hero image;
+  - three 640x426 photographs.
+- **Ruled out on the page side:**
+  - no `content-visibility`;
+  - no opacity fade on the article (only a collapsed header part at opacity 0);
+  - no unparsed colour;
+  - no layer over the article.
+- **Remaining suspects, not established:**
+  - the Win32 client with large RGB888 images near the cache limit;
+  - the window size during the test;
+  - a different variant of the page.
+- **Proposed next diagnostic (needs approval).** Ask the operator for the window size,
+  and the server's log lines of that session. Then capture the RGB888 stream as a
+  client fixture and open it in the client at 24 bits, collecting the log only.
+  - The stream is about 3.2 MB; at 640 px width it could be cut to the first part of
+    the document.
+  - On the Pentium 233 this needs explicit approval because of the storage
+    restriction.
+
+### 5.4 KaTeX (input for checkpoint 3.4; nothing implemented)
+
+The page is 640x26 870, with 20 490 elements and 969 KaTeX expressions, each with
+hidden MathML.
+- **Image budget, the main cause.** Glyph bitmaps are limited to `GLYPH_SHARE`, one
+  eighth of the client's image budget (about 393 KB of 3 MiB), allotted from the top of
+  the page. RGB888 costs 1.5 times RGB555 per pixel.
+
+  | | RGB555 | RGB888 |
+  |---|---|---|
+  | Bitmaps | 863 (glyph 762, svg 94, img 4, font 3) | 724 |
+  | Refused over budget | 175 | 314 |
+
+  - At RGB555 only about 0.47 MB of the 3 MiB cache is used: the limit is the glyph
+    share, not the cache.
+  - Refusals concentrate at 16 000–22 000 px.
+- **Font mapping.** KaTeX's own fonts are not mapped to client faces. Characters
+  outside windows-1252, or in a math face, go to glyph bitmaps (3.3). A refused
+  bitmap leaves `?` or nothing.
+- **HTML/CSS composition.** KaTeX builds each expression from absolutely aligned
+  pieces (vertical lists, negative margins, struts). The conversion keeps each piece's
+  box, so a piece that is present is in place.
+  - The top 3 000 px of the host conversion matched Chromium closely: accents, arrows,
+    delimiters.
+  - Where only some pieces of an expression get a bitmap, the expression is drawn
+    partially. This is the likely source of the detached accents, missing characters and
+    apparently empty table cells (a cell whose only content was refused).
+- **Hidden MathML.** The assistive MathML is clipped out and correctly skipped (4 790
+  text nodes). It is not a source of the defects.
+- **Clipping:** no defect found. SVG pieces (stretchy delimiters, radicals) are drawn
+  as `svg` bitmaps (94).
+
+**Input for 3.4:**
+- Rasterize each KaTeX expression as a whole when it has 2-D layout (§3.4), so that it
+  is complete or absent, never partial.
+- The 1.2 masks reduce its bytes (1-bpp is 1/24 of RGB888 per pixel).
+- Revisit the top-down glyph share for pages whose expressions exceed it.
+- Measure at RGB888, not only RGB555.
+
+### 5.5 Modern colour syntax and transparent text (server, minor)
+
+- **Modern colour syntax.** `parse_color` reads `rgb()` and `color(srgb …)` only.
+  Chromium serializes computed colours given in `oklch`, `oklab`, `lab`, `lch` or other
+  `color()` spaces in those spaces. Such text becomes black, and such fills and borders
+  are dropped. The fixture `dark.html` shows it (an `oklch()` card).
+  - None of Noema, GitHub, KaTeX or G1 uses them: a scan of computed `color`,
+    `background-color` and `border-top-color` found none.
+  - **Proposed correction P2 (not implemented):** convert these spaces to sRGB in
+    `parse_color` with the CSS Color 4 formulas, clamped, with unit tests.
+- **Transparent text.** Text whose colour has alpha 0 is blended over white and becomes
+  white text. In the corpus only GitHub's hidden code `textarea` has such text.
+  - **Proposed correction P3 (not implemented):** skip text whose colour alpha is 0, as
+    Chromium paints nothing.

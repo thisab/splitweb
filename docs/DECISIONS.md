@@ -3673,3 +3673,29 @@ compare.
   through GDI resolves to the nearest available colour, whether GDI remaps or not.
 - It costs about 21 ms and one GDI object per change while in the background.
 - Restoration is the existing verified foreground path.
+
+## D-111 · 2026-12-07 · Browsing server: light colour scheme stated for the browsing context
+
+**Context.** In manual tests at 24 bits, a Noema article and a GitHub source view came
+out blank. The colour scheme was examined first:
+- Chromium's context already reported `prefers-color-scheme: light` by default.
+- Under `dark`, GitHub switches to its dark theme and converts correctly.
+- The defects have other causes (`docs/m2/PHASE3_PLAN.md` §5).
+
+**Decision.**
+- The server's browser context is created with `color_scheme="light"`, a parameter of
+  `Browser` that defaults to light. This applies to that context only: no global system
+  or browser setting is changed.
+- Pages that set dark colours themselves keep them.
+- `compare.py` takes `--color-scheme light|dark` for comparisons.
+
+**Alternatives.**
+- **Leave Playwright's default:** light today, but not stated, so it could change with
+  a Playwright or Chromium update.
+- **Force light colours on every page** (overriding page colours): would break pages
+  designed with dark backgrounds.
+
+**Rationale.**
+- The client draws on a light window with a white default background, so a page's light
+  variant matches it.
+- Stating the scheme makes the server's behaviour independent of library defaults.

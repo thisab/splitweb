@@ -1588,3 +1588,17 @@ The production code is unchanged from the previous run; only the test helper cha
 The outliers were not investigated: they are single measurements on a machine with
 background activity, and no further benchmarks were authorized. Manual acceptance is
 pending.
+
+### Manual acceptance observations, 2026-12-07
+
+From the operator's manual browsing; not measurements.
+- **256 colours:** G1 shows a significant visual improvement.
+- **24 bits** (the palette code of 2.5e is inactive; the client offers RGB888), defects
+  on three pages:
+  - Noema: blank content;
+  - GitHub source view: blank code;
+  - KaTeX: incomplete expressions.
+- The host investigation is in `docs/m2/PHASE3_PLAN.md` §5. None is attributed to 2.5e:
+  - GitHub: a server extraction cause, established;
+  - KaTeX: the glyph image budget;
+  - Noema: not reproduced on the host.
