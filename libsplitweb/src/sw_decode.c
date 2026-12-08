@@ -15,8 +15,8 @@ enum {
     ST_BODY,       /* collecting a payload to decode                  */
     ST_IMGHDR,     /* IMAGE_DATA, DOWNLOAD_DATA: collecting the fields */
     ST_IMGDATA,    /* IMAGE_DATA, DOWNLOAD_DATA: passing data through  */
-    ST_SKIP,       /* unknown optional frame                          */
-    ST_DISCARD,    /* unknown critical or wrong-direction frame       */
+    ST_SKIP,       /* unknown platform-specific or experimental frame */
+    ST_DISCARD,    /* undefined, unimplemented or wrong-direction frame */
     ST_STOPPED     /* terminal                                        */
 };
 
@@ -30,7 +30,6 @@ void sw_params_default(sw_params *p)
     p->charset = SW_CS_WINDOWS_1252;
     p->pixel_format = SW_PF_PAL8;
     p->features = 0;
-    p->minor = 0;
     p->offered = SW_OFFERED_ANY;
     p->document_budget = 0;
     p->viewport_width = 0;
@@ -61,6 +60,7 @@ static sw_u8 sw_severity(sw_u16 code, const sw_u32 *v)
     case SW_P_SHORT:
     case SW_P_TLV_HEADER_TRUNC:
     case SW_P_TLV_OVERRUN:
+    case SW_P_UNIMPLEMENTED_MESSAGE:
         return SW_SEV_FATAL;
     case SW_P_UNKNOWN_STATUS:
     case SW_P_ERROR_UNKNOWN_CODE:
@@ -138,7 +138,6 @@ int sw_init(sw_decoder *d, const sw_allocator *mem, const sw_params *prm)
     d->charset = prm->charset;
     d->pixel_format = prm->pixel_format;
     d->features = prm->features;
-    d->minor = prm->minor;
     d->dl.max_size = sw_wide_max();
     d->expect_ack = prm->preamble ? 1 : 0;
     if (prm->reserve) {
@@ -235,11 +234,13 @@ static int sw_is_c2s(sw_u16 op)
     return op >= SW_OP_HELLO && op <= SW_OP_DOWNLOAD_CANCEL;
 }
 
-/* The feature a 1.1 message belongs to (7.1), or 0. */
+/* The feature a message belongs to (7.1), or 0. */
 static sw_u16 sw_feature_of(sw_u16 op)
 {
-    if (op >= SW_OP_FORWARD && op <= SW_OP_STOP)
-        return SW_FEAT_NAVIGATION_CONTROLS;
+    if (op == SW_OP_SCROLL_TO)
+        return SW_FEAT_SCROLL_POSITION;
+    if (op == SW_OP_DRAW_MASK)
+        return SW_FEAT_MASKS;
     if ((op >= SW_OP_DOWNLOAD_ACCEPT && op <= SW_OP_DOWNLOAD_CANCEL)
         || (op >= SW_OP_DOWNLOAD_OFFER && op <= SW_OP_DOWNLOAD_END))
         return SW_FEAT_DOWNLOADS;
@@ -544,8 +545,11 @@ static void sw_check_hello_ack(sw_decoder *d)
             FRAME_P1(d, SW_P_TLV_INVALID_TYPE, type);
             continue;
         }
-        if (type > SW_TLV_FEATURES)
-            continue;
+        if (type > SW_TLV_FEATURES) {
+            if (type < 0x7000)
+                FRAME_P1(d, SW_P_TLV_UNDEFINED, type);   /* 5.1 */
+            continue;                                  /* platform, experimental */
+        }
         if ((seen & (1U << type)) && type != SW_TLV_FONT)
             FRAME_P1(d, SW_P_TLV_REPEATED, type);
         seen = (sw_u16)(seen | (1U << type));
@@ -556,6 +560,8 @@ static void sw_check_hello_ack(sw_decoder *d)
             sw_emit(d, &err);
             continue;
         }
+        if (val.extra)
+            FRAME_P2(d, SW_P_TLV_EXTRA, type, val.extra);
         if (type == SW_TLV_FEATURES) {
             feat = val;
             have_features = 1;
@@ -570,18 +576,29 @@ static void sw_check_hello_ack(sw_decoder *d)
     if (!sw_format_bpp(a->pixel_format))
         FRAME_P1(d, SW_P_ACK_PIXEL_FORMAT, a->pixel_format);
     if (have_features) {
+        sw_u16 listed = 0;
         for (i = 0; i < feat.u.features.count; i++) {
             sw_u16 x = sw_get_u16(feat.u.features.raw + 2 * i);
-            if (x >= 1 && x <= SW_FEAT_LAST) {
-                sw_u8 defined = (sw_u8)(x >= SW_FEAT_NAVIGATION_CONTROLS ? 1 : 0);
-                if (defined > d->minor)
-                    sw_report(d, SW_SCOPE_FRAME, SW_P_FEATURE_LATER, x, defined, d->minor, 0);
-                else if (!(d->prm.offered & SW_FEATURE_BIT(x)))
+            /* Repeats are detected for ids 1-16, the ones a bit set can hold: other
+               ids are reserved, platform-specific or experimental and never enabled. */
+            if (x >= 1 && x <= 16) {
+                if (listed & SW_FEATURE_BIT(x)) {
+                    FRAME_P1(d, SW_P_FEATURE_REPEATED, x);
+                    continue;
+                }
+                listed = (sw_u16)(listed | SW_FEATURE_BIT(x));
+            }
+            if (x >= 1 && x <= SW_FEAT_LAST && x != 6) {
+                if (!(d->prm.offered & SW_FEATURE_BIT(x)))
                     FRAME_P1(d, SW_P_FEATURE_NOT_OFFERED, x);
                 else
                     features = (sw_u16)(features | SW_FEATURE_BIT(x));
             } else if (x < 0x7000 || x == 0xFFFF)
                 FRAME_P1(d, SW_P_FEATURE_RANGE, x);   /* reserved or invalid */
+        }
+        if ((listed & SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP)) && !(listed & SW_FEATURE_BIT(SW_FEAT_MASKS))) {
+            FRAME_P2(d, SW_P_FEATURE_REQUIRES, SW_FEAT_MASKS_2BPP, SW_FEAT_MASKS);
+            features = (sw_u16)(features & ~SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP));
         }
     }
     d->charset = a->charset;
@@ -1124,13 +1141,12 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
                 d->hdr_have = 0;
                 break;
             }
-            if (d->pre.major != SW_VERSION_MAJOR || d->pre.minor > d->prm.minor) {
+            if (d->pre.major != SW_VERSION_MAJOR || d->pre.minor != SW_VERSION_MINOR) {
                 sw_report(d, SW_SCOPE_STREAM, SW_P_VERSION_NOT_OFFERED,
                           d->pre.major, d->pre.minor, 0, 0);
                 ev = sw_stop(d, SW_STOP_PREAMBLE, SW_P_VERSION_NOT_OFFERED, 0, 0, 0);
                 break;
             }
-            d->minor = d->pre.minor;
             d->state = ST_HEADER;
             ev = SW_EV_PREAMBLE;
             break;
@@ -1234,7 +1250,7 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
                 d->state = ST_IMGHDR;
             else if (sw_is_s2c(d->op))
                 d->state = ST_BODY;
-            else if (sw_is_c2s(d->op) || !(d->op & SW_OPTIONAL_BIT))
+            else if (d->op < SW_PLATFORM_OPS)   /* 7.1: only 0xF000-0xFFFF are skipped */
                 d->state = ST_DISCARD;
             else
                 d->state = ST_SKIP;
@@ -1356,7 +1372,11 @@ int sw_feed(sw_decoder *d, const sw_u8 *in, sw_size len, sw_size *used)
                     ev = SW_EV_SKIPPED;
                 break;
             }
-            if (sw_is_c2s(d->op)) {
+            if (d->op == SW_OP_SCROLL_TO || d->op == SW_OP_DRAW_MASK) {
+                FRAME_P2(d, SW_P_UNIMPLEMENTED_MESSAGE, d->op, sw_feature_of(d->op));
+                ev = sw_stop(d, SW_STOP_PROTOCOL, SW_P_UNIMPLEMENTED_MESSAGE,
+                             SW_ERR_PROTOCOL_VIOLATION, d->op, 1);
+            } else if (sw_is_c2s(d->op)) {
                 FRAME_P1(d, SW_P_WRONG_DIRECTION, d->op);
                 ev = sw_stop(d, SW_STOP_PROTOCOL, SW_P_WRONG_DIRECTION,
                              SW_ERR_PROTOCOL_VIOLATION, d->op, 1);

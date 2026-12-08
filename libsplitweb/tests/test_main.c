@@ -1153,7 +1153,7 @@ static void test_encoders(void)
     unsigned long cap;
     int ok;
 
-    /* 01: preamble 1.0 and a full HELLO */
+    /* 01: preamble 0.1 and a full HELLO */
     fill_u16(tab_a, 0, 256, 0xFFFF);
     put16le(tab_a + 2 * 32, 284);              /* 4.4375 */
     put16le(tab_a + 2 * 65, 683);              /* 10.671875 */
@@ -1161,7 +1161,7 @@ static void test_encoders(void)
     put16le(tab_f + 2 * 32, 512);
     fill_u16(tab_f, 48, 10, 512);
     sw_w_init(&w, buf, sizeof(buf), 65536);
-    sw_enc_preamble(&w, 1, 0);
+    sw_enc_preamble(&w, SW_VERSION_MAJOR, SW_VERSION_MINOR);
     sw_w_frame_begin(&w, SW_OP_HELLO);
     sw_tlv_viewport(&w, 800, 600);
     sw_tlv_pixel_formats(&w, fmt01, 3);
@@ -1189,7 +1189,7 @@ static void test_encoders(void)
         sw_writer s;
         memset(small, 0xAA, sizeof(small));
         sw_w_init(&s, small, cap, 65536);
-        sw_enc_preamble(&s, 1, 0);
+        sw_enc_preamble(&s, SW_VERSION_MAJOR, SW_VERSION_MINOR);
         sw_w_frame_begin(&s, SW_OP_HELLO);
         sw_tlv_palette(&s, pal16, 16);
         sw_tlv_font_begin(&s, 1, 0, 1, 1, "Arial", 1);
@@ -1212,13 +1212,21 @@ static void test_encoders(void)
     sw_w_frame_end(&w);
     check_vector_bytes("04_", &w);
 
-    /* 05: a 1.3 client: a longer LIMITS, unknown and non-standard TLVs */
+    /* 05: a 0.2 preamble, then an empty HELLO frame */
     sw_w_init(&w, buf, sizeof(buf), 65536);
-    sw_enc_preamble(&w, 1, 3);
+    sw_enc_preamble(&w, 0, 2);
+    sw_w_frame_begin(&w, SW_OP_HELLO);
+    sw_w_frame_end(&w);
+    check_vector_bytes("05_", &w);
+
+    /* 25: a longer LIMITS, an undefined standard TLV, platform and experimental TLVs
+       (the encoder writes them; the receiver reports the first two) */
+    sw_w_init(&w, buf, sizeof(buf), 65536);
+    sw_enc_preamble(&w, SW_VERSION_MAJOR, SW_VERSION_MINOR);
     sw_w_frame_begin(&w, SW_OP_HELLO);
     sw_tlv_viewport(&w, 640, 480);
     sw_tlv_pixel_formats(&w, fmt05, 1);
-    sw_tlv_charsets(&w, cs05, 2);
+    sw_tlv_charsets(&w, cs05 + 1, 1);
     sw_w_tlv_begin(&w, SW_TLV_LIMITS);
     sw_w_u32(&w, 65536UL);
     sw_w_u32(&w, 1048576UL);
@@ -1233,9 +1241,8 @@ static void test_encoders(void)
     sw_w_tlv_end(&w);
     sw_w_tlv_begin(&w, 0x8001);
     sw_w_tlv_end(&w);
-    sw_tlv_features(&w, ft05, 2);
     sw_w_frame_end(&w);
-    check_vector_bytes("05_", &w);
+    check_vector_bytes("25_", &w);
 
     /* 14: requests after the handshake */
     sw_w_init(&w, buf, sizeof(buf), 65536);
@@ -1262,7 +1269,7 @@ static void test_encoders(void)
 
     /* 20: the malformed TLV list cannot be produced */
     sw_w_init(&w, buf, sizeof(buf), 65536);
-    sw_enc_preamble(&w, 1, 0);
+    sw_enc_preamble(&w, SW_VERSION_MAJOR, SW_VERSION_MINOR);
     sw_w_frame_begin(&w, SW_OP_HELLO);
     sw_tlv_list(&w, bad_tlv, 10);
     CHECK(sw_w_status(&w) == SW_W_STATE, "encoder: a valid TLV list is copied");
@@ -1432,7 +1439,7 @@ static int usage(void)
     return 2;
 }
 
-/* ------------------------------------------------------------- downloads (1.1) */
+/* ------------------------------------------------------------------ downloads */
 
 static unsigned long put_le(sw_u8 *b, unsigned long at, unsigned long v, int n)
 {
@@ -1494,7 +1501,6 @@ static void dl_params(sw_params *p, sw_u16 features)
     sw_params_default(p);
     p->preamble = 0;
     p->strict = 1;
-    p->minor = 1;
     p->features = features;
 }
 
@@ -1693,7 +1699,7 @@ static void test_downloads(void)
     CHECK(!r.fatal && d.dl.received.hi == 1 && d.dl.received.lo == 10, "offset above 2^32");
     sw_release(&d);
 
-    /* without the feature, and in a 1.0 session */
+    /* without the feature; then the version check (6.2: exact match) */
     at = put_offer(b, 0, 1, 0, 0);
     dl_params(&p, 0);
     sw_init(&d, &a, &p);
@@ -1701,16 +1707,23 @@ static void test_downloads(void)
           "feature: an offer without DOWNLOADS stops the decoder");
     sw_release(&d);
     {
-        static const sw_u8 pre11[8] = { 'S', 'P', 'W', 'B', 1, 1, 0, 0 };
-        sw_params_default(&p);
-        sw_init(&d, &a, &p);                          /* minor 0 offered */
-        CHECK(sw_feed(&d, pre11, 8, &used) == SW_EV_FATAL
-              && d.fatal.problem == SW_P_VERSION_NOT_OFFERED, "version: 1.1 not offered");
-        sw_release(&d);
-        p.minor = 1;
-        sw_init(&d, &a, &p);
-        CHECK(sw_feed(&d, pre11, 8, &used) == SW_EV_PREAMBLE && d.minor == 1, "version: 1.1");
-        sw_release(&d);
+        static const sw_u8 vers[5][2] = { { 0, 1 }, { 0, 0 }, { 0, 2 }, { 1, 0 }, { 1, 1 } };
+        sw_u8 pre[8] = { 'S', 'P', 'W', 'B', 0, 0, 0, 0 };
+        int k, ok = 1;
+        for (k = 0; k < 5; k++) {
+            int want = vers[k][0] == SW_VERSION_MAJOR && vers[k][1] == SW_VERSION_MINOR;
+            int ev;
+            pre[4] = vers[k][0];
+            pre[5] = vers[k][1];
+            sw_params_default(&p);
+            sw_init(&d, &a, &p);
+            ev = sw_feed(&d, pre, 8, &used);
+            if (want ? ev != SW_EV_PREAMBLE
+                     : (ev != SW_EV_FATAL || d.fatal.problem != SW_P_VERSION_NOT_OFFERED))
+                ok = 0;
+            sw_release(&d);
+        }
+        CHECK(ok, "version: only the exact version is accepted");
     }
     CHECK(ta.live == 0 && ta.errors == 0, "downloads: no leak");
 
@@ -1795,7 +1808,7 @@ int main(int argc, char **argv)
     test_encoders();
     printf("encoders: c2s vectors byte for byte, ranges and limits\n");
     test_downloads();
-    printf("downloads (1.1): streaming, credit, races, version and feature negotiation\n");
+    printf("downloads: streaming, credit, races, exact version and feature negotiation\n");
     test_lifecycle();
     if (!quiet)
         measurements();

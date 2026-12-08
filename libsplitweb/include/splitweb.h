@@ -1,5 +1,5 @@
 /*
- * libsplitweb: portable C89 library for the Splitweb display protocol 1.1.
+ * libsplitweb: portable C89 library for the Splitweb display protocol 0.1.
  *
  * Milestone 2.5a: the decoder for the client's direction (server to client):
  * preamble, framing, field-by-field decoding of every message and capability,
@@ -60,12 +60,13 @@ typedef struct sw_wide {
 
 /* ------------------------------------------------------------- constants */
 
-#define SW_VERSION_MAJOR 1
+#define SW_VERSION_MAJOR 0
 #define SW_VERSION_MINOR 1
 #define SW_HEADER_SIZE 6
 #define SW_MIN_MAX_MESSAGE 8192UL
 #define SW_MAX_FONT_IDS 64
 #define SW_OPTIONAL_BIT 0x8000U
+#define SW_PLATFORM_OPS 0xF000U   /* 0xF000-0xFFFF: skipped if unknown (7.1) */
 
 /* Opcodes (section 7.3). */
 #define SW_OP_PING               0x0001U
@@ -90,7 +91,7 @@ typedef struct sw_wide {
 #define SW_OP_IMAGE_DATA         0x0403U
 #define SW_OP_FREE_IMAGE         0x0404U
 #define SW_OP_SEMANTIC_TEXT      0x8301U
-/* 1.1 (10.7, 10.8) */
+/* Navigation controls (10.7) and downloads (10.8) */
 #define SW_OP_FORWARD            0x0107U
 #define SW_OP_RELOAD             0x0108U
 #define SW_OP_STOP               0x0109U
@@ -100,6 +101,9 @@ typedef struct sw_wide {
 #define SW_OP_DOWNLOAD_OFFER     0x0205U
 #define SW_OP_DOWNLOAD_DATA      0x0206U
 #define SW_OP_DOWNLOAD_END       0x0207U
+/* Specified, not implemented (11.2): never valid, as their features are never enabled */
+#define SW_OP_SCROLL_TO          0x0208U
+#define SW_OP_DRAW_MASK          0x0306U
 
 /* Charsets (3.1), pixel formats (4.1), features (5.9), TLV types (5.1). */
 #define SW_CS_WINDOWS_1252 1
@@ -119,9 +123,13 @@ typedef struct sw_wide {
 #define SW_FEAT_IMAGE_STRETCH     3
 #define SW_FEAT_IMPLICIT_ADVANCES 4
 #define SW_FEAT_DEGRADED_TEXT     5
-#define SW_FEAT_NAVIGATION_CONTROLS 6   /* 1.1 */
-#define SW_FEAT_DOWNLOADS         7     /* 1.1 */
-#define SW_FEAT_LAST              7
+/* 6 is reserved (formerly NAVIGATION_CONTROLS) */
+#define SW_FEAT_DOWNLOADS         7
+/* specified, not implemented (11.2): never offered or enabled by this library's users */
+#define SW_FEAT_SCROLL_POSITION   8
+#define SW_FEAT_MASKS             9
+#define SW_FEAT_MASKS_2BPP        10  /* requires 9 */
+#define SW_FEAT_LAST              10
 /* Bit for a known feature id in sw_params.features. */
 #define SW_FEATURE_BIT(id) ((sw_u16)(1U << ((id) - 1)))
 
@@ -272,8 +280,12 @@ enum sw_problem_code {
     SW_P_LAYER_STICKY_FEATURE,
     SW_P_SEMANTIC_FEATURE,
     SW_P_SEMANTIC_FLAGS,
-    /* frame scope: 1.1 negotiation and downloads (10.8.5) */
-    SW_P_FEATURE_LATER,         /* v0 feature, v1 minor defining it, v2 negotiated minor */
+    /* frame scope: features and downloads (10.8.5) */
+    SW_P_FEATURE_REPEATED,      /* v0 feature                              */
+    SW_P_FEATURE_REQUIRES,      /* v0 feature, v1 the feature it requires  */
+    SW_P_TLV_UNDEFINED,         /* v0 type (standard range, not defined)   */
+    SW_P_TLV_EXTRA,             /* v0 type, v1 bytes after its fields      */
+    SW_P_UNIMPLEMENTED_MESSAGE, /* v0 opcode, v1 feature (fatal)           */
     SW_P_FEATURE_NOT_OFFERED,   /* v0 feature                              */
     SW_P_FEATURE_MISSING,       /* v0 opcode, v1 feature                   */
     SW_P_DL_IN_DOCUMENT,
@@ -471,7 +483,7 @@ typedef struct sw_msg_image_data {
     sw_u32 data_len;    /* bytes that follow as SW_EV_IMAGE_CHUNK events */
 } sw_msg_image_data;
 
-/* 1.1 downloads (10.8). 64-bit fields are sw_wide. */
+/* Downloads (10.8). 64-bit fields are sw_wide. */
 #define SW_DL_SIZE_KNOWN 1
 #define SW_DL_COMPLETE   0
 #define SW_DL_CANCELLED  1
@@ -557,7 +569,7 @@ typedef struct sw_preamble {
 #define SW_EV_MESSAGE     2 /* d->msg holds a decoded, checked message      */
 #define SW_EV_IMAGE_CHUNK 3 /* d->chunk: IMAGE_DATA bytes (in the input)    */
 #define SW_EV_IMAGE_END   4 /* the current IMAGE_DATA frame is complete     */
-#define SW_EV_SKIPPED     5 /* an unknown optional frame was skipped        */
+#define SW_EV_SKIPPED     5 /* an unknown platform or experimental frame was skipped */
 #define SW_EV_FATAL       6 /* terminal: d->fatal says why                  */
 #define SW_EV_DOWNLOAD_CHUNK 7 /* d->chunk: DOWNLOAD_DATA bytes (in the input) */
 #define SW_EV_DOWNLOAD_END   8 /* the current DOWNLOAD_DATA frame is complete */
@@ -566,7 +578,7 @@ typedef struct sw_preamble {
 #define SW_STOP_NONE        0
 #define SW_STOP_PROTOCOL    1 /* the server broke a rule                     */
 #define SW_STOP_TOO_LARGE   2 /* frame above max_message                     */
-#define SW_STOP_UNSUPPORTED 3 /* unknown critical message                    */
+#define SW_STOP_UNSUPPORTED 3 /* message not defined in this version         */
 #define SW_STOP_PREAMBLE    4 /* bad magic, refused, or unexpected version   */
 #define SW_STOP_NOMEM       5 /* the frame buffer could not be allocated     */
 #define SW_STOP_CLOSED      6 /* the server sent a fatal ERROR; no more input */
@@ -593,9 +605,7 @@ typedef struct sw_params {
                                 0: checker mode, report and continue         */
     sw_u16 charset;          /* session charset (before HELLO_ACK)           */
     sw_u8 pixel_format;      /* session pixel format (before HELLO_ACK)      */
-    sw_u16 features;         /* enabled features: SW_FEATURE_BIT(id), ids 1-7 */
-    sw_u8 minor;             /* the minor version the client sent (the
-                                negotiated one without a preamble); default 0 */
+    sw_u16 features;         /* enabled features: SW_FEATURE_BIT(id), ids 1-10 */
     sw_u16 offered;          /* features the client offered in HELLO, as
                                 SW_FEATURE_BIT; SW_OFFERED_ANY = not checked */
     sw_u32 document_budget;  /* the client's LIMITS document_budget, 0 = none */
@@ -661,7 +671,6 @@ typedef struct sw_decoder {
     sw_u16 charset;
     sw_u8 pixel_format;
     sw_u16 features;
-    sw_u8 minor;             /* negotiated minor version */
     sw_u8 expect_ack;
     sw_u8 closed;            /* a fatal ERROR was received */
     sw_u8 in_doc;
@@ -729,7 +738,7 @@ void sw_release(sw_decoder *d);
 
 sw_u16 sw_get_u16(const sw_u8 *b);
 sw_u32 sw_get_u32(const sw_u8 *b);
-sw_wide sw_get_u64(const sw_u8 *b);   /* 1.1: u64 as two halves */
+sw_wide sw_get_u64(const sw_u8 *b);   /* u64 as two halves */
 sw_i32 sw_get_i32(const sw_u8 *b);
 
 /* Advance i of a TEXT run (fx). The run must not be IMPLICIT. */
@@ -784,7 +793,7 @@ int sw_tlv_next(sw_tlv_iter *it, sw_u16 *type, const sw_u8 **value, sw_u32 *len)
 
 typedef struct sw_tlv_value {
     sw_u16 type;
-    sw_u32 extra;        /* bytes after the defined fields (ignored) */
+    sw_u32 extra;        /* bytes after the defined fields (a violation, 5.1) */
     union {
         struct { sw_u16 width, height; } viewport;
         struct { sw_u8 count; const sw_u8 *formats; } pixel_formats;
@@ -1263,7 +1272,7 @@ void sw_enc_click_at(sw_writer *w, sw_u32 revision, sw_u32 layer_id, sw_i32 x, s
                      sw_u8 button);
 void sw_enc_resize(sw_writer *w, sw_u16 width, sw_u16 height);
 void sw_enc_back(sw_writer *w);
-/* 1.1 (10.7, 10.8): only when the feature is enabled. */
+/* Navigation controls (10.7), always; downloads (10.8), only when enabled. */
 void sw_enc_forward(sw_writer *w);
 void sw_enc_reload(sw_writer *w);
 void sw_enc_stop(sw_writer *w);

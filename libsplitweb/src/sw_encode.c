@@ -513,7 +513,7 @@ void sw_enc_client_error(sw_writer *w, sw_u16 code, sw_u32 subject, const char *
     sw_w_frame_end(w);
 }
 
-/* ------------------------------------------------------------- 1.1 (10.7, 10.8) */
+/* ------------------------------------------- navigation controls, downloads (10.7, 10.8) */
 
 void sw_w_u64(sw_writer *w, sw_wide v)
 {

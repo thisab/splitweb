@@ -1,22 +1,25 @@
 # libsplitweb
 
-Portable C89 library for the Splitweb display protocol 1.1 (`docs/PROTOCOL.md`, which is
+Portable C89 library for the Splitweb display protocol 0.1 (`docs/PROTOCOL.md`, which is
 normative). Design: `docs/ARCHITECTURE.md` §2. Decisions: `docs/DECISIONS.md` D-057 to
 D-062.
 
 **Status: milestone 2.5a.** The library contains the decoder for the client's direction
-(server to client): preamble, framing, field-by-field decoding of every 1.0 message and
+(server to client): preamble, framing, field-by-field decoding of every message and
 capability TLV, structural validation, and the session rules that need only constant
 state. The display tree, the image cache, the font table and the Win32 backend are later
 stages (2.5b and 2.5c).
 
-**Protocol 1.1** (D-087, milestone 2.5c phase C): the library negotiates the version
-against `params.minor` (the minor the client sent, default 0) and the features against
-`params.offered`, decodes the navigation and download messages, keeps the state of the
+**Protocol 0.1** (D-114): the library accepts only a server preamble with exactly its
+own version (`SW_VERSION_MAJOR`, `SW_VERSION_MINOR`), checks the features against
+`params.offered` (repeats, the reserved id 6 and MASKS_2BPP without MASKS are
+violations), decodes the navigation and download messages, keeps the state of the
 one open download in the decoder (`d.dl`, constant size, 64-bit values as `sw_wide`
 halves), checks offers, offsets, credit, sizes and ends (PROTOCOL.md §10.8.5), and
 provides `sw_dl_accept`, `sw_dl_credit` and `sw_dl_cancel`, which check the client's
 state and the credit bound before encoding the message. No native 64-bit type is used.
+`SCROLL_TO` and `DRAW_MASK` are specified but not implemented: their features are never
+enabled, so both are protocol violations.
 
 ## Layout
 
@@ -66,9 +69,9 @@ for (each chunk received) {
         case SW_EV_MESSAGE:     ... d.msg ...    /* one decoded, checked message */
         case SW_EV_IMAGE_CHUNK: ... d.chunk ...  /* IMAGE_DATA bytes, in the input */
         case SW_EV_IMAGE_END:   ...
-        case SW_EV_DOWNLOAD_CHUNK: ... d.chunk ... /* DOWNLOAD_DATA bytes, in the input (1.1) */
+        case SW_EV_DOWNLOAD_CHUNK: ... d.chunk ... /* DOWNLOAD_DATA bytes, in the input */
         case SW_EV_DOWNLOAD_END:   ...
-        case SW_EV_SKIPPED:     ...              /* unknown optional frame skipped */
+        case SW_EV_SKIPPED:     ...              /* unknown 0xF000-0xFFFF frame skipped */
         case SW_EV_FATAL:       ... d.fatal ...  /* terminal: send CLIENT_ERROR, close */
         }
     }
@@ -119,11 +122,11 @@ sw_release(&d);
 - **`IMAGE_DATA` pixel bytes are never buffered.** After the 8-byte chunk header they are
   passed through as `SW_EV_IMAGE_CHUNK` events that point into the input, so 2.5b can
   write them straight into the image block.
-- **`DOWNLOAD_DATA` bytes are never buffered either** (1.1). After the 12-byte header
+- **`DOWNLOAD_DATA` bytes are never buffered either.** After the 12-byte header
   they arrive as `SW_EV_DOWNLOAD_CHUNK` events in the input, so a client writes them to
   its file and nothing grows with the size of the file. The client ignores chunks when
   `d.dl.state` is not `SW_DLS_ACTIVE` (a cancellation in progress).
-- Skipped frames (unknown optional, unknown critical in checker mode, wrong direction)
+- Skipped frames (unknown platform-specific or experimental, undefined in checker mode, wrong direction)
   are discarded as they arrive, without buffering.
 - Allocation failure stops the decoder with `SW_STOP_NOMEM`. The caller answers with
   `CLIENT_ERROR OUT_OF_MEMORY` and closes. Nothing leaks, and `sw_release` frees

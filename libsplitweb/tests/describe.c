@@ -251,6 +251,8 @@ static const char *op_name(unsigned op)
     case 0x0205: return "DOWNLOAD_OFFER";
     case 0x0206: return "DOWNLOAD_DATA";
     case 0x0207: return "DOWNLOAD_END";
+    case 0x0208: return "SCROLL_TO";
+    case 0x0306: return "DRAW_MASK";
     default: return 0;
     }
 }
@@ -283,11 +285,11 @@ static const char *const CHARSET_NAMES[] = {
     0, "windows-1252", "cp437", "cp850", "iso-8859-1", "iso-8859-15", "utf-8"
 };
 static const char *const FORMAT_NAMES[] = {
-    0, "PAL8", "RGB555", "RGB565", "RGB888", "MONO1", "GRAY8", "RGBA8888"
+    0, "PAL8", "RGB555", "RGB565", "RGB888", "MONO1", "GRAY8", "RGBA8888", "MASK1", "MASK2"
 };
 static const char *const FEATURE_NAMES[] = {
     0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT",
-    "NAVIGATION_CONTROLS", "DOWNLOADS"
+    0, "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP"
 };
 static const char *const DL_STATUS[] = { "COMPLETE", "CANCELLED", "FAILED", "TOO_LARGE" };
 static const char *const SIZE_KNOWN[] = { "SIZE_KNOWN" };
@@ -319,7 +321,7 @@ static void ds_charset_name(ds *s, unsigned long c)
 
 static void ds_format_name(ds *s, unsigned long f)
 {
-    if (f >= 1 && f <= 7)
+    if (f >= 1 && f <= 9)
         ds_puts(s, FORMAT_NAMES[f]);
     else
         ds_fmt(s, "%s(%lu)", range_kind(f, 0x6F, 0x70, 0x7F, 0x80, 0xFE, 1), f);
@@ -327,7 +329,7 @@ static void ds_format_name(ds *s, unsigned long f)
 
 static void ds_feature_name(ds *s, unsigned long f)
 {
-    if (f >= 1 && f <= SW_FEAT_LAST)
+    if (f >= 1 && f <= SW_FEAT_LAST && FEATURE_NAMES[f])
         ds_puts(s, FEATURE_NAMES[f]);
     else
         ds_fmt(s, "%s(%lu)", range_kind(f, 0x6FFF, 0x7000, 0x7FFF, 0x8000, 0xFFFE, 1), f);
@@ -461,7 +463,7 @@ static void ds_problem(ds *s, const sw_problem *p)
     case SW_P_ENDS_IN_DOCUMENT: ds_puts(s, "stream ends inside a document"); break;
     case SW_P_NOMEM: ds_fmt(s, "out of memory buffering %lu bytes", (unsigned long)v[0]); break;
     case SW_P_UNKNOWN_CRITICAL:
-        ds_puts(s, "unknown critical message: UNSUPPORTED_MESSAGE, connection closed");
+        ds_puts(s, "unknown message: UNSUPPORTED_MESSAGE, connection closed");
         break;
     case SW_P_WRONG_DIRECTION:
         ds_fmt(s, "%s is not valid in direction s2c: PROTOCOL_VIOLATION, connection closed",
@@ -503,19 +505,19 @@ static void ds_problem(ds *s, const sw_problem *p)
     case SW_P_ACK_MAX_MESSAGE: ds_puts(s, "max_message below 8192"); break;
     case SW_P_ACK_PING_INTERVAL: ds_puts(s, "ping_interval must be at least 1"); break;
     case SW_P_ACK_CHARSET:
-        ds_fmt(s, "session charset %lu is not defined in 1.0", (unsigned long)v[0]);
+        ds_fmt(s, "session charset %lu is not defined", (unsigned long)v[0]);
         break;
     case SW_P_ACK_PIXEL_FORMAT:
         ds_puts(s, "session pixel format ");
         ds_format_name(s, v[0]);
-        ds_puts(s, " is not defined in 1.0");
+        ds_puts(s, " is not a defined pixel format");
         break;
     case SW_P_FEATURE_RANGE:
         ds_fmt(s, "feature %lu is %s", (unsigned long)v[0],
                range_kind(v[0], 0x6FFF, 0x7000, 0x7FFF, 0x8000, 0xFFFE, 0));
         break;
     case SW_P_ERROR_UNKNOWN_CODE:
-        ds_fmt(s, "error code %lu is not defined in 1.0 (handled as fatal=%lu)",
+        ds_fmt(s, "error code %lu is not defined (handled as fatal=%lu)",
                (unsigned long)v[0], (unsigned long)v[1]);
         break;
     case SW_P_ERROR_SENDER: ds_fmt(s, "%s is not sent by the server", ERROR_NAMES[v[0]]); break;
@@ -578,7 +580,7 @@ static void ds_problem(ds *s, const sw_problem *p)
     case SW_P_IMAGE_FORMAT_UNDEFINED:
         ds_puts(s, "pixel format ");
         ds_format_name(s, v[0]);
-        ds_puts(s, " is not defined in 1.0: image not registered");
+        ds_puts(s, " is not a defined pixel format: image not registered");
         break;
     case SW_P_IMAGE_DATA_SIZE:
         ds_fmt(s, "data_size %lu != stride*height ", (unsigned long)v[0]);
@@ -608,12 +610,12 @@ static void ds_problem(ds *s, const sw_problem *p)
         break;
     case SW_P_REGION_KIND:
         ds_fmt(s, "region kind %lu is %s", (unsigned long)v[0],
-               v[0] ? "not defined in 1.0" : "invalid");
+               v[0] ? "not defined" : "invalid");
         break;
     case SW_P_REGION_ACTION:
         ds_fmt(s, "region action %lu is %s", (unsigned long)v[0], v[0] ? "reserved" : "invalid");
         break;
-    case SW_P_REGION_FLAGS: ds_puts(s, "region flags must be 0 in 1.0"); break;
+    case SW_P_REGION_FLAGS: ds_puts(s, "region flags must be 0"); break;
     case SW_P_REGION_HREF_KIND: ds_puts(s, "href is only for LINK regions"); break;
     case SW_P_REGION_HREF_LONG: ds_puts(s, "href longer than 1024 bytes"); break;
     case SW_P_LAYER_PARENT: ds_puts(s, "LAYER must have parent_id 0"); break;
@@ -628,12 +630,28 @@ static void ds_problem(ds *s, const sw_problem *p)
         ds_puts(s, "SEMANTIC_TEXT without the SEMANTIC_TEXT feature");
         break;
     case SW_P_SEMANTIC_FLAGS: ds_puts(s, "undefined SEMANTIC_TEXT flags set"); break;
-    /* 1.1 */
-    case SW_P_FEATURE_LATER:
+    case SW_P_FEATURE_REPEATED:
         ds_puts(s, "feature ");
         ds_feature_name(s, v[0]);
-        ds_fmt(s, " is defined in 1.%lu, after the negotiated version 1.%lu",
-               (unsigned long)v[1], (unsigned long)v[2]);
+        ds_puts(s, " listed twice");
+        break;
+    case SW_P_FEATURE_REQUIRES:
+        ds_puts(s, "feature ");
+        ds_feature_name(s, v[0]);
+        ds_puts(s, " without ");
+        ds_feature_name(s, v[1]);
+        ds_puts(s, ", which it requires");
+        break;
+    case SW_P_TLV_UNDEFINED:
+        ds_fmt(s, "TLV type 0x%04lx is not defined", (unsigned long)v[0]);
+        break;
+    case SW_P_TLV_EXTRA:
+        ds_fmt(s, "TLV %s has %lu bytes after its fields", TLV_NAMES[v[0]], (unsigned long)v[1]);
+        break;
+    case SW_P_UNIMPLEMENTED_MESSAGE:
+        ds_fmt(s, "%s without the ", op_name((unsigned)v[0]));
+        ds_feature_name(s, v[1]);
+        ds_puts(s, " feature: PROTOCOL_VIOLATION, connection closed");
         break;
     case SW_P_FEATURE_NOT_OFFERED:
         ds_puts(s, "feature ");
@@ -857,8 +875,10 @@ static void ds_tlv(ds *s, sw_u16 t, const sw_u8 *val, sw_u32 n)
     const char *name = (t >= 1 && t <= 8) ? TLV_NAMES[t] : 0;
     ds_fmt(s, "  tlv %s (0x%04x) len=%lu", name ? name : "UNKNOWN", (unsigned)t, (unsigned long)n);
     if (!name) {
-        ds_fmt(s, ": %s, ignored\n", (t == 0 || t == 0xFFFF) ? "invalid"
-               : range_kind(t, 0x6FFF, 0x7000, 0x7FFF, 0x8000, 0xFFFE, 0));
+        int ignored = t >= 0x7000 && t <= 0xFFFE;   /* platform-specific, experimental */
+        ds_fmt(s, ": %s%s\n", (t == 0 || t == 0xFFFF) ? "invalid"
+               : range_kind(t, 0x6FFF, 0x7000, 0x7FFF, 0x8000, 0xFFFE, 0),
+               ignored ? ", ignored" : "");
         return;
     }
     if (!sw_tlv_parse(t, val, n, &v, &err)) {
@@ -943,8 +963,6 @@ static void ds_tlv(ds *s, sw_u16 t, const sw_u8 *val, sw_u32 n)
     default:
         break;
     }
-    if (v.extra)
-        ds_fmt(s, "    (+%lu bytes from a later minor version, ignored)\n", (unsigned long)v.extra);
 }
 
 /* --------------------------------------------------------------- messages */
@@ -1429,25 +1447,20 @@ static void handle(ctx *c, const sw_decoder *d, const sw_fatal *fatal, int ev)
         frame_problems(c);
         c->img = 0;
         break;
-    case SW_EV_SKIPPED: {
-        const char *r = reserved_op(m->op);
+    case SW_EV_SKIPPED:
         frame_head(c, m->op, m->length);
-        if (r)
-            ds_fmt(&c->frames, "  skipped (optional, reserved: %s)\n", r);
-        else
-            ds_puts(&c->frames, "  skipped (optional, unknown)\n");
+        ds_puts(&c->frames, "  skipped (platform-specific or experimental)\n");
         frame_problems(c);
         break;
-    }
     case SW_EV_FATAL:
         if (fatal->frame_complete) {
             frame_head(c, fatal->op, fatal->length);
             if (fatal->reason == SW_STOP_UNSUPPORTED) {
                 const char *r = reserved_op(fatal->op);
                 if (r)
-                    ds_fmt(&c->frames, "  rejected (critical, reserved: %s)\n", r);
+                    ds_fmt(&c->frames, "  rejected (reserved: %s)\n", r);
                 else
-                    ds_puts(&c->frames, "  rejected (critical, unknown)\n");
+                    ds_puts(&c->frames, "  rejected (not defined)\n");
             }
             frame_problems(c);
         }
@@ -1544,9 +1557,6 @@ static char *run_describe(runner *r, ctx *c, const unsigned char *data, unsigned
             ds_q(&out, d->pre.reason.p, d->pre.reason.n, 0);
             ds_puts(&out, "\n");
         }
-        if (magic_ok && d->pre.status == 0
-            && d->pre.major == SW_VERSION_MAJOR && !(d->pre.minor > d->prm.minor))
-            ds_fmt(&out, "  negotiated: %u.%u\n", (unsigned)d->pre.major, (unsigned)d->pre.minor);
     }
     if (c->frames.n)
         ds_add(&out, c->frames.p, c->frames.n);
@@ -1692,8 +1702,6 @@ int sw_meta_parse(const char *line, sw_params *p)
                     break;
                 v = e + 1;
             }
-        } else if (key_is(s, "minor", &v)) {
-            p->minor = (sw_u8)parse_num(v, &e);
         } else if (key_is(s, "offered", &v)) {
             p->offered = 0;
             for (;;) {
@@ -1932,8 +1940,8 @@ unsigned long sw_fuzz_params(const unsigned char hdr[2], sw_params *p)
     if (fs == 1)
         p->features = (sw_u16)(SW_FEATURE_BIT(1) | SW_FEATURE_BIT(2));
     else if (fs == 2) {
-        p->features = 0x7F;      /* all seven, in a 1.1 session */
-        p->minor = 1;
+        /* every implemented feature: 1-5 and 7 */
+        p->features = (sw_u16)(0x1F | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS));
     }
     else if (fs == 3)
         p->features = (sw_u16)SW_FEATURE_BIT(3);
