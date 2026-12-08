@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Colour syntax</title>
+<style>
+  body { margin: 0; background: #fff; font: 16px Arial, sans-serif; color: #000; }
+  p { margin: 4px 10px; }
+  .box { margin: 10px; width: 100px; height: 30px; }
+</style></head>
+<body>
+<p style="color: oklch(0.628 0.2577 29.23)">OKLCH</p>
+<p style="color: oklab(0.628 0.2249 0.1258)">OKLAB</p>
+<p style="color: lab(54.29 80.82 69.89)">LAB</p>
+<p style="color: lch(54.29 106.84 40.85)">LCH</p>
+<p style="color: color(srgb-linear 0.2 0.2 0.2)">LINEAR</p>
+<p style="color: color(display-p3 0 0.5 0)">PTHREE</p>
+<p style="color: color-mix(in srgb, rgb(255, 0, 0) 50%, rgb(0, 0, 255))">MIXED</p>
+<p style="color: oklch(0.628 0.2577 29.23 / 0)">CLEAR</p>
+<div class="box" id="fill" style="background-color: oklch(0.866 0.295 142.5)"></div>
+<div class="box" id="border" style="border: 4px solid lab(54.29 80.82 69.89)"></div>
+</body></html>

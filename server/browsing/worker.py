@@ -181,7 +181,8 @@ class Worker(threading.Thread):
             return
         mem = b.memory_kib()
         self.log(f"{cap['url']}: {note}, capture {int((t2 - t1) * 1000)} ms {tm}, "
-                 f"convert {int((t3 - t2) * 1000)} ms; {len(page.objects)} objects "
+                 f"convert {int((t3 - t2) * 1000)} ms; {cap.get('revealed', 0)} content-visibility:auto "
+                 f"revealed; {len(page.objects)} objects "
                  f"({st['rects']} rects, {st['texts']} texts, {st['images']} images), "
                  f"{st['chars']} chars, {st['replaced_chars']} replaced, "
                  f"{st['fallback_glyphs']} fallback glyphs, {st['icon_runs']} icon-font runs omitted, "
@@ -190,6 +191,8 @@ class Worker(threading.Thread):
                  f"{st['bitmap_over_budget']} over budget, {st['bitmap_bytes']} bytes; "
                  f"{st.get('captures', 0)} captures of {st.get('captured_px', 0)} px in {st.get('capture_ms', 0)} ms), "
                  f"{st['links']} links in {st['regions']} regions ({st['regions_covered']} covered); "
+                 f"{st['unknown_colors']} unknown colours, {st['transparent_text']} transparent text runs, "
+                 f"{st['effect_text']} as bitmaps, {st['stroke_text']} stroked; "
                  f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
                  f"server {own_rss_kib() // 1024} MB resident")
         self.post(Result(job["gen"], page=page, url=cap["url"], size=size))

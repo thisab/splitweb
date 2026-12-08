@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>content-visibility</title>
+<style>
+  body { margin: 0; background: #e0e0e0; font: 16px Arial, sans-serif; color: #000; }
+  .top { height: 600px; padding: 10px; }
+  section { background: #fff; margin: 0 20px; padding: 1px 10px; }
+  .cv { content-visibility: auto; contain-intrinsic-size: auto 800px; }
+  .cvh { content-visibility: hidden; }
+</style></head>
+<body>
+<div class="top">Above the fold. The sections below start outside a 640x480 viewport.</div>
+<section>
+  <div class="cv">
+    <p id="l1">CVLINE one</p>
+    <p><a id="lk" href="/target.html">CVLINK target</a></p>
+    <div class="cv"><p id="l2">CVLINE nested</p></div>
+    <div class="cvh"><p>CVHIDDEN content hidden on purpose</p></div>
+  </div>
+</section>
+<div style="height: 300px"></div>
+<section>
+  <div class="cv"><p id="l3">CVLINE far</p></div>
+</section>
+</body></html>

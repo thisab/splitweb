@@ -95,6 +95,81 @@ class ConvertTest(unittest.TestCase):
         texts = {o["text"]: o["color"] for o in page.objects if o["op"] == P.TEXT}
         self.assertEqual(texts[b"Light text on a page that sets its own dark background."], (232, 238, 244))
         self.assertEqual(texts[b"This line is green under the light scheme."], (0, 255, 0))   # the light-scheme rule applies
+        self.assertGreater(min(texts[b"A card with a modern colour syntax."]), 180)    # oklch, resolved
+
+    def test_content_visibility(self):
+        """content-visibility: auto content outside the viewport is revealed before the
+        capture (its text present, above its section's background in paint order, at
+        Chromium's geometry, its link clickable); content-visibility: hidden stays out."""
+        from swcore.session import P
+        page, st, _ = self.convert("cvis.html")
+        self.assertEqual(self.cap["revealed"], 3)
+        objs = page.objects
+        texts = {o["text"]: o for o in objs if o["op"] == P.TEXT}
+        for t in (b"CVLINE one", b"CVLINE nested", b"CVLINE far", b"CVLINK target"):
+            self.assertIn(t, texts)
+        self.assertFalse(any(b"CVHIDDEN" in t for t in texts))
+        js = ("(id) => { const r = document.getElementById(id).getBoundingClientRect();"
+              " return [r.left + scrollX, r.top + scrollY, r.width, r.height]; }")
+        b = self.browser.page
+        self.assertEqual(page.h // 64, b.evaluate("document.documentElement.scrollHeight"))
+        whites = [o for o in objs if o["op"] == P.RECT and o["flags"] & 1 and o["fill"] == (255, 255, 255)]
+        for t, el in ((b"CVLINE one", "l1"), (b"CVLINE nested", "l2"), (b"CVLINE far", "l3")):
+            o = texts[t]
+            x, y, w, h = b.evaluate(js, el)
+            self.assertLessEqual(abs(o["x"] / 64 - x), 1, t)
+            self.assertTrue(y <= o["baseline"] / 64 <= y + h, t)
+            under = [r for r in whites if r["bounds"][1] <= o["baseline"] <= r["bounds"][1] + r["bounds"][3]]
+            self.assertTrue(under, t)
+            self.assertTrue(all(r["paint_order"] < o["paint_order"] for r in under), t)
+        x, y, w, h = b.evaluate(js, "lk")
+        regs = [o for o in objs if o["op"] == P.INTERACTIVE_REGION and page.links[o["target_node"]].endswith("/target.html")]
+        self.assertEqual(len(regs), 1)
+        rx, ry, rw, rh = (v / 64 for v in regs[0]["bounds"])
+        for got, want in ((rx, x), (ry, y), (rx + rw, x + w), (ry + rh, y + h)):
+            self.assertLessEqual(abs(got - want), 1)
+        # content hidden on purpose keeps its own setting
+        self.assertEqual(b.evaluate("getComputedStyle(document.querySelector('.cvh')).contentVisibility"), "hidden")
+
+    def test_transparent_text(self):
+        """Fully transparent glyphs: nothing drawn unless an effect shows them (a stroke:
+        solid glyphs in its colour; a background clipped to the text or a shadow:
+        Chromium's pixels). The fill colour is -webkit-text-fill-color. Links stay."""
+        from swcore.session import P
+        page, st, _ = self.convert("textfx.html")
+        texts = {o["text"]: o["color"] for o in page.objects if o["op"] == P.TEXT}
+        for t in (b"GHOSTTEXT", b"GHOSTLINK", b"GRADIENT", b"SOLIDCLIP", b"SHADOWED"):
+            self.assertNotIn(t, texts)
+        self.assertEqual(texts[b"OUTLINED"], (200, 0, 0))
+        self.assertEqual(texts[b"FILLSTROKE"], (0, 0, 255))
+        self.assertEqual(texts[b"FILLGREEN"], (0, 128, 0))
+        self.assertEqual(texts[b"HALFTEXT"], (128, 128, 128))
+        self.assertEqual((st["transparent_text"], st["stroke_text"], st["effect_text"]), (2, 2, 3))
+        self.assertEqual(st["bitmap_kinds"].get("effect"), 3)
+        self.assertFalse([o for o in page.objects if o["op"] == P.RECT and o["fill"] == (255, 0, 0)])
+        self.assertTrue(any(page.links[o["target_node"]].endswith("/ghost-link")
+                            for o in page.objects if o["op"] == P.INTERACTIVE_REGION))
+
+    def test_color_syntax(self):
+        """Colours Chromium serializes as oklch, oklab, lab, lch or color() are resolved
+        through Chromium (capture()), for text, fills and borders."""
+        from swcore.session import P
+        page, st, _ = self.convert("colors.html")
+        self.assertEqual(st["unknown_colors"], 0)
+        texts = {o["text"]: o["color"] for o in page.objects if o["op"] == P.TEXT}
+        near = lambda c, want, tol=3: all(abs(a - b) <= tol for a, b in zip(c, want))
+        for t in (b"OKLCH", b"OKLAB", b"LAB", b"LCH"):
+            self.assertTrue(near(texts[t], (255, 0, 0)), (t, texts[t]))
+        self.assertTrue(near(texts[b"LINEAR"], (124, 124, 124)), texts[b"LINEAR"])
+        r, g, bl = texts[b"PTHREE"]
+        self.assertTrue(g > 100 and r < 40 and bl < 40, texts[b"PTHREE"])
+        self.assertTrue(near(texts[b"MIXED"], (128, 0, 128), 1), texts[b"MIXED"])
+        self.assertNotIn(b"CLEAR", texts)
+        rects = [o for o in page.objects if o["op"] == P.RECT]
+        self.assertTrue(any(o["flags"] & 1 and near(o["fill"], (0, 255, 0), 6) for o in rects),
+                        [o["fill"] for o in rects])
+        self.assertTrue(any(near(o["borders"][0][2], (255, 0, 0)) and o["borders"][0][0] == 4 * 64
+                            for o in rects))
 
     def test_bitmaps(self):
         """Selective bitmap fallback (D-096) on the fidelity fixture: inline SVG drawn as

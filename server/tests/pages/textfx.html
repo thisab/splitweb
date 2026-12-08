@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Text effects</title>
+<style>
+  body { margin: 0; background: #fff; font: 20px Arial, sans-serif; color: #000; }
+  p { margin: 8px 10px; }
+  .ghost { color: transparent; }
+  .ghostlink { color: rgba(0, 0, 0, 0); }
+  .outlined { color: transparent; -webkit-text-stroke: 1px rgb(200, 0, 0); }
+  .fillstroke { color: #000; -webkit-text-fill-color: transparent; -webkit-text-stroke: 1px rgb(0, 0, 255); }
+  .fillgreen { color: #000; -webkit-text-fill-color: rgb(0, 128, 0); }
+  .gradient { background-image: linear-gradient(90deg, #f00, #00f); -webkit-background-clip: text;
+              background-clip: text; color: transparent; }
+  .solidclip { background-color: rgb(255, 0, 0); -webkit-background-clip: text; background-clip: text;
+               color: transparent; }
+  .shadowed { color: transparent; text-shadow: 2px 2px 0 rgb(0, 128, 0); }
+  .half { color: rgba(0, 0, 0, 0.5); }
+</style></head>
+<body>
+<p class="ghost">GHOSTTEXT</p>
+<p><a class="ghostlink" id="gl" href="/ghost-link">GHOSTLINK</a></p>
+<p class="outlined">OUTLINED</p>
+<p class="fillstroke">FILLSTROKE</p>
+<p class="fillgreen">FILLGREEN</p>
+<p class="gradient">GRADIENT</p>
+<p class="solidclip">SOLIDCLIP</p>
+<p class="shadowed">SHADOWED</p>
+<p class="half">HALFTEXT</p>
+</body></html>

@@ -39,7 +39,13 @@ STYLE_PROPS = [
     "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
     "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
     "clip",
+    "-webkit-text-fill-color", "-webkit-text-stroke-width", "-webkit-text-stroke-color",
+    "text-shadow", "background-clip", "background-image",
 ]
+# the properties whose values are colours, and text-shadow, whose value starts with one
+COLOR_PROPS = ["color", "background-color", "border-top-color", "border-right-color",
+               "border-bottom-color", "border-left-color", "-webkit-text-fill-color",
+               "-webkit-text-stroke-color"]
 S = {p: i for i, p in enumerate(STYLE_PROPS)}
 REPLACED = {"IMG", "SVG", "CANVAS", "VIDEO"}
 ICON_MAX = 48                     # px: masked boxes up to this size, and text lines in unmapped
@@ -160,23 +166,71 @@ def fx(v):
     return int(round(v * 64))
 
 
-def parse_color(s):
-    """(r, g, b, alpha) of a computed color; None for a syntax not handled."""
+def parse_color(s, table=None):
+    """(r, g, b, alpha) of a computed color; None for a syntax not handled. table: the
+    capture's colours resolved by Chromium (capture(), "colors"), for the syntaxes read
+    here only through it (oklch, oklab, lab, lch, color() spaces other than srgb)."""
     s = s.strip()
+    if table and s in table:
+        c = table[s]
+        return tuple(c) if c else None
     try:
         if s.startswith("rgb"):
             parts = s[s.index("(") + 1:s.rindex(")")].replace("/", " ").replace(",", " ").split()
             r, g, b = (int(round(float(p))) for p in parts[:3])
             a = float(parts[3]) if len(parts) > 3 else 1.0
             return r, g, b, a
-        if s.startswith("color(srgb"):
-            parts = s[s.index("srgb") + 4:s.rindex(")")].replace("/", " ").split()
+        if s.startswith("color(srgb "):
+            parts = s[len("color(srgb "):s.rindex(")")].replace("/", " ").split()
             r, g, b = (int(round(float(p) * 255)) for p in parts[:3])
             a = float(parts[3]) if len(parts) > 3 else 1.0
             return r, g, b, a
     except (ValueError, IndexError):
         return None
     return None
+
+
+def leading_color(s):
+    """The colour at the start of a computed text-shadow (Chromium writes it first), or
+    "" for none."""
+    s = s.strip()
+    if not s or s == "none":
+        return ""
+    i = s.find("(")
+    if i < 0:
+        return s.split()[0]
+    depth = 0
+    for j in range(i, len(s)):
+        depth += {"(": 1, ")": -1}.get(s[j], 0)
+        if depth == 0:
+            return s[:j + 1]
+    return s
+
+
+# Chromium resolves colours it serializes in a syntax parse_color() does not read: each
+# drawn on a one-pixel sRGB canvas, read back unpremultiplied (r, g, b, alpha 0..1).
+# Out-of-gamut colours come back as the canvas maps them into sRGB.
+RESOLVE_COLORS_JS = r"""(list) => {
+  const c = document.createElement('canvas'); c.width = c.height = 1;
+  const x = c.getContext('2d', {willReadFrequently: true}); const out = {};
+  for (const s of list) {
+    if (!CSS.supports('color', s)) { out[s] = null; continue; }
+    x.clearRect(0, 0, 1, 1); x.fillStyle = s; x.fillRect(0, 0, 1, 1);
+    const d = x.getImageData(0, 0, 1, 1).data;
+    out[s] = [d[0], d[1], d[2], d[3] / 255];
+  }
+  return out; }"""
+
+# content-visibility: auto lets Chromium skip painting content away from the viewport,
+# which the capture of a whole page then lacks (blank areas, paint order 0). Such
+# elements are made visible inline before the capture; content-visibility: hidden
+# (content hidden on purpose, also hidden=until-found) is left alone.
+REVEAL_JS = r"""() => { let n = 0;
+  const visit = root => { for (const e of root.querySelectorAll('*')) {
+    if (getComputedStyle(e).contentVisibility === 'auto') {
+      e.style.setProperty('content-visibility', 'visible', 'important'); n++; }
+    if (e.shadowRoot) visit(e.shadowRoot); } };
+  visit(document); return n; }"""
 
 
 def over_white(c):
@@ -190,7 +244,13 @@ def capture(page, cdp, full_shot=False):
     full_shot, also a screenshot of the whole page (up to SCREENSHOT_MAX_HEIGHT) when it
     has content for bitmaps, for converting the capture later without the page;
     otherwise the converter takes the pixels it needs from the live page (prepare())."""
+    from .worker import settle
     t = {}
+    t0 = time.monotonic()
+    revealed = page.evaluate(REVEAL_JS)
+    if revealed:
+        settle(page)        # the revealed content's own layout replaces its placeholder size
+    t["reveal_ms"] = int((time.monotonic() - t0) * 1000)
     t0 = time.monotonic()
     mapped = page.evaluate(MAP_FONTS_JS)
     page.evaluate("document.fonts.ready.then(() => 0)")
@@ -201,6 +261,20 @@ def capture(page, cdp, full_shot=False):
     t["snapshot_ms"] = int((time.monotonic() - t0) * 1000)
     shot = None
     strings, doc = snap["strings"], snap["documents"][0]
+    t0 = time.monotonic()
+    ck = [S[p] for p in COLOR_PROPS]
+    vals = set()
+    for d in snap["documents"]:
+        for st_ in d["layout"]["styles"]:
+            for k in ck:
+                if k < len(st_) and st_[k] >= 0:
+                    vals.add(strings[st_[k]])
+            k = S["text-shadow"]
+            if k < len(st_) and st_[k] >= 0:
+                vals.add(leading_color(strings[st_[k]]))
+    unread = sorted(v for v in vals if v and parse_color(v) is None)
+    colors = page.evaluate(RESOLVE_COLORS_JS, unread) if unread else {}
+    t["colors_ms"] = int((time.monotonic() - t0) * 1000)
     names = doc["nodes"].get("nodeName", [])
     lay = doc["layout"]
     masks = [S["mask-image"], S["-webkit-mask-image"]]
@@ -216,8 +290,8 @@ def capture(page, cdp, full_shot=False):
             shot = page.screenshot(full_page=True, clip={"x": 0, "y": 0, "width": w, "height": h},
                                    type="png", animations="disabled", caret="hide")
         t["screenshot_ms"] = int((time.monotonic() - t0) * 1000)
-    return {"snapshot": snap, "screenshot": shot, "mapped": mapped,
-            "title": page.title(), "url": page.url}, t
+    return {"snapshot": snap, "screenshot": shot, "mapped": mapped, "colors": colors,
+            "revealed": revealed, "title": page.title(), "url": page.url}, t
 
 
 class Converter:
@@ -245,6 +319,11 @@ class Converter:
         base = strings[doc["baseURL"]] if doc.get("baseURL", -1) >= 0 else cap.get("url", "")
         links, link_ids, link_memo, regions, blockers = {}, {}, {}, [], []
         st["links"] = st["links_other_scheme"] = st["regions_covered"] = 0
+        st["transparent_text"] = st["effect_text"] = st["stroke_text"] = 0
+        table = cap.get("colors") or {}
+
+        def rgba(v):
+            return parse_color(v, table)
 
         def link_of(n):
             """The link number of the nearest <a href> containing node n (0: none, or a
@@ -348,11 +427,33 @@ class Converter:
                     clip = intersect(clip, box) if clip else box
             return clip, invisible
 
+        clip_memo = {}
+
+        def clips_text(n):
+            """True if node n or an ancestor paints a background clipped to its text
+            (background-clip: text with an image or a visible colour)."""
+            path, res = [], False
+            while 0 <= n < len(names):
+                if n in clip_memo:
+                    res = clip_memo[n]
+                    break
+                path.append(n)
+                sn = style_of.get(n)
+                if sn and "text" in sn[S["background-clip"]].split(", "):
+                    bgc = rgba(sn[S["background-color"]])
+                    if sn[S["background-image"]] not in ("none", "") or (bgc and bgc[3] > 0):
+                        res = True
+                        break
+                n = parent[n] if n < len(parent) else -1
+            for q in path:
+                clip_memo[q] = res
+            return res
+
         # document background (the root's, else the body's: CSS backgrounds 2.11.2)
         bg, bg_node = WHITE, None
         for n, name in enumerate(names):
             if name in ("HTML", "BODY") and n in style_of:
-                c = parse_color(style_of[n][S["background-color"]])
+                c = rgba(style_of[n][S["background-color"]])
                 if c and c[3] > 0:
                     bg, bg_node = over_white(c), n
                     break
@@ -394,20 +495,21 @@ class Converter:
             order = paint[li]
             if is_replaced(names[n]) or (names[n] == "A" and s[S["display"]] != "inline"):
                 region(order, n, (x, y, w, h), clip)
-            fill = parse_color(s[S["background-color"]])
+            fill = rgba(s[S["background-color"]])
             if fill is None:
                 st["unknown_colors"] += 1
             borders, any_border = [], False
             for k in ("top", "right", "bottom", "left"):
                 bw, bs = px(s[S[f"border-{k}-width"]]), s[S[f"border-{k}-style"]]
-                bc = parse_color(s[S[f"border-{k}-color"]])
+                bc = rgba(s[S[f"border-{k}-color"]])
                 style = {"none": 0, "hidden": 0, "dashed": 2, "dotted": 3}.get(bs, 1)
                 if bw <= 0 or style == 0 or bc is None or bc[3] == 0:
                     borders.append((0, 0, (0, 0, 0)))
                 else:
                     borders.append((fx(bw), style, over_white(bc)))
                     any_border = True
-            has_fill = fill is not None and fill[3] > 0 and n != bg_node
+            has_fill = fill is not None and fill[3] > 0 and n != bg_node \
+                and "text" not in s[S["background-clip"]].split(", ")   # painted in its text
             if has_fill and (s[S["mask-image"]] not in ("none", "") or s[S["-webkit-mask-image"]] not in ("none", "")):
                 # a color shaped by a mask (icons): a bitmap when small, else not drawn
                 has_fill = False
@@ -479,6 +581,33 @@ class Converter:
                 st["clipped_out"] += 1          # e.g. text kept for screen readers only
                 continue
             region(paint[li], n, (x, y, w, h), clip)
+            # glyphs are filled with -webkit-text-fill-color (its computed value is the
+            # color when not set). Fully transparent glyphs show only what is drawn with
+            # them: a stroke (drawn here as solid glyphs in the stroke colour), a
+            # background clipped to the text or a shadow (Chromium's pixels), or nothing.
+            # The link region stays: the text is still clickable.
+            tcol = rgba(s[S["-webkit-text-fill-color"]]) or rgba(s[S["color"]])
+            if tcol is None:
+                st["unknown_colors"] += 1
+                tcol = (0, 0, 0, 1)
+            if tcol[3] <= 0:
+                sc = rgba(s[S["-webkit-text-stroke-color"]])
+                shadow = rgba(leading_color(s[S["text-shadow"]]))
+                if px(s[S["-webkit-text-stroke-width"]]) > 0 and sc and sc[3] > 0:
+                    tcol = sc
+                    st["stroke_text"] += 1
+                elif clips_text(n) or (shadow and shadow[3] > 0):
+                    if bitmap("effect", paint[li], 2, x, y, w, h, clip):
+                        st["effect_text"] += 1
+                        continue
+                    alt = rgba(s[S["color"]])     # no bitmap: the color, if visible
+                    if not (alt and alt[3] > 0):
+                        st["transparent_text"] += 1
+                        continue
+                    tcol = alt
+                else:
+                    st["transparent_text"] += 1
+                    continue
             if face is None:
                 # a font the mapping left alone (an icon font, or a page font it did not
                 # reach): one line of it as a bitmap, else left out
@@ -595,10 +724,6 @@ class Converter:
                 f += a
             pos.append(fx(f))
             adv_fx = [b - a for a, b in zip(pos, pos[1:])]
-            color = parse_color(s[S["color"]])
-            if color is None:
-                st["unknown_colors"] += 1
-                color = (0, 0, 0, 1)
             baseline = fx(y + ttf.ascent_px(size))
             # mathematical letters are drawn in the face their name gives: the run is cut
             # where the face changes, each piece at its place in the run
@@ -620,7 +745,7 @@ class Converter:
                 while j < len(data) and ids[j] == ids[i]:
                     j += 1
                 seg = adv_fx[i:j]
-                o = {"op": P().TEXT, "font_id": ids[i], "color": over_white(color), "x": pos[i],
+                o = {"op": P().TEXT, "font_id": ids[i], "color": over_white(tcol), "x": pos[i],
                      "baseline": baseline, "flags": 2 if any(a < 0 or a > 65535 for a in seg) else 0,
                      "char_count": j - i, "text": bytes(data[i:j]), "advances": seg}
                 add(paint[li], 2, o, clip)
