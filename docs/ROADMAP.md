@@ -14,7 +14,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
-| 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); 16-bit regression passed; D-110 validation at 256 colours: all palette checks passed, 4 failures of a defective text-colour test; under review, not manually accepted |
+| 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance pending (`docs/RUNNING.md` §6) |
 | 1.2 | Protocol 1.2: scroll position and coverage masks (checkpoints below) | specification candidate accepted in principle, not frozen (`docs/m2/PROTOCOL_1_2.md`, D-106, D-107); only 2.5e authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
@@ -235,7 +235,7 @@ proposes revised constants if the model is far from reality.
 target, and the minimal client shows the synthetic documents and the reference sites
 (captured streams) on the test machine, with measurements recorded.
 
-### 2.5e: 8-bit palette management in the Win32 client (implemented; 256-colour validation failed, under review)
+### 2.5e: 8-bit palette management in the Win32 client (implemented; automated validation passed; manual acceptance pending)
 
 A production-client correction, separate from the mask work, that needs no protocol
 change (D-104, D-105; measured in `docs/m2/MASK_STUDY.md` §13). Before it, the client
@@ -263,11 +263,12 @@ colours therefore showed only the 20 static colours.
     - 8 raw compares, including after scrolling in the background;
     - timings, notification counts, cache invalidation and GDI balance.
 
-    4 failures, all of the new `palette solid` test: it draws text above its bitmap
-    (baseline alignment), so the text colour was not sampled. Test fix proposed, then
-    one more short job.
-  - The manual-net package keeps the executable of the first run (`897928c1…`); it is
-    not updated while the validation fails.
+    4 failures, all of the new `palette solid` test: it drew text above its bitmap
+    (baseline alignment), so the text colour was not sampled.
+  - **Final validation** (`TP.TXT`, test fixed, production code unchanged): `RESULT: ok`,
+    0 errors. Text colours verified on glyph pixels in the foreground and the background.
+    The manual package holds that executable. Manual browsing acceptance:
+    `docs/RUNNING.md` §6.
 
 **Known limitation: display changes during a session.**
 - The band, the bit depth and the palette are chosen once at start-up. A change of

@@ -396,3 +396,75 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
 - Frames (`<iframe>`) are not shown.
 - A page is laid out at the client's window width; a page wider than the window is
   clamped.
+
+## 6. Manual acceptance of the 8-bit palette (checkpoint 2.5e)
+
+Automated validation passed on the Pentium 233 at 256 colours (`docs/BENCHMARKS.md`,
+"D-110 final validation"). This procedure is the manual browsing check that remains.
+
+**Server** (section 5; on the server machine, from the repository root):
+
+```
+.venv/bin/python server/browse.py --plaintext --host 192.0.2.10
+```
+
+- `192.0.2.10` stands for the server's LAN address.
+- Wait for `listening on ...:8091`.
+- Stop the server with Ctrl+C at the end.
+
+**Client:**
+- Copy the tested `SPLITWEB.EXE` to a local directory on the Windows machine. Check its
+  SHA-256 against the package's `SHA256.TXT`.
+- `SPLITWEB.INI`, `[network]`: `transport=plaintext`, `host=` the server's address,
+  `port=8091`. The same can be set in **Settings, Connection**.
+- Set the display to **256 colours** before starting the client.
+
+**Pages:** type each address, check the result, and scroll to the end and back.
+
+| Address | What to check |
+|---|---|
+| `www.google.com` | logo and buttons in their colours; text legible |
+| `news.ycombinator.com` | orange header bar, grey and black text; links clickable |
+| `g1.globo.com` | photographs recognizable (approximated colours are expected), red brand bar, headings legible |
+| `en.wikipedia.org/wiki/Intel_80486` | images and the infobox; long scroll without seams or colour bands between strips |
+| the vitalik.eth.limo article on sub-n-log-n multiplication (open it from the site's index) | formulas and diagrams as pictures; some formulas may be blank (image budget, a known limit) |
+
+**Navigation and window:**
+- On one of the pages:
+  - follow a link;
+  - use Back and Forward;
+  - Reload;
+  - press Stop during a load.
+- Resize the window. The page is laid out again after a few seconds, with the same
+  colours.
+
+**Switching applications** (the palette check):
+1. With a colourful page shown (G1 or Wikipedia), open another program that uses its own
+   colours. Any image viewer or paint program showing a photograph will do.
+2. Look at Splitweb in the background. Colours may shift to the nearest the other
+   program leaves. They must stay recognizable, with no random or garbled colours.
+   Scrolling in the background must work.
+3. Click back into Splitweb. The original colours must return at once, exactly as
+   before.
+4. Repeat a few times, and minimize and restore both programs. Nothing should flicker
+   repeatedly, and the window must not keep repainting by itself.
+
+**Known limitations, not regressions:**
+- **Approximated colours at 256 colours:** photographs at 256 colours are approximated
+  (the halftone palette), and more so in the background.
+- **Not drawn:** CSS background images, gradients, rounded corners and shadows. G1's
+  hero photograph is a CSS background.
+- **Not supported:** forms and buttons; `#fragment` links do not scroll; frames are not
+  shown.
+- **Image budget:** blank formulas on very long formula-heavy pages.
+- **Speed:** relayout after a resize takes seconds.
+- **Display depth:** changing it while the client runs is not handled (restart the
+  client).
+
+**Regressions, to report:**
+- colours that stay wrong after reactivation;
+- garbled colours in the background;
+- seams or colour bands while scrolling;
+- repeated flicker or repainting;
+- a crash or hang;
+- anything that worked at 16 bits but fails only at 256 colours.

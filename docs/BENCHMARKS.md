@@ -1550,3 +1550,41 @@ SHA-256 `3e0f3d33abc57ce9…`, 163 328 bytes).
   verify them on hardware.
 - Correction proposed: draw the test text at its baseline (or with `TA_TOP` inside the
   test), then one more short job.
+
+### 256 colours, D-110 final validation, Pentium 233, Windows 98 Lite
+
+Run: one W9xRunner job, script `TP.TXT`, client 0.3-2.5e with D-110 and the corrected
+`palette solid` test (exe SHA-256 `baea5a2386380d92…`, 163 840 bytes; the same
+executable is in the manual package).
+- About 344 KB copied, only the log collected, no screenshots.
+- 8.4 s, exit 0, **`RESULT: ok`, 0 errors, 0 checks skipped**.
+
+The production code is unchanged from the previous run; only the test helper changed.
+- **Text colours.** `palette solid` now places its text at the band DC's baseline and
+  samples the glyph pixels.
+  - Foreground and background, twice each: every pixel was the nearest system colour of
+    its fill or text colour.
+  - At least 106 glyph pixels in the text colour per pair, over 8 pairs. No pair had
+    equal nearest colours.
+- **Repeated from the previous run with the same results:**
+  - foreground exact (error 0);
+  - background PAL8 256 nearest and 0 stale, exact when the colours are reordered;
+  - RGB555 in the background: largest error 43, within the bound of 47;
+  - 8 of 8 raw-index compares identical, including after 5 scrolls of 300 rows in the
+    background;
+  - restoration exact twice;
+  - one message, realization and paint per change; no extra cycles;
+  - heap 0, GDI objects 7 before and after the cycles; exit heap 0 and GDI 0 (peak 20).
+
+**Timings** (single run; several differ from the previous run on the same machine):
+- Background palette rebuilt: 38.3 ms. Kept: 0.52 ms.
+- Colour lookups: cold 54.6 µs, cached 0.25 µs.
+- Activation 34.8 and 22.7 ms; repaint 50.9 and 34.7 ms.
+- Foreground realization with verification: mean 1.6 ms, because of one 25 ms outlier
+  among 20.
+- PAL8 bench: index table 287 µs, colour table 811 µs (previous run 222 and 232 µs).
+- Full repaint 38.7 ms; scrolling 300 rows 37.9 ms.
+
+The outliers were not investigated: they are single measurements on a machine with
+background activity, and no further benchmarks were authorized. Manual acceptance is
+pending.
