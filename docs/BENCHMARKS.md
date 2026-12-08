@@ -1509,3 +1509,44 @@ Notes:
 
 Colour lookups after an invalidation cost one cold search per distinct colour (51 µs,
 measured above); repeats stay cached (0.28 µs).
+
+### 256 colours, D-110 validation run, Pentium 233, Windows 98 Lite
+
+Run: one W9xRunner job, script `TP.TXT` (revised), client 0.3-2.5e with D-110 (exe
+SHA-256 `3e0f3d33abc57ce9…`, 163 328 bytes).
+- About 344 KB copied, only the log collected, no screenshots.
+- 8.5 s, exit 1: **`RESULT: FAILED`, 4 errors**, all from the new `palette solid` test
+  (below). Not retried.
+
+**Passed:**
+
+| Check | Result |
+|---|---|
+| Foreground colours | identity palette, index and colour tables exact (error 0); 256 of 256 declared colours on their own entry |
+| Background, PAL8 (other colours) | system-colour palette, colour table: 256 of 256 indices show the nearest system colour, 0 stale, largest error 51 (the best the other palette allows) |
+| Background, PAL8 (same colours reordered) | colour table exact (error 0); 256 nearest, 0 stale; index table not used |
+| Background, RGB555 image | largest channel error 43, nearest system colours 37, excess 19; within the bound (nearest + the foreground's GDI excess of 10, so 47) |
+| Background, fills | every pixel the nearest system colour of its fill colour (8 colours) |
+| Restoration on reactivation, twice | identity palette verified, index table exact (error 0) |
+| Raw-index compares | 8 of 8 identical: RGB555 page and PAL8 fixtures, in the foreground and in the background, after 5 scrolls of 300 rows in the background, after each activation |
+| Renderer seams (page) | 0 |
+| Realization with verification | foreground mean 347 µs (largest 614); background with the palette kept 499 µs; background with a new system-colour palette 38.6 ms (largest 41.1) |
+| Colour lookups | cold 54.6 µs, cached 0.26 µs; the cache was emptied at every drawing-palette change (20 resets in the run) |
+| PAL8 drawing, 640×16 | index table 222 µs, colour table 232 µs |
+| Full repaint, PAL8 document (index table) | 44.5 ms (640×400) |
+| Scrolling in the background (page, 300 rows) | 37.9 ms per scroll (copy) |
+| Activation | 56.3 ms and 23.1 ms (identity reselected, realized and verified; system-colour palette deleted); repaint 28.5 and 34.7 ms |
+| Notifications | quiet interval: 0 messages, 0 paints. Per palette change: 1 `WM_PALETTECHANGED`, 1 realization, 1 paint. Per activation: 1 realization, 1 paint, the program's own `WM_PALETTECHANGED` ignored. No further cycles |
+| Generation rule (fallback layout) | old session: colour table; new session: index table, error 0 |
+| Resources | heap 0 after the open/release cycles; GDI objects live 7 before and after (9 while the system-colour palette and the other window's palette existed); exit heap 0, GDI 0 (peak 20, 55 created) |
+
+**Failures: `palette solid`, a test defect (4 runs, foreground and background).**
+- The test draws its text at y = 0 in a 16-row bitmap through the band's DC, which uses
+  `TA_BASELINE` alignment. The glyphs therefore fall above the bitmap and only the fill
+  is drawn.
+- Every pixel was the nearest system colour of its fill (0 wrong pixels in all four
+  runs), but the text colour was never sampled: "8 pairs with a colour missing".
+- Text colours go through the same `pal_color` path as fills, but this run does not
+  verify them on hardware.
+- Correction proposed: draw the test text at its baseline (or with `TA_TOP` inside the
+  test), then one more short job.

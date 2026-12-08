@@ -188,9 +188,9 @@ browsing.
 
 **Palette support (2.5e), pending final acceptance:**
 - In the foreground, colours at 256 colours are exact.
-- While another application's palette is active, Windows 98 keeps the client's old
-  mapping, so colours can be wrong until the client is activated again. A correction is
-  proposed and under review.
+- While another application's palette is active, the client draws with the nearest
+  colours available and restores the exact colours when it is activated again.
+- One hardware check (text colour) is still to be repeated.
 
 **Planned, not implemented:** protocol 1.2 is a specification candidate, not frozen
 ([`docs/m2/PROTOCOL_1_2.md`](docs/m2/PROTOCOL_1_2.md)). It adds:

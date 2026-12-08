@@ -14,7 +14,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5b | libsplitweb: display tree, resources and memory accounting | completed (physical Windows 98 SE memory runs at 2, 4 and 8 MiB; `docs/BENCHMARKS.md`) |
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
-| 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-109); 16-bit regression passed; 256-colour diagnosis done (compare methodology; GDI keeps the identity mapping in the background); corrections proposed, under review |
+| 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); 16-bit regression passed; D-110 validation at 256 colours: all palette checks passed, 4 failures of a defective text-colour test; under review, not manually accepted |
 | 1.2 | Protocol 1.2: scroll position and coverage masks (checkpoints below) | specification candidate accepted in principle, not frozen (`docs/m2/PROTOCOL_1_2.md`, D-106, D-107); only 2.5e authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
@@ -251,41 +251,21 @@ colours therefore showed only the 20 static colours.
   - Passed in both runs: correspondence, foreground accuracy, the generation rule,
     activation and restoration of the exact colours, timings, cache reuse, notification
     counts (no redundant cycles) and GDI balance. The test helper fix (D-109) works.
-  - A third, report-only diagnostic run (`TD.TXT`) established both causes
-    (`docs/BENCHMARKS.md`). Proposed corrections, for review; not implemented:
-    - **RGB images at 256 colours: comparison methodology.** The window copy and a
-      fresh rendering hold identical 8-bit device indices. The 24-bit read-back through
-      `GetDIBits` with the screen DC converts the same indices differently between
-      reads.
+  - A report-only diagnostic run (`TD.TXT`) established both causes, and D-110
+    corrected them:
+    - the system-colour palette in the background;
+    - `UnrealizeObject` removed;
+    - raw 8-bit compares.
+  - **D-110 validation run** (`TP.TXT`, `docs/BENCHMARKS.md`): passed for
+    - foreground exactness;
+    - nearest colours in the background for PAL8, RGB images and fills;
+    - exact restoration;
+    - 8 raw compares, including after scrolling in the background;
+    - timings, notification counts, cache invalidation and GDI balance.
 
-      Correction: at 8 bits, `compare` compares raw device indices (`GetBitmapBits`).
-      This is stricter than equal colours, because equal indices imply equal colours.
-      Other depths are unchanged. Window shots at 8 bits would convert indices with the
-      system palette entries rather than through `GetDIBits`.
-    - **Background remap: GDI keeps the identity mapping on Windows 98.** No variant
-      of realizing the identity palette remaps it: `UnrealizeObject`, reselection, a
-      fresh DC or a fresh palette object. Two approaches gave the nearest available
-      colour for every index (stale 0), and exact colours when the other palette holds
-      the same colours:
-      - an explicit index map to the nearest system entries (6.7–13 ms per change).
-        It covers PAL8 and solid colours only, and relies on the identity mapping;
-      - **recommended:** while the client is not in the foreground, a palette of the
-        current system colours (flags 0) in the band's DC. PAL8 uses the colour table;
-        solid colours are cached against that palette's entries; RGB images are
-        matched by GDI. About 21 ms per change and one extra GDI object while in the
-        background. It works whether or not GDI remaps, because its entries equal the
-        system entries.
-
-        On `WM_QUERYNEWPALETTE` the identity palette is selected again, realized and
-        verified, so foreground restoration stays exact and the generation rule is
-        unchanged.
-      - `UnrealizeObject` (D-109) is removed: it has no effect and costs 21–40 ms.
-
-      Notification behaviour is unchanged: the system-colour palette is realized only
-      in the background, so it causes no `WM_PALETTECHANGED`.
-
-      This changes how the client realizes its palette (a D-109 successor), so it
-      awaits approval before implementation and one short 256-colour validation job.
+    4 failures, all of the new `palette solid` test: it draws text above its bitmap
+    (baseline alignment), so the text colour was not sampled. Test fix proposed, then
+    one more short job.
   - The manual-net package keeps the executable of the first run (`897928c1…`); it is
     not updated while the validation fails.
 
