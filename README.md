@@ -46,7 +46,9 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 
 - The **server is the authoritative source** of page state, including layout. The client
   holds a derived representation, optimized for display and interaction.
-- The protocol is platform-neutral ([`docs/PROTOCOL.md`](docs/PROTOCOL.md), version 1.1).
+- The protocol is platform-neutral ([`docs/PROTOCOL.md`](docs/PROTOCOL.md)). It is
+  experimental, version 0.1: client and server must be built from the same version, and
+  refuse each other otherwise, with a message naming both versions (D-114).
   Native clients share a portable C89 library, `libsplitweb`
   ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 - New TLS versions, JavaScript APIs and CSS features are absorbed by the server. The
@@ -193,8 +195,8 @@ browsing.
 - Automated validation on the Pentium 233 at 256 colours has passed; manual browsing
   acceptance is pending ([`docs/RUNNING.md`](docs/RUNNING.md) §6).
 
-**Planned, not implemented:** protocol 1.2 is a specification candidate, not frozen
-([`docs/m2/PROTOCOL_1_2.md`](docs/m2/PROTOCOL_1_2.md)). It adds:
+**Specified, not implemented:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) already
+describes two optional features that no client or server implements yet:
 - compact 1- and 2-bit coverage masks for icons and formulas;
 - server-directed scroll positions, for fragments and restored positions.
 
@@ -219,7 +221,7 @@ browsing.
 |---|---|
 | [`docs/RUNNING.md`](docs/RUNNING.md) | starting the servers, client settings, manual tests |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | client architecture and libsplitweb |
-| [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | the normative protocol (1.1) |
+| [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | the normative protocol (0.1) |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | measurements and physical test results |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | milestones, status and what comes next |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | design decisions and their rationale |

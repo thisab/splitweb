@@ -6,8 +6,8 @@ Pentium 233, 3.4a.2 and its band-format follow-up 3.4a.3 (accepted), and the dis
 study 3.4a.4 (16 bits accepted, D-102; 8 bits accepted in principle, D-103), and
 3.4a.5 (palettes, PAL8 and brush colours: 8 bits accepted, D-104; 16 bits done,
 D-105). **The study is closed** (MASK_STUDY.md §15); the protocol extension is specified
-in the protocol 1.2 candidate `PROTOCOL_1_2.md` (D-106), awaiting review; its
-checkpoints, and 3.4 after them, are ordered in ROADMAP "Protocol 1.2". The client's 8-bit palette management is a
+in `PROTOCOL.md` §9.9 (D-106, D-114), not implemented; its
+checkpoints, and 3.4 after them, are ordered in ROADMAP "Protocol 0.x". The client's 8-bit palette management is a
 separate checkpoint (ROADMAP 2.5e). See 4.6. Section 4 records architectural candidates for
 3.4 (investigation only). No protocol change has been made. Each checkpoint below needs its own authorization. Scroll
 position is part of the same 1.2 candidate.
@@ -511,8 +511,9 @@ MASK_STUDY.md §10–12).
 - The consolidated findings are in MASK_STUDY.md §15.
 - The exact protocol proposal (negotiation, MASK1/MASK2 resources, storage accounting,
   `DRAW_MASK` semantics, compatibility, vectors) was `MASK_PROPOSAL.md`. After its
-  review it is consolidated with scroll position in the protocol 1.2 candidate,
-  `PROTOCOL_1_2.md` (D-106), for specification review, not implemented.
+  review it was consolidated with scroll position in the protocol 1.2 candidate
+  (D-106), then merged into `PROTOCOL.md` §9.9 and §10.9 as specified but not
+  implemented (D-114). The removed documents are in Git up to `9391363`.
 
 Checkpoint 3.4 itself (specification, extraction pass, client integration) is not
 started. The protocol extension is not implemented.

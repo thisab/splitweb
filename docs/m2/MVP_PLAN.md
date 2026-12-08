@@ -85,7 +85,7 @@ the URL policy, process and resource limits, and the startup documentation.
    the MVP. Phase 4 measures what dynamic pages and lazy loading cost under these rules
    before any protocol change (incremental patches, scroll position) is proposed.
 6. **Forms and text input** are out of scope today (AGENTS.md), and 1.1 has no message
-   for typed input. Phase 6 needs a decision to bring them in scope, a protocol 1.2
+   for typed input. Phase 6 needs a decision to bring them in scope, a protocol
    specification first, and a security rule. Until the secure channel exists (milestone
    2.6), no passwords over the plaintext channel.
 7. **Security of a server that reaches the internet.** On a LAN, the plaintext server
@@ -283,7 +283,7 @@ the URL policy, process and resource limits, and the startup documentation.
   - Browse while a larger file downloads.
 - **Limitations.** One download at a time (protocol); no resume.
 
-### Phase 6: forms and input (needs a scope decision and protocol 1.2)
+### Phase 6: forms and input (needs a scope decision and a protocol change)
 
 - **Objective and scope.**
   - Text fields, buttons, checkboxes and selects, and submitting forms.

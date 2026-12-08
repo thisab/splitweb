@@ -3786,3 +3786,56 @@ source lines were drawn at the line start.
 - Chromium's text boxes are the reference for positions.
 - Keeping the preserved characters with their advances keeps each character where
   Chromium put it, with no rule of the server's own about tabs.
+
+## D-114 · 2026-12-08 · Protocol: one experimental version, 0.1
+
+**Context.** The protocol kept 1.0 and 1.1 compatible, and the 1.2 candidate added a
+third level. Every component carried version rules, older-peer emulation and
+mixed-version vectors, although Splitweb has no installed base: every client and server
+is built from this repository. The proposal is `docs/m2/PROTOCOL_0X_PROPOSAL.md`.
+
+**Decision.**
+- **Version 0.1.** `PROTOCOL.md` describes one version. While the major is 0, any change
+  may break compatibility; every wire change increments the minor. The preamble format
+  stays frozen.
+- **Exact match.** A server accepts only its own version and otherwise answers
+  `VERSION_UNSUPPORTED` with a reason naming both versions; a client closes on status 0
+  with another version. A refusing server shuts down its sending side and discards
+  input for a bounded time before closing, so that the reason is not lost to a reset.
+- **`HELLO` right after the client preamble,** listing every implemented feature.
+- **Strict unknown content.** Opcodes not defined in this version are
+  `UNSUPPORTED_MESSAGE`, except 0xF000–0xFFFF, which are skipped. Standard TLV types not
+  defined and bytes after a known TLV's fields are violations; platform-specific and
+  experimental TLVs are ignored.
+- **Unknown capability values** (§5.10). Reserved or invalid values in `PIXEL_FORMATS`,
+  `CHARSETS` and `FEATURES` are violations, including feature 6 and coverage formats as
+  pixel formats; defined but unimplemented values are skipped and never enabled. A
+  repeated feature and MASKS_2BPP without MASKS are violations.
+- **Navigation controls in every session.** `FORWARD`, `RELOAD` and `STOP` need no
+  feature; id 6 (formerly NAVIGATION_CONTROLS) is reserved.
+- **Scroll and masks merged** into `PROTOCOL.md` as features 8–10, `SCROLL_TO` 0x0208,
+  `DRAW_MASK` 0x0306, formats MASK1 8 and MASK2 9, marked specified but not implemented.
+  No implementation lists or enables them; their messages are violations.
+- **Kept:** capability negotiation, resource limits and budgets, strict validation, and
+  vectors for the current version only.
+- **History in Git:** 1.0 at `88fec31`, 1.1 at `b90ea85`, the 1.2 candidate at
+  `fd9d7cf`, the scroll and mask proposals until `9391363`. Earlier decisions stay in
+  this log; this entry supersedes their version rules (D-087 negotiation, D-106 and D-107
+  on 1.2-only rules).
+
+**Alternatives.**
+- **Keeping minor-version compatibility:** protects clients that do not exist, at a cost
+  in every specification change and in every decoder.
+- **Continuing the numbering (for example 0.12):** keeps a link with 1.x but suggests a
+  continuity that the exact-match rule does not have.
+- **Skipping unknown opcodes and TLVs as before:** with an exact match they can only come
+  from a defect or an experiment; skipping hides defects.
+- **Merging scroll and masks after their implementation:** two documents would describe
+  the current protocol until then.
+
+**Rationale.**
+- One current version keeps the specification, the decoders and the vectors in step,
+  and each future change needs no compatibility section or older-peer tests.
+- Builds of different versions still refuse each other cleanly through the frozen
+  preamble, with a reason the user can act on. A stable major can restore minor-version
+  rules when installed clients exist.

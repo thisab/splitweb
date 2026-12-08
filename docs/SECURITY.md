@@ -244,7 +244,7 @@ profile in §6.1.
 
 ## 7. Downloaded files
 
-Protocol 1.1 lets the server pass files to the client (PROTOCOL.md §10.8, D-081, D-087).
+The protocol lets the server pass files to the client (PROTOCOL.md §10.8, D-081, D-087).
 The secure channel protects a file in transit and nothing more:
 - **The server does not inspect downloaded content.** It obtains the file with the
   user's browser session and passes the bytes on unchanged: no scanning, filtering or

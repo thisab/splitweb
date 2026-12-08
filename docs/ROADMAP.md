@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 1.2 | Protocol 1.2: scroll position and coverage masks (checkpoints below) | specification candidate accepted in principle, not frozen (`docs/m2/PROTOCOL_1_2.md`, D-106, D-107); only 2.5e authorized. Under review: one experimental 0.x protocol with an exact version match, merging 1.2 (`docs/m2/PROTOCOL_0X_PROPOSAL.md`) |
+| 0.x | Protocol 0.1: one experimental version, exact version match (D-114) | migration implemented 2026-12-08 (spec, vectors, Python reference, libsplitweb, servers, Win32 client), validated on the host; awaiting review. Scroll position and coverage masks are specified in `PROTOCOL.md`, not implemented (checkpoints 0.x-S and 0.x-M below) |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -26,9 +26,9 @@ changes; corrections need demonstrated evidence (D-052).
 **Status (2026-12-07): phases 1 and 2 accepted (phase 2: links, Back, Forward, Reload,
 Stop, redirects, one history; D-094).** Phase 3 (`docs/m2/PHASE3_PLAN.md`):
 checkpoints 3.1 to 3.3 are accepted and the mask feasibility study is closed (D-105).
-The protocol 1.2 specification candidate (`docs/m2/PROTOCOL_1_2.md`, D-106) awaits
-review; its implementation checkpoints, and 3.4 after them, are planned below under
-"Protocol 1.2". Each checkpoint is authorized separately. Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
+The protocol is one experimental version, 0.1 (D-114). Scroll position and coverage
+masks are specified in `PROTOCOL.md` and not implemented; their implementation
+checkpoints, and 3.4 after them, are planned below under "Protocol 0.x". Each checkpoint is authorized separately. Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
 typed addresses and resizing, real pages converted from DOMSnapshot, one sandboxed
 Chromium per session behind a network guard, startup checks. Measured on the Pentium III
 in `docs/BENCHMARKS.md`, "Browsing server, milestone 2 phase 1". Installation and the
@@ -200,9 +200,10 @@ acceptance for the stage (D-078):
 
 Real Chromium navigation and downloads are part of the server (milestone 2).
 
-**Planned protocol evolution.** Protocol 1.1 adds NAVIGATION_CONTROLS and DOWNLOADS as
-negotiated features (D-080). `PROTOCOL.md`, the vectors and the Python reference change
-first; peers that negotiate 1.0 are unaffected.
+**Protocol evolution.** Protocol 1.1 added the navigation controls and downloads as
+negotiated features (D-080, D-087). Since D-114 the protocol is one experimental
+version (0.1): the navigation controls are part of every session and DOWNLOADS stays a
+feature.
 
 ### 2.5d: Windows 95/98 compatibility, client font metrics, rendering performance and resources
 
@@ -273,9 +274,9 @@ colours therefore showed only the 20 static colours.
 **Known limitation: display changes during a session.**
 - The band, the bit depth and the palette are chosen once at start-up. A change of
   display depth or format while the client runs (`WM_DISPLAYCHANGE`) is not handled.
-- This is to be addressed before mask capability negotiation is implemented (1.2-M).
+- This is to be addressed before mask capability negotiation is implemented (0.x-M).
   That checkpoint depends on it: features listed for one display must stay honoured, or
-  the client must reconnect (`PROTOCOL_1_2.md` §7, D-107).
+  the client must reconnect (`PROTOCOL.md` §6.5, D-107).
 
 Scope:
 - **Identity palette realization:**
@@ -321,64 +322,106 @@ Acceptance (focused):
 - No protocol, vector, libsplitweb or server change. The 256-colour job runs only after
   the operator sets that display mode and confirms.
 
-It is independent of protocol 1.2 and comes first in the order below. Authorized and
+It is independent of the protocol changes and comes first in the order below. Authorized and
 implemented 2026-12-07. Its acceptance waits for the hardware run.
 
-## Protocol 1.2: scroll position and coverage masks (planned, not authorized)
+## Protocol 0.x: scroll position and coverage masks (planned, not authorized)
 
-The specification candidate is `docs/m2/PROTOCOL_1_2.md` (D-106). It supersedes the
-scroll and mask proposals. Work happens in this order, one checkpoint at a time, each
-authorized separately and stopped for review:
+The specification is in `PROTOCOL.md` (§9.9, §10.9; D-106, D-107, D-114), marked
+specified but not implemented. Until a checkpoint implements a feature, no client or
+server lists or enables it. Each implementation increments the protocol minor (0.2,
+0.3, ...): the version is matched exactly, so no mixed-version cases exist. Work happens
+in this order, one checkpoint at a time, each authorized separately and stopped for
+review:
 
 1. **2.5e**, the client palette correction (above). It needs no protocol change and
    comes first. Masks at 8 bits depend on its cached palette brushes.
-2. **1.2-F**, the specification freeze.
-3. **1.2-S**, the scroll-position extension (feature 8).
-4. **1.2-M**, the compact mask extension (features 9 and 10).
-5. **3.4**, mathematical rendering improvements (`docs/m2/PHASE3_PLAN.md`).
+2. **0.x-S**, the scroll-position feature (8).
+3. **0.x-M**, the compact mask features (9 and 10).
+4. **3.4**, mathematical rendering improvements (`docs/m2/PHASE3_PLAN.md`).
 
-1.2-S and 1.2-M are independent of each other. The order only keeps one change in
-review at a time. For every checkpoint, the 1.0 and 1.1 vectors (1–36), the synthetic
-server checks and the existing hardware scripts keep their results.
+**Migration to 0.1 (D-114), validated on the host 2026-12-08:** Python reference tests;
+libsplitweb `sw_test` with GCC, Clang and ASan/UBSan, the differential test against the
+reference, the OpenWatcom builds and the memory workloads; the server tests, including
+`server/tests/test_version.py` (refusal of 1.0, 1.1, 0.0, 0.2 and 2.1 clients with a
+reason naming both versions; implemented features only; the strict `HELLO` rules); a
+synthetic `check.py` session and a browsing-server session with 0 problems; the Win32
+client's build with its instruction check (486 and 387 only); fixtures and workloads
+decoded by the reference. Builds of the previous version (1.1, from Git) and of 0.1
+refuse each other in both directions. Not run on the physical machine: the Win32
+client's network behaviour under 0.1 (HELLO sent with the preamble, the buttons, the
+refusal message) awaits an authorized hardware job.
 
-### 1.2-F: specification freeze
+0.x-S and 0.x-M are independent of each other. The order only keeps one change in
+review at a time. For every checkpoint, the current vectors, the synthetic server
+checks and the existing scripts keep their results.
 
-- After the review, the candidate is merged into `PROTOCOL.md` at the sections it names.
-- Vectors 37–58 are added (`.vec`, `.bin`, expected `.txt`), with the Python reference
-  decoding them, as for 1.1.
-- `refclient/tests/test_vectors.py` stops using `0x0306` as its unknown critical opcode
-  (candidate §2).
-- Then 1.2 is frozen.
-- **Acceptance:** every vector of §10 decodes to its expected text. The registry has no
-  collisions. The existing decoders pass vector 58 (overflow on legacy formats) without
-  refusing any existing vector.
+**Planned vectors** (numbered after the existing 37, each `.vec` with its `.bin` and
+expected `.txt`, decoded identically by the Python reference and libsplitweb):
+- 38 `image_size_overflow` (§11.1): RGB888 with `stride × height` above 2³² − 1 and
+  `data_size` equal to the product modulo 2³², a violation; the largest RGB888 image
+  whose product fits in 32 bits, accepted. Both decoders already compute the product
+  without overflow; the vector is added with the next protocol change.
+- Scroll (0.x-S):
+  - 39 `scroll_handshake`: `HELLO_ACK` enabling 8;
+  - 40 `scroll_initial`: INITIAL inside a document, applied at `END_DOCUMENT`;
+  - 41 `scroll_fragment`: FRAGMENT with a new URL; URL_ONLY; a stale revision, ignored;
+  - 42 `scroll_invalid`: negative `y`, reason 2, a reserved flag; INITIAL outside a
+    document, FRAGMENT inside one; two INITIALs; INITIAL with a URL; a 1025-byte URL, a
+    truncated payload; `SCROLL_TO` without feature 8;
+  - 43 `scroll_clamp` (reference rendering check): a position beyond the document,
+    clamped.
+- Masks (0.x-M):
+  - 44 `mask_handshake`: sessions enabling {9}, {9, 10} and {8, 9, 10};
+  - 45 `mask1_basic`: MASK1 of width 13 (padding bits zero), in two `IMAGE_DATA`
+    chunks, drawn with `DRAW_MASK`, then `FREE_IMAGE`;
+  - 46 `mask1_padding_ignored`: the same mask with nonzero padding bits, decoded the
+    same;
+  - 47 `mask2_values`: MASK2 with all four values in one row, drawn in two colours;
+  - 48 `mask_clip_layer`: `DRAW_MASK` with HAS_CLIP inside a STICKY `LAYER`, and a
+    fractional `dest.x` (§9.9 rounding);
+  - 49 `mask_feature_gates`: MASK1 without 9, MASK2 with 9 but without 10, `DRAW_MASK`
+    without 9; violations;
+  - 50 `mask_kinds`: `DRAW_MASK` of a pixel image, `DRAW_IMAGE` of a mask; violations;
+  - 51 `mask_missing`: `DRAW_MASK` of an unknown and of a freed id; nothing drawn, a
+    local diagnostic, no problem;
+  - 52 `mask_dest_invalid`: a `dest` size other than the mask's; `dest.x + dest.w` past
+    the `fx` range; violations;
+  - 53 `mask_incomplete`: `DRAW_MASK` before the last `IMAGE_DATA`; a violation;
+  - 54 `mask_sizes`: the largest MASK2 `data_size` (declared, not sent) and a
+    mismatching `data_size`, computed without overflow;
+  - 55 `mask_cache`: masks and pixel images filling `image_cache` exactly, then one
+    more refused with `CACHE_OVERFLOW`;
+  - 56 `mask_document_cost`: a document whose `cost` includes `DRAW_MASK` objects, and
+    the overflow case.
+- Rendering references (Python reference client, not wire vectors): vectors 45–48 over
+  a known background; MASK1 exact; MASK2 equal to the reference formula (§9.9); drawing
+  in 16-row bands identical to drawing whole.
 
-### 1.2-S: scroll position (feature 8)
+### 0.x-S: scroll position (feature 8)
 
 Scope:
+- `PROTOCOL.md`: the minor incremented, feature 8 no longer marked "not implemented".
 - libsplitweb: decoding and validation of `SCROLL_TO`.
 - Python reference client: INITIAL, FRAGMENT, URL_ONLY and clamping.
 - Browsing server:
   - INITIAL when a loaded URL has a fragment whose target exists;
   - FRAGMENT for same-document fragment navigation instead of a new document (D-094);
   - only when feature 8 is enabled.
-- Win32 client:
-  - lists feature 8 after a minor-2 server preamble;
-  - applies the position through its existing scroll path.
+- Win32 client: lists feature 8 and applies the position through its existing scroll
+  path.
 
 Acceptance:
-- Vectors 37–45 decode identically in the Python reference and libsplitweb.
+- Vectors 38–43 decode identically in the Python reference and libsplitweb.
 - `sw_test` passes, including the malformed `SCROLL_TO` cases, under ASan/UBSan on the
   host.
-- Mixed versions, each combination of §8 checked against the synthetic and browsing
-  servers: a 1.2 client with a 1.1 server and a 1.1 client with a 1.2 server behave
-  exactly as 1.1, with no `SCROLL_TO` sent.
+- A client without feature 8 receives no `SCROLL_TO`.
 - On the fixture pages, a `#fragment` URL opens at its target, clamped at the end of the
   document. A link to another fragment of the document shown scrolls without a new
   document.
 - One short Pentium 233 job with a fragment script, under the storage restrictions.
 
-### 1.2-M: compact masks (features 9 and 10)
+### 0.x-M: compact masks (features 9 and 10)
 
 Prerequisite: the Win32 client handles display changes during a session (2.5e, "Known
 limitation"):
@@ -387,24 +430,26 @@ limitation"):
 - it reconnects when it can no longer meet the features it listed.
 
 Scope:
+- `PROTOCOL.md`: the minor incremented, features 9 and 10 no longer marked "not
+  implemented".
 - libsplitweb: MASK1 and MASK2 resources, `DRAW_MASK`, kinds, compact accounting.
-- Python reference client: the reference renderer of §5.5, with exact `R`.
+- Python reference client: the reference renderer of §9.9, with exact `R`.
 - Browsing server:
   - extraction of single-colour content as masks (`MASK_STUDY.md`);
-  - its threshold and choice of resource as server policy (§5.7);
+  - its threshold and choice of resource as server policy (§9.9);
   - fallback to pixel images when the features are not enabled.
 - Win32 client:
-  - drawing as in `docs/clients/win32.md`, "Protocol 1.2";
+  - drawing as in `docs/clients/win32.md`, "Coverage masks";
   - which features it lists, by display.
 
 Acceptance:
-- **Vectors.** 37–41 and 46–57 decode identically in both decoders.
+- **Vectors.** 44–56 decode identically in both decoders.
 - **Rendering references:**
   - MASK1 exact;
   - MASK2 equal to the reference formula;
   - drawing in 16-row bands identical to drawing whole.
 - **Robustness:** `sw_test` and fuzzing of mask payloads, under ASan/UBSan.
-- **Storage.** Cache and document accounting match §5.6, and vector 56 fills
+- **Storage.** Cache and document accounting match §9.9, and vector 55 fills
   `image_cache` exactly.
 - **Server.** With masks enabled, on the 3.3 fixture and the reference math pages,
   report against the 3.3 baseline:
@@ -424,7 +469,7 @@ Acceptance:
 - **Hardware.** One short Pentium 233 job per display depth used, each only after the
   operator sets the mode and confirms, plus T1, N1 and ND regressions.
 
-### 3.4: mathematical rendering (after 1.2-M)
+### 3.4: mathematical rendering (after 0.x-M)
 
 The hybrid representation of `docs/m2/PHASE3_PLAN.md` §4.3:
 - native `TEXT` where the client has the characters;
@@ -442,7 +487,7 @@ It is defined in detail when it is authorized. Input recorded from the 2.5e manu
 Acceptance:
 - On the 3.3 fixture, the Wikipedia MathML pages and the vitalik article: no `?` in
   formulas, and no formula left blank by the budget.
-- Wire size and cache use against 1.2-M.
+- Wire size and cache use against 0.x-M.
 - A visual comparison with Chromium.
 - One short hardware job.
 

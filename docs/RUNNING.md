@@ -53,9 +53,13 @@ Useful options (`--help` lists them all; the server's docstring lists every page
 | Option | Effect |
 |---|---|
 | `--port N` | another port; several servers can run on different ports |
-| `--minor 0` | act as a protocol 1.0 server (no Forward, Reload, Stop, downloads) |
 | `--max-sessions 0` | refuse every session (the client shows "the server is busy") |
 | `--write-chunk N --write-delay MS` | send in small pieces, as over a slow link |
+
+The protocol is experimental (version 0.1, D-114): the client, the synthetic server and
+the browsing server must be built from the same commit's protocol version. A client of
+another version is refused, and its status strip names both versions; the manual
+packages must be rebuilt whenever the protocol changes.
 | `--ping-interval S` | keepalive interval (default 30 s) |
 | `--offer-timeout S` | unanswered download offers expire (default 300 s) |
 
@@ -296,7 +300,7 @@ machine: there, use the deployment below.
 
 `.venv/bin/python server/browse.py --help` lists the options. Those of the synthetic
 server (`--plaintext`, `--host`, `--port`, `--ping-interval`, `--max-sessions`,
-`--minor`, `--write-chunk`, `--write-delay`) work the same way. Specific to it:
+`--write-chunk`, `--write-delay`) work the same way. Specific to it:
 
 | Option | Effect |
 |---|---|

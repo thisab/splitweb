@@ -1,7 +1,12 @@
 # Proposal: one experimental protocol version (0.x)
 
-Status: **proposal for review, 2026-12-07.** Nothing in the wire protocol or in the code is
-changed by this document.
+Status: **accepted 2026-12-08 (D-114) and implemented as protocol 0.1.** Review answers:
+restart at 0.1; unknown opcodes and TLV types become violations, with unknown capability
+values defined separately (`PROTOCOL.md` §5.10); the navigation controls are baseline;
+scroll and masks are merged before their implementation, marked "specified, not
+implemented". The checkpoints named 1.2-S and 1.2-M below are now 0.x-S and 0.x-M
+(ROADMAP). The 1.2 candidate and the scroll and mask proposals it names were removed
+after the merge; they are in Git up to `9391363`.
 
 ## 1. Motivation
 

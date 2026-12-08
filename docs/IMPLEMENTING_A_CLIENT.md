@@ -1,6 +1,6 @@
 # Implementing a Splitweb client
 
-A practical guide to writing a client for protocol 1.0 on a new platform. `PROTOCOL.md` is
+A practical guide to writing a client for protocol 0.1 on a new platform. `PROTOCOL.md` is
 normative: section numbers (§) refer to it, and where this guide and the spec differ, the
 spec wins. `docs/clients/win32.md` is a worked example for one platform.
 
@@ -34,12 +34,15 @@ image cache.
    not a website's. Report connection failures with the endpoint and the reason
    (`docs/clients/win32.md`, "Network mode", is an example).
    Then send the 8-byte preamble
-   `53 50 57 42 01 00 00 00` ("SPWB", major 1, minor 0).
-2. Read 8 bytes. Check the magic. If `status` ≠ 0, read the `bstr16` reason, show it and
-   stop.
-3. Send `HELLO`: a TLV list (§5) with at least VIEWPORT, PIXEL_FORMATS, CHARSETS and LIMITS,
-   plus PALETTE if you offer PAL8. Add FONT entries for the faces you can draw. Without
-   fonts, all text arrives as images.
+   `53 50 57 42 00 01 00 00` ("SPWB", major 0, minor 1).
+2. Send `HELLO` at once, without waiting for the server: a TLV list (§5) with at least
+   VIEWPORT, PIXEL_FORMATS, CHARSETS and LIMITS, plus PALETTE if you offer PAL8. Add FONT
+   entries for the faces you can draw (without fonts, all text arrives as images), and
+   FEATURES with every feature you implement.
+3. Read 8 bytes. Check the magic. If `status` ≠ 0, read the `bstr16` reason, show it and
+   stop: status 1 means the server speaks another version, and the reason names both.
+   With status 0 the version must be exactly yours (0.1); otherwise close. Versions are
+   not negotiated (§6.2): client and server are built from the same protocol version.
 4. Read `HELLO_ACK`. It fixes the session charset and pixel format, which are the first of
    yours that the server supports, and the features enabled. Use only those.
 
@@ -59,15 +62,18 @@ Choose what you offer:
 Every message is `u32 length`, `u16 opcode`, then `length` bytes of payload, all
 little-endian. Read field by field; never map a C struct onto the bytes.
 
-- Opcode bit 15 set (`0x8000`): an **optional** message. If you do not know it, skip
-  `length` bytes and continue.
-- Bit 15 clear: **critical**. If you do not know it, send
-  `CLIENT_ERROR UNSUPPORTED_MESSAGE` (fatal, subject = opcode) and close.
+- An opcode this version does not define: send `CLIENT_ERROR UNSUPPORTED_MESSAGE`
+  (fatal, subject = opcode) and close. The only exception is 0xF000–0xFFFF (platform and
+  experimental messages): skip `length` bytes and continue.
+- A message of a feature you did not enable (for example `SCROLL_TO` or `DRAW_MASK`,
+  specified but not implemented): `PROTOCOL_VIOLATION` (fatal).
 - A frame larger than your `max_message`: send `MESSAGE_TOO_LARGE` (fatal) and close.
 - A payload too short for its fields: `PROTOCOL_VIOLATION` (fatal).
 
-Inside TLV entries, ignore unknown types and ignore bytes after the fields you know. That
-is how later minor versions extend the protocol without breaking you.
+In TLV lists, a standard type this version does not define, and bytes after the fields
+of a known entry, are `PROTOCOL_VIOLATION`s. Platform-specific and experimental types
+(0x7000–0xFFFE) are ignored. In `HELLO_ACK`'s FEATURES, a feature you did not offer, a
+repeated id or a reserved id (6) is a violation (§5.9, §5.10).
 
 ## 4. Messages you must handle
 
@@ -88,11 +94,12 @@ is how later minor versions extend the protocol without breaking you.
 | NAVIGATE | the user enters an address |
 | CLICK | the user clicks inside a region |
 | RESIZE | the drawing area changes size |
-| BACK | the user goes back |
+| BACK, FORWARD, RELOAD, STOP | the user presses those buttons (always available, §10.7) |
 | PING | you have sent nothing for `ping_interval` seconds |
 | CLIENT_ERROR | cache overflow, document overflow, out of memory, protocol errors |
 
-SEMANTIC_TEXT is optional and only sent if you enable the feature.
+SEMANTIC_TEXT is optional and only sent if you enable the feature. The download messages
+(§10.8) are used only with the DOWNLOADS feature; offer it only if you can save files.
 
 ## 5. Resources and memory
 
@@ -155,4 +162,4 @@ SEMANTIC_TEXT is optional and only sent if you enable the feature.
 - Useful vectors to start with: `01_client_handshake` (what to send), `02_server_handshake`
   (what you receive), `07_document` (rounding of text positions; the `device:` lines show
   the expected pixel positions), `08`–`11` (one per pixel format), `17_unknown_messages`
-  (skipping and failing).
+  (skipping and failing), `25_tlv_rules` and `26_feature_rules` (strict capability rules).

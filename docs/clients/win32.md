@@ -1,6 +1,6 @@
 # Client profile: Win32 (Windows 95, 98 and ME)
 
-This profile describes how the native client in `client-win32/` implements protocol 1.0
+This profile describes how the native client in `client-win32/` implements protocol 0.1
 (`docs/PROTOCOL.md`) on Windows 95, 98 and ME. It is not normative for other clients: the
 protocol never depends on anything here. Statements marked **to verify** have not yet been
 checked on the original Windows 95 release. Each one has a fallback, and the client must
@@ -56,8 +56,8 @@ The client defines no platform-specific TLVs or messages.
 Fonts are created with `ANSI_CHARSET`, which draws bytes as windows-1252 whatever the
 system's ANSI code page is. The client can therefore always offer windows-1252. An
 `OEM_CHARSET` font (`Terminal`) draws cp437 on US systems and may be offered as a second
-choice. Other Windows code pages (1250, 1251 and so on) are not in the 1.0 registry. Text
-in those scripts arrives as images until a minor version adds them.
+choice. Other Windows code pages (1250, 1251 and so on) are not in the registry. Text in those
+scripts arrives as images until a protocol version adds them.
 
 ## Pixel formats and image storage
 
@@ -185,7 +185,7 @@ between reads (2.5e diagnosis).
   than the one now in use.
 - Other depths keep the 24-bit compare.
 
-**1-bpp masks** (protocol 1.2 candidate) will use the same palette colours as their
+**1-bpp masks** (specified, not implemented) will use the same palette colours as their
 brush. A plain brush is dithered.
 
 **Known limitation.** The band bitmap, the bit depth and the palette are chosen at
@@ -193,7 +193,7 @@ start-up.
 - A change of display depth or format while the client runs (`WM_DISPLAYCHANGE`) is not
   handled yet.
 - What the client shows after such a change is untested.
-- This must be fixed before the client negotiates masks (ROADMAP 1.2-M).
+- This must be fixed before the client negotiates masks (ROADMAP 0.x-M).
 
 **Validated on the host** (`make hosttest`):
 - `tests/test_palcore.c`: layouts, nearest search, cache, correspondence and table
@@ -360,8 +360,8 @@ machine, give `--host` an address of the server that the client can reach (a LAN
 address, never `0.0.0.0` on an untrusted network), and set the same address and port
 in the client. Use it on an isolated network only: nothing is encrypted. If the host's
 firewall blocks the port, allow that TCP port from the test machine's address only.
-Several servers can run at once on different ports (for example a 1.1 server on 8091
-and a 1.0 server, `--minor 0`, on 8092); each client chooses one with its port.
+Several servers can run at once on different ports; each client chooses one with its
+port. Client and server must speak the same protocol version (§6.2).
 
 ```
 python3 tools/synthetic/server.py --plaintext                                   # this machine only
@@ -380,7 +380,7 @@ python3 tools/synthetic/server.py --plaintext --host 192.0.2.10 --port 8092    #
 | the server's network or host cannot be reached from this computer | no route to the address |
 | the server's name could not be resolved | an unknown host name |
 | the program on that port is not a Splitweb server (check the port) | another service, such as a web server, on that port |
-| incompatible protocol | the server offers neither 1.0 nor 1.1 |
+| incompatible protocol | the server speaks another protocol version; the message names it (rebuild client and server from the same version) |
 | the server is busy (it has too many sessions) | the server refused the session; try again later |
 | the connection was lost (reset by the network or the server) | the server stopped, or the network failed |
 
@@ -390,20 +390,19 @@ next navigation reconnects.
 
 In network mode every address goes to the server: Enter and Go send `NAVIGATE`, a click
 on a link sends `CLICK`, Back sends `BACK`, and the address bar shows the URL the server
-announces. The client offers protocol 1.1: it sends its preamble, waits for the server's,
-and then sends `HELLO`, listing NAVIGATION_CONTROLS and DOWNLOADS only if the server
-accepted 1.1 (§6.4, D-088). With NAVIGATION_CONTROLS, Forward and Reload are enabled once a
+announces. The client speaks protocol 0.1 only: it sends its preamble and `HELLO` at once (§6.4,
+D-114), listing STICKY_LAYERS, IMAGE_STRETCH and DOWNLOADS. The navigation controls are
+part of every session: Forward and Reload are enabled once a
 document has arrived and send `FORWARD` and `RELOAD`; Stop is enabled while a request has
 no answer or a document is arriving, and sends `STOP`. After a `STOP` that has nothing to
-complete, the address bar shows the shown document's URL again. With a 1.0 server the
-session is 1.0 and the three buttons stay disabled. The status strip
+complete, the address bar shows the shown document's URL again. The status strip
 reports connecting, receiving, done, server errors and every disconnection with its
 reason; after a disconnection the last page stays shown and the next navigation
 reconnects with a new session.
 
 ![The synthetic page over TCP](img/win32-network-page.png)
 
-## Downloads (protocol 1.1)
+## Downloads
 
 *PROTOCOL.md §10.8 (D-087), implemented in phase C of milestone 2.5c (D-088):
 `client-win32/src/dl.c` and `dlname.c`.*
@@ -480,15 +479,16 @@ reconnects with a new session.
 - Memory: the download state is constant in size; data goes from the input buffer to
   the file without another copy, and nothing grows with the size of the file.
 
-## Protocol 1.2 (candidate, not implemented)
+## Scroll position and coverage masks (specified, not implemented)
 
-How this client would meet `docs/m2/PROTOCOL_1_2.md`. It is informative, and is written
-from the mask study (`docs/m2/MASK_STUDY.md` §13–15, D-101 to D-105). The normative rules
-are in the candidate. Nothing here is implemented (ROADMAP, "Protocol 1.2").
+How this client would meet `PROTOCOL.md` §9.9 and §10.9 (features 8–10). It is
+informative, and is written from the mask study (`docs/m2/MASK_STUDY.md` §13–15, D-101 to
+D-105). The normative rules are in `PROTOCOL.md`. Nothing here is implemented: the client
+does not list these features (ROADMAP, "Protocol 0.x", checkpoints 0.x-S and 0.x-M).
 
 ### Features listed in HELLO
 
-All three are listed only after a server preamble with minor 2 or more.
+Once implemented, they would be listed as follows.
 
 | Feature | Listed when |
 |---|---|
@@ -525,9 +525,9 @@ MASK2 is composed in software into a band: a DIB section in the display's own fo
   the bit count.
 - **Full coverage.** The pixel word is taken from the device: one pixel of the
   `GetNearestColor` colour is drawn and read back once per colour. This makes full
-  coverage equal to a solid fill (candidate §5.5, rule 2).
-- **Partial coverage.** Partial pixels are blended from that word within the candidate's
-  tolerance.
+  coverage equal to a solid fill (§9.9.5, rule 2).
+- **Partial coverage.** Partial pixels are blended from that word within the tolerance of
+  §9.9.5.
 - **The band** is created once.
 
 ### Storage
@@ -537,7 +537,7 @@ never expanded to the display format in the cache.
 
 ### Display changes
 
-Capabilities are fixed for the session (candidate §7). After `WM_DISPLAYCHANGE`
+Capabilities are fixed for the session (§6.5). After `WM_DISPLAYCHANGE`
 (documented for Windows 95; to verify there), the client:
 - detects the new format;
 - if it can still meet every enabled feature (for example, a new 16- or 32-bit format
@@ -587,6 +587,6 @@ At 8 bits, palette changes follow the 2.5e rules.
   when it is not. Hover is local only: nothing is sent to the server, and no CSS
   `:hover` effect is drawn.
 - A click inside a REMOTE_CLICK region sends `CLICK` with the region's layer and the point
-  in document space (§10.3). A click elsewhere does nothing in 1.0.
+  in document space (§10.3). A click elsewhere does nothing.
 - The address bar is a native `EDIT` control. Enter sends `NAVIGATE`, with the text
   converted to windows-1252. The Back button sends `BACK`.
