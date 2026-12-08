@@ -1602,3 +1602,18 @@ From the operator's manual browsing; not measurements.
   - GitHub: a server extraction cause, established;
   - KaTeX: the glyph image budget;
   - Noema: not reproduced on the host.
+
+### Server corrections after the manual findings (D-112), host only, 2026-12-07
+
+Reveal of `content-visibility: auto`, colours resolved by Chromium, transparent text
+(details in `docs/m2/PHASE3_PLAN.md` §5.6). Chromium on the host; no hardware runs.
+
+| Page, viewport | Reveal | Page height | Result |
+|---|---|---|---|
+| GitHub source view, 640x400 | 4 elements, 88 ms | 2 102 px (was 2 882) | code complete (was blank) |
+| the same, 800x600 / 1000x600 / 1280x800 | 4, 86–154 ms | 2 009–2 069 px | code complete |
+| Noema, KaTeX, G1, 1000x600 | 0, 6–19 ms | unchanged | Noema and KaTeX objects and bitmaps unchanged |
+
+- Colour resolution: 0–16 ms per capture.
+- The browsing server with the scripted client (GitHub, RGB888, 640x400 then
+  1000x600): 107 270 bytes, 0 problems.

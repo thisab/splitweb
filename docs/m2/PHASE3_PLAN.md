@@ -567,14 +567,9 @@ offers RGB888 there.
 - **Host test with a stylesheet override** (`content-visibility: visible`):
   - code band 0 → 47 612 dark pixels;
   - page height 2 882 → 2 102 px (the placeholder sizes go away).
-- **Proposed correction P1 (not implemented).** Before the capture:
-  - set `content-visibility: visible` inline on each element whose computed value is
-    `auto`;
-  - leave `hidden`, which is deliberate hiding, unchanged;
-  - settle again.
-
-  It belongs in the capture step of the worker. A fixture page and a host test go
-  with it.
+- **Correction P1, made (D-112, §5.6).** Before the capture, `content-visibility:
+  visible` is set inline on each element whose computed value is `auto`, then the page
+  settles again. `hidden`, which is deliberate hiding, is unchanged.
 - **Separate observation, not investigated:** at 1000x600, lines 39–57 of the same file
   show misplaced or substituted glyphs, for example `∀` drawn as `'` and runs of `ℝ`
   shifted. This is the glyph path of 3.3.
@@ -604,13 +599,13 @@ offers RGB888 there.
   - the Win32 client with large RGB888 images near the cache limit;
   - the window size during the test;
   - a different variant of the page.
-- **Proposed next diagnostic (needs approval).** Ask the operator for the window size,
-  and the server's log lines of that session. Then capture the RGB888 stream as a
-  client fixture and open it in the client at 24 bits, collecting the log only.
-  - The stream is about 3.2 MB; at 640 px width it could be cut to the first part of
-    the document.
-  - On the Pentium 233 this needs explicit approval because of the storage
-    restriction.
+- **Status: unresolved reproduction case.** The operator will try to reproduce it
+  manually. No large-file replay and no hardware run are planned for now.
+  - A later diagnostic, if needed: the RGB888 stream as a client fixture, opened at
+    24 bits with the log only. It is about 3.2 MB, so on the Pentium 233 it needs
+    explicit approval because of the storage restriction.
+- **After D-112:** the conversion of Noema is unchanged (same objects and bitmaps).
+  Nothing was revealed, and no colour or transparent-text rule applies to it.
 
 ### 5.4 KaTeX (input for checkpoint 3.4; nothing implemented)
 
@@ -659,9 +654,109 @@ hidden MathML.
   are dropped. The fixture `dark.html` shows it (an `oklch()` card).
   - None of Noema, GitHub, KaTeX or G1 uses them: a scan of computed `color`,
     `background-color` and `border-top-color` found none.
-  - **Proposed correction P2 (not implemented):** convert these spaces to sRGB in
-    `parse_color` with the CSS Color 4 formulas, clamped, with unit tests.
+  - **Correction P2, made (D-112, §5.6):** Chromium resolves these colours, not
+    formulas in the server.
 - **Transparent text.** Text whose colour has alpha 0 is blended over white and becomes
   white text. In the corpus only GitHub's hidden code `textarea` has such text.
-  - **Proposed correction P3 (not implemented):** skip text whose colour alpha is 0, as
-    Chromium paints nothing.
+  - **Correction P3, made (D-112, §5.6):** transparent glyphs are skipped unless an
+    effect shows them.
+
+### 5.6 Corrections made (D-112), host validation
+
+**P1, content revealed** (`browsing/convert.py`, `capture()`).
+- Elements whose computed `content-visibility` is `auto` are found in the document and
+  in open shadow roots. Each gets `content-visibility: visible !important` inline, and
+  the page settles again (`worker.settle`). `hidden` stays as it is.
+- `capture` returns the count (`revealed`), and the server's log line shows it. The
+  inline style persists, so a relayout of the same page reveals nothing new.
+- **Fixture `cvis.html`** (test `test_content_visibility`):
+  - sections start below a 640x480 viewport;
+  - two `auto` blocks, one nested, plus a third further down; one `hidden` block.
+
+  The test checks that:
+  - all three lines and the link are converted, and the `hidden` content is not;
+  - each line is ordered after the white section box under it;
+  - text position and link region are within 1 px of Chromium's geometry;
+  - the page height equals the document's.
+- **GitHub `SmoothPoincare.lean`** (compare, light scheme):
+
+  | Viewport | Page height | Revealed | Reveal time | Objects | Bitmaps |
+  |---|---|---|---|---|---|
+  | 640x400 | 2 102 (was 2 882, code blank) | 4 | 88 ms | 394 | 71 |
+  | 800x600 | 2 069 | 4 | 90 ms | 406 | 78 |
+  | 1000x600 | 2 009 | 4 | 86 ms | 406 | 78 |
+  | 1280x800 | 2 025 | 4 | 154 ms | 490 | 122 |
+
+  - The code is complete at every size.
+  - Through the browsing server with the scripted client (RGB888, 640x400, then a
+    resize to 1000x600): 107 270 bytes, 0 problems; 18 links in 34 and 39 regions.
+- **Pages with nothing to reveal:** the reveal costs 6–19 ms (Noema, KaTeX, G1).
+
+**P2, colours resolved by Chromium.**
+- `capture()` collects the computed colour values that `parse_color` cannot read:
+  - `color`, `background-color`, the four border colours;
+  - `-webkit-text-fill-color`, `-webkit-text-stroke-color`;
+  - the colour at the start of `text-shadow`.
+- Chromium resolves them in one call: each is drawn on a one-pixel sRGB canvas and read
+  back. Out-of-gamut colours come back as the canvas maps them.
+- The table travels with the capture (`colors`), so a capture converted later needs no
+  page.
+- `color(srgb-linear …)` was read as `color(srgb …)`. It now goes through Chromium.
+- **Fixture `colors.html`** (test `test_color_syntax`): oklch, oklab, lab and lch red
+  within 3 levels; `srgb-linear`, `display-p3`, `color-mix()`; a transparent oklch; a
+  fill and a border. 0 unknown colours. The `oklch()` card of `dark.html` is now light.
+
+**P3, transparent text.**
+- Glyphs are filled with `-webkit-text-fill-color`; its computed value is the `color`
+  when it is not set.
+- When the fill is fully transparent:
+
+  | Effect | Drawn as |
+  |---|---|
+  | visible stroke | solid glyphs in the stroke colour |
+  | background clipped to the text (`background-clip: text`, with an image or a colour) | a bitmap of Chromium's pixels |
+  | visible shadow | a bitmap of Chromium's pixels |
+  | none | nothing |
+
+  - With no bitmap, the `color` is used if it is visible; otherwise nothing is drawn.
+  - The link region stays.
+  - A box whose background is clipped to its text no longer gets a solid rectangle.
+  - Partly transparent text keeps the earlier rule (blended over white).
+- **Fixture `textfx.html`** (test `test_transparent_text`): transparent, transparent
+  link, stroke, fill transparent with stroke, fill colour, gradient clipped to the text,
+  colour clipped to the text, shadow, half-transparent text.
+- The server's log line now counts unknown colours, transparent runs, effect bitmaps
+  and stroked runs.
+
+**Host tests:** 28 server tests pass.
+
+**Unchanged pages.** Noema and KaTeX convert exactly as before at 1000x600 (895 and
+9 004 objects; 28 and 858 bitmaps, 173 over budget).
+
+**Remaining GitHub differences, recorded, not corrected:**
+- **Special characters** (lines 31–51) are misplaced or replaced: `∀` drawn as `'`,
+  `ℝ` and `𝓡` runs shifted or wrong. They vary with the width, and are worse at
+  1280x800 than at 640x400.
+- **Leading indentation** in `white-space: pre` code is collapsed to at most one space
+  (lines 12, 34, 39–40). Leading spaces are content there, but the conversion strips
+  them.
+
+### 5.7 Input for checkpoint 3.4
+
+Recorded, not started:
+- **KaTeX image budget.** The glyph share (one eighth of the client's image budget,
+  allotted from the top) is exhausted on katex.org/docs/supported. At 1000x600, 173
+  bitmaps are refused (RGB555 in compare). At 640 px: 175 in RGB555 and 314 in RGB888.
+- **Expression-level allocation.** Resources should be granted per expression, all or
+  nothing, so that an expression is drawn complete or not at all, never partly.
+  Partial grants are the likely source of the detached accents and the empty-looking
+  table cells.
+- **Special-character positioning.** The glyph defects above (GitHub at several
+  widths; `∀`, `ℝ`, `𝓡`) remain from 3.3 and must be resolved or re-measured.
+- **Open question: the top of the KaTeX page.** It must be verified whether budget
+  exhaustion fully explains the defects seen near the top of the page.
+  - Refusals concentrate at 16 000–22 000 px.
+  - The host conversion of the top 3 000 px matched Chromium closely.
+  - Defects observed near the top would therefore need another cause, for example
+    glyph placement, fonts on the client, or 24-bit drawing. Compare the client's
+    view at the top with the host conversion before attributing them to the budget.

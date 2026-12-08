@@ -432,7 +432,12 @@ The hybrid representation of `docs/m2/PHASE3_PLAN.md` §4.3:
 - reusable masks for glyphs;
 - a whole-expression mask or bitmap where decomposition does not pay.
 
-It is defined in detail when it is authorized.
+It is defined in detail when it is authorized. Input recorded from the 2.5e manual tests
+(`docs/m2/PHASE3_PLAN.md` §5.7):
+- the KaTeX image-budget exhaustion;
+- resources granted per expression (no partial expressions);
+- the remaining special-character positioning defects;
+- whether the budget explains the defects near the top of the KaTeX page.
 
 Acceptance:
 - On the 3.3 fixture, the Wikipedia MathML pages and the vitalik article: no `?` in

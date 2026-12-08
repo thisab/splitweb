@@ -3699,3 +3699,63 @@ out blank. The colour scheme was examined first:
 - The client draws on a light window with a white default background, so a page's light
   variant matches it.
 - Stating the scheme makes the server's behaviour independent of library defaults.
+
+## D-112 · 2026-12-07 · Browsing server: revealed content, colours resolved by Chromium, transparent text
+
+**Context.** The investigation of the 2.5e manual findings (`docs/m2/PHASE3_PLAN.md`
+§5) found three defects in the server's extraction:
+- **Skipped content.** Content with `content-visibility: auto` outside the viewport is
+  not painted by Chromium. The capture of a whole page shows it blank, and its
+  snapshot paint order is 0. GitHub's code view was blank at 640x400.
+- **Unread colours.** Colours serialized as `oklch`, `oklab`, `lab`, `lch` or a
+  `color()` space other than sRGB were not read: text became black, and fills and
+  borders were dropped.
+- **Transparent text.** Text with a fully transparent colour was blended over white and
+  drawn as white text.
+
+**Decision.**
+
+**Revealed content.**
+- Before the capture, each element whose computed `content-visibility` is `auto`, in
+  the document and in open shadow roots, gets `content-visibility: visible !important`
+  inline.
+- The page then settles again.
+- `content-visibility: hidden` (deliberately hidden content, including
+  `hidden=until-found`) is not changed.
+
+**Colours.**
+- Computed colour values the server cannot read are resolved by Chromium once per
+  capture: drawn on a one-pixel sRGB canvas and read back unpremultiplied.
+- The table is stored with the capture.
+- `rgb()` and `color(srgb …)` are still read directly.
+
+**Text colour.**
+- Text is drawn in `-webkit-text-fill-color`.
+- When it is fully transparent:
+  - a visible stroke draws the glyphs solid in the stroke colour;
+  - a background clipped to the text, or a visible shadow, becomes a bitmap of the text
+    box;
+  - otherwise nothing is drawn, and the link region stays.
+- A box whose background is clipped to its text gets no solid rectangle.
+
+**Alternatives.**
+- **Scrolling the page through the viewport before the capture,** so that Chromium
+  paints each part:
+  - costs a capture per viewport;
+  - depends on the page reacting to scrolling;
+  - the placeholder sizes of content not yet shown would still change the layout.
+- **A stylesheet rule `* { content-visibility: visible !important }`:** would also
+  reveal `hidden` content.
+- **Converting the colour spaces in the server** with the CSS Color 4 formulas:
+  - gamut mapping and new syntaxes (`color-mix()`, relative colours) would have to
+    follow Chromium;
+  - resolving through Chromium gives the colours it paints.
+- **Skipping all transparent text:** would lose outlined, gradient and shadowed text,
+  which pages use for headings.
+
+**Rationale.**
+- The client holds the whole page and scrolls locally, so everything the page would
+  show on scrolling must be in the capture.
+- Revealing changes layout only where the page asked Chromium to estimate sizes.
+- Chromium is the reference for what the page looks like: its colour resolution and
+  pixels keep the conversion consistent with the screenshot comparisons.
