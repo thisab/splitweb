@@ -3613,3 +3613,63 @@ per palette change.
   remapped it: `UnrealizeObject`, reselection, a fresh DC or a fresh palette object.
   A palette of the current system colours, and an explicit nearest-entry map, gave the
   nearest colours. The replacement is proposed in ROADMAP 2.5e and is not decided.
+
+## D-110 · 2026-12-07 · Win32 client: system-colour palette in the background, raw 8-bit compares (2.5e)
+
+**Context.** The 2.5e diagnosis on the Pentium 233 (Windows 98 Lite, 256 colours)
+found two causes (`docs/BENCHMARKS.md`, diagnostic run):
+- **No remap in the background.** No variant of realizing the identity palette changed
+  its mapping: `UnrealizeObject` (D-109), reselection, a fresh DC, a fresh palette
+  object. 234 of 256 indices were stale. A palette of the current system colours, and
+  an explicit nearest-entry map, gave the nearest colours.
+- **The page compare's difference was in the test method.** The window copy and a fresh
+  rendering held identical device indices. The 24-bit read-back through `GetDIBits` with
+  the screen DC converted the same indices differently between reads.
+
+**Decision.**
+
+**The background palette.** On `WM_PALETTECHANGED` from another window, the client:
+- reads the system palette;
+- creates a palette of those colours with no flags;
+- selects it into the band's DC and the test shadow, and realizes it in the background
+  through the window and in those DCs;
+- deletes the previous one.
+
+If the system colours have not changed since the last time, the palette is kept and
+nothing is repainted. While it is in use:
+- PAL8 is drawn with the colour table of the session's declared colours;
+- solid colours are `PALETTEINDEX` of its nearest entry;
+- RGB images are matched by GDI;
+- the index table is never used.
+
+**Session state.** The session's declared palette and its generation (D-108) are not
+changed by the background palette.
+
+**Foreground.** `WM_QUERYNEWPALETTE` selects the identity palette again, realizes it in
+the foreground and verifies it. The index table is used only after a passed verification
+through the identity palette.
+
+**Cache.** The colour lookup cache is emptied whenever the drawing palette changes.
+
+**`UnrealizeObject` removed** from the background path: it had no effect and cost
+21–40 ms per change.
+
+**Test compares at 8 bits** compare raw device indices. A compare is refused if the
+window's last full paint used another drawing palette. Other depths keep the 24-bit
+compare.
+
+**Alternatives.**
+- **Explicit nearest-entry map** as an index table through the stale identity mapping:
+  - 6.7–13 ms per change, no extra GDI object;
+  - covers PAL8 and solid colours, but not RGB images;
+  - depends on GDI keeping the identity mapping, an unexplained behaviour that may
+    differ on Windows 95 or ME.
+- **Keeping D-109:** measured ineffective.
+- **The 24-bit compare with a looser threshold:** would hide real differences. The
+  raw compare is stricter.
+
+**Rationale.**
+- The system-colour palette's entries are the system entries, so every drawing path
+  through GDI resolves to the nearest available colour, whether GDI remaps or not.
+- It costs about 21 ms and one GDI object per change while in the background.
+- Restoration is the existing verified foreground path.

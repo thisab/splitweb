@@ -23,6 +23,7 @@ typedef struct pal_stats {
                                     indices showing their colour, on their own entry */
     unsigned long mapped_last;   /* entries the last window realization mapped */
     unsigned long realized_changed; /* realizations that mapped entries */
+    unsigned long bg_built, bg_kept;  /* system-colour palettes made, and kept unchanged */
 } pal_stats;
 
 /* Creates the identity palette if the screen is a 256-colour palette device,
@@ -37,8 +38,10 @@ int pal_active(void);
  * entry when active, RGB otherwise. */
 COLORREF pal_color(int r, int g, int b);
 
-/* Realizes the palette through a DC of window w (foreground or background),
- * then in the band's DC, and verifies the correspondence. 1 if active. */
+/* Foreground: selects the identity palette into the drawing DCs, realizes it
+ * through a DC of window w and verifies the correspondence. Background: the
+ * drawing DCs get a palette of the current system colours (D-110). 1 if
+ * active. */
 int pal_realize(HWND w, int foreground);
 /* For a paint: selects and realizes the palette in hdc; returns the palette
  * to select back before EndPaint (NULL: nothing selected). */
@@ -53,7 +56,10 @@ int pal_verify(void);
 int pal_verified(void);
 unsigned long pal_generation(void);   /* changes with every pal_init; 0 inactive */
 int pal_from_halftone(void);
-const pc_rgb *pal_entries(void);      /* the identity palette's colours */
+const pc_rgb *pal_entries(void);      /* the identity palette's colours (declared) */
+const pc_rgb *pal_drawing_entries(void); /* the drawing palette's colours */
+int pal_background(void);             /* the system-colour palette is in use */
+unsigned long pal_serial(void);       /* changes whenever the drawing palette changes */
 const pal_stats *pal_get_stats(void);
 const pc_cache *pal_get_cache(void);
 
@@ -73,5 +79,7 @@ int pal_test_nearest(int table, const pc_rgb decl[PC_N], int *stale);
 void pal_test_cache_reset(void);
 /* Tests (2.5e diagnosis): the identity palette object. */
 HPALETTE pal_test_handle(void);
+/* Tests: make the next background realization build a new palette. */
+void pal_test_rebuild(void);
 
 #endif

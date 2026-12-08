@@ -599,7 +599,7 @@ static int screen_readable(void)
  * the number of different pixels, or -1 if it could not compare. */
 static long compare(int src, int *fx, int *fy)
 {
-    unsigned long bst = stride24(G.band_w);
+    unsigned long bst = G.bpp == 8 ? ((unsigned long)G.band_w + 1) & ~1UL : stride24(G.band_w);
     sw_u8 *a, *b;
     long diff = 0;
     int y, rows = CHUNK;
@@ -618,14 +618,24 @@ static long compare(int src, int *fx, int *fy)
         int n = G.vh - y < rows ? G.vh - y : rows, j, x, x0;
         for (x0 = 0; x0 < G.vw; x0 += G.band_w) {
             int w = tile_w(x0);
+            /* at 8 bits the raw device indices, both drawn through the same
+               drawing palette (D-110): a 24-bit read-back through GetDIBits
+               converts the same indices differently between reads */
             fill_band(x0, y, w, n, src);
-            band_rows(a, n);
+            if (G.bpp == 8)
+                GetBitmapBits(G.band, (LONG)(bst * (unsigned long)n), a);
+            else
+                band_rows(a, n);
             fill_band(x0, y, w, n, SRC_RENDER);
-            band_rows(b, n);
+            if (G.bpp == 8)
+                GetBitmapBits(G.band, (LONG)(bst * (unsigned long)n), b);
+            else
+                band_rows(b, n);
             for (j = 0; j < n; j++)
                 for (x = 0; x < w; x++) {
-                    const sw_u8 *p = a + (unsigned long)j * bst + 3UL * x, *q = b + (unsigned long)j * bst + 3UL * x;
-                    if (p[0] != q[0] || p[1] != q[1] || p[2] != q[2]) {
+                    unsigned long o = (unsigned long)j * bst + (G.bpp == 8 ? (unsigned long)x : 3UL * x);
+                    const sw_u8 *p = a + o, *q = b + o;
+                    if (G.bpp == 8 ? *p != *q : (p[0] != q[0] || p[1] != q[1] || p[2] != q[2])) {
                         if (diff == 0) {
                             *fx = x0 + x;
                             *fy = y + j;
@@ -907,6 +917,8 @@ static void palette_state(void)
              "%lu hits, %lu misses, %lu clears, %lu resets; GDI objects live %ld",
              table_name(draw_pal8_table()), G.pal8_index_draws, G.pal8_colour_draws, c->n, c->hits, c->misses,
              c->clears, c->resets, G.gdi_live);
+    log_line("palette: drawing palette %s (serial %lu); system-colour palettes built %lu, kept %lu",
+             pal_background() ? "system colours" : "identity", pal_serial(), s->bg_built, s->bg_kept);
 }
 
 static void palette_reinit(int fallback)
@@ -1018,21 +1030,10 @@ static long dg_diff(const sw_u8 *a, int ax, int ay, const sw_u8 *b, int bx, int 
     return d;
 }
 
-static void palette_rgbdiag(void)
+/* The RGB555 gradient of palette rgbdiag, bottom-up, and its header. */
+static void dg_init(void)
 {
-    int bpp = (G.bpp + 7) / 8, x, y, i, sh;
-    unsigned long size = (unsigned long)DG_BW * DG_BH * (unsigned long)bpp;
-    sw_u8 *ref, *cur;
-    HDC screen;
-    HBITMAP bm, old;
-    POINT org;
-    static const int splits[] = { 1, 7, 16, 37, 64 };
-    static const int shifts[] = { 1, 2, 3, 4, 8, 16 };
-    char line[700];
-    if (G.bpp != 8 && G.bpp != 16 && G.bpp != 24 && G.bpp != 32) {
-        log_line("palette rgbdiag: skipped at %d bits", G.bpp);
-        return;
-    }
+    int x, y;
     for (y = 0; y < DG_H; y++)
         for (x = 0; x < DG_W; x++) {
             unsigned r = (unsigned)(x * 31 / (DG_W - 1)), g = (unsigned)(y * 31 / (DG_H - 1)),
@@ -1048,6 +1049,187 @@ static void palette_rgbdiag(void)
     dgh.h.biPlanes = 1;
     dgh.h.biBitCount = 16;
     dgh.h.biCompression = BI_RGB;
+}
+
+static int chan_err(const PALETTEENTRY *s, int r, int g, int b)
+{
+    int e = s->peRed > r ? s->peRed - r : r - s->peRed, k;
+    k = s->peGreen > g ? s->peGreen - g : g - s->peGreen;
+    if (k > e)
+        e = k;
+    k = s->peBlue > b ? s->peBlue - b : b - s->peBlue;
+    return k > e ? k : e;
+}
+
+static void sys_entries(PALETTEENTRY *pe, pc_rgb *sys)
+{
+    HDC s = GetDC(NULL);
+    int i;
+    GetSystemPaletteEntries(s, 0, 256, pe);
+    ReleaseDC(NULL, s);
+    for (i = 0; i < 256; i++) {
+        sys[i].r = pe[i].peRed;
+        sys[i].g = pe[i].peGreen;
+        sys[i].b = pe[i].peBlue;
+    }
+}
+
+/* Solid colours (fills and text) through the drawing palette now in use:
+ * every pixel must show the nearest system colour of its fill or text colour,
+ * in the foreground and in the background (D-110). */
+static void palette_solid(void)
+{
+    static const sw_u8 pairs[][6] = {
+        { 0, 0, 0, 255, 255, 255 }, { 31, 58, 95, 238, 240, 244 }, { 0, 51, 153, 255, 255, 255 },
+        { 200, 40, 40, 250, 240, 200 }, { 90, 90, 90, 220, 230, 210 }, { 10, 120, 60, 255, 250, 240 },
+        { 128, 0, 128, 192, 192, 192 }, { 240, 200, 30, 20, 20, 90 } };
+    static PALETTEENTRY pe[256];
+    static sw_u8 raw[64 * 16];
+    pc_rgb sys[256];
+    HDC screen;
+    HBITMAP bm, old;
+    POINT org;
+    RECT r;
+    int k, bad = 0, missing = 0, i;
+    if (G.bpp != 8 || !pal_active()) {
+        log_line("palette solid: skipped (not a palette display)");
+        return;
+    }
+    sys_entries(pe, sys);
+    screen = GetDC(NULL);
+    bm = (HBITMAP)gdi_new(CreateCompatibleBitmap(screen, 64, 16));
+    ReleaseDC(NULL, screen);
+    if (!bm) {
+        fail("palette solid: no bitmap");
+        return;
+    }
+    old = (HBITMAP)SelectObject(G.memdc, bm);
+    SetViewportOrgEx(G.memdc, 0, 0, &org);
+    r.left = r.top = 0;
+    r.right = 64;
+    r.bottom = 16;
+    for (k = 0; k < (int)(sizeof(pairs) / sizeof(pairs[0])); k++) {
+        const sw_u8 *c = pairs[k];
+        int t = pc_nearest(sys, c[0], c[1], c[2]), b = pc_nearest(sys, c[3], c[4], c[5]), seen_t = 0, seen_b = 0;
+        SetTextColor(G.memdc, pal_color(c[0], c[1], c[2]));
+        SetBkColor(G.memdc, pal_color(c[3], c[4], c[5]));
+        ExtTextOutA(G.memdc, 1, 0, ETO_OPAQUE, &r, "MWMW", 4, NULL);
+        SelectObject(G.memdc, old);
+        GetBitmapBits(bm, sizeof(raw), raw);
+        SelectObject(G.memdc, bm);
+        for (i = 0; i < 64 * 16; i++) {
+            const pc_rgb *s = &sys[raw[i]];
+            int is_t = s->r == sys[t].r && s->g == sys[t].g && s->b == sys[t].b;
+            int is_b = s->r == sys[b].r && s->g == sys[b].g && s->b == sys[b].b;
+            seen_t |= is_t;
+            seen_b |= is_b;
+            if (!is_t && !is_b)
+                bad++;
+        }
+        if (!seen_t || !seen_b)
+            missing++;
+    }
+    SetViewportOrgEx(G.memdc, org.x, org.y, NULL);
+    SelectObject(G.memdc, old);
+    gdi_delete(bm);
+    log_line("palette solid: %s drawing palette, %d fill and text colour pairs: %d pixels not the nearest system "
+             "colour of their fill or text colour, %d pairs with a colour missing",
+             pal_background() ? "system-colour" : "identity", k, bad, missing);
+    if (bad || missing)
+        fail("palette solid: fills or text not drawn in the nearest available colour");
+}
+
+/* RGB555 images through the drawing palette now in use: the largest channel
+ * error of the shown colour against the source. GDI's own conversion is not a
+ * pure nearest-colour search (BENCHMARKS, 2.5e), so the bound is the largest
+ * error of the nearest system colours plus the excess GDI showed through the
+ * identity palette in the foreground ("ref"). A stale mapping exceeds it. */
+static int rgb_excess = -1;
+
+static void palette_rgbnear(const char *mode)
+{
+    static PALETTEENTRY pe[256];
+    pc_rgb sys[256];
+    unsigned long size = (unsigned long)DG_W * DG_H;
+    sw_u8 *raw;
+    HDC screen;
+    HBITMAP bm, old;
+    POINT org;
+    int x, y, max_shown = 0, max_near = 0, excess = 0, notnear = 0;
+    if (G.bpp != 8 || !pal_active()) {
+        log_line("palette rgbnear: skipped (not a palette display)");
+        return;
+    }
+    dg_init();
+    sys_entries(pe, sys);
+    raw = (sw_u8 *)mem_alloc(0, size);
+    screen = GetDC(NULL);
+    bm = (HBITMAP)gdi_new(CreateCompatibleBitmap(screen, DG_W, DG_H));
+    ReleaseDC(NULL, screen);
+    if (!raw || !bm) {
+        mem_free(0, raw, size);
+        gdi_delete(bm);
+        fail("palette rgbnear: no memory");
+        return;
+    }
+    old = (HBITMAP)SelectObject(G.memdc, bm);
+    SetViewportOrgEx(G.memdc, 0, 0, &org);
+    dgh.h.biHeight = DG_H;
+    SetDIBitsToDevice(G.memdc, 0, 0, DG_W, DG_H, 0, 0, 0, DG_H, dg_img, (BITMAPINFO *)&dgh, DIB_RGB_COLORS);
+    SetViewportOrgEx(G.memdc, org.x, org.y, NULL);
+    SelectObject(G.memdc, old);
+    GetBitmapBits(bm, (LONG)size, raw);
+    gdi_delete(bm);
+    for (y = 0; y < DG_H; y++)
+        for (x = 0; x < DG_W; x++) {
+            const sw_u8 *p = dg_img + ((unsigned long)(DG_H - 1 - y) * DG_W + x) * 2;
+            unsigned v = p[0] | (p[1] << 8);
+            int r = (int)((v >> 10) & 31), g = (int)((v >> 5) & 31), b = (int)(v & 31), es, en, k;
+            r = (r << 3) | (r >> 2);
+            g = (g << 3) | (g >> 2);
+            b = (b << 3) | (b >> 2);
+            k = pc_nearest(sys, r, g, b);
+            es = chan_err(&pe[raw[(unsigned long)y * DG_W + x]], r, g, b);
+            en = chan_err(&pe[k], r, g, b);
+            if (es > max_shown)
+                max_shown = es;
+            if (en > max_near)
+                max_near = en;
+            if (es - en > excess)
+                excess = es - en;
+            notnear += es != en;
+        }
+    mem_free(0, raw, size);
+    log_line("palette rgbnear: %s drawing palette, %dx%d RGB555 gradient: largest channel error %d (nearest system "
+             "colours %d), %d pixels not the nearest, largest excess %d",
+             pal_background() ? "system-colour" : "identity", DG_W, DG_H, max_shown, max_near, notnear, excess);
+    if (mode && !lstrcmpA(mode, "ref")) {
+        rgb_excess = excess;
+        log_line("palette rgbnear: reference excess %d", rgb_excess);
+    } else if (mode && !lstrcmpA(mode, "check")) {
+        if (rgb_excess < 0)
+            fail("palette rgbnear: no reference");
+        else if (max_shown > max_near + rgb_excess)
+            fail("palette rgbnear: RGB image colours farther than the available colours allow");
+    }
+}
+
+static void palette_rgbdiag(void)
+{
+    int bpp = (G.bpp + 7) / 8, x, y, i, sh;
+    unsigned long size = (unsigned long)DG_BW * DG_BH * (unsigned long)bpp;
+    sw_u8 *ref, *cur;
+    HDC screen;
+    HBITMAP bm, old;
+    POINT org;
+    static const int splits[] = { 1, 7, 16, 37, 64 };
+    static const int shifts[] = { 1, 2, 3, 4, 8, 16 };
+    char line[700];
+    if (G.bpp != 8 && G.bpp != 16 && G.bpp != 24 && G.bpp != 32) {
+        log_line("palette rgbdiag: skipped at %d bits", G.bpp);
+        return;
+    }
+    dg_init();
     ref = (sw_u8 *)mem_alloc(0, size);
     cur = (sw_u8 *)mem_alloc(0, size);
     screen = GetDC(NULL);
@@ -1643,6 +1825,14 @@ static void palette_cmd(char *p)
         palette_remap();
         return;
     }
+    if (!lstrcmpA(w, "solid")) {
+        palette_solid();
+        return;
+    }
+    if (!lstrcmpA(w, "rgbnear")) {
+        palette_rgbnear(word(&p));
+        return;
+    }
     if (!pal_active() && lstrcmpA(w, "expect")) {
         log_line("palette %s: skipped, no identity palette on this display", w);
         G.skipped++;
@@ -1699,6 +1889,8 @@ static void palette_cmd(char *p)
             fail("palette nearest: not possible");
         else if (stale)
             fail("palette nearest: indices left on stale entries");
+        else if (nb != 256)
+            fail("palette nearest: indices not showing the nearest available colour");
     } else if (!lstrcmpA(w, "other")) {
         char *k = word(&p);
         if (!pal_test_other(!k ? 0 : !lstrcmpA(k, "on") ? 1 : !lstrcmpA(k, "same") ? 2 : 0, G.frame))
@@ -1735,12 +1927,16 @@ static void palette_cmd(char *p)
             fail("palette lookups: the cache did not keep the colours");
     } else if (!lstrcmpA(w, "time")) {
         long n = num(&p), i;
+        char *k = word(&p);
+        int rebuild = k && !lstrcmpA(k, "rebuild");
         unsigned long u, sr = 0, mr = 0, sv = 0, mv = 0;
         int fg = GetForegroundWindow() == G.frame;
         LONGLONG t;
         if (n < 1)
             n = 1;
         for (i = 0; i < n; i++) {
+            if (rebuild)
+                pal_test_rebuild();
             t = clock_now();
             pal_realize(G.view, fg);
             u = clock_us(t);
@@ -1756,9 +1952,9 @@ static void palette_cmd(char *p)
             if (u > mv)
                 mv = u;
         }
-        log_line("palette time: %ld %s realizations with verification: mean %lu us, largest %lu us; "
+        log_line("palette time: %ld %s realizations%s with verification: mean %lu us, largest %lu us; "
                  "verification alone: mean %lu us, largest %lu us; entries mapped by the last %lu",
-                 n, fg ? "foreground" : "background", sr / (unsigned long)n, mr, sv / (unsigned long)n, mv,
+                 n, fg ? "foreground" : "background", rebuild ? " (system-colour palette rebuilt each time)" : "", sr / (unsigned long)n, mr, sv / (unsigned long)n, mv,
                  pal_get_stats()->mapped_last);
     } else if (!lstrcmpA(w, "activate")) {
         unsigned long a, r, p0 = G.paints, q0 = G.pal_query_msgs;
@@ -1924,8 +2120,17 @@ static void run(char *line)
         log_line("scrollmode: %s", G.scroll_full ? "full repaint" : "copy (ScrollWindowEx)");
     } else if (!lstrcmpA(cmd, "compare")) {
         int fx, fy, src = window_source();
-        long d = src < 0 ? -2 : compare(src, &fx, &fy);
+        long d;
         const char *what = src == SRC_SCREEN ? "screen" : "shadow";
+        UpdateWindow(G.view);
+        if (src == SRC_SHADOW && G.bpp == 8 && pal_active() && G.shadow_pal != pal_serial()) {
+            /* the shadow must hold pixels of the drawing palette now in use:
+               after a palette change the client repaints the whole window */
+            log_line("compare: the window was not fully repainted after the drawing palette changed (%lu, now %lu)",
+                     G.shadow_pal, pal_serial());
+            fail("compare: window and rendering under different palettes");
+        }
+        d = src < 0 ? -2 : compare(src, &fx, &fy);
         if (d == -2) {
             log_line("compare: skipped, the display cannot be read back and there is no shadow");
             G.skipped++;
@@ -1938,7 +2143,8 @@ static void run(char *line)
                 log_line("compare: the window was not in the foreground: the capture may be covered");
             fail("the window differs from the offscreen rendering");
         } else
-            log_line("compare: %s identical (sy %ld, sx %ld)", what, (long)G.sy, (long)G.sx);
+            log_line("compare: %s identical%s (sy %ld, sx %ld)", what, G.bpp == 8 ? " (raw indices)" : "",
+                     (long)G.sy, (long)G.sx);
     } else if (!lstrcmpA(cmd, "paint")) {
         n = num(&p);
         if (n < 1)

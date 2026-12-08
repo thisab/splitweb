@@ -469,15 +469,20 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return TRUE;
     case WM_PALETTECHANGED:
         /* another window changed the system palette: realize in the
-           background; the probe decides between index and colour tables */
+           background with a palette of the system colours (D-110) */
         G.pal_changed_msgs++;
         if ((HWND)w == h || (HWND)w == G.view)
             G.pal_changed_own++;
         if (!pal_active() || (HWND)w == h || (HWND)w == G.view)
             break;
-        pal_realize(G.view ? G.view : h, 0);
-        if (G.view)
-            InvalidateRect(G.view, NULL, FALSE);
+        {
+            /* the system-colour palette (D-110); a repaint only if the
+               drawing palette changed (same system colours: nothing to do) */
+            unsigned long s0 = pal_serial();
+            pal_realize(G.view ? G.view : h, 0);
+            if (G.view && pal_serial() != s0)
+                InvalidateRect(G.view, NULL, FALSE);
+        }
         return 0;
     case WM_DESTROY:
         PostQuitMessage(0);

@@ -5,11 +5,14 @@
  * foreground (only from a DC of the foreground window, without the background
  * flag), which takes entries 10-245 in order for its entries and broadcasts
  * WM_PALETTECHANGED to the other windows when the system palette changed;
- * realization in the background or in a memory DC, which keeps the palette's
- * last mapping (as Windows 98 does) unless UnrealizeObject was called, and
- * then maps every entry to the nearest system colour; 8-bit compatible bitmaps holding system indices;
- * DIB_PAL_COLORS (through the DC's palette map) and DIB_RGB_COLORS (nearest
- * logical entry, then its map); WM_QUERYNEWPALETTE on SetForegroundWindow;
+ * realization in the background or in a memory DC, which never changes the
+ * palette's mapping, with or without UnrealizeObject (as measured on Windows
+ * 98, D-110); a new palette maps its PC_NOCOLLAPSE entries to their own index
+ * (as measured: a fresh copy of the identity palette stayed the identity) and
+ * its other entries to the nearest system colour; 8-bit compatible bitmaps
+ * holding system indices; DIB_PAL_COLORS (through the DC's palette map) and
+ * DIB_RGB_COLORS, 8-bit or RGB555 sources (nearest logical entry, then its
+ * map); WM_QUERYNEWPALETTE on SetForegroundWindow;
  * objects that cannot be deleted while selected. Not modelled: anything else. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -205,7 +208,8 @@ HPALETTE CreatePalette(const LOGPALETTE *lp)
     p->n = lp->palNumEntries;
     for (i = 0; i < p->n; i++) {
         p->e[i] = lp->palPalEntry[i];
-        p->map[i] = nearest_sys(p->e[i].peRed, p->e[i].peGreen, p->e[i].peBlue);
+        p->map[i] = (p->e[i].peFlags & PC_NOCOLLAPSE) ? i
+                                                      : nearest_sys(p->e[i].peRed, p->e[i].peGreen, p->e[i].peBlue);
     }
     return p;
 }
@@ -269,28 +273,17 @@ UINT RealizePalette(HDC dc)
             broadcast(dc->w, WM_PALETTECHANGED);
         return (UINT)(next - 10);
     }
-    /* background or memory DC, as observed on Windows 98 (MASK_STUDY.md §13
-       and the 2.5e 256-colour run): a palette keeps the mapping of its last
-       realization, even after another window changed the system palette;
-       only after UnrealizeObject is every entry mapped again, to the nearest
-       system colour. A palette never realized has the mapping CreatePalette
-       gave it. */
-    if (p->unrealized) {
-        for (i = 0; i < p->n; i++) {
-            int k = nearest_sys(p->e[i].peRed, p->e[i].peGreen, p->e[i].peBlue);
-            changed += k != p->map[i];
-            p->map[i] = k;
-        }
-        p->unrealized = 0;
-    }
-    return (UINT)changed;
+    /* background or memory DC, as measured on Windows 98 (2.5e diagnosis,
+       D-110): the mapping is never changed, whatever another window did to
+       the system palette, and UnrealizeObject makes no difference */
+    return 0;
 }
 
 BOOL UnrealizeObject(HGDIOBJ o)
 {
     if (!o || o->kind != K_PAL)
         return FALSE;
-    o->unrealized = 1;
+    o->unrealized = 1;   /* recorded only: it changes nothing (D-110) */
     return TRUE;
 }
 
@@ -392,19 +385,31 @@ int SetDIBitsToDevice(HDC dc, int x, int y, DWORD w, DWORD h, int xs, int ys, UI
 {
     const BYTE *src = bits;
     struct mock_obj *p = dc->pal ? dc->pal : &defpal, *b = dc->bmp;
-    long stride = (bmi->bmiHeader.biWidth + 3) & ~3L;
+    int bpp = bmi->bmiHeader.biBitCount;
+    long stride = ((long)bmi->bmiHeader.biWidth * bpp / 8 + 3) & ~3L;
     DWORD i, j;
     (void)start;
     (void)lines;
-    if (!b || bmi->bmiHeader.biBitCount != 8 || bmi->bmiHeader.biHeight <= 0)
-        fail("SetDIBitsToDevice: only 8-bit bottom-up sources into a bitmap");
+    if (!b || (bpp != 8 && !(bpp == 16 && use == DIB_RGB_COLORS)) || bmi->bmiHeader.biHeight <= 0)
+        fail("SetDIBitsToDevice: only 8-bit or RGB555 bottom-up sources into a bitmap");
     for (j = 0; j < h; j++)
         for (i = 0; i < w; i++) {
             long dx = x + (long)i + dc->ox, dy = y + (long)j + dc->oy;
             long sr = bmi->bmiHeader.biHeight - 1 - (ys + (long)j);
-            int v = src[sr * stride + xs + (long)i], out;
+            int v, out;
             if (dx < 0 || dy < 0 || dx >= b->w || dy >= b->h)
                 continue;
+            if (bpp == 16) {
+                const BYTE *q = src + sr * stride + (xs + (long)i) * 2;
+                unsigned w = q[0] | (q[1] << 8);
+                int r = (int)((w >> 10) & 31), g = (int)((w >> 5) & 31), bl = (int)(w & 31);
+                r = (r << 3) | (r >> 2);
+                g = (g << 3) | (g >> 2);
+                bl = (bl << 3) | (bl >> 2);
+                b->px[dy * b->w + dx] = (BYTE)p->map[nearest_logical(p, r, g, bl)];
+                continue;
+            }
+            v = src[sr * stride + xs + (long)i];
             if (use == DIB_PAL_COLORS) {
                 int li = ((const WORD *)bmi->bmiColors)[v];
                 out = li < p->n ? p->map[li] : 0;

@@ -640,4 +640,6 @@ void draw_paint(HDC hdc, const RECT *rc)
         }
     }
     vis_n = -1;
+    if (G.shadow_dc && rc->left <= 0 && rc->top <= 0 && rc->right >= G.vw && rc->bottom >= G.vh)
+        G.shadow_pal = pal_serial();
 }

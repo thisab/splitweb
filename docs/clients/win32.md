@@ -142,36 +142,48 @@ all three hold:
 Otherwise the session's declared colours are used as a `DIB_RGB_COLORS` table, which GDI
 maps to the nearest available colours.
 
-**Activation and palette changes:**
-- **`WM_QUERYNEWPALETTE`:** realize in the foreground, verify, repaint.
-- **`WM_PALETTECHANGED` from another window:** `UnrealizeObject` on the palette, then
-  realize in the background, verify, repaint. The colour table is used while the probe
-  fails.
-  - Without `UnrealizeObject`, Windows 98 keeps the palette's old mapping in the
-    background, so every index still names its own system entry, which now holds the
-    other window's colour. Both tables then showed foreign colours (largest error 255,
-    2.5e hardware run).
-  - `UnrealizeObject` makes the next realization map every entry to the nearest colour
-    available.
-  - While another application owns the system palette, exact colours are not required.
-    The client must show the best available mapping, never stale indices, and the exact
-    colours again once it is reactivated (D-109).
-- **`WM_PAINT`:** select and realize the palette in the paint DC, and select the old
-  palette back before `EndPaint`.
-- **Background colours.** While the window is in the background, other windows may
-  change the system palette and colours may shift. That is accepted: the protocol has
-  no palette renegotiation.
+**Activation and palette changes** (D-110):
+- **`WM_QUERYNEWPALETTE`:** the identity palette is selected again into the band's DC
+  and the shadow, realized in the foreground and verified, and the viewport is
+  repainted. The exact colours and the index table come back.
+- **`WM_PALETTECHANGED` from another window:** a palette of the current system colours,
+  with no flags, replaces the identity palette in the drawing DCs, and is realized in
+  the background.
+  - PAL8 then uses the colour table of the session's declared colours. That palette,
+    and the declared palette's generation, are not touched.
+  - RGB images and solid colours resolve to the nearest colour available.
+  - The palette is kept, without a repaint, when the system colours have not changed;
+    otherwise the old one is deleted.
+  - Windows 98 never remaps the identity palette in the background, whatever is tried.
+    The 2.5e diagnosis tried `UnrealizeObject`, reselection, a fresh DC and a fresh
+    palette object; every index stayed on its own system entry, which then held
+    another window's colour. The system-colour palette's entries equal the system
+    entries, so it gives the right colours whether or not GDI remaps.
+  - Exact colours are not required in the background. The client shows the nearest
+    available colour, never a stale index, and the exact colours again on
+    reactivation.
+- **`WM_PAINT`:** the drawing palette (identity in the foreground, system colours in the
+  background) is selected and realized in the paint DC, and the old palette selected
+  back before `EndPaint`.
+- **Index table only through the identity palette.** In the background the index table
+  is never used, even where every colour exists, because its indices would name the
+  system-colour palette's entries.
 
-**Solid colours** (fills, borders, text, placeholders) are `PALETTEINDEX` of the
+**Solid colours** (fills, borders, text, placeholders) are `PALETTEINDEX` of the drawing
 palette's nearest entry. A plain `RGB` would be limited to the 20 static colours.
 - The nearest entry is found by the client's own search over the 256 entries, rather
-  than `GetNearestPaletteIndex` (68 µs per call on the Pentium 233). The search's cost
-  is measured by the `palette lookups` test command; it has not yet been measured on
-  hardware.
+  than `GetNearestPaletteIndex` (68 µs per call on the Pentium 233). On the Pentium 233
+  a cold lookup takes about 51 µs and a cached one 0.28 µs.
 - The result is cached per colour: 512 slots, cleared when 384 are in use.
-- The cache is reset whenever the palette is created again. Realization does not
-  invalidate it, because the logical palette's entries do not change and GDI applies
-  the new mapping to `PALETTEINDEX` itself.
+- The cache is emptied whenever the drawing palette changes: identity to system colours,
+  a new system-colour palette, back to identity, or a new generation.
+
+**Test compares at 8 bits** compare raw device indices (`GetBitmapBits`). The 24-bit
+read-back through `GetDIBits` with the screen DC converts the same indices differently
+between reads (2.5e diagnosis).
+- A compare refuses to run if the window's last full paint used another drawing palette
+  than the one now in use.
+- Other depths keep the 24-bit compare.
 
 **1-bpp masks** (protocol 1.2 candidate) will use the same palette colours as their
 brush. A plain brush is dithered.
@@ -188,12 +200,15 @@ start-up.
   choice;
 - `tests/test_pal.c`: `pal.c` itself against `tests/palmock`, a model of an 8-bit
   palette display. It covers foreground and background realization, the
-  `WM_PALETTECHANGED` broadcast, the probe, a new generation, missing halftone,
-  `PALETTEINDEX` lookups and GDI object balance.
-  - The mock follows the Windows 98 behaviour observed on hardware: a background or
-    memory-DC realization keeps the last mapping unless `UnrealizeObject` was called.
-  - It finds window classes by name and instance, as Windows does.
-  - The previous `pal.c` fails 8 of its checks.
+  `WM_PALETTECHANGED` broadcast, the probe, the system-colour palette (PAL8, solid
+  colours, RGB555), restoration, a new generation, missing halftone, `PALETTEINDEX`
+  lookups and their invalidation, and GDI object balance.
+  - The mock follows the Windows 98 behaviour measured on hardware: a background or
+    memory-DC realization never changes a palette's mapping, with or without
+    `UnrealizeObject`; a new palette maps its `PC_NOCOLLAPSE` entries to their own index.
+  - It draws 8-bit and RGB555 sources, and finds window classes by name and instance,
+    as Windows does.
+  - The previous `pal.c` (D-109) fails 12 of its 63 checks.
 
 On the hardware the test script `TP.TXT` (`palette` commands of `src/test.c`) repeats
 these checks at 256 colours.

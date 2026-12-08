@@ -1,6 +1,7 @@
 /* Host test of src/pal.c against the palette display mock (tests/palmock):
  * realization, verification, activation and palette changes, the generation
- * rule, the fallback layout, the lookup cache and GDI object balance (D-108).
+ * rule, the fallback layout, the lookup cache and GDI object balance (D-108),
+ * and the system-colour palette in the background (D-110).
  * The frame procedure below handles the palette messages as src/main.c does. */
 #include <stdio.h>
 #include <stdarg.h>
@@ -54,8 +55,10 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return TRUE;
     }
     if (m == WM_PALETTECHANGED && pal_active() && (HWND)w != h && !deaf) {
+        unsigned long s0 = pal_serial();
         pal_realize(h, 0);
-        repaints++;
+        if (pal_serial() != s0)
+            repaints++;
     }
     return 0;
 }
@@ -134,12 +137,14 @@ int main(void)
         pal_color(i % 50, 0, 255 - i % 50);
     check(c->misses == 52 && c->hits == 950, "colour: cache misses once per colour");
 
-    /* Windows 98 as observed: a background realization without UnrealizeObject
-       keeps the old mapping; every index stays on its own entry, which now
-       holds the other window's colour (20 of 256 right: the statics) */
+    /* Windows 98 as measured: a background or memory-DC realization keeps the
+       identity palette's mapping, with or without UnrealizeObject; every index
+       stays on its own entry, which now holds the other window's colour (20 of
+       256 right: the statics). This is why the client switches palettes. */
     deaf = 1;
     check(pal_test_other(1, frame), "stale: other window created");
-    check(RealizePalette(mem) == 0, "stale: a realization without UnrealizeObject maps nothing");
+    UnrealizeObject(pal_test_handle());
+    check(RealizePalette(mem) == 0, "stale: a realization maps nothing, even after UnrealizeObject");
     pal_verify();
     check(st->strict == 256 && st->ok == 20, "stale: indices on their own entries, 20 colours right");
     err = pal_test_draw(PC_TABLE_COLOURS, decl1, &strict);
@@ -155,42 +160,65 @@ int main(void)
     pal_test_other(0, frame);
     check(pal_verified(), "stale: reactivation restores the identity");
 
-    /* another window realizes other colours: background, not verified */
+    /* another window realizes other colours: background, system-colour palette */
     rep0 = repaints;
-    check(pal_test_other(1, frame), "other colours: window created");
-    check(repaints == rep0 + 1 && st->realized_bg == 1, "other colours: WM_PALETTECHANGED, background realization");
-    check(!pal_verified() && st->ok < 256, "other colours: correspondence lost");
+    {
+        unsigned long s0 = pal_serial();
+        check(pal_test_other(1, frame), "other colours: window created");
+        check(repaints == rep0 + 1 && st->realized_bg == 1, "other colours: WM_PALETTECHANGED, background realization");
+        check(pal_background() && st->bg_built == 1 && pal_serial() != s0, "other colours: system-colour palette in use");
+    }
+    check(!pal_verified() && st->ok < 256, "other colours: not verified");
     check(table_for(g1) == PC_TABLE_COLOURS, "other colours: colour table");
+    check(gdi_live == 4, "other colours: identity palette, probe, system-colour palette (and the other window's palette)");
+    check(!memcmp(pal_entries(), decl1, sizeof(decl1)), "other colours: the declared palette is unchanged");
     err = pal_test_draw(PC_TABLE_COLOURS, decl1, &strict);
     check(err > 0 && err < 255, "other colours: nearest colours, not the stale ones");
     check(strict < 256, "other colours: indices remapped (no stale index)");
-    {
-        int e2, s2;
-        e2 = pal_test_draw(PC_TABLE_INDEX, decl1, &s2);
-        check(e2 == err && s2 == strict, "other colours: index and colour tables give the same remapped colours");
-    }
     {
         int stale = -1, nb = pal_test_nearest(PC_TABLE_COLOURS, decl1, &stale);
         check(nb == 256 && stale == 0, "other colours: every index shows the nearest available colour, none stale");
     }
     {
-        /* the colour table shows, for every index, the nearest system colour */
+        /* solid colours: the cache was emptied, and gives the nearest system entry */
         const PALETTEENTRY *sys = mock_system_palette();
         pc_rgb s[PC_N];
-        const BYTE *raw;
-        int bad = 0;
+        int bad = 0, k;
+        unsigned long m0;
         for (i = 0; i < PC_N; i++) {
             s[i].r = sys[i].peRed;
             s[i].g = sys[i].peGreen;
             s[i].b = sys[i].peBlue;
         }
-        /* draw again into the band to read the pixels from the mock */
+        check(c->n == 0, "other colours: lookup cache emptied");
+        m0 = c->misses;
+        for (i = 0; i < 50; i++) {
+            COLORREF cr = pal_color(i * 5, 255 - i * 5, i * 3);
+            k = pc_nearest(s, i * 5, 255 - i * 5, i * 3);
+            if (cr != PALETTEINDEX(cr & 0xFF))
+                bad++;
+            if (s[cr & 0xFF].r != s[k].r || s[cr & 0xFF].g != s[k].g || s[cr & 0xFF].b != s[k].b)
+                bad++;
+        }
+        check(bad == 0 && c->misses == m0 + 50, "other colours: solid colours are the nearest system colours");
+    }
+    {
+        /* the colour table and an RGB555 image show the nearest system colour */
+        const PALETTEENTRY *sys = mock_system_palette();
+        pc_rgb s[PC_N];
+        const BYTE *raw;
+        int bad = 0, bad16 = 0;
+        for (i = 0; i < PC_N; i++) {
+            s[i].r = sys[i].peRed;
+            s[i].g = sys[i].peGreen;
+            s[i].b = sys[i].peBlue;
+        }
         {
             static struct {
                 BITMAPINFOHEADER h;
                 RGBQUAD q[PC_N];
             } b;
-            static BYTE row[PC_N];
+            static BYTE row[PC_N], row16[PC_N * 2];
             HBITMAP wide = CreateCompatibleBitmap(screen, PC_N, 1), was;
             memset(&b, 0, sizeof(b));
             b.h.biWidth = PC_N;
@@ -211,9 +239,37 @@ int main(void)
                 if (s[raw[i]].r != s[k].r || s[raw[i]].g != s[k].g || s[raw[i]].b != s[k].b)
                     bad++;
             }
+            /* RGB555: 256 colours spread over the cube */
+            b.h.biBitCount = 16;
+            for (i = 0; i < PC_N; i++) {
+                unsigned v = (unsigned)(((i * 7) & 31) << 10 | ((i * 13) & 31) << 5 | ((i * 3) & 31));
+                row16[i * 2] = (BYTE)(v & 255);
+                row16[i * 2 + 1] = (BYTE)(v >> 8);
+            }
+            was = (HBITMAP)SelectObject(mem, wide);
+            SetDIBitsToDevice(mem, 0, 0, PC_N, 1, 0, 0, 0, 1, row16, (BITMAPINFO *)&b, DIB_RGB_COLORS);
+            SelectObject(mem, was);
+            raw = mock_bits(wide);
+            for (i = 0; i < PC_N; i++) {
+                int r = (i * 7) & 31, g = (i * 13) & 31, bl = (i * 3) & 31, k;
+                r = (r << 3) | (r >> 2);
+                g = (g << 3) | (g >> 2);
+                bl = (bl << 3) | (bl >> 2);
+                k = pc_nearest(s, r, g, bl);
+                if (s[raw[i]].r != s[k].r || s[raw[i]].g != s[k].g || s[raw[i]].b != s[k].b)
+                    bad16++;
+            }
             DeleteObject(wide);
         }
         check(bad == 0, "other colours: colour table gives the nearest system colour");
+        check(bad16 == 0, "other colours: RGB555 images give the nearest system colour");
+    }
+    {
+        /* a second WM_PALETTECHANGED with the same system colours: kept, no new palette */
+        unsigned long s0 = pal_serial(), b0 = st->bg_built;
+        pal_realize(frame, 0);
+        check(st->bg_built == b0 && st->bg_kept >= 1 && pal_serial() == s0 && gdi_live == 4,
+              "other colours: unchanged system colours keep the palette and the cache");
     }
 
     /* back in the foreground: identity again */
@@ -221,13 +277,20 @@ int main(void)
     check(pal_test_other(0, frame), "other colours: window gone");
     check(repaints == rep0 + 1 && pal_verified() && table_for(g1) == PC_TABLE_INDEX,
           "reactivation: verified, index table back");
-
-    /* the same colours in another order: still verified (exact mapping) */
-    check(pal_test_other(2, frame), "rearranged: window created");
-    check(pal_verified() && st->strict < 256 && st->ok == 256,
-          "rearranged: every index still shows its colour, not on its own entry");
+    check(!pal_background() && gdi_live == 2 && c->n == 0, "reactivation: identity palette, system-colour palette deleted, cache emptied");
     err = pal_test_draw(PC_TABLE_INDEX, decl1, &strict);
-    check(err == 0, "rearranged: index table exact");
+    check(err == 0 && strict == 256, "reactivation: index table exact");
+    check(pal_color(decl1[100].r, decl1[100].g, decl1[100].b)
+              == PALETTEINDEX(pc_nearest(decl1, decl1[100].r, decl1[100].g, decl1[100].b)),
+          "reactivation: solid colours are identity entries again");
+
+    /* the same colours in another order: the colour table is exact, the
+       index table is not used in the background */
+    check(pal_test_other(2, frame), "rearranged: window created");
+    check(!pal_verified() && pal_background() && st->ok == 256 && table_for(g1) == PC_TABLE_COLOURS,
+          "rearranged: every declared colour exact through the colour table");
+    err = pal_test_draw(PC_TABLE_COLOURS, decl1, &strict);
+    check(err == 0, "rearranged: colour table exact");
     check(pal_test_other(0, frame) && pal_verified() && st->strict == 256, "rearranged: identity again");
 
     /* a new generation (fallback layout): a session that declared the old

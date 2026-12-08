@@ -778,30 +778,34 @@ def main():
         # the state after start-up, then an explicit activation (WM_QUERYNEWPALETTE)
         "palette", "palette other off", "sleep 300",
         "palette session identity", "palette expect index",
-        "palette check auto 0", "palette check colours 0",
+        "palette check auto 0", "palette check colours 0", "palette solid", "palette rgbnear ref",
         "palette time 20", "palette lookups 100", "palette bench 50",
         # local fixtures (stand-in palette): colour table, window = rendering
         "go http://scene.invalid/images-pal8", "palette expect colours", "compare",
-        # RGB555 at 256 colours (diagnosis, report only), then the unchanged compare
-        "go http://scene.invalid/page", "palette rgbdiag", "palette seams", "compare",
+        # RGB555 images: at 8 bits the compare reads raw indices (D-110)
+        "go http://scene.invalid/page", "palette seams", "compare",
         # the index table on a document (its pixels are the stand-in's indices:
         # this checks the path and the copy to the window, not the colours)
         "go http://scene.invalid/images-pal8", "palette session identity", "paint 3",
         "palette expect index", "compare", "palette",
         # quiet: no palette messages, realizations or paints by themselves
         "palette mark", "sleep 500", "palette events 0 0",
-        # another window realizes other colours: background, colour table
+        # another window realizes other colours: system-colour palette (D-110),
+        # nearest available colours for PAL8, solid colours and RGB images
         "palette mark", "palette other on", "sleep 300", "palette events 2 2",
-        "palette expect colours", "palette check auto -1", "palette check index -1",
-        "palette nearest colours", "palette nearest index", "compare",
-        "palette time 10",
-        # activation: timed, then counted
+        "palette expect colours", "palette check auto -1", "palette nearest colours",
+        "palette solid", "palette rgbnear check", "compare",
+        "go http://scene.invalid/page", "compare", "scrolltime 5 300", "compare",
+        "go http://scene.invalid/images-pal8", "palette session identity", "palette expect colours",
+        "palette time 10", "palette time 10 rebuild", "palette",
+        # activation: timed, then counted; exact again
         "palette mark", "palette activate", "sleep 300", "palette events 2 2",
-        "palette expect index", "palette check auto 0", "compare",
-        # the same colours in another order: still exact
+        "palette expect index", "palette check auto 0", "palette solid", "compare",
+        # the same colours in another order: exact through the colour table
         "palette mark", "palette other same", "sleep 300", "palette events 2 2", "palette",
-        "palette check auto 0", "palette nearest auto",
+        "palette expect colours", "palette check auto 0", "palette nearest auto", "palette solid", "compare",
         "palette mark", "palette activate", "sleep 300", "palette events 2 2", "palette expect index",
+        "palette check auto 0",
         # a new palette generation: the old session's indices are not trusted
         "palette fallback", "palette expect colours", "palette check auto -1", "palette check index -1",
         "palette session identity", "palette expect index", "palette check auto 0",

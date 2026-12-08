@@ -7,12 +7,18 @@
  *   20 static colours at the ends;
  * - the palette has those entries, the 236 middle ones PC_NOCOLLAPSE, so
  *   realized in the foreground index i lands on system entry i;
- * - a background realization is preceded by UnrealizeObject, so the entries
- *   are mapped again to the nearest colours another window left (Windows 98
- *   otherwise keeps the old mapping);
- * - after every realization a probe draws indices 0-255 through the index
- *   table into a 256x1 bitmap of the screen's format and reads them back: the
- *   index table is used only while every index shows its declared colour.
+ * - in the foreground the identity palette is selected and realized, and a
+ *   probe draws indices 0-255 through the index table into a 256x1 bitmap of
+ *   the screen's format and reads them back: the index table is used only
+ *   while every index shows its declared colour;
+ * - in the background (WM_PALETTECHANGED from another window) Windows 98 never
+ *   remaps the identity palette, whatever is tried (2.5e diagnosis, D-110), so
+ *   the drawing DCs get a palette of the current system colours instead, with
+ *   no flags: the colour table, RGB images and solid colours then resolve to
+ *   the nearest colour available. The session's declared palette (ident) is
+ *   not touched; the index table is not used in the background;
+ * - solid colours are looked up in the drawing palette's entries (cur), and
+ *   the lookup cache is emptied whenever the drawing palette changes.
  *
  * Nothing here runs on displays other than 8-bit palette devices. */
 #include <string.h>
@@ -29,6 +35,10 @@ static HPALETTE mem_old;
 static HDC extra[PAL_MEMDCS];
 static HPALETTE extra_old[PAL_MEMDCS];
 static pc_rgb ident[PC_N];
+static HPALETTE bgpal;          /* the system-colour palette, in the background */
+static int bg;                  /* bgpal is the drawing palette */
+static pc_rgb cur[PC_N];        /* the drawing palette's entries */
+static unsigned long serial;    /* changes whenever the drawing palette changes */
 static pc_cache cache;
 static pal_stats st;
 
@@ -60,7 +70,8 @@ static void entries_rgb(const PALETTEENTRY *pe, pc_rgb *out, int n)
 }
 
 /* variant 0: the colours c; 1: entries 10-245 in reverse order (the same
- * colours); 2: entries 10-245 replaced by other colours (tests) */
+ * colours); 2: entries 10-245 replaced by other colours (tests); 3: the
+ * colours c, no flags (the system-colour palette) */
 static HPALETTE make_palette(const pc_rgb *c, int variant)
 {
     static pal_log lp;
@@ -77,7 +88,7 @@ static HPALETTE make_palette(const pc_rgb *c, int variant)
             lp.e[i].peGreen = (BYTE)(i * 13 + 1);
             lp.e[i].peBlue = (BYTE)(i * 29 + 2);
         }
-        lp.e[i].peFlags = (BYTE)(i < 10 || i >= 246 ? 0 : PC_NOCOLLAPSE);
+        lp.e[i].peFlags = (BYTE)(variant == 3 || i < 10 || i >= 246 ? 0 : PC_NOCOLLAPSE);
     }
     return (HPALETTE)gdi_new(CreatePalette((LOGPALETTE *)&lp));
 }
@@ -141,6 +152,9 @@ int pal_init(HDC screen, HDC mdc, int force_fallback)
     }
     active = 1;
     verified = 0;
+    bg = 0;
+    memcpy(cur, ident, sizeof(cur));
+    serial++;
     gen = ++gen_counter;
     pc_cache_reset(&cache);
     log_line("palette: identity palette from %s (%s), generation %lu",
@@ -150,11 +164,69 @@ int pal_init(HDC screen, HDC mdc, int force_fallback)
     return 1;
 }
 
+/* the drawing palette p into the band's DC and the other memory DCs */
+static void select_drawing(HPALETTE p)
+{
+    int i;
+    SelectPalette(memdc, p, TRUE);
+    RealizePalette(memdc);
+    for (i = 0; i < PAL_MEMDCS; i++)
+        if (extra[i]) {
+            SelectPalette(extra[i], p, TRUE);
+            RealizePalette(extra[i]);
+        }
+}
+
+/* back to the identity palette as the drawing palette */
+static void use_identity(void)
+{
+    if (!bg)
+        return;
+    select_drawing(hpal);
+    gdi_delete(bgpal);
+    bgpal = 0;
+    bg = 0;
+    memcpy(cur, ident, sizeof(cur));
+    serial++;
+    pc_cache_reset(&cache);
+}
+
+/* a palette of the current system colours as the drawing palette; kept if
+ * the system colours have not changed since it was made */
+static void use_background(void)
+{
+    static PALETTEENTRY pe[PC_N];
+    pc_rgb sys[PC_N];
+    HPALETTE p;
+    HDC screen = GetDC(NULL);
+    GetSystemPaletteEntries(screen, 0, PC_N, pe);
+    ReleaseDC(NULL, screen);
+    entries_rgb(pe, sys, PC_N);
+    if (bg && !memcmp(sys, cur, sizeof(sys))) {
+        st.bg_kept++;
+        return;
+    }
+    p = make_palette(sys, 3);
+    if (!p) {
+        log_line("palette: no system-colour palette (out of GDI resources); colours may be stale");
+        return;
+    }
+    select_drawing(p);
+    gdi_delete(bgpal);           /* deselected from every DC above */
+    bgpal = p;
+    bg = 1;
+    memcpy(cur, sys, sizeof(cur));
+    serial++;
+    pc_cache_reset(&cache);
+    st.bg_built++;
+}
+
 void pal_free(void)
 {
     int i;
     if (!active)
         return;
+    use_identity();
     for (i = 0; i < PAL_MEMDCS; i++)
         pal_forget_memory(extra[i]);
     if (memdc)
@@ -178,7 +250,7 @@ COLORREF pal_color(int r, int g, int b)
 {
     if (!active)
         return RGB(r, g, b);
-    return PALETTEINDEX(pc_cache_get(&cache, ident, r, g, b));
+    return PALETTEINDEX(pc_cache_get(&cache, cur, r, g, b));
 }
 
 int pal_verify(void)
@@ -195,9 +267,20 @@ int pal_verify(void)
     GetSystemPaletteEntries(screen, 0, PC_N, pe);
     ReleaseDC(NULL, screen);
     entries_rgb(pe, sys, PC_N);
+    if (bg) {
+        /* the declared colours through the colour table: how many are exact */
+        int i;
+        for (i = 0; i < PC_N; i++) {
+            cbmi.c[i].rgbRed = ident[i].r;
+            cbmi.c[i].rgbGreen = ident[i].g;
+            cbmi.c[i].rgbBlue = ident[i].b;
+            cbmi.c[i].rgbReserved = 0;
+        }
+    }
     old = (HBITMAP)SelectObject(memdc, probe);
     SetViewportOrgEx(memdc, 0, 0, &org);
-    SetDIBitsToDevice(memdc, 0, 0, PC_N, 1, 0, 0, 0, 1, row, (BITMAPINFO *)&ibmi, DIB_PAL_COLORS);
+    SetDIBitsToDevice(memdc, 0, 0, PC_N, 1, 0, 0, 0, 1, row, bg ? (BITMAPINFO *)&cbmi : (BITMAPINFO *)&ibmi,
+                      bg ? DIB_RGB_COLORS : DIB_PAL_COLORS);
     SetViewportOrgEx(memdc, org.x, org.y, NULL);
     SelectObject(memdc, old);
     if (GetBitmapBits(probe, PC_N, raw) != PC_N)
@@ -205,7 +288,9 @@ int pal_verify(void)
     st.verifications++;
     st.same = pc_same_entries(ident, sys);
     st.ok = pc_correspond(ident, sys, raw, &st.strict);
-    verified = st.ok == PC_N;
+    /* the index table only through the identity palette, never through the
+       system-colour palette */
+    verified = !bg && st.ok == PC_N;
     if (verified)
         st.verified_ok++;
     return verified;
@@ -215,17 +300,15 @@ int pal_realize(HWND w, int foreground)
 {
     HDC dc;
     HPALETTE old;
-    int was = verified;
+    int was = verified, was_bg = bg;
     if (!active)
         return 0;
-    /* In the background Windows 98 keeps a realized palette's old mapping
-       (2.5e hardware run): its indices would keep naming system entries that
-       now hold another window's colours. UnrealizeObject makes the next
-       realization map every entry again, to the nearest colours available. */
-    if (!foreground)
-        UnrealizeObject(hpal);
+    if (foreground)
+        use_identity();
+    else
+        use_background();
     dc = GetDC(w);
-    old = SelectPalette(dc, hpal, foreground ? FALSE : TRUE);
+    old = SelectPalette(dc, bg ? bgpal : hpal, foreground ? FALSE : TRUE);
     st.mapped_last = (unsigned long)RealizePalette(dc);
     if (st.mapped_last)
         st.realized_changed++;
@@ -237,9 +320,11 @@ int pal_realize(HWND w, int foreground)
     else
         st.realized_bg++;
     pal_verify();
-    if (was != verified)
-        log_line("palette: %s realization, index table %s (%d of 256 indices show their colour, %d on their own entry)",
-                 foreground ? "foreground" : "background", verified ? "in use" : "not used, colour table",
+    if (was != verified || was_bg != bg)
+        log_line("palette: %s realization, %s (%d of 256 declared colours exact, %d on their own entry)",
+                 foreground ? "foreground" : "background",
+                 verified ? "identity palette, index table in use"
+                          : bg ? "system-colour palette, colour table" : "identity palette not verified, colour table",
                  st.ok, st.strict);
     return 1;
 }
@@ -249,7 +334,7 @@ HPALETTE pal_paint_begin(HDC hdc)
     HPALETTE old;
     if (!active)
         return 0;
-    old = SelectPalette(hdc, hpal, FALSE);
+    old = SelectPalette(hdc, bg ? bgpal : hpal, bg ? TRUE : FALSE);
     RealizePalette(hdc);
     return old;
 }
@@ -268,7 +353,7 @@ void pal_select_memory(HDC dc)
     for (i = 0; i < PAL_MEMDCS; i++)
         if (!extra[i]) {
             extra[i] = dc;
-            extra_old[i] = SelectPalette(dc, hpal, TRUE);
+            extra_old[i] = SelectPalette(dc, bg ? bgpal : hpal, TRUE);
             RealizePalette(dc);
             return;
         }
@@ -305,6 +390,21 @@ int pal_from_halftone(void)
 const pc_rgb *pal_entries(void)
 {
     return ident;
+}
+
+const pc_rgb *pal_drawing_entries(void)
+{
+    return cur;
+}
+
+int pal_background(void)
+{
+    return active && bg;
+}
+
+unsigned long pal_serial(void)
+{
+    return serial;
 }
 
 const pal_stats *pal_get_stats(void)
@@ -379,6 +479,12 @@ void pal_test_cache_reset(void)
 HPALETTE pal_test_handle(void)
 {
     return active ? hpal : 0;
+}
+
+void pal_test_rebuild(void)
+{
+    if (bg)
+        cur[0].r ^= 1;   /* differs from the system: the next background realization rebuilds */
 }
 
 static long sqd(const PALETTEENTRY *s, const pc_rgb *c)

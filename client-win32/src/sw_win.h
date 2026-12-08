@@ -155,6 +155,7 @@ typedef struct sww_app {
     HDC shadow_dc;
     HBITMAP shadow, shadow_old;
     int shadow_w, shadow_h;
+    unsigned long shadow_pal;   /* drawing palette (pal_serial) of the last full paint */
 
     /* GDI objects this program created and has not deleted */
     long gdi_live, gdi_peak, gdi_created;
