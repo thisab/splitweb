@@ -1657,3 +1657,30 @@ measurements.
   activity, but the client gave little loading feedback. The split between server
   processing, transfer and client rendering was not measured. Feedback improvements are
   in the ROADMAP backlog.
+
+## Scroll position on hardware (protocol 0.2, D-115), 2026-12-08
+
+One job of the test script NF (`client-win32/tests/gen_net.py`) on the Pentium 233
+(Intel family 5 model 4, 64 MB, Windows 98 Lite, reported as 4.10.2222 "A"). Client
+0.3-2.5e, protocol 0.2, SHA-256 `130d396ac7bed77eed793676af2965657203a98de959f60b6619500838fd64ff`,
+165 888 bytes. One synthetic server 0.2 on the LAN, page `scene.invalid/sections`
+(640x3200, sections at 400 + 560 n, an anchor `end` at 3150). Log only, no screenshots;
+about 8 KB collected. Run time 647 ms, exit 0, `RESULT: ok` (0 errors).
+
+Display, detected and not changed: 1024x768, 24 bits per pixel, no palette device; screen
+read-back not available in this run (window checks use the test-mode shadow).
+
+| Step | Result |
+|---|---|
+| Session | features 2, 3, 7 and 8 (server log) |
+| `sections#s3` typed | one document with an INITIAL; shown at 0,1520 |
+| Link to `#s4` | FRAGMENT; 0,2080; still one document |
+| Back, Forward | FRAGMENTs; 0,1520, then 0,2080; still one document |
+| Scroll to the top, then `#missing` | FRAGMENT with URL_ONLY; the view stays at 0,0, the address changes |
+| `#end` | FRAGMENT to 3150, clamped to 2800 (document height minus the view height) |
+| `#s2` typed | FRAGMENT; 0,960; still one document |
+| Reload | a new document (2) with its INITIAL; 0,960 |
+| `scene.invalid/rects`, then Back | document 3 at 0,0; document 4 with an INITIAL at 0,960 |
+| Resource accounting | library charged live 54 128 bytes after the fragments and at the end; GDI objects 8 live; private committed 1 828 KiB at start, 1 964 KiB at the end |
+| Exit | heap live 0, GDI objects live 0 (peak 8) |
+| Network | sent 616, received 19 333 bytes; longest input call 8.8 ms |

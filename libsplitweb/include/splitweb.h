@@ -1,5 +1,5 @@
 /*
- * libsplitweb: portable C89 library for the Splitweb display protocol 0.1.
+ * libsplitweb: portable C89 library for the Splitweb display protocol 0.2.
  *
  * Milestone 2.5a: the decoder for the client's direction (server to client):
  * preamble, framing, field-by-field decoding of every message and capability,

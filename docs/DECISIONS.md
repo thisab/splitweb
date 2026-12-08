@@ -3871,7 +3871,8 @@ opened at the top of the page. Checkpoint 0.x-S implements the feature.
     written, then percent-decoded), else the first `a` element with that `name`; its
     position is the top-left corner of its first layout box, taken from the capture
     the document was converted from, so it matches the document's coordinates. The
-    horizontal position is 0 unless the target lies beyond the viewport's width.
+    horizontal position is always 0: converted documents are no wider than the
+    viewport (WIDTH_CLAMPED), so a target never lies beyond it.
     `scroll-margin` and `scroll-padding` are not taken into account.
   - The fragment `top` (in any case) and an empty fragment mean the top of the
     document.

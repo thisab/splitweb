@@ -1,6 +1,6 @@
 # libsplitweb
 
-Portable C89 library for the Splitweb display protocol 0.1 (`docs/PROTOCOL.md`, which is
+Portable C89 library for the Splitweb display protocol 0.2 (`docs/PROTOCOL.md`, which is
 normative). Design: `docs/ARCHITECTURE.md` §2. Decisions: `docs/DECISIONS.md` D-057 to
 D-062.
 
@@ -10,7 +10,7 @@ capability TLV, structural validation, and the session rules that need only cons
 state. The display tree, the image cache, the font table and the Win32 backend are later
 stages (2.5b and 2.5c).
 
-**Protocol 0.1** (D-114): the library accepts only a server preamble with exactly its
+**Protocol 0.2** (D-114, D-115): the library accepts only a server preamble with exactly its
 own version (`SW_VERSION_MAJOR`, `SW_VERSION_MINOR`), checks the features against
 `params.offered` (repeats, the reserved id 6 and MASKS_2BPP without MASKS are
 violations), decodes the navigation and download messages, keeps the state of the
@@ -18,8 +18,11 @@ one open download in the decoder (`d.dl`, constant size, 64-bit values as `sw_wi
 halves), checks offers, offsets, credit, sizes and ends (PROTOCOL.md §10.8.5), and
 provides `sw_dl_accept`, `sw_dl_credit` and `sw_dl_cancel`, which check the client's
 state and the credit bound before encoding the message. No native 64-bit type is used.
-`SCROLL_TO` and `DRAW_MASK` are specified but not implemented: their features are never
-enabled, so both are protocol violations.
+`SCROLL_TO` (SCROLL_POSITION, §10.9) is decoded and checked; each message carries its
+disposition (`SW_SCROLL_INVALID`, `SW_SCROLL_AT_END` for an INITIAL of the open document,
+`SW_SCROLL_NOW` for a FRAGMENT of the last completed document, `SW_SCROLL_IGNORED`), and
+the client clamps the position to its viewport. `DRAW_MASK` is specified but not
+implemented: its feature is never enabled, so it is a protocol violation.
 
 ## Layout
 

@@ -59,7 +59,7 @@ Useful options (`--help` lists them all; the server's docstring lists every page
 | `--ping-interval S` | keepalive interval (default 30 s) |
 | `--offer-timeout S` | unanswered download offers expire (default 300 s) |
 
-The protocol is experimental (version 0.1, D-114): the client, the synthetic server and
+The protocol is experimental (version 0.2, D-114, D-115): the client, the synthetic server and
 the browsing server must be built from the same commit's protocol version. A client of
 another version is refused, and its status strip names both versions; the manual
 packages must be rebuilt whenever the protocol changes.
@@ -68,11 +68,11 @@ To see that refusal, `tools/synthetic/other_version.py` runs the same synthetic 
 as another 0.x version; it refuses every client of the current version:
 
 ```
-python3 tools/synthetic/other_version.py 0.2 --plaintext --host 192.0.2.10 --port 8093
+python3 tools/synthetic/other_version.py 0.3 --plaintext --host 192.0.2.10 --port 8093
 ```
 
-The client then shows "incompatible protocol: the server does not support version 0.1.
-It says: client 0.1 not supported; server speaks 0.2". A server built before the 0.1
+The client then shows "incompatible protocol: the server does not support version 0.2.
+It says: client 0.2 not supported; server speaks 0.3". A server built before the 0.1
 migration (protocol 1.x) closes the connection without the reason; the client then
 reports only that the server closed the connection.
 
@@ -135,6 +135,7 @@ Against the synthetic server; nothing here needs the internet.
 |---|---|---|
 | Rendering | `scene.invalid/page`, `scene.invalid/text`, `scene.invalid/images-pal8`, `scene.invalid/layers`, `scene.invalid/tall` | each scene drawn; scrolling with the keyboard, wheel and scrollbars; fixed and sticky layers stay in place |
 | Workloads and links | `workload.invalid/wikipedia`, `hn`, `github`, `g1`, `discourse`; links on `scene.invalid/page` | large synthetic pages drawn and scrolled; over a link the status strip shows it (the cursor stays an arrow), and a click follows it |
+| Fragments | `scene.invalid/sections#s3`; the section links at its top; `#missing`; `#end`; Back and Forward | the page opens at section 3; a section link scrolls without a new page and the address bar shows its fragment; `#missing` stays in place with the new address; `#end` stops at the bottom; Back and Forward move between the fragments |
 | Navigation | Back, Forward, Reload; `test.invalid/slow` then Stop | Forward and Reload enabled after a page arrives; Stop abandons the 5 s load and keeps the shown page |
 | Downloads | `download.invalid/size/3000000` | Save dialog; the progress window with bytes, percentage, rate and time left; the browser usable meanwhile; "Download complete" |
 | | `download.invalid/unknown/3000000` | no percentage and no time left; the bytes and rate only |
@@ -473,8 +474,8 @@ Automated validation passed on the Pentium 233 at 256 colours (`docs/BENCHMARKS.
   (the halftone palette), and more so in the background.
 - **Not drawn:** CSS background images, gradients, rounded corners and shadows. G1's
   hero photograph is a CSS background.
-- **Not supported:** forms and buttons; `#fragment` links do not scroll; frames are not
-  shown.
+- **Not supported:** forms and buttons; frames are not shown. The scroll position is not
+  restored on Back to another document.
 - **Image budget:** blank formulas on very long formula-heavy pages.
 - **Speed:** relayout after a resize takes seconds.
 - **Display depth:** changing it while the client runs is not handled (restart the

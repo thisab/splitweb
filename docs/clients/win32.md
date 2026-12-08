@@ -1,6 +1,6 @@
 # Client profile: Win32 (Windows 95, 98 and ME)
 
-This profile describes how the native client in `client-win32/` implements protocol 0.1
+This profile describes how the native client in `client-win32/` implements protocol 0.2
 (`docs/PROTOCOL.md`) on Windows 95, 98 and ME. It is not normative for other clients: the
 protocol never depends on anything here. Statements marked **to verify** have not yet been
 checked on the original Windows 95 release. Each one has a fallback, and the client must
@@ -390,8 +390,8 @@ next navigation reconnects.
 
 In network mode every address goes to the server: Enter and Go send `NAVIGATE`, a click
 on a link sends `CLICK`, Back sends `BACK`, and the address bar shows the URL the server
-announces. The client speaks protocol 0.1 only: it sends its preamble and `HELLO` at once (§6.4,
-D-114), listing STICKY_LAYERS, IMAGE_STRETCH and DOWNLOADS. The navigation controls are
+announces. The client speaks protocol 0.2 only: it sends its preamble and `HELLO` at once (§6.4,
+D-114), listing STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS and SCROLL_POSITION. The navigation controls are
 part of every session: Forward and Reload are enabled once a
 document has arrived and send `FORWARD` and `RELOAD`; Stop is enabled while a request has
 no answer or a document is arriving, and sends `STOP`. After a `STOP` that has nothing to
@@ -479,12 +479,30 @@ reconnects with a new session.
 - Memory: the download state is constant in size; data goes from the input buffer to
   the file without another copy, and nothing grows with the size of the file.
 
-## Scroll position and coverage masks (specified, not implemented)
+## Scroll position (protocol 0.2, implemented)
 
-How this client would meet `PROTOCOL.md` §9.9 and §10.9 (features 8–10). It is
-informative, and is written from the mask study (`docs/m2/MASK_STUDY.md` §13–15, D-101 to
-D-105). The normative rules are in `PROTOCOL.md`. Nothing here is implemented: the client
-does not list these features (ROADMAP, "Protocol 0.x", checkpoints 0.x-S and 0.x-M).
+How this client meets `PROTOCOL.md` §10.9 (feature 8, D-115). It lists SCROLL_POSITION in
+every `HELLO`.
+- **INITIAL** arrives inside a document. `doc.c` keeps it and applies it at
+  `END_DOCUMENT`, after the new document has replaced the old one (which resets the view
+  to the top): `view_place` clamps the position to the document, sets the scroll bars
+  and repaints the whole view once.
+- **FRAGMENT** arrives between documents and moves the document shown through the
+  existing scroll path, so only what scrolls into view is drawn. The address bar shows
+  the frame's URL and the status strip "Done". With URL_ONLY (no target) only the
+  address changes. A FRAGMENT for another revision than the document shown is ignored.
+- Clamping: `min(round(y), max(0, round(height) - view height))` in device pixels, the
+  rule of §10.9; x is clamped the same way against the width.
+- Test commands: `position X Y` asserts the view's origin, `docs N` the number of
+  documents received. The script NF (`tests/gen_net.py`) drives the fixture
+  `scene.invalid/sections` of the synthetic server.
+
+## Coverage masks (specified, not implemented)
+
+How this client would meet `PROTOCOL.md` §9.9 (features 9 and 10). It is informative,
+and is written from the mask study (`docs/m2/MASK_STUDY.md` §13–15, D-101 to D-105). The
+normative rules are in `PROTOCOL.md`. Nothing here is implemented: the client does not
+list these features (ROADMAP, "Protocol 0.x", checkpoint 0.x-M).
 
 ### Features listed in HELLO
 
@@ -492,16 +510,8 @@ Once implemented, they would be listed as follows.
 
 | Feature | Listed when |
 |---|---|
-| 8 SCROLL_POSITION | always |
 | 9 MASKS | 16, 24 or 32 bits per pixel. At 8 bits, only once the identity palette of 2.5e is realized. Not below 8 bits |
 | 10 MASKS_2BPP | only when the probe below detects 32-bit BGRX, 24-bit BGR, or 16-bit 5-6-5 or 5-5-5. Never at 8 bits, where the study found no gain (D-103) |
-
-### Scroll position
-
-- INITIAL is applied when `END_DOCUMENT` shows the document, through the existing scroll
-  path, clamped to the document.
-- FRAGMENT scrolls the document already shown and updates the address bar, with no
-  repaint beyond what the scroll needs.
 
 ### Drawing 1-bit masks
 

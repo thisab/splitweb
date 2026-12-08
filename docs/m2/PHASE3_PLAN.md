@@ -313,7 +313,7 @@ Outcome (D-098):
 - Rendering on the client from the screenshot.
 - Running JavaScript on the client.
 - `:hover` effects.
-- Scroll position (separate proposal).
+- Scroll position (implemented separately in protocol 0.2, D-115).
 
 ## 4. Architectural candidates for checkpoints 3.3 and 3.4 (investigation only)
 

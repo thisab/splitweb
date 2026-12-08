@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.1: one experimental version, exact version match (D-114) | migration implemented 2026-12-08 (spec, vectors, Python reference, libsplitweb, servers, Win32 client), validated on the host and on the Pentium 233 (one job); awaiting review. Scroll position and coverage masks are specified in `PROTOCOL.md`, not implemented (checkpoints 0.x-S and 0.x-M below) |
+| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration accepted 2026-12-08. 0.x-S (protocol 0.2, scroll position, D-115) implemented 2026-12-08, validated on the host and on the Pentium 233 (one job); awaiting review. Coverage masks are specified in `PROTOCOL.md`, not implemented (checkpoint 0.x-M below) |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -26,9 +26,9 @@ changes; corrections need demonstrated evidence (D-052).
 **Status (2026-12-07): phases 1 and 2 accepted (phase 2: links, Back, Forward, Reload,
 Stop, redirects, one history; D-094).** Phase 3 (`docs/m2/PHASE3_PLAN.md`):
 checkpoints 3.1 to 3.3 are accepted and the mask feasibility study is closed (D-105).
-The protocol is one experimental version, 0.1 (D-114). Scroll position and coverage
-masks are specified in `PROTOCOL.md` and not implemented; their implementation
-checkpoints, and 3.4 after them, are planned below under "Protocol 0.x". Each checkpoint is authorized separately. Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
+The protocol is one experimental version, now 0.2 (D-114, D-115). The scroll position
+is implemented (0.x-S); coverage masks are specified in `PROTOCOL.md` and not
+implemented. Checkpoint 0.x-M, and 3.4 after it, are planned below under "Protocol 0.x". Each checkpoint is authorized separately. Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
 typed addresses and resizing, real pages converted from DOMSnapshot, one sandboxed
 Chromium per session behind a network guard, startup checks. Measured on the Pentium III
 in `docs/BENCHMARKS.md`, "Browsing server, milestone 2 phase 1". Installation and the
@@ -202,8 +202,8 @@ Real Chromium navigation and downloads are part of the server (milestone 2).
 
 **Protocol evolution.** Protocol 1.1 added the navigation controls and downloads as
 negotiated features (D-080, D-087). Since D-114 the protocol is one experimental
-version (0.1): the navigation controls are part of every session and DOWNLOADS stays a
-feature.
+version (0.1, then 0.2 with the scroll position): the navigation controls are part of
+every session and DOWNLOADS stays a feature.
 
 ### 2.5d: Windows 95/98 compatibility, client font metrics, rendering performance and resources
 
@@ -325,7 +325,7 @@ Acceptance (focused):
 It is independent of the protocol changes and comes first in the order below. Authorized and
 implemented 2026-12-07. Its acceptance waits for the hardware run.
 
-## Protocol 0.x: scroll position and coverage masks (planned, not authorized)
+## Protocol 0.x: scroll position and coverage masks (0.x-S implemented; 0.x-M not authorized)
 
 The specification is in `PROTOCOL.md` (§9.9, §10.9; D-106, D-107, D-114), marked
 specified but not implemented. Until a checkpoint implements a feature, no client or
@@ -396,6 +396,21 @@ expected `.txt`, decoded identically by the Python reference and libsplitweb):
   in 16-row bands identical to drawing whole.
 
 ### 0.x-S: scroll position (feature 8)
+
+**Status: implemented 2026-12-08 as protocol 0.2 (D-115), awaiting review.** Results:
+- Vectors 39–44 (handshake, INITIAL, FRAGMENT, invalid frames, clamping, a client
+  without feature 8) decode identically in the Python reference and libsplitweb; every
+  preamble vector moved to 0.2.
+- `sw_test` 101 906 checks, 0 failures, with GCC, Clang, ASan/UBSan and a big-endian
+  (s390x) build; differential test 5 829 streams equal; OpenWatcom builds and the memory
+  workloads pass.
+- Server tests (40), among them `test_scroll`: on the synthetic server and on Chromium
+  with the fixture `anchors.html` (id, `a[name]`, an element without a box, a
+  percent-encoded id, clamping at the end), and a client without feature 8, which gets a
+  new document as before.
+- Pentium 233, one job of the script NF: INITIAL, FRAGMENT, Back and Forward between
+  fragments, a missing target (address only), clamping, a typed fragment, and Reload,
+  which loads the document again. `docs/BENCHMARKS.md`, "Scroll position on hardware".
 
 Scope:
 - `PROTOCOL.md`: the minor incremented, feature 8 no longer marked "not implemented".
