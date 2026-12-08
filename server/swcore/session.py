@@ -235,10 +235,10 @@ class Session:
         if (major, minor) != P.VERSION:
             # 6.2, 6.3: exact match only; the reason names both versions
             reason = f"client {major}.{minor} not supported; server speaks {P.VERSION[0]}.{P.VERSION[1]}"
-            self.send(P.server_preamble(1, reason=reason.encode("ascii")))
+            self.send(P.server_preamble(1, P.VERSION[0], P.VERSION[1], reason.encode("ascii")))
             refuse_close(self.sock)
             raise Closed(f"client version {major}.{minor} refused")
-        self.send(P.server_preamble(0))
+        self.send(P.server_preamble(0, P.VERSION[0], P.VERSION[1]))
         first = True
         while True:
             f = self.next_frame()

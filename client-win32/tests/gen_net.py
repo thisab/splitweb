@@ -25,6 +25,14 @@ Writes, next to the fixtures of gen_scenes.py:
             lost connection;
 - NL.TXT    one 100 000 000-byte download, with memory before and after; the file is
             checked, then deleted;
+- N01.TXT   protocol 0.1 on hardware (D-114), one short run with NETV.INI: a server of
+            another 0.x version (--old-port, tools/synthetic/other_version.py) refuses
+            the client twice with its reason; a build of the 1.x series (--legacy-port)
+            is tried once, its outcome logged, not asserted (it closes without draining);
+            the Settings move the client to the 0.1 server (--port), which accepts it;
+            a document, an image page, Back, Forward, Reload, Stop during a slow load,
+            the image page again (the server reuses the cached images), memory and GDI
+            accounting; no screenshots, no downloads;
 - NK.TXT    the Connection settings dialog and connection errors (run with NET.INI;
             servers on --port P and P+1, a program that is not a Splitweb server on
             P+2, nothing on 8099): invalid values, another port, refused, not a
@@ -101,6 +109,10 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--server", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8091)
+    ap.add_argument("--old-port", type=int, default=8095,
+                    help="a server of another 0.x protocol version, for N01.TXT (NETV.INI)")
+    ap.add_argument("--legacy-port", type=int, default=8096,
+                    help="a server of the 1.x series, for N01.TXT")
     ap.add_argument("--pages", default="127.0.0.1:8097",
                     help="the browsing server's test origin serving server/tests/pages (NR.TXT)")
     a = ap.parse_args()
@@ -113,6 +125,7 @@ def main():
     ini("NET.INI", "plaintext", a.port)
     ini("NETR.INI", "plaintext", 8099)
     ini("NETX.INI", "tls", a.port)
+    ini("NETV.INI", "plaintext", a.old_port)
 
     shots = GS.Shots()
     _, sc_r = GS.scene_rects(shots)
@@ -365,6 +378,32 @@ def main():
            "inikey home scene.invalid/rects", "type scene.invalid/page", "wait 30", "netstate ready",
            f"address {page}", "disconnect", "quit"]
 
+    imgs, rects2, slow2 = "http://scene.invalid/images-rgb555", "http://scene.invalid/rects", "http://test.invalid/slow"
+    n01 = ["info", f"size {VW} {VH}", "mem start", "netstate idle", f"endpoint {a.server} {a.old_port}",
+           # another protocol version: refused with the server's reason, twice
+           "type scene.invalid/page", "wait 30", "netstate idle", "status incompatible protocol",
+           "status version 0.1", "status server speaks 0.2", "mem refused1",
+           "type scene.invalid/page", "wait 30", "netstate idle", "status incompatible protocol",
+           "status server speaks 0.2", "mem refused2",
+           # a 1.x build: refused; how it closes is logged only
+           f"settings ok plaintext {a.server} {a.legacy_port} scene.invalid/page", "wait 30",
+           "netstate idle", "mem refused3",
+           # the 0.1 server: the settings move the session and request the home page
+           f"settings ok plaintext {a.server} {a.port} scene.invalid/page", "wait 30", "netstate ready",
+           f"endpoint {a.server} {a.port}", f"address {page}", "buttons 1 1 1 0", "mem doc1",
+           # document replacement and images
+           f"go {imgs}", "wait 30", f"address {imgs}", "mem images1",
+           f"go {rects2}", "wait 30", f"address {rects2}",
+           "back", "wait 30", f"address {imgs}", "mem images2",
+           "forward", "wait 30", f"address {rects2}",
+           "reload", "wait 30", f"address {rects2}", f"status Done: {rects2}",
+           # STOP during a slow load: nothing follows, the shown document stays
+           f"go {slow2}", "sleep 1000", "buttons 1 1 1 1", "stop", "buttons 1 1 1 0", "status Stopped.",
+           "sleep 5500", f"address {rects2}", "netstate ready",
+           # the image page once more: the server reuses the images the client holds
+           f"go {imgs}", "wait 30", f"address {imgs}", "mem images3",
+           "netstats", "disconnect", "netstate idle", "buttons 0 0 0 0", "mem end", "quit"]
+
     nr = ["info", f"size {VW} {VH}", "mem start", "shadow", "inputprobe on", "netstate idle"]
     for k, (addr, shot) in enumerate(((f"{a.pages}/text.html", "R1"), (f"{a.pages}/boxes.html", "R2"),
                                       ("news.ycombinator.com", "R3"),
@@ -375,7 +414,7 @@ def main():
            f"size {VW + 160} {VH + 100}", "wait 120", "mem resized", "shot R6.BMP", "compare",
            f"size {VW} {VH}", "wait 120", "mem end", "netstats", "disconnect", "mem closed", "quit"]
 
-    for name, lines in (("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
+    for name, lines in (("N01.TXT", n01), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
                         ("NB.TXT", nb), ("NC.TXT", nc), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_), ("NH.TXT", nh),
                         ("NH2.TXT", nh[:1] + ["linkcursor builtin"] + nh[1:])):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
