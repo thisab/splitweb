@@ -2,7 +2,7 @@
 # Negative. FEATURES in HELLO_ACK (5.9, 5.10): STICKY_LAYERS enabled twice, the reserved
 # id 6, and MASKS_2BPP, which the client did not offer and which requires MASKS. Only
 # IMAGE_STRETCH and STICKY_LAYERS are usable.
-raw "SPWB"  u8 0 2  u16 0
+raw "SPWB"  u8 0 3  u16 0
 frame 0x0201 {
   u32 4 65536  u16 30  u16 1  u8 2 0
   u16 8  u32 12   u16 5  u16 2 2 6 10 3

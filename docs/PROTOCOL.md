@@ -1,4 +1,4 @@
-# Splitweb display protocol, version 0.2
+# Splitweb display protocol, version 0.3
 
 This document is the normative specification of the wire protocol between a Splitweb
 server, which runs a web engine and owns page state, and a Splitweb client, which draws a
@@ -13,7 +13,7 @@ Every protocol change starts in this document and in `protocol/vectors/`, and on
 goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward; D-114 for the
 0.x series).
 
-**Status: experimental, version 0.2** (D-114, D-115). Splitweb has no installed base: every
+**Status: experimental, version 0.3** (D-114 to D-116). Splitweb has no installed base: every
 client and server is built from this repository. While the major version is 0:
 - this document describes one version, the current one;
 - any change may break compatibility, and every change to the wire format or to the
@@ -27,14 +27,17 @@ Changes are still made here and in `protocol/vectors/` first, with their rationa
 **Earlier specifications** are kept in Git history, not as requirements:
 - version 1.0 as of commit `88fec31`, and version 1.1 as of commit `b90ea85`;
 - version 0.1 (the 0.x restart, without the scroll position) as of commit `e4794a8`;
+- version 0.2 (scroll position; masks specified, not implemented) as of commit `32e2c5a`;
 - the 1.2 candidate, `docs/m2/PROTOCOL_1_2.md`, as of commit `fd9d7cf`, merged here as
   §9.9 and §10.9;
 - the scroll and mask proposals it superseded, `docs/m2/SCROLL_PROPOSAL.md` and
   `docs/m2/MASK_PROPOSAL.md`, as of commit `9391363`.
 
-**Specified, not implemented.** Coverage masks (§9.9, features 9 and 10) are specified
-but not implemented. No implementation in this repository lists or enables them (§5.10).
-Scroll position (§10.9, feature 8) is implemented as of 0.2.
+**Implementation status (informative).** Scroll position (§10.9, feature 8) is
+implemented as of 0.2. Coverage masks (§9.9, features 9 and 10) are implemented as of
+0.3 by this repository's decoders (the Python reference and libsplitweb). The Win32
+client does not list them and the servers do not enable them yet, since neither draws
+nor produces masks (§5.9; `docs/ROADMAP.md`, checkpoints 0.x-M2 and 0.x-M3).
 
 ## 0. Conventions
 
@@ -184,8 +187,8 @@ used.
 | 5 | MONO1 | 1 | pixel | reserved |
 | 6 | GRAY8 | 8 | pixel | reserved |
 | 7 | RGBA8888 | 32 | pixel | reserved |
-| 8 | MASK1 | 1 | coverage | defined, feature 9 (§9.9); specified, not implemented |
-| 9 | MASK2 | 2 | coverage | defined, feature 10 (§9.9); specified, not implemented |
+| 8 | MASK1 | 1 | coverage | defined, feature 9 (§9.9) |
+| 9 | MASK2 | 2 | coverage | defined, feature 10 (§9.9) |
 | 10–0x6F | reserved | | | |
 | 0x70–0x7F | platform-specific | | | |
 | 0x80–0xFE | experimental | | | |
@@ -348,8 +351,8 @@ NOT use a feature that is not enabled.
 | 6 | reserved | formerly NAVIGATION_CONTROLS; the navigation controls are part of every session (§10.7) |
 | 7 | DOWNLOADS | the server may offer downloads; both peers send the download messages (§10.8) |
 | 8 | SCROLL_POSITION | the server may send `SCROLL_TO` (§10.9) |
-| 9 | MASKS | MASK1 resources and `DRAW_MASK` (§9.9). **Specified, not implemented** |
-| 10 | MASKS_2BPP | MASK2 resources (§9.9); requires 9. **Specified, not implemented** |
+| 9 | MASKS | MASK1 resources and `DRAW_MASK` (§9.9) |
+| 10 | MASKS_2BPP | MASK2 resources (§9.9); requires 9 |
 | 11–0x6FFF | reserved | |
 | 0x7000–0x7FFF | platform-specific | |
 | 0x8000–0xFFFE | experimental | |
@@ -376,9 +379,9 @@ NOT use a feature that is not enabled.
   value that the receiver does not implement is skipped:
   - the server selects the first charset and the first pixel format it supports;
   - it never enables a feature it does not implement.
-- **Not yet implemented.** Features 8, 9 and 10 are defined (§9.9, §10.9) but not
-  implemented by this repository's clients and servers, which neither list nor enable
-  them.
+- **Listing.** A peer lists or enables only the features it implements (§5.9). A
+  client whose decoder accepts masks but which cannot draw them by §9.9.5 does not list
+  MASKS; a server that does not produce masks does not enable it.
 - **Other unknown content.** Unknown TLV types follow §5.1, and unknown messages §7.1.
 
 ## 6. Connection, versions and handshake
@@ -447,7 +450,7 @@ channel provides none of the properties above.
 
 ### 6.2 Versions
 
-The protocol version is `major.minor`. This document defines **0.2**.
+The protocol version is `major.minor`. This document defines **0.3**.
 
 - **While the major is 0, any change may break compatibility** with every earlier
   version, except the preamble (§6.3). Every change to the wire format, or to the meaning
@@ -493,7 +496,7 @@ Server → client, 8 bytes, plus a reason when refusing:
   is not a Splitweb server.
 - A server that receives a preamble with another major or minor version answers status
   1 `VERSION_UNSUPPORTED`, with a reason that names both versions (for example
-  `client 0.1 not supported; server speaks 0.2`), and closes the connection. It decodes
+  `client 0.2 not supported; server speaks 0.3`), and closes the connection. It decodes
   nothing after the client preamble. Because the client may already have sent `HELLO`
   (§6.4), the server SHOULD first shut down its sending side and discard what arrives
   until the client closes, for a bounded time: closing with unread input can reset the
@@ -583,8 +586,8 @@ u8  payload[length]
 - A known message sent in the wrong direction, or in the wrong state (§9.1), is a
   `PROTOCOL_VIOLATION`.
 - A message of a feature that the session has not enabled is a message in the wrong
-  state: a fatal `PROTOCOL_VIOLATION`. That includes `SCROLL_TO` without SCROLL_POSITION,
-  and `DRAW_MASK` in every session of an implementation that does not implement MASKS.
+  state: a fatal `PROTOCOL_VIOLATION`. That includes `SCROLL_TO` without SCROLL_POSITION
+  and `DRAW_MASK` without MASKS.
 
 ### 7.2 Opcode ranges
 
@@ -634,7 +637,7 @@ u8  payload[length]
 | 0x0303 | DRAW_IMAGE | S → C | §9.3 |
 | 0x0304 | INTERACTIVE_REGION | S → C | §9.5 |
 | 0x0305 | LAYER | S → C | §9.6 |
-| 0x0306 | DRAW_MASK | S → C, feature 9; specified, not implemented | §9.9 |
+| 0x0306 | DRAW_MASK | S → C, feature 9 | §9.9 |
 | 0x0401 | DEFINE_FONT | S → C | §8.2 |
 | 0x0402 | REGISTER_IMAGE | S → C | §9.4 |
 | 0x0403 | IMAGE_DATA | S → C | §9.4 |
@@ -904,9 +907,6 @@ allocate storage once.
   its previous budget for the rest of the session, and MAY resend the document.
 
 ### 9.9 Coverage masks (features 9 and 10)
-
-**Status: specified, not implemented.** No implementation in this repository lists or
-enables MASKS or MASKS_2BPP yet (§5.10).
 
 #### 9.9.1 Resource formats and layout
 
@@ -1438,9 +1438,9 @@ A receiver MUST compute these without overflow: in 64-bit arithmetic, or with ch
   clamps as §10.9 requires.
 - **A server that enables SCROLL_POSITION** sends `SCROLL_TO` only as §10.9 places it.
 
-### 11.3 Features specified but not implemented
+### 11.3 Coverage masks
 
-When an implementation adds masks:
+An implementation that supports masks meets the following:
 - **its decoder** validates §5.9 (dependencies), §9.9.2–9.9.3 and §11.1, decodes
   `DRAW_MASK` only with MASKS, and treats coverage resources in the image table with
   their kind;
@@ -1449,4 +1449,4 @@ When an implementation adds masks:
 - **a server that enables MASKS** sends only coverage resources and `DRAW_MASK` that
   satisfy §9.9. Its choice of when to use them is free (§9.9.7).
 
-Their vectors are added with the implementation, before its code (`docs/ROADMAP.md`).
+Vectors 45–58 cover the decoder's part.

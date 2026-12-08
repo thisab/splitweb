@@ -1,0 +1,56 @@
+stream s2c, 208 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 64
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=14
+  image_id: 1
+  width: 1
+  height: 1
+  format: RGB555
+  data_size: 4
+  cost: 68
+#3 IMAGE_DATA op=0x0403 len=12
+  image_id: 1
+  offset: 0
+  data: 4 bytes: ff 7f 00 00
+#4 REGISTER_IMAGE op=0x0402 len=14
+  image_id: 2
+  width: 1
+  height: 1
+  format: MASK1
+  data_size: 4
+  cost: 68
+#5 IMAGE_DATA op=0x0403 len=12
+  image_id: 2
+  offset: 0
+  data: 4 bytes: 80 00 00 00
+#6 DRAW_MASK op=0x0306 len=37
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 1
+  color: #000000
+  dest: x=0 y=0 w=1 h=1
+  cost: 32
+  !! image 1 is a pixel image: DRAW_MASK needs a mask
+#7 DRAW_IMAGE op=0x0303 len=33
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  image_id: 2
+  dest: x=0 y=0 w=1 h=1
+  cost: 32
+  !! image 2 is a mask: DRAW_IMAGE needs a pixel image
+#8 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 2
+  build_ms: 0
+-- 8 frames, 2 problems

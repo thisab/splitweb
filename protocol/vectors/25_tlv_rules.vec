@@ -3,7 +3,7 @@
 # bytes) and a standard type this version does not define (9) are violations. A
 # platform-specific (0x7001) and an experimental (0x8001) entry are permitted and
 # ignored.
-raw "SPWB"  u8 0 2  u16 0
+raw "SPWB"  u8 0 3  u16 0
 frame 0x0101 {
   u16 1  u32 4    u16 640 480         # VIEWPORT
   u16 2  u32 2    u8 1  u8 3          # PIXEL_FORMATS: RGB565

@@ -369,8 +369,9 @@ expected `.txt`, decoded identically by the Python reference and libsplitweb):
 - Scroll (0.x-S): added 2026-12-08 with protocol 0.2 (D-115):
   - 39 `scroll_handshake`, 40 `scroll_initial`, 41 `scroll_fragment`, 42
     `scroll_invalid`, 43 `scroll_clamp`, 44 `scroll_without_feature`.
-- Masks (0.x-M1):
-  - 45 `mask_handshake`: sessions enabling {9}, {9, 10} and {8, 9, 10};
+- Masks (0.x-M1): added 2026-12-08 with protocol 0.3 (D-116):
+  - 45 `mask_handshake`: a session enabling 8, 9 and 10, drawing one MASK1 and one MASK2
+    (9 alone and 9 with 10 are the sessions of 46–57);
   - 46 `mask1_basic`: MASK1 of width 13 (padding bits zero), in two `IMAGE_DATA`
     chunks, drawn with `DRAW_MASK`, then `FREE_IMAGE`;
   - 47 `mask1_padding_ignored`: the same mask with nonzero padding bits, decoded the
@@ -378,21 +379,21 @@ expected `.txt`, decoded identically by the Python reference and libsplitweb):
   - 48 `mask2_values`: MASK2 with all four values in one row, drawn in two colours;
   - 49 `mask_clip_layer`: `DRAW_MASK` with HAS_CLIP inside a STICKY `LAYER`, and a
     fractional `dest.x` (§9.9 rounding);
-  - 50 `mask_feature_gates`: MASK1 without 9, MASK2 with 9 but without 10, `DRAW_MASK`
-    without 9; violations;
+  - 50 `mask_feature_gates`: MASK2 with 9 but without 10; a violation;
   - 51 `mask_kinds`: `DRAW_MASK` of a pixel image, `DRAW_IMAGE` of a mask; violations;
   - 52 `mask_missing`: `DRAW_MASK` of an unknown and of a freed id; nothing drawn, a
-    local diagnostic, no problem;
-  - 53 `mask_dest_invalid`: a `dest` size other than the mask's; `dest.x + dest.w` past
-    the `fx` range; violations;
+    note, no problem;
+  - 53 `mask_dest_invalid`: a `dest` size other than the mask's; `dest.x + dest.w` and
+    `dest.y + dest.h` past the `fx` range; violations;
   - 54 `mask_incomplete`: `DRAW_MASK` before the last `IMAGE_DATA`; a violation;
-  - 55 `mask_sizes`: the largest MASK2 `data_size` (declared, not sent) and a
-    mismatching `data_size`, computed without overflow;
+  - 55 `mask_sizes`: the largest MASK1 and MASK2 `data_size` (declared, not sent) and
+    mismatching `data_size` values, computed without overflow;
   - 56 `mask_cache`: masks and pixel images filling `image_cache` exactly, then one
-    more refused with `CACHE_OVERFLOW`;
+    more refused with `CACHE_OVERFLOW` and its `DRAW_MASK` drawing nothing;
   - 57 `mask_document_cost`: a document whose `cost` includes `DRAW_MASK` objects, and
-    the overflow case.
-- Rendering references (Python reference client, not wire vectors): vectors 46–49 over
+    the overflow case;
+  - 58 `mask_without_feature`: MASK1 and `DRAW_MASK` without MASKS; violations.
+- Rendering references (Python reference client, not wire vectors): vectors 45–49 over
   a known background; MASK1 exact; MASK2 equal to the reference formula (§9.9); drawing
   in 16-row bands identical to drawing whole.
 
@@ -448,7 +449,7 @@ lists a feature only if it implements it).
 Scope:
 - `PROTOCOL.md`: the minor incremented (0.3), features 9 and 10 no longer marked "not
   implemented"; `DRAW_MASK` without MASKS is an ordinary feature violation.
-- Vectors 45–57; every preamble vector moves to 0.3.
+- Vectors 45–58; every preamble vector moves to 0.3.
 - Python reference: decoding and checking of MASK1/MASK2 resources and `DRAW_MASK`
   (kinds, feature gates, dependencies, sizes, completeness, missing masks, cache and
   document cost), and the reference renderer of §9.9 with exact `R`.
@@ -457,7 +458,7 @@ Scope:
   portable helpers for reading coverage and computing `R`.
 
 Acceptance:
-- Vectors 45–57 decode identically in both decoders; the existing vectors keep their
+- Vectors 45–58 decode identically in both decoders; the existing vectors keep their
   results apart from the version.
 - Rendering references (Python): MASK1 exact; MASK2 equal to the reference formula;
   drawing in 16-row bands identical to drawing whole; zero coverage leaves the

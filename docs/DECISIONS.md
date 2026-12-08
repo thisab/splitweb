@@ -3905,3 +3905,66 @@ opened at the top of the page. Checkpoint 0.x-S implements the feature.
   in-page link.
 - One minor per feature keeps the exact-match rule simple: a build either has the
   feature in its version or refuses the peer.
+
+## D-116 · 2026-12-08 · Protocol 0.3: coverage masks in the decoders (0.x-M1)
+
+**Context.** Coverage masks (features 9 and 10, `PROTOCOL.md` §9.9) were specified in
+0.1 and 0.2 but not implemented: `DRAW_MASK` was a fatal `UNIMPLEMENTED_MESSAGE` in
+every session. The mask work is split into three checkpoints (ROADMAP, 0.x-M1 to
+0.x-M3). 0.x-M1 implements the protocol side: the specification, the vectors, the
+Python reference and libsplitweb.
+
+**Decision.**
+- **Version 0.3.** `DRAW_MASK` and the coverage formats change from "never valid" to
+  valid with their features, a change of meaning, so the minor is incremented (D-114).
+- **Implementation status.** Both decoders implement §9.9. No production component
+  lists or enables features 9 and 10 yet: the Win32 client does not list them (it does
+  not draw masks until 0.x-M2), and the servers do not enable them (they produce no
+  masks until 0.x-M3). §5.9 already requires a peer to list only what it implements.
+- **`DRAW_MASK` without MASKS** is decoded and reported as a message of a feature that
+  is not enabled (§7.1), like `SCROLL_TO` without SCROLL_POSITION. The mechanism for
+  unimplemented messages is kept, empty.
+- **Canonical description** (both decoders, vectors 45–58):
+  - `REGISTER_IMAGE` with a coverage format whose feature is not enabled is a violation;
+    the checker keeps the resource, with its kind, to go on checking the stream;
+  - `DRAW_MASK` of a held pixel image, and `DRAW_IMAGE` of a held mask, are violations;
+  - `DRAW_MASK` whose `dest.x + dest.w` or `dest.y + dest.h` leaves the `fx` range is a
+    violation, checked before the resource is looked up;
+  - `DRAW_MASK` of an id that is not held (never registered, freed, or refused by the
+    cache) is a note, not a problem (§9.9.2). libsplitweb reports it as an
+    informational diagnostic for the client's log;
+  - mask padding bits are neither checked nor reported (§9.9.1).
+- **Vectors.** 45–57 as planned, with these adjustments: 45 enables 8, 9 and 10
+  together; sessions with 9 alone and with 9 and 10 are those of 46–57; 50 is MASK2
+  without MASKS_2BPP; a vector **58** `mask_without_feature` covers MASK1 and
+  `DRAW_MASK` without MASKS, since one stream cannot both have and lack the feature.
+- **Rendering reference.** The Python reference renderer (`refclient/splitweb/masks.py`)
+  draws on a canvas with 8-bit channels, where a solid fill stores its colour exactly:
+  full coverage gives the colour and partial coverage gives exactly `R`. Its tests check
+  vectors 45–49 against an independent statement of the rules, MASK1 exactness, clipping
+  with a fractional `dest.x`, and drawing in bands and tiles equal to drawing whole.
+- **libsplitweb.**
+  - Masks live in the image table with their kind, at their compact `data_size`, and
+    are charged the same `image_cost` as pixel images against `image_cache`; the
+    default sink stores them compactly.
+  - `DRAW_MASK` objects are stored as display-tree records (`SW_REC_MASK`: image id,
+    colour, destination). They are not opaque for hit testing: like text, they do not
+    make a layer take the pointer.
+  - Portable helpers give a pixel's coverage value and the reference value `R`, for
+    the Win32 renderer of 0.x-M2.
+
+**Alternatives.**
+- **Keeping 0.2** with the same text: the meaning of `DRAW_MASK` changes, and D-114
+  increments the minor for any change of meaning.
+- **Reporting a missing mask as a problem**, like a missing pixel image: §9.9.2 says it
+  is not an error, and the canonical description would then count it as one.
+- **Rejecting a coverage resource registered without its feature** (not storing it):
+  the stream is already in violation; keeping it lets the checker report what follows
+  without cascades of unrelated problems.
+
+**Rationale.**
+- The decoders can be completed and tested on the host, with vectors and a reference
+  renderer, before any drawing or server code depends on them.
+- Not listing the features in production components keeps the deployed behaviour of
+  0.2 apart from the version, until the client can draw masks and the server can
+  produce them.

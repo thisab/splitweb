@@ -1,5 +1,5 @@
 stream c2s, 73 bytes
-PREAMBLE magic="SPWB" version=0.2
+PREAMBLE magic="SPWB" version=0.3
 #1 HELLO op=0x0101 len=59
   tlv VIEWPORT (0x0001) len=4
     size: 640x480

@@ -13,7 +13,7 @@ import codecs
 import struct
 
 MAGIC = b"SPWB"
-VERSION = (0, 2)
+VERSION = (0, 3)
 HEADER_SIZE = 6
 MIN_MAX_MESSAGE = 8192
 MAX_FONT_IDS = 64
@@ -34,20 +34,22 @@ CHARSETS = {
 UTF8 = 6
 
 # §4.1 pixel formats: id -> (name, bits per pixel, kind). Kind "pixel" (defined),
-# "reserved", or "coverage" (mask resources of §9.9, specified, not implemented here).
+# "reserved", or "coverage" (mask resources of §9.9).
 PIXEL_FORMATS = {1: ("PAL8", 8, "pixel"), 2: ("RGB555", 16, "pixel"), 3: ("RGB565", 16, "pixel"),
                  4: ("RGB888", 24, "pixel"), 5: ("MONO1", 1, "reserved"), 6: ("GRAY8", 8, "reserved"),
                  7: ("RGBA8888", 32, "reserved"), 8: ("MASK1", 1, "coverage"),
                  9: ("MASK2", 2, "coverage")}
-PAL8, RGB555, RGB565, RGB888 = 1, 2, 3, 4
+PAL8, RGB555, RGB565, RGB888, MASK1, MASK2 = 1, 2, 3, 4, 8, 9
 
 # §5.9 features
-# (6 is reserved: formerly NAVIGATION_CONTROLS; 8-10 are specified, not implemented here)
+# (6 is reserved: formerly NAVIGATION_CONTROLS)
 FEATURES = {1: "SEMANTIC_TEXT", 2: "STICKY_LAYERS", 3: "IMAGE_STRETCH", 4: "IMPLICIT_ADVANCES",
             5: "DEGRADED_TEXT", 7: "DOWNLOADS", 8: "SCROLL_POSITION", 9: "MASKS", 10: "MASKS_2BPP"}
 F_SEMANTIC, F_STICKY, F_STRETCH, F_IMPLICIT, F_DEGRADED, F_DOWNLOADS = 1, 2, 3, 4, 5, 7
 F_SCROLL, F_MASKS, F_MASKS_2BPP = 8, 9, 10
 FEATURE_REQUIRES = {F_MASKS_2BPP: F_MASKS}
+# §9.9.2: the feature a coverage format needs
+MASK_FEATURE = {MASK1: F_MASKS, MASK2: F_MASKS_2BPP}
 
 # §10.8 downloads
 DL_SIZE_KNOWN = 1
@@ -90,9 +92,9 @@ FORWARD, RELOAD, STOP = 0x0107, 0x0108, 0x0109
 DOWNLOAD_ACCEPT, DOWNLOAD_CREDIT, DOWNLOAD_CANCEL = 0x010A, 0x010B, 0x010C
 DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END = 0x0205, 0x0206, 0x0207
 SCROLL_TO, DRAW_MASK = 0x0208, 0x0306
-# Messages of features specified but not implemented here (§11.3): defined, so not
-# UNSUPPORTED_MESSAGE, but never valid, since their feature is never enabled.
-UNIMPLEMENTED_OPS = {DRAW_MASK: ("DRAW_MASK", F_MASKS)}
+# Messages of features specified but not implemented here: defined, so not
+# UNSUPPORTED_MESSAGE, but never valid, since their feature is never enabled. None in 0.3.
+UNIMPLEMENTED_OPS = {}
 # §10.9 scroll position
 SCROLL_REASONS = {0: "INITIAL", 1: "FRAGMENT"}
 SCROLL_URL_ONLY = 1
@@ -128,6 +130,8 @@ SCHEMAS = {
     TEXT: ("TEXT", "s2c", OBJ_HEADER + [("font_id", "u16"), ("color", "color"), ("x", "fx"),
                                         ("baseline", "fx"), ("flags", "u8"), ("text", "text")]),
     DRAW_IMAGE: ("DRAW_IMAGE", "s2c", OBJ_HEADER + [("image_id", "u32"), ("dest", "fxrect")]),
+    DRAW_MASK: ("DRAW_MASK", "s2c", OBJ_HEADER + [("image_id", "u32"), ("color", "color"),
+                                                  ("dest", "fxrect")]),
     INTERACTIVE_REGION: ("INTERACTIVE_REGION", "s2c", OBJ_HEADER + [
         ("bounds", "fxrect"), ("kind", "u8"), ("action", "u8"), ("flags", "u16"),
         ("target_node", "u32"), ("href", "bstr16a")]),
@@ -164,11 +168,12 @@ SCHEMAS = {
 # messages of a feature (§7.1): sent only when it is enabled
 FEATURE_OF = {DOWNLOAD_ACCEPT: F_DOWNLOADS,
               DOWNLOAD_CREDIT: F_DOWNLOADS, DOWNLOAD_CANCEL: F_DOWNLOADS, DOWNLOAD_OFFER: F_DOWNLOADS,
-              DOWNLOAD_DATA: F_DOWNLOADS, DOWNLOAD_END: F_DOWNLOADS, SCROLL_TO: F_SCROLL}
+              DOWNLOAD_DATA: F_DOWNLOADS, DOWNLOAD_END: F_DOWNLOADS, SCROLL_TO: F_SCROLL,
+              DRAW_MASK: F_MASKS}
 DOWNLOAD_S2C = {DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END}
 NAMES = {op: s[0] for op, s in SCHEMAS.items()}
 NAMES.update({op: n for op, (n, _) in UNIMPLEMENTED_OPS.items()})
-OBJECT_OPS = {RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER, SEMANTIC_TEXT}
+OBJECT_OPS = {RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER, SEMANTIC_TEXT, DRAW_MASK}
 RESOURCE_OPS = {DEFINE_FONT, REGISTER_IMAGE, IMAGE_DATA, FREE_IMAGE}
 INT = {"u8": "<B", "u16": "<H", "u32": "<I", "u64": "<Q", "fx": "<i", "ufx16": "<H"}
 
@@ -1022,10 +1027,14 @@ class StreamChecker:
             p.append(f"image {i} registered twice without FREE_IMAGE")
         if m["width"] == 0 or m["height"] == 0:
             p.append("image has zero width or height")
-        if fmt != self.s.pixel_format:
+        kind = PIXEL_FORMATS[fmt][2] if fmt in PIXEL_FORMATS else None
+        if kind == "coverage":
+            if MASK_FEATURE[fmt] not in self.s.features:      # §9.9.2
+                p.append(f"format {format_name(fmt)} without the {FEATURES[MASK_FEATURE[fmt]]} feature")
+        elif fmt != self.s.pixel_format:
             p.append(f"format {format_name(fmt)} is not the session pixel format "
                      f"{format_name(self.s.pixel_format)}")
-        if fmt not in PIXEL_FORMATS or PIXEL_FORMATS[fmt][2] != "pixel":
+        if kind not in ("pixel", "coverage"):
             p.append(f"pixel format {format_name(fmt)} is not a defined pixel format: image not registered")
             return
         want = image_stride(m["width"], fmt) * m["height"]
@@ -1035,7 +1044,7 @@ class StreamChecker:
         cost = image_cost(m["width"], m["height"], fmt)
         f.notes.append(f"cost: {cost}")
         self.images[i] = {"w": m["width"], "h": m["height"], "fmt": fmt, "size": m["data_size"],
-                          "data": bytearray(), "cost": cost, "layout_ok": layout_ok}
+                          "data": bytearray(), "cost": cost, "layout_ok": layout_ok, "kind": kind}
         if self.s.image_cache is not None:
             used = sum(v["cost"] for v in self.images.values())
             if used > self.s.image_cache:
@@ -1063,8 +1072,8 @@ class StreamChecker:
         when data_size differs from stride*height (already reported at REGISTER_IMAGE):
         the rows of such data have no defined layout."""
         out = []
-        if not im["layout_ok"]:
-            return out
+        if not im["layout_ok"] or im["kind"] == "coverage":
+            return out              # §9.9.1: mask padding is not checked; every value is valid
         fmt, w, data = im["fmt"], im["w"], im["data"]
         bpp = PIXEL_FORMATS[fmt][1] // 8
         stride = image_stride(w, fmt)
@@ -1148,11 +1157,30 @@ class StreamChecker:
         if im is None:
             p.append(f"image {m['image_id']} not registered: the client draws a placeholder")
             return
+        if im["kind"] == "coverage":
+            p.append(f"image {m['image_id']} is a mask: DRAW_IMAGE needs a pixel image")
+            return
         if len(im["data"]) != im["size"]:
             p.append(f"image {m['image_id']} drawn before all its data arrived")
         dw, dh = m["dest"][2], m["dest"][3]
         if F_STRETCH not in self.s.features and (dw != im["w"] * 64 or dh != im["h"] * 64):
             p.append("dest size differs from the image size without IMAGE_STRETCH")
+
+    def obj_draw_mask(self, f, m, p):
+        x, y, w, h = m["dest"]
+        if not (-2**31 <= x + w < 2**31 and -2**31 <= y + h < 2**31):     # §9.9.3, §11.1
+            p.append("dest ends outside the fx range")
+        im = self.images.get(m["image_id"])
+        if im is None:                 # §9.9.2: not an error; nothing is drawn
+            f.notes.append(f"note: mask {m['image_id']} not held: nothing drawn")
+            return
+        if im["kind"] != "coverage":
+            p.append(f"image {m['image_id']} is a pixel image: DRAW_MASK needs a mask")
+            return
+        if len(im["data"]) != im["size"]:
+            p.append(f"mask {m['image_id']} drawn before all its data arrived")
+        if w != im["w"] * 64 or h != im["h"] * 64:
+            p.append("dest size differs from the mask size (masks are never stretched)")
 
     def obj_interactive_region(self, f, m, p):
         if m["kind"] not in REGION_KINDS:

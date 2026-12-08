@@ -1,5 +1,5 @@
 #! direction=s2c preamble=yes max_message=65536
 # A client of the 1.x series (1.1) connected. The server refuses with its own version and
 # a reason that names both versions (6.3), then closes the connection: no frames follow.
-raw "SPWB"  u8 0 2  u16 1             # the server's version 0.2, status VERSION_UNSUPPORTED
-bstr16 "client 1.1 not supported; server speaks 0.2"
+raw "SPWB"  u8 0 3  u16 1             # the server's version 0.3, status VERSION_UNSUPPORTED
+bstr16 "client 1.1 not supported; server speaks 0.3"

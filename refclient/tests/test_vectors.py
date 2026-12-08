@@ -126,7 +126,7 @@ class FramingTests(unittest.TestCase):
     def test_preambles(self):
         self.assertEqual(P.client_preamble(1, 0), b"SPWB\x01\x00\x00\x00")
         self.assertEqual(P.server_preamble(1, 1, 0, reason=b"no"), b"SPWB\x01\x00\x01\x00\x02\x00no")
-        self.assertEqual(P.client_preamble(), b"SPWB\x00\x02\x00\x00")   # this codec is 0.2
+        self.assertEqual(P.client_preamble(), b"SPWB\x00\x03\x00\x00")   # this codec is 0.3
 
     def test_short_payload_is_fatal(self):
         data = struct.pack("<IH", 2, P.PING) + b"\0\0" + P.encode_frame({"op": P.PING, "token": 1})
@@ -309,11 +309,17 @@ class CompatibilityTests(unittest.TestCase):
                 _, frames, _ = run(struct.pack("<IH", 0, op))
                 self.assertIn("UNSUPPORTED_MESSAGE", frames[0].problems[0])
 
-    def test_unimplemented_feature_messages_are_violations(self):
-        for op in (P.DRAW_MASK,):
-            with self.subTest(op=hex(op)):
-                _, frames, _ = run(struct.pack("<IH", 0, op))
-                self.assertIn("PROTOCOL_VIOLATION", frames[0].problems[0])
+    def test_no_unimplemented_messages(self):
+        self.assertEqual(P.UNIMPLEMENTED_OPS, {})
+
+    def test_draw_mask_without_masks_is_a_violation(self):
+        m = {"op": P.DRAW_MASK, "object_id": 1, "parent_id": 0, "paint_order": 1,
+             "header_flags": 0, "clip": None, "image_id": 1, "color": (0, 0, 0),
+             "dest": (0, 0, 64, 64)}
+        for feats, bad in (((), True), ((P.F_MASKS,), False)):
+            with self.subTest(features=feats):
+                _, frames, _ = run(stream(doc(32), m, end(1)), features=feats)
+                self.assertEqual("DRAW_MASK without the MASKS feature" in frames[1].problems, bad)
 
     def test_exact_version_match(self):
         for major, minor in ((0, 1), (0, 0), (0, 2), (0, 3), (1, 0), (1, 1)):
