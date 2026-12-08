@@ -47,7 +47,7 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 - The **server is the authoritative source** of page state, including layout. The client
   holds a derived representation, optimized for display and interaction.
 - The protocol is platform-neutral ([`docs/PROTOCOL.md`](docs/PROTOCOL.md)). It is
-  experimental, version 0.2: client and server must be built from the same version, and
+  experimental, version 0.3: client and server must be built from the same version, and
   refuse each other otherwise, with a message naming both versions (D-114).
   Native clients share a portable C89 library, `libsplitweb`
   ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
@@ -196,14 +196,15 @@ browsing.
 - Automated validation on the Pentium 233 at 256 colours has passed; manual browsing
   acceptance is pending ([`docs/RUNNING.md`](docs/RUNNING.md) §6).
 
-**Scroll position (protocol 0.2, D-115), awaiting review:** an address with a
+**Scroll position (protocol 0.2, D-115):** an address with a
 `#fragment` opens at its target, and a link, Back or Forward to another fragment of the
 page shown scrolls without loading the page again. Restoring the position on Back is not
 implemented.
 
-**Specified, not implemented:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) already
-describes compact 1- and 2-bit coverage masks for icons and formulas, which no client or
-server implements yet.
+**Coverage masks (protocol 0.3, D-116), in progress:** compact 1- and 2-bit masks for
+icons and formulas. The protocol, the test vectors, the Python reference and libsplitweb
+support them (checkpoint 0.x-M1, awaiting review). The Win32 client does not draw them
+yet and the servers do not send them, so no session uses them (0.x-M2, 0.x-M3).
 
 ## Security
 
@@ -226,7 +227,7 @@ server implements yet.
 |---|---|
 | [`docs/RUNNING.md`](docs/RUNNING.md) | starting the servers, client settings, manual tests |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | client architecture and libsplitweb |
-| [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | the normative protocol (0.2) |
+| [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | the normative protocol (0.3) |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | measurements and physical test results |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | milestones, status and what comes next |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | design decisions and their rationale |

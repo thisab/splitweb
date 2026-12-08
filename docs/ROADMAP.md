@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol, vectors, Python reference, libsplitweb) authorized; 0.x-M2 (Win32) and 0.x-M3 (server, hardware) not authorized |
+| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) implemented 2026-12-08, host only, awaiting review; 0.x-M2 (Win32) and 0.x-M3 (server, hardware) not authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -202,7 +202,7 @@ Real Chromium navigation and downloads are part of the server (milestone 2).
 
 **Protocol evolution.** Protocol 1.1 added the navigation controls and downloads as
 negotiated features (D-080, D-087). Since D-114 the protocol is one experimental
-version (0.1, then 0.2 with the scroll position): the navigation controls are part of
+version (0.1; 0.2 adds the scroll position, 0.3 coverage masks): the navigation controls are part of
 every session and DOWNLOADS stays a feature.
 
 ### 2.5d: Windows 95/98 compatibility, client font metrics, rendering performance and resources
@@ -325,7 +325,7 @@ Acceptance (focused):
 It is independent of the protocol changes and comes first in the order below. Authorized and
 implemented 2026-12-07. Its acceptance waits for the hardware run.
 
-## Protocol 0.x: scroll position and coverage masks (0.x-S accepted; 0.x-M1 authorized)
+## Protocol 0.x: scroll position and coverage masks (0.x-S accepted; 0.x-M1 awaiting review)
 
 The specification is in `PROTOCOL.md` (§9.9, §10.9; D-106, D-107, D-114), marked
 specified but not implemented. Until a checkpoint implements a feature, no client or
@@ -445,6 +445,25 @@ does not list them, and the servers do not enable them (`PROTOCOL.md` §5.9: a c
 lists a feature only if it implements it).
 
 #### 0.x-M1: protocol, vectors, Python reference and libsplitweb
+
+**Status: implemented 2026-12-08 as protocol 0.3 (D-116), host only, awaiting review.**
+Results:
+- Vectors 45–58 decode identically in the Python reference and libsplitweb (decoder
+  and session modes); the earlier vectors changed only in their version text.
+- Python reference: 68 tests, among them the rendering references (vectors 45–49 over a
+  known background; MASK1 exact, MASK2 equal to `R`, clip with a fractional `dest.x`,
+  bands of 1, 3 and 16 rows and tiles equal to drawing whole).
+- `sw_test` 143 698 checks, 0 failures, with GCC, Clang, ASan/UBSan and the big-endian
+  (s390x) build; new mask tests: formats and sizes, coverage values, `R` for every
+  input, compact storage and accounting (vector 56 and an image cache filled exactly),
+  `SW_REC_MASK` records, hit testing, and strict-mode stops for each violation.
+- Differential test: 8 643 streams equal, decoder and session modes (the fuzz header's
+  all-features setting now includes 8–10, so mask seeds are decoded with masks
+  enabled); libFuzzer 366 822 runs over the seeds without a finding.
+- OpenWatcom builds (32- and 16-bit), the memory workloads, the Win32 client's build,
+  `make check` and fixtures; 40 server tests; a synthetic `check.py` session with 0
+  problems; a 0.4 emulation refuses the 0.3 checker with both versions named.
+- No production component lists or enables features 9 and 10.
 
 Scope:
 - `PROTOCOL.md`: the minor incremented (0.3), features 9 and 10 no longer marked "not

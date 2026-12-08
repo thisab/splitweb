@@ -1,6 +1,6 @@
 # Implementing a Splitweb client
 
-A practical guide to writing a client for protocol 0.2 on a new platform. `PROTOCOL.md` is
+A practical guide to writing a client for protocol 0.3 on a new platform. `PROTOCOL.md` is
 normative: section numbers (§) refer to it, and where this guide and the spec differ, the
 spec wins. `docs/clients/win32.md` is a worked example for one platform.
 
@@ -41,7 +41,7 @@ image cache.
    FEATURES with every feature you implement.
 3. Read 8 bytes. Check the magic. If `status` ≠ 0, read the `bstr16` reason, show it and
    stop: status 1 means the server speaks another version, and the reason names both.
-   With status 0 the version must be exactly yours (0.2); otherwise close. Versions are
+   With status 0 the version must be exactly yours (0.3); otherwise close. Versions are
    not negotiated (§6.2): client and server are built from the same protocol version.
 4. Read `HELLO_ACK`. It fixes the session charset and pixel format, which are the first of
    yours that the server supports, and the features enabled. Use only those.
@@ -66,7 +66,10 @@ little-endian. Read field by field; never map a C struct onto the bytes.
   (fatal, subject = opcode) and close. The only exception is 0xF000–0xFFFF (platform and
   experimental messages): skip `length` bytes and continue.
 - A message of a feature you did not enable (for example `SCROLL_TO` without feature 8,
-  or `DRAW_MASK`, specified but not implemented): `PROTOCOL_VIOLATION` (fatal).
+  or `DRAW_MASK` without feature 9): `PROTOCOL_VIOLATION` (fatal). List MASKS and
+  MASKS_2BPP only when your renderer meets §9.9.5 on the current display; libsplitweb
+  decodes and stores masks, but drawing them is the client's (`sw_mask_value`,
+  `sw_mask_mix`).
 - A frame larger than your `max_message`: send `MESSAGE_TOO_LARGE` (fatal) and close.
 - A payload too short for its fields: `PROTOCOL_VIOLATION` (fatal).
 
