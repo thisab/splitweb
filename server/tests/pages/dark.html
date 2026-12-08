@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Dark page</title>
+<style>
+  body { margin: 0; background: #101418; color: #e8eef4; font: 16px Arial, sans-serif; }
+  p { margin: 20px; }
+  .card { margin: 20px; padding: 10px; background: rgb(40 48 56); color: oklch(0.9 0.05 250); }
+  @media (prefers-color-scheme: dark) { .scheme { color: #ff0000; } }
+  @media (prefers-color-scheme: light) { .scheme { color: #00ff00; } }
+</style></head>
+<body>
+<p>Light text on a page that sets its own dark background.</p>
+<div class="card">A card with a modern colour syntax.</div>
+<p class="scheme">This line is green under the light scheme.</p>
+<div style="height: 900px"></div>
+<p>The end of the page.</p>
+</body></html>

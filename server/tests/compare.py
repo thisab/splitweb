@@ -225,6 +225,8 @@ def main():
     ap.add_argument("urls", nargs="+")
     ap.add_argument("--width", type=int, default=640)
     ap.add_argument("--height", type=int, default=400)
+    ap.add_argument("--color-scheme", choices=("light", "dark"), default="light",
+                    help="prefers-color-scheme for the context (the server uses light, D-111)")
     ap.add_argument("--crop", type=int, default=2400)
     ap.add_argument("--resize", default=None, metavar="WxH")
     ap.add_argument("--format", type=int, default=2,
@@ -260,7 +262,7 @@ def main():
     from render import render
 
     fonts = Fonts()
-    b = Browser(Policy(a.allow_test_origin), a.width, a.height)
+    b = Browser(Policy(a.allow_test_origin), a.width, a.height, color_scheme=a.color_scheme)
     try:
         for i, url in enumerate(a.urls, 1):
             rec = {"url": url}

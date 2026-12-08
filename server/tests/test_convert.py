@@ -85,6 +85,17 @@ class ConvertTest(unittest.TestCase):
         self.cap = cap
         return page, st, b.page.evaluate(CHARS_JS)
 
+    def test_color_scheme(self):
+        """The context states the light scheme (D-111), and a page that sets its own dark
+        background keeps it: dark document background, light text."""
+        from swcore.session import P
+        self.assertTrue(self.browser.page.evaluate("matchMedia('(prefers-color-scheme: light)').matches"))
+        page, st, _ = self.convert("dark.html")
+        self.assertEqual(page.bg, (16, 20, 24))
+        texts = {o["text"]: o["color"] for o in page.objects if o["op"] == P.TEXT}
+        self.assertEqual(texts[b"Light text on a page that sets its own dark background."], (232, 238, 244))
+        self.assertEqual(texts[b"This line is green under the light scheme."], (0, 255, 0))   # the light-scheme rule applies
+
     def test_bitmaps(self):
         """Selective bitmap fallback (D-096) on the fidelity fixture: inline SVG drawn as
         a bitmap at its box, its text not converted, identical bitmaps shared, the

@@ -43,7 +43,7 @@ def renderer_sandboxed(pid, browser_pid):
 
 
 class Browser:
-    def __init__(self, policy, width, height, log=None, headed=False):
+    def __init__(self, policy, width, height, log=None, headed=False, color_scheme="light"):
         self.log = log or (lambda s: None)
         t0 = time.monotonic()
         self.guard = Guard(policy, self.log).start()
@@ -56,9 +56,13 @@ class Browser:
                                                        args=self.guard.chromium_args())
             except PlaywrightError as e:
                 raise SandboxError(str(e).splitlines()[0])
+            # The colour scheme is stated for this context only (D-111): pages see
+            # prefers-color-scheme: light whatever the host's settings, as the client draws
+            # on a light window. Pages that set dark colours themselves keep them.
             self.context = self.browser.new_context(viewport={"width": width, "height": height},
                                                     device_scale_factor=1, accept_downloads=False,
-                                                    service_workers="block", java_script_enabled=True)
+                                                    service_workers="block", java_script_enabled=True,
+                                                    color_scheme=color_scheme)
             self.page = self.context.new_page()
             self.cdp = self.page.context.new_cdp_session(self.page)
             self.bcdp = self.browser.new_browser_cdp_session()
