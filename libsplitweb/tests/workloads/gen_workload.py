@@ -301,7 +301,7 @@ def main():
         raise SystemExit("max_message must be at least 8192")
     g = Gen(a)
     profiles = load_profiles()
-    g.out += P.server_preamble(minor=0)     # a 1.0 session, as the 2.5b workloads were
+    g.out += P.server_preamble()            # the current version (0.1)
     g.frame({"op": P.HELLO_ACK, "session_id": 1, "max_message": 65536, "ping_interval": 30,
              "charset": 1, "pixel_format": g.fmt, "tlvs": []})
     g.frame({"op": P.PING, "token": 1})

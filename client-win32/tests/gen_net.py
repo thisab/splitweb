@@ -16,11 +16,9 @@ Writes, next to the fixtures of gen_scenes.py:
 - NE.TXT    no server: run with -i NETR.INI;
 - NX.TXT    no transport: run with -i NETX.INI (nothing is sent, no fallback);
 - NB.TXT    SERVER_BUSY: against a server started with --max-sessions 0;
-- NC.TXT    protocol 1.1 navigation controls: Back, Forward, Reload and Stop, their
+- NC.TXT    the navigation controls: Back, Forward, Reload and Stop, their
             buttons, an ignored FORWARD, STOP and RELOAD during a slow load;
-- NV.TXT    a 1.0 server (started with --minor 0): Forward, Reload and Stop stay
-            disabled and are not sent, Back and navigation work;
-- ND.TXT    protocol 1.1 downloads: complete (size known and unknown), declined,
+- ND.TXT    downloads: complete (size known and unknown), declined,
             suggested names, cancelled by the user, failed on the server, a simulated
             write failure, replacing a file, a partial name already taken, 4 GiB,
             an expired offer, a download across documents, the real Save dialog, a
@@ -204,10 +202,6 @@ def main():
           # a load that completes
           f"go {slow}", "wait 30", "status Done:", "buttons 1 1 1 0",
           "netstats", "disconnect", "buttons 0 0 0 0", "mem end", "quit"]
-    nv = ["info", f"size {VW} {VH}", "mem start", "type scene.invalid/page", "wait 30", "netstate ready",
-          "buttons 1 0 0 0", "forward", "reload", "stop", "sleep 1500", "netstate ready",
-          f"go {rects}", "wait 30", f"address {rects}", "back", "wait 30", f"address {page}",
-          "buttons 1 0 0 0", "disconnect", "mem end", "quit"]
 
     # NH: the link cursor. Points in the 640x400 viewport of the synthetic page: a
     # sidebar link (572, 171, w, 20) -> /rects; plain text at (300, 300); the footer
@@ -382,7 +376,7 @@ def main():
            f"size {VW} {VH}", "wait 120", "mem end", "netstats", "disconnect", "mem closed", "quit"]
 
     for name, lines in (("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
-                        ("NB.TXT", nb), ("NC.TXT", nc), ("NV.TXT", nv), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_), ("NH.TXT", nh),
+                        ("NB.TXT", nb), ("NC.TXT", nc), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_), ("NH.TXT", nh),
                         ("NH2.TXT", nh[:1] + ["linkcursor builtin"] + nh[1:])):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     (out / "NPROBES.JSN").write_text(json.dumps(nprobes, indent=1))

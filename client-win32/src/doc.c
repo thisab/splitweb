@@ -187,8 +187,7 @@ static int session_new(sw_u16 viewport_width)
     p.sink.destroy = sink_destroy;
     p.sink.user = 0;
     if (G.net) {
-        /* 1.1 is offered; HELLO's features are set when it is sent (net.c) */
-        p.dec.minor = SW_VERSION_MINOR;
+        /* HELLO's features are set when it is sent (net.c) */
         p.dec.offered = 0;
     }
     if (sw_session_init(G.s, &G.alloc, &p) != SW_OK) {
@@ -296,8 +295,8 @@ static void message(void)
     switch (m->op) {
     case SW_OP_HELLO_ACK:
         G.charset_ok = (m->u.hello_ack.charset == SW_CS_WINDOWS_1252);
-        log_line("session: protocol 1.%u, features 0x%x, charset %u, pixel format %u, max_message %lu, ping interval %u s",
-                 (unsigned)G.s->dec.minor, (unsigned)G.s->dec.features,
+        log_line("session: protocol %u.%u, features 0x%x, charset %u, pixel format %u, max_message %lu, ping interval %u s",
+                 (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR, (unsigned)G.s->dec.features,
                  (unsigned)m->u.hello_ack.charset, (unsigned)m->u.hello_ack.pixel_format,
                  (unsigned long)m->u.hello_ack.max_message, (unsigned)m->u.hello_ack.ping_interval);
         if (!G.charset_ok)
@@ -371,7 +370,9 @@ static void stream_stopped(void)
         if (G.s->fatal.reason == SW_STOP_PREAMBLE && G.s->fatal.problem == SW_P_BAD_MAGIC) {
             lstrcpyA(why, "the program on that port is not a Splitweb server (check the port)");
         } else if (G.s->fatal.reason == SW_STOP_PREAMBLE) {
-            lstrcpyA(why, "incompatible protocol: the server does not offer version 1.0 or 1.1");
+            wsprintfA(why, "incompatible protocol: the server accepted version %u.%u, this client speaks %u.%u",
+                      (unsigned)G.s->dec.pre.major, (unsigned)G.s->dec.pre.minor,
+                      (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR);
         } else if (G.s->fatal.reason == SW_STOP_CLOSED) {
             lstrcpyA(why, "the server ended the session with a fatal error");
         } else {
@@ -400,9 +401,6 @@ static int decode_input(void)
             message();
         } else if (ev == SW_EV_DOWNLOAD_CHUNK) {
             dl_chunk(G.s->dec.chunk, G.s->dec.chunk_len);
-        } else if (ev == SW_EV_PREAMBLE && G.s->dec.pre.status == 0) {
-            if (G.net)
-                net_preamble();
         } else if (ev == SW_EV_PREAMBLE && G.s->dec.pre.status != 0) {
             /* the server refused the session (6.3); the reason is valid now */
             char r[101], why[256];
@@ -418,8 +416,8 @@ static int decode_input(void)
                 wsprintfA(why, "the server is busy (it has too many sessions); try again later%s%s",
                           k ? ". It says: " : "", r);
             else if (G.s->dec.pre.status == 1)
-                wsprintfA(why, "incompatible protocol: the server does not support this client's version%s%s",
-                          k ? ". It says: " : "", r);
+                wsprintfA(why, "incompatible protocol: the server does not support version %u.%u%s%s",
+                          (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR, k ? ". It says: " : "", r);
             else
                 wsprintfA(why, "the server refused the session (status %u%s%s)", (unsigned)G.s->dec.pre.status,
                           k ? ": " : "", r);

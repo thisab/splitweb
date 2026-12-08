@@ -1,4 +1,4 @@
-/* Splitweb Win32 client: downloads (protocol 1.1, PROTOCOL.md 10.8, D-087;
+/* Splitweb Win32 client: downloads (PROTOCOL.md 10.8, D-087;
  * docs/clients/win32.md, "Downloads").
  *
  * The decoder keeps the protocol state of the one open download (d.dl) and

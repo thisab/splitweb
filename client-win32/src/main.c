@@ -84,9 +84,9 @@ void sww_nav_buttons(void)
 {
     if (G.net) {
         /* the server owns the history (10.7): this client cannot know whether
-           there is a next entry, and FORWARD without one is ignored. Forward,
-           Reload and Stop need NAVIGATION_CONTROLS (a 1.1 server). */
-        int nav = net_feature(SW_FEAT_NAVIGATION_CONTROLS);
+           there is a next entry, and FORWARD without one is ignored. The
+           navigation controls are part of every session. */
+        int nav = G.net_state == NET_READY;
         EnableWindow(G.back, G.net_state == NET_READY && G.docs > 0);
         EnableWindow(G.fwd, nav && G.docs > 0);
         EnableWindow(G.reload, nav && G.docs > 0);

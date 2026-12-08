@@ -179,7 +179,6 @@ void net_back(void);
 void net_forward(void);
 void net_reload(void);
 void net_stop(void);
-void net_preamble(void);
 int net_feature(int id);
 int net_apply_settings(int plaintext_on, const char *server, unsigned port, const char *home);
 

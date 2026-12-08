@@ -454,14 +454,13 @@ static sw_u16 clamp16(int v, int lo, int hi)
     return (sw_u16)(v < lo ? lo : v > hi ? hi : v);
 }
 
-/* Features this client lists in HELLO: the 1.1 ones only once the server's
-   preamble has accepted minor 1 or later (5.9, 6.4). */
+/* Features this client implements and lists in HELLO (5.9, 5.10). The
+   navigation controls need none; scroll positioning and masks are not
+   implemented and never listed. */
 static sw_u16 offered(void)
 {
-    sw_u16 f = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH));
-    if (G.s && G.s->dec.minor >= 1)
-        f = (sw_u16)(f | SW_FEATURE_BIT(SW_FEAT_NAVIGATION_CONTROLS) | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS));
-    return f;
+    return (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH)
+                    | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS));
 }
 
 /* A feature the server enabled in this session. */
@@ -470,8 +469,7 @@ int net_feature(int id)
     return G.net_state == NET_READY && G.s && (G.s->dec.features & SW_FEATURE_BIT(id)) != 0;
 }
 
-/* The connection is open: the preamble goes first, alone. HELLO waits for
-   the server's preamble, whose minor decides the features offered (6.4). */
+/* The connection is open: the preamble, then HELLO at once (6.4). */
 static void send_preamble(void)
 {
     sw_writer w;
@@ -522,18 +520,12 @@ static void send_hello(void)
     sw_tlv_features(&w, features, (sw_u16)nf);
     sw_w_frame_end(&w);
     G.s->dec.prm.offered = offer;       /* HELLO_ACK is checked against it */
-    log_line("network: protocol 1.%u; HELLO, viewport %ux%u, %s, max_message %lu, image_cache %lu, document_budget %lu, %d faces",
-             (unsigned)G.s->dec.minor, (unsigned)hello_w, (unsigned)hello_h, pal8 ? (ident ? "PAL8 (identity palette)" : "PAL8 (stand-in palette)") : "RGB555",
+    log_line("network: protocol %u.%u; HELLO, viewport %ux%u, %s, max_message %lu, image_cache %lu, document_budget %lu, %d faces",
+             (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR, (unsigned)hello_w, (unsigned)hello_h, pal8 ? (ident ? "PAL8 (identity palette)" : "PAL8 (stand-in palette)") : "RGB555",
              G.prof->max_message, G.prof->cache_kib * 1024UL, doc_budget_units(), G.faces);
     out_end(&w, "HELLO");
 }
 
-/* The server's preamble accepted the session (doc.c). */
-void net_preamble(void)
-{
-    if (G.net_state == NET_HANDSHAKE)
-        send_hello();
-}
 
 /* Connects if needed; the request waits for HELLO_ACK. */
 static void ensure_connected(void)
@@ -601,12 +593,12 @@ void net_back(void)
     sww_nav_buttons();
 }
 
-/* FORWARD, RELOAD, STOP (10.7): only with NAVIGATION_CONTROLS. */
+/* FORWARD, RELOAD, STOP (10.7): in every session, once it is ready. */
 static int send_control(sw_u16 op)
 {
     sw_writer w;
     const char *name = op == SW_OP_FORWARD ? "FORWARD" : op == SW_OP_RELOAD ? "RELOAD" : "STOP";
-    if (!net_feature(SW_FEAT_NAVIGATION_CONTROLS))
+    if (G.net_state != NET_READY || !G.s)
         return 0;
     out_begin(&w);
     if (op == SW_OP_FORWARD)
@@ -776,6 +768,8 @@ void net_transport_connected(void)
         return;
     }
     send_preamble();
+    if (G.net_state == NET_HANDSHAKE && G.s)    /* the preamble may have failed */
+        send_hello();
 }
 
 void net_transport_readable(void)
