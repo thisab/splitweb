@@ -1,4 +1,4 @@
-"""Protocol 0.2 handshake through the shared server core (D-114), with the synthetic server:
+"""Protocol 0.3 handshake through the shared server core (D-114), with the synthetic server:
 exact version match with a readable refusal, HELLO right after the preamble, only
 implemented features enabled, and the HELLO rules of PROTOCOL.md 5.1, 5.9 and 5.10.
 No Chromium. Run from server/."""
@@ -78,20 +78,20 @@ class VersionTest(unittest.TestCase):
         return d.pre, frames
 
     def test_other_versions_refused_with_reason(self):
-        for major, minor in ((1, 1), (1, 0), (0, 1), (0, 3), (0, 0), (2, 1)):
+        for major, minor in ((1, 1), (1, 0), (0, 1), (0, 2), (0, 4), (0, 0), (2, 1)):
             with self.subTest(version=(major, minor)):
                 got = self.exchange(P.client_preamble(major, minor) + self.hello(features=[6, 7]))
-                self.assertEqual(got[:8], P.server_preamble(1)[:8])     # 0.2, VERSION_UNSUPPORTED
+                self.assertEqual(got[:8], P.server_preamble(1)[:8])     # 0.3, VERSION_UNSUPPORTED
                 n = struct.unpack_from("<H", got, 8)[0]
                 self.assertEqual(got[10:10 + n].decode(),
-                                 f"client {major}.{minor} not supported; server speaks 0.2")
+                                 f"client {major}.{minor} not supported; server speaks 0.3")
                 self.assertEqual(len(got), 10 + n)                       # nothing more
 
     def test_hello_with_the_preamble_enables_implemented_features_only(self):
         offered = [2, 3, 7, 8, 9, 10, 0x8003]
         got = self.exchange(P.client_preamble() + self.hello(features=offered))
         pre, frames = self.frames(got, offered)
-        self.assertEqual((pre["major"], pre["minor"], pre["status"]), (0, 2, 0))
+        self.assertEqual((pre["major"], pre["minor"], pre["status"]), (0, 3, 0))
         ack = frames[0]
         self.assertEqual((ack.op, ack.problems), (P.HELLO_ACK, []))
         feats = [e for e in ack.msg["tlvs"] if e["type"] == P.T_FEATURES][0]

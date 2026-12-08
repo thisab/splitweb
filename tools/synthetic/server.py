@@ -5,7 +5,7 @@ Usage:
          [--ping-interval S] [--write-chunk N] [--write-delay MS] [--max-sessions N]
          [--offer-timeout S]
 
-It speaks protocol 0.2, and only 0.2 (PROTOCOL.md 6.2), over the development plaintext channel only (PROTOCOL.md 6.1),
+It speaks protocol 0.3, and only 0.3 (PROTOCOL.md 6.2), over the development plaintext channel only (PROTOCOL.md 6.1),
 which must be selected explicitly with --plaintext. It listens on 127.0.0.1:8091 unless
 --host and --port say otherwise. 127.0.0.1 is reachable from this machine only: clients
 on other machines need --host set to an address of this host that they can reach (on an
@@ -247,7 +247,7 @@ def download_for(url):
 class SyntheticSession(Session):
     """The synthetic pages, downloads and test pages over the shared session (D-091)."""
 
-    PEER_NAME = b"splitweb-synthetic 0.2"
+    PEER_NAME = b"splitweb-synthetic 0.3"
 
     def resolve(self, typed):
         return resolve(typed)

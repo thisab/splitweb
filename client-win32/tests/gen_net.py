@@ -116,7 +116,7 @@ def main():
     ap.add_argument("--server", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8091)
     ap.add_argument("--old-port", type=int, default=8095,
-                    help="a server of another 0.x protocol version (other_version.py 0.3), for "
+                    help="a server of another 0.x protocol version (other_version.py 0.4), for "
                          "N01.TXT (NETV.INI)")
     ap.add_argument("--legacy-port", type=int, default=8096,
                     help="a server of the 1.x series, for N01.TXT")
@@ -389,9 +389,9 @@ def main():
     n01 = ["info", f"size {VW} {VH}", "mem start", "netstate idle", f"endpoint {a.server} {a.old_port}",
            # another protocol version: refused with the server's reason, twice
            "type scene.invalid/page", "wait 30", "netstate idle", "status incompatible protocol",
-           f"status version {GS.P.VERSION[0]}.{GS.P.VERSION[1]}", "status server speaks 0.3", "mem refused1",
+           f"status version {GS.P.VERSION[0]}.{GS.P.VERSION[1]}", "status server speaks 0.4", "mem refused1",
            "type scene.invalid/page", "wait 30", "netstate idle", "status incompatible protocol",
-           "status server speaks 0.3", "mem refused2",
+           "status server speaks 0.4", "mem refused2",
            # a 1.x build: refused; how it closes is logged only
            f"settings ok plaintext {a.server} {a.legacy_port} scene.invalid/page", "wait 30",
            "netstate idle", "mem refused3",

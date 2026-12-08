@@ -21,7 +21,7 @@ written with a leading "_" (_forward, for a message the server must ignore: foll
 ping or wait to see that nothing arrives). _dl starts a download without waiting for its
 end, so that documents can be requested while it runs; dlend then waits for that end.
 
-The client sends its preamble (protocol 0.2) and HELLO at once, without waiting for the
+The client sends its preamble (protocol 0.3) and HELLO at once, without waiting for the
 server's preamble (PROTOCOL.md 6.4). A refusal (status 1 or 2) is printed with its reason
 and ends the check with exit status 2.
 

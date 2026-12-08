@@ -3,7 +3,7 @@ the refusal (PROTOCOL.md 6.2, 6.3; D-114). It refuses every client of the curren
 with VERSION_UNSUPPORTED and its reason, through the same code as the real server.
 
 Usage: python3 tools/synthetic/other_version.py MAJOR.MINOR [server.py options]
-       e.g. python3 tools/synthetic/other_version.py 0.2 --plaintext --port 8095
+       e.g. python3 tools/synthetic/other_version.py 0.4 --plaintext --port 8095
 """
 import runpy
 import sys
