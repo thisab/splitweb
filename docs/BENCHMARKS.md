@@ -1641,3 +1641,19 @@ Display, detected and not changed: 1024x768, 24 bits per pixel, no palette devic
 | Resource accounting | library charged live 219 664 bytes (peak 236 544) after the first image page, unchanged after Back, the revisit and the end; GDI objects 14 live (11 fonts); private committed memory 1 824 KiB at start, 2 116 KiB at the end |
 | Exit | heap live 0, GDI objects live 0 (peak 14) |
 | Network | sent 1 872, received 186 133 bytes; longest input call 21.6 ms; the 1 s message-loop gap is a scripted sleep |
+
+### Manual browsing observations, protocol 0.1, 2026-12-08
+
+From the operator's manual browsing with the 0.1 client and the browsing server; not
+measurements.
+- GitHub SmoothPoincare.lean source view: ordinary text shown correctly, which confirms
+  the server correction of D-112 on hardware.
+- Wikipedia browsing and link navigation work.
+- Wikipedia "Fastest Fourier Transform in the West": main text, links, borders and the
+  FFTW logo shown; most infobox text and some other text missing, apparently with their
+  layout space kept. Added to the corpus for checkpoint 3.6 (`docs/m2/PHASE3_PLAN.md`);
+  cause not established.
+- An OpenRouter "state of AI" page took about 20 s to open. The server log showed
+  activity, but the client gave little loading feedback. The split between server
+  processing, transfer and client rendering was not measured. Feedback improvements are
+  in the ROADMAP backlog.

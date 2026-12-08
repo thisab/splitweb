@@ -570,6 +570,17 @@ Recorded for later; not scheduled in any milestone yet.
   named profiles or a configuration file (server kind, address, port, transport) would
   spare users from remembering commands and internal paths.
 - **Address-bar history and autocomplete**, kept between runs.
+- **Loading feedback** (from the 0.1 manual browsing, 2026-12-08: a page took about 20 s
+  to open, with too little feedback in the client; the split between server processing,
+  transfer and client rendering was not measured):
+  - a lightweight animated loading indicator;
+  - navigation progress and elapsed time in the status strip;
+  - server processing-stage feedback, if it proves justified (needs a protocol change).
+- **Address-bar editing:** Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+L; convenient
+  selection and replacement of the whole address.
+
+These usability items stay deferred until the planned protocol and rendering work
+(0.x-S, 0.x-M, milestone 2 phase 3) is complete.
 - **Graphical error pages** for websites that fail to load, with the browsing server.
 - **Menu organization** as the client gains settings and commands.
 - **Download throughput** evaluation, in milestone 2.5d.

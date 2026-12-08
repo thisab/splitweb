@@ -43,6 +43,11 @@ position is part of the same 1.2 candidate.
   - www.noemamag.com/intellectual-debt-after-generative-ai/
   - github.com/openai/math/blob/main/lean/OAI/Geometry/SmoothPoincare.lean
   - katex.org/docs/supported
+- **Added to the live corpus** after the 0.1 manual browsing (2026-12-08), for
+  investigation in 3.6; cause not established:
+  - en.wikipedia.org/wiki/Fastest_Fourier_Transform_in_the_West (main text, links,
+    borders and the FFTW logo shown; most infobox text and some other text missing,
+    the missing content apparently keeping its layout space)
 - **Hardware:** no new hardware runs. For Hacker News, the client's screenshot from the
   phase 1 hardware run was used.
 
@@ -279,6 +284,9 @@ Outcome (D-098):
   - transforms: a transformed element with content goes to bitmap fallback;
   - border-radius and shadow: stay square, unless a cheap approximation proves legible;
   - a check that 3.1–3.5's images respect clipping and paint order.
+  - the Wikipedia FFTW article (§1 corpus): missing infobox and other text with its
+    layout space kept. To be investigated here; no cause is assumed (paint order,
+    visibility, clipping, colour or extraction are all open).
 - Placed after 3.1–3.5 because those add the objects whose order matters.
 
 ### 3.7 Fixed and sticky elements
