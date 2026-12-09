@@ -207,8 +207,8 @@ glyphs and formulas, drawn by the client in any colour.
   (0.x-M1, D-116).
 - The Win32 client draws them and offers them where its display allows: both kinds at
   16, 24 and 32 bits, 1-bit masks at 256 colours (0.x-M2, D-117). This is validated on
-  the host against the reference renderer and on the Pentium 233 at 24 and 16 bits; 256
-  colours is pending.
+  the host against the reference renderer and on the Pentium 233 at 24 and 16 bits and at
+  256 colours.
 - The servers do not send masks yet, so no browsing session uses them. Extracting masks
   from pages on the server is the next step (0.x-M3).
 

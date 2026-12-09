@@ -4090,3 +4090,10 @@ changed at this stage.
   benchmarks that decide between the options.
 - Remaining for 0.x-M2: physical validation at 256 colours, after the operator changes the
   display and the run is explicitly authorized; then closure after review.
+
+**Outcome at 256 colours, 2026-12-09.** Passed on the Pentium 233: MASK1 by the palette
+band is exact, MASK2 is not offered (caps 1), and the palette regression TP gives the same
+results as the 2.5e final run. Physical validation of 0.x-M2 is complete at 24, 16 and 8
+bits (`docs/BENCHMARKS.md`). Still open: a real mode change during a session, Windows 95
+and the 486, end-to-end reconnection (0.x-M3), and the 16-bit colour difference against
+the driver.

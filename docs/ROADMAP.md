@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) implemented and host-validated 2026-12-09, accepted; physical validation passed at 24 and 16 bits (16-bit regression of ordinary rendering accepted as a temporary limitation, 2026-12-09), 256 colours pending; 0.x-M3 (server, hardware) not authorized |
+| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) implemented and host-validated 2026-12-09, accepted; physical validation complete at 24 and 16 bits and at 256 colours on the Pentium 233 (16-bit regression of ordinary rendering accepted as a temporary limitation, 2026-12-09), awaiting final acceptance; 0.x-M3 (server, hardware) not authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -251,6 +251,17 @@ minimum CPU stays the 486DX class (D-064).
 (D-117, amendment) is to be addressed here, guided by the mask workload characterization
 described under 0.x-M3.
 
+**Display driver acceleration (deferred investigation, recorded, not started; needs
+authorization).** Compare rendering through a compatible bitmap (DDB) and through the DIB
+band with the display driver's hardware acceleration enabled and disabled. The test
+machine uses a SiS 6326 with its native Windows 98 driver. Driver acceleration may
+explain part of the 16-bit difference (31.7 ms per viewport for the DIB band transfer,
+against a compatible-bitmap copy too short to measure, while the two cost the same at 24
+bits); this is a hypothesis, not established. No driver or acceleration setting is
+changed without explicit authorization. The graphics hardware, driver and acceleration
+setting, with the display depth, are recorded variables of the rendering performance
+studies (see "Mask workload characterization" under 0.x-M3).
+
 **Acceptance of milestone 2.5:** the library passes all of its tests on every portability
 target, and the minimal client shows the synthetic documents and the reference sites
 (captured streams) on the test machine, with measurements recorded.
@@ -347,7 +358,7 @@ Acceptance (focused):
 It is independent of the protocol changes and comes first in the order below. Authorized and
 implemented 2026-12-07. Its acceptance waits for the hardware run.
 
-## Protocol 0.x: scroll position and coverage masks (0.x-S and 0.x-M1 accepted; 0.x-M2 awaiting review)
+## Protocol 0.x: scroll position and coverage masks (0.x-S and 0.x-M1 accepted; 0.x-M2 physically validated, awaiting final acceptance)
 
 The specification is in `PROTOCOL.md` (§9.9, §10.9; D-106, D-107, D-114), marked
 specified but not implemented. Until a checkpoint implements a feature, no client or
@@ -513,8 +524,8 @@ Acceptance:
 #### 0.x-M2: Win32 rendering and display-dependent negotiation
 
 **Status: implemented 2026-12-09 (D-117); host validation accepted 2026-12-09. Physical
-validation at 24 and 16 bits passed on the Pentium 233 (TM and TR, `docs/BENCHMARKS.md`);
-256 colours pending the operator's display change.** Protocol unchanged (0.3).
+validation complete on the Pentium 233 at 24 and 16 bits and at 256 colours (TM, TR and
+TP, `docs/BENCHMARKS.md`); awaiting final acceptance.** Protocol unchanged (0.3).
 
 Implemented (`docs/clients/win32.md`, "Coverage masks"):
 - a DIB-section band in the display's own format (5-5-5, 5-6-5, 24-bit BGR, 32-bit
@@ -552,12 +563,12 @@ Host validation, 2026-12-09:
   after release.
 
 Physical validation (each job only after approval, one short Pentium 233 job at a
-time, log only, about 0.4 MB copied). TM and TR are done at 24 and 16 bits (2026-12-09);
-256 colours is pending:
+time, log only, about 0.4 MB copied). TM is done at 24, 16 and 8 bits (256 colours), TR at
+24 and 16 bits, TP at 256 colours (2026-12-09):
 - **TM** (`TM.TXT`, S01 and S10): `mask selftest`, `mask verify` at several scroll and
   pan positions, paint time with and without masks, a document without masks, the
-  `WM_DISPLAYCHANGE` path, open/release cycles. Done at 24 and 16 bits; at 256 colours
-  only after the operator sets the mode and confirms.
+  `WM_DISPLAYCHANGE` path, open/release cycles. Done at 24 bits, 16 bits and 256 colours
+  (at 256 colours MASK1 only; MASK2 is not offered there).
 - **TR** (`TR.TXT`, S01–S06, S08, S09): the ordinary-rendering regression with the DIB
   band, at 16 bits in particular, compared with the 2.5e record. Done at 24 and 16 bits.
   At 16 bits an ordinary full repaint costs 46 % more than in 2.5e (82.1 against
@@ -565,6 +576,8 @@ time, log only, about 0.4 MB copied). TM and TR are done at 24 and 16 bits (2026
   viewport); see `docs/BENCHMARKS.md`. Accepted on 2026-12-09 as a known, temporary
   limitation of D-117 (amendment): no adaptive buffer selection and no renderer change
   for now; the optimization is deferred to the mask workload characterization (0.x-M3).
+- **TP** (`TP.TXT`, the 2.5e palette regression script): done at 256 colours; every
+  check has the same outcome as in the 2.5e final run.
 - Not testable yet: reconnection end to end (no server enables masks before 0.x-M3); a
   real mode change during a session; Windows 95 and the 486.
 
@@ -631,6 +644,9 @@ of 2.5d.
   analysis first, before any physical benchmark. Recorded for reproducibility: URLs,
   capture conditions (date, server version, Chromium version, colour scheme), viewport
   dimensions, extraction settings and unsuccessful captures.
+- *Recorded variables of the physical benchmarks:* graphics hardware, display driver and
+  its acceleration setting, and display depth (the investigation is described under 2.5d,
+  "Display driver acceleration").
 - *Use:* the findings select representative physical benchmark workloads to evaluate
   (1) the current DIB renderer, (2) document-level compatible-bitmap/DIB selection,
   (3) band-level selection, (4) alternative approaches only if the measurements justify

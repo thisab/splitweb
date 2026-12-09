@@ -496,12 +496,12 @@ every `HELLO`.
   documents received. The script NF (`tests/gen_net.py`) drives the fixture
   `scene.invalid/sections` of the synthetic server.
 
-## Coverage masks (0.x-M2, implemented; validated on hardware at 24 and 16 bits, 256 colours pending)
+## Coverage masks (0.x-M2, implemented; validated on hardware at 24 and 16 bits and at 256 colours)
 
 How this client meets `PROTOCOL.md` §9.9 (features 9 and 10; D-117). It is informative;
 the normative rules are in `PROTOCOL.md`. The design follows the mask study
 (`docs/m2/MASK_STUDY.md` §13–15, D-101 to D-105), except that MASK1 is also composed in
-software at 16, 24 and 32 bits (D-117). Validated on the host and, at 24 and 16 bits, on the Pentium 233; 256 colours not yet on hardware.
+software at 16, 24 and 32 bits (D-117). Validated on the host and on the Pentium 233 at 24 and 16 bits and at 256 colours.
 
 ### Features listed in HELLO
 
