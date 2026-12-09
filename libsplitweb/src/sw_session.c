@@ -154,6 +154,8 @@ void sw_sink_null(sw_image_sink *s)
 #define IF_PAD_FOUND 0x02
 #define IF_BAD_FOUND 0x04
 #define IF_IN_DOC    0x08     /* registered in the open document */
+#define IF_REF_CUR   0x10     /* named by the document being received (10.5) */
+#define IF_REF_LAST  0x20     /* named by the last completed document (10.5) */
 
 /* What the IMAGE_DATA frame in progress does. */
 #define CUR_IGNORE 0  /* consumed and ignored */
@@ -376,7 +378,6 @@ static void img_refuse(sw_session *s, sw_u32 id)
             }
         }
         img_release(s, &s->images[old]);
-        s->refusals_lost = 1;
     }
     im = img_free_slot(s);
     if (!im)
@@ -396,11 +397,14 @@ static void on_register(sw_session *s, const sw_msg_register_image *g)
     sw_image_info info;
     sw_wide ecost, want;
     void *h;
+    sw_u8 refs = 0;
     if (s->stopped || g->image_id == 0 || !sw_resource_bpp(g->format))
         return;               /* id 0 and undefined formats are never tracked */
     im = img_find(s, g->image_id);
-    if (im)                   /* only after a violation (9.4.5): checker mode */
-        img_release(s, im);
+    if (im) {                 /* only after a violation (9.4.5): checker mode */
+        refs = (sw_u8)(im->flags & (IF_REF_CUR | IF_REF_LAST));
+        img_release(s, im);   /* references name the id (10.5): they carry over */
+    }
     ecost = sw_wide_add(sw_wide_from(g->encoded_size), 64);
     if (!g->invalid && s->prm.budget_check) {
         sw_u32 room = s->prm.image_budget - s->prm.decode_reserve;
@@ -462,6 +466,7 @@ static void on_register(sw_session *s, const sw_msg_register_image *g)
                         ? IF_LAYOUT_OK : 0);
     if (s->in_doc)
         im->flags |= IF_IN_DOC;
+    im->flags |= refs;
     s->live++;
     s->image_used = wide_plus(s->image_used, ecost);
 }
@@ -484,6 +489,10 @@ static void on_free_image(sw_session *s, sw_u32 id)
 {
     sw_image *im = img_find(s, id);
     if (im && im->state == SW_IMG_LIVE) {
+        /* 10.5, "Frees of referenced images": a server error the client
+           only reports; the image is released as for any free */
+        if (s->in_doc ? (im->flags & IF_REF_CUR) : (im->flags & IF_REF_LAST))
+            s_report(s, SW_P_FREE_REFERENCED, SW_SEV_SERVER_ERROR, id, s->in_doc ? 0 : 1, 0, 0, 0);
         if (!s->stopped)
             img_release(s, im);
         return;
@@ -756,11 +765,19 @@ static void img_end_document(sw_session *s)
     }
 }
 
-static void img_clear_doc_flags(sw_session *s)
+/* Document boundaries (10.5, D-131): BEGIN_DOCUMENT forgets the references of
+ * a document left open; END_DOCUMENT makes the document's references those of
+ * the last document. */
+static void img_doc_boundary(sw_session *s, int end)
 {
     sw_u16 i;
-    for (i = 0; i < s->nslots; i++)
-        s->images[i].flags &= (sw_u8)~IF_IN_DOC;
+    for (i = 0; i < s->nslots; i++) {
+        sw_image *im = &s->images[i];
+        sw_u8 f = (sw_u8)(im->flags & ~(IF_IN_DOC | IF_REF_CUR));
+        if (end)
+            f = (sw_u8)((f & ~IF_REF_LAST) | ((im->flags & IF_REF_CUR) ? IF_REF_LAST : 0));
+        im->flags = f;
+    }
 }
 
 const sw_image *sw_session_image(const sw_session *s, sw_u32 image_id)
@@ -872,7 +889,7 @@ static void on_begin(sw_session *s, const sw_msg_begin *b)
         s->shown = 0;
     }
     s->in_doc = 1;
-    img_clear_doc_flags(s);
+    img_doc_boundary(s, 0);
     s->doc_revision = b->revision;
     s->doc_nomem_sent = 0;
     s->changed = 1;
@@ -886,7 +903,7 @@ static void on_end(sw_session *s)
     if (!s->in_doc)
         return;
     img_end_document(s);
-    img_clear_doc_flags(s);
+    img_doc_boundary(s, 1);
     s->in_doc = 0;
     s->changed = 1;
     if (s->shown && (s->prm.keep_previous || !s->building)) {
@@ -951,7 +968,9 @@ static void on_object(sw_session *s, const sw_message *m)
     }
     case SW_OP_DRAW_IMAGE: {
         const sw_msg_draw_image *g = &m->u.draw_image;
-        const sw_image *im = img_find(s, g->image_id);
+        sw_image *im = img_find(s, g->image_id);
+        if (im && im->state == SW_IMG_LIVE)
+            im->flags |= IF_REF_CUR;          /* 10.5: whatever the checks below */
         if (!im || im->state != SW_IMG_LIVE) {
             /* not held (9.4.5): never a client-side violation; "Image cache
                full" for a recorded refusal, else "Image unavailable" */
@@ -974,7 +993,9 @@ static void on_object(sw_session *s, const sw_message *m)
     }
     case SW_OP_DRAW_MASK: {
         const sw_msg_draw_mask *g = &m->u.draw_mask;
-        const sw_image *im = img_find(s, g->image_id);
+        sw_image *im = img_find(s, g->image_id);
+        if (im && im->state == SW_IMG_LIVE)
+            im->flags |= IF_REF_CUR;          /* 10.5: whatever the checks below */
         if (!im || im->state != SW_IMG_LIVE) {
             /* 9.9.2: not held (never registered, freed or refused): not an
                error; nothing is drawn, and the client logs it */

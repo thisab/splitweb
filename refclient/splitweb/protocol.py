@@ -1292,6 +1292,12 @@ class StreamChecker:
             p.append(f"image {i} freed although the document being sent refers to it")
         elif self.doc is None and self.completed is not None and i in self.completed["refs_all"]:
             p.append(f"image {i} freed outside a document although the last document refers to it")
+        # §10.5: a reference names an image registered and not freed; a free ends it, so a
+        # later registration of the id (a violation) starts without references
+        if self.doc is not None:
+            self.doc["refs_all"].discard(i)
+        if self.completed is not None:
+            self.completed["refs_all"].discard(i)
 
     def on_object(self, f, m, p):
         d = self.doc
@@ -1385,10 +1391,10 @@ class StreamChecker:
             else:
                 f.notes.append(f"note: mask {i} not held: nothing drawn")
             return
+        self.refer(m["image_id"], im)    # §10.5: a reference whatever the kind
         if im["kind"] != "coverage":
             p.append(f"image {m['image_id']} is a pixel image: DRAW_MASK needs a mask")
             return
-        self.refer(m["image_id"], im)
         if im["state"] == "RECEIVING":
             p.append(f"mask {m['image_id']} drawn before all its data arrived")
         if im["state"] == "FAILED":

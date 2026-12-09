@@ -985,6 +985,11 @@ static void ds_problem(ds *s, const sw_problem *p)
     case SW_P_FREE_REFUSED:
         ds_fmt(s, "note: image %lu was refused: FREE_IMAGE ignored", (unsigned long)v[0]);
         break;
+    case SW_P_FREE_REFERENCED:
+        ds_fmt(s, v[1] ? "image %lu freed outside a document although the last document refers to it"
+                       : "image %lu freed although the document being sent refers to it",
+               (unsigned long)v[0]);
+        break;
     case SW_P_DRAW_UNREGISTERED:
         ds_fmt(s, "image %lu is not registered: the client draws \"Image unavailable\"",
                (unsigned long)v[0]);
@@ -2325,6 +2330,8 @@ static const char *const DEFERRED[][2] = {
     { "", " images already registered (max_images " },
     { "IMAGE_DATA for image ", "" },
     { "FREE_IMAGE for image ", "" },
+    { "image ", " freed although the document being sent refers to it" },
+    { "image ", " freed outside a document although the last document refers to it" },
     { "chunk offset ", ", expected " },
     { "image data exceeds encoded_size ", "" },
     { "image ", ": " },

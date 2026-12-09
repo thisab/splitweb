@@ -1992,6 +1992,261 @@ static void test_images(void)
     free(out);
 }
 
+/* -------------------------------------- frees of referenced images (10.5) */
+
+static void sb_idata0(sbuf *s, unsigned long id)
+{
+    sb_begin(s, SW_OP_IMAGE_DATA);
+    sb_u32(s, id);
+    sb_u32(s, 0);
+    sb_u32(s, 0);                 /* 4 bytes: a 1x1 RGB555 pixel 0, or a 1x1 mask */
+    sb_end(s);
+}
+
+/* A held 1x1 image: RGB555, or MASK1 when mask. */
+static void sb_image1(sbuf *s, unsigned long id, int mask)
+{
+    sb_register(s, id, 1, 1, mask ? SW_PF_MASK1 : SW_PF_RGB555, SW_CODEC_RAW, 4, 4);
+    sb_idata0(s, id);
+}
+
+static void sb_draw(sbuf *s, int mask, unsigned long oid, unsigned long image_id)
+{
+    sb_header(s, mask ? SW_OP_DRAW_MASK : SW_OP_DRAW_IMAGE, oid, 0, oid, 0);
+    sb_u32(s, image_id);
+    if (mask)
+        sb_u32(s, 0);             /* colour */
+    sb_rect(s, 0, 0, 64, 64);
+    sb_end(s);
+}
+
+static void sb_free(sbuf *s, unsigned long id)
+{
+    sb_begin(s, SW_OP_FREE_IMAGE);
+    sb_u32(s, id);
+    sb_end(s);
+}
+
+static const char REF_META[] =
+    "#! direction=s2c preamble=no max_message=65536 pixel_format=2 features=9";
+#define REF_CUR_TEXT(n) "image " n " freed although the document being sent refers to it"
+#define REF_LAST_TEXT(n) "image " n " freed outside a document although the last document refers to it"
+
+/* Strict session over sb: whether it ran to the end, the responses sent, and
+ * the image accounting at the end. */
+static int ref_strict(const sbuf *sb, unsigned *responses, sw_wide *used_end, int *held1)
+{
+    sw_session ses;
+    sw_session_params sp;
+    sw_allocator a;
+    sw_testalloc ta;
+    unsigned long off = 0;
+    size_t used;
+    int ev = SW_EV_NEED_INPUT;
+    sw_meta_session(REF_META, &sp, meta_fonts, sizeof(meta_fonts));
+    sp.dec.strict = 1;
+    *responses = 0;
+    sw_testalloc_init(&ta, &a);
+    if (sw_session_init(&ses, &a, &sp) != SW_OK)
+        return 0;
+    while (off < sb->n && ev != SW_EV_FATAL) {
+        ev = sw_session_feed(&ses, sb->b + off, (size_t)(sb->n - off), &used);
+        off += (unsigned long)used;
+        *responses += ses.nresp;
+    }
+    *used_end = ses.image_used;
+    *held1 = sw_session_image(&ses, 1) != 0;
+    sw_session_release(&ses);
+    CHECK(ta.live == 0 && ta.errors == 0, "free referenced: no leak");
+    return ev != SW_EV_FATAL && off == sb->n;
+}
+
+static void test_free_referenced(void)
+{
+    sbuf sb;
+    char *out, *o2;
+    unsigned resp;
+    sw_wide u;
+    int held, mask;
+    unsigned long id;
+
+    /* 1, 2: inside a document, after a DRAW_IMAGE or a DRAW_MASK; a strict client
+       neither stops nor answers, and releases the image (12: byte at a time too) */
+    for (mask = 0; mask < 2; mask++) {
+        memset(&sb, 0, sizeof(sb));
+        sb_doc(&sb, 32);
+        sb_image1(&sb, 1, mask);
+        sb_draw(&sb, mask, 1, 1);
+        sb_free(&sb, 1);
+        sb_enddoc(&sb, 1);
+        out = describe_meta(REF_META, &sb);
+        CHECK(out && strstr(out, "  !! " REF_CUR_TEXT("1") "\n"), "free referenced: current document");
+        CHECK(out && strstr(out, "-- 6 frames, 1 problems"), "free referenced: the only problem");
+        if (!mask) {
+            sw_session_params sp;
+            sw_meta_session(REF_META, &sp, meta_fonts, sizeof(meta_fonts));
+            o2 = describe_stream_s(&sb, &sp, SW_FEED_BYTES);
+            CHECK(out && o2 && strcmp(out, o2) == 0, "free referenced: byte at a time");
+            free(o2);
+        }
+        free(out);
+        CHECK(ref_strict(&sb, &resp, &u, &held) && resp == 0 && u.hi == 0 && u.lo == 0 && !held,
+              "free referenced: strict client runs on, no answer, image released");
+    }
+
+    /* 3: a transition: the new document may free an image only the last one names */
+    memset(&sb, 0, sizeof(sb));
+    sb_doc(&sb, 32);
+    sb_image1(&sb, 1, 0);
+    sb_draw(&sb, 0, 1, 1);
+    sb_enddoc(&sb, 1);
+    sb_doc(&sb, 0);
+    sb_free(&sb, 1);
+    sb_enddoc(&sb, 0);
+    out = describe_meta(REF_META, &sb);
+    CHECK(out && !strstr(out, "freed"), "free referenced: allowed in a transition");
+    free(out);
+
+    /* 4, 7: outside a document, the last document names it; an END_DOCUMENT without
+       BEGIN_DOCUMENT in between changes nothing */
+    for (mask = 0; mask < 2; mask++) {
+        memset(&sb, 0, sizeof(sb));
+        sb_doc(&sb, 32);
+        sb_image1(&sb, 1, 0);
+        sb_draw(&sb, 0, 1, 1);
+        sb_enddoc(&sb, 1);
+        if (mask)
+            sb_enddoc(&sb, 0);
+        sb_free(&sb, 1);
+        out = describe_meta(REF_META, &sb);
+        CHECK(out && strstr(out, "  !! " REF_LAST_TEXT("1") "\n"),
+              mask ? "free referenced: END without BEGIN changes nothing"
+                   : "free referenced: outside a document");
+        if (!mask) {
+            sw_session_params sp;
+            sw_meta_session(REF_META, &sp, meta_fonts, sizeof(meta_fonts));
+            o2 = describe_stream_s(&sb, &sp, SW_FEED_BYTES);
+            CHECK(out && o2 && strcmp(out, o2) == 0, "free referenced: outside, byte at a time");
+            free(o2);
+            CHECK(ref_strict(&sb, &resp, &u, &held) && resp == 0 && !held,
+                  "free referenced: outside, strict client runs on");
+        }
+        free(out);
+    }
+
+    /* 5: "will refer to": a free before the reference is not detected here */
+    memset(&sb, 0, sizeof(sb));
+    sb_doc(&sb, 32);
+    sb_image1(&sb, 1, 0);
+    sb_free(&sb, 1);
+    sb_draw(&sb, 0, 1, 1);
+    sb_enddoc(&sb, 1);
+    out = describe_meta(REF_META, &sb);
+    CHECK(out && !strstr(out, "freed although") && strstr(out, "image 1"),
+          "free referenced: a later reference is not detected");
+    free(out);
+
+    /* 6: a BEGIN_DOCUMENT inside a document abandons the open one's references */
+    memset(&sb, 0, sizeof(sb));
+    sb_doc(&sb, 32);
+    sb_image1(&sb, 1, 0);
+    sb_draw(&sb, 0, 1, 1);
+    sb_doc(&sb, 0);
+    sb_free(&sb, 1);
+    sb_enddoc(&sb, 0);
+    out = describe_meta(REF_META, &sb);
+    CHECK(out && !strstr(out, "freed although"), "free referenced: abandoned document");
+    free(out);
+    memset(&sb, 0, sizeof(sb));
+    sb_doc(&sb, 32);
+    sb_image1(&sb, 1, 0);
+    sb_draw(&sb, 0, 1, 1);
+    sb_doc(&sb, 0);
+    sb_enddoc(&sb, 0);
+    sb_free(&sb, 1);
+    out = describe_meta(REF_META, &sb);
+    CHECK(out && !strstr(out, "freed outside"), "free referenced: abandoned, never the last document");
+    free(out);
+
+    /* 8: objects dropped after DOCUMENT_OVERFLOW (cost beyond the announced 0) still refer */
+    memset(&sb, 0, sizeof(sb));
+    sb_doc(&sb, 0);
+    sb_image1(&sb, 1, 0);
+    sb_draw(&sb, 0, 1, 1);
+    sb_free(&sb, 1);
+    sb_enddoc(&sb, 1);
+    out = describe_meta(REF_META, &sb);
+    CHECK(out && strstr(out, "objects cost 32 but BEGIN_DOCUMENT announced 0") && strstr(out, REF_CUR_TEXT("1")),
+          "free referenced: dropped objects refer");
+    free(out);
+
+    /* 9: a reference whatever the kind check (checker mode) */
+    for (mask = 0; mask < 2; mask++) {
+        memset(&sb, 0, sizeof(sb));
+        sb_image1(&sb, 1, !mask);   /* DRAW_IMAGE of a mask, DRAW_MASK of a pixel image */
+        sb_doc(&sb, 32);
+        sb_draw(&sb, mask, 1, 1);
+        sb_free(&sb, 1);
+        sb_enddoc(&sb, 1);
+        out = describe_meta(REF_META, &sb);
+        CHECK(out && strstr(out, REF_CUR_TEXT("1")), "free referenced: kind mismatch refers");
+        free(out);
+    }
+
+    /* 10: ids not held make no reference: refused (kept and forgotten) and stale */
+    memset(&sb, 0, sizeof(sb));
+    sb_doc(&sb, 64);
+    for (id = 1; id <= 17; id++)
+        sb_register(&sb, id, 1, 1, SW_PF_RGB555, SW_CODEC_RAW, 4, 4);
+    sb_draw(&sb, 0, 1, 1);          /* forgotten refusal: stale */
+    sb_draw(&sb, 0, 2, 17);         /* recorded refusal */
+    sb_free(&sb, 1);
+    sb_free(&sb, 17);
+    sb_enddoc(&sb, 2);
+    out = describe_meta("#! direction=s2c preamble=no max_message=65536 pixel_format=2 "
+                        "features=9 image_budget=60", &sb);
+    CHECK(out && !strstr(out, "freed although") && strstr(out, "note: image 17 was refused: FREE_IMAGE ignored")
+              && strstr(out, "FREE_IMAGE for image 1, which is not registered"),
+          "free referenced: ids not held make no reference");
+    free(out);
+
+    /* 11: a slot reused by a new image carries no flag over */
+    memset(&sb, 0, sizeof(sb));
+    sb_doc(&sb, 32);
+    sb_image1(&sb, 1, 0);
+    sb_draw(&sb, 0, 1, 1);
+    sb_enddoc(&sb, 1);
+    sb_doc(&sb, 0);
+    sb_free(&sb, 1);                /* transition: allowed */
+    sb_image1(&sb, 2, 0);           /* the freed slot, reused */
+    sb_enddoc(&sb, 0);
+    sb_free(&sb, 2);                /* outside: the last document did not name 2 */
+    out = describe_meta("#! direction=s2c preamble=no max_message=65536 pixel_format=2 "
+                        "features=9 max_images=1", &sb);
+    CHECK(out && !strstr(out, "freed"), "free referenced: no flag carried by a reused slot");
+    free(out);
+
+    /* 13: a free ends the id's references; re-registering the id (a violation,
+       checker mode) starts without them, while re-registering a held id keeps them */
+    for (mask = 0; mask < 2; mask++) {
+        memset(&sb, 0, sizeof(sb));
+        sb_doc(&sb, 32);
+        sb_image1(&sb, 1, 0);
+        sb_draw(&sb, 0, 1, 1);
+        if (!mask)
+            sb_free(&sb, 1);            /* reported */
+        sb_image1(&sb, 1, 0);           /* id not above the highest: violation */
+        sb_free(&sb, 1);
+        sb_enddoc(&sb, 1);
+        out = describe_meta(REF_META, &sb);
+        o2 = out ? strstr(out, REF_CUR_TEXT("1")) : 0;
+        CHECK(o2 && (mask ? 1 : !strstr(o2 + 1, REF_CUR_TEXT("1"))),
+              mask ? "free referenced: a held id re-registered keeps its references"
+                   : "free referenced: a free ends the references of its id");
+        free(out);
+    }
+}
+
 static void test_scroll(void)
 {
     static sw_u8 b[4096];
@@ -2464,6 +2719,8 @@ int main(int argc, char **argv)
     test_scroll();
     test_masks();
     test_images();
+    test_free_referenced();
+    printf("frees of referenced images (10.5): current, last, transitions, strict\n");
     printf("images 0.4: walker spans, refusal record, wide costs\n");
     printf("scroll position: dispositions, violations, strict mode, feature gate\n");
     test_lifecycle();

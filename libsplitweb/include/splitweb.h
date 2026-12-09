@@ -199,6 +199,9 @@ typedef struct sw_allocator {
 #define SW_SEV_INFO      2 /* allowed (forward compatibility): reported only */
 #define SW_SEV_FATAL     3 /* the decoding itself failed: the decoder stops  */
 #define SW_SEV_END       4 /* end of stream (truncation): reported only      */
+#define SW_SEV_SERVER_ERROR 5 /* the server broke a rule that the client does
+                                 not enforce: reported only, never a stop or
+                                 a response (10.5, D-131)                     */
 
 /* Problem codes. The parameters are in sw_problem.v[]; "wide" values use two
  * entries, high half first. The canonical English text of each problem is
@@ -382,6 +385,9 @@ enum sw_problem_code {
     SW_P_FREE_STALE,            /* v0 image id: not registered, at most the
                                    highest id: ignored (9.4.5)                 */
     SW_P_FREE_REFUSED,          /* v0 image id: refused, ignored            */
+    SW_P_FREE_REFERENCED,       /* v0 image id, v1 0: the document being
+                                   received refers to it, 1: outside a
+                                   document, the last document does (10.5) */
     SW_P_DRAW_UNREGISTERED,     /* v0 image id: not held, "Image unavailable" */
     SW_P_DRAW_REFUSED,          /* v0 image id: refused, "Image cache full"  */
     SW_P_DRAW_FAILED,           /* v0 image id: FAILED, "Image decoding failed" */
@@ -1277,7 +1283,6 @@ typedef struct sw_session {
     sw_u16 nslots, live, refused;
     sw_u16 last;              /* last image found */
     sw_u32 refusal_seq;
-    sw_u8 refusals_lost;      /* a refused image was forgotten (D-067) */
     sw_wide image_used;       /* U: encoded_cost of the registered images */
     sw_doc *shown;            /* last complete document */
     sw_doc *building;         /* document being received, or NULL */
