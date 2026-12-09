@@ -323,6 +323,7 @@ server (`--plaintext`, `--host`, `--port`, `--ping-interval`, `--max-sessions`,
 | Option | Effect |
 |---|---|
 | `--load-timeout S` | seconds to wait for a page's load event (default 30); what arrived by then is shown |
+| `--page-deadline S` | seconds allowed for one request in all (default 60); a request that exceeds it is shown as the error document "The page took too long to process" (D-122) |
 | `--allow-test-origin ADDRESS:PORT` | testing only: also allow this exact non-public address and port, for local test pages; repeatable. Never needed to browse websites |
 
 **Network guard.** Each session's Chromium reaches the network only through the server's
@@ -364,7 +365,10 @@ python3 tools/synthetic/check.py go:news.ycombinator.com resize:800x500
 
 It ends with `0 problems`. The server's log has one line per page: load, capture and
 conversion times, objects, characters replaced, images, and Chromium's and the server's
-memory.
+memory. It also logs each stage when it starts and ends (for example `capture: 438 ms`),
+the main document's HTTP status and redirect chain (`main document:`), an `outcome:` line
+per page (content, upstream error, or HTTP 200 with almost no content), and `watchdog:`
+when the server ends a session's own blocked renderer (D-122).
 
 **Automated tests** (no internet needed; they start Chromium, one at a time):
 
@@ -382,6 +386,7 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
 | `Executable doesn't exist` | Playwright's browser is not installed for this Playwright version: `.venv/bin/python -m playwright install chromium-headless-shell` |
 | the error document "the name could not be resolved" | the address is mistyped, or the server machine has no DNS or internet access |
 | "refused: the address is not a public internet destination" | the site resolves to a local or private address; the network guard refuses those (5.3) |
+| `The page took too long to process` | the request passed `--page-deadline`; the server ended the stalled page and the next address is served normally (a `watchdog:` line may appear in its log) |
 | a page loads slowly or partially | the load event did not arrive within `--load-timeout`; the page is shown as it was |
 | the client says the server is busy | more sessions than `--max-sessions` (default 4); each session has its own Chromium (about 300 to 600 MB) |
 

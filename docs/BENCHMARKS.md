@@ -2005,3 +2005,66 @@ convert 319 ms.
 
 None of the findings is a regression of 0.x-M2. Proposed corrections are listed in the
 ROADMAP backlog (not authorized, not implemented).
+
+## Checkpoint A: server corrections (P1-P4), host validation, 2026-12-09
+
+Commits 09c1646 (P1), ecf9aee (P2), 6e1d1cb (P3), f58cc26 (P4); decision D-122. Host
+measurements, not hardware observations.
+
+**What changed.**
+- P1: `MAP_FONTS_JS` works in three passes: collect the document and open shadow roots
+  without style reads; read every element's computed font and the fonts of its `::before`,
+  `::after` and `::marker` (content set) within a time budget (5 000 ms; elements not read
+  keep their own fonts and are counted as "unread"); then all writes. A pseudo-element with
+  content is marked whenever its family has a kind. Elsewhere the final computed fonts equal
+  those of the previous form.
+- P2: each request has a deadline (`--page-deadline`, default 60 s); the stages load,
+  layout, capture, convert and layout check are checked against STOP and the deadline before
+  they start, and logged at start and end. `document.fonts.ready` is raced against 2.5 s. A
+  watchdog thread per session ends the session's own renderer processes when a stage stays
+  blocked 2 s after its request was abandoned, or 5 s past its deadline. A timeout gives an
+  error document; the next request opens a new tab.
+- P3: a layout fingerprint (document size; position and size of every replaced element) is
+  taken before the DOM snapshot and after the band screenshots, for pages with bitmaps. On a
+  difference the page is captured once more (at most one recapture); a second difference is
+  shown as captured and logged.
+- P4: the main document's HTTP status and redirect chain are logged; every converted page
+  gets an outcome line (content; upstream error; HTTP 200 with almost no content, fewer than
+  64 characters and no images); failures are logged as network or internal.
+
+**Tests.** 46 server tests, all passing. New: `test_fontmap` (3: final computed fonts equal to
+the previous form's, kept in the test as reference, except for the pseudo-element case
+above; no style read after the first write; past the budget nothing is read or written),
+`test_deadline` (a page whose script never yields: error document at a 4 s deadline and the
+next page served; STOP while blocked abandons the request and the next page is served
+within the grace; 2 watchdog interventions), `test_consistency` (`pages/shift.html` inserts a
+block on its first resize: one recapture, stable second capture), `test_http` (redirect,
+403, a near-empty page, a refused address). Mechanism of P3: a band screenshot
+(`Page.captureScreenshot` with `captureBeyondViewport`) resizes the viewport and wakes a
+page's resize handler; on the test page its image moved 38 px between snapshot and bitmaps
+before the fix.
+
+**Live validation.** One browsing-server session with the reference checker, each URL once,
+viewport 1004x634, RGB555, image cache 3 145 728 bytes, document budget 838 860 bytes: 8
+documents, 10 027 592 bytes, 3 610 frames, 0 problems; no watchdog intervention, no
+deadline, no internal error; no layout change detected on these pages; no Chromium process
+left.
+
+| URL | load (ms) | capture (ms) (reveal / fonts / snapshot) | convert (ms) | outcome |
+|---|---|---|---|---|
+| https://www.nvidia.com/pt-br/ | 5 539 | 438 (55 / 218 / 153) | 1 796 | HTTP 200, content (before: capture 68 351, fonts 68 115) |
+| https://www.cnn.com/ (to edition.cnn.com) | 642 | 18 | 1 | HTTP 200 with almost no content (13 characters) |
+| https://www.chatgpt.com/ (to chatgpt.com) | 3 513 | 17 | 11 | upstream error, HTTP 403 (3 redirects; challenge host unreachable over IPv6, as in the triage) |
+| G1 article (infographic) | 7 808 | 753 (59 / 222 / 444) | 1 259 | HTTP 200, content; 3 bitmaps over budget (unchanged, checkpoint C) |
+| https://g1.globo.com/ | 6 314 | 590 | 529 | HTTP 200, content |
+| https://www.microsoft.com/pt-br | 4 454 | 242 | 649 | HTTP 200, content |
+| https://pt.wikipedia.org (main page) | 1 119 | 209 | 548 | HTTP 200, content |
+| https://www.wikipedia.org/ | 1 749 | 142 | 238 | HTTP 200, content |
+
+Wire bytes per document are unchanged by checkpoint A (NVIDIA 2 513 418, G1 article
+3 010 171, Microsoft 2 085 786); image transport belongs to checkpoint C. Load times vary
+with the sites and the network between runs.
+
+**Limits.** Text reflow that moves no replaced element and does not change the document size
+is not detected by the P3 fingerprint. The watchdog ends renderer processes only; a stage
+blocked outside the renderer is bounded by the deadline checks between stages.

@@ -719,9 +719,9 @@ Acceptance:
 ## Pre-release corrections and protocol 0.4 (checkpoints A to E)
 
 **Status: approved 2026-12-09 (D-118 to D-120); checkpoint contents revised by D-121.** A is
-authorized and in progress (P1 committed as 09c1646; P2 implemented and under test; P3 and
-P4 next). B to E are authorized in that order, each stopped for review (A is stopped for
-review before B starts). The public binary release is postponed until A to D are complete
+implemented and host-validated 2026-12-09 (09c1646, ecf9aee, 6e1d1cb, f58cc26; D-122); it is
+stopped for review. B is not started. B to E are authorized in that order, each stopped for
+review. The public binary release is postponed until A to D are complete
 and physically validated. 0.x-M2 stays accepted; 0.x-M3 (server mask extraction) is not
 started. The findings are in `BENCHMARKS.md` ("Manual browsing triage, client 0.3-M2,
 2026-12-09"); the item numbers P1 to P9 are those of the backlog entry of that name.
@@ -735,7 +735,7 @@ started. The findings are in `BENCHMARKS.md` ("Manual browsing triage, client 0.
   an overall navigation deadline. STOP and a later navigation abandon stalled processing,
   not only network connections. Cancelled work never publishes a document. The start and
   completion of expensive stages are logged. Session isolation, the Chromium sandbox and
-  the network guard are preserved. Implemented, under test.
+  the network guard are preserved. Committed (ecf9aee).
 - **P3, capture consistency.** Relevant layout changes between the layout snapshot and the
   bitmap captures are detected; at most one bounded recapture; no unbounded retries and no
   inconsistent document published silently.
@@ -743,7 +743,8 @@ started. The findings are in `BENCHMARKS.md` ("Manual browsing triage, client 0.
   Upstream HTTP responses are distinguished from network failures and internal server
   errors. An HTTP 200 is not by itself evidence of page content.
 
-Acceptance: host validation; each correction committed separately.
+P3 (6e1d1cb) and P4 (f58cc26) are committed. Acceptance: host validation; each correction
+committed separately. Results: `BENCHMARKS.md`, "Checkpoint A".
 
 ### B: client corrections only
 

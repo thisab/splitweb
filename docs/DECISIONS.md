@@ -4328,3 +4328,61 @@ repaints cheap through the bounded decoded cache. Size-dependent quality targets
 that dominate memory and traffic, and visible placeholders keep page layout and the cause of
 a missing image apparent. Checkpoint contents are in `docs/ROADMAP.md` ("Pre-release
 corrections and protocol 0.4").
+
+## D-122 · 2026-12-09 · Server: two-pass font mapping, request deadline and watchdog, capture consistency, HTTP outcomes (checkpoint A)
+
+**Context.** The manual triage (`docs/BENCHMARKS.md`, "Manual browsing triage, client
+0.3-M2") found a 68 s font-mapping stage on the NVIDIA page caused by alternating style
+writes and reads, in-page operations without time bounds, STOP and new navigations that
+waited behind an abandoned capture, no consistency check between the DOM snapshot and the
+bitmap captures, and no log of the main document's HTTP status.
+
+**Decision.**
+- Font mapping reads every computed font first (document, open shadow roots, and the
+  `::before`, `::after` and `::marker` of elements with content), then writes. The read
+  phase has a budget of 5 s (`MAP_FONTS_BUDGET_MS`); elements not read keep their own fonts
+  and are counted as unread; past the budget nothing is read or written. A pseudo-element
+  with content is marked whenever its family has a kind, instead of only when it differs
+  from its element's family (the earlier rule depended on the order of reads and writes).
+  Where the pseudo-element only inherits, the mark gives the font it would inherit anyway;
+  where it declares its element's family while the element declares its parent's, it is now
+  mapped.
+- `document.fonts.ready` is raced against 2.5 s (`FONTS_READY_MS`). Each request has a
+  deadline (`--page-deadline`, default 60 s); the navigation timeout is the smaller of
+  `--load-timeout` and the time left. The stages load, layout, capture, convert and layout
+  check are checked against STOP and the deadline before they start and logged at start and
+  end.
+- A watchdog thread per session ends that session's own renderer processes (SIGKILL;
+  command line with `--type=renderer`, parent chain reaching the session's browser process)
+  when a stage stays blocked 2 s after the request was abandoned (STOP or a newer request) or
+  5 s past its deadline. The blocked call then fails; nothing is posted for an abandoned
+  request. A timeout gives the error document "The page took too long to process", an
+  internal error "Internal error in the Splitweb server", a network failure "The page could
+  not be loaded"; the next request opens a new tab. Sandbox, network guard and per-session
+  isolation are unchanged; only the session's own renderers are ended.
+- A layout fingerprint (document size; position and size of every replaced element) taken
+  before the snapshot and after the band screenshots triggers one recapture on a difference
+  (`MAX_RECAPTURES` 1); a second difference is shown as captured and logged.
+- The main document's HTTP status and redirect chain are logged, and each converted page
+  gets an outcome line: content, upstream error (the site's own page is shown), or HTTP 200
+  with almost no content (fewer than 64 characters and no images), reported as possibly an
+  error or a page that needs scripts or verification. Failures are logged as network or
+  internal.
+
+**Alternatives.**
+- Cooperative cancellation only. Rejected: it cannot stop a page script that never yields or
+  a CDP call that never answers.
+- `Runtime.terminateExecution` or evaluation timeouts from another thread. Rejected:
+  Playwright's synchronous API belongs to the worker thread.
+- Restarting the whole browser to abandon a call. Rejected: slower (a new browser and
+  context), while ending the session's renderers is enough to release the blocked call.
+- Unbounded recapture loops. Rejected: a page that keeps changing would never be served.
+- Classifying outcomes by HTTP status alone. Rejected: an HTTP 200 can carry an error
+  message (the CNN case).
+
+**Rationale.** The triage showed the stall to come from interleaved reads and writes, not
+from font loading, and that a blocked page script can hold the worker indefinitely; ending
+the renderer is the only way to interrupt a synchronous call from outside its thread.
+Resizing the viewport for band screenshots can change a page's layout, so the fingerprint
+check keeps text and bitmaps consistent. Logging the status and outcome separates upstream
+pages from Splitweb faults. Measurements are in `docs/BENCHMARKS.md` ("Checkpoint A").
