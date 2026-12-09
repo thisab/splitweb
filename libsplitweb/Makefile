@@ -43,7 +43,7 @@ TESTSRC  = $(TESTSUP) tests/test_main.c tests/test_codec.c $(B)/vectors_data.c $
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
-.PHONY: all test clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
+.PHONY: all test tolerance clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
 
 all: test
 
@@ -65,6 +65,13 @@ $(B)/sw_test: $(LIB) $(TESTSRC) include/splitweb.h src/sw_internal.h src/sw_code
 
 test: $(B)/sw_test
 	$(B)/sw_test -q
+
+# C2d accuracy and workspace report (Pillow; corpus generated, not kept).
+$(B)/sw_jpegdec: $(LIB) tests/sw_jpegdec.c tests/testalloc.c include/splitweb.h src/sw_codec.h $(B)/tp/gcc/stamp | $(B)
+	$(CC) $(WARN) $(INC) -O2 -g -o $@ $(LIB) tests/sw_jpegdec.c tests/testalloc.c $(B)/tp/gcc/*.o
+
+tolerance: $(B)/sw_jpegdec
+	$(PYTHON) tests/jpeg_tolerance.py $(B)/sw_jpegdec $(B)/tolerance
 
 clang: $(B)/vectors_data.c $(B)/codec_data.c
 	$(call tpobj,clang,-O2 -g,$(B)/tp/clang)
@@ -177,10 +184,12 @@ w98: watcom
 measure: | $(B)
 	mkdir -p $(B)/gcc
 	for O in O2 Os; do for f in $(LIB); do \
-	    $(CC) $(WARN) -Iinclude -$$O -fstack-usage -c -o $(B)/gcc/$$(basename $$f .c)_$$O.o $$f || exit 1; \
+	    $(CC) $(WARN) $(INC) -$$O -fstack-usage -c -o $(B)/gcc/$$(basename $$f .c)_$$O.o $$f || exit 1; \
 	done; done
+	$(call tpobj,$(CC),-O2 -fstack-usage,$(B)/gcc/tp)
 	size $(B)/gcc/*.o
 	sort -t'	' -k2 -nr $(B)/gcc/*_O2.su | head -8
+	sort -t'	' -k2 -nr $(B)/gcc/tp/*.su | head -8
 
 clean:
 	rm -rf $(B)
