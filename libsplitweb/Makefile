@@ -19,7 +19,7 @@ CC      ?= gcc
 WARN     = -std=c89 -pedantic -Wall -Wextra -Werror
 B        = build
 LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c src/sw_encode.c src/sw_image.c \
-           src/sw_codec.c src/sw_jmem.c
+           src/sw_codec.c src/sw_inflate.c src/sw_jpeg.c src/sw_jmem.c
 
 # Vendored codec subsets (third_party/, D-133). Upstream files are compiled
 # unchanged with their own warning flags (no -Werror); jmemnobs.c, jerror.c
@@ -39,7 +39,7 @@ INC      = -Iinclude -Itests $(CODECINC) $(CODECDEF)
 tpobj    = mkdir -p $(3) && for f in $(CODECSRC); do \
            $(1) $(TPWARN) $(2) $(CODECDEF) $(CODECINC) -c -o $(3)/$$(basename $$f .c).o $$f || exit 1; done
 TESTSUP  = tests/describe.c tests/testalloc.c tests/cp_tables.c
-TESTSRC  = $(TESTSUP) tests/test_main.c $(B)/vectors_data.c
+TESTSRC  = $(TESTSUP) tests/test_main.c tests/test_codec.c $(B)/vectors_data.c $(B)/codec_data.c
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
@@ -53,6 +53,9 @@ $(B):
 $(B)/vectors_data.c: tests/gen_vectors.py $(VECTORS) | $(B)
 	$(PYTHON) tests/gen_vectors.py $@
 
+$(B)/codec_data.c: tests/gen_codec_data.py | $(B)
+	$(PYTHON) tests/gen_codec_data.py $@
+
 $(B)/tp/gcc/stamp: $(CODECSRC) $(TP)/libjpeg/jconfig.h
 	$(call tpobj,$(CC),-O2 -g,$(B)/tp/gcc)
 	touch $@
@@ -63,14 +66,14 @@ $(B)/sw_test: $(LIB) $(TESTSRC) include/splitweb.h src/sw_internal.h src/sw_code
 test: $(B)/sw_test
 	$(B)/sw_test -q
 
-clang: $(B)/vectors_data.c
+clang: $(B)/vectors_data.c $(B)/codec_data.c
 	$(call tpobj,clang,-O2 -g,$(B)/tp/clang)
 	clang $(WARN) $(INC) -O2 -g -o $(B)/sw_test_clang $(LIB) $(TESTSRC) $(B)/tp/clang/*.o
 	$(B)/sw_test_clang -q
 
 SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 
-sanitize: $(B)/vectors_data.c
+sanitize: $(B)/vectors_data.c $(B)/codec_data.c
 	$(call tpobj,clang,$(SANFLAGS),$(B)/tp/asan)
 	clang $(WARN) $(INC) $(SANFLAGS) -o $(B)/sw_test_asan $(LIB) $(TESTSRC) $(B)/tp/asan/*.o
 	$(B)/sw_test_asan -q
@@ -119,7 +122,7 @@ differential: $(B)/sw_describe
 	$(PYTHON) tests/differential.py $(B)/sw_describe $(B)/seeds --mutations 200 --decoder
 	$(PYTHON) tests/differential.py $(B)/sw_describe $(B)/seeds --mutations 200
 
-s390x: $(B)/vectors_data.c
+s390x: $(B)/vectors_data.c $(B)/codec_data.c
 	$(call tpobj,s390x-linux-gnu-gcc,-O2,$(B)/tp/s390x)
 	s390x-linux-gnu-gcc $(WARN) $(INC) -O2 -static -o $(B)/sw_test_s390x $(LIB) $(TESTSRC) $(B)/tp/s390x/*.o
 
@@ -135,13 +138,13 @@ OWCODEC = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
 OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests $(OWCODEC)
 OWTP    = -q -bt=nt -4r -fpc -ox -za $(OWCODEC)
 OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude -dSW_NO_CODECS
-OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_jmem
-OWOBJ   = $(OWLIB) describe testalloc cp_tables test_main vectors_data
+OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_inflate sw_jpeg sw_jmem
+OWOBJ   = $(OWLIB) describe testalloc cp_tables test_main test_codec vectors_data codec_data
 OWTPOBJ = $(addprefix tp/,$(notdir $(CODECSRC:.c=.obj)))
 
-watcom: $(B)/vectors_data.c
+watcom: $(B)/vectors_data.c $(B)/codec_data.c
 	mkdir -p $(B)/ow $(B)/ow/16
-	for f in $(LIB) $(TESTSUP) tests/test_main.c $(B)/vectors_data.c; do \
+	for f in $(LIB) $(TESTSUP) tests/test_main.c tests/test_codec.c $(B)/vectors_data.c $(B)/codec_data.c; do \
 	    n=$$(basename $$f .c); \
 	    INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWFLAGS) -fo=$(B)/ow/$$n.obj $$f || exit 1; \
 	done

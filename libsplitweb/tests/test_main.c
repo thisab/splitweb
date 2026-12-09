@@ -14,6 +14,7 @@
 #include "describe.h"
 #include "testalloc.h"
 #include "vectors.h"
+#include "codec_data.h"
 
 static int quiet = 0;
 static unsigned long passed = 0, failed = 0;
@@ -2724,6 +2725,7 @@ int main(int argc, char **argv)
     printf("images 0.4: walker spans, refusal record, wide costs\n");
     printf("scroll position: dispositions, violations, strict mode, feature gate\n");
     test_lifecycle();
+    test_codec(check);
     if (!quiet)
         measurements();
     if (t0 != (clock_t)-1) {

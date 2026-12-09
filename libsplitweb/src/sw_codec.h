@@ -20,4 +20,9 @@ void sw_ws_free(sw_ws *w, void *p, sw_u32 n);
 /* Bytes that can still be charged (no limit: 0xFFFFFFFF). */
 sw_u32 sw_ws_left(const sw_ws *w);
 
+
+/* The adapters: called by sw_image_decode with a valid request. */
+void sw_inflate_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r);
+void sw_jpeg_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r);
+
 #endif

@@ -70,20 +70,47 @@ static int req_valid(const sw_decode_req *q)
     return 1;
 }
 
+#ifndef SW_NO_CODECS
+/* DEFLATE PAL8 (D-133, I1): every index below the palette count. */
+static void check_pal8(const sw_decode_req *q, sw_decode_result *r)
+{
+    sw_u16 y, x;
+    for (y = 0; y < q->info->height; y++) {
+        const sw_u8 *p = q->row(q->row_user, y);
+        for (x = 0; x < q->info->width; x++) {
+            if (p[x] >= q->palette_n) {
+                r->status = SW_DEC_FAILED;
+                r->reason = SW_DR_PAL8_INDEX;
+                r->x = x;
+                r->y = y;
+                return;
+            }
+        }
+    }
+}
+#endif
+
 int sw_image_decode(const sw_decode_req *req, sw_decode_result *res)
 {
-    sw_u32 entry;
+    sw_ws ws;
     memset(res, 0, sizeof(*res));
     if (!req || !req_valid(req)) {
         res->status = SW_DEC_PARAM;
         return res->status;
     }
-    entry = req->ws->live;
-    (void)entry;
-    switch (req->info->codec) {
-    default:
+    sw_ws_init(&ws, req->ws);
+#ifdef SW_NO_CODECS
+    res->status = SW_DEC_UNSUPPORTED;
+#else
+    if (req->info->codec == SW_CODEC_DEFLATE) {
+        sw_inflate_decode(req, &ws, res);
+        if (res->status == SW_DEC_OK && req->check_pal8)
+            check_pal8(req, res);
+    } else if (req->info->codec == SW_CODEC_JPEG) {
+        sw_jpeg_decode(req, &ws, res);
+    } else {
         res->status = SW_DEC_UNSUPPORTED;
-        break;
     }
+#endif
     return res->status;
 }
