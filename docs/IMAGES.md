@@ -440,7 +440,8 @@ review (`bf4e5e4`, `b52e2b3`). It delivered the adapters, checker decoding at co
 is outstanding (§8.3 item 4, §11). For C2e (D-133, I1): a PAL8 index at or above the
 palette count in decoded DEFLATE data is a decoding failure in a client (FAILED,
 `DECODE_FAILED`), never clamped; RGB555 bit 15 and padding stay ignored; PROTOCOL.md §4.5
-gains this as a clarification, with no wire change. C2e: architecture review in progress.
+gains this as a clarification, with no wire change. C2e: architecture review and plan in
+`docs/c2/C2E-IMAGE-STORE.md` (proposed, D-134), awaiting review.
 C2f onwards: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):

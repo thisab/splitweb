@@ -4611,7 +4611,8 @@ Refined on acceptance:
 **Status.** Accepted 2026-12-09 after review, with the corrections recorded here. The
 corrections (reference tracking, filter and refusal-record changes) are specified but not yet
 implemented: C2b stays pending until they are implemented and validated
-(`docs/c2/C2B-REFERENCE-TRACKING.md`).
+(`docs/c2/C2B-REFERENCE-TRACKING.md`). *Note (2026-12-09):* the corrections were implemented
+in `5622c8e` and `8eb396b` and accepted; C2b is accepted (IMAGES.md §10).
 
 **Decision.**
 - **Temporary 0.3 copy.** The Win32 client compiles libsplitweb's sources directly. During C2
@@ -4889,3 +4890,51 @@ The UBSan exception stays open as an item for the security review milestone.
   brings no measurable gain against the original.
 - Relaxing the §4.6.4 bounds now: rejected. That would be a bound fitted to one
   implementation, before a representative corpus exists.
+
+## D-134 · 2026-12-09 · Client image store and L1 cache (C2e)
+
+**Status.** Proposed 2026-12-09, awaiting review. The plan is `docs/c2/C2E-IMAGE-STORE.md`.
+
+**Decision (proposed).**
+- **E1, storage.** The encoded form of every codec stays in platform storage through the D-131
+  sink. libsplitweb owns the policy and the accounting (U in cost units).
+- **E2, decoded copies.**
+  - Decoded copies are held in platform storage through new copy operations: create, row
+    access and destroy.
+  - The adapter writes rows directly into the copy, with no intermediate image.
+  - libsplitweb owns the L1 policy: least-recently-used eviction, pins within one paint, and
+    L in cost units with U + L ≤ A.
+  - The C2d checker mode and the client store are exclusive.
+- **E3, pin-blocked.** A decode that cannot fit only because the remaining copies are pinned
+  in the current paint is "Image cache full" for that paint. It sets no memory-failure stamp
+  and sends no `DECODE_NO_MEMORY`.
+  - Memory failure is unchanged: the budget is impossible (decoded_cost > A − U), the copy
+    allocation fails, or the workspace fails.
+  - Without this, an image blocked by pins would never be retried before the next document.
+- **E4, accounting.** A is enforced in cost units over U + L, before every allocation. The
+  workspace is a nested account per decode, capped at W_max and outside A. All bytes remain
+  under the session allocator's limit.
+- **E5, reports.**
+  - `DECODE_FAILED` is sent once per image (FAILED is sticky, and ids are not reused).
+  - `DECODE_NO_MEMORY` is sent once per image per painted-document revision, on by default.
+  - Both are queued in fixed per-image flags and drained after the paint.
+- **E6, outcomes.**
+  - Data failures, the PAL8 index rule (D-133 I1) and unreadable storage are permanent:
+    FAILED.
+  - Memory failures are transient.
+  - UNSUPPORTED and PARAM are internal errors, handled as FAILED.
+- **E7, palette.** The session parameters gain the palette colours for PAL8 sessions with
+  JPEG.
+- **E8, renderer.** The platform keeps the record walk and reports wanted ids in paint order;
+  libsplitweb decides residency, pins and placeholders.
+
+**Alternatives.**
+- A libsplitweb-owned block for encoded forms: a second storage path for no gain.
+- Reusing the checker's decoded-buffer hooks: they force a copy into the device bitmap.
+- Treating pin-blocked as memory failure: it can starve a visible image until the next
+  document.
+- A dynamically allocated report queue: unbounded metadata.
+
+**Rationale.** Keeps one storage interface per level and fixed metadata. Every allocation
+stays charged before it is made, and the IMAGES.md §4–§5 behaviour is preserved, refined
+only where it would starve an image.
