@@ -33,8 +33,9 @@ work with the fallback alone.
   channel is not encrypted. It is for an isolated development network only. The key
   file and its handling are specified with the secure channel (`docs/SECURITY.md` §4).
 - No DLLs beyond those of a clean Windows 95 install. The OpenWatcom runtime is linked
-  statically. The About box, README.md and a license file next to the binary carry the
-  notice required by its license (D-025).
+  statically. The notice required by its license is in Help, About (from client 0.3-B; the
+  0.3-M2 executable has none) and, in binary releases, in `NOTICE.TXT` and `OWPL.TXT`
+  (D-018, D-132).
 
 ## Capabilities sent in HELLO
 

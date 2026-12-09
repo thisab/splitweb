@@ -55,7 +55,7 @@ None. No third-party source code is copied into this repository.
 | Clang and LLVM (`clang-21`, `llvm-21`) | 21.1.8 | Apache-2.0 WITH LLVM-exception | yes | OSI | second compiler for libsplitweb; libFuzzer |
 | LLVM compiler-rt (`libclang-rt-21-dev`) | 21.1.8 | Apache-2.0 WITH LLVM-exception | yes | OSI | AddressSanitizer, UndefinedBehaviorSanitizer and libFuzzer runtimes, in test builds only |
 | QEMU user-mode emulation (system package `qemu-user`) | 10.2.1 | GPL-2.0-only (and other licenses for some parts) | yes | OSI | runs the big-endian (s390x) libsplitweb tests on the development host. A tool only; no QEMU code enters the repository |
-| Open Watcom v2 | `Current-build` snapshot of 2026-12-05, archive SHA-256 `04dad87fb4193e697cdfb6ad3a32c92c8ea58ae1e4aa2dddddfedd52b25753d5` | Watcom-1.0 (Sybase Open Watcom Public License 1.0) | yes (not FSF-free) | OSI | C compiler, linker and disassembler for the Windows 95 and 16-bit builds of libsplitweb (D-062). Installed under the developer's home directory; not part of this repository |
+| Open Watcom C/C++ | 2.0 beta (Linux x86-64 host), upstream `2026-12-05-Build`; archive `ow-snapshot.tar.xz`, SHA-256 `04dad87fb4193e697cdfb6ad3a32c92c8ea58ae1e4aa2dddddfedd52b25753d5` | Watcom-1.0 (Sybase Open Watcom Public License 1.0) | yes (not FSF-free) | OSI | C compiler, linker and disassembler for the Windows 95 and 16-bit builds of libsplitweb and the Win32 client (D-062). Installed outside the repository; not part of it. Provenance level: dated-release match (see "Open Watcom toolchain and runtime", D-132) |
 
 ## Planned development tools (not used yet)
 
@@ -65,4 +65,73 @@ None.
 
 | Component | Version | License | OSI | Accepted under | Use |
 |---|---|---|---|---|---|
-| Open Watcom v2 C runtime | same as the compiler | Watcom-1.0 | yes (not FSF-free) | OSI | linked statically into the libsplitweb test executable (`sw_test.exe`, built locally, not distributed) and, from 2.5c, into the Win32 client binary. Each distributed binary carries the OWPL notice (D-018, D-025): an About box line, a line in README.md, and the license text shipped next to the binary |
+| Open Watcom C runtime (`clib3r.lib`) | same as the compiler | Watcom-1.0 | yes (not FSF-free) | OSI | linked statically and unmodified into the Win32 client (and into the libsplitweb test executable `sw_test.exe`, built locally, not distributed). The client carries the OWPL notice in Help, About (`a351ac2`); `OWPL.TXT` and `NOTICE.TXT` ship with every binary release (D-132). No binary has been released yet |
+
+## Open Watcom toolchain and runtime
+
+Technical interpretation, not legal advice. Decisions: D-018 and D-132. Release procedure:
+`docs/RELEASING.md`.
+
+### Toolchain
+
+| Item | Value |
+|---|---|
+| Product | Open Watcom C/C++ 2.0 beta, Linux x86-64 host |
+| Compiler banner | `Open Watcom C x86 32-bit Optimizing Compiler`, `Version 2.0 beta Dec  5 2026 08:28:46 (64-bit)` |
+| Linker banner | `Open Watcom Linker Version 2.0 beta Dec  5 2026 08:25:15 (64-bit)` |
+| Archive | `ow-snapshot.tar.xz`, SHA-256 `04dad87fb4193e697cdfb6ad3a32c92c8ea58ae1e4aa2dddddfedd52b25753d5`, downloaded 2026-12-05 from the rolling upstream release `Current-build` |
+| Dated release | byte-identical to the asset of https://github.com/open-watcom/open-watcom-v2/releases/tag/2026-12-05-Build (checked 2026-12-09) |
+| Upstream revision | commit `863c45c6e5a507a5466c38fbbb7cf1171b23c5f8` (tree `f38c06769c702fc906cd53a96f87460cc319464b`), qualified under "Provenance level" below |
+| Runtime source | https://github.com/open-watcom/open-watcom-v2/tree/863c45c6e5a507a5466c38fbbb7cf1171b23c5f8/bld/clib |
+| Client options | `wcc386 -q -bt=nt -4r -fpc -ox -wx -we` (libsplitweb also `-za`); `wlink system win95 option map` |
+
+The installed `wcc386`, `wlink`, `license.txt`, `clib3r.lib`, `kernel32.lib`, `user32.lib` and
+`gdi32.lib` are byte-identical to the archive (checked 2026-12-09).
+
+### What is linked
+
+- Statically: `clib3r.lib` only, 90 modules (startup `cstrtwwt`/`wmainwnt`/`mainwnt`/`initrtns`,
+  near heap, string, memory and multibyte functions, environment, exception and signal handling
+  `excptwnt`/`signlwnt`/`fclex387`, code-generator support `i8d`/`i8m`/`__stos`).
+- Import libraries `kernel32.lib`, `user32.lib`, `gdi32.lib` (stubs only; the code is in Windows).
+- Loaded at run time: WSOCK32, COMDLG32 and two GDI32 functions.
+- No Open Watcom DLL. The runtime is unmodified.
+
+### Runtime copyright notices
+
+- String embedded in the executable: "Open Watcom C/C++32 Run-Time system. Copyright (c) Open
+  Watcom Contributors 2002-2026. Portions Copyright (C) Sybase, Inc. 1988-2002."
+- Runtime source file headers: "Copyright (c) 2002-YYYY The Open Watcom Contributors. All Rights
+  Reserved." and "Portions Copyright (c) 1983-2002 Sybase, Inc. All Rights Reserved."
+
+### How the OWPL 1.0 clauses are applied
+
+| Clause | Application |
+|---|---|
+| §4 (Larger Work) | the client binary combines MIT code with Covered Code (the runtime); the OWPL keeps applying to the runtime portion, MIT to Splitweb's own code. No runtime or linker-output exception is assumed |
+| §2.2(a), §2.1 | the runtime is linked unmodified; its copyright notices are not removed; the license text ships as `OWPL.TXT`; no Open Watcom source is distributed |
+| §2.2(b), (c) | not applicable while the runtime is unmodified; they would apply if runtime or startup code were changed or replaced |
+| §2.2(d) | notice in the program (Help, About; checked by `client-win32/tests/check_exe.py`) and in `NOTICE.TXT` and the release notes, with the runtime source location pinned to the upstream commit |
+| §2.2(e) | `NOTICE.TXT` states that the runtime portions remain under the OWPL and that differing terms are offered by the Splitweb author alone |
+
+### Unresolved interpretations (D-132)
+
+- Whether a notice reachable from Help, About is "prominent" under §2.2(d); the license does not
+  define the term. A notice also shown at startup would be a more cautious reading.
+- How specific the source location must be; the pinned commit is a precaution.
+- The toolchain revision is not reproduced (see below).
+
+### Provenance level
+
+Dated-release match: inferred from upstream CI evidence (the tag points to the commit; the
+scheduled workflow "Release Build (daily and monthly)" ran on it on 2026-12-05, 08:10 to 09:39
+UTC, and the compiler and linker build times above fall inside that run). It is not confirmed
+by an independent rebuild of the toolchain.
+
+### Client 0.3-M2
+
+The validated 0.3-M2 executable (SHA-256 `d4fcd3af3ff43ce82da51dcc17427841a9de770d2851ba517495eedaf69d137e`,
+182 784 bytes) was built from commit `7da14cf` with this toolchain. It has no About box and no
+OWPL notice (only the runtime's own string). Its link map and objects were not preserved and are
+not reconstructed. It is not to be published (D-118, D-132). Help, About exists from `a351ac2`
+(client 0.3-B); it is host-validated and not yet hardware-validated.

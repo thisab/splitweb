@@ -260,3 +260,10 @@ run-time-selected path; the 486 path stays the baseline (`docs/ROADMAP.md`, 2.5d
 
 Splitweb is released under the [MIT License](LICENSE). It uses only open-source
 dependencies, listed with their licenses in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+
+Windows binaries of the client contain the unmodified Open Watcom C runtime, which remains
+under the Sybase Open Watcom Public License 1.0; its source is available at the pinned upstream
+revision recorded in [`THIRD_PARTY.md`](THIRD_PARTY.md) and in the client's notice (Help,
+About). Details: `THIRD_PARTY.md` and D-132 (technical interpretation, not legal advice). No
+public binary release exists yet; one is planned after checkpoint E (protocol 0.4), following
+[`docs/RELEASING.md`](docs/RELEASING.md).

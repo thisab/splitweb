@@ -566,6 +566,12 @@ NumPy) and indirectly by Playwright (greenlet). Options:
 **Status: resolved by D-025** (accept OSI-approved licenses and well-known permissive
 licenses that are FSF-free and compatible with MIT).
 
+**Revision 2026-12-09 (D-132).** The About box and the embedded notice planned above were not
+implemented before checkpoint 0.x-M2: the validated client 0.3-M2 (SHA-256 `d4fcd3af…`) has no
+About box and no OWPL notice, only the runtime's own copyright string. They are implemented in
+`a351ac2` (Help, About), with the source location pinned to an upstream revision. The
+interpretation in (a) and (b) is kept and refined by D-132.
+
 ## D-019 · 2026-12-05 · Image cache accounting, and images held as DIBs
 
 **Decision (milestone 1 amendment).**
@@ -4649,3 +4655,71 @@ Refined on acceptance:
 **Rationale.** Keeps allocation safety in the client and conformance in the reference, keeps
 storage pluggable and bounded, and makes the remaining differences from the reference explicit
 and listed until codec integration removes the first of them.
+
+## D-132 · 2026-12-09 · Open Watcom runtime licensing and toolchain provenance for binary releases
+
+**Status.** Accepted 2026-12-09 as a reasonable technical interpretation, subject to the legal
+uncertainties listed below. Not legal advice and not a guarantee of compliance.
+
+**Context.** The Open Watcom licensing review done for W9xRunner (a separate project built with
+the same toolchain) applies to Splitweb. The installed Open Watcom files that Splitweb uses
+(`wcc386`, `wlink`, `license.txt`, `clib3r.lib`, `kernel32.lib`, `user32.lib`, `gdi32.lib`) are
+byte-identical to the toolchain archive with SHA-256
+`04dad87fb4193e697cdfb6ad3a32c92c8ea58ae1e4aa2dddddfedd52b25753d5` (checked 2026-12-09).
+
+**Decision.**
+- **Licensing.** Splitweb's own code stays MIT. The statically linked Open Watcom C runtime is
+  Covered Code under the Sybase Open Watcom Public License 1.0; a client binary is a Larger Work
+  (§4). No runtime or linker-output exception is assumed. The runtime is linked unmodified, so
+  §2.2(b)–(c) (marking and publishing Modifications) do not apply; they would if runtime or
+  startup code were ever changed or replaced.
+- **Notices.** A binary release carries:
+  - the §2.2(d) notice in the program itself (Help, About; `a351ac2`) and in the related
+    documentation, with the source location pinned to an upstream commit;
+  - the full OWPL text (`OWPL.TXT`), the MIT licence, and a `NOTICE.TXT` with the §2.2(e)
+    statement (the runtime portions remain under the OWPL; differing terms are offered by the
+    Splitweb author alone) and the runtime's copyright notices.
+
+  `client-win32/tests/check_exe.py` fails a build whose executable lacks the notice, the pinned
+  URL or the runtime copyright string.
+- **Provenance levels.** Every binary release states the level reached by its toolchain, and
+  never a higher one:
+  - *reproduced*: confirmed by an independent rebuild of the toolchain;
+  - *dated-release match*: the toolchain archive is byte-identical to an asset of a dated
+    upstream release whose tag points to the commit; worded "inferred from CI evidence, not
+    independently confirmed";
+  - *rolling only*: not sufficient for a release.
+
+  The current toolchain is at the dated-release match level (upstream `2026-12-05-Build`,
+  commit `863c45c6e5a507a5466c38fbbb7cf1171b23c5f8`).
+- **Evidence.** For every validated or released executable, kept locally outside Git: the
+  executable, its link map and objects, the banners, the host check output and a SHA-256 list.
+  The toolchain archive and the upstream source archive are kept once, in a local store shared
+  by the projects that use the toolchain and keyed by the archive's SHA-256; project records
+  refer to the hash, never to another repository's layout. An independent backup is required.
+- **Release.** D-118's gate stands: no separate 0.3-M2 binary release; the public binary
+  release waits for checkpoint E and protocol 0.4. The validated 0.3-M2 executable, its hash and
+  its records are kept unchanged. Its link map and objects were not preserved, and they are not
+  reconstructed: a rebuild would not be the validated artefact. The procedure is
+  `docs/RELEASING.md`.
+- **Plaintext.** A public preview without encrypted transport needs explicit approval and is
+  restricted to isolated development networks; it is never presented as suitable for
+  Internet-facing use, credentials or sensitive browsing.
+
+**Unresolved.**
+- Whether a notice reachable from Help, About is "prominent" under §2.2(d); the licence does not
+  define the term. A notice also shown at startup would be a more cautious reading.
+- How specific the source location must be; the pinned commit is a precaution.
+- The revision of the toolchain is not reproduced (dated-release match only).
+
+**Alternatives.**
+- Releasing the validated 0.3-M2 executable with documentation-only notices. Rejected: §2.2(d)
+  asks for the notice in the code itself, and the release gate of D-118 stands.
+- Rebuilding `7da14cf` to recover the 0.3-M2 link map. Rejected: the result would not be the
+  validated artefact.
+- Committing the toolchain and source archives to Git (about 220 MB of third-party binaries), or
+  referring to the rolling `Current-build` tag, which moves daily.
+
+**Rationale.** Reuses an existing review of the same toolchain and licence instead of repeating
+it, implements the notice that D-018 already planned, and keeps strong evidence apart from a
+reproduced build.

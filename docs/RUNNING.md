@@ -442,7 +442,7 @@ Automated validation passed on the Pentium 233 at 256 colours (`docs/BENCHMARKS.
 **Client:**
 - Copy the tested `SPLITWEB.EXE` to a local directory on the Windows machine. Check its
   SHA-256 against the package's `SHA256.TXT`.
-- `SPLITWEB.INI`, `[network]`: `transport=plaintext`, `host=` the server's address,
+- `SPLITWEB.INI`, `[network]`: `transport=plaintext`, `server=` the server's address,
   `port=8091`. The same can be set in **Settings, Connection**.
 - Set the display to **256 colours** before starting the client.
 
