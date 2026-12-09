@@ -83,6 +83,7 @@ class Worker(threading.Thread):
         self.browser, self.start_error, self.alive_after_close = None, None, []
         self.tab_url = None         # URL of the document loaded in the tab, None after a failure
         self.cur = None             # the request being handled: job, stage, deadline (watchdog)
+        self.nav = None             # the main document's HTTP answer: status, chain (P4)
         self.closing = threading.Event()
         self.browser_pid = None
 
@@ -160,7 +161,7 @@ class Worker(threading.Thread):
                         self.post(Result(job["gen"], kind="timeout",
                                          error=f"the page took longer than {getattr(self.a, 'page_deadline', PAGE_DEADLINE_S)} s to process"))
                     else:
-                        self.log(f"error while loading {job['url']}: {what}")
+                        self.log(f"error while loading {job['url']} (internal): {what}")
                         self.post(Result(job["gen"], kind="internal", error=f"internal error ({type(e).__name__})"))
                 finally:
                     self.cur = None
@@ -183,7 +184,7 @@ class Worker(threading.Thread):
         cur = self.cur
         t = time.monotonic()
         cur["stage"], cur["t_stage"] = name, t
-        self.log(f"{name}: started")
+        self.log(f"{name}: started" + (f" {job['url']}" if name == "load" else ""))
         try:
             yield
         finally:
@@ -267,7 +268,7 @@ class Worker(threading.Thread):
                 err = self.navigate(job)
             self.check(job)
             if err:
-                self.log(f"load failed: {err}")
+                self.log(f"load failed (network): {err}")
                 self.post(Result(job["gen"], error=err, kind="network"))
                 return
             self.tab_url = b.page.url
@@ -330,6 +331,7 @@ class Worker(threading.Thread):
                  f"{st['effect_text']} as bitmaps, {st['stroke_text']} stroked; "
                  f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
                  f"server {own_rss_kib() // 1024} MB resident")
+        self.log(f"{cap['url']}: outcome: {outcome(self.nav if note != 'relayout' else None, st, note)}")
         self.post(Result(job["gen"], page=page, url=cap["url"], size=size))
 
     def fit_viewport(self):
@@ -347,6 +349,7 @@ class Worker(threading.Thread):
         from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
         b = self.browser
         err = None
+        self.nav = None
         for url in [job["url"]] + ([job["alt"]] if job.get("alt") else []):
             if self.stale(job):
                 return "stopped"
@@ -366,17 +369,58 @@ class Worker(threading.Thread):
             except PlaywrightError as e:
                 err = explain(str(e).splitlines()[0], b.guard.take())
                 continue
+            self.nav = main_document(r)
             if r is not None and r.headers.get("x-splitweb-refused") == "1":
                 ev = [t for k, t in b.guard.take() if k == "refused"]
                 err = ("the name could not be resolved" if ev and all("cannot resolve" in t for t in ev)
                        else "refused: the address is not a public internet destination")
                 continue
+            self.log(f"main document: {describe_chain(self.nav)}")
             try:
                 b.page.wait_for_load_state("networkidle", timeout=SETTLE_MAX_MS)
             except PlaywrightTimeout:
                 pass
             return None
         return err
+
+
+NEAR_EMPTY_CHARS = 64      # an HTTP 200 page with fewer characters and no images ...
+
+
+def main_document(r):
+    """The main document's HTTP answer: {"status", "chain": [(status, url), ...]} from the
+    first request to the last, or None when there was no HTTP response (Playwright gives
+    None for some same-document navigations)."""
+    if r is None:
+        return None
+    chain, q = [], r.request
+    while q is not None:
+        resp = r if q is r.request else q.response()
+        chain.append((resp.status if resp is not None else None, q.url))
+        q = q.redirected_from
+    return {"status": r.status, "chain": chain[::-1]}
+
+
+def describe_chain(nav):
+    if not nav:
+        return "no HTTP response"
+    hops = " -> ".join(f"{st if st is not None else '?'} {url[:120]}" for st, url in nav["chain"])
+    n = len(nav["chain"]) - 1
+    return hops + (f" ({n} redirect{'s' if n != 1 else ''})" if n else "")
+
+
+def outcome(nav, st, note):
+    """What a converted page is, for the log: the transport succeeding is not by itself
+    evidence of content (an HTTP 200 may carry an error message or a near-empty page)."""
+    if note == "relayout" or nav is None:
+        return "laid out again" if note == "relayout" else "page (no HTTP status)"
+    status = nav["status"]
+    if status >= 400:
+        return f"upstream error, HTTP {status}: the site's own page is shown"
+    if st["chars"] < NEAR_EMPTY_CHARS and not st["images"]:
+        return (f"HTTP {status} with almost no content ({st['chars']} characters, no images): "
+                f"possibly an error or a page that needs scripts or verification")
+    return f"HTTP {status}, content"
 
 
 def explain(msg, events):

@@ -60,8 +60,8 @@ class BrowseTest(unittest.TestCase):
             log = start + srv.communicate(timeout=30)[0]
             web.shutdown()
         self.assertIn("Chromium sandbox verified", log)
-        self.assertIn("load failed: the name could not be resolved", log)
-        self.assertIn("load failed: refused: the address is not a public internet destination", log)
+        self.assertIn("load failed (network): the name could not be resolved", log)
+        self.assertIn("load failed (network): refused: the address is not a public internet destination", log)
         self.assertIn("ERROR 4", log)
         self.assertEqual(log.count("Chromium closed"), 2)
         self.assertNotIn("processes still alive", log)
