@@ -119,7 +119,11 @@ registered image, `write` receives spans of one row with their row number and by
 in the row, and `destroy` releases it. Spans never cross a row, so a backend can place
 them in any row order without a staging buffer. The default sink stores pixels exactly as
 received (top-down rows, session format). The Win32 backend supplies a sink that writes
-rows bottom-up (`docs/clients/win32.md`), with no second copy of the image. Sinks
+rows bottom-up (`docs/clients/win32.md`), with no second copy of the image.
+From protocol 0.4 (being implemented in checkpoint C2), the store holds the encoded form of
+DEFLATE and JPEG images (L2). Their decoded copies are written through the same sink on
+demand, into a bounded least-recently-used cache (L1). RAW images keep the path above. The
+design, the memory budget and the codecs are in `docs/IMAGES.md`. Sinks
 allocate through the session's accounting allocator.
 
 ### 2.5 Hardware targets and memory budget
@@ -162,7 +166,7 @@ Rules:
 - **No reliance on swapping.** The budget is sized so the working set stays in physical
   RAM; a design that only works with the swap file in use fails the target.
 - **The server adapts.** The client advertises its limits in the `LIMITS` capability (`max_message`,
-  `image_cache`, `document_budget`; PROTOCOL.md §5.6), derived from this budget. The server reduces document complexity to fit
+  `document_budget` and the image limits; PROTOCOL.md §5.6; `docs/IMAGES.md` §4 for 0.4), derived from this budget. The server reduces document complexity to fit
   them: fewer objects, merged bitmaps, images at lower depth or omitted. It never sends
   a document the client cannot hold.
 

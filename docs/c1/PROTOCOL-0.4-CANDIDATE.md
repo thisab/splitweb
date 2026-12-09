@@ -1,10 +1,10 @@
 # Protocol 0.4: candidate specification (checkpoint C1)
 
-**Status: candidate for review, not normative.** `docs/PROTOCOL.md` (0.3) stays the normative
-text until this candidate is approved. It is then merged into `PROTOCOL.md`, section by section,
-together with the vectors (`protocol/vectors/`), before any code changes. Design rationale and
-the client cache architecture are in `IMAGES-AND-MEMORY.md`. The proposed decisions are
-D-124 to D-129 (`docs/DECISIONS.md`).
+**Status: historical design reference. Not normative.** The approved text, with the refinements
+of 2026-12-09, is merged into `docs/PROTOCOL.md` (0.4). The client and server policies are in
+`docs/IMAGES.md`. Where the two differ, PROTOCOL.md and IMAGES.md apply. In particular, they
+add the document-transition rules, `image_budget = 0`, the FAILED and id rules, and a budget
+with no floor.
 
 This text lists only what changes from 0.3. Each item gives the 0.3 section it replaces or
 extends. Every section not listed here stays as it is in 0.3. Key words follow §0.
@@ -123,7 +123,7 @@ and Huffman coding). It is held to this narrow profile:
 - A receiver's IDCT MUST meet the accuracy of the IJG "islow" integer method or better.
 - Chroma upsampling may differ between decoders.
 - Conformance is judged before format conversion, against the reference decoder of the test
-  suite (`IMAGES-AND-MEMORY.md` §9). Every 8-bit channel stays within ±T of the reference.
+  suite (`docs/IMAGES.md` §9). Every 8-bit channel stays within ±T of the reference.
 - T is fixed at C2 from measurements. The proposed starting value is T = 8 at the 99.9th
   percentile of pixels, with a mean absolute error ≤ 1.
 
@@ -312,7 +312,7 @@ RAW images need no decoding. Their encoded form is their drawable form.
 
 The protocol does not define how a client stores decoded images. It defines only the room the
 server leaves for them (§C.8). The Win32 design (a client-local least-recently-used cache of
-decoded images, decoded before the bands are painted) is in `IMAGES-AND-MEMORY.md`.
+decoded images, decoded before the bands are painted) is in `docs/IMAGES.md`.
 
 ## C.10 Errors (extends §10.6)
 
@@ -355,7 +355,7 @@ that codec within its `max_decoded`, plus the workspace it reserves for decoding
 ## C.14 Vectors (extends §11)
 
 All existing vectors are regenerated for 0.4: the preamble version, the `LIMITS` layout and the
-`REGISTER_IMAGE` layout change. New vectors are planned in `IMAGES-AND-MEMORY.md` §9, phase C2a.
+`REGISTER_IMAGE` layout change. New vectors are planned in `docs/IMAGES.md` §9, phase C2a.
 Every new rule above has one positive vector and, where it can fail, one negative vector.
 
 For DEFLATE, the canonical description includes the SHA-256 of the decoded form, since the

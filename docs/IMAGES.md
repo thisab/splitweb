@@ -1,0 +1,457 @@
+# Images: two-level cache, memory budget, codecs and encoding policy
+
+**Status: accepted 2026-12-09 (D-124 to D-129).** The wire rules are normative in
+`docs/PROTOCOL.md` (0.4: §4.3–§4.7, §5.6, §9.4, §9.10, §10.5). This document holds what sits on
+top of them. Implementation is checkpoint C2 (§10). The C1 candidate,
+`docs/c1/PROTOCOL-0.4-CANDIDATE.md`, is a historical reference only.
+
+Every rule here carries one of these tags:
+
+| Tag | Meaning | Changed by |
+|---|---|---|
+| **[W]** | a wire requirement, quoted from PROTOCOL.md for context | a protocol version |
+| **[C]** | client implementation policy (libsplitweb, Win32) | a decision |
+| **[S]** | server encoding policy | a decision |
+| **[D]** | an initial engineering default | measurement, then a note here |
+| **[M]** | an assumption that C2 must measure or validate | C2 results |
+
+## 1. Summary
+
+- **[W]** The codec (RAW, DEFLATE, JPEG; features 11 and 12) is separate from the decoded
+  format.
+- **[W]** The server manages the encoded resources exactly, under U ≤ A − max(R, D), and never
+  frees what a paintable document needs.
+- **[C]** L2 is the encoded resources. L1 is a client-local cache of decoded copies, evicted
+  least recently used first, within A − U.
+- **[C]** A pre-pass decodes and pins images before the band loop. FAILED is sticky.
+  Memory-failure retries wait for a real improvement in memory.
+- **[C]** The codecs are zlib 1.3.2 inflate and IJG libjpeg 9f decompression, both vendored as
+  decoder subsets (§8).
+
+## 2. Ownership and lifetimes [C]
+
+| Object | Owner | Allocated | Freed | Account |
+|---|---|---|---|---|
+| Encoded form, DEFLATE or JPEG | libsplitweb image store | at `REGISTER_IMAGE`, after the §9.4.2 step-1 and budget checks: one block of `encoded_size` | `FREE_IMAGE`, session end | L2: `encoded_cost` |
+| RAW form (pixels and masks) | platform, through the sink (`create`/`write`/`destroy`); a bottom-up DIB on Win32 | at `REGISTER_IMAGE`, as in 0.3 | `FREE_IMAGE`, session end | L2: `encoded_cost` (= decoded) |
+| Decoded copy of a DEFLATE or JPEG image | platform storage through the sink; the L1 policy lives in libsplitweb | in the paint pre-pass | eviction, `FREE_IMAGE`, session end, or a failed decode (the partial copy is freed at once) | L1: `decoded_cost` |
+| Decoder workspace | the libsplitweb codec adapter | at the start of a decode | on every exit of that decode | W: capped at W_max |
+| Refusal record (id → reason) | libsplitweb | on a refused registration | when the id is registered again, or FIFO overflow at 64 entries | fixed table |
+
+Documents (the retained display tree) refer to images by id and look them up at draw time.
+They hold no pointers, reference counts or pins. Pins exist only inside one paint (§5).
+
+## 3. Image store states [W]/[C]
+
+```
+REGISTER ─► RECEIVING ─(complete, structure valid)─► AVAILABLE ◄─► AVAILABLE + decoded copy (L1)
+   │             │ structure invalid: PROTOCOL_VIOLATION (fatal)          │ decode error
+   │ refused     ▼                                                       ▼
+   └─► not registered + refusal record                                FAILED (sticky)
+FREE_IMAGE: any state → not registered (L2 and L1 released; never while pinned, §5)
+```
+
+**[W] Ids and FAILED** (PROTOCOL.md §9.4.3):
+- A FAILED image stays registered and keeps its cost.
+- A `DRAW_IMAGE` that refers to it draws "Image decoding failed".
+- Registering its id again is a violation until `FREE_IMAGE`. After that, the id is free for
+  any image.
+- A refused id is not registered; the server may register it again, and the refusal record is
+  then dropped.
+
+**[C] Fields added to `sw_image`:**
+- `codec`, `encoded_size`;
+- the encoded block;
+- the L1 handle and the LRU links;
+- a pin flag;
+- `fail_reason`;
+- `nomem_released`, the value of the released-bytes counter at the last memory failure (§5).
+
+## 4. Memory budget
+
+### 4.1 Quantities
+
+| Symbol | Meaning | Value | Tag |
+|---|---|---|---|
+| P | physical RAM recognized by the OS | `GlobalMemoryStatus.dwTotalPhys` | [C] |
+| V | available physical memory at session start | `dwAvailPhys`, read once per session before image allocations | [C] |
+| O | the client's other needs: document budget, band bitmap, two network frames, fonts, GDI, slack | from the memory profile (§4.5) | [C] |
+| W_max | the largest decoder workspace, one decode at a time | 384 KiB with JPEG, 48 KiB with DEFLATE only | [D][M] |
+| H | headroom left to the OS | max(2 MiB, P/16) | [D] |
+| A_safe | the safe image ceiling | min(0.30 P, V − O − W_max − H, manual) | [C][D] |
+| A | advertised `image_budget` | A_safe, by the rules of §4.2 | [C] |
+| R | `decode_reserve` | A/6 | [D] |
+| max_encoded | | A − R | [D] |
+| max_decoded | | min(15A/16, 16 MiB) | [D] |
+| U | encoded resources held | server-managed; mirrored by the client | [W] |
+| L | decoded copies held | L ≤ A − U | [W] |
+
+**Kinds of memory:**
+- **Physical RAM:** P.
+- **Available memory:** V at session start, and `dwAvailPhys` at the swap guard.
+- **Allocated memory:** everything the client's counted allocators hand out, O + U + L + W.
+- **Retained cache memory:** U + L.
+- **Temporary decoding workspace:** W, which exists only during a decode, with W ≤ W_max.
+
+**[C] Peak image memory** is U + L + W ≤ A + W_max. Each term is charged to its account before
+the allocation is made, so a failed charge means no allocation. The 30 % of P is an upper bound,
+never a reservation: nothing is allocated before it is needed.
+
+### 4.2 Small machines: no floor [C]
+
+The ceiling is never raised above A_safe.
+
+1. Compute A_safe with W_max for JPEG and DEFLATE. If it is at least A_min, A = A_safe and both
+   codecs are listed.
+2. Otherwise compute A_safe again with the DEFLATE workspace only. If it is at least A_min,
+   A = A_safe and only IMAGE_DEFLATE is listed.
+3. Otherwise A = 0, R = 0, max_encoded = 0 and max_decoded = 0, and no image codec is listed.
+   - **[W]** A budget of 0 is valid: every image arrives as an `IMAGE_PLACEHOLDER`
+     (TOO_LARGE).
+   - The client shows "Insufficient memory for images" once in its status strip, and logs the
+     values used.
+
+A_min = 128 KiB **[D]**. It is a client constant. The protocol knows only the relations of §5.6.
+
+### 4.3 Shared budget [W]/[C]
+
+- **[W]** U ≤ A − max(R, D). With small images, L2 may reach A − R: 25 % of P when A = 30 %. A
+  document with a large decoded image keeps L2 to A − D. This is persistent borrowing by L1.
+- **[C]** L1 uses whatever L2 leaves free (L ≤ A − U). When U grows, the client evicts
+  least-recently-used decoded copies before storing the new encoded form. This is temporary
+  borrowing.
+- Nothing else rebalances the two levels.
+
+### 4.4 Lifecycle and transitions [W]/[C]
+
+Every step below stays within A for U + L, and within W_max for W. No step allocates first and
+checks afterwards.
+
+| Event | What happens |
+|---|---|
+| `BEGIN_DOCUMENT` N+1 while N is shown | **[W]** Both documents are paintable and both count in U and D. **[C]** Nothing is allocated. |
+| `FREE_IMAGE` (the server makes room) | **[C]** The client releases the encoded form and any decoded copy, and adds to the released-bytes counter. If N still refers to the image, N draws "Image unavailable" until N+1 ends. **[W]** This is the bounded fallback for transitions. |
+| `REGISTER_IMAGE` | **[C]** In order: step-1 checks; U + cost ≤ A − R and the image count (or refuse); evict unpinned least-recently-used copies until L ≤ A − (U + cost); allocate the encoded block (or refuse with OUT_OF_MEMORY); commit U. A refusal leaves U and L unchanged. |
+| `IMAGE_DATA` | The data is copied into the existing block. Nothing is allocated, apart from the network frame buffer in O. |
+| completion | The structure walk reads only the block, so nothing is allocated. On failure the session ends with PROTOCOL_VIOLATION, and session teardown frees everything. |
+| `END_DOCUMENT` | **[W]** N+1 is now the only paintable document, along with any later one. No image is RECEIVING. **[C]** N's display records are freed by the existing document code; its images stay registered until the server frees them. |
+| `STOP`, load failure, `LOAD_TIMEOUT` | **[W]** The document still ends with `END_DOCUMENT`. The same rules apply. |
+| connection loss, fatal error | **[C]** Session teardown frees L1, then L2, the workspace (if a decode is running, which cannot happen during message handling) and the refusal records. The accounts return to 0. |
+| decoding | Only in the paint pre-pass (§5). |
+
+**[C] Messages are never handled during a paint.** The client handles network messages from its
+message loop. The paint pre-pass and the decoders never dispatch messages, so no registration
+or free can happen while an image is pinned. Host builds assert that no pins exist outside a
+paint.
+
+### 4.5 Memory profiles [C]
+
+- Profiles 2, 4 and 8 keep their document budget, `max_message`, `draw_cap` and `max_images`.
+  `cache_kib` is replaced by A.
+- The profile is chosen from P: P < 12 MiB gives profile 2, P < 24 MiB gives profile 4,
+  otherwise profile 8 **[D]**. `-m` overrides the choice.
+- O per profile is the allotment without the old cache, plus `draw_cap`, two frames and 256 KiB
+  **[M]**:
+
+| Profile | O |
+|---|---|
+| 2 | ≈ 0.74 MiB |
+| 4 | ≈ 1.59 MiB |
+| 8 | ≈ 3.46 MiB |
+
+### 4.6 Manual overrides [C]
+
+`ImageBudgetKiB`, `DecodeReserveKiB`, `MaxEncodedKiB`, `MaxDecodedKiB` and `Codecs` (any of
+`deflate`, `jpeg`; empty means RAW only) can be set. Each one can only lower the computed safe
+value; a larger value is ignored with a log line. After the overrides, the relations of §5.6 are
+re-established by lowering R, then max_encoded, then max_decoded. The effective values are
+logged at session start.
+
+### 4.7 Worked budgets
+
+**[M] V is measured only for 64 MiB** (21 768 KiB available; Pentium MMX 233, Windows 98,
+checkpoint B). The other V values are assumptions, to be replaced by measurements. All values
+are in MiB.
+
+| RAM | P (OS) | 0.30 P | V | profile, O | H | V − O − W − H | **A** | R | L2 max | max_decoded | codecs |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 8 | 7.6 | 2.28 | 1.5 (assumed) | 2, 0.74 | 2 | −1.6 (−1.29 without JPEG) | **0** | 0 | 0 | 0 | none: images are placeholders, "Insufficient memory for images" |
+| 16 | 15.6 | 4.68 | 6 (assumed) | 4, 1.59 | 2 | 2.04 | **2.04** | 0.34 | 1.70 | 1.91 | DEFLATE, JPEG |
+| 32 | 31.6 | 9.48 | 14 (assumed) | 8, 3.46 | 2 | 8.17 | **8.17** | 1.36 | 6.81 | 7.66 | DEFLATE, JPEG |
+| 64 | 63.5 | 19.05 | 21.26 (measured) | 8, 3.46 | 3.97 | 13.45 | **13.45** | 2.24 | 11.21 | 12.61 | DEFLATE, JPEG |
+| 128 | 127.5 | 38.25 | 75 (assumed) | 8, 3.46 | 7.97 | 63.2 | **38.25** | 6.38 | 31.87 | 16 (cap) | DEFLATE, JPEG |
+
+On 64 MiB, A is limited by available memory rather than by 30 % of RAM. On 8 MiB the client
+does not pretend: the 0.3 profile-2 cache of 640 KiB depended on swapping, and 0.4 does not.
+
+### 4.8 Allocation failure and the swap guard [C]
+
+| Failure | Result |
+|---|---|
+| Encoded block, at registration | refused with OUT_OF_MEMORY; refusal record "Image cache full" |
+| Decoded copy or workspace (account full, or heap refusal) in the pre-pass | "Image cache full" for this paint; `nomem_released` recorded; `DECODE_NO_MEMORY` queued (once per image per revision), sent after the paint |
+| Swap guard: before a decoded copy of 1 MiB or more **[D]**, `GlobalMemoryStatus` is read again, and `dwAvailPhys − size < H` | treated as a decoded-copy memory failure |
+
+**Retry rule.** A memory-failed image is attempted again only when one of these holds:
+- the released-bytes counter has grown by at least its `decoded_cost` since the failure
+  (frees and evictions count; allocations do not);
+- a new document has ended.
+
+This prevents attempts that cannot succeed, without timers.
+
+## 5. Renderer integration (Win32) [C]
+
+The banded GDI renderer, palette handling, masks and `SetDIBitsToDevice` / `StretchDIBits`
+stay as they are. One step is added before the band loop.
+
+1. **Collect.** One walk over the display records gathers the `DRAW_IMAGE` and `DRAW_MASK`
+   records that intersect the paint rectangle after clipping. Each image appears once.
+2. **Pin what is free.** Pin every RAW image, and every image that already has a decoded copy.
+   This costs nothing and is done in collection order.
+3. **Decode what fits, in a fixed order.** The remaining images are taken in paint order, then
+   by image id. An image is skipped, and drawn as a placeholder, when it is FAILED, or when it
+   is memory-failed and the retry rule (§4.8) does not hold. Otherwise:
+   - evict unpinned least-recently-used copies until `decoded_cost` ≤ A − U − L;
+   - if that cannot succeed because everything left is pinned, mark the image "cache full for
+     this paint" without decoding;
+   - otherwise allocate, decode and pin it.
+
+   An image is decoded at most once per paint. Pinned copies are never evicted. Because resident
+   images are pinned first, an image that did not fit cannot displace them in the next paint
+   either, so there is no decode-and-evict cycle.
+4. **Band loop.** Unchanged. Pinned images are drawn from their copies, and everything else as
+   placeholders (§6). Nothing is decoded inside the loop.
+5. **Release.** One function clears every pin, updates the least-recently-used stamps and frees
+   the workspace. It runs on every exit path of the paint: normal end, a GDI failure, a decode
+   failure. Queued `CLIENT_ERROR` reports are then sent from the message loop.
+
+**When decoding happens.** Only in step 3:
+- at the first paint after `END_DOCUMENT`;
+- when scrolling exposes an image;
+- when an evicted image is needed again.
+
+Nothing is decoded speculatively. The client shows the wait cursor during a decode, and the
+status line "Decoding image WxH" when `decoded_cost` is above 256 KiB **[D]**.
+
+**Responsiveness.** Decoding is synchronous, as approved in U5.
+- **[M]** Latency is measured in C2 (host) and D (P233). Estimates: 1–3 s for the 6.2-megapixel
+  G1 image on the P233, and up to tens of seconds on a 486DX-33.
+- Incremental decoding is proposed only after these measurements.
+
+## 6. Placeholders
+
+| Message | Server (`IMAGE_PLACEHOLDER`) [W] | Client [W]/[C] |
+|---|---|---|
+| Image too large | TOO_LARGE: above `max_encoded` or `max_decoded` under every usable codec, including A = 0 | (none: the server decides from the advertised limits) |
+| Image cache full | CACHE_FULL | registration refused; no decoding memory now |
+| Image unavailable | UNAVAILABLE: capture or encoding failed | not held; freed during a transition; no refusal record |
+| Image decoding failed | DECODING_FAILED | FAILED |
+
+**[C] Drawing:**
+- the existing grey fill (192) with a 1-pixel border (128), opaque over `dest ∩ clip`;
+- the text centred, at document y = `dest.y + 8 + k × 256`;
+- solid colours only, so it is safe on palette displays.
+
+**[C] Diagnostics:**
+- the client logs `placeholder server:<reason>` or `placeholder local:<reason>`, once per image
+  and document;
+- **[S]** the server records each omission (codec candidates, sizes, reason) and each
+  `CLIENT_ERROR` it receives.
+
+## 7. Worked example: the G1 infographic
+
+964 × 6 472, RGB555, `decoded_size` 12 478 016, `decoded_cost` 12 478 080 (11.90 MiB). JPEG
+quality is 18 (above 1 MiB). **[M]** Its encoded size is not measured; the figures below assume
+about 0.6 MiB.
+
+| RAM | Outcome |
+|---|---|
+| 8 MiB | A = 0: TOO_LARGE, like every image; the status strip explains it |
+| 16 / 32 MiB | above `max_decoded` (1.91 / 7.66): TOO_LARGE, and the image never crosses the wire |
+| 64 MiB | allowed (12.61). While G1 is in a paintable document, U ≤ 13.45 − 11.90 = 1.55 MiB, G1's own 0.6 included. The server's top-down pass (§11) keeps earlier images while they fit, and then G1 if it still fits; otherwise CACHE_FULL. Peak when shown: U + L ≤ 13.45, plus about 0.06 of JPEG workspace for width 964. The OS keeps its 4 MiB headroom. During a transition from or to a G1 page, D = 11.90 holds for both documents, so the other document's images are freed first, and drawn as "Image unavailable" until `END_DOCUMENT`. |
+| 128 MiB | displayed; 26.35 MiB of L2 remains |
+
+On 64 MiB, scrolling from G1 to another image may evict G1, which is then decoded again. That
+is the cost of L1 holding a single copy at this size **[M]**.
+
+## 8. Codecs [C]
+
+### 8.1 Selected versions (confirmed against upstream, 2026-12-09)
+
+| Library | Version | Licence | Upstream status | Why this version |
+|---|---|---|---|---|
+| zlib | **1.3.2** (17 Feb 2026), inflate subset: `inflate.c`, `inftrees.c`, `inffast.c`, `adler32.c`, `zutil.c` + headers | Zlib | current is 1.4 (4 Nov 2026) | 1.3.2 has ten months of deployment, and its 1.3.2 cycle still built tests as C89. The 1.4 inflate fixes concern `inflateGetDictionary`, `inflateSync`, `inflatePrime` and `inflateBack`, which the profile never calls (FDICT is refused, and a single `inflate` call runs on a complete buffer). The gz* CVE is outside the subset. Moving to 1.4 is reconsidered after its first maintenance release. |
+| IJG libjpeg | **9f** (14 Jan 2024), decompressor subset | IJG | current is release 10 (25 Jan 2026); upstream says more features are coming | 9f is the last and most widely deployed release of the stable 9 series; release 10 is new and still moving. |
+
+At vendoring (C2d), each archive is taken from its primary site (zlib.net, ijg.org/files),
+and its SHA-256 is recorded with the URL, version, the files kept and any local changes, in
+`third_party/<name>/PROVENANCE`. Notices are kept as they are.
+
+The IJG acknowledgement clause is copied from the README in the distribution; it was not
+visible on the web pages. It goes into the client documentation and the package notes.
+
+### 8.2 Integration
+
+- **Build.** The project makefiles build the subsets with OpenWatcom, using the libsplitweb C89
+  flags. The libraries' own build systems are not used. Local changes are limited to
+  configuration headers, and are documented in PROVENANCE.
+- **Workspace.** All codec allocations come from the W account (cap W_max). Codec memory is
+  part of peak accounting:
+  - zlib through `zalloc`/`zfree`, `inflateInit` with windowBits 15;
+  - libjpeg through a project `jmemsys`: `jpeg_mem_available` returns the remaining W, and
+    `jpeg_open_backing_store` raises an error, so disk-backed storage is disabled.
+- **JPEG output.** `JCS_RGB`, `JDCT_ISLOW`, no buffered-image mode. One scanline at a time goes
+  into a single RGB888 row buffer (`width × 3`, part of W), and is converted by PROTOCOL.md §4.7
+  straight into the final row of the decoded copy. On Win32 that is the row `height − 1 − y`
+  of the bottom-up DIB. No full-size intermediate image ever exists. The PAL8 table (32 768
+  entries, filled on demand) is part of W.
+- **Inflate output.** Its output space is exactly the decoded copy.
+- **Errors:**
+  - libjpeg's `error_exit` is replaced by `longjmp` to the adapter;
+  - `emit_message` at warning level marks failure;
+  - `output_message` is silenced;
+  - the source manager raises an error on any read past `encoded_size`, so the default fake
+    EOI is never inserted;
+  - nothing calls `exit`, `abort` or `assert` on data;
+  - on failure the adapter destroys the decoder (W returns to its prior value), frees the
+    partial copy and marks the image FAILED. Other images, the documents and the stream are
+    untouched.
+
+### 8.3 Assumptions to validate in C2 [M]
+
+1. Both subsets build with OpenWatcom v2 in C89 mode with configuration headers only, and
+   `check_exe.py` finds only 486/387 instructions.
+2. Executable growth is about 70–110 KiB on today's 184 832 B. It is measured, and a large
+   overrun is reported.
+3. Workspace: libjpeg 9f baseline 4:2:0 at about 48 × width + 32 KiB (≈ 224 KiB at width 4096),
+   with the PAL8 table 36 KiB and the row buffer; inflate about 40 KiB. W_max is fixed from these
+   measurements.
+4. libjpeg 7 and later upsample chroma by DCT scaling, so their output differs from
+   libjpeg-turbo's, which Pillow uses as the reference. The tolerance T (PROTOCOL.md §4.6.4) is
+   set from measurement.
+5. Pillow output at qualities 15–85 fits §4.6.1. The server validates its own output with the
+   same walker and falls back to DEFLATE or RAW (§11).
+6. Win98 `HeapAlloc` succeeds for single blocks up to 16 MiB when memory is available.
+   Otherwise the cap is lowered, or `VirtualAlloc` is used for large copies.
+7. `setjmp`/`longjmp` in the OpenWatcom runtime is safe across libjpeg frames.
+8. The V values of §4.7, the O values of §4.5, and the G1 encoded sizes.
+
+**Fallbacks**, if 1, 2 or 7 fails: libjpeg-turbo without SIMD for JPEG, and miniz for inflate.
+The alternatives that were rejected are recorded in D-129.
+
+## 9. Validation [W]/[C]
+
+The wire stages are PROTOCOL.md §9.4.2: registration, data, completion and decoding.
+
+- **Protocol violations versus image failures.**
+  - Anything wrong with fields, limits, frame order, the lifecycle or the stream structure is a
+    fatal `PROTOCOL_VIOLATION`.
+  - Errors in entropy-coded or deflated data are found only when decoding. They make one image
+    FAILED and are reported with the non-fatal `DECODE_FAILED`.
+  - A shortage of memory is never a violation.
+- **Malformed streams.**
+  - Allocations are sized only from accepted `encoded_size` and `decoded_size`.
+  - Output is bounded by the output space handed to the decoder.
+  - Workspace is bounded by W_max.
+  - Every length and position in the walker is checked against `encoded_size` without
+    wrapping.
+  - The decoders see only their own image's buffers.
+- **Deferred decoding.** Every allocation bound and structural rule is settled before an image
+  is AVAILABLE. Only data validity is deferred, and at worst it yields a placeholder.
+- **Trade-off.** Verifying every payload on arrival would cost a full decode of every image,
+  including those never shown: about twice the CPU on a 486. It gains only an earlier report of
+  an error the deferred path handles safely, so it is not done.
+
+## 10. C2 implementation plan
+
+Each phase ends with its tests passing and a local commit. The checkpoint authorization covers
+incremental and WIP commits within it. All phases run on the host; physical jobs belong to D,
+under separate authorization.
+
+**Effort** follows the task, not the subsystem:
+- **Low** for mechanics;
+- **Medium** for ordinary implementation, including parsers, codecs, accounting, cache and
+  renderer work;
+- **High** only for a security-relevant ambiguity found during the work, and for the final
+  independent review (C2k).
+
+The user sets the lead's effort at phase boundaries. The specification is frozen: a phase that
+finds a real conflict stops and reports it, and does not redesign.
+
+| Phase | Content | Done when | Effort |
+|---|---|---|---|
+| **C2a** | Vectors and Python reference for 0.4: the refclient codec (new LIMITS and REGISTER_IMAGE layouts, codec ids, states, refusal records, IMAGE_PLACEHOLDER, error codes 12 and 13), the JPEG structure walker and DEFLATE header check in Python, DEFLATE decode with SHA-256 in the canonical description; every existing vector regenerated at 0.4; new vectors for each rule of PROTOCOL.md §4.4–§4.6.1, §5.6, §9.4, §9.10, §10.5 and §11.1, positive and negative | refclient matches every `.txt`; expected results reviewed against the specification, never adjusted to the code | Low (vector sources); Medium (refclient parser and walker) |
+| C2b | libsplitweb decoding for 0.4: layouts, the §9.4.2 checks, the C89 walker and zlib-header check, refusal records, the A − R and count checks; no codecs yet | all vectors; `make test`, `clang`, `sanitize`, `differential` | Medium |
+| C2c | Vendor zlib 1.3.2 and libjpeg 9f subsets with PROVENANCE, notices and THIRD_PARTY.md | sources and hashes recorded; nothing beyond configuration headers changed | Low |
+| C2d | Codec adapters: W account, jmemsys, zlib allocators, error and warning hooks, the scanline conversion of §4.7; standalone decoder tests (a Pillow-encoded corpus at each quality step, subsampling and size; exact DEFLATE; tolerance against Pillow); Watcom build; size and workspace measurements (§8.3 items 1–4 and 7) | check_exe 486/387; tolerance and size report | Medium |
+| C2e | Image store: L2 blocks, the L1 least-recently-used cache with pins, the released-bytes retry rule, sticky FAILED, U/L/W accounting, the transition steps of §4.4; a host paint harness | no double decode per paint; deterministic selection; eviction order; failure injected at every allocation; all accounts back to 0; no pins outside a paint | Medium |
+| C2f | Win32: budget computation (§4.1–§4.2), automatic profile, overrides, pre-pass and release path, placeholder text and repetition, swap guard, the "Insufficient memory" status, counters and test commands (`imgstat`, forced failures) | `make check`; scripted fixture runs | Medium (placeholder drawing Low) |
+| C2g | Server: codec choice and pressure rule (§11), quality steps, top-down planner under U ≤ A − max(R, D) including transitions, IMAGE_PLACEHOLDER, DECODE_FAILED memory, per-image records; synthetic server | server unit tests; synthetic checker | Medium |
+| C2h | Placeholders in refclient and diagnostics | snapshot checks | Low |
+| C2i | Differential tests (refclient against libsplitweb on vectors and generated streams); fuzzing of the REGISTER and completion paths and both adapters under sanitizers (clang libFuzzer), with a fixed recorded budget | no crash, leak or accounting drift | Medium |
+| C2j | Host integration and regression on existing workloads (navigation, scroll, downloads, masks, palette); the measurements below; BENCHMARKS entry | the criteria below | Medium; documentation Low |
+| C2k | Final independent review of protocol parsing, decompression, resource lifetimes and memory safety | review notes, fixes as separate commits | **High** |
+
+**Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
+- **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at
+  0 on exit; peak recorded per page.
+- **Compression.** Per image: codec, encoded and decoded sizes, ratio and encode time. Per page:
+  image wire bytes compared with 0.3 RAW (reference sites; the NVIDIA, G1 and Microsoft triage
+  pages). The goal is at least 3× fewer image bytes **[D]**; it is reported, not enforced.
+- **Decoding latency.** ms per megapixel for each codec.
+- **Repaint and scroll.**
+  - A steady-state repaint with resident images stays within 10 % of the 0.3 repaint **[D]**.
+  - A scripted down-and-up scroll whose decoded total fits L1 performs zero decodes on the
+    return pass.
+- **Cache reuse.** Hits, misses, evictions and decodes per paint are logged. Decodes per paint
+  never exceed the distinct non-resident visible images.
+- **Failures.** Every placeholder reason is produced by a test. A FAILED image is decoded at most
+  once per session. A memory-failed image is retried only under the retry rule.
+
+## 11. Server encoding policy [S]
+
+For each crop in the session format F, with decoded size S:
+
+1. **Masks.** Always lossless: DEFLATE at level 9, or RAW if DEFLATE does not save at least 10 %.
+2. **Candidates for pixel images.**
+   - L is DEFLATE (level 6) of the exact F bytes.
+   - J is JPEG, when JPEG is enabled and width ≤ 4096: baseline, 4:2:0, at quality q(S).
+     q(S) is 85 up to 64 KiB, 70 up to 256 KiB, 50 up to 512 KiB, 30 up to 1 MiB, and 18 above
+     **[D]** (configurable 15–20).
+   - The server validates J with the §4.6.1 walker. A J that fails is dropped.
+3. **Preference.** L if L ≤ k × J, else J, with k = 2, or 4 in PAL8 sessions **[D]**. RAW if
+   the preferred form does not save at least 10 % on S **[D]**, or if no codec is enabled.
+4. **Pressure rule** (per document, deterministic, no optimization).
+   - First, the images whose `decoded_cost` exceeds `max_decoded` are removed as TOO_LARGE, and
+     so are those whose smallest form exceeds `max_encoded`.
+   - Then the server sums the preferred forms of the remaining images and compares the sum with
+     the room, A − max(R, D), less the images kept for the paintable documents.
+   - If the sum fits, the preferences stand.
+   - If it does not, every image with a J switches to the smaller of L and J. Masks never
+     switch. The order of images is not changed.
+5. **Planner.**
+   - Images are taken top to bottom, as the existing `bitmaps.py` does.
+   - An image is accepted while U + `encoded_cost` ≤ A − max(R, D including this image).
+   - Otherwise it gets CACHE_FULL.
+   - Before deciding CACHE_FULL, images that no paintable document needs are freed, least
+     recently used first.
+   - Identical crops share one image, as today.
+6. **Quality and memory.** JPEG quality bounds neither the encoded size nor the decoded memory.
+   The planner uses the measured encoded sizes and the decoded costs, never predictions.
+   Original JPEG files are not passed through (D-120).
+
+**Formats.** RGB555 stays the Win32 session format. PAL8 sessions map on the server for RAW and
+DEFLATE (nearest entry, unchanged) and on the client for JPEG (PROTOCOL.md §4.7). Masks are
+never JPEG.
+
+## 12. Resolved decisions (2026-12-09)
+
+| Decision | Resolution |
+|---|---|
+| U1 | IJG licence accepted under the permissive free-software clause. Notices and the acknowledgement are kept; the version is confirmed upstream (§8.1). |
+| U2 | Vendoring approved, with provenance, versions, hashes, licences and local changes recorded. |
+| U3 | Constants approved as initial defaults. The 512 KiB floor is replaced by §4.2 (A_min 128 KiB, never above A_safe; A = 0 with a visible message below it). |
+| U4 | Manual limits only lower the limits. |
+| U5 | Decoding is synchronous; responsiveness is measured first. |
+| U6 | JPEG profile as specified (PROTOCOL.md §4.6). |
+| U7 | Factors 2 and 4, subordinate to the pressure rule of §11. |

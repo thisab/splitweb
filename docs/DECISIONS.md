@@ -4424,10 +4424,9 @@ without a new resource. Taking the title from the shown document removes the ord
 dependency instead of relying on the order of the updates.
 
 
-## D-124 · 2026-12-09 · Protocol 0.4 candidate: transport codecs separate from decoded formats (proposed, C1)
+## D-124 · 2026-12-09 · Protocol 0.4 candidate: transport codecs separate from decoded formats (accepted)
 
-**Status.** Proposed for review; not normative until approved. Text in
-`docs/c1/PROTOCOL-0.4-CANDIDATE.md`.
+**Status.** Accepted 2026-12-09; normative wire text in `docs/PROTOCOL.md` 0.4, policy in `docs/IMAGES.md`.
 
 **Decision.**
 - `REGISTER_IMAGE` carries the decoded format, the codec, the dimensions, `decoded_size` and
@@ -4447,9 +4446,14 @@ dependency instead of relying on the order of the updates.
 **Rationale.** D-120 and D-121. This is the smallest wire change that keeps 0.3's lifecycle and
 layouts.
 
-## D-125 · 2026-12-09 · Shared image budget: server-managed encoded cache, client-local decoded cache (proposed, C1)
+## D-125 · 2026-12-09 · Shared image budget: server-managed encoded cache, client-local decoded cache (accepted)
 
-**Status.** Proposed for review.
+**Status.** Accepted 2026-12-09; normative wire text in `docs/PROTOCOL.md` 0.4, policy in `docs/IMAGES.md`.
+Refined on acceptance:
+- D counts every paintable document: the shown one, and the one being sent.
+- The server may free images that only the previous document uses. Those images draw as
+  "Image unavailable" until `END_DOCUMENT`.
+- Every image is complete or freed by `END_DOCUMENT`.
 
 **Decision.**
 - `LIMITS` advertises `max_images`, the aggregate `image_budget` A, a `decode_reserve` R,
@@ -4469,9 +4473,13 @@ layouts.
 **Rationale.** A single inequality gives borrowing in both directions under the aggregate
 ceiling of D-121.
 
-## D-126 · 2026-12-09 · Memory budget from physical and available memory (proposed, C1)
+## D-126 · 2026-12-09 · Memory budget from physical and available memory (accepted)
 
-**Status.** Proposed for review; the constants are open decision U3.
+**Status.** Accepted 2026-12-09; normative wire text in `docs/PROTOCOL.md` 0.4, policy in `docs/IMAGES.md`.
+Refined on acceptance:
+- There is no floor above the safe value. Below A_min (128 KiB, a client default) the client
+  advertises `image_budget = 0` and shows that memory is insufficient.
+- The constants are client defaults, not protocol requirements.
 
 **Decision.**
 - A = min(30 % of P, V − O − W_max − H, manual value), with a floor of 512 KiB.
@@ -4488,9 +4496,15 @@ ceiling of D-121.
 **Rationale.** D-119 and D-121 ("subject to actual available memory"); the measured 21 768 KiB
 available on the Pentium 233.
 
-## D-127 · 2026-12-09 · Decode in a paint pre-pass; sticky failure states (proposed, C1)
+## D-127 · 2026-12-09 · Decode in a paint pre-pass; sticky failure states (accepted)
 
-**Status.** Proposed for review.
+**Status.** Accepted 2026-12-09; normative wire text in `docs/PROTOCOL.md` 0.4, policy in `docs/IMAGES.md`.
+Refined on acceptance:
+- Selection is deterministic: resident images are pinned first, then the others are taken in
+  paint order and then by id.
+- One release path clears pins and workspace on every exit.
+- Memory-failure retries wait until the released bytes reach the image's cost, or until a new
+  document ends.
 
 **Decision.**
 - Before the band loop, each paint pins the images it needs that are already resident, then
@@ -4507,9 +4521,11 @@ available on the Pentium 233.
 
 **Rationale.** It is the simplest bounded scheme with at most one decode per image per paint.
 
-## D-128 · 2026-12-09 · Explicit image placeholders and validation stages (proposed, C1)
+## D-128 · 2026-12-09 · Explicit image placeholders and validation stages (accepted)
 
-**Status.** Proposed for review.
+**Status.** Accepted 2026-12-09; normative wire text in `docs/PROTOCOL.md` 0.4, policy in `docs/IMAGES.md`.
+Refined on acceptance: PROTOCOL.md §9.4.3 makes explicit that a decoding failure leaves the
+session consistent, and fixes how ids behave in FAILED and refused states.
 
 **Decision.**
 - **Placeholder object.** A new `IMAGE_PLACEHOLDER` object (reasons TOO_LARGE, CACHE_FULL,
@@ -4529,10 +4545,16 @@ available on the Pentium 233.
 
 **Rationale.** D-121's requirements for placeholders and validation.
 
-## D-129 · 2026-12-09 · Codec libraries: zlib and IJG libjpeg 9f decoder subsets (proposed, C1)
+## D-129 · 2026-12-09 · Codec libraries: zlib and IJG libjpeg 9f decoder subsets (accepted)
 
-**Status.** Proposed for review; the licence (U1) and vendoring (U2) need approval. The
-assumptions to validate are listed in `docs/c1/IMAGES-AND-MEMORY.md` §8.3.
+**Status.** Accepted 2026-12-09; normative wire text in `docs/PROTOCOL.md` 0.4, policy in `docs/IMAGES.md`.
+Refined on acceptance:
+- The IJG licence is accepted under the permissive free-software clause.
+- The decoder subsets are vendored, with provenance and hashes recorded.
+- The versions were confirmed upstream on 2026-12-09. zlib **1.3.2** is chosen over 1.4,
+  whose inflate fixes concern APIs the profile does not call. libjpeg **9f** is chosen over
+  release 10 (2026-01): stability is preferred over the newest version.
+- Codec allocations count in peak accounting, and backing store is disabled.
 
 **Decision.**
 - **Libraries.** zlib (inflate only) and IJG libjpeg 9f (decompressor only). Both are compiled

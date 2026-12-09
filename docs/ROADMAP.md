@@ -719,7 +719,7 @@ Acceptance:
 ## Pre-release corrections and protocol 0.4 (checkpoints A to E)
 
 **Status: approved 2026-12-09 (D-118 to D-120); checkpoint contents revised by D-121.** A and B are
-accepted (D-122, D-123). C is in progress (C1 specification). B to E are authorized in that order, each stopped for
+accepted (D-122, D-123). C1 (the 0.4 specification) is accepted; C2 is next. B to E are authorized in that order, each stopped for
 review. The public binary release is postponed until A to D are complete
 and physically validated. 0.x-M2 stays accepted; 0.x-M3 (server mask extraction) is not
 started. The findings are in `BENCHMARKS.md` ("Manual browsing triage, client 0.3-M2,
@@ -763,10 +763,11 @@ script `NT.TXT` passed on the Pentium MMX 233 (24-bit display). Results: `BENCHM
 
 ### C: protocol 0.4, compression, two-level cache and memory budget
 
-Status: split into C1 (specification) and C2 (implementation). C1 is prepared for review
-2026-12-09: `docs/c1/PROTOCOL-0.4-CANDIDATE.md` (candidate, not normative),
-`docs/c1/IMAGES-AND-MEMORY.md` (architecture, memory budget, codec choice, the phased C2 plan
-and open decisions U1 to U7), proposed decisions D-124 to D-129. B is accepted (2026-12-09).
+Status: C1 (specification) accepted 2026-12-09. Protocol 0.4 is frozen in `PROTOCOL.md`
+(D-124 to D-129, accepted with refinements). Policy and the C2 plan are in `docs/IMAGES.md`;
+`docs/c1/PROTOCOL-0.4-CANDIDATE.md` is historical. C2 (implementation, phases C2a to C2k,
+`IMAGES.md` §10) is not started and needs authorization. Its first phase is C2a: the 0.4
+vectors and the Python reference.
 
 Principles in D-120 and D-121; the wire format is specified at this checkpoint, in
 `PROTOCOL.md` and `protocol/vectors/` before code.

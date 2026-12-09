@@ -1,4 +1,4 @@
-# Splitweb display protocol, version 0.3
+# Splitweb display protocol, version 0.4
 
 This document is the normative specification of the wire protocol between a Splitweb
 server, which runs a web engine and owns page state, and a Splitweb client, which draws a
@@ -11,9 +11,9 @@ planned in `docs/SECURITY.md`.
 
 Every protocol change starts in this document and in `protocol/vectors/`, and only then
 goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward; D-114 for the
-0.x series).
+0.x series; D-124 to D-129 for 0.4).
 
-**Status: experimental, version 0.3** (D-114 to D-116). Splitweb has no installed base: every
+**Status: experimental, version 0.4** (D-114 to D-116, D-124 to D-129; frozen 2026-12-09). Splitweb has no installed base: every
 client and server is built from this repository. While the major version is 0:
 - this document describes one version, the current one;
 - any change may break compatibility, and every change to the wire format or to the
@@ -31,7 +31,10 @@ Changes are still made here and in `protocol/vectors/` first, with their rationa
 - the 1.2 candidate, `docs/m2/PROTOCOL_1_2.md`, as of commit `fd9d7cf`, merged here as
   §9.9 and §10.9;
 - the scroll and mask proposals it superseded, `docs/m2/SCROLL_PROPOSAL.md` and
-  `docs/m2/MASK_PROPOSAL.md`, as of commit `9391363`.
+  `docs/m2/MASK_PROPOSAL.md`, as of commit `9391363`;
+- version 0.3 (coverage masks implemented) as of commit `a29648b`;
+- the 0.4 candidate, `docs/c1/PROTOCOL-0.4-CANDIDATE.md`, kept as a historical design
+  reference and merged here as §4.3–§4.7, §5.6, §9.4, §9.10 and §10.5.
 
 **Implementation status (informative).** Scroll position (§10.9, feature 8) is
 implemented as of 0.2. Coverage masks (§9.9, features 9 and 10) are implemented as of
@@ -39,6 +42,14 @@ implemented as of 0.2. Coverage masks (§9.9, features 9 and 10) are implemented
 client draws them and lists them where its display allows (0.x-M2, D-117; accepted
 2026-12-09 after host and physical validation); the servers do not enable them yet, since they produce no masks (§5.9;
 `docs/ROADMAP.md`, checkpoint 0.x-M3).
+
+**0.4 is specified, not yet implemented (informative).** Image codecs, the image budget
+and image placeholders (§4.3–§4.7, §5.6, §9.4, §9.10, §10.5) are frozen as of 2026-12-09.
+Until checkpoint C2 completes, `protocol/vectors/`, the decoders, the clients and the
+servers in this repository still implement 0.3 (commit `a29648b`); phase C2a regenerates
+the vectors for 0.4 before any other code changes. The client and server policies that
+sit on top of these wire rules (memory budget constants, decoding schedule, encoding
+choice) are not part of this specification: they are in `docs/IMAGES.md`.
 
 ## 0. Conventions
 
@@ -220,16 +231,142 @@ Padding bytes MUST be sent as 0 and MUST be ignored by the receiver.
 A channel value `c` of `n` bits represents intensity `c / (2ⁿ − 1)`. Images are opaque: the
 server flattens any transparency onto what is painted behind the image.
 
-### 4.3 Image cost
+### 4.3 Image sizes and costs
 
-The cost of an image, used for the image cache budget (§10.5), is
+An image resource has a **decoded form** and an **encoded form** (§4.4). The decoded form
+is laid out by §4.2 (pixel formats) or §9.9.1 (coverage formats); its size is
 
 ```
-image_cost = 64 + data_size
+decoded_size = stride × height        (called data_size in §4.2 and §9.9.1)
+```
+
+The encoded form is the `encoded_size` bytes that `IMAGE_DATA` carries. The image budget
+(§10.5) uses two costs:
+
+```
+encoded_cost = 64 + encoded_size
+decoded_cost = 64 + decoded_size
 ```
 
 The constant 64 stands for per-image bookkeeping. How a client stores an image is outside
-this specification, but its image cache budget MUST be declared in these units.
+this specification, but its limits (§5.6) MUST be declared in these units.
+
+### 4.4 Transport codecs
+
+The codec never changes the decoded format, and the decoded format never changes the
+codec.
+
+| id | Codec | Encoded form | Decoding | Enabled by |
+|---|---|---|---|---|
+| 0 | RAW | the decoded form itself; `encoded_size = decoded_size` | identity | always |
+| 1 | DEFLATE | a zlib stream whose output is the decoded form (§4.5) | exact | feature 11 IMAGE_DEFLATE |
+| 2 | JPEG | a baseline JPEG stream in the profile of §4.6 | lossy, within §4.6.4 | feature 12 IMAGE_JPEG |
+| 3–0x6F | reserved | | | |
+| 0x70–0x7F | platform-specific | | | |
+| 0x80–0xFE | experimental | | | |
+
+| Codec | Pixel formats (the session format) | Coverage formats (MASK1, MASK2) |
+|---|---|---|
+| RAW | yes | yes |
+| DEFLATE | yes | yes |
+| JPEG | PAL8, RGB555, RGB565, RGB888, with `width ≤ 4096` | **no**: masks are always lossless |
+
+Any other combination is a `PROTOCOL_VIOLATION`. So are a codec that is not enabled for the
+session, and a reserved or unimplemented codec id.
+
+### 4.5 DEFLATE profile
+
+- **Stream.** The encoded form is exactly one zlib stream (RFC 1950) and nothing after it:
+  - CMF: CM = 8 and CINFO ≤ 7;
+  - FLG: `(CMF × 256 + FLG) mod 31 = 0`, and FDICT = 0;
+  - then DEFLATE data (RFC 1951);
+  - then the Adler-32 of the decoded form, big-endian.
+- **Minimum size.** `encoded_size ≥ 7`.
+- **Output.** The output is exactly `decoded_size` bytes, laid out by §4.2 or §9.9.1.
+  Padding is sent as 0 and ignored by the receiver.
+- **Checked at completion (§9.4).** The two header bytes.
+- **Checked at decoding.** Decoding fails (§9.4) when any of the following holds:
+  - the data is invalid;
+  - the output would exceed `decoded_size`;
+  - the stream ends before `decoded_size` bytes;
+  - input remains after the end of the stream;
+  - the Adler-32 does not match.
+
+  A receiver MUST give the decompressor exactly the remaining part of the decoded form as
+  its output space, so no stream can write past it.
+
+### 4.6 JPEG profile
+
+#### 4.6.1 Structure
+
+The encoded form is one baseline sequential DCT image (ITU-T T.81: 8-bit samples, Huffman
+coding), held to this profile:
+
+1. The first two bytes are SOI (`FF D8`) and the last two are EOI (`FF D9`). Nothing follows
+   EOI.
+2. Between SOI and SOS, only these segments appear:
+   - APP0–APP15 and COM, each with a valid length. They are skipped and never interpreted.
+   - DQT: Pq = 0, Tq 0–3, all 64 values from 1 to 255.
+   - DHT: Tc 0 or 1, Th 0 or 1. The counts sum to at most 256. The code lengths form a valid
+     prefix code (the Kraft sum is at most 1, and no code consists of 1-bits only). DC symbol
+     values are at most 11.
+   - Exactly one SOF0, with these values:
+     - P = 8;
+     - Y = `height` and X = `width` of `REGISTER_IMAGE`;
+     - Nf = 1 or 3, with distinct component ids;
+     - Nf = 1: H = V = 1;
+     - Nf = 3: the first component has (H, V) ∈ {(1,1), (2,1), (2,2)} and the other two have
+       (1,1);
+     - each Tq refers to a table defined before the SOF0.
+3. Exactly one SOS:
+   - Ns = Nf, with the components in SOF0 order;
+   - Td and Ta are 0 or 1, and refer to tables already defined;
+   - Ss = 0, Se = 63, Ah = Al = 0.
+4. Entropy-coded data runs from SOS to the final EOI:
+   - every `FF` byte in it is followed by `00`;
+   - a run of `FF` fill bytes may come only right before the final EOI.
+5. Every other marker is a violation. That includes SOF1–SOF15, DRI, RST0–7, DNL, DHP, EXP,
+   JPG, a second SOF or SOS, and any marker after SOS other than the final EOI.
+
+#### 4.6.2 Validation split
+
+- **At completion (§9.4).** Rules 1–5, by a walk that is linear in `encoded_size`, with no
+  entropy decoding. A failure is a `PROTOCOL_VIOLATION`.
+- **At decoding.** Invalid Huffman codes, coefficient overflow, premature end of the
+  entropy-coded data, and any condition the decoder reports as a warning. All of them make
+  decoding fail (§9.4).
+
+#### 4.6.3 Colour
+
+- Nf = 3 is YCbCr as defined by JFIF (full-range BT.601).
+- Nf = 1 is grey, with R = G = B = Y.
+- Decoding yields 8-bit R, G, B samples. They are converted by §4.7.
+
+#### 4.6.4 Accuracy
+
+- JPEG decoding is not bit-exact across decoders.
+- A receiver's IDCT MUST be at least as accurate as the IJG integer method ("islow").
+- Chroma upsampling may differ between decoders.
+- Conformance is judged before the conversion of §4.7, against the reference decoder of the
+  test suite. Every 8-bit channel MUST stay within a tolerance T of the reference.
+- T is fixed by measurement in checkpoint C2 and recorded here. The initial target is T = 8
+  at the 99.9th percentile of pixels, with a mean absolute error of at most 1.
+
+### 4.7 Conversion of JPEG output
+
+This applies to JPEG only. RAW and DEFLATE carry the server's exact pixels.
+
+| Session format | Pixel from 8-bit (r, g, b) |
+|---|---|
+| RGB555 | `(r >> 3) << 10 \| (g >> 3) << 5 \| (b >> 3)` |
+| RGB565 | `(r >> 3) << 11 \| (g >> 2) << 5 \| (b >> 3)` |
+| RGB888 | bytes b, g, r |
+| PAL8 | the PAL8 index chosen as described below |
+
+PAL8 index: let `e(v) = (v << 3) \| (v >> 2)`. Take the entry of the session `PALETTE` (§5.4)
+nearest to `(e(r >> 3), e(g >> 3), e(b >> 3))`. The distance is the sum of squared differences
+of the 8-bit components. On a tie, the lowest index wins. No dithering is applied. Because the
+colour is first reduced to 15 bits, a client can use a lookup table of 32 768 entries.
 
 ## 5. Capabilities
 
@@ -294,11 +431,22 @@ only. The client SHOULD send the palette exactly as its display realizes it.
 | Field | Type | Meaning |
 |---|---|---|
 | max_message | `u32` | largest frame the client accepts, header included; ≥ 8192 |
-| image_cache | `u32` | image cache budget, in image-cost units (§4.3) |
 | document_budget | `u32` | document memory budget, in document-cost units (§9.8); 0 = not declared |
+| max_images | `u32` | the most images registered at once; ≥ 1 |
+| image_budget | `u32` | **A**: the ceiling for all image storage, encoded and decoded, in cost units (§4.3) |
+| decode_reserve | `u32` | **R**: room kept for decoded images; `R ≤ A` |
+| max_encoded | `u32` | the largest `encoded_size` of one image; `max_encoded ≤ A − R` |
+| max_decoded | `u32` | the largest `decoded_cost` of one image that needs decoding (codec ≠ RAW); `max_decoded ≤ A` |
 
-The three limits are independent. `max_message` bounds one frame, `image_cache` bounds the
-images held across documents, `document_budget` bounds the display tree of one document.
+- **Bounds.** `max_message` bounds one frame. `document_budget` bounds the display tree of one
+  document. The image fields bound the images held across documents (§10.5).
+- **Relations.** Values that break the relations above make the server answer with a fatal
+  `UNSUPPORTED_CAPABILITY`.
+- **Zero budget.** `image_budget = 0` is valid. It means the client cannot hold images, and
+  every image is then sent as an `IMAGE_PLACEHOLDER` (§9.10).
+- **How the values are chosen.** How a client computes its values is its own policy and is
+  outside this specification. It SHOULD choose them so that holding A of images never depends
+  on the operating system swapping.
 
 ### 5.7 FONT (repeatable)
 
@@ -354,7 +502,9 @@ NOT use a feature that is not enabled.
 | 8 | SCROLL_POSITION | the server may send `SCROLL_TO` (§10.9) |
 | 9 | MASKS | MASK1 resources and `DRAW_MASK` (§9.9) |
 | 10 | MASKS_2BPP | MASK2 resources (§9.9); requires 9 |
-| 11–0x6FFF | reserved | |
+| 11 | IMAGE_DEFLATE | the server may register images with codec DEFLATE (§4.5) |
+| 12 | IMAGE_JPEG | the server may register pixel images with codec JPEG (§4.6) |
+| 13–0x6FFF | reserved | |
 | 0x7000–0x7FFF | platform-specific | |
 | 0x8000–0xFFFE | experimental | |
 
@@ -367,7 +517,9 @@ NOT use a feature that is not enabled.
 - Features are otherwise independent. The server enables any subset of the client's list
   that it implements and that satisfies the dependencies; enabling none is valid.
 - A client lists a feature only if it implements it. For MASKS and MASKS_2BPP that means
-  meeting §9.9.5 for MASK1, and for MASK2 on its display.
+  meeting §9.9.5 for MASK1, and for MASK2 on its display. For IMAGE_DEFLATE and IMAGE_JPEG
+  it means being able to decode any conforming stream of that codec whose `decoded_cost` is
+  at most `max_decoded`, with the decoding workspace it sets aside for this.
 
 ### 5.10 Unknown and unimplemented capability values
 
@@ -451,7 +603,7 @@ channel provides none of the properties above.
 
 ### 6.2 Versions
 
-The protocol version is `major.minor`. This document defines **0.3**.
+The protocol version is `major.minor`. This document defines **0.4**.
 
 - **While the major is 0, any change may break compatibility** with every earlier
   version, except the preamble (§6.3). Every change to the wire format, or to the meaning
@@ -497,7 +649,7 @@ Server → client, 8 bytes, plus a reason when refusing:
   is not a Splitweb server.
 - A server that receives a preamble with another major or minor version answers status
   1 `VERSION_UNSUPPORTED`, with a reason that names both versions (for example
-  `client 0.2 not supported; server speaks 0.3`), and closes the connection. It decodes
+  `client 0.3 not supported; server speaks 0.4`), and closes the connection. It decodes
   nothing after the client preamble. Because the client may already have sent `HELLO`
   (§6.4), the server SHOULD first shut down its sending side and discard what arrives
   until the client closes, for a bounded time: closing with unread input can reset the
@@ -639,6 +791,7 @@ u8  payload[length]
 | 0x0304 | INTERACTIVE_REGION | S → C | §9.5 |
 | 0x0305 | LAYER | S → C | §9.6 |
 | 0x0306 | DRAW_MASK | S → C, feature 9 | §9.9 |
+| 0x0307 | IMAGE_PLACEHOLDER | S → C | §9.10 |
 | 0x0401 | DEFINE_FONT | S → C | §8.2 |
 | 0x0402 | REGISTER_IMAGE | S → C | §9.4 |
 | 0x0403 | IMAGE_DATA | S → C | §9.4 |
@@ -717,6 +870,8 @@ END_DOCUMENT
 - Resources MUST be defined before an object uses them. All `IMAGE_DATA` of an image MUST
   arrive before the first `DRAW_IMAGE` referencing it. A `LAYER` MUST arrive before its
   children.
+- Every image registered inside a document MUST be complete or freed before that document's
+  `END_DOCUMENT`. Outside a document, no image is in state RECEIVING (§9.4).
 - Objects (`0x03xx` and `0x83xx`) MUST be sent in non-decreasing `paint_order`; clients MAY
   rely on this and append without sorting.
 - Outside a document the server sends only `HELLO_ACK`, `ERROR`, `PING`, `PONG`,
@@ -795,22 +950,84 @@ END_DOCUMENT
 
 **DRAW_IMAGE** (`0x0303`): `header`, `u32 image_id`, `fxrect dest`. Without IMAGE_STRETCH,
 `dest.w` MUST be `width × 64` and `dest.h` MUST be `height × 64`. The client draws a
-placeholder for an image it does not hold (§10.5).
+placeholder (§9.10.2) for an image it does not hold or cannot draw.
 
 ### 9.4 Images
 
-**REGISTER_IMAGE** (`0x0402`): `u32 image_id` (≠ 0, not currently registered),
-`u16 width` (≥ 1), `u16 height` (≥ 1), `u8 format` (the session pixel format, or a coverage format with its
-feature, §9.9.2),
-`u8 reserved`, `u32 data_size` (equal to `stride × height`, §4.2).
+**REGISTER_IMAGE** (`0x0402`), payload of exactly 20 bytes:
 
-**IMAGE_DATA** (`0x0403`): `u32 image_id`, `u32 offset`, then data to the end of the
-payload (at least 1 byte). Chunks MUST arrive in order and contiguous until `data_size`
-bytes are covered.
+| Field | Type | Meaning |
+|---|---|---|
+| image_id | `u32` | ≠ 0, not currently registered |
+| width | `u16` | ≥ 1 |
+| height | `u16` | ≥ 1 |
+| format | `u8` | the session pixel format, or a coverage format with its feature (§9.9.2) |
+| codec | `u8` | §4.4 |
+| reserved | `u16` | 0 |
+| decoded_size | `u32` | equal to `stride × height` of `format` (§4.2, §9.9.1) |
+| encoded_size | `u32` | the number of `IMAGE_DATA` bytes that follow; equal to `decoded_size` for RAW |
 
-**FREE_IMAGE** (`0x0404`): `u32 image_id` (currently registered).
+**IMAGE_DATA** (`0x0403`): `u32 image_id`, `u32 offset`, then data to the end of the payload
+(at least 1 byte). Chunks MUST arrive in order and contiguous until `encoded_size` bytes are
+covered.
+
+**FREE_IMAGE** (`0x0404`): `u32 image_id` (currently registered, in any state).
 
 Images persist across documents for the whole session.
+
+#### 9.4.1 States
+
+| State | Entered by | Drawable | Budget |
+|---|---|---|---|
+| RECEIVING | `REGISTER_IMAGE` accepted | no: a `DRAW_IMAGE` or `DRAW_MASK` that refers to it is a `PROTOCOL_VIOLATION` | `encoded_cost` |
+| AVAILABLE | the last byte arrived and the completion checks passed | yes; decoded when the client needs it | `encoded_cost`; decoded copies within §10.5 |
+| FAILED | decoding failed (§4.5, §4.6.2) | as the placeholder "Image decoding failed" | `encoded_cost`, until freed |
+
+An image that is not registered has no state. Refused registrations (§10.5) are not
+registered.
+
+#### 9.4.2 Validation
+
+1. **At `REGISTER_IMAGE`.** Each of the following is a `PROTOCOL_VIOLATION`:
+   - the field rules above, including an `image_id` that is currently registered in any state;
+   - a combination that §4.4 does not allow;
+   - `decoded_size ≠ stride × height` (§11.1);
+   - RAW with `encoded_size ≠ decoded_size`;
+   - DEFLATE with `encoded_size < 7`;
+   - `encoded_size > max_encoded`;
+   - a codec other than RAW with `decoded_cost > max_decoded`.
+
+   Then come the budget and allocation checks of §10.5. They refuse non-fatally.
+2. **At `IMAGE_DATA`.** The id is registered and RECEIVING. The chunk starts where the
+   previous one ended and ends within `encoded_size`. An `IMAGE_DATA` for an id that was
+   refused is ignored (§10.5). Any other id is a `PROTOCOL_VIOLATION`.
+3. **At completion** (the chunk that reaches `encoded_size`). RAW: no further check. DEFLATE:
+   the header (§4.5). JPEG: the structure (§4.6.1). A failure is a `PROTOCOL_VIOLATION`.
+4. **At decoding** (the first time the client needs the decoded form). The checks of §4.5 and
+   §4.6.2. A failure makes the image FAILED and is reported once with
+   `CLIENT_ERROR DECODE_FAILED` (§10.6).
+
+#### 9.4.3 Decoding failure is not a protocol error
+
+- A decoding failure concerns only the image's own data, which was carried by a valid
+  stream of frames.
+- Frame decoding, the document and every other resource continue unchanged. The session
+  stays consistent.
+- The FAILED image stays registered under its id:
+  - it keeps its `encoded_cost`;
+  - a `DRAW_IMAGE` that refers to it draws "Image decoding failed" and is not an error;
+  - it is never decoded again;
+  - a `REGISTER_IMAGE` of the same id is a `PROTOCOL_VIOLATION`.
+- `FREE_IMAGE` removes it, and the id may then be registered again for any image.
+- The server SHOULD free a FAILED image when it receives `DECODE_FAILED`. It SHOULD NOT send
+  the same encoded bytes again in the session. Where it would have drawn them, it sends
+  `IMAGE_PLACEHOLDER` with DECODING_FAILED.
+
+#### 9.4.4 Allocation
+
+Every allocation for an image is sized from `decoded_size` and `encoded_size` after step 1 has
+accepted them, and from nothing in the encoded data. A failure to allocate is never a
+protocol error: it is handled as §10.5 says.
 
 ### 9.5 Interactive regions
 
@@ -887,7 +1104,7 @@ The **cost** of a document is the sum of its objects' costs:
 | INTERACTIVE_REGION | + length of `href` |
 | SEMANTIC_TEXT | + length of `text` |
 
-Fonts and images are not counted: fonts are bounded by §8.2, images by the image cache.
+Fonts and images are not counted: fonts are bounded by §8.2, images by the image budget (§10.5).
 
 This cost model is **provisional**. Its units are abstract and independent of any
 client's actual heap use: a client chooses `document_budget` from its own measurements of
@@ -938,6 +1155,8 @@ Both fit in 31 bits, so the mask formulas cannot overflow a 32-bit unsigned comp
 
 #### 9.9.2 Registration and resource rules
 
+- **Codec.** A coverage resource's codec MUST be RAW or DEFLATE (§4.4). JPEG is a
+  `PROTOCOL_VIOLATION`.
 - **`REGISTER_IMAGE.format`.** It MUST be one of:
   - the session pixel format;
   - MASK1, while MASKS is enabled;
@@ -962,7 +1181,7 @@ Both fit in 31 bits, so the mask formulas cannot overflow a 32-bit unsigned comp
     - a mask whose data is incomplete stays a violation;
     - a malformed message stays a violation;
     - a `dest` size other than the resource's stays a violation.
-  - Pixel images keep the client-chosen placeholder of §10.5.
+  - Pixel images get the placeholder of §9.10.2.
 - **Completeness.** All `IMAGE_DATA` of a mask MUST arrive before the first `DRAW_MASK`
   referencing it (§9.1).
 
@@ -1032,14 +1251,14 @@ Clients that cannot meet this MUST NOT list MASKS_2BPP.
 
 #### 9.9.6 Storage accounting
 
-- **Image cache (§4.3, §10.5).** `image_cost = 64 + data_size`, with `data_size` the
-  compact size of §9.9.1. Masks and pixel images share the one `image_cache` budget and
-  its rules: server-managed, no client eviction, `CACHE_OVERFLOW` and `OUT_OF_MEMORY`
-  refusal, and the missing-resource rules (§9.9.2 for masks, §10.5 for pixel images).
-- **Client storage.** A client MAY store a mask in any representation. Its
-  `image_cache` is declared in image-cost units, so a client that expands masks (to its
-  display depth, say) must allow for it when choosing `image_cache`. Keeping masks at
-  their compact size is RECOMMENDED.
+- **Image budget (§4.3, §10.5).** Masks and pixel images share the one image budget and its
+  rules: server-managed encoded resources, no client eviction of them, `CACHE_OVERFLOW` and
+  `OUT_OF_MEMORY` refusal, and the missing-resource rules (§9.9.2 for masks, §9.10 for pixel
+  images). A DEFLATE mask is decoded like any image; its `decoded_size` is the compact size of
+  §9.9.1.
+- **Client storage.** A client MAY store a mask in any representation. Its limits are declared
+  in cost units, so a client that expands masks (to its display depth, say) must allow for it
+  when choosing them. Keeping masks at their compact size is RECOMMENDED.
 - **Document cost (§9.8).** `DRAW_MASK` costs 32, as any object.
 - **Server bookkeeping (informative).** One mask resource may be drawn in any number of
   colours and places. A server may keep one id per content hash.
@@ -1054,6 +1273,58 @@ Clients that cannot meet this MUST NOT list MASKS_2BPP.
   required to use them. Choosing a mask or an opaque image per item is server policy:
   - masks are always smaller;
   - on some displays they draw slower than opaque images (`docs/m2/MASK_STUDY.md` §15).
+
+### 9.10 Image placeholders
+
+#### 9.10.1 IMAGE_PLACEHOLDER (`0x0307`, S → C)
+
+The server sends `IMAGE_PLACEHOLDER` in place of a `DRAW_IMAGE` when it does not send the
+image.
+
+| Field | Type | Meaning |
+|---|---|---|
+| header | | §9.2 |
+| dest | `fxrect` | the destination the image would have had; `w > 0`, `h > 0` |
+| reason | `u8` | 1 TOO_LARGE, 2 CACHE_FULL, 3 UNAVAILABLE, 4 DECODING_FAILED |
+| reserved | `u8` | 0 |
+
+- **Reasons:**
+  - TOO_LARGE: the image exceeds `max_encoded`, `max_decoded`, or the JPEG width limit under
+    every codec the server could use. This includes `image_budget = 0`.
+  - CACHE_FULL: the image does not fit the budget of §10.5 together with the document's other
+    images.
+  - UNAVAILABLE: the server could not capture or encode the image.
+  - DECODING_FAILED: the client reported `DECODE_FAILED` for the same pixels earlier in the
+    session.
+- Any other reason, `w = 0` or `h = 0` is a `PROTOCOL_VIOLATION`.
+- **Cost:** 32, as any object (§9.8).
+- **Pixel images are never omitted silently.** A server that does not send a pixel image it
+  would have drawn MUST send an `IMAGE_PLACEHOLDER` with the same header and destination.
+  Masks keep §9.9.2.
+
+#### 9.10.2 Drawing placeholders
+
+A client draws a placeholder in these cases:
+- for an `IMAGE_PLACEHOLDER`, with its reason;
+- for a `DRAW_IMAGE` it cannot draw, with a local reason:
+  - "Image unavailable": not held, and no refusal recorded;
+  - "Image cache full": registration refused (`CACHE_OVERFLOW`, `OUT_OF_MEMORY`), or no
+    memory to decode it now;
+  - "Image decoding failed": FAILED.
+
+Requirements:
+- It MUST paint the whole of `dest ∩ clip` opaquely.
+- It MUST show the English text of the reason:
+  - "Image too large";
+  - "Image cache full";
+  - "Image unavailable";
+  - "Image decoding failed".
+- It SHOULD repeat that text down the area, at fixed document-space intervals of at most 256
+  px, so that any visible part of a tall placeholder carries it. Positions fixed in viewport
+  space are wrong, because scrolled pixels would carry stale labels.
+- When the area is too small for the text, the fill and a border suffice.
+- Clipping, layers, interactive regions and scrolling are unaffected. Links over the area keep
+  working, because they are separate objects (§9.5).
 
 ## 10. Session messages
 
@@ -1087,18 +1358,61 @@ it replays the click in its engine and, if a navigation results, sends the new d
 and sends a new document. `BACK`: empty payload; session history back, ignored when there
 is no previous entry.
 
-### 10.5 Image cache
+### 10.5 Image budget
 
-The server manages the client's image cache:
+**Encoded resources are server-managed.** Let:
+- U = Σ `encoded_cost` over the registered images (every state);
+- the **paintable documents** be the last document that ended with `END_DOCUMENT`, and, while
+  one is being sent, the document after its `BEGIN_DOCUMENT`;
+- D = the largest `decoded_cost` among the registered non-RAW images referred to by a
+  paintable document. D = 0 when there are none.
 
-- The sum of `image_cost` over registered images MUST NOT exceed `image_cache`. The server
-  frees images with `FREE_IMAGE` before registering more.
-- The client MUST keep every image until it is freed and MUST NOT evict on its own.
-- If a `REGISTER_IMAGE` would exceed the budget, the client MUST refuse it: it does not
-  store the image, sends `CLIENT_ERROR CACHE_OVERFLOW` (non-fatal, subject = image_id),
-  ignores that image's `IMAGE_DATA` and draws a placeholder wherever it is used. If
-  allocation fails within the budget, it does the same with `OUT_OF_MEMORY`. The server
-  MUST then consider the image not registered.
+Server obligations:
+- At every point of the stream, the server MUST keep **U ≤ A − max(R, D)**, and at most
+  `max_images` images registered. It MUST respect `max_encoded` and `max_decoded`
+  (§9.4.2).
+- It frees images with `FREE_IMAGE` to make room.
+- It MUST NOT free an image that the document being sent has referred to, or will refer to.
+- Outside a document, it MUST NOT free an image that the last document refers to, except to
+  make room for the next document after its `BEGIN_DOCUMENT`.
+- An image it cannot fit under these rules is not sent. It sends an `IMAGE_PLACEHOLDER`
+  (TOO_LARGE or CACHE_FULL) instead (§9.10.1).
+
+**Document transitions.** While a new document is being sent, the client may still paint the
+previous one (§9.1):
+- Both documents' images count in U, and both documents' images count in D.
+- To make room, the server may free images that only the previous document refers to. The
+  client then draws them as "Image unavailable" until `END_DOCUMENT`. This is the bounded
+  fallback: the previous document stays paintable, never above the budget, with its freed
+  images shown as placeholders.
+- Cancellation (`STOP`) and load failures end the document with `END_DOCUMENT` as usual
+  (§10.7). The same rules apply.
+- If the connection closes, the session's images are gone (§6.5).
+
+**Client obligations:**
+- The client MUST keep every encoded resource until it is freed. It MUST NOT evict one on its
+  own.
+- Decoded copies are the client's own. It MAY discard them at any time.
+- At every point, it MUST keep (encoded resources held) + (decoded copies held) ≤ A, in cost
+  units. In particular, before it stores the encoded form of a new registration, it discards
+  decoded copies as needed. The server's rule leaves room for max(R, D) of decoded copies, so
+  any one image of a paintable document can be decoded when the client has discarded every
+  other copy.
+- Decoding workspace is outside A. A client accounts for it separately, and SHOULD bound it
+  independently of the image size.
+- **Refusal.** If a `REGISTER_IMAGE` would make U exceed A − R, or exceed `max_images`, the
+  client MUST refuse it:
+  - it does not store the image;
+  - it sends `CLIENT_ERROR CACHE_OVERFLOW` (non-fatal, subject = `image_id`);
+  - it ignores that image's `IMAGE_DATA`;
+  - it draws "Image cache full" wherever the image is used.
+
+  If allocating the encoded form fails, it does the same with `OUT_OF_MEMORY`.
+- **After a refusal.** The server MUST consider the refused image not registered. It MAY
+  register the id again.
+- **Decoding memory.** When the client lacks the memory to decode an AVAILABLE image at the
+  time it needs it, it draws "Image cache full", and MAY send `CLIENT_ERROR DECODE_NO_MEMORY`
+  (at most once per image per document revision). The image stays registered and AVAILABLE.
 - A new session starts with an empty cache on both sides.
 
 ### 10.6 ERROR (`0x0204`, S → C) and CLIENT_ERROR (`0x0106`, C → S)
@@ -1124,6 +1438,8 @@ The server manages the client's image cache:
 | 9 | UNSUPPORTED_MESSAGE | both | yes; subject = opcode |
 | 10 | DOCUMENT_OVERFLOW | client | no; subject = revision |
 | 11 | OUT_OF_MEMORY | client | no; subject = image_id or revision |
+| 12 | DECODE_FAILED | client | no; subject = image_id; the image is FAILED (§9.4.3) |
+| 13 | DECODE_NO_MEMORY | client | no; subject = image_id; the image stays AVAILABLE (§10.5) |
 
 A non-fatal `ERROR` MUST NOT appear inside a document. Receivers MUST handle unknown codes
 according to `fatal`.
@@ -1422,9 +1738,11 @@ A receiver MUST compute these without overflow: in 64-bit arithmetic, or with ch
 
 | Quantity | Check |
 |---|---|
-| `stride × height` (every format) | equal to `data_size`. A product above 2³² − 1 cannot be equal, so it is a `PROTOCOL_VIOLATION` (RGB888 can exceed 32 bits) |
-| sum of `IMAGE_DATA` offsets and lengths | within `data_size`, computed without wrapping |
-| `64 + data_size` and the running cache total | compared with `image_cache` without wrapping; an overflow means the budget is exceeded |
+| `stride × height` (every format) | equal to `decoded_size`. A product above 2³² − 1 cannot be equal, so it is a `PROTOCOL_VIOLATION` (RGB888 can exceed 32 bits) |
+| sum of `IMAGE_DATA` offsets and lengths | within `encoded_size`, computed without wrapping |
+| `64 + encoded_size`, `64 + decoded_size`, the running total U and U + a new cost, `A − R`, `A − max(R, D)` | without wrapping; an overflow means the limit is exceeded |
+| JPEG segment lengths and the walk position (§4.6.1) | within `encoded_size`, without wrapping |
+| decoder output position | never past `decoded_size`; JPEG rows ≤ `height`, each exactly `width` samples |
 | `dest.x + dest.w`, `dest.y + dest.h` (`DRAW_MASK`) | within the `fx` range (§9.9.3) |
 | device coordinates `x0 + i`, `y0 + j` (`DRAW_MASK`) | computed in at least 32 bits; pixels outside the painted area are clipped, never wrapped |
 | `SCROLL_TO` x, y | ≥ 0; clamping (§10.9) is done after validation |
@@ -1451,3 +1769,15 @@ An implementation that supports masks meets the following:
   satisfy §9.9. Its choice of when to use them is free (§9.9.7).
 
 Vectors 45–58 cover the decoder's part.
+
+### 11.4 Image codecs and placeholders
+
+An implementation of 0.4 meets the following:
+- **its decoder** validates §4.4–§4.6.1, §9.4.2 steps 1–3, §9.10.1 and §11.1, and keeps the
+  states of §9.4.1. Vectors give, for DEFLATE images, the SHA-256 of the decoded form, since
+  decoding is exact. For JPEG they test structure only.
+- **a client** decodes within §4.5 and §4.6.2–§4.6.4, converts by §4.7, keeps §10.5, and
+  draws placeholders by §9.10.2. JPEG pixels are tested by a codec test corpus, against the
+  tolerance of §4.6.4.
+- **a server** sends only the combinations of §4.4, keeps §10.5, and never omits a pixel
+  image without an `IMAGE_PLACEHOLDER`.
