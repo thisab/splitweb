@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) implemented 2026-12-09, host-validated, physical validation prepared, awaiting review; 0.x-M3 (server, hardware) not authorized |
+| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) implemented and host-validated 2026-12-09, accepted; physical validation passed at 24 bits, 16 bits and 256 colours pending; 0.x-M3 (server, hardware) not authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -508,8 +508,9 @@ Acceptance:
 
 #### 0.x-M2: Win32 rendering and display-dependent negotiation
 
-**Status: implemented 2026-12-09 (D-117), validated on the host; physical validation
-prepared, not run; awaiting review.** Protocol unchanged (0.3).
+**Status: implemented 2026-12-09 (D-117); host validation accepted 2026-12-09. Physical
+validation at 24 bits passed on the Pentium 233 (TM and TR, `docs/BENCHMARKS.md`); 16 bits
+and 256 colours pending the operator's display changes.** Protocol unchanged (0.3).
 
 Implemented (`docs/clients/win32.md`, "Coverage masks"):
 - a DIB-section band in the display's own format (5-5-5, 5-6-5, 24-bit BGR, 32-bit

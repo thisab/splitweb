@@ -1699,3 +1699,40 @@ Prepared for the physical validation, each job one short W9xRunner run on the Pe
   bits, 2 280 at 16 bits, against 2 275 and 1 500 for the empty band).
 - **TR** (`TR.TXT`) with the DIB-section band: compared with the 2.5e 16-bit record above
   (14 of 14 compares, 56.1 ms per full repaint, 35.2 ms per 300-row scroll).
+
+### Physical validation at 24 bits per pixel, Pentium 233, Windows 98 Lite, 2026-12-09
+
+Target checked first with `SYSINFO.EXE`: Intel family 5 model 4, 65 020 KB, Windows
+4.10.2222 "A", 1024x768 at 24 bits per pixel, no palette device. Client 0.3-M2, SHA-256
+`d4fcd3af3ff43ce8…`, 181 248 bytes. Two jobs, log only, no screenshots; the screen could be
+read back, so every compare was against the real screen. Both `RESULT: ok`, 0 errors.
+
+Band: 24-bit BGR DIB section, 1024x341 (1 047 552 bytes, cap 1 MiB); masks detected from
+the probe pixels; features 9 and 10 offered.
+
+**TM** (41.9 s; S10 at 640x400):
+
+| Check | Result |
+|---|---|
+| `mask selftest` | 150 cases, 37 800 pixels: 0 wrong, worst level error 0, 0 changed outside the clip, parts = whole |
+| `mask verify`, each mask against the paint just before it | sy 0: 10 mask parts, 126 453 pixels (4 over earlier masks); sy 37 (under the fixed header): 9, 139 402 (4); sy 250: 4, 106 400 (2); sy 640: 2, 8 800; sy 1100: 119 glyph masks, 17 544; panned 160: 95, 11 280; after `mask display`: 10, 126 453 (4). Every run: 0 wrong, worst level error 0, 0 changed outside masks |
+| Full coverage | equal to the band's solid fill of the colour in every checked pixel (part of the checks above) |
+| Window against rendering | 6 compares identical (masks, scrolled, panned, rects, after the display-change path) |
+| Full repaint, S10 top | 102.1 ms without masks, 134.9 ms with them (10 masks, 126 453 mask pixels visible), 2 bands |
+| Band transfer, 640x400 viewport (2 band copies) | DIB-section band 47.4 ms, compatible bitmap of the same size 47.6 ms |
+| Scrolling, 300 rows | 62.4 ms per scroll (copy) |
+| Document without masks | none drawn (`mask expect none`) |
+| `mask display` (`WM_DISPLAYCHANGE` path, no real change) | band, palette and mask state made again; same format detected |
+| Memory | 5 open/release cycles: heap live 0 before and after, committed 584 KiB unchanged, GDI objects 6 live; at exit heap 0, GDI 0 (peak 7). Heap peak 2.7 MB is `mask verify`'s band copies (test mode) |
+
+**TR** (14.0 s; ordinary rendering with the DIB band): 13 of 13 compares identical
+(rectangles, text, RGB555, PAL8 and RGB888 images, layers, the page scrolled and panned,
+after address-bar navigation); broken stream as expected; page full repaint 92.0 ms,
+300-row scroll 56.9 ms; heap live 0 and GDI objects 0 at exit (peak 17, 155 created).
+
+Comparison: the earlier TR record is at 16 bits (56.1 ms repaint, 35.2 ms scroll) and is
+not an equivalent workload at 24 bits. The transfer comparison above is made in the same
+run: copying the DIB-section band costs the same as copying a compatible bitmap. Masks
+add about 33 ms to a full repaint of S10's top, about 0.26 µs per visible mask pixel.
+Not covered: 16 bits and 256 colours (after the operator changes the display), a real
+mode change, Windows 95.
