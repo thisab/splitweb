@@ -1024,6 +1024,13 @@ registered.
    - a codec other than RAW with `decoded_cost > max_decoded`.
 
    Then come the budget and allocation checks of §10.5. They refuse non-fatally.
+
+   **Violation or refusal.** The two outcomes do not overlap. A registration that fails a
+   step 1 check is a `PROTOCOL_VIOLATION`: it is never refused, no `CLIENT_ERROR` is sent
+   for it, and no refusal is recorded. Only a registration that passes every step 1 check
+   can be refused (§10.5). Registration is atomic: when it is refused, or an allocation for
+   it fails, the client keeps nothing of the image except the refusal record (§10.5) and the
+   highest id (§9.4.5). `width` or `height` 0 is a violation for every format and codec.
 2. **At `IMAGE_DATA`.** For a registered image, it MUST be RECEIVING, and the chunk starts
    where the previous one ended and ends within `encoded_size`. A chunk for an image that is
    no longer RECEIVING is a `PROTOCOL_VIOLATION`. For an id that is not registered, see
@@ -1074,10 +1081,21 @@ protocol error: it is handled as §10.5 says.
   - The same messages for an id above that highest id are a `PROTOCOL_VIOLATION`.
   - A server MUST NOT send `IMAGE_DATA` or `FREE_IMAGE` for an image that it freed, or that it
     knows was refused.
-- **Drawing an id that is not held.** A `DRAW_IMAGE` that names such an id draws "Image cache
-  full" if the client recorded a refusal for it, and "Image unavailable" otherwise (§9.10.2).
-  The server never refers to an image it has freed (§10.5), so in a document that is still
-  arriving this only happens for refused images.
+  - Ignoring is the whole of the client's behaviour: no state changes and no `CLIENT_ERROR`
+    is sent. A client that has forgotten a refusal (its record is bounded, §10.5) cannot
+    tell a refused id from a freed one, and treats both alike.
+- **Id 0.** `image_id` 0 is never registered. In `REGISTER_IMAGE`, `IMAGE_DATA` and
+  `FREE_IMAGE` it is a `PROTOCOL_VIOLATION`. A `DRAW_IMAGE` or `DRAW_MASK` that names it names
+  an id that is not held.
+- **Drawing an id that is not held.** This is never a `PROTOCOL_VIOLATION` for the client,
+  which cannot always tell a freed id from a refused one.
+  - A `DRAW_IMAGE` that names such an id draws "Image cache full" if the client recorded a
+    refusal for it, and "Image unavailable" otherwise (§9.10.2).
+  - A `DRAW_MASK` draws nothing (§9.9.2).
+  - The server MUST NOT refer to an image it has freed (§10.5), so in a document that is still
+    arriving this only happens for refused images. A checker that sees the whole stream
+    reports a reference to a freed id as a server error; the previous document's references
+    to images freed during a transition (§10.5) are not references made after the free.
 
 ### 9.5 Interactive regions
 
@@ -1465,6 +1483,23 @@ previous one (§9.1):
   time it needs it, it draws "Image cache full", and MAY send `CLIENT_ERROR DECODE_NO_MEMORY`
   (at most once per image per document revision). The image stays registered and AVAILABLE.
 - A new session starts with an empty cache on both sides.
+
+**Enforcement points.** The budget has two parts, checked at different times:
+- **The storage ceiling A is enforced by the client before every allocation**, at every point
+  of the session. The refusal test (U + `encoded_cost` ≤ A − R, and the image count) runs at
+  each `REGISTER_IMAGE`, before anything is stored, and accounts for the whole
+  `encoded_size`: `IMAGE_DATA` never makes U grow. Every other allocation for images (decoded
+  copies, decoding output) is checked against A, after discarding decoded copies, before it
+  is made; if it would not fit, the client does not make it. This guarantee does not depend
+  on the server keeping its own obligations, and never waits for the end of a document.
+- **The decode reserve rule U ≤ A − max(R, D) is the server's obligation.** D depends on the
+  images that the paintable documents refer to, and the references of the document being
+  sent are known only when it ends. A checker that sees the whole stream therefore evaluates
+  this rule at `END_DOCUMENT`, over every point of the document, and again while an excess
+  carried into the next document lasts. A client does not evaluate it. If the server breaks
+  it, the client still keeps within A: it may lack the memory to decode an image, and then
+  handles it as "Decoding memory" above says.
+- End-of-document checks never replace the client's checks before each allocation.
 
 ### 10.6 ERROR (`0x0204`, S → C) and CLIENT_ERROR (`0x0106`, C → S)
 

@@ -4569,3 +4569,33 @@ Refined on acceptance:
 - miniz. The fallback for inflate.
 
 **Rationale.** D-120 and D-121: mature, small, C89 and boundable implementations.
+
+## D-130 · 2026-12-09 · Protocol 0.4: client checks, server obligations and budget enforcement points
+
+**Status.** Accepted 2026-12-09 (interpretations from C2a, accepted with C2a); normative text in
+`docs/PROTOCOL.md` §9.4.2, §9.4.5 and §10.5. No wire change; the version stays 0.4.
+
+**Decision.**
+- A registration that fails a §9.4.2 step 1 check is a violation and is never refused. Only a
+  valid registration can be refused. Registration is atomic: after a refusal or an allocation
+  failure only the refusal record and the highest id remain. Zero width or height is always a
+  violation; id 0 is a violation in `REGISTER_IMAGE`, `IMAGE_DATA` and `FREE_IMAGE`.
+- `IMAGE_DATA` and `FREE_IMAGE` for an id not registered and not above the highest id are
+  ignored by the client without any answer. A reference to an id that is not held is never a
+  client-side violation; a reference to a freed id is a server error that only a whole-stream
+  checker reports.
+- Two enforcement points: the storage ceiling A is checked by the client before every
+  allocation (the refusal test at registration covers the whole `encoded_size`); the decode
+  reserve rule U ≤ A − max(R, D) is a server obligation that a checker evaluates at
+  `END_DOCUMENT`, when the document's references are known. The client never evaluates it and
+  never relies on it for allocation safety.
+
+**Alternatives.**
+- Leaving these rules in vector comments and the reference checker only. Rejected: they are
+  externally observable behaviour, which an independent implementation must be able to read in
+  the specification.
+- Having the client evaluate the D rule. Rejected: it needs every reference of the document,
+  and the client's own checks already keep it within A.
+
+**Rationale.** Makes the C2a interpretations normative before libsplitweb implements them
+(C2b), and separates allocation safety from server conformance checks.
