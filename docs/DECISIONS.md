@@ -4113,3 +4113,115 @@ engine and the driver (not observable without screen read-back). The 8-bit TP sc
 observation (+24 %, 47.2 against 37.9 ms, single sample) is deferred to the 2.5d
 performance investigation, with the 16-bit regression and the display-driver acceleration
 item. The 2.5e manual palette acceptance remains pending and separate.
+
+## D-118 · 2026-12-09 · Pre-release corrections before the public release, and their order
+
+**Context.** The manual browsing triage of client 0.3-M2 (`docs/BENCHMARKS.md`, "Manual
+browsing triage, client 0.3-M2, 2026-12-09") found server stalls without deadlines, image
+bytes that dominate the wire size, and a decoded-image cache too small for common images.
+Checkpoint 0.x-M2 is accepted and a public binary release was being considered.
+
+**Decision.**
+- The public binary release is postponed until the checkpoints below are complete and
+  physically validated. Each checkpoint stops for review before the next starts.
+  - A: server correctness and responsiveness (P1 font mapping, P2 deadlines, cancellation
+    and observability, P3 capture consistency, P4 HTTP diagnostics).
+  - B: client corrections (P5, P9, a persistent unencrypted-connection indicator in place of
+    the title prefix) and the adaptive decoded-image cache (D-119).
+  - C: protocol 0.4, compressed image transport (D-120).
+  - D: integration and validation at 0.4.
+  - E: public release, after final acceptance. Nothing is published, tagged or pushed
+    without explicit authorization.
+- 0.x-M2 stays accepted. 0.x-M3 is not started.
+- Deferred and kept separate: 0.x-M3 server mask generation; mask workload
+  characterization; DDB/DIB adaptive rendering; driver acceleration comparison; MMX and
+  other accelerated implementations; compressed resource caching and on-demand image
+  tiles; verification-page handling (P7); oversized-image downscaling and other fallback
+  policies (P6) beyond the adaptive budget.
+- Resources that still cannot fit are handled safely and reported clearly.
+
+**Alternatives.**
+- Release 0.3-M2 now with known limitations. Rejected: raw image transport and a fixed
+  3 MiB cache make common pages unusable, for example a 12.5 MB infographic and about
+  2.5 MB per NVIDIA page on the wire.
+- Start 0.x-M3 first. Rejected: masks do not address these defects.
+
+**Rationale.** The findings of the triage; the checkpoint plan is in `docs/ROADMAP.md`
+("Pre-release corrections and protocol 0.4").
+
+## D-119 · 2026-12-09 · Adaptive decoded-image cache in the Win32 client
+
+**Context.** The client's decoded-image cache has a fixed profile of 3 MiB. The G1
+infographic (964x6 472) is 12 478 016 bytes as RGB555 and is dropped. The Pentium 233 test
+machine has about 23 MB available during tests (`docs/BENCHMARKS.md`), and the server
+already honours the cache budget advertised in `LIMITS`. This entry records the principles;
+the implementation details are recorded at checkpoint B.
+
+**Decision.**
+- The maximum decoded-image cache budget is up to 30 % of the physical RAM recognized by
+  the operating system, further limited by the memory currently available, the client's
+  other allocations and the needs of the operating system. A configurable manual limit
+  remains.
+- The budget is a ceiling: it is neither reserved nor allocated at start.
+- Accounting stays strict and separate for decoded resources, documents, rendering buffers,
+  network buffers and decoder workspace. Allocations stay bounded and allocation failure
+  stays graceful.
+- The effective budget is sent to the server in `LIMITS` `image_cache`.
+- Low-memory configurations and the 486/387 baseline remain supported. Existing memory
+  profiles and protocol limits are reconciled with the policy; no safety limit is removed
+  silently.
+- Images are not downscaled unconditionally.
+
+**Alternatives.**
+- Keep the fixed 3 MiB profile. Rejected: it drops common large images such as the G1
+  infographic (12 478 016 bytes as RGB555).
+- Downscale oversized images on the server. Deferred (P6).
+
+**Rationale.** With about 23 MB available on the 64 MiB Pentium 233, a larger ceiling is
+usable, and the server already honours the advertised budget.
+
+## D-120 · 2026-12-09 · Protocol 0.4: compressed image transport
+
+**Context.** Wire sizes measured in the triage (`docs/BENCHMARKS.md`) are 2.5 MB for the
+NVIDIA page, 3.0 MB for the G1 article and 2.1 MB for the Microsoft page, mostly image
+bytes, over slow legacy links. This entry records the principles; the wire format is
+specified at checkpoint C, in `docs/PROTOCOL.md` and `protocol/vectors/` before code.
+
+**Decision.**
+- The experimental protocol advances to 0.4 under the exact-version policy (D-114), with
+  no compatibility with 0.3.
+- Initial transport codecs: JPEG baseline (photographic and continuous-tone images),
+  DEFLATE (lossless bitmaps and masks) and RAW (fallback when compression is unsuitable or
+  gains nothing).
+- The protocol separates the transport codec, the decoded pixel format, the encoded size,
+  the decoded size, the dimensions, and the codec capabilities and negotiation. RGB555,
+  PAL8, MASK1 and MASK2 stay decoded formats. JPEG is never used for masks or for resources
+  that need exact pixels. The deterministic conversion to the negotiated decoded format,
+  including palette handling, is specified.
+- Cache accounting uses the decoded cost, never the wire size.
+- Decoders validate dimensions, declared sizes and budgets before allocating, and reject
+  malformed, truncated, oversized and inconsistent data. They guard against overflow,
+  excessive decoder allocations and decompression bombs; decode incrementally into the
+  final allocation where practical; avoid holding the full-size compressed data, an RGB888
+  image and the decoded image at the same time; and bound their workspace independently of
+  the image size where possible. Fragmented-message handling and the resource lifecycle are
+  kept; a failed or incomplete resource is never drawable.
+- Server policy: JPEG for photographic images at a documented initial quality; lossless
+  coding for text-heavy images, diagrams, infographics and masks; RAW when compression does
+  not help. Rendered appearance, dimensions, clipping and CSS effects are preserved.
+  Passthrough of the original JPEG is optional and only with established equivalence.
+  Encoded bytes, decoded bytes, codec, ratio and encoding time are recorded.
+- Mature existing C libraries with compatible licences are used, with OpenWatcom,
+  portability, memory and 486/387 use verified. No codec is written from scratch.
+  Alternative codecs and accelerated implementations come later.
+
+**Alternatives.**
+- Keep raw transport. Rejected as the normal representation.
+- A broad codec study first. Rejected: JPEG and DEFLATE are mature and sufficient as a
+  start.
+- A single lossless codec only. Rejected: photographs compress poorly without loss.
+- Write own codecs. Rejected for risk and effort; D-037 allows using libraries, and copying
+  source only after a licence check.
+
+**Rationale.** The measured wire sizes are dominated by raw image bytes; compression
+addresses them while keeping the decoded formats and the cache accounting unchanged.

@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) accepted and closed 2026-12-09 after host validation and physical validation at 24 and 16 bits and at 256 colours on the Pentium 233 (16-bit regression of ordinary rendering accepted as a temporary limitation); 0.x-M3 (server, hardware) not authorized |
+| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) accepted and closed 2026-12-09 after host validation and physical validation at 24 and 16 bits and at 256 colours on the Pentium 233 (16-bit regression of ordinary rendering accepted as a temporary limitation); 0.x-M3 (server, hardware) not authorized. Pre-release checkpoints A to E approved 2026-12-09 (below, D-118); protocol 0.4 (compressed images) planned |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -716,6 +716,93 @@ Acceptance:
 - A visual comparison with Chromium.
 - One short hardware job.
 
+## Pre-release corrections and protocol 0.4 (checkpoints A to E)
+
+**Status: approved 2026-12-09 (D-118 to D-120).** A is authorized and in progress; B to E
+are authorized in that order, each stopped for review (A is stopped for review before B
+starts). The public binary release is postponed until A to D are complete and physically
+validated. 0.x-M3 (server mask extraction) is not started. The findings are in
+`BENCHMARKS.md` ("Manual browsing triage, client 0.3-M2, 2026-12-09"); the item numbers
+P1 to P9 are those of the backlog entry of that name.
+
+### A: server correctness and responsiveness (P1 to P4)
+
+- **P1, font mapping.** Computed-style reads are separated from font-mapping writes; the
+  mapping semantics are unchanged, including inherited styles. Regression tests; validated
+  on the NVIDIA page and the existing workloads.
+- **P2, deadlines, cancellation, observability.** Bounded waits for in-page operations and
+  an overall navigation deadline. STOP and a later navigation abandon stalled processing,
+  not only network connections. Cancelled work never publishes a document. The start and
+  completion of expensive stages are logged. Session isolation, the Chromium sandbox and
+  the network guard are preserved.
+- **P3, capture consistency.** Relevant layout changes between the layout snapshot and the
+  bitmap captures are detected; at most one bounded recapture; no unbounded retries and no
+  inconsistent document published silently.
+- **P4, HTTP diagnostics.** The main document's status and redirect chain are logged.
+  Upstream HTTP responses are distinguished from network failures and internal server
+  errors. An HTTP 200 is not by itself evidence of page content.
+
+Acceptance: host validation; each correction committed separately.
+
+### B: client corrections and adaptive memory budget
+
+- **P5.** The window title is set after the effective-URL update.
+- **Transport indicator.** No persistent "DEVELOPMENT PLAINTEXT" title prefix. Instead, a
+  persistent unencrypted-connection indicator in the status area, independent of transient
+  loading messages, so that upstream HTTPS is not mistaken for an encrypted Splitweb
+  transport.
+- **P9.** The mask-capability log line is written at startup.
+- **Adaptive decoded-image cache** (D-119), advertised to the server in `LIMITS`. The
+  motivating workload is the G1 infographic (964x6 472): it fits at its original resolution
+  on the 64 MiB Pentium 233 when memory allows, with no unconditional downscaling.
+
+### C: protocol 0.4, compressed image transport
+
+Principles in D-120; the wire format is specified at this checkpoint, in `PROTOCOL.md` and
+`protocol/vectors/` before code.
+- Transport codecs: JPEG baseline, DEFLATE and RAW.
+- Mature existing C implementations with compatible licences, chosen and recorded in
+  `THIRD_PARTY.md` at C, with OpenWatcom, portability, memory and 486/387 use verified. No
+  codec is written from scratch and no extensive codec study comes first.
+
+### D: integration and validation at 0.4
+
+Integration across the specification, libsplitweb, the Python reference, the synthetic and
+browsing servers, the Win32 client, the vectors, and the differential and diagnostic tools.
+Validation:
+- codec negotiation;
+- exact lossless decoding;
+- JPEG against an independent reference decoder, with documented tolerances;
+- fragmented encoded resources;
+- malformed input and budget enforcement;
+- existing navigation, scrolling, downloads, masks and palette behaviour;
+- cross-endian runs, memory and GDI accounting, 486/387 instructions;
+- compression ratios on real resources and end-to-end performance.
+
+Bounded Pentium 233 jobs are prepared and run only after separate authorization.
+
+### E: public release
+
+After host and physical validation and final acceptance:
+- documentation updated (README, RUNNING, PROTOCOL, ARCHITECTURE, SECURITY, BENCHMARKS,
+  ROADMAP, client documents);
+- `THIRD_PARTY.md` with the codec licences;
+- a public package with the exact physically validated executable, with no
+  `scene.invalid/page` home (P8), a sanitized example configuration and instructions;
+- SHA-256 of the executable and of the package;
+- release notes: 0.4 compatibility, compression, memory policy, supported hardware, known
+  limitations.
+
+Nothing is published, tagged or pushed without explicit authorization.
+
+### Deferred (kept separate)
+
+0.x-M3 server mask generation; mask workload characterization; DDB/DIB adaptive rendering;
+driver acceleration comparison; MMX and other accelerated implementations; compressed
+resource caching and on-demand image tiles; verification-page handling (P7);
+oversized-image downscaling or other fallback policies (P6) beyond the adaptive budget.
+Resources that still cannot fit are handled safely and reported clearly.
+
 ## Milestone 2.6: security evaluation
 
 Decides the production secure channel (`SECURITY.md` §6, D-043, D-055). No cryptographic
@@ -806,44 +893,45 @@ Recorded for later; not scheduled in any milestone yet.
   selection and replacement of the whole address.
 
 These usability items stay deferred until the planned protocol and rendering work
-(0.x-S, 0.x-M1 and 0.x-M2 are complete; 0.x-M3 and milestone 2 phase 3 remain) is complete.
+(0.x-S, 0.x-M1 and 0.x-M2 are complete; the pre-release checkpoints A to E, 0.x-M3 and
+milestone 2 phase 3 remain) is complete.
 - **Graphical error pages** for websites that fail to load, with the browsing server.
 - **Menu organization** as the client gains settings and commands.
 - **Download throughput** evaluation, in milestone 2.5d.
-- **Manual browsing triage of 2026-12-09 (proposed corrections, not authorized)**; findings
-  in `BENCHMARKS.md` ("Manual browsing triage, client 0.3-M2, 2026-12-09"). All proposed,
-  not implemented:
-  - P1: font mapping in two phases (read every element's computed font and pseudo-elements
+- **Manual browsing triage of 2026-12-09 (P1 to P5, P8 and P9 authorized in checkpoints A, B and E; P6 and P7 deferred; see
+  "Pre-release corrections and protocol 0.4")**; findings
+  in `BENCHMARKS.md` ("Manual browsing triage, client 0.3-M2, 2026-12-09"). Descriptions as proposed:
+  - P1 (checkpoint A): font mapping in two phases (read every element's computed font and pseudo-elements
     first, then write all inline styles) with the same mapping results, plus an in-page time
     bound (stop mapping after a fixed time, leave the rest at its own font, count it in the
     log).
-  - P2: bounded in-page waits: `document.fonts.ready` raced against a short timeout (about
+  - P2 (A): bounded in-page waits: `document.fonts.ready` raced against a short timeout (about
     2 to 3 s; the mapped Liberation faces are local, so web fonts matter mainly for icon fonts
     and glyph bitmaps); a per-job deadline that ends the job with "showing what arrived" or
     an error page; each stage logged when it starts, with the job's progress, not only
     completed timings; STOP and new navigations checked between stages, and the mapping loop
     made interruptible by its time bound.
-  - P3: capture consistency: after the band screenshots, compare a cheap layout fingerprint
+  - P3 (A): capture consistency: after the band screenshots, compare a cheap layout fingerprint
     (document size, node count, positions of the captured boxes) with the snapshot; if it
     changed, take the snapshot again once, else log it.
-  - P4: main-document HTTP status and redirect chain in the server log; when the main
+  - P4 (A): main-document HTTP status and redirect chain in the server log; when the main
     document has an error status, keep showing it (it is what the site sent) and log it.
-  - P5: window title after the URL update: `after_input()` stores the effective URL before
+  - P5 (B): window title after the URL update: `after_input()` stores the effective URL before
     `sww_title()` (client change; needs a rebuilt and re-validated client).
-  - P6: images over the image cache budget: send a reduced-resolution bitmap that fits (the
+  - P6 (deferred): images over the image cache budget: send a reduced-resolution bitmap that fits (the
     client already stretches images; feature 3, IMAGE_STRETCH, is enabled), largest images
     reduced first, instead of dropping; when an image is still dropped, draw a visible
     marker instead of the bare placeholder background. Needs a design decision (quality
     against budget; interaction with the document budget).
-  - P7: verification pages: detect a challenge response (for example HTTP 403 or 503 with a
+  - P7 (deferred): verification pages: detect a challenge response (for example HTTP 403 or 503 with a
     challenge marker) and say so in the status and log; never bypass verification and never
     change the user agent to evade checks. IPv6: a documentation note that sites with
     IPv6-only subresources need IPv6 connectivity on the server host; the network guard could
     also try further allowed addresses of a host when the first connect fails (robustness
     only).
-  - P8: release package: the public package's INI has no `home` (empty start) or a neutral,
+  - P8 (E): release package: the public package's INI has no `home` (empty start) or a neutral,
     user-chosen home; never `scene.invalid/page`.
-  - P9: cosmetic: log the `masks:` line after palette activation (client).
+  - P9 (B): cosmetic: log the `masks:` line after palette activation (client).
 
 ## Milestone 5: measurements
 
