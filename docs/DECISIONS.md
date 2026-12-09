@@ -2222,7 +2222,8 @@ legible page is a separate need, met by one small fixture.
   connection, with an error in the status strip; there is no fallback. The plaintext code
   is compiled into the one executable rather than behind a build option, and in network
   mode the window title and status strip always say "development plaintext (not
-  encrypted)". The server must be started with `--plaintext` too, so the channel is
+  encrypted)". (Amended by D-123: a permanent "Unencrypted connection"
+  indicator beside the status strip replaces the title prefix.) The server must be started with `--plaintext` too, so the channel is
   enabled explicitly at both ends.
 - **Winsock 1.1, loaded at run time.** `WSOCK32.DLL` is loaded with `LoadLibraryA` in
   network mode only, and 14 Windows Sockets 1.1 functions are resolved with
@@ -4386,3 +4387,39 @@ the renderer is the only way to interrupt a synchronous call from outside its th
 Resizing the viewport for band screenshots can change a page's layout, so the fingerprint
 check keeps text and bitmaps consistent. Logging the status and outcome separates upstream
 pages from Splitweb faults. Measurements are in `docs/BENCHMARKS.md` ("Checkpoint A").
+
+## D-123 · 2026-12-09 · Client: window title from the shown document, permanent connection indicator, capability log (checkpoint B)
+
+**Context.** The manual triage found that a document with an empty title left the previous
+page's address in the window title (P5): `after_input()` composed the title before storing
+the effective URL. In network mode the title also carried a "[DEVELOPMENT PLAINTEXT]"
+prefix, which pushed the page's name aside, and the status strip's plaintext notice was
+replaced by the next loading message. The start-up `masks:` line was written before the
+palette was set up and said "offered: none" at 256 colours (P9).
+
+**Decision.**
+- The window title names the shown document: its title, else its own URL as the server
+  announced it, else the address requested; it is composed after the effective URL is
+  stored. The composition lives in the portable `uitext.c`, host-tested.
+- The title carries no transport words. A separate, permanent indicator beside the status
+  strip reads "Unencrypted connection" in network mode with the development plaintext
+  transport, and is hidden otherwise. Status messages and link texts are written to the
+  status strip only and never replace it. The indicator describes the connection between
+  the client and the Splitweb server, not the website's: an `https://` address in the
+  address bar means only that the server fetched the page over HTTPS. Local fixture mode
+  keeps its "[LOCAL FIXTURE]" title prefix. The transport security policy is unchanged.
+- The `masks:` start-up line states the band format only; a second line, written after
+  the palette is set up (and naming whether it is active), states what the renderer
+  supports. The HELLO log lists the features offered and the HELLO_ACK log the features
+  enabled, by name.
+
+**Alternatives.** A title prefix kept alongside the indicator (redundant, and it hides the
+page's name in the task bar); a segment of the status strip's own text (overwritten by every
+message and link text); an icon (needs resources and a legend, and is less clear on 16-colour
+and 256-colour displays).
+
+**Rationale.** A separate control is the simplest way to keep the notice visible whatever the
+status strip shows, and the static-edge style available since Windows 95 sets it apart
+without a new resource. Taking the title from the shown document removes the ordering
+dependency instead of relying on the order of the updates.
+

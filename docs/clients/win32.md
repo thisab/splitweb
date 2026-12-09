@@ -352,6 +352,15 @@ server or port, leaves the client without a connection: the title and status str
 why and point to Settings, Connection. Nothing falls back to another transport or
 endpoint.
 
+**Window title and connection indicator (D-123).** The window title names the shown
+document: its title, else its URL, else the address requested; it never carries the
+transport. In network mode with the development plaintext transport, a permanent
+indicator at the right of the status strip reads **Unencrypted connection**. It refers to
+the connection between the client and the Splitweb server, not to the website: a page
+fetched over `https://` is still carried unencrypted to the client. Loading messages,
+errors and link texts never replace it. In local fixture mode, or without a connection,
+it is hidden.
+
 **The server.** For development it is `tools/synthetic/server.py`, started with
 `--plaintext`. It listens on `127.0.0.1:8091` unless `--host` and `--port` say
 otherwise. Loopback is reachable from the same machine only: for a client on another

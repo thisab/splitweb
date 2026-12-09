@@ -759,6 +759,9 @@ The adaptive memory budget is no longer part of B; it moved to C (D-121).
 
 Acceptance: host validation of the client; the existing client checks unchanged.
 
+Status: implemented in 64c3674 (client 0.3-B, D-123), host validation passed; the hardware
+script `NT.TXT` is prepared, not run. Results: `BENCHMARKS.md`, "Checkpoint B".
+
 ### C: protocol 0.4, compression, two-level cache and memory budget
 
 Principles in D-120 and D-121; the wire format is specified at this checkpoint, in
@@ -939,6 +942,12 @@ Recorded for later; not scheduled in any milestone yet.
   - server processing-stage feedback, if it proves justified (needs a protocol change).
 - **Address-bar editing:** Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+L; convenient
   selection and replacement of the whole address.
+- **Checkpoint A follow-ups** (recorded 2026-12-09, server):
+  - capture consistency detection does not eliminate the underlying viewport-resize side
+    effects of band screenshots;
+  - layout fingerprints may not detect purely visual changes;
+  - watchdog process isolation must be validated again during future multi-session
+    testing.
 
 These usability items stay deferred until the planned protocol and rendering work
 (0.x-S, 0.x-M1 and 0.x-M2 are complete; the pre-release checkpoints A to E, 0.x-M3 and
@@ -965,7 +974,7 @@ milestone 2 phase 3 remain) is complete.
   - P4 (A): main-document HTTP status and redirect chain in the server log; when the main
     document has an error status, keep showing it (it is what the site sent) and log it.
   - P5 (B): window title after the URL update: `after_input()` stores the effective URL before
-    `sww_title()` (client change; needs a rebuilt and re-validated client).
+    `sww_title()` (client change; needs a rebuilt and re-validated client). Done in 64c3674.
   - P6 (deferred, as downscaling only; the visible placeholders for images that do not fit are
     part of checkpoint C, D-121): images over the image cache budget: send a reduced-resolution bitmap that fits (the
     client already stretches images; feature 3, IMAGE_STRETCH, is enabled), largest images
@@ -980,7 +989,8 @@ milestone 2 phase 3 remain) is complete.
     only).
   - P8 (E): release package: the public package's INI has no `home` (empty start) or a neutral,
     user-chosen home; never `scene.invalid/page`.
-  - P9 (B): cosmetic: log the `masks:` line after palette activation (client).
+  - P9 (B): cosmetic: log the `masks:` line after palette activation (client). Done in
+    64c3674 together with P5 (D-123).
 
 ## Milestone 5: measurements
 

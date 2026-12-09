@@ -2068,3 +2068,29 @@ with the sites and the network between runs.
 **Limits.** Text reflow that moves no replaced element and does not change the document size
 is not detected by the P3 fingerprint. The watchdog ends renderer processes only; a stage
 blocked outside the renderer is bounded by the deadline checks between stages.
+
+## Checkpoint B: client corrections (P5, transport indicator, P9), host validation, 2026-12-09
+
+Commit 64c3674 (client 0.3-B); decision D-123. Host checks only: no hardware run.
+
+**What changed.** The window title is taken from the shown document (title, else its URL,
+else the address requested) after the effective URL is stored (P5). The plaintext title
+prefix is replaced by a permanent "Unencrypted connection" indicator beside the status
+strip. The renderer's mask capabilities are logged after the palette is set up; HELLO
+logs the features offered and HELLO_ACK the features enabled (P9).
+
+**Host validation.**
+- `make check` with OpenWatcom: all host tests pass (new `test_uitext`: 32 checks, title
+  selection with empty titles and redirects, title texts, indicator, feature lists and
+  their bounds, under the sanitizers); `check_exe.py`: nothing beyond the 486 and 387
+  instruction sets. Executable 184 832 bytes.
+- The expectations of the hardware script `NT.TXT` were checked against the browsing
+  server on the host (scripted reference client, test pages on the test origin): the
+  documents announced for links, an empty-title page, two redirects, the site's 404 page,
+  the server's error page, Back, Back, Forward and Reload carry the URLs and titles the
+  script expects; 0 problems from the reference checker.
+
+**Not done.** `NT.TXT` (title, indicator, offered and enabled features in the log) has not
+run on hardware; the indicator's look has not been seen on a real display. Protocol 0.3 is
+unchanged.
+
