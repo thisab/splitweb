@@ -496,12 +496,12 @@ every `HELLO`.
   documents received. The script NF (`tests/gen_net.py`) drives the fixture
   `scene.invalid/sections` of the synthetic server.
 
-## Coverage masks (0.x-M2, implemented; physical validation pending)
+## Coverage masks (0.x-M2, implemented; validated on hardware at 24 and 16 bits, 256 colours pending)
 
 How this client meets `PROTOCOL.md` §9.9 (features 9 and 10; D-117). It is informative;
 the normative rules are in `PROTOCOL.md`. The design follows the mask study
 (`docs/m2/MASK_STUDY.md` §13–15, D-101 to D-105), except that MASK1 is also composed in
-software at 16, 24 and 32 bits (D-117). Validated on the host; not yet on hardware.
+software at 16, 24 and 32 bits (D-117). Validated on the host and, at 24 and 16 bits, on the Pentium 233; 256 colours not yet on hardware.
 
 ### Features listed in HELLO
 
@@ -571,8 +571,9 @@ It never reduces MASK2 to two levels. At 8 bits, palette changes follow the 2.5e
 
 With a DIB-section band, fills, text and images are drawn by GDI's DIB engine instead of
 the display driver. At 16 bits the two can map a colour to levels one apart (MASK_STUDY
-§14), so colours may differ by one level from builds before 0.x-M2. To be checked on
-hardware with TR at 16 bits.
+§14), so colours may differ by one level from builds before 0.x-M2. The TR run at 16 bits
+(2026-12-09) found full repaints 46 % slower than in 2.5e (`docs/BENCHMARKS.md`); a
+colour difference against the driver cannot be seen with shadow compares.
 
 ### Test mode
 

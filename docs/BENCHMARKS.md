@@ -1736,3 +1736,67 @@ run: copying the DIB-section band costs the same as copying a compatible bitmap.
 add about 33 ms to a full repaint of S10's top, about 0.26 µs per visible mask pixel.
 Not covered: 16 bits and 256 colours (after the operator changes the display), a real
 mode change, Windows 95.
+
+### Physical validation at 16 bits per pixel, Pentium 233, Windows 98 Lite, 2026-12-09
+
+Same package as the 24-bit run, unchanged: client 0.3-M2, SHA-256 `d4fcd3af3ff43ce8…`,
+182 784 bytes. Target checked from the client's own `info` lines (no separate `SYSINFO`
+job): Windows 4.10.2222 "A", 65 020 KiB physical, 1024x768 at 16 bits per pixel, no
+palette device, 96 dpi; the 24-bit run had identified the CPU (family 5 model 4). Probe
+pixels (red, green, blue, white) read back as words F800 07E0 001F FFFF: 16-bit 5-6-5.
+Band 1024x512 at 16 bits (one band per 640x400 viewport; two of 1024x341 at 24 bits);
+features MASKS and MASKS_2BPP offered; palette inactive (RGB). The screen could not be
+read back at 16 bits: compares were against the test-mode shadow (at 24 bits, against
+the screen).
+
+Two jobs, log only: TM 30.6 s, TR 11.3 s. Both exit 0, `RESULT: ok`, 0 errors, 0 checks
+skipped; heap live 0 and GDI objects live 0 at exit (TM peak 7, 15 created; TR peak 17,
+155 created).
+
+**TM:** `mask selftest` 150 cases, 37 800 pixels, 0 wrong; every `mask verify` exact;
+7 of 7 compares identical; the `mask display` path and 5 open/release cycles clean.
+
+| TM, µs | 16 bits | 24 bits |
+|---|---|---|
+| Paint, masks scene (`paint 1`) | 109 524 | 134 342 |
+| `paint 5`, masks off | 84 208 | 102 109 |
+| `paint 5`, masks on | 109 285 | 134 944 |
+| Mask cost, on minus off (computed) | 25 077 (29.8 %) | 32 835 (32.2 %) |
+| Paint, rectangles (no masks) | 57 465 | 80 546 |
+| `scrolltime`, 10×300 rows | 41 319 | 62 412 |
+| `mask blit 2` per viewport, DIB band | 31 740 | 47 356 |
+| `mask blit 2` per viewport, compatible bitmap | 11 | 47 645 |
+
+Masks drawn after the scroll sequence: 25 135 at 16 bits, 25 190 at 24 bits.
+
+**TR:** 13 of 13 compares identical; expected fatal-stream stop on the broken fixture.
+
+| TR, ordinary rendering, µs | Full repaint (`paint 3`) | `scrolltime` 10×300 |
+|---|---|---|
+| 2.5e, 16 bits | 56 073 | 35 159 |
+| 0.3-M2, 16 bits | 82 105 (+46.4 %, computed) | 43 246 (+23.0 %) |
+| 0.3-M2, 24 bits | 92 022 | 56 873 |
+
+Records drawn/culled: 29/60 in both 16-bit runs. The 2.5e record is the 16-bit TR run of
+2.5e (executable 897928c1, compatible-bitmap band).
+
+**Transfer against drawing.** `paint` is end to end (`InvalidateRect` + `UpdateWindow`,
+transfer included). `mask blit` times `BitBlt` of the whole viewport from the DIB band and
+from a compatible bitmap of the same size, with `GdiFlush` around each. At 24 bits both
+cost the same (47.4 and 47.6 ms per viewport): the driver copies either at the same rate.
+At 16 bits the DIB band costs 31.7 ms per viewport and the compatible bitmap 11 µs. The
+second figure is consistent with an accelerated blit from video memory that `GdiFlush`
+does not wait for, so it is a lower bound, not a transfer time; the driver's behaviour is
+not established. Computed: the 0.3-M2 16-bit full repaint minus the DIB transfer is
+50 365 µs, against 56 073 µs for the whole 2.5e repaint including its own transfer. The
++26.0 ms per full repaint at 16 bits is therefore of the order of the DIB band's
+transfer. Drawing alone cannot be compared exactly, because the compatible bitmap's own
+transfer time is not known. Scrolling grew less (+8.1 ms per 300-row scroll, computed); proportion alone does
+not explain it and it was not analysed further. Confounder: the 2.5e run had 7.9 MB of
+available physical memory (load 53 %), the M2 runs about 23 MB (38–39 %); this would slow
+the 2.5e run if anything.
+
+Not covered: a one-level colour difference between the DIB engine and the driver at 16
+bits (D-117) cannot be seen, because compares use the shadow, which also goes through the
+band; it needs screen read-back or an observer. Still open: 256 colours (after the
+operator changes the display), a real mode change, Windows 95 and the 486.

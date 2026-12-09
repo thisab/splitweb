@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) implemented and host-validated 2026-12-09, accepted; physical validation passed at 24 bits, 16 bits and 256 colours pending; 0.x-M3 (server, hardware) not authorized |
+| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) implemented and host-validated 2026-12-09, accepted; physical validation passed at 24 and 16 bits, 256 colours pending; 0.x-M3 (server, hardware) not authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -509,8 +509,8 @@ Acceptance:
 #### 0.x-M2: Win32 rendering and display-dependent negotiation
 
 **Status: implemented 2026-12-09 (D-117); host validation accepted 2026-12-09. Physical
-validation at 24 bits passed on the Pentium 233 (TM and TR, `docs/BENCHMARKS.md`); 16 bits
-and 256 colours pending the operator's display changes.** Protocol unchanged (0.3).
+validation at 24 and 16 bits passed on the Pentium 233 (TM and TR, `docs/BENCHMARKS.md`);
+256 colours pending the operator's display change.** Protocol unchanged (0.3).
 
 Implemented (`docs/clients/win32.md`, "Coverage masks"):
 - a DIB-section band in the display's own format (5-5-5, 5-6-5, 24-bit BGR, 32-bit
@@ -547,14 +547,18 @@ Host validation, 2026-12-09:
   features 2, 3, 9 and 10, and in a libsplitweb session (`sw_mem`) with nothing live
   after release.
 
-Physical validation, prepared, not run (each job only after approval, one short
-Pentium 233 job at a time, log only, about 0.4 MB copied):
+Physical validation (each job only after approval, one short Pentium 233 job at a
+time, log only, about 0.4 MB copied). TM and TR are done at 24 and 16 bits (2026-12-09);
+256 colours is pending:
 - **TM** (`TM.TXT`, S01 and S10): `mask selftest`, `mask verify` at several scroll and
   pan positions, paint time with and without masks, a document without masks, the
-  `WM_DISPLAYCHANGE` path, open/release cycles. At 24 bits now; at 16 bits and at 256
-  colours only after the operator sets the mode and confirms.
+  `WM_DISPLAYCHANGE` path, open/release cycles. Done at 24 and 16 bits; at 256 colours
+  only after the operator sets the mode and confirms.
 - **TR** (`TR.TXT`, S01–S06, S08, S09): the ordinary-rendering regression with the DIB
-  band, at 16 bits in particular, compared with the 2.5e record.
+  band, at 16 bits in particular, compared with the 2.5e record. Done at 24 and 16 bits.
+  At 16 bits an ordinary full repaint costs 46 % more than in 2.5e (82.1 against
+  56.1 ms), of the order of the DIB band's transfer to the screen (31.7 ms per
+  viewport); see `docs/BENCHMARKS.md`. To be reviewed before closing M2.
 - Not testable yet: reconnection end to end (no server enables masks before 0.x-M3); a
   real mode change during a session; Windows 95 and the 486.
 

@@ -4065,3 +4065,10 @@ depth, and MASK2 composed in software in a band of the display's own format.
 - the palette band and brushes at 256 colours, in the foreground and the background;
 - `WM_DISPLAYCHANGE` on a real mode change, and on Windows 95;
 - end-to-end reconnection, which needs a server that enables masks (0.x-M3).
+
+**Outcome, 2026-12-09.** Physical validation passed at 24 and 16 bits on the Pentium 233
+(exact verification, compares identical; `docs/BENCHMARKS.md`). At 16 bits the DIB band's
+transfer to the screen costs 31.7 ms per 640×400 viewport, where the compatible bitmap's
+copy is not measurable, and ordinary full repaints are 46 % slower than in 2.5e. The
+colour difference against the driver at 16 bits is not observable without screen
+read-back. 256 colours, a real mode change and Windows 95 remain open.
