@@ -285,7 +285,7 @@ is the cost of L1 holding a single copy at this size **[M]**.
 | zlib | **1.3.2** (17 Feb 2026), inflate subset: `inflate.c`, `inftrees.c`, `inffast.c`, `adler32.c`, `zutil.c` + headers | Zlib | current is 1.4 (4 Nov 2026) | 1.3.2 has ten months of deployment, and its 1.3.2 cycle still built tests as C89. The 1.4 inflate fixes concern `inflateGetDictionary`, `inflateSync`, `inflatePrime` and `inflateBack`, which the profile never calls (FDICT is refused, and a single `inflate` call runs on a complete buffer). The gz* CVE is outside the subset. Moving to 1.4 is reconsidered after its first maintenance release. |
 | IJG libjpeg | **9f** (14 Jan 2024), decompressor subset | IJG | current is release 10 (25 Jan 2026); upstream says more features are coming | 9f is the last and most widely deployed release of the stable 9 series; release 10 is new and still moving. |
 
-At vendoring (C2d), each archive is taken from its primary site (zlib.net, ijg.org/files),
+At vendoring (C2c), each archive is taken from its primary site (zlib.net, ijg.org/files),
 and its SHA-256 is recorded with the URL, version, the files kept and any local changes, in
 `third_party/<name>/PROVENANCE`. Notices are kept as they are.
 
@@ -408,13 +408,15 @@ finds a real conflict stops and reports it, and does not redesign.
 vectors (59–81); the refclient matches every expected `.txt`. C2b implemented and
 host-validated: libsplitweb decodes the 0.4 wire format and checks the session rules
 (structural validation of DEFLATE and JPEG images, accounting of the encoded cost, placeholders,
-refusals); decoding awaits C2c; the vectors compared without decoding are listed in D-131. Until
+refusals); decoding awaits C2d; the vectors compared without decoding are listed in D-131. Until
 C2 completes, components not yet migrated implement 0.3 against the frozen copies
 `libsplitweb/v03/`, `protocol/vectors-0.3/` and `refclient/v03/` (`PROTOCOL.md`, "0.4
-implementation status"). C2b was reviewed and accepted with corrections (D-131): reference tracking for frees of
-referenced images, filter and refusal-record changes, specified in
-`docs/c2/C2B-REFERENCE-TRACKING.md`; C2b stays pending until they are implemented and
-validated. C2c onwards: not started.
+implementation status"). C2b was accepted with corrections (D-131); the corrections (reference tracking for frees of
+referenced images, filter and refusal-record changes, `docs/c2/C2B-REFERENCE-TRACKING.md`)
+are implemented and accepted. C2c done, pending review: the zlib 1.3.2 and libjpeg 9f subsets
+are vendored unchanged in `third_party/` with PROVENANCE files, hash manifests and a
+compile-only check (`make -C third_party check`); nothing links them yet. C2d onwards: not
+started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at

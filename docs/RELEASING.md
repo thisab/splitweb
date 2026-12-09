@@ -55,7 +55,7 @@ Text files use CRLF line endings.
 |---|---|
 | `LICENSE.TXT` | the MIT license |
 | `OWPL.TXT` | the toolchain's `license.txt`, identical apart from line endings |
-| `NOTICE.TXT` | OWPL scope, the §2.2(e) statement, the runtime copyright notices, the pinned source location with its provenance qualification |
+| `NOTICE.TXT` | OWPL scope, the §2.2(e) statement, the runtime copyright notices, the pinned source location with its provenance qualification; once the codecs are linked (C2d), the zlib licence and copyright notice and the IJG README "LEGAL ISSUES" text with the acknowledgement "This software is based in part on the work of the Independent JPEG Group." |
 | `README` / `INSTALL` | what the program is, how to start it |
 | `SPLITWEB.INI` | a clean copy of `client-win32/release/SPLITWEB.INI` |
 | `SHA256SUMS.txt` | hashes of every file above and of the executable |
@@ -66,7 +66,8 @@ assets next to it.
 ## 5. Release notes
 
 Include a Licenses section (MIT for Splitweb's code; the runtime under the OWPL 1.0; the source
-location; the provenance level). While a release has no encrypted transport, the notes state
+location; the provenance level; with the codecs linked, zlib under the Zlib licence and the IJG
+acknowledgement). Check `make -C third_party verify` before building. While a release has no encrypted transport, the notes state
 that its plaintext connection is for isolated development networks only, never the Internet,
 credentials or sensitive browsing; such a public preview needs explicit approval (D-132).
 
