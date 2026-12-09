@@ -14,12 +14,24 @@ Usage: python3 check_exe.py SPLITWEB.EXE
    left out and the code between them is disassembled again in separate pieces, so
    that the instructions after a table are decoded from their real start.
 
-Exit status 0 if both checks pass, 1 otherwise.
+3. Notices (D-018): the executable contains the Open Watcom runtime's own copyright
+   string and Splitweb's OWPL source-availability notice with the pinned source URL,
+   each as one contiguous string.
+
+Exit status 0 if every check passes, 1 otherwise.
 """
 import re
 import struct
 import subprocess
 import sys
+
+NOTICES = {
+    "runtime copyright": b"Open Watcom C/C++32 Run-Time system. Copyright (c) Open Watcom "
+                         b"Contributors 2002-2026. Portions Copyright (C) Sybase, Inc. 1988-2002.",
+    "OWPL notice": b"they remain under the Sybase Open Watcom Public License version 1.0",
+    "pinned source URL": b"https://github.com/open-watcom/open-watcom-v2/tree/"
+                         b"863c45c6e5a507a5466c38fbbb7cf1171b23c5f8",
+}
 
 ALLOWED_DLLS = {"KERNEL32.DLL", "USER32.DLL", "GDI32.DLL"}
 
@@ -216,6 +228,14 @@ def main():
         ok = False
     else:
         print("instructions: nothing beyond the 486 and 387 sets" + note)
+    with open(path, "rb") as f:
+        data = f.read()
+    missing = [k for k, v in NOTICES.items() if v not in data]
+    if missing:
+        print("FAIL: notices missing:", ", ".join(missing))
+        ok = False
+    else:
+        print("notices: runtime copyright, OWPL notice and pinned source URL present")
     print("RESULT:", "ok" if ok else "FAILED")
     return 0 if ok else 1
 

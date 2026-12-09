@@ -263,6 +263,31 @@ int sww_navigate(const char *url)
     return 1;
 }
 
+/* Help, About (D-018, OWPL 1.0 section 2.2(d)): the version, Splitweb's MIT licence,
+ * and the notice for the Open Watcom C runtime linked into this program. The notice
+ * is one string so that it stays readable in the executable itself. */
+static const char about_notice[] =
+    "This program contains portions of the Open Watcom C runtime library, linked "
+    "unmodified. Those portions are not covered by the MIT License: they remain under "
+    "the Sybase Open Watcom Public License version 1.0 (OWPL.TXT), and any terms that "
+    "differ from it are offered by the Splitweb author alone. The source code of these "
+    "portions is available under that license from "
+    "https://github.com/open-watcom/open-watcom-v2/tree/"
+    "863c45c6e5a507a5466c38fbbb7cf1171b23c5f8 (bld/clib).\n\n"
+    "Open Watcom C/C++32 Run-Time system. Copyright (c) Open Watcom Contributors "
+    "2002-2026. Portions Copyright (C) Sybase, Inc. 1988-2002.";
+
+static void about(void)
+{
+    static char t[1400];
+    wsprintfA(t, "%s %s for Windows 95 and later\nProtocol %u.%u\n\n", SWW_NAME, SWW_VERSION,
+              (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR);
+    lstrcatA(t, "Splitweb's own code: Copyright (c) 2026 Thiago Silva, released under the "
+                "MIT License (LICENSE.TXT).\n\n");
+    lstrcatA(t, about_notice);
+    MessageBoxA(G.frame, t, "About Splitweb", MB_OK | MB_ICONINFORMATION);
+}
+
 static void go(void)
 {
     static char url[SWW_URL_MAX + 1];
@@ -449,6 +474,10 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         case ID_SETTINGS:
             settings_open();
+            SetFocus(G.view);
+            return 0;
+        case ID_ABOUT:
+            about();
             SetFocus(G.view);
             return 0;
         case ID_FOCUS:
@@ -647,12 +676,17 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         return 3;
     net_init();
 
-    /* Settings, Connection: the Splitweb server endpoint (D-089) */
+    /* Settings, Connection: the Splitweb server endpoint (D-089); Help, About (D-018) */
     menu = CreateMenu();
     sub = CreatePopupMenu();
     if (menu && sub) {
         AppendMenuA(sub, MF_STRING, ID_SETTINGS, "&Connection...");
         AppendMenuA(menu, MF_POPUP, (UINT)sub, "&Settings");
+        sub = CreatePopupMenu();
+        if (sub) {
+            AppendMenuA(sub, MF_STRING, ID_ABOUT, "&About Splitweb...");
+            AppendMenuA(menu, MF_POPUP, (UINT)sub, "&Help");
+        }
     }
     if (!CreateWindowExA(G.test ? WS_EX_TOPMOST : 0, "SwFrame", SWW_NAME,
                          WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,

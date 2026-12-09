@@ -50,6 +50,7 @@
 #define ID_NEXTDOC  120   /* local fixtures: next document of the stream */
 #define ID_FOCUS    121   /* focus the address bar */
 #define ID_SETTINGS 122   /* Settings, Connection... */
+#define ID_ABOUT    123   /* Help, About: version and licence notices (D-018) */
 
 #define SWW_URL_MAX   2048   /* bytes after conversion (D-078) */
 #define SWW_EDIT_MAX  4096   /* the EDIT control's limit: reaching it = too long */
