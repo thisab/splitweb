@@ -1704,7 +1704,7 @@ Prepared for the physical validation, each job one short W9xRunner run on the Pe
 
 Target checked first with `SYSINFO.EXE`: Intel family 5 model 4, 65 020 KB, Windows
 4.10.2222 "A", 1024x768 at 24 bits per pixel, no palette device. Client 0.3-M2, SHA-256
-`d4fcd3af3ff43ce8…`, 181 248 bytes. Two jobs, log only, no screenshots; the screen could be
+`d4fcd3af3ff43ce8…`, 182 784 bytes. Two jobs, log only, no screenshots; the screen could be
 read back, so every compare was against the real screen. Both `RESULT: ok`, 0 errors.
 
 Band: 24-bit BGR DIB section, 1024x341 (1 047 552 bytes, cap 1 MiB); masks detected from
