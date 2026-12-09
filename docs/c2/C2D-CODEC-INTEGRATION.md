@@ -1,0 +1,522 @@
+# C2d: codec integration (architecture review and implementation plan)
+
+Status: **proposed, awaiting review** (2026-12-09). Planning only: no production code has
+changed. Decision record: D-133 (proposed). Inputs: PROTOCOL.md §4.3–§4.7, §9.4, §10.5;
+`docs/IMAGES.md` §2–§5, §8, §10; D-129, D-131, D-132; the vendored subsets in
+`third_party/` (C2c); libsplitweb as of `7c27270`.
+
+C2d adds the codec adapters and their standalone tests. The image store and L1 cache come in
+C2e, and the Win32 integration in C2f. C2d also adds decoding at completion in checker mode
+only, so that the eight vectors whose expected output depends on decoding (62, 63, 64, 71,
+72, 77, 78, 79) are compared in full.
+
+Contents:
+1. Findings of the review
+2. Architecture
+3. Memory accounting and costs
+4. Error handling
+5. Portability
+6. Validation
+7. Licensing and notices
+8. Files and interfaces
+9. Implementation checkpoints
+10. Open issues for review
+
+## 1. Findings of the review
+
+| # | Finding | Consequence for the plan |
+|---|---|---|
+| F1 | All eight pending vectors depend on **DEFLATE** decoding only. The refclient never decodes JPEG: it checks only the structure (`refclient/splitweb/protocol.py`, `complete`). | Exact vector equivalence covers DEFLATE. JPEG is validated by a corpus against Pillow (§6.3). |
+| F2 | The expected text prints `decoded: N bytes sha256=…` for every decoded DEFLATE image. | The C description tool needs SHA-256 (open issue I4). |
+| F3 | After decoding, the reference runs the §4.2 pixel checks on the decoded form (vector 64 image 7: RGB555 bit 15). In libsplitweb those checks run only on RAW data as it arrives. | The pixel checks become a row checker that RAW and decoded DEFLATE share. Behaviour in a client that decodes at paint time: open issue I1. |
+| F4 | The reference's failure reasons follow a fixed order: invalid data or Adler-32 mismatch, then output overrun, then truncation, then bytes after the end, then short output. PROTOCOL.md §4.5 gives the conditions without an order. | The C adapter uses the same order. The protocol outcome (FAILED, DECODE_FAILED) does not depend on the order (I3). |
+| F5 | libjpeg 9f interprets APP0 (JFIF) and APP14 (Adobe). An unknown JFIF major version raises the **warning** `JWRN_JFIF_MAJOR`, which §4.6.2 turns into a decoding failure. Without JFIF or Adobe markers, libjpeg guesses the colour space from the component ids: `R G B` gives RGB, `1 34 35` gives BG_YCC. | Every APPn and COM gets the adapter's own skipping marker processor (`jpeg_set_marker_processor`). After `jpeg_read_header` the adapter sets `jpeg_color_space` explicitly (YCbCr for Nf = 3, grey for Nf = 1) and `color_transform = JCT_NONE` (PROTOCOL.md §4.6.1, rule 2). |
+| F6 | `jmemmgr.c` reads the environment variable `JPEGMEM` unless `NO_GETENV` is defined. | `NO_GETENV` is defined in `jconfig.h` (a configuration header). The project jmemsys enforces W in any case. |
+| F7 | `JPEG_MAX_DIMENSION` is 65500, set in `jmorecfg.h` (an upstream file, not overridable). The protocol allows JPEG heights up to 65535 (widths are capped at 4096). | A protocol-valid JPEG of height 65501–65535 fails to decode (I2). |
+| F8 | `MAX_ALLOC_CHUNK` defaults to 10⁹. On 16-bit models it must stay below one segment. | `jconfig.h` defines `MAX_ALLOC_CHUNK 65520L` for 16-bit targets only. |
+| F9 | Only three files of the subsets reach outside the library. `jmemnobs.c` calls `malloc`. `jerror.c` holds the default `error_exit` (`exit`) and `output_message` (`fprintf`). `jdatasrc.c` holds the stdio source and `jpeg_mem_src`, which inserts a fake EOI. With `Z_SOLO`, zlib has no default allocator and no I/O. Nothing writes to disk except a backing store, which only jmemsys can open. | These three files stay vendored but are **not built**. The adapter fills the error manager itself (no `jpeg_std_error`) and supplies its own source manager. After this, no codec code can call `malloc`, `exit`, stdio or `getenv`. The link map is checked (§6.6). |
+| F10 | `zfree` receives no size, but the counted allocator (`sw_allocator.free`) needs one. inflate makes exactly two allocations: its state and a 2^15-byte window. | The zlib adapter records `{pointer, size}` in a 4-entry table in its context. Any further allocation is refused (it never happens). No per-block header is added. |
+| F11 | libsplitweb compiles with `-Wextra -Werror`. The libjpeg subset has upstream warnings (C2c). | Third-party objects use their own flags: C89, pedantic, warnings shown, no `-Werror`. |
+| F12 | `uInt` (zlib `avail_in`, `avail_out`) is 16 bits in the 16-bit models. The default sink cannot hold 64 KiB or more there (`sw_size` is 16 bits). | Each inflate call gets at most `0xFFFF` bytes of input and of output. On 16-bit models a row must fit in one segment (§2.3). |
+| F13 | With output split across calls, zlib copies each piece of output into its 32 KiB window: about one extra `memcpy` of the decoded size. This costs CPU, not memory. | It is measured in C2d (§6.5). |
+
+## 2. Architecture
+
+### 2.1 Layers
+
+```
+platform (C2f)       decoded copy storage (L1 block or DIB), W allocator, palette
+   │
+image store (C2e)    L1/LRU, pins, accounting U/L/W, FAILED/nomem state
+   │
+sw_image_decode()    C2d: one synchronous decode of one image; the codec adapters
+   ├── sw_inflate    zlib 1.3.2 inflate (Z_SOLO), output into the destination rows
+   └── sw_jpeg       libjpeg 9f, jmemsys, error and source managers, the §4.7 conversion
+```
+
+`sw_image_decode` is a pure function of its request. It keeps no global or static writable
+state, and it never touches the session. Callers:
+- the session in checker mode, at completion (DEFLATE only, §2.6);
+- the image store, in the paint pre-pass (C2e).
+
+### 2.2 Request and result (public, `splitweb.h`)
+
+```c
+typedef sw_u8 *(*sw_row_fn)(void *user, sw_u16 y);   /* top-down row y: stride bytes */
+
+typedef struct sw_decode_req {
+    const sw_image_info *info;   /* id, width, height, format, codec, stride, sizes */
+    sw_read_fn read;             /* encoded spans, as the completion checks use */
+    void *read_user;
+    sw_row_fn row;               /* destination rows of the decoded form */
+    void *row_user;
+    const sw_allocator *ws;      /* the W account (counted, capped) */
+    const sw_u8 *palette;        /* r,g,b x palette_n: JPEG to PAL8 only */
+    sw_u16 palette_n;
+} sw_decode_req;
+
+typedef struct sw_decode_result {
+    sw_u8 status;    /* SW_DEC_OK, SW_DEC_FAILED, SW_DEC_NOMEM, SW_DEC_UNSUPPORTED */
+    sw_u8 reason;    /* SW_DR_*: why it failed (diagnostic) */
+    sw_u16 detail;   /* libjpeg msg_code, or 0 */
+    sw_u32 produced; /* DEFLATE: output bytes before the failure */
+} sw_decode_result;
+
+int sw_image_decode(const sw_decode_req *req, sw_decode_result *res);
+```
+
+Reasons:
+- DEFLATE: `INVALID`, `ADLER`, `OVERRUN`, `TRUNCATED`, `TRAILING`, `SHORT`;
+- JPEG: `JPEG_ERROR`, `JPEG_WARNING`, `GEOMETRY`;
+- both: `UNREADABLE` (the sink returned no data; FAILED, as in D-131).
+
+The protocol consequences depend on `status` alone.
+
+**Destination contract.**
+- `row(y)` returns a pointer to `stride` writable bytes for rows `0 … height − 1`, numbered
+  top-down. It never returns NULL: the caller allocated the whole copy before calling.
+- On Win32 the row is `height − 1 − y` of the bottom-up DIB (`IMAGES.md` §8.2).
+- On 16-bit models the `stride` bytes lie in one segment.
+- The decoder writes only through `row`, and only within `stride` bytes.
+- For DEFLATE it writes the decoded form exactly, padding included. For JPEG it writes the
+  pixels and sets the padding to 0.
+
+### 2.3 DEFLATE adapter
+
+1. Initialization.
+   - `z_stream` lives in the adapter context, on the caller's stack.
+   - `zalloc` and `zfree` are the adapter's hooks. `opaque` points to the context.
+   - The call is `inflateInit2(&z, 15)`. With `Z_SOLO`, missing hooks would give
+     `Z_STREAM_ERROR`; they are always set.
+2. `zalloc(items, size)`.
+   - The product is computed in `sw_u32` with an overflow check, and refused if it does not
+     fit `sw_size`.
+   - The bytes are charged to W through `ws->alloc` and recorded in the 4-entry table. A
+     refusal sets `ctx->nomem` and returns `Z_NULL`.
+3. `zfree(p)`: looks up the size in the table and calls `ws->free(p, size)`.
+4. Input.
+   - Spans come from `read(offset)`, with no copy, each clamped to `0xFFFF` bytes on 16-bit
+     targets.
+   - `next_in` points into the sink's storage.
+5. Output.
+   - Row by row: `next_out = row(y)`, `avail_out = stride` (`stride ≤ 0xFFFF` on 16-bit,
+     F12).
+   - The decompressor never has more output space than the rest of the decoded form, as
+     PROTOCOL.md §4.5 requires.
+6. Overrun probe. When all rows are full and the stream has not ended, inflate gets a single
+   1-byte probe in the adapter context as its only output space.
+   - If a byte is produced, the result is OVERRUN.
+   - The probe is never part of the decoded copy, so nothing is written past it.
+7. Classification, in the reference's order (F4):
+   - `Z_DATA_ERROR` whose message is zlib 1.3.2's `"incorrect data check"` gives ADLER; any
+     other data error gives INVALID;
+   - output beyond the decoded size gives OVERRUN;
+   - input exhausted before `Z_STREAM_END` gives TRUNCATED;
+   - `Z_STREAM_END` with input remaining (`avail_in > 0`, or further spans) gives TRAILING;
+   - `total_out < decoded_size` gives SHORT;
+   - `Z_MEM_ERROR`, or `ctx->nomem`, gives NOMEM;
+   - `Z_NEED_DICT` gives INVALID (FDICT is refused at completion, so this is defensive only).
+8. Exit: `inflateEnd` on every path. W returns to its value at entry; host builds assert it.
+
+### 2.4 JPEG adapter
+
+1. The context holds:
+   - `jpeg_decompress_struct`;
+   - the error manager, filled field by field (no `jpeg_std_error`, F9);
+   - the source manager;
+   - `jmp_buf`;
+   - the nomem flag;
+   - the W allocator;
+   - the row buffer pointer and the PAL8 table pointers.
+
+   `cinfo.client_data` points to the context. All state that must survive a `longjmp` lives
+   in the context, never in non-volatile locals (C89 §7.6.2.1).
+2. Error manager.
+   - `error_exit` records `msg_code` and calls `longjmp`.
+   - `emit_message(level)` with level −1 (a warning) records the code and calls `longjmp`
+     immediately. The first warning fails the decode (§4.6.2).
+   - Trace levels (0 and above) are ignored.
+   - `output_message`, `format_message` and `reset_error_mgr` are no-ops.
+   - The message tables are NULL, since only codes are kept.
+3. `setjmp` comes before `jpeg_create_decompress`, which can already call `error_exit`.
+4. Source manager.
+   - `init_source` is a no-op.
+   - `fill_input_buffer` gives the next span from `read`. At `encoded_size` it raises an error
+     instead of inserting a fake EOI (`IMAGES.md` §8.2).
+   - `skip_input_data` advances across spans and raises an error past the end.
+   - `resync_to_restart` raises an error. Restart markers never pass the structure walk.
+   - `term_source` is a no-op.
+5. Marker processors: APP0–APP15 and COM get a processor that reads the length and skips
+   the segment without interpreting it (F5).
+6. After `jpeg_read_header`:
+   - `jpeg_color_space` is YCbCr (Nf = 3) or GRAYSCALE (Nf = 1);
+   - `color_transform = JCT_NONE`;
+   - `out_color_space = JCS_RGB`, `dct_method = JDCT_ISLOW`;
+   - `quantize_colors = FALSE`, `buffered_image = FALSE`;
+   - `scale_num = scale_denom = 1`.
+
+   Fancy upsampling keeps the library default. Its effect on accuracy is measured (§6.3).
+7. After `jpeg_start_decompress`, the adapter requires `output_width = width`,
+   `output_height = height` and `output_components = 3`. Anything else gives GEOMETRY, a
+   defensive check that the structure walk makes unreachable.
+8. Scanlines.
+   - One RGB888 row buffer of `3 × width` bytes (≤ 12 288) comes from W.
+   - Each `jpeg_read_scanlines(…, 1)` is converted by §4.7 directly into `row(y)`.
+   - The conversion writes bytes explicitly, never a 16-bit store, so it is
+     endian-independent.
+   - For PAL8, the 32 768-entry index table and its 4 KiB "filled" bitset come from W. They
+     are filled on demand by the nearest-entry rule of §4.7 (ties go to the lowest index).
+9. `jpeg_finish_decompress` must reach EOI with no warning. `JWRN_EXTRANEOUS_DATA` and
+   similar warnings fail the decode (§4.6.2).
+10. Exit, normal or by `longjmp`: `jpeg_destroy_decompress`, which frees every pool through
+    jmemsys, then the row buffer and the PAL8 table. W returns to its value at entry.
+
+### 2.5 Project jmemsys (`libsplitweb/src/sw_jmem.c`, MIT)
+
+This file replaces `jmemnobs.c` in the build. It implements the jmemsys.h interface:
+
+| Function | Behaviour |
+|---|---|
+| `jpeg_get_small`, `jpeg_get_large` | charge W through the context's `ws->alloc`; on refusal set `ctx->nomem` and return NULL, so jmemmgr raises `JERR_OUT_OF_MEMORY` |
+| `jpeg_free_small`, `jpeg_free_large` | `ws->free(p, size)`; libjpeg passes the size |
+| `jpeg_mem_available` | the remaining W (cap − live), never more than `max_bytes_needed` |
+| `jpeg_open_backing_store` | sets `ctx->nomem` and raises `JERR_NO_BACKING_STORE`. No file is ever opened. |
+| `jpeg_mem_init` | returns the W cap; `jpeg_mem_term` does nothing |
+
+The context is reached through `cinfo->client_data`, so there are no globals. The file is
+project code and lives outside `third_party/`. The vendored files stay unchanged.
+
+### 2.6 Session, checker mode only
+
+New session parameters (both default to off, so client behaviour is unchanged):
+- `decode_at_completion`;
+- a destination provider `{begin(info) → row fn or NULL, end(ok)}`;
+- a W cap.
+
+Behaviour:
+- When `decode_at_completion` is set, a DEFLATE image that passes its header check is decoded
+  at once into the provider's storage.
+- JPEG is not decoded at completion, as in the reference (F1).
+- Then:
+  - success: an info problem `SW_P_IMAGE_DECODED` (id, size), and the pixel checks of §4.2
+    run on the decoded rows through the shared row checker (F3);
+  - failure: `SW_P_DEFLATE_DECODE` (id, reason, produced, decoded_size), at the severity
+    that reports without stopping, and the image becomes FAILED;
+  - NOMEM: the checker's own resource line, as the checker sink already does.
+- describe prints the lines in the reference's wording and order.
+- The SHA-256 of the decoded form is computed by the description tool (tests), never by the
+  library.
+
+Client-mode session calls (mark FAILED, queue `DECODE_FAILED` or `DECODE_NO_MEMORY`, record
+`nomem_released`) belong to the image store in C2e, which owns those states.
+
+## 3. Memory accounting and costs
+
+### 3.1 Accounts
+
+| Account | Holds | Charged by | Bound | Owner |
+|---|---|---|---|---|
+| U (L2) | encoded forms | `sink.create` at registration | A − R (refusal) | session, unchanged |
+| L (L1) | decoded copies | the caller, **before** calling `sw_image_decode` | L ≤ A − U | image store (C2e); in C2d the test harness |
+| W | everything the codecs and the adapter allocate | `ws->alloc`, before each allocation | W_max, independent of image size | one `sw_mem` per decode, `limit = W_max` |
+
+- W reuses `sw_mem` and its charge rule (granule, overhead, limit checked before calling the
+  base allocator).
+- The static `mem_alloc` and `mem_free` of `sw_session.c` move to `sw_util.c` as
+  `sw_mem_init` and `sw_mem_allocator`. Session behaviour stays identical.
+- No codec allocation bypasses W:
+  - zlib has no default allocator (`Z_SOLO`);
+  - libjpeg allocates only through jmemsys;
+  - the adapter's own buffers come from W.
+- No path uses disk (F9, §2.5).
+- `decode_reserve` (R) is the server's guarantee that a decoded copy fits. It does not bound
+  W, which lies outside A (PROTOCOL.md §10.5). R and W are not merged.
+
+### 3.2 Expected costs (estimates; C2d measures and reports them)
+
+| Item | Kind | Estimate | Basis |
+|---|---|---|---|
+| inflate state | W | ≈ 7 KiB (32-bit) | `struct inflate_state`: codes[1444] and lens/work |
+| inflate window | W | 32 KiB | 2^15, set by `inflateInit2(15)`, independent of CINFO |
+| **DEFLATE total** | W | **≈ 40 KiB**, under the 48 KiB of `IMAGES.md` §4.1 | |
+| libjpeg pools, 4:2:0 | W | ≈ 48 × width + 32 KiB (≈ 224 KiB at 4096) | `IMAGES.md` §8.3 item 3; pool slop 1600 and 16 000 bytes |
+| RGB888 row buffer | W | 3 × width (≤ 12 KiB) | |
+| PAL8 table and bitset | W | 36 KiB, PAL8 sessions only | 32 768 + 4096 bytes |
+| **JPEG total, width 4096, PAL8** | W | **≈ 272 KiB**, under the 384 KiB W_max | to be measured |
+| adapter context, `jmp_buf`, IDCT locals | stack | < 2 KiB plus library frames | measured with `make measure` |
+| code and constant tables | persistent | +70–110 KiB of executable | `IMAGES.md` §8.3 item 2; measured on the Watcom link |
+| writable static data | persistent | 0 | no globals (zlib built without BUILDFIXED) |
+| decoded copy | L | `decoded_cost` | allocated by the caller, never by the adapter |
+
+- Nothing persists between decodes. The PAL8 table is rebuilt for each decode, as
+  `IMAGES.md` §2 requires: the workspace is freed on every exit.
+- No full-size intermediate image exists:
+  - encoded input is read in place;
+  - DEFLATE writes into the destination rows;
+  - JPEG goes through one row.
+- The only copy proportional to the image is zlib's internal window update, which costs CPU,
+  not memory (F13).
+
+## 4. Error handling
+
+| Condition | `status` | Image state (C2e) | Report | Memory |
+|---|---|---|---|---|
+| invalid data, Adler-32, overrun, truncation, trailing bytes, short output; any libjpeg error or warning; GEOMETRY; UNREADABLE | FAILED | FAILED, sticky | `DECODE_FAILED`, once | W back to entry; the caller frees the partial copy at once (`IMAGES.md` §2) |
+| W cap reached, or the base allocator refused (zalloc, jmemsys, row buffer, PAL8 table); a jmemmgr chunk limit; a backing store request | NOMEM | stays AVAILABLE; `nomem_released` recorded; the §4.8 retry rule | `DECODE_NO_MEMORY`, at most once per image per revision | as above |
+| invalid request (NULL hooks, unknown codec, RAW) | UNSUPPORTED, or an `SW_E_PARAM` return | none: a caller error | host assert | nothing allocated |
+| a build without codecs (§5.3) | UNSUPPORTED | the client does not advertise features 11 and 12 | none | none |
+
+Rules:
+- **Memory is checked first.** A decode that ends with `ctx->nomem` set is NOMEM, whatever
+  libjpeg reported. A memory shortage never makes an image FAILED, since FAILED is sticky
+  and memory is not data (PROTOCOL.md §10.5; `IMAGES.md` §9).
+- No path calls `exit`, `abort` or `assert` on data. Host-build asserts check only the
+  adapter's own invariants: W returns to its value at entry, and there are no pins outside a
+  paint (C2e).
+- Recovery is local. One decode's failure leaves other images, documents and the stream
+  untouched. The adapter holds no state after it returns.
+
+## 5. Portability
+
+### 5.1 Targets
+
+| Target | Compile | Runtime evidence in C2d |
+|---|---|---|
+| GCC and Clang, C89 pedantic, x86-64 host | yes | full tests, sanitizers |
+| s390x (big-endian, 32-bit `int`, 64-bit pointers), qemu-user | yes | full tests (`make s390x-run`): a demonstrated big-endian run, emulated |
+| OpenWatcom wcc386, flat 32-bit, `-4r`, 486/387 baseline | yes | **compile and link only.** The Win32 test executable is built and `check_exe.py` checks its instructions. Running it needs Windows 98 hardware (`make w98`), which this checkpoint does not authorize. |
+| OpenWatcom wcc, 16-bit compact and large | yes | **compile only.** No 16-bit runtime evidence exists or is claimed. |
+| OpenWatcom wcc, 16-bit small | library without codecs (§5.3) | none |
+
+### 5.2 Rules
+
+- **C89.**
+  - No `long long`: zlib gets `z_off_t=long`.
+  - No `//` comments, no mixed declarations.
+  - `setjmp` is used only as the full expression of an `if` (C89 §7.6.1.1).
+- **Integer widths.**
+  - Sizes are computed in `sw_u32` with checked multiplication (`sw_mul_u32`), then
+    narrowed to `sw_size` with a check.
+  - On 16-bit: `width × 3` ≤ 12 288; `stride` ≤ `0xFFFF` is required for decoding; zlib
+    `uInt` pieces are ≤ `0xFFFF`; libjpeg's `JDIMENSION` is `unsigned int`, enough for
+    width ≤ 4096 and height ≤ 65 500 (F7).
+- **Segments.** On 16-bit targets:
+  - no single W allocation exceeds 65 520 bytes (`MAX_ALLOC_CHUNK`, F8; the zlib window
+    32 KiB; the PAL8 table 32 KiB);
+  - rows never cross a segment (§2.2);
+  - images with `stride > 0xFFFF` cannot be decoded there. The platform refuses their
+    registration: the sink cannot hold them anyway (F12).
+- **Big-endian.** Neither codec depends on byte order. The adapter reads and writes bytes
+  only (§2.4 step 8).
+- **x87.** `JDCT_ISLOW` is integer. `jidctflt.c` is linked, because `jddctmgr.c` refers to it,
+  but never called. `check_exe.py` confirms 486/387 only.
+- **`setjmp`/`longjmp` in OpenWatcom** (`IMAGES.md` §8.3 item 7):
+  - compile-time only in C2d;
+  - runtime proof needs the Windows 98 test executable, later, under separate
+    authorization.
+
+### 5.3 Build configuration
+
+- `SW_NO_CODECS` (default: undefined) leaves the adapters and the third-party objects out.
+  `sw_image_decode` then returns UNSUPPORTED.
+- The 16-bit small-model build of libsplitweb uses it, so that build keeps working. No
+  small-model codec support is attempted.
+- Third-party objects are built by the libsplitweb and client makefiles with these
+  definitions:
+  - zlib: `NO_GZIP Z_SOLO z_off_t=long`;
+  - libjpeg: none beyond `jconfig.h`.
+- The sources built:
+  - zlib: the 5 vendored sources;
+  - libjpeg: 23 of the vendored sources, leaving out `jmemnobs.c`, `jerror.c` and
+    `jdatasrc.c` (F9);
+  - the project's `sw_jmem.c`.
+
+## 6. Validation
+
+### 6.1 Vectors (exact)
+
+- `gen_vectors.py` stops substituting the no-decode description, and the "awaiting codec"
+  list becomes empty. This removes a temporary accommodation and adds none.
+- The reference-only filter (`reference_only.py`) is unchanged: 52 (1 line), 73 (1), 78 (2).
+- All 81 vectors must match their `.txt` byte for byte, including vectors 62, 63, 64, 71,
+  72, 77, 78 and 79, with their SHA-256 lines.
+- No `.txt` changes. A mismatch caused by a genuine specification ambiguity is reported, not
+  normalized.
+
+### 6.2 Adapter unit tests (`tests/test_codec.c`)
+
+| Area | Cases |
+|---|---|
+| valid images | DEFLATE: every pixel format, MASK1 and MASK2, stride padding, 1×1, rows of `0xFFFF` bytes and wider (32-bit). JPEG: Nf 1 and 3; 4:4:4, 4:2:2, 4:2:0; widths 1, 7, 8, 9, 4096; heights 1 and odd; each session format including PAL8 |
+| fragmented input | the same image read with spans of 1 byte, random sizes, `0xFFFF` and whole: identical output and status |
+| truncated and malformed | DEFLATE: each reason of §2.3, including the probe case (overrun by exactly 1 byte) and a stored block ending exactly at `decoded_size`. JPEG (the walker bypassed for defence in depth): entropy data cut short, a bad Huffman code, extraneous bytes before EOI, a read past the end, an APP0 with JFIF version 9.99 (must decode: F5), component ids `R G B` and `1 34 35` (must decode as YCbCr) |
+| dimensions | a request whose width or height differs from the SOF: GEOMETRY; mismatched `decoded_size` or stride: a parameter error before any allocation |
+| excessive output | DEFLATE streams that expand past `decoded_size` by 1 byte and by megabytes: OVERRUN, the output stops at the last row, and a guard band after the copy is unchanged |
+| allocation failure | for each image, a fault injected at the k-th W allocation for every k up to the count of a successful decode (`testalloc.c`): always NOMEM, never FAILED; W live back to the entry value; no leak |
+| W exhaustion | caps from 0 up to the measured need: NOMEM below the threshold, OK at it; the thresholds are reported (§6.5) |
+| cleanup after partial decode | failures at the first, middle and last row: W back to entry; the destination is written only within the copy |
+| repetition | 1000 decodes alternating success, data failure and memory failure: W peak constant, live 0, `sw_mem` blocks back to the start value |
+| conversion (§4.7) | exhaustive over 2^15 reduced colours for RGB555 and RGB565, and PAL8 against a brute-force reference including ties; RGB888 byte order |
+
+### 6.3 JPEG accuracy against the reference decoder
+
+A host tool, `tests/sw_jpegdec.c`, decodes a JPEG to RGB888 before the §4.7 conversion.
+`tests/jpeg_tolerance.py` (Pillow 13, which uses libjpeg-turbo) then compares the result with
+Pillow's decode of a Pillow-encoded corpus:
+- qualities 15–85 in the server's steps;
+- subsampling 4:4:4, 4:2:2 and 4:2:0;
+- greyscale;
+- widths 1–4096;
+- photographic, flat and text-like content.
+
+It reports E_max, E_p999 and E_mean (PROTOCOL.md §4.6.4) for each image and in total. The
+initial targets apply: E_p999 ≤ 8 and E_mean ≤ 1.0. A miss is reported; bounds are not
+relaxed (§4.6.4). The corpus is generated by a script and not committed. A small fixed
+subset with known output hashes is embedded in the unit tests as a regression check.
+
+### 6.4 Existing suites
+
+`make test`, `clang`, `sanitize` (ASan and UBSan), `differential` (refclient against
+libsplitweb on vectors and mutated streams, now with DEFLATE decoding on both sides, and no
+new normalization), `s390x-run`, `memory`, `watcom` (32-bit link, 16-bit mc/ml compile, ms
+without codecs), refclient tests, `vecasm --check`, `client-win32 make check` (still v03).
+Fuzzing of the adapters is C2i. A short smoke run of the existing fuzzer is enough here.
+
+### 6.5 Measurements (`IMAGES.md` §8.3 items 1–4 and 7)
+
+C2d measures and reports:
+- the Watcom build and the instruction check;
+- the executable growth of `sw_test.exe` and an estimate for the client;
+- W per corpus image (DEFLATE; JPEG by width and subsampling; PAL8), with a fitted formula;
+  W_max is then proposed from these numbers;
+- the accuracy figures;
+- host decode times, for reference only, without hardware;
+- the cost of zlib's window copy (F13);
+- stack depth.
+
+### 6.6 Acceptance criteria
+
+1. All 81 vectors exact, with no awaiting list. Filter and expected outputs unchanged.
+2. Every suite of §6.4 passes. Sanitizers report nothing. W is back to 0 after every test.
+3. Every injected allocation failure gives NOMEM with no leak and no FAILED.
+4. Accuracy within the initial targets, or a report of the miss.
+5. Watcom: links; `check_exe.py` reports 486/387 only. The link map shows no `malloc`,
+   `exit`, `getenv`, `fopen` or `fprintf` reached from the codec objects (F9).
+6. No vendored file changed (`make -C third_party verify`). `jconfig.h` changes recorded in
+   PROVENANCE.
+7. The measurement report is in `docs/BENCHMARKS.md` or the C2d notes, with estimates and
+   measurements kept apart.
+
+## 7. Licensing and notices
+
+| Where | What | When |
+|---|---|---|
+| `third_party/*/PROVENANCE`, licence files | unchanged (C2c); `jconfig.h` additions recorded | C2d |
+| Client documentation (`client-win32/README.md`, the user help text) | "This software is based in part on the work of the Independent JPEG Group." and "zlib … © Jean-loup Gailly and Mark Adler" with the Zlib licence reference | when the client links the codecs (C2f) |
+| Help, About (`client-win32`) | the IJG sentence and the zlib notice line, next to the OWPL notice; `check_exe.py` extended to find them | C2f |
+| Release package `NOTICE.TXT` | the zlib licence and copyright notice; the IJG README "LEGAL ISSUES" text with the acknowledgement (`docs/RELEASING.md` §4, already listed) | first release with codecs |
+| Release notes | Zlib and IJG in the Licenses section (`docs/RELEASING.md` §5, already listed) | same |
+| `THIRD_PARTY.md` | "Not linked yet" changes to "linked into libsplitweb and the client" | the commit that links them (C2d for libsplitweb tests, C2f for the client) |
+
+## 8. Files and interfaces
+
+| File | Change |
+|---|---|
+| `libsplitweb/include/splitweb.h` | `sw_decode_req`, `sw_decode_result`, `SW_DEC_*`, `SW_DR_*`, `sw_image_decode`; `sw_mem_init` and `sw_mem_allocator`; session parameters for checker decoding; problem codes `SW_P_IMAGE_DECODED` and `SW_P_DEFLATE_DECODE` |
+| `libsplitweb/src/sw_codec.c` (new) | dispatch, request checks, §4.7 conversion, PAL8 table |
+| `libsplitweb/src/sw_inflate.c` (new) | zlib adapter |
+| `libsplitweb/src/sw_jpeg.c` (new) | libjpeg adapter: error, source and marker managers |
+| `libsplitweb/src/sw_jmem.c` (new) | jmemsys for libjpeg (replaces `jmemnobs.c` in the build) |
+| `libsplitweb/src/sw_util.c`, `sw_session.c` | `sw_mem` helpers moved; the shared row pixel checker; checker decoding at completion |
+| `libsplitweb/Makefile` | third-party objects with their own flags; every target; `SW_NO_CODECS` for ms |
+| `libsplitweb/tests/` | `test_codec.c`, `sw_jpegdec.c`, `jpeg_tolerance.py`, `sha256.c` (pending I4), describe lines, `gen_vectors.py` (awaiting list removed) |
+| `third_party/libjpeg/jconfig.h`, `PROVENANCE` | `NO_GETENV`; `MAX_ALLOC_CHUNK` for 16-bit; the excluded-from-build list |
+| `THIRD_PARTY.md`, `docs/IMAGES.md`, `docs/DECISIONS.md` | status, measurements, D-133 |
+
+Not touched: PROTOCOL.md, `protocol/vectors/` (`.vec`, `.bin`, `.txt`), resource limits,
+the servers, `client-win32` (still on v03), `libsplitweb/v03`, `refclient`. The last could
+change only if I1 or I3 led to an approved clarification.
+
+## 9. Implementation checkpoints
+
+Each step ends with its tests passing and a local commit.
+
+| Step | Content | Done when |
+|---|---|---|
+| d1 | Build: third-party objects in the libsplitweb makefile; `SW_NO_CODECS`; `jconfig.h` (`NO_GETENV`, `MAX_ALLOC_CHUNK`); `sw_mem` helpers moved | all existing suites unchanged; Watcom 32-bit and 16-bit mc/ml compile; ms without codecs |
+| d2 | DEFLATE adapter and its unit tests | §6.2 DEFLATE rows; fault injection; s390x |
+| d3 | Checker decoding at completion, the shared row checker, describe lines, SHA-256 (after I4), `gen_vectors.py` | 81/81 exact; differential with no new normalization |
+| d4 | JPEG adapter, jmemsys, the §4.7 conversion and PAL8 | §6.2 JPEG rows; fault injection; conversion tests |
+| d5 | Accuracy corpus and tool, measurements, Watcom link and `check_exe`, map check | §6.6 items 4–7; report |
+| d6 | Documentation: IMAGES.md §8.3 results, THIRD_PARTY status, BENCHMARKS, D-133 outcome | stop for review |
+
+## 10. Open issues for review
+
+- **I1. Pixel rules on decoded DEFLATE in a client (specification).**
+  - The checker reports RGB555 bit 15, non-zero padding and PAL8 indices at or above the
+    palette count as violations (vector 64). This is kept.
+  - A client decodes at paint time, long after the frames. It cannot answer with a frame
+    violation then.
+  - PROTOCOL.md §4.2 says padding and bit 15 MUST be ignored by the receiver, so a client
+    can ignore them.
+  - A PAL8 index out of range is not among the decoding checks of §4.5. Drawn as it is, it
+    indexes beyond the colour table.
+  - Recommendation: a client checks PAL8 indices while decoding (one pass per row). An index
+    out of range is a decoding failure: FAILED and `DECODE_FAILED`. §4.5's "Checked at
+    decoding" gains this case as a clarification. The wire is unchanged and so are the
+    expected outputs, since the checker keeps its line.
+  - Alternative: clamp silently. This needs a decision before C2e.
+  - C2d implements only the checker behaviour and the row-check hook.
+- **I2. JPEG heights 65 501–65 535.**
+  - The protocol allows them. libjpeg 9f refuses them (`JPEG_MAX_DIMENSION`, an upstream
+    file), so such an image ends FAILED.
+  - Recommendation: a server rule (C2g, §11): no JPEG above height 65 500; such images go
+    as DEFLATE or RAW. The client keeps the FAILED outcome. The rule is recorded in
+    `IMAGES.md` §11 and needs no wire change.
+  - Alternative: a protocol cap on JPEG height. That is a protocol change.
+- **I3. Order of DEFLATE failure reasons.**
+  - §4.5 lists the conditions without precedence. Only the diagnostic text depends on the
+    order.
+  - C2d follows the reference's order (F4).
+  - If the differential finds an input where the two orders legitimately differ, it is
+    reported, and nothing is normalized.
+- **I4. SHA-256 in the C test tools.**
+  - The expected `.txt` files contain SHA-256 digests (C2a). The self-contained C test
+    (also run on Windows 98) must print them.
+  - AGENTS.md forbids implementing cryptography before the security milestone. Here the
+    hash serves as a content identifier in test output, not as a security mechanism.
+  - Recommendation: a test-only SHA-256 written from FIPS 180-4 in `libsplitweb/tests/`,
+    with the FIPS known-answer tests. It is never compiled into the library or the client,
+    and never used for any security purpose.
+  - Alternatives rejected: Python-side hashing of dumped output would normalize the
+    comparison and break the self-contained test; a non-cryptographic checksum would change
+    the expected outputs.
+  - **This needs explicit approval before step d3.**
+- **I5. JPEG decoding in the checker.**
+  - The reference decodes only DEFLATE at completion, so no vector covers a JPEG decoding
+    failure. C2d keeps that model and covers JPEG failures in the unit tests.
+  - Adding Pillow-based JPEG decoding to the refclient, to describe JPEG failures in
+    vectors, is not proposed. It would make the reference depend on a lossy third-party
+    decoder.
+- **I6. W_max.** The 384 and 48 KiB values stay until C2d measures W. Any change is proposed
+  with the measurements and is not applied unilaterally, because it feeds A_safe.

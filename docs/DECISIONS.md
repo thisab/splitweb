@@ -4761,3 +4761,46 @@ byte-identical to the toolchain archive with SHA-256
 **Rationale.** Reuses an existing review of the same toolchain and licence instead of repeating
 it, implements the notice that D-018 already planned, and keeps strong evidence apart from a
 reproduced build.
+
+## D-133 · 2026-12-09 · Codec integration architecture (C2d)
+
+**Status.** Proposed, awaiting review. The plan is `docs/c2/C2D-CODEC-INTEGRATION.md`; its
+open issues I1–I6 are listed there. Nothing is implemented.
+
+**Decision (proposed).**
+- **One decode function.** `sw_image_decode` decodes one image synchronously from a request:
+  the image's description, the sink's `read` for encoded spans, a row function for the
+  destination, the W allocator and, for JPEG to PAL8, the palette. It holds no global or
+  persistent state and never touches the session. The caller allocates the decoded copy
+  (L) before the call and frees a partial copy after a failure.
+- **Workspace account.** Every codec allocation is charged to W through a counted allocator
+  (`sw_mem`, with `limit = W_max`) before it is made. zlib is built with `Z_SOLO` and gets the
+  adapter's `zalloc` and `zfree` (with a 4-entry size table); libjpeg allocates only through a
+  project jmemsys (`sw_jmem.c`). Disk backing store is refused. W is separate from A and from
+  `decode_reserve`.
+- **Build.** `jmemnobs.c` (malloc), `jerror.c` (exit, stdio) and `jdatasrc.c` (stdio, fake EOI)
+  stay vendored but are not built. `jconfig.h` gains `NO_GETENV` and, on 16-bit targets,
+  `MAX_ALLOC_CHUNK 65520L`. Third-party objects use their own warning flags. `SW_NO_CODECS`
+  builds libsplitweb without codecs (16-bit small model).
+- **libjpeg configuration.** The adapter fills the error manager itself: errors and the first
+  warning `longjmp` to the adapter. Its own source manager raises an error past
+  `encoded_size`. APP0–APP15 and COM are skipped by the adapter's marker processor, and the
+  colour space is set explicitly after the header, so no marker or component id affects
+  colour (PROTOCOL.md §4.6.1).
+- **Output.** DEFLATE writes the destination rows directly. Overrun is detected with a
+  1-byte probe outside the copy. JPEG uses one RGB888 row and the §4.7 conversion into the
+  destination row. No full-size intermediate image exists.
+- **Outcomes.** A data failure gives FAILED. A memory failure gives NOMEM, never FAILED, and
+  memory is checked first.
+- **Checker decoding.** In checker mode only, the session decodes DEFLATE images at
+  completion, as the reference does, so the eight vectors that depend on decoding are compared
+  in full. JPEG is validated by a corpus against Pillow under PROTOCOL.md §4.6.4.
+
+**Alternatives.** A single per-block size header for zlib allocations (rejected: inflate makes
+two allocations); `jpeg_std_error` with overridden methods (rejected: it links `exit` and
+stdio); `jpeg_mem_src` (rejected: it inserts a fake EOI); a full-size RGB intermediate for
+JPEG (rejected: memory); decoding JPEG in the checker (rejected: the reference does not).
+
+**Rationale.** Keeps every codec allocation inside an account checked before allocating,
+keeps the vendored files unchanged, makes allocation failure distinguishable from data
+failure, and validates against the existing reference without new normalization.
