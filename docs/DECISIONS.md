@@ -4423,3 +4423,127 @@ status strip shows, and the static-edge style available since Windows 95 sets it
 without a new resource. Taking the title from the shown document removes the ordering
 dependency instead of relying on the order of the updates.
 
+
+## D-124 · 2026-12-09 · Protocol 0.4 candidate: transport codecs separate from decoded formats (proposed, C1)
+
+**Status.** Proposed for review; not normative until approved. Text in
+`docs/c1/PROTOCOL-0.4-CANDIDATE.md`.
+
+**Decision.**
+- `REGISTER_IMAGE` carries the decoded format, the codec, the dimensions, `decoded_size` and
+  `encoded_size`.
+- The codecs are RAW (always available), DEFLATE (a zlib stream; feature 11) and JPEG
+  (baseline, in a narrow profile; feature 12).
+- Masks are RAW or DEFLATE only.
+- JPEG output is converted to the session format by fixed truncation. In PAL8 sessions it is
+  mapped to the nearest palette entry through a 15-bit table.
+
+**Alternatives.**
+- A separate CODECS capability. Rejected: features already provide negotiation, enabling by
+  the server and dependency rules.
+- Codec parameters in `REGISTER_IMAGE`. Rejected: they duplicate the stream headers, which are
+  validated at completion.
+
+**Rationale.** D-120 and D-121. This is the smallest wire change that keeps 0.3's lifecycle and
+layouts.
+
+## D-125 · 2026-12-09 · Shared image budget: server-managed encoded cache, client-local decoded cache (proposed, C1)
+
+**Status.** Proposed for review.
+
+**Decision.**
+- `LIMITS` advertises `max_images`, the aggregate `image_budget` A, a `decode_reserve` R,
+  `max_encoded` and `max_decoded`.
+- The server keeps the encoded total U ≤ A − max(R, D), where D is the largest decoded image
+  of the current document. It never frees images that the current document refers to.
+- The client never evicts encoded resources. It holds decoded copies within A − U, evicting
+  them least recently used first.
+- RAW images are their own drawable form.
+
+**Alternatives.**
+- Fixed 25 % / 5 % partitions. Rejected: an image above 5 % of RAM could never be shown.
+- Client-side eviction of encoded resources. Rejected: it breaks the server's exact
+  accounting, and the active document's resources would no longer be guaranteed.
+- An adaptive memory manager. Rejected: complexity.
+
+**Rationale.** A single inequality gives borrowing in both directions under the aggregate
+ceiling of D-121.
+
+## D-126 · 2026-12-09 · Memory budget from physical and available memory (proposed, C1)
+
+**Status.** Proposed for review; the constants are open decision U3.
+
+**Decision.**
+- A = min(30 % of P, V − O − W_max − H, manual value), with a floor of 512 KiB.
+- R = A/6; `max_decoded` = min(15A/16, 16 MiB); `max_encoded` = A − R.
+- H = max(2 MiB, P/16). P and V come from `GlobalMemoryStatus` at session start. A swap guard
+  runs before decoded allocations of 1 MiB or more.
+- Memory profiles lose `cache_kib` and are chosen from P; `-m` still overrides.
+- Manual values only lower the limits.
+
+**Alternatives.**
+- 30 % of P alone. Rejected: on the 64 MiB test machine it exceeds what is available without
+  swapping.
+
+**Rationale.** D-119 and D-121 ("subject to actual available memory"); the measured 21 768 KiB
+available on the Pentium 233.
+
+## D-127 · 2026-12-09 · Decode in a paint pre-pass; sticky failure states (proposed, C1)
+
+**Status.** Proposed for review.
+
+**Decision.**
+- Before the band loop, each paint pins the images it needs that are already resident, then
+  decodes and pins the missing ones in paint order while they fit. The rest are drawn as
+  "Image cache full" for that paint.
+- No decoding happens inside the band loop.
+- FAILED is sticky until `FREE_IMAGE`. A memory failure is retried only after the store
+  generation changes.
+- Decoding is synchronous, with no threads.
+
+**Alternatives.**
+- Decoding inside the band loop. Rejected: repeated decodes per band, and thrashing.
+- Background or incremental decoding. Deferred (U5).
+
+**Rationale.** It is the simplest bounded scheme with at most one decode per image per paint.
+
+## D-128 · 2026-12-09 · Explicit image placeholders and validation stages (proposed, C1)
+
+**Status.** Proposed for review.
+
+**Decision.**
+- **Placeholder object.** A new `IMAGE_PLACEHOLDER` object (reasons TOO_LARGE, CACHE_FULL,
+  UNAVAILABLE, DECODING_FAILED) replaces any image the server does not send.
+- **Client placeholders.** The client draws the same four messages for its own failures, as an
+  opaque fill with the text repeated every 256 document pixels.
+- **Validation stages:**
+  - field and limit checks at `REGISTER_IMAGE`;
+  - structural checks at completion (zlib header; JPEG marker walk), fatal on failure;
+  - entropy-data checks at first decoding, non-fatal: `DECODE_FAILED` (12).
+- **Decoding memory.** A shortage at paint time is reported as `DECODE_NO_MEMORY` (13).
+
+**Alternatives.**
+- Decoding every payload on arrival. Rejected: twice the CPU on slow machines, and no added
+  memory safety.
+- Treating decode errors as fatal. Rejected: they can surface long after their document.
+
+**Rationale.** D-121's requirements for placeholders and validation.
+
+## D-129 · 2026-12-09 · Codec libraries: zlib and IJG libjpeg 9f decoder subsets (proposed, C1)
+
+**Status.** Proposed for review; the licence (U1) and vendoring (U2) need approval. The
+assumptions to validate are listed in `docs/c1/IMAGES-AND-MEMORY.md` §8.3.
+
+**Decision.**
+- **Libraries.** zlib (inflate only) and IJG libjpeg 9f (decompressor only). Both are compiled
+  by the project's OpenWatcom makefiles, with workspace from a capped libsplitweb allocator.
+- **libjpeg configuration.** Integer IDCT; warnings treated as failures; no fake EOI.
+- **Server side.** Pillow and Python zlib, already used.
+
+**Alternatives.**
+- libjpeg-turbo without SIMD. The fallback: heavier build and size.
+- stb_image. Rejected: full-image RGB888 decoding.
+- picojpeg / TJpgDec. Rejected: accuracy, maintenance or licence.
+- miniz. The fallback for inflate.
+
+**Rationale.** D-120 and D-121: mature, small, C89 and boundable implementations.

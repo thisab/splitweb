@@ -718,9 +718,8 @@ Acceptance:
 
 ## Pre-release corrections and protocol 0.4 (checkpoints A to E)
 
-**Status: approved 2026-12-09 (D-118 to D-120); checkpoint contents revised by D-121.** A is
-implemented and host-validated 2026-12-09 (09c1646, ecf9aee, 6e1d1cb, f58cc26; D-122); it is
-stopped for review. B is not started. B to E are authorized in that order, each stopped for
+**Status: approved 2026-12-09 (D-118 to D-120); checkpoint contents revised by D-121.** A and B are
+accepted (D-122, D-123). C is in progress (C1 specification). B to E are authorized in that order, each stopped for
 review. The public binary release is postponed until A to D are complete
 and physically validated. 0.x-M2 stays accepted; 0.x-M3 (server mask extraction) is not
 started. The findings are in `BENCHMARKS.md` ("Manual browsing triage, client 0.3-M2,
@@ -759,10 +758,15 @@ The adaptive memory budget is no longer part of B; it moved to C (D-121).
 
 Acceptance: host validation of the client; the existing client checks unchanged.
 
-Status: implemented in 64c3674 (client 0.3-B, D-123), host validation passed; the hardware
+Status: accepted 2026-12-09. Implemented in 64c3674 (client 0.3-B, D-123), host validation passed; the hardware
 script `NT.TXT` passed on the Pentium MMX 233 (24-bit display). Results: `BENCHMARKS.md`, "Checkpoint B".
 
 ### C: protocol 0.4, compression, two-level cache and memory budget
+
+Status: split into C1 (specification) and C2 (implementation). C1 is prepared for review
+2026-12-09: `docs/c1/PROTOCOL-0.4-CANDIDATE.md` (candidate, not normative),
+`docs/c1/IMAGES-AND-MEMORY.md` (architecture, memory budget, codec choice, the phased C2 plan
+and open decisions U1 to U7), proposed decisions D-124 to D-129. B is accepted (2026-12-09).
 
 Principles in D-120 and D-121; the wire format is specified at this checkpoint, in
 `PROTOCOL.md` and `protocol/vectors/` before code.
