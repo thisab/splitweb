@@ -4764,10 +4764,30 @@ reproduced build.
 
 ## D-133 · 2026-12-09 · Codec integration architecture (C2d)
 
-**Status.** Proposed, awaiting review. The plan is `docs/c2/C2D-CODEC-INTEGRATION.md`; its
-open issues I1–I6 are listed there. Nothing is implemented.
+**Status.** Accepted 2026-12-09 with a scope correction and the decisions below; the plan is
+`docs/c2/C2D-CODEC-INTEGRATION.md` (§0 records the review outcome).
 
-**Decision (proposed).**
+**Review outcome.**
+- **Platform scope.** The production target is Win32 on Windows 95/98: 32-bit flat model,
+  486/387 baseline. The C89 design, explicit accounting, fixed-width types, optional codecs
+  and big-endian compatibility stay. 16-bit segmented targets are not a supported target:
+  their codec compilation is not a C2d acceptance criterion, and no segment abstraction or
+  64 KiB limit is imposed on the Win32 implementation. Existing 16-bit results are historical
+  portability evidence. A future DOS client is a separate line of work (transport, memory
+  model, codecs, executable and possibly protocol); no commitment is made for it.
+- **I4.** A test-only SHA-256 (FIPS 180-4) is allowed under `libsplitweb/tests/` only, with
+  known-answer tests including block-boundary lengths, never linked into the library or a
+  client. This does not authorize any use for transport security.
+- **I1.** A PAL8 index at or above the palette count in decoded DEFLATE data makes decoding
+  fail in a production client (FAILED, `DECODE_FAILED`), never clamped. Checker diagnostics
+  and the ignored RGB555 bit 15 and padding stay. Normative clarification for C2e; no wire
+  change.
+- **I2.** The server never produces a JPEG taller than 65 500 rows; it uses DEFLATE or RAW.
+  An implementation compatibility restriction for C2g, not a protocol dimension limit;
+  libjpeg is not modified.
+- **I3, I5, I6** as proposed; the W caps stay 48 and 384 KiB until a separate decision.
+
+**Decision.**
 - **One decode function.** `sw_image_decode` decodes one image synchronously from a request:
   the image's description, the sink's `read` for encoded spans, a row function for the
   destination, the W allocator and, for JPEG to PAL8, the palette. It holds no global or
@@ -4779,9 +4799,8 @@ open issues I1–I6 are listed there. Nothing is implemented.
   project jmemsys (`sw_jmem.c`). Disk backing store is refused. W is separate from A and from
   `decode_reserve`.
 - **Build.** `jmemnobs.c` (malloc), `jerror.c` (exit, stdio) and `jdatasrc.c` (stdio, fake EOI)
-  stay vendored but are not built. `jconfig.h` gains `NO_GETENV` and, on 16-bit targets,
-  `MAX_ALLOC_CHUNK 65520L`. Third-party objects use their own warning flags. `SW_NO_CODECS`
-  builds libsplitweb without codecs (16-bit small model).
+  stay vendored but are not built. `jconfig.h` gains `NO_GETENV`. Third-party objects use their own warning flags. `SW_NO_CODECS`
+  builds libsplitweb without codecs (used by the 16-bit compiles).
 - **libjpeg configuration.** The adapter fills the error manager itself: errors and the first
   warning `longjmp` to the adapter. Its own source manager raises an error past
   `encoded_size`. APP0–APP15 and COM are skipped by the adapter's marker processor, and the

@@ -33,5 +33,6 @@ configured by compiler definitions only:
                    override)
 
 Build check: `make -C third_party check` compiles every source with GCC and Clang (C89,
-pedantic), OpenWatcom wcc386 (-za, 32-bit flat) and wcc (-za, 16-bit compact and large).
+pedantic), OpenWatcom wcc386 (-za, 32-bit flat) and wcc (-za, 16-bit compact and large; historical
+portability evidence only, not a supported target: D-133).
 Not linked into any Splitweb program yet: decoding is integrated in C2d.

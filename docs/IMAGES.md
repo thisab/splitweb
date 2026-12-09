@@ -416,8 +416,12 @@ referenced images, filter and refusal-record changes, `docs/c2/C2B-REFERENCE-TRA
 are implemented and accepted. C2c accepted (`b999517`, `7c27270`): the zlib 1.3.2 and libjpeg
 9f subsets are vendored unchanged in `third_party/` with PROVENANCE files, hash manifests and a
 compile-only check (`make -C third_party check`); nothing links them yet. C2d: architecture and
-plan proposed, awaiting review (`docs/c2/C2D-CODEC-INTEGRATION.md`, D-133); not implemented.
-C2e onwards: not started.
+plan accepted with a scope correction (Win32 32-bit flat is the production target; 16-bit
+codec builds are not a C2d target) and decisions I1, I2, I4 (`docs/c2/C2D-CODEC-INTEGRATION.md`
+§0, D-133); implementation in progress. For C2e (D-133, I1): a PAL8 index at or above the
+palette count in decoded DEFLATE data is a decoding failure in a client (FAILED,
+`DECODE_FAILED`), never clamped; RGB555 bit 15 and padding stay ignored; PROTOCOL.md §4.5
+gains this as a clarification, with no wire change. C2e onwards: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at
@@ -446,6 +450,9 @@ For each crop in the session format F, with decoded size S:
      q(S) is 85 up to 64 KiB, 70 up to 256 KiB, 50 up to 512 KiB, 30 up to 1 MiB, and 18 above
      **[D]** (configurable 15–20).
    - The server validates J with the §4.6.1 walker. A J that fails is dropped.
+   - No J is produced for an image taller than 65 500 rows (D-133, I2): such an image uses L
+     or RAW. This is an implementation compatibility restriction of the selected decoder
+     (libjpeg 9f, `JPEG_MAX_DIMENSION`), not a protocol dimension limit. For C2g.
 3. **Preference.** L if L ≤ k × J, else J, with k = 2, or 4 in PAL8 sessions **[D]**. RAW if
    the preferred form does not save at least 10 % on S **[D]**, or if no codec is enabled.
 4. **Pressure rule** (per document, deterministic, no optimization).
