@@ -1,0 +1,49 @@
+IJG libjpeg 9f: vendored decompressor subset (Splitweb C2c, 2026-12-09)
+======================================================================
+
+Upstream     IJG libjpeg release 9f (14 Jan 2024), Independent JPEG Group
+Licence      IJG (README, "LEGAL ISSUES", unchanged)
+Archive      jpegsrc.v9f.tar.gz
+SHA-256      04705c110cb2469caa79fb71fba3d7bf834914706e9641a4589485c1f832565b
+Source       https://ijg.org/files/jpegsrc.v9f.tar.gz (primary site), downloaded 2026-12-09.
+             IJG publishes no checksum or signature; the SHA-256 was recorded at download.
+Decisions    D-129 (library and version), IMAGES.md §8, D-132 (provenance policy)
+
+Acknowledgement required by the IJG licence for the documentation of any program that
+uses this code ("This software is based in part on the work of the Independent JPEG
+Group."): it goes into the client documentation and the release package notes
+(IMAGES.md §8.1, docs/RELEASING.md).
+
+Files kept (35 upstream files, plus jconfig.h), byte-identical to the archive's jpeg-9f/
+directory; their SHA-256 are in UPSTREAM.sha256 (`sha256sum -c UPSTREAM.sha256` here):
+  decompression  jdapimin.c jdapistd.c jdarith.c jdatasrc.c jdmaster.c jdinput.c
+                 jdmarker.c jdhuff.c jdmainct.c jdcoefct.c jdpostct.c jddctmgr.c
+                 jidctint.c jidctfst.c jidctflt.c jdsample.c jdcolor.c jdmerge.c
+                 jquant1.c jquant2.c
+  common         jaricom.c jcomapi.c jutils.c jerror.c jmemmgr.c jmemnobs.c
+  headers        jpeglib.h jmorecfg.h jpegint.h jerror.h jinclude.h jdct.h jmemsys.h
+                 jversion.h
+  notices        README
+
+This is upstream's decompression object list (makefile.ansi, DLIBOBJECTS and COMOBJECTS)
+without jdtrans.c (transcoding). jidctfst.c, jidctflt.c, jquant1.c and jquant2.c are
+kept because the default jmorecfg.h enables those methods and jdmaster.c and jddctmgr.c
+refer to them; Splitweb selects JDCT_ISLOW and does not quantize (IMAGES.md §8.2).
+jmemnobs.c is upstream's memory system without backing store; C2d replaces it with the
+project jmemsys (W account, backing store disabled), and it is then left out of the build.
+
+Excluded: the compressor (jc*.c, jf*.c, jdatadst.c), jdtrans.c, the other memory systems
+(jmemansi.c, jmemdos.c, jmemdosa.asm, jmemmac.c, jmemname.c), the applications (cjpeg,
+djpeg, jpegtran, rdjpgcom, wrjpgcom and their rd*/wr*/cd* files, transupp.*), the build
+systems and the other jconfig.* templates, the test images and the documentation other
+than README.
+
+Local file: jconfig.h, written for Splitweb from upstream's jconfig.txt and jconfig.wat
+(the configuration header that every libjpeg build supplies). It is the only local file.
+CHAR_IS_UNSIGNED is not defined, so the code is correct for signed and unsigned char.
+No upstream file is modified.
+
+Build check: `make -C third_party check` (as for zlib, with no extra definitions). The
+remaining compiler warnings are upstream's (unused parameters, unsigned comparisons) and
+are not fixed, since upstream files are not modified. Not linked into any Splitweb program
+yet: decoding is integrated in C2d.

@@ -1,0 +1,37 @@
+zlib 1.3.2: vendored inflate subset (Splitweb C2c, 2026-12-09)
+=============================================================
+
+Upstream     zlib 1.3.2 (17 Feb 2026), Jean-loup Gailly and Mark Adler
+Licence      Zlib (LICENSE, unchanged; also in zlib.h and README)
+Archive      zlib-1.3.2.tar.gz
+SHA-256      bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
+Source       https://zlib.net/fossils/zlib-1.3.2.tar.gz (primary site; releases other than
+             the current one are kept under fossils/), byte-identical to
+             https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz
+             (checked 2026-12-09). No detached signature was published at either URL, so
+             the archive was not signature-checked.
+Decisions    D-129 (library and version), IMAGES.md §8, D-132 (provenance policy)
+
+Files kept (15), byte-identical to the archive's zlib-1.3.2/ directory; their SHA-256
+are in UPSTREAM.sha256 (check with `sha256sum -c UPSTREAM.sha256` in this directory):
+  sources  inflate.c inftrees.c inffast.c adler32.c zutil.c
+  headers  zlib.h zconf.h zutil.h inflate.h inftrees.h inffast.h inffixed.h gzguts.h
+  notices  LICENSE README
+
+Everything else in the archive is excluded: deflate and compression (deflate.c, trees.c,
+compress.c), gz* file I/O (gzclose.c, gzlib.c, gzread.c, gzwrite.c), crc32.c and crc32.h,
+infback.c, uncompr.c, the build systems, contrib/, examples/, test/, the platform
+directories and the documentation other than README.
+
+Local changes: none. No file is modified and there is no local header. The subset is
+configured by compiler definitions only:
+  NO_GZIP          no gzip wrapper in inflate (so crc32.c is not needed)
+  Z_SOLO           no default allocator and no gz* support code in zutil.c; the caller
+                   supplies zalloc/zfree (the W account, IMAGES.md §8.2)
+  z_off_t=long     zconf.h defaults z_off_t to long long, which C89 lacks; it appears only
+                   in prototypes of functions the subset never calls (zconf.h allows the
+                   override)
+
+Build check: `make -C third_party check` compiles every source with GCC and Clang (C89,
+pedantic), OpenWatcom wcc386 (-za, 32-bit flat) and wcc (-za, 16-bit compact and large).
+Not linked into any Splitweb program yet: decoding is integrated in C2d.

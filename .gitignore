@@ -11,3 +11,6 @@ libsplitweb/build/
 
 # Win32 client build output and generated fixtures
 client-win32/build/
+
+# Third-party compile check output
+third_party/build/

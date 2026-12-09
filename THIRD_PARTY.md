@@ -29,7 +29,15 @@ component. "OSI" is the `isOsiApproved` flag of the SPDX license list
 
 ## Incorporated code
 
-None. No third-party source code is copied into this repository.
+Vendored unchanged under `third_party/`, apart from Splitweb's MIT code; each directory
+keeps its notices, a `PROVENANCE` file (source URL, SHA-256, files kept and excluded, local
+changes) and an `UPSTREAM.sha256` manifest (D-129, D-132, `docs/IMAGES.md` §8). Not linked
+into any program yet (C2d).
+
+| Component | Version | License | Use | Category |
+|---|---|---|---|---|
+| zlib, inflate subset (`third_party/zlib/`) | 1.3.2 | Zlib | DEFLATE decoding in libsplitweb | Incorporated code |
+| IJG libjpeg, decompressor subset (`third_party/libjpeg/`) | 9f | IJG | JPEG decoding in libsplitweb; the client documentation carries the IJG acknowledgement | Incorporated code |
 
 ## External dependencies (server)
 
