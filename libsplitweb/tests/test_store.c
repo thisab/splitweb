@@ -15,7 +15,7 @@
 static codec_check_fn chk;
 #define CHECK(c, w) chk((c) ? 1 : 0, (w), __LINE__)
 
-#define MAXID 64              /* test image ids 1 .. MAXID - 1 */
+#define MAXID 256             /* test image ids 1 .. MAXID - 1 */
 #define GUARD 8
 #define YSTEP 100L            /* document pixels between placed images */
 #define MAXDRAW 64
@@ -119,6 +119,7 @@ static void fk_decoding(void *user, const sw_image_info *info)
 typedef struct timg {
     sw_u16 w, h;
     sw_u8 fmt, codec, used;
+    sw_u8 bad;                /* data made to fail decoding */
     sw_u32 stride, dsize, esize;
     sw_u8 *raw;               /* the expected decoded bytes, or NULL (JPEG) */
 } timg;
@@ -139,6 +140,7 @@ typedef struct env {
     sw_u32 extra_want;        /* an id wanted besides the view (0: none) */
     int up;
     int open;                 /* a BEGIN_DOCUMENT was sent without its END */
+    int allow_fatal;          /* failure injection: the session may stop */
     long cost_at;             /* offset in sb of the open BEGIN's cost, or -1 */
 } env;
 
@@ -246,7 +248,7 @@ static void env_close(env *e, sw_u32 misuse, const char *what)
         printf("store: %s: live %lu, errors %lu, copies %lu/%lu, bad %lu\n", what, e->ta.live,
                e->ta.errors, e->fk.creates, e->fk.destroys, e->fk.bad);
     CHECK(ok, what);
-    CHECK(e->inv == 0 && e->bad == 0 && e->fatal == 0, what);
+    CHECK(e->inv == 0 && e->bad == 0 && (e->fatal == 0 || e->allow_fatal), what);
     env_free_images(e);
 }
 
@@ -268,7 +270,7 @@ static void feed(env *e)
         }
         inv(e, "feed");
         if (ev == SW_EV_FATAL) {
-            if (!e->fatal)
+            if (!e->fatal && !e->allow_fatal)
                 printf("store: fatal, problem %u\n", (unsigned)e->s.fatal.problem);
             e->fatal++;
             break;
@@ -410,6 +412,7 @@ static void add_img(env *e, sw_u32 id, unsigned w, unsigned h, sw_u8 fmt, sw_u8 
         }
     if (badidx)
         t->raw[0] = 255;
+    t->bad = (sw_u8)(corrupt || badidx);
     if (codec == SW_CODEC_RAW) {
         t->esize = t->dsize;
         put_register(id, t);
@@ -1324,6 +1327,306 @@ static void test_transitions(void)
     env_close(&e, 0, "store: document in progress");
 }
 
+/* ------------------------------------------------------------ e4 */
+
+static sw_store_stats agg;     /* the harness totals, reported at the end */
+
+static void agg_add(const sw_store_stats *s)
+{
+    agg.paints += s->paints;
+    agg.hits += s->hits;
+    agg.misses += s->misses;
+    agg.decodes += s->decodes;
+    agg.evictions += s->evictions;
+    agg.pressure += s->pressure;
+    agg.memfail += s->memfail;
+    agg.failed += s->failed;
+    agg.skipped += s->skipped;
+    if (s->ws_peak > agg.ws_peak)
+        agg.ws_peak = s->ws_peak;
+}
+
+/* No image with good data is FAILED (a memory failure never makes FAILED). */
+static int no_false_failed(env *e)
+{
+    sw_u32 id;
+    for (id = 1; id < MAXID; id++) {
+        const sw_image *im = e->img[id].used && !e->img[id].bad ? img(e, id) : 0;
+        if (im && im->status == SW_IS_FAILED)
+            return 0;
+    }
+    return 1;
+}
+
+/* A scripted session: registrations (DEFLATE, JPEG, RAW, a mask, a bad
+   image), documents, paints over views with evictions and pin-blocks, a
+   FREE of a shown image, a document in progress. Stops after stop steps
+   (-1: all); returns the steps run. */
+static int script(env *e, int stop)
+{
+    pres r;
+    static const sw_u32 d1[] = { 1, 2, 3, 4 }, d2[] = { 5, 1, 6, 2 }, d3[] = { 7, 5 };
+    int n = 0;
+#define STEP() do { if (++n == stop) return n; } while (0)
+    if (env_start(e) != SW_OK)
+        return n;
+    STEP();
+    add_img(e, 1, 32, 32, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    add_jpeg(e, 2, "j420_q75_33x17");
+    add_img(e, 3, 8, 8, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    add_img(e, 4, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 1, 0);
+    put_doc(e, d1, 4);
+    feed(e);
+    STEP();
+    paint(e, 0, 4 * YSTEP, &r);
+    STEP();
+    paint(e, YSTEP, 3 * YSTEP, &r);
+    STEP();
+    add_img(e, 5, 32, 32, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    add_img(e, 6, 32, 16, SW_PF_MASK1, SW_CODEC_DEFLATE, 0, 0);
+    put_doc(e, d2, 4);
+    feed(e);
+    STEP();
+    paint(e, 0, 4 * YSTEP, &r);
+    STEP();
+    paint(e, 0, YSTEP, &r);
+    STEP();
+    put_free(1);
+    feed(e);
+    STEP();
+    paint(e, 0, 4 * YSTEP, &r);
+    STEP();
+    add_img(e, 7, 8, 8, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    feed(e);
+    STEP();
+    paint(e, 0, 4 * YSTEP, &r);
+    STEP();
+    put_doc(e, d3, 2);
+    feed(e);
+    STEP();
+    paint(e, 0, 2 * YSTEP, &r);
+    STEP();
+#undef STEP
+    return n;
+}
+
+static void script_params(env *e)
+{
+    env_params(e, SW_PF_RGB888, 14000, 0, 0);
+}
+
+/* Release at every point, and failure at every allocation. */
+static void test_script(void)
+{
+    env e;
+    int steps, k;
+    unsigned long fail_at, runs = 0;
+    script_params(&e);
+    steps = script(&e, -1);
+    CHECK(steps == 13 && e.s.stats.evictions > 0 && e.s.stats.failed == 1
+          && e.s.stats.pressure + e.s.stats.memfail > 0,
+          "store: the script evicts, blocks and fails as designed");
+    agg_add(&e.s.stats);
+    env_close(&e, 0, "store: script");
+    for (k = 1; k < steps; k++) {
+        script_params(&e);
+        script(&e, k);
+        env_close(&e, 0, "store: release at every step of the script");
+    }
+    for (fail_at = 1;; fail_at++) {
+        script_params(&e);
+        e.ta.fail_at = fail_at;
+        e.allow_fatal = 1;             /* a decoder allocation failure stops the session */
+        script(&e, -1);
+        CHECK(no_false_failed(&e), "store: no FAILED from a memory failure");
+        runs++;
+        if (e.ta.attempts < fail_at) {
+            env_close(&e, 0, "store: script without an injected failure");
+            break;
+        }
+        env_close(&e, 0, "store: failure injected at one allocation");
+    }
+    printf("image store: script of %d steps, released at each; %lu injected failures\n",
+           steps, runs - 1);
+}
+
+/* A small seeded generator (the test needs no library random). */
+static sw_u32 rnd_state;
+
+static sw_u32 rnd(sw_u32 n)
+{
+    rnd_state = (rnd_state * 1103515245UL + 12345UL) & 0xFFFFFFFFUL;
+    return (sw_u32)((rnd_state >> 8) % n);
+}
+
+/* The reference model: what each id is, and U. */
+#define M_NONE    0
+#define M_LIVE    1
+#define M_REFUSED 2
+#define M_FREED   3
+
+static void test_random(void)
+{
+    static const char *jpegs[] = { "j420_q75_33x17", "j420_8x8", "j444_q75_33x17" };
+    env e;
+    pres r;
+    sw_u8 mstate[MAXID];
+    sw_u32 mU, next, ids[8];
+    sw_u16 mlive;
+    unsigned seed, op, k, nops = 0, mism = 0, nref = 0;
+    for (seed = 1; seed <= 8; seed++) {
+        rnd_state = seed * 2654435761UL;
+        env_params(&e, SW_PF_RGB888, seed & 1 ? 20000 : 60000, seed & 2 ? 2000 : 0, 0);
+        e.sp.max_images = (sw_u16)(seed & 4 ? 6 : 32);
+        if (env_start(&e) != SW_OK) {
+            CHECK(0, "store: random start");
+            continue;
+        }
+        memset(mstate, 0, sizeof(mstate));
+        mU = 0;
+        mlive = 0;
+        next = 1;
+        for (op = 0; op < 300; op++, nops++) {
+            sw_u32 c = rnd(10);
+            if (c < 3 && next < MAXID) {               /* register */
+                /* one rnd() per statement: argument order is unspecified, and the
+                   sequence must be the same on every platform */
+                sw_u32 id = next++, ecost, kind = rnd(10), w, h;
+                unsigned long ov0 = e.overflow;
+                if (kind < 2)
+                    add_jpeg(&e, id, jpegs[rnd(3)]);
+                else if (kind < 4) {
+                    w = 1 + rnd(24);
+                    h = 1 + rnd(24);
+                    add_img(&e, id, w, h, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+                } else if (kind < 5) {
+                    w = 1 + rnd(40);
+                    h = 1 + rnd(16);
+                    add_img(&e, id, w, h, SW_PF_MASK1, SW_CODEC_DEFLATE, 0, 0);
+                } else {
+                    w = 1 + rnd(40);
+                    h = 1 + rnd(40);
+                    add_img(&e, id, w, h, SW_PF_RGB888, SW_CODEC_DEFLATE, kind == 9, 0);
+                }
+                ecost = ec(&e, id);
+                feed(&e);
+                if (mU + ecost > e.sp.image_budget - e.sp.decode_reserve
+                    || mlive >= e.sp.max_images) {
+                    mstate[id] = M_REFUSED;
+                    nref++;
+                    CHECK(e.overflow == ov0 + 1, "store: model: refusal answered");
+                } else {
+                    mstate[id] = M_LIVE;
+                    mU += ecost;
+                    mlive++;
+                }
+            } else if (c < 4 && mlive) {               /* free a live image */
+                sw_u32 id;
+                do
+                    id = 1 + rnd(next - 1);
+                while (mstate[id] != M_LIVE);
+                put_free(id);
+                feed(&e);
+                mstate[id] = M_FREED;
+                mU -= ec(&e, id);
+                mlive--;
+            } else if (c < 6 && next > 1) {            /* a document */
+                unsigned n = 1 + rnd(8);
+                for (k = 0; k < n; k++)
+                    ids[k] = 1 + rnd(next - 1);
+                put_doc(&e, ids, n);
+                feed(&e);
+            } else {                                   /* a paint */
+                long y0 = (long)rnd(800);
+                long y1 = y0 + 100 + (long)rnd(300);
+                paint(&e, y0, y1, &r);
+                for (k = 0; k < r.n; k++) {
+                    sw_u32 id = r.id[k];
+                    int ok;
+                    switch (mstate[id]) {
+                    case M_LIVE:
+                        ok = r.kind[k] == SW_DRAW_PIXELS
+                             || r.ph[k] == SW_PH_CACHE_FULL
+                             || (r.ph[k] == SW_PH_DECODING_FAILED && e.img[id].bad);
+                        break;
+                    case M_REFUSED:
+                        ok = r.kind[k] == SW_DRAW_PLACEHOLDER
+                             && (r.ph[k] == SW_PH_CACHE_FULL || r.ph[k] == SW_PH_UNAVAILABLE);
+                        break;
+                    default:
+                        ok = r.kind[k] == SW_DRAW_PLACEHOLDER && r.ph[k] == SW_PH_UNAVAILABLE;
+                        break;
+                    }
+                    if (!ok)
+                        mism++;
+                }
+            }
+            /* the model and the session agree on U and on what is live */
+            if (sw_wide_cmp(e.s.image_used, sw_wide_from(mU)) != 0 || e.s.live != mlive)
+                mism++;
+            for (k = 1; k < next; k++)
+                if ((img(&e, k) != 0) != (mstate[k] == M_LIVE))
+                    mism++;
+        }
+        CHECK(no_false_failed(&e), "store: model: no FAILED from memory");
+        agg_add(&e.s.stats);
+        env_close(&e, 0, "store: randomized model");
+    }
+    CHECK(mism == 0, "store: model agrees with the session");
+    printf("image store: randomized model: 8 seeds, %u operations, %u refusals, %u mismatches\n",
+           nops, nref, mism);
+}
+
+/* 1 000 paints over alternating views: no drift; with room for all, no
+   repeated decoding. */
+static void test_repetition(void)
+{
+    env e;
+    pres r;
+    static const sw_u32 ids[] = { 1, 2, 3, 4, 5, 6 };
+    unsigned long live[2] = { 0, 0 }, peak = 0, drift = 0;
+    sw_u32 E, D;
+    int roomy, i;
+    for (roomy = 0; roomy < 2; roomy++) {
+        env_params(&e, SW_PF_RGB888, 0, 0, 0);
+        add_img(&e, 1, 24, 24, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+        E = ec(&e, 1);
+        D = dc(&e, 1);
+        stream_reset(&e);
+        e.sp.image_budget = 6 * E + (roomy ? 6 : 3) * D;
+        env_start(&e);
+        for (i = 0; i < 6; i++)
+            add_img(&e, ids[i], 24, 24, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+        put_doc(&e, ids, 6);
+        feed(&e);
+        for (i = 0; i < 1000; i++) {
+            long y0 = (i & 1) ? 3 * YSTEP : 0;
+            paint(&e, y0, y0 + 3 * YSTEP, &r);
+            if (r.n != 3 || r.nrep)
+                drift++;
+            /* both views have been painted twice by i = 3: from there on the
+               allocator's live bytes repeat with the view and its peak holds */
+            if (i == 3)
+                peak = e.ta.peak;
+            if (i < 4)
+                live[i & 1] = e.ta.live;
+            else if (e.ta.live != live[i & 1])
+                drift++;
+        }
+        CHECK(drift == 0 && e.ta.peak == peak, "store: 1000 paints: constant memory");
+        if (roomy)
+            CHECK(e.s.stats.decodes == 6 && e.s.stats.evictions == 0,
+                  "store: 1000 paints with room: decoded once each");
+        else
+            CHECK(e.s.stats.decodes == 1000 * 3 && e.s.stats.evictions == 999 * 3
+                  && e.s.stats.pressure == 0,
+                  "store: 1000 paints without room: LRU replaces the other view");
+        agg_add(&e.s.stats);
+        env_close(&e, 0, "store: repetition");
+    }
+    printf("image store: 1000 paints x 2 budgets, constant allocator peak\n");
+}
+
 void test_store(codec_check_fn check)
 {
     chk = check;
@@ -1341,6 +1644,15 @@ void test_store(codec_check_fn check)
     test_retry();
     test_reports();
     test_transitions();
+    test_script();
+    test_random();
+    test_repetition();
+    printf("image store harness: %lu paints, %lu hits, %lu misses, %lu decodes, %lu evictions,"
+           " %lu cache-pressure placeholders, %lu memory failures, %lu FAILED, %lu skipped,"
+           " workspace peak %lu\n", (unsigned long)agg.paints, (unsigned long)agg.hits,
+           (unsigned long)agg.misses, (unsigned long)agg.decodes, (unsigned long)agg.evictions,
+           (unsigned long)agg.pressure, (unsigned long)agg.memfail, (unsigned long)agg.failed,
+           (unsigned long)agg.skipped, (unsigned long)agg.ws_peak);
     printf("image store: registration, eviction, pins, fit, outcomes, I1, misuse, retry,"
            " reports, transitions\n");
 }
