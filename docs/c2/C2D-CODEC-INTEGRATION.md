@@ -1,7 +1,8 @@
 # C2d: codec integration (architecture review and implementation plan)
 
-Status: **accepted 2026-12-09** with the scope correction and decisions of §0; being
-implemented in steps d1–d6. Decision record: D-133. Inputs: PROTOCOL.md §4.3–§4.7, §9.4, §10.5;
+Status: **accepted 2026-12-09** with the scope correction and decisions of §0;
+implemented in steps d1–d6, results in §11, awaiting review. Decision record: D-133.
+Inputs: PROTOCOL.md §4.3–§4.7, §9.4, §10.5;
 `docs/IMAGES.md` §2–§5, §8, §10; D-129, D-131, D-132; the vendored subsets in
 `third_party/` (C2c); libsplitweb as of `7c27270`.
 
@@ -542,3 +543,119 @@ Each step ends with its tests passing and a local commit.
     decoder.
 - **I6. W_max.** The 384 and 48 KiB values stay until C2d measures W. Any change is proposed
   with the measurements and is not applied unilaterally, because it feeds A_safe.
+
+## 11. Implementation results (d1–d6, 2026-12-09)
+
+Commits: d1 `6605e8d`, d2 `f23acd5`, d3 `0bde8e4`, d4 `f4b1765`, d5 `e064d83`, d6 (this
+section). Host measurements only; no hardware run (physical Windows 95/98 validation is
+deferred, §0). Estimates (§3.2) and measurements are kept apart below.
+
+### 11.1 Validation
+
+| Target | Result |
+|---|---|
+| Vectors | 81/81 exact under the D-131 reference-only rules; the awaiting list and `decode=False` are removed; filter and expected outputs unchanged |
+| `make test` (GCC C89), `clang`, `sanitize` (ASan, UBSan), `s390x-run` (big-endian, QEMU) | 262 962 passed, 0 failed on each |
+| `differential` | 12 663/12 663 equal, in both modes |
+| `memory`, refclient (77 tests), `vecasm --check` | pass |
+| OpenWatcom 32-bit (`make watcom`) | compiles and links; `-wx -we` on libsplitweb's sources; the vendored objects keep their own warnings (W136 in `jdmarker.c`, `jdmaster.c`, `jquant2.c`) |
+| `check_exe.py` on `sw_test.exe` | nothing beyond the 486 and 387 sets. Its client-only checks (Winsock list, notices) do not apply to the test executable |
+| `make -C third_party verify` | every vendored file matches its upstream hash |
+| SHA-256 placement (I4) | `tests/sha256.c` is in `TESTSUP` and the Watcom test link only; not in `LIB`, `OWLIB`, `sw_mem.exe` or the client build |
+
+The unit tests cover:
+- injected allocation failure at every attempt: always NOMEM, never FAILED, with W back to 0;
+- caps at the peak (decodes) and at the peak − 1 (NOMEM);
+- 1 000 DEFLATE and 999 JPEG repetitions alternating success, data failure and memory
+  failure, with a constant peak;
+- the §4.7 conversion over all 2^15 reduced colours, and PAL8 against a brute-force nearest
+  rule with duplicated palette entries (ties to the lowest index);
+- output hashes of the JPEG fixtures, identical on x86-64 and s390x.
+
+### 11.2 Findings during implementation
+
+1. **DEFLATE reason order (d3, adapter bug, fixed).** zlib can write the overrun probe
+   byte and return `Z_DATA_ERROR` in the same call. The adapter reported OVERRUN where the
+   reference reports INVALID. The error code now takes precedence over the probe; a
+   regression fixture (`error_after_probe_byte`) covers it.
+2. **Mask FAILED note (d3).** The C session lacked the reference's note "mask N is FAILED:
+   nothing drawn" (vector 79). Added as `SW_P_MASK_FAILED`; the size check still follows.
+3. **Checker layout (d3).** Decoding at completion runs on registrations whose stride or
+   size does not match the format (the reference decodes them). The DEFLATE request now
+   requires only `stride ≠ 0`, `decoded_size ≠ 0` and at most 65 536 rows. The checker
+   computes the pixel layout itself, and checks pixels only when the layout holds.
+4. **libjpeg signed shifts (d4).** UBSan stops in `jdhuff.c` (`get_buffer << 8` on a
+   signed `long`) on every JPEG. libjpeg 9f left-shifts signed values by design. The vendored
+   objects alone omit `-fsanitize=shift-base`; libsplitweb's sources keep every check, and
+   the output hashes check the result on each build. Vendored files are unchanged.
+5. **Accuracy (d5): the initial targets are missed for subsampled chroma.** See §11.3. Not
+   resolved here; for review.
+6. **Executable growth (d5) above the estimate.** See §11.4.
+
+### 11.3 JPEG accuracy against Pillow (libjpeg-turbo)
+
+`make tolerance`: 768 images (qualities 15, 18, 30, 50, 70, 85; 4:4:4, 4:2:2, 4:2:0,
+greyscale; widths 1–4 096, height 40; photographic, flat, text and checker content), all
+decoded. Measures of PROTOCOL.md §4.6.4 on the R, G, B samples before §4.7:
+
+| Class | E_max | E_p999 | E_mean | Targets (E_p999 ≤ 8, E_mean ≤ 1.0) |
+|---|---|---|---|---|
+| 4:4:4 | 1 | 0 | 0.000 | met |
+| greyscale | 0 | 0 | 0.000 | met |
+| 4:2:2 | 131 | 51 | 1.568 | missed |
+| 4:2:0 | 158 | 58 | 2.599 | missed |
+| 4:2:0, photographic content only | 59 | 28 | 1.944 | missed |
+| all | 158 | 47 | 1.042 | missed |
+
+- The difference is chroma upsampling. With fancy upsampling (the library default),
+  libjpeg 9f scales chroma by the IDCT inside each block; libjpeg-turbo interpolates across
+  blocks with a triangle filter.
+- Images with constant chroma, or MCU interiors two pixels from the edges, give E_max ≤ 2.
+  The luma alone, recomputed from R, G, B, gives E_mean ≤ 0.16 for every subsampling.
+- With fancy upsampling off (replication; a scratch build, not committed), the error is
+  larger: 4:2:0 E_mean 3.924, all 1.585. The adapter keeps the default.
+- The bounds are not relaxed (§4.6.4). What follows is for review:
+  - a bound that cites this measurement;
+  - a different reference decoder for the corpus;
+  - or 4:4:4 encoding on the server.
+
+### 11.4 Measurements
+
+| Item | Estimate (§3.2) | Measured |
+|---|---|---|
+| DEFLATE W | ≈ 40 KiB | 39 928 B requested, 39 944 B charged (granule 8, overhead 8), 2 blocks; 7 160 B for a 1 × 1 image (no window) |
+| JPEG W, 4:2:0, width 4 096 | ≈ 224 KiB + row | 233 928 B requested (RGB888 and RGB565) |
+| JPEG W, 4:2:0, width 4 096, PAL8 | ≈ 272 KiB | 270 792 B requested, 270 872 B charged; under the 384 KiB cap |
+| JPEG W formula, 4:2:0 | 48 × width + 32 KiB | 51 × width + 25 032 B (requested; exact at 1 024 and 4 096: 77 256 and 233 928 B) |
+| JPEG W, 4:4:4 and 4:2:2 | — | 27 × width + 25 032 B (4 096 → 135 624 B) |
+| JPEG W, greyscale | — | 11 × width + 18 200 B (4 096 → 63 256 B) |
+| PAL8 table and bitset | 36 KiB | + 36 864 B (32 768 + 4 096) |
+| Allocation calls per decode | — | JPEG 8 (5 greyscale), + 2 for PAL8; DEFLATE 2 |
+| Executable growth (Watcom, `sw_mem.exe` with and without codecs) | 70–110 KiB | 122 880 B (120 KiB): 111 503 B code and 6 674 B constants in the codec objects, 0 B writable data. `jidctint` alone is 37 760 B. About 15 KiB is code that the decoder never runs (quantizers, float and fast IDCT, arithmetic decoding) but the library references |
+| Stack | adapter < 2 KiB plus library frames | `sw_jpeg_decode` frame 1 232 B (the decoder context lives there); deepest chain ≈ 3.2 KiB below `sw_image_decode` (through `jpeg_make_d_derived_tbl`, 1 472 B). Host GCC x86-64 `-fstack-usage`; Watcom frames not measured |
+| Writable static data | 0 | 0 |
+| Codec objects' C library references | no `malloc`, `exit`, `getenv`, `fopen`, `fprintf` | `memset`, `strcmp`, `strncpy`, `setjmp`, `longjmp` and the `-fpc` floating-point helpers (Watcom); `memcpy`, `memset` (GCC) |
+
+Host decode times are for reference only, with no bearing on the target machines (mean of
+5, one host):
+
+| Image | RGB888 | RGB565 | PAL8 |
+|---|---|---|---|
+| JPEG 4:2:0 q50, 640 × 480 | 2.7 ms | 2.8 ms | 12.2 ms |
+| JPEG 4:2:0 q50, 1 024 × 768 | 6.8 ms | 7.2 ms | 18.3 ms |
+| DEFLATE level 6, RGB555, 640 × 480 / 1 024 × 768 | 3.2 ms / 8.1 ms | | |
+
+- PAL8 adds the table fill (up to 32 768 nearest-entry searches over 256 entries) to each
+  decode.
+- zlib's window update (F13) copies each decoded byte once more into the 32 KiB window. That
+  is a copy of `decoded_size` bytes per decode, included in the DEFLATE times above.
+- §8.3 item 7 (`setjmp`/`longjmp` across libjpeg frames in the OpenWatcom runtime) is
+  compiled and linked, not executed: the Watcom test executable has not run on Windows in
+  C2d.
+
+### 11.5 For review
+
+- Accuracy (§11.3): the bound or the reference for subsampled JPEG.
+- Executable growth: 120 KiB against 70–110 KiB. The unused libjpeg modules can only be
+  dropped by changing vendored files or the build list, which is not done here.
+- W_max (I6): measured W fits the 48 and 384 KiB caps. No change is proposed.

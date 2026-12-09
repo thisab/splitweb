@@ -36,8 +36,8 @@ into any program yet (C2d).
 
 | Component | Version | License | Use | Category |
 |---|---|---|---|---|
-| zlib, inflate subset (`third_party/zlib/`) | 1.3.2 | Zlib | DEFLATE decoding in libsplitweb | Incorporated code |
-| IJG libjpeg, decompressor subset (`third_party/libjpeg/`) | 9f | IJG | JPEG decoding in libsplitweb; the client documentation carries the IJG acknowledgement | Incorporated code |
+| zlib, inflate subset (`third_party/zlib/`) | 1.3.2 | Zlib | DEFLATE decoding in libsplitweb (linked into libsplitweb and its tests since C2d; not yet into the client) | Incorporated code |
+| IJG libjpeg, decompressor subset (`third_party/libjpeg/`) | 9f | IJG | JPEG decoding in libsplitweb (linked into libsplitweb and its tests since C2d; not yet into the client); the client documentation carries the IJG acknowledgement | Incorporated code |
 
 ## External dependencies (server)
 

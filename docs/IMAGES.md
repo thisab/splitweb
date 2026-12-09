@@ -321,6 +321,16 @@ visible on the web pages. It goes into the client documentation and the package 
 
 ### 8.3 Assumptions to validate in C2 [M]
 
+C2d results (host only; `docs/c2/C2D-CODEC-INTEGRATION.md` §11):
+- Item 1 holds. The subsets build with OpenWatcom v2 unchanged (`jconfig.h` adds `NO_GETENV`),
+  and `check_exe.py` finds only 486/387 instructions.
+- Item 2 is above the estimate: the executable grows by 120 KiB (122 880 B).
+- Item 3: W at width 4 096 is 233 928 B for 4:2:0 and 270 792 B with PAL8; DEFLATE is
+  39 928 B. Both fit the 384 and 48 KiB caps.
+- Item 4: subsampled JPEG misses the initial §4.6.4 targets against libjpeg-turbo
+  (4:2:0 E_p999 58, E_mean 2.6). 4:4:4 and greyscale meet them. Open for review.
+- Item 7 is linked but not executed on Windows.
+
 1. Both subsets build with OpenWatcom v2 in C89 mode with configuration headers only, and
    `check_exe.py` finds only 486/387 instructions.
 2. Executable growth is about 70–110 KiB on today's 184 832 B. It is measured, and a large
@@ -408,7 +418,7 @@ finds a real conflict stops and reports it, and does not redesign.
 vectors (59–81); the refclient matches every expected `.txt`. C2b implemented and
 host-validated: libsplitweb decodes the 0.4 wire format and checks the session rules
 (structural validation of DEFLATE and JPEG images, accounting of the encoded cost, placeholders,
-refusals); decoding awaits C2d; the vectors compared without decoding are listed in D-131. Until
+refusals); C2d added decoding (below). Until
 C2 completes, components not yet migrated implement 0.3 against the frozen copies
 `libsplitweb/v03/`, `protocol/vectors-0.3/` and `refclient/v03/` (`PROTOCOL.md`, "0.4
 implementation status"). C2b was accepted with corrections (D-131); the corrections (reference tracking for frees of
@@ -418,7 +428,9 @@ are implemented and accepted. C2c accepted (`b999517`, `7c27270`): the zlib 1.3.
 compile-only check (`make -C third_party check`); nothing links them yet. C2d: architecture and
 plan accepted with a scope correction (Win32 32-bit flat is the production target; 16-bit
 codec builds are not a C2d target) and decisions I1, I2, I4 (`docs/c2/C2D-CODEC-INTEGRATION.md`
-§0, D-133); implementation in progress. For C2e (D-133, I1): a PAL8 index at or above the
+§0, D-133); implemented in d1–d6 and awaiting review: the adapters, checker decoding at
+completion (81/81 vectors exact, no awaiting list) and the measurements of §8.3, items 1–4
+and 7 (`docs/c2/C2D-CODEC-INTEGRATION.md` §11). For C2e (D-133, I1): a PAL8 index at or above the
 palette count in decoded DEFLATE data is a decoding failure in a client (FAILED,
 `DECODE_FAILED`), never clamped; RGB555 bit 15 and padding stay ignored; PROTOCOL.md §4.5
 gains this as a clarification, with no wire change. C2e onwards: not started.

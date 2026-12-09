@@ -4823,3 +4823,18 @@ JPEG (rejected: memory); decoding JPEG in the checker (rejected: the reference d
 **Rationale.** Keeps every codec allocation inside an account checked before allocating,
 keeps the vendored files unchanged, makes allocation failure distinguishable from data
 failure, and validates against the existing reference without new normalization.
+
+**Implementation outcome (2026-12-09).** Steps d1–d6 are implemented and validated on the
+host (`docs/c2/C2D-CODEC-INTEGRATION.md` §11). Acceptance of C2d awaits review.
+- All 81 vectors are exact with no awaiting list. GCC, Clang, ASan/UBSan and s390x pass.
+  OpenWatcom 32-bit links, and the instruction check reports 486/387 only.
+- In the sanitize build the vendored objects omit `-fsanitize=shift-base`, because libjpeg 9f
+  left-shifts signed values by design. libsplitweb's own sources keep every check, and the
+  JPEG output hashes check the result on every build. No vendored file changes.
+- Measured W fits the caps: DEFLATE 39 928 B; JPEG 4:2:0 at width 4 096 is 233 928 B, or
+  270 792 B with PAL8. No change to W_max is proposed (I6).
+- Subsampled JPEG misses the initial PROTOCOL.md §4.6.4 targets against libjpeg-turbo: libjpeg
+  9f upsamples chroma by IDCT scaling (4:2:0 E_p999 58, E_mean 2.6). 4:4:4 and greyscale meet
+  them. The bounds are unchanged; the choice of a bound, a reference decoder or the server's
+  subsampling is open.
+- The executable grows by 120 KiB, above the 70–110 KiB estimate.

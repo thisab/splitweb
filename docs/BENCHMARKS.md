@@ -2112,3 +2112,43 @@ this run). Result: `RESULT: ok (0 errors, 0 checks skipped)`, run 7.1 s.
 **Not done.** The indicator's look has been checked by script only, not by eye on a real
 display; the 8-bit palette display was not covered. Protocol 0.3 is unchanged.
 
+
+## C2d: codec adapters, host measurements, 2026-12-09
+
+libsplitweb with zlib 1.3.2 (inflate) and libjpeg 9f (decompressor), D-133. Host
+measurements only: no hardware run. The full report, with the estimates kept apart, is in
+`docs/c2/C2D-CODEC-INTEGRATION.md` §11. Reproduce with `make -C libsplitweb tolerance`
+(accuracy, workspace, host times), `make -C libsplitweb measure` (stack) and
+`make -C libsplitweb watcom` (size).
+
+**Workspace W per decode** (bytes requested; charged under the client's rule, granule 8 and
+overhead 8, adds 8–85 B):
+
+| Codec | Width 320 | 1 024 | 4 096 |
+|---|---|---|---|
+| JPEG 4:2:0 | 41 352 | 77 256 | 233 928 |
+| JPEG 4:2:0, PAL8 session | 78 216 | 114 120 | 270 792 |
+| JPEG 4:4:4 or 4:2:2 | 33 672 | 52 680 | 135 624 |
+| JPEG greyscale | 21 720 | 29 464 | 63 256 |
+| DEFLATE (any width) | 39 928 | 39 928 | 39 928 |
+
+**Size.** OpenWatcom 32-bit: the executable grows by 122 880 B. The codec objects hold
+111 503 B of code and 6 674 B of constants, and no writable data.
+
+**Stack.** Deepest chain about 3.2 KiB below `sw_image_decode` (host GCC x86-64,
+`-fstack-usage`).
+
+**Accuracy against Pillow** (libjpeg-turbo; PROTOCOL.md §4.6.4; 768 images):
+
+| Class | E_max | E_p999 | E_mean |
+|---|---|---|---|
+| 4:4:4 | 1 | 0 | 0.000 |
+| greyscale | 0 | 0 | 0.000 |
+| 4:2:2 | 131 | 51 | 1.568 |
+| 4:2:0 | 158 | 58 | 2.599 |
+
+The subsampled classes miss the initial targets (chroma upsampling, open for review).
+
+**Host decode times** are for reference only, with no bearing on the targets:
+- JPEG 4:2:0 q50 640 × 480: 2.7 ms to RGB888, 12.2 ms to PAL8;
+- DEFLATE RGB555 640 × 480: 3.2 ms.
