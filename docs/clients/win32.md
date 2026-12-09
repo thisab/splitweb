@@ -185,15 +185,14 @@ between reads (2.5e diagnosis).
   than the one now in use.
 - Other depths keep the 24-bit compare.
 
-**1-bpp masks** (specified, not implemented) will use the same palette colours as their
-brush. A plain brush is dithered.
+**1-bpp masks** (0.x-M2, D-117) use the same palette colours as their brush, a
+`PALETTEINDEX` brush made again when the drawing palette changes. A plain brush is
+dithered.
 
-**Known limitation.** The band bitmap, the bit depth and the palette are chosen at
-start-up.
-- A change of display depth or format while the client runs (`WM_DISPLAYCHANGE`) is not
-  handled yet.
-- What the client shows after such a change is untested.
-- This must be fixed before the client negotiates masks (ROADMAP 0.x-M2, a mandatory part of that checkpoint).
+**Display changes.** Until 0.x-M2 the band bitmap, the bit depth and the palette were
+chosen once at start-up. Since 0.x-M2 (D-117), `WM_DISPLAYCHANGE` makes them again for
+the new display, and a session whose mask features can no longer be drawn is
+reconnected ("Coverage masks", below). Not yet tested on a real mode change.
 
 **Validated on the host** (`make hosttest`):
 - `tests/test_palcore.c`: layouts, nearest search, cache, correspondence and table
@@ -497,69 +496,93 @@ every `HELLO`.
   documents received. The script NF (`tests/gen_net.py`) drives the fixture
   `scene.invalid/sections` of the synthetic server.
 
-## Coverage masks (planned, 0.x-M2)
+## Coverage masks (0.x-M2, implemented; physical validation pending)
 
-How this client would meet `PROTOCOL.md` §9.9 (features 9 and 10). It is informative,
-and is written from the mask study (`docs/m2/MASK_STUDY.md` §13–15, D-101 to D-105). The
-normative rules are in `PROTOCOL.md`. Since 0.3, libsplitweb decodes and stores masks
-(D-116), but this client does not draw them and does not list these features (ROADMAP,
-"Protocol 0.x", checkpoint 0.x-M2). Handling display-format changes during a session is
-a mandatory part of that checkpoint (§6.5; "Known limitation" above).
+How this client meets `PROTOCOL.md` §9.9 (features 9 and 10; D-117). It is informative;
+the normative rules are in `PROTOCOL.md`. The design follows the mask study
+(`docs/m2/MASK_STUDY.md` §13–15, D-101 to D-105), except that MASK1 is also composed in
+software at 16, 24 and 32 bits (D-117). Validated on the host; not yet on hardware.
 
 ### Features listed in HELLO
 
-Once implemented, they would be listed as follows.
-
 | Feature | Listed when |
 |---|---|
-| 9 MASKS | 16, 24 or 32 bits per pixel. At 8 bits, only once the identity palette of 2.5e is realized. Not below 8 bits |
-| 10 MASKS_2BPP | only when the probe below detects 32-bit BGRX, 24-bit BGR, or 16-bit 5-6-5 or 5-5-5. Never at 8 bits, where the study found no gain (D-103) |
+| 9 MASKS | the band is a DIB section in one of the four formats below; or 8 bits per pixel with the identity palette of 2.5e active |
+| 10 MASKS_2BPP | the band is a DIB section in one of the four formats below. Never at 8 bits, where the study found no gain (D-103) |
 
-### Drawing 1-bit masks
+Neither is listed on any other display: another 16-bit channel layout, fewer than 8 bits,
+8 bits without the identity palette, or when a DIB section cannot be made.
 
-The mask is drawn with `StretchDIBits`, from a 1-bit DIB, with ROP `0xE20746`. The color
-is in the selected brush. No GDI bitmap is held per mask.
+### The band and its format
 
-The brush colour is chosen per display depth:
-- **16, 24 and 32 bits:** `GetNearestColor` of the colour, cached per colour.
-- **8 bits:** a `PALETTERGB` brush, or `PALETTEINDEX` with the index looked up once per
-  colour.
-  - `GetNearestPaletteIndex` costs 68 µs on the Pentium 233, so it is never called per
-    draw.
-  - This needs the identity palette (2.5e).
+At start-up the client sets four probe pixels (red, green, blue, white) in a compatible
+bitmap and reads their raw bytes with `GetBitmapBits`. The format comes from those
+bytes, not from the bit count: 16-bit 5-5-5, 16-bit 5-6-5, 24-bit BGR or 32-bit BGRX.
+The drawing band is then a bottom-up DIB section in exactly that format (`BI_BITFIELDS`
+for 5-6-5), so copying it to the screen needs no conversion. Everything is drawn into it:
+fills, text and images by GDI, masks by the client. Otherwise the band stays the
+compatible bitmap of 2.5c.
 
-A plain RGB brush is dithered at 16 and at 8 bits.
+### Drawing masks at 16, 24 and 32 bits
 
-### Drawing 2-bit masks
+MASK1 and MASK2 are composed in software, straight into the band's pixels, from the
+mask's rows as received (never expanded):
+- **coverage 0:** the pixel is not touched;
+- **full coverage:** the pixel becomes the **ink**, the pixel this client's own solid
+  fill of the colour gives. The ink is read back from a 1 x 1 DIB section of the band's
+  format after an `ETO_OPAQUE` fill, once per colour (an eight-entry ring). Full
+  coverage therefore equals a fill (§9.9.5, rule 2), whatever rounding GDI applies;
+- **partial coverage** (MASK2 1 and 2): each channel level is widened to 8 bits (§4.2),
+  `R` computed, and `R` stored quantized to the format (`q_ref`): no level error.
+  Per-ink tables at 16 bits, a division table at 24 and 32 bits; integer arithmetic
+  only. The 5-5-5 bit 15 and the X byte are kept.
 
-MASK2 is composed in software into a band: a DIB section in the display's own format.
-- **Format detection.** The format is detected from the raw pixels of a probe, not from
-  the bit count.
-- **Full coverage.** The pixel word is taken from the device: one pixel of the
-  `GetNearestColor` colour is drawn and read back once per colour. This makes full
-  coverage equal to a solid fill (§9.9.5, rule 2).
-- **Partial coverage.** Partial pixels are blended from that word within the tolerance of
-  §9.9.5.
-- **The band** is created once.
+A mask is clipped to its record's clip and the band before any pixel is read or
+written. `GdiFlush` is called, where it exists, before the client touches pixels GDI may
+still be drawing.
+
+### Drawing masks at 8 bits
+
+With the identity palette active, MASK1 is drawn by `StretchDIBits` of the 1-bit rows
+(colour table black, white) with ROP `0xE20746` (`D ^ (S & (P ^ D))`) and a solid brush
+of the `PALETTEINDEX` colour that fills use. A plain RGB brush would be dithered. One
+brush is kept, and made again when the colour or the drawing palette (`pal_serial`,
+D-110) changes. MASK2 is not listed; in a local fixture that enables it anyway, MASK2
+records are counted as not drawable and draw nothing.
 
 ### Storage
 
-Mask bits are stored as received, or turned bottom-up as images are (D-035). They are
-never expanded to the display format in the cache.
+Mask bits are stored as received, rows bottom-up as images are (D-035), at their compact
+size. They are never expanded to the display format.
 
 ### Display changes
 
-Capabilities are fixed for the session (§6.5). After `WM_DISPLAYCHANGE`
-(documented for Windows 95; to verify there), the client:
-- detects the new format;
-- if it can still meet every enabled feature (for example, a new 16- or 32-bit format
-  that the composition code handles), switches its band and brush caches to that format;
-- otherwise, ends the session and reconnects, which renegotiates the features, and then
-  requests the current URL again.
+Capabilities are fixed for the session (§6.5). After `WM_DISPLAYCHANGE` (documented for
+Windows 95; not yet verified there), the client frees and makes again its band, palette
+and mask state for the new display. Then:
+- if the session's enabled mask features can still be drawn, it goes on;
+- otherwise it closes the session and requests the current address over a new
+  connection, whose `HELLO` lists what the new display supports. The same check runs
+  when `HELLO_ACK` arrives.
 
-It never reduces MASK2 to two levels.
+It never reduces MASK2 to two levels. At 8 bits, palette changes follow the 2.5e rules.
 
-At 8 bits, palette changes follow the 2.5e rules.
+### Effect on ordinary rendering
+
+With a DIB-section band, fills, text and images are drawn by GDI's DIB engine instead of
+the display driver. At 16 bits the two can map a colour to levels one apart (MASK_STUDY
+§14), so colours may differ by one level from builds before 0.x-M2. To be checked on
+hardware with TR at 16 bits.
+
+### Test mode
+
+`mask` (state and counters), `mask verify` (every visible mask in the current document,
+band by band, against the same paint without masks: rules 1–3, the clip, nothing changed
+outside), `mask selftest` (synthetic masks over fills on the real band, drawing in parts
+against drawing whole), `mask on|off`, `mask mark`, `mask expect drawn|none`,
+`mask force N|auto`, `mask display` (the display-change path without a real change). All
+checks read the band in memory; none writes a file. Script TM and fixture S10
+(`tests/gen_scenes.py`).
 
 ## Memory
 

@@ -36,8 +36,9 @@ Changes are still made here and in `protocol/vectors/` first, with their rationa
 **Implementation status (informative).** Scroll position (§10.9, feature 8) is
 implemented as of 0.2. Coverage masks (§9.9, features 9 and 10) are implemented as of
 0.3 by this repository's decoders (the Python reference and libsplitweb). The Win32
-client does not list them and the servers do not enable them yet, since neither draws
-nor produces masks (§5.9; `docs/ROADMAP.md`, checkpoints 0.x-M2 and 0.x-M3).
+client draws them and lists them where its display allows (0.x-M2, D-117; validated on
+the host only); the servers do not enable them yet, since they produce no masks (§5.9;
+`docs/ROADMAP.md`, checkpoint 0.x-M3).
 
 ## 0. Conventions
 

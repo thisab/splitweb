@@ -69,7 +69,7 @@ little-endian. Read field by field; never map a C struct onto the bytes.
   or `DRAW_MASK` without feature 9): `PROTOCOL_VIOLATION` (fatal). List MASKS and
   MASKS_2BPP only when your renderer meets §9.9.5 on the current display; libsplitweb
   decodes and stores masks, but drawing them is the client's (`sw_mask_value`,
-  `sw_mask_mix`).
+  `sw_mask_mix`; one way to do it: `docs/clients/win32.md`, "Coverage masks").
 - A frame larger than your `max_message`: send `MESSAGE_TOO_LARGE` (fatal) and close.
 - A payload too short for its fields: `PROTOCOL_VIOLATION` (fatal).
 

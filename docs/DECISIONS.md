@@ -3968,3 +3968,100 @@ Python reference and libsplitweb.
 - Not listing the features in production components keeps the deployed behaviour of
   0.2 apart from the version, until the client can draw masks and the server can
   produce them.
+
+## D-117 · 2026-12-09 · Win32 coverage-mask rendering (0.x-M2)
+
+**Context.** Protocol 0.3 decodes coverage masks (D-116). Checkpoint 0.x-M2 adds the
+Win32 client's drawing of MASK1 and MASK2 (`PROTOCOL.md` §9.9), the features it lists by
+display, and the handling of display changes during a session (§6.5; ROADMAP 2.5e,
+"Known limitation"). The mask study (`docs/m2/MASK_STUDY.md`, D-099 to D-105)
+recommended MASK1 by GDI (`StretchDIBits` with ROP `0xE20746` and a brush) at every
+depth, and MASK2 composed in software in a band of the display's own format.
+
+**Decision.**
+- **Band.** On a direct-colour display whose pixel format is 16-bit 5-5-5, 16-bit
+  5-6-5, 24-bit BGR or 32-bit BGRX, the drawing band is a bottom-up DIB section in that
+  exact format (`BI_BITFIELDS` for 5-6-5). The format is detected from the raw bytes of
+  four probe pixels (red, green, blue, white) set in a compatible bitmap and read with
+  `GetBitmapBits`, not from the bit count. On any other display (another 16-bit
+  layout, fewer than 8 bits), or if a DIB section cannot be made, the band stays the
+  compatible bitmap of 2.5c and no mask feature is listed.
+- **MASK1 and MASK2 are both composed in software** into the DIB band's pixels at 16,
+  24 and 32 bits. This departs from the study's GDI path for MASK1 at those depths.
+  - Coverage 0 leaves the pixel untouched, bit for bit.
+  - Full coverage writes the **ink**: the pixel that this client's own solid fill of
+    the colour gives (`ExtTextOut` with `ETO_OPAQUE`, as `draw.c` fills) in a 1 x 1
+    DIB section of the band's format, read back once per colour and kept in an
+    eight-entry ring. Rule 2 of §9.9.5 then holds whatever rounding the fill uses.
+  - Partial coverage (MASK2 values 1 and 2) widens each channel level to 8 bits
+    (§4.2), computes `R` and stores `R` quantized to the format, `q_ref`: zero level
+    error. 16-bit formats use per-ink tables of 32 or 64 entries per channel; 24 and
+    32 bits use a division table. Integer arithmetic only.
+  - The 5-5-5 bit 15 and the 32-bit X byte are kept on partial pixels.
+  - Runs of zero mask bytes are skipped without touching the band.
+- **256-colour palette display** with the identity palette of 2.5e active: the band
+  stays the compatible bitmap, and MASK1 is drawn by `StretchDIBits` of the 1-bit rows
+  (colour table black, white) with ROP `0xE20746` and a solid brush of the same
+  `PALETTEINDEX` colour that fills use. The brush is kept while the colour and the
+  drawing palette (`pal_serial`, D-110) stay the same. MASK2 is not listed at 8 bits
+  (D-103). Without the identity palette, no mask feature is listed.
+- **Features in `HELLO`:** 9 and 10 on the four direct-colour formats; 9 alone at 8
+  bits with the identity palette; neither otherwise.
+- **Display changes.** On `WM_DISPLAYCHANGE` the band, the palette and the mask state are
+  freed and made again for the new display. If the network session has enabled a mask
+  feature that the new renderer cannot draw, the client closes the session and requests
+  the current address over a new connection, whose `HELLO` lists what the display
+  supports now. The same check runs when `HELLO_ACK` arrives. A mask is never drawn
+  with fewer levels than negotiated.
+- **Masks not held** (never registered, freed, refused) or incomplete draw nothing
+  (§9.9.2) and are counted. Local fixtures keep accepting any feature: a fixture that
+  enables MASKS_2BPP on an 8-bit display shows those masks as not drawn, counted.
+- **Ordinary rendering** goes into the same DIB band. Fills, text and images are then
+  drawn by GDI's DIB engine instead of the display driver. At 16 bits the two can map
+  the same RGB colour to levels one apart (MASK_STUDY §14 found driver levels that are
+  not bit replication). Within the client, rendering stays consistent (masks, fills and
+  the test-mode compares all go through the band); against earlier builds, visible
+  colours may differ by one level. The hardware regression at 16 bits is part of the
+  checkpoint's physical validation.
+- **Host validation** (no hardware in this decision):
+  - `tests/test_maskpx.c` checks the portable composition against independent
+    references (the level definitions, libsplitweb's `sw_mask_mix` and
+    `sw_mask_value`), exhaustively per colour and level;
+  - `tests/test_mask.c` runs `mask.c` against a GDI mock (`tests/maskmock`). The mock
+    models the device formats, DIB sections, the fill rule and the palette band's ROP,
+    with device variations: a fill that rounds instead of truncating, a display driver
+    that rounds, DIB sections refused, `GdiFlush` missing. Reference pixels come from
+    `refclient/splitweb/masks.py` (`tests/gen_maskref.py`), drawn in each format's own
+    levels, with overlapping and clipped masks and many band and tile sizes.
+  - In test mode, `mask verify` and `mask selftest` check the real band in memory,
+    with no screenshots.
+
+**Alternatives.**
+- **MASK1 by GDI at 16, 24 and 32 bits**, as the study recommended. A plain brush is
+  dithered at 16 bits, and the snapped brushes were dithered or one level off (D-105);
+  `GetNearestColor` gave a uniform colour that is not necessarily the fill's pixel. Full
+  coverage equal to a fill would have needed a second mechanism, and there would be two
+  drawing paths per depth. Composition was as fast in the study: native 2-bpp 2 280 µs
+  per band against 1-bpp 2 263–2 332 at 16 bits, 3 031 against 3 120 at 24 bits
+  (Pentium 233), and MASK1 composition is simpler than MASK2.
+- **Keeping the compatible-bitmap band** and composing each mask in a separate DIB, then
+  copying it into the band: an extra copy and GDI calls per mask, and the band's pixels
+  must be read first for partial coverage.
+- **The format from the bit count:** 16 bits is 5-5-5 or 5-6-5 depending on the driver.
+- **Two-level MASK2 at 8 bits:** fewer levels than negotiated (D-103, D-107).
+
+**Rationale.**
+- Exactness by construction: coverage 0 and full coverage are exact byte copies, and
+  partial coverage stores `q_ref` itself, so the tolerance of §9.9.5 is not used.
+- One composition path for all direct-colour depths, tested on the host bit for bit
+  against the reference renderer.
+- The display-change handling satisfies §6.5 without a second drawing path: a session
+  keeps its features or is renegotiated.
+
+**Open, for the physical validation:**
+- drawing and paint time with masks, and copying a DIB band to the screen, on the
+  Pentium 233 at 24 and 16 bits;
+- the 16-bit regression of ordinary rendering (TR) with the DIB band;
+- the palette band and brushes at 256 colours, in the foreground and the background;
+- `WM_DISPLAYCHANGE` on a real mode change, and on Windows 95;
+- end-to-end reconnection, which needs a server that enables masks (0.x-M3).

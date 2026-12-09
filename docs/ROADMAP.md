@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) implemented 2026-12-08, host only, awaiting review; 0.x-M2 (Win32) and 0.x-M3 (server, hardware) not authorized |
+| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) implemented 2026-12-09, host-validated, physical validation prepared, awaiting review; 0.x-M3 (server, hardware) not authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -232,6 +232,21 @@ measures the client's real heap use per cost unit, per object type, on synthetic
 and recorded reference-site streams. It records the results in `BENCHMARKS.md`, and
 proposes revised constants if the model is far from reality.
 
+**MMX (to evaluate; not scheduled).** The first instruction-set extension to evaluate,
+on the Pentium MMX, Pentium II and III, AMD K6, K6-2 and K6-III, and Cyrix 6x86MX and MII:
+- compiler options first, before any hand-written code;
+- candidates: mask composition, pixel-format conversion, mask expansion;
+- intrinsics where the compiler offers them; assembly only where measured to be needed;
+- one executable: the generic 486 path, and an MMX path selected at run time. CPU
+  detection works on processors without `CPUID` (the EFLAGS ID bit is tested first);
+- `EMMS` and the x87 state handled at every switch between MMX and floating point;
+- the MMX paths give exactly the same pixels as the generic ones;
+- kept out of the protocol and of libsplitweb;
+- measured end to end on the Pentium 233 and the Pentium III.
+
+3DNow!, SSE and builds per CPU are deferred. The current renderer uses no MMX, and the
+minimum CPU stays the 486DX class (D-064).
+
 **Acceptance of milestone 2.5:** the library passes all of its tests on every portability
 target, and the minimal client shows the synthetic documents and the reference sites
 (captured streams) on the test machine, with measurements recorded.
@@ -277,6 +292,9 @@ colours therefore showed only the 20 static colours.
 - This is to be addressed before mask capability negotiation is implemented (0.x-M2).
   That checkpoint depends on it: features listed for one display must stay honoured, or
   the client must reconnect (`PROTOCOL.md` §6.5, D-107).
+- Handled in 0.x-M2 (D-117): on `WM_DISPLAYCHANGE` the band, palette and mask state are
+  made again, and a session whose mask features can no longer be drawn is reconnected.
+  Not yet tested on a real mode change.
 
 Scope:
 - **Identity palette realization:**
@@ -325,7 +343,7 @@ Acceptance (focused):
 It is independent of the protocol changes and comes first in the order below. Authorized and
 implemented 2026-12-07. Its acceptance waits for the hardware run.
 
-## Protocol 0.x: scroll position and coverage masks (0.x-S accepted; 0.x-M1 awaiting review)
+## Protocol 0.x: scroll position and coverage masks (0.x-S and 0.x-M1 accepted; 0.x-M2 awaiting review)
 
 The specification is in `PROTOCOL.md` (§9.9, §10.9; D-106, D-107, D-114), marked
 specified but not implemented. Until a checkpoint implements a feature, no client or
@@ -439,14 +457,14 @@ Acceptance:
 
 ### 0.x-M: compact masks (features 9 and 10)
 
-Split into three checkpoints, each authorized and reviewed separately. Until 0.x-M2 and
-0.x-M3, no production component lists or enables features 9 and 10: the Win32 client
-does not list them, and the servers do not enable them (`PROTOCOL.md` §5.9: a client
-lists a feature only if it implements it).
+Split into three checkpoints, each authorized and reviewed separately. Since 0.x-M2 the
+Win32 client lists features 9 and 10 where its display can draw them (D-117); until
+0.x-M3 the servers do not enable them (`PROTOCOL.md` §5.9: a peer lists a feature only
+if it implements it).
 
 #### 0.x-M1: protocol, vectors, Python reference and libsplitweb
 
-**Status: implemented 2026-12-08 as protocol 0.3 (D-116), host only, awaiting review.**
+**Status: implemented 2026-12-08 as protocol 0.3 (D-116), host only; accepted 2026-12-08.**
 Results:
 - Vectors 45–58 decode identically in the Python reference and libsplitweb (decoder
   and session modes); the earlier vectors changed only in their version text.
@@ -489,6 +507,55 @@ Acceptance:
 - Host only; no hardware run.
 
 #### 0.x-M2: Win32 rendering and display-dependent negotiation
+
+**Status: implemented 2026-12-09 (D-117), validated on the host; physical validation
+prepared, not run; awaiting review.** Protocol unchanged (0.3).
+
+Implemented (`docs/clients/win32.md`, "Coverage masks"):
+- a DIB-section band in the display's own format (5-5-5, 5-6-5, 24-bit BGR, 32-bit
+  BGRX, detected from probe pixels), MASK1 and MASK2 composed into it in software:
+  coverage 0 untouched, full coverage the pixel of the client's own fill, partial
+  coverage `q_ref` exactly;
+- at 256 colours with the identity palette, MASK1 by `StretchDIBits` with ROP
+  `0xE20746` and a `PALETTEINDEX` brush; MASK2 not listed;
+- features 9 and 10 in `HELLO` by display; `WM_DISPLAYCHANGE` remakes the drawing state
+  and reconnects a session whose mask features can no longer be drawn;
+- test mode: `mask`, `mask verify`, `mask selftest`, `mask on|off`, `mask mark`,
+  `mask expect`, `mask force`, `mask display` (in-memory checks only).
+
+Host validation, 2026-12-09:
+- `test_maskpx`, 3 306 checks: the portable composition against independent
+  references (level definitions, libsplitweb's `sw_mask_mix` and `sw_mask_value`),
+  every colour value against every destination level of the four formats, rows at
+  every start column and length with exact-size buffers under ASan/UBSan.
+- `test_mask`, 1 395 checks: `mask.c` against a GDI mock and reference pixels drawn by
+  `refclient/splitweb/masks.py` in each format's levels. Fourteen masks, overlapping,
+  clipped and past every edge, drawn in eleven band and tile sizes: identical to the
+  reference, with nothing outside the painted area changed. Also: detection for seven
+  display kinds and with DIB sections refused, the features listed, inks equal to the
+  fill under truncating and rounding fills, rules 1–3 pixel by pixel with a rounding
+  display driver and without `GdiFlush`, the palette band (MASK1 indices, MASK2 not
+  drawn, brushes made again after a palette change), masks not held, display changes,
+  balanced GDI objects and DCs.
+- Both run in `make hosttest` (GCC and Clang, ASan/UBSan). Mutations of the code under
+  test (row and column addressing, the palette slice, rounding, the 5-5-5 bit 15, the
+  band stride, a leaked bitmap, brush caching, an ink not read back, caps without the
+  identity palette, MASK2 on a 1-bit renderer) are each caught.
+- `make check`: the executable imports and its instructions (486 and 387 only).
+- S10 (`scene.invalid/masks`) decodes with no problem in the Python reference with
+  features 2, 3, 9 and 10, and in a libsplitweb session (`sw_mem`) with nothing live
+  after release.
+
+Physical validation, prepared, not run (each job only after approval, one short
+Pentium 233 job at a time, log only, about 0.4 MB copied):
+- **TM** (`TM.TXT`, S01 and S10): `mask selftest`, `mask verify` at several scroll and
+  pan positions, paint time with and without masks, a document without masks, the
+  `WM_DISPLAYCHANGE` path, open/release cycles. At 24 bits now; at 16 bits and at 256
+  colours only after the operator sets the mode and confirms.
+- **TR** (`TR.TXT`, S01–S06, S08, S09): the ordinary-rendering regression with the DIB
+  band, at 16 bits in particular, compared with the 2.5e record.
+- Not testable yet: reconnection end to end (no server enables masks before 0.x-M3); a
+  real mode change during a session; Windows 95 and the 486.
 
 Prerequisite and **mandatory consideration**: display-format changes during an active
 session (2.5e, "Known limitation"). The features a client lists depend on its display
@@ -590,6 +657,10 @@ Server side: Python 3.13 added TLS-PSK callbacks to `ssl.SSLContext`
 (`set_psk_client_callback`, `set_psk_server_callback`). Whether they negotiate TLS 1.3
 external PSKs with the required mode, cipher suite and no tickets, or only TLS 1.2 PSK
 suites, is verified in this milestone, not assumed.
+
+**Instruction-set acceleration** of the chosen cryptography (MMX, SSE) is evaluated
+only if the benchmarks above show that it is needed; the generic 486 path stays the
+reference (see 2.5d, "MMX").
 
 **Acceptance:** a written evaluation and a recommendation recorded in `DECISIONS.md`;
 `PROTOCOL.md` §6.1 names the channel profile; the dependencies chosen are listed in

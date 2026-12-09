@@ -1684,3 +1684,18 @@ read-back not available in this run (window checks use the test-mode shadow).
 | Resource accounting | library charged live 54 128 bytes after the fragments and at the end; GDI objects 8 live; private committed 1 828 KiB at start, 1 964 KiB at the end |
 | Exit | heap live 0, GDI objects live 0 (peak 8) |
 | Network | sent 616, received 19 333 bytes; longest input call 8.8 ms |
+
+## Coverage masks in the Win32 client (0.x-M2, D-117), host only, 2026-12-09
+
+No hardware measurement yet. Client 0.3-M2, protocol 0.3. The host validation is recorded
+in `ROADMAP.md` (0.x-M2); these are not timings.
+
+Prepared for the physical validation, each job one short W9xRunner run on the Pentium
+233, log only, no screenshots, about 0.4 MB copied, only after approval:
+- **TM** (`TM.TXT`, fixtures S01 and S10): mask self-test and `mask verify` results,
+  paint time of S10 with masks on and off (`paint 5`), scrolling time, heap and GDI
+  balance after open/release cycles. Compared with the study's per-band cost of
+  composition in the display's format (`MASK_STUDY.md` §15: 3 031 µs per band at 24
+  bits, 2 280 at 16 bits, against 2 275 and 1 500 for the empty band).
+- **TR** (`TR.TXT`) with the DIB-section band: compared with the 2.5e 16-bit record above
+  (14 of 14 compares, 56.1 ms per full repaint, 35.2 ms per 300-row scroll).
