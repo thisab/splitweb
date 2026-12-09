@@ -2,8 +2,10 @@
 
 Usage: python3 refclient/decode.py FILE --direction s2c|c2s [--preamble]
            [--max-message N] [--charset ID] [--pixel-format ID] [--palette N]
-           [--features 1,2,...] [--image-cache N] [--document-budget N]
+           [--features 1,2,...] [--image-budget N] [--decode-reserve N]
+           [--max-encoded N] [--max-decoded N] [--max-images N] [--document-budget N]
        python3 refclient/decode.py VECTOR.vec   (parameters from its '#!' line)
+       --no-decode: completion checks only; DEFLATE data is not decoded (PROTOCOL.md §9.4.2)
 Exit status 1 if the stream has problems.
 """
 import argparse
@@ -26,20 +28,26 @@ def main():
     ap.add_argument("--pixel-format", type=int, default=1)
     ap.add_argument("--palette", type=int, default=256)
     ap.add_argument("--features", default="")
-    ap.add_argument("--image-cache", type=int)
+    for k in ("image-budget", "decode-reserve", "max-encoded", "max-decoded", "max-images"):
+        ap.add_argument("--" + k, type=int)
     ap.add_argument("--document-budget", type=int, default=0)
+    ap.add_argument("--no-decode", action="store_true")
     a = ap.parse_args()
     path = Path(a.file)
     if path.suffix == ".vec":
         import vecasm
         src = path.read_text(encoding="ascii")
         session, data = Session.from_meta(vecasm.read_meta(src)), vecasm.assemble(src)
+        session.decode = not a.no_decode
     else:
         if not a.direction:
             ap.error("--direction is required for a raw stream")
         session = Session(a.direction, a.preamble, a.max_message, a.charset, a.pixel_format,
                           a.palette, [int(x, 0) for x in a.features.split(",") if x],
-                          a.image_cache, a.document_budget)
+                          image_budget=a.image_budget,
+                          decode_reserve=a.decode_reserve or 0, max_encoded=a.max_encoded,
+                          max_decoded=a.max_decoded, max_images=a.max_images,
+                          document_budget=a.document_budget, decode=not a.no_decode)
         data = path.read_bytes()
     text = describe_stream(data, session)
     sys.stdout.write(text)

@@ -562,7 +562,13 @@ class Session:
     def __init__(self, direction, preamble=False, max_message=65536, charset=1, pixel_format=1,
                  palette=256, features=(), image_budget=None, decode_reserve=0, max_encoded=None,
                  max_decoded=None, max_images=None, document_budget=0, faces=None,
-                 viewport=None, offered=None, credit=None, max_size=None, received=None):
+                 viewport=None, offered=None, credit=None, max_size=None, received=None,
+                 decode=True):
+        # decode=False: completion checks only (§9.4.2 step 3); DEFLATE data is not decoded,
+        # so step 4 and the checks on the decoded form are not made. This is the view of a
+        # client that has not decoded the image yet (used to compare implementations that
+        # have no codec).
+        self.decode = decode
         self.direction, self.preamble, self.max_message = direction, preamble, max_message
         self.charset, self.pixel_format, self.palette = charset, pixel_format, palette
         self.features = set(features)
@@ -1182,7 +1188,7 @@ class StreamChecker:
             return              # id 0 cannot be referred to: nothing to track
         rec = {"w": w, "h": h, "fmt": fmt, "codec": codec, "dsize": dsize, "esize": esize,
                "data": bytearray(), "ecost": ecost, "dcost": dcost, "kind": kind,
-               "layout_ok": dsize == want, "state": "RECEIVING", "reg": self.nframe, "free": None}
+               "layout_ok": dsize == want and (codec != IMG.RAW or esize == dsize), "state": "RECEIVING", "reg": self.nframe, "free": None}
         self.images[i] = self.history[i] = rec
         if self.doc is not None:
             self.doc["registered"].add(i)
@@ -1224,7 +1230,9 @@ class StreamChecker:
         if codec == IMG.DEFLATE:
             bad = IMG.deflate_header_problems(data)
             p += [f"image {i}: {b}" for b in bad]
-            if bad:
+            if bad or not self.s.decode:
+                if not bad:
+                    notes.append(f"image {i} complete: AVAILABLE")
                 return
             out, why = IMG.inflate_bounded(data, im["dsize"])
             if out is None:
