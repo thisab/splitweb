@@ -538,3 +538,65 @@ resource cap or a vector.
   `tests/test_store.c` builds server messages with its own small writers, and DEFLATE
   payloads with stored blocks of known content so that decoded copies are compared byte for
   byte.
+
+## 13. Closure verification (2026-12-09)
+
+Final state: e1–e5 (`5a2daa8`, `99705b3`, `b6d9832`, `6fd8380`), feed during a paint
+refused with `SW_EV_BUSY` (`083838e`, accepted), copy operations conditional (`63fbe0d`,
+accepted). Last full host validation (at `63fbe0d`): `make test`, Clang, ASan/UBSan and s390x
+264 154 passed, 0 failed; differential 12 663/12 663 in both modes; OpenWatcom 32-bit without
+libsplitweb warnings.
+
+**PAL8 coverage, by kind of evidence.**
+- Initialization validation (real `sw_session_init` calls): PARAM for a palette count of 0 and
+  257, and for a PAL8 session with JPEG enabled and no palette; init failure at every
+  allocation leaves nothing allocated.
+- Palette ownership and cleanup (real): the session's copy differs from the caller's array and
+  keeps its contents after the caller overwrites it; it is freed at release (allocator back to
+  0 in every test) and on every failed init.
+- Decoding with the palette (real stream): JPEG to PAL8 yields indices below the palette count;
+  DEFLATE PAL8 with an index ≥ the count is FAILED with `PAL8_INDEX` (I1).
+- Defensive handling: the test of a JPEG reaching PAL8 decoding without a palette **sets the
+  decoder's pixel format directly** after init (`e.s.dec.pixel_format`), standing in for a
+  negotiation. It is not negotiation coverage. (Its first version failed with problem 62
+  because the registered format was not updated with it; the test was corrected, not the
+  library.)
+- Real `HELLO_ACK` negotiation is covered for features (the copy-operation tests), **not for
+  the PAL8 pixel format.**
+
+**Open finding (implementation gap, not changed).** `HELLO_ACK` chooses the session pixel
+format, and the decoder accepts any defined format: it has no parameter for the formats the
+client offered. `sw_session_init` sees only `dec.pixel_format`, so a store with JPEG enabled and
+no `palette_rgb`, initialized with another format, can still negotiate PAL8. Every JPEG image
+is then FAILED at decode time (`DECODE_FAILED`, `misuse` counted): safe, but the init rule of
+E7 does not hold through negotiation, unlike the copy-operation rule. A fix needs a decision
+(for example the offered pixel formats as a parameter, or a palette required whenever JPEG can
+be enabled in a store) and is left for review.
+
+**Image table accounting.** `sw_image` is 80 bytes on the 32-bit target (checked at compile
+time with wcc386; 96 on x86-64). The table has `max_images` + 16 entries: at `max_images` 1024,
+1 040 × 80 = 83 200 bytes, the 16 being the refusal records (D-131). That is the requested
+size. It is one block from the session's accounting allocator, so the allocator charges it
+rounded up to `mem_granule` plus `mem_overhead` (defaults 1 and 0: exactly 83 200; the Win32
+client's settings add at most granule − 1 + overhead). It is session metadata, outside A, like
+the decoder and documents.
+
+**`check_exe` false positive.** At `63fbe0d`, `check_exe.py` reported `cmovns` at 0x446c25 in
+the OpenWatcom test executable. The linear objdump disassembly had lost alignment on the zero
+padding after a `ret` at 0x446c1a:
+
+```
+446c1f: 00 55 89     add %dl,-0x77(%ebp)
+446c22: e5 a1        in $0xa1,%eax
+446c24: f8           clc
+446c25: 0f 49 00     cmovns (%eax),%eax
+```
+
+The map places `__CMain` (OpenWatcom runtime, `clib3r.lib`, `cmain386.c`) at 0x446c20.
+Disassembled from there (`objdump --start-address=0x446c20`), the bytes are
+`55` push %ebp, `89 e5` mov %esp,%ebp, `a1 f8 0f 49 00` mov 0x490ff8,%eax: the `0f 49` is part
+of a data address, and the function has no CMOV. Not project code; the flags (`-4r`) are
+unchanged. The check was not changed and no exception was added.
+Future improvement (not done): disassemble from symbol starts taken from the linker map (or
+skip inter-function padding) so that padding and data are not decoded as instructions, while
+keeping every instruction of every function checked.

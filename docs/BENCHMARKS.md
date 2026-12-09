@@ -2211,8 +2211,15 @@ is derived from it.
 - Randomized model: 8 seeds × 300 operations, 0 mismatches.
 
 **Checks**:
-- `make test` (`-q`): 264 056 passed, 0 failed, with GCC, Clang, ASan/UBSan and s390x. The
-  run without `-q` adds the measurements and their 3 checks (264 059).
+- `make test` (`-q`): 264 056 passed, 0 failed, with GCC, Clang, ASan/UBSan and s390x at e5;
+  264 154 after the two accepted corrections (`SW_EV_BUSY`, conditional copy operations). The
+  run without `-q` adds the measurements and their 3 checks.
+- The table sizes are the requested block (entries × size; at 1024, 1 024 image entries and 16
+  refusal entries). The allocator charges it rounded to its granule plus its per-block
+  overhead (none with the defaults); it is session metadata, outside A.
+- At `63fbe0d`, `check_exe.py` flagged `cmovns` in the test executable: a false positive from
+  linear disassembly through padding before the OpenWatcom runtime's `__CMain`; evidence and
+  the proposed improvement in `docs/c2/C2E-IMAGE-STORE.md` §13.
 - Differential: 12 663/12 663 in both modes.
 - OpenWatcom 32-bit builds with no libsplitweb warnings; `check_exe.py` instruction check
   reports 486/387 only.

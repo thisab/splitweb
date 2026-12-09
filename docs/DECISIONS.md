@@ -4970,3 +4970,9 @@ only where it would starve an image.
   enabled or can be negotiated (in `dec.features`, in `dec.offered`, or with
   `SW_OFFERED_ANY`); a RAW-only store initializes and paints RAW images without them. A
   compressed image that a non-strict session keeps anyway becomes FAILED there (E6).
+- Closure verification (plan §13): final host validation 264 154 checks, 0 failed (GCC,
+  Clang, ASan/UBSan, s390x). Image table 80 bytes per entry on 32-bit, 83 200 bytes at
+  `max_images` 1024 (1 024 + 16 refusal entries; allocator granule and overhead apart).
+  Open: the E7 init rule (PAL8 with JPEG needs a palette) does not hold through `HELLO_ACK`,
+  which can choose PAL8 without the session knowing it was offered; such JPEG images fail
+  safely at decode time. Left for review; no PAL8 negotiation test exists yet.
