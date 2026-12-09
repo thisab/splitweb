@@ -4765,7 +4765,9 @@ reproduced build.
 ## D-133 · 2026-12-09 · Codec integration architecture (C2d)
 
 **Status.** Accepted 2026-12-09 with a scope correction and the decisions below; the plan is
-`docs/c2/C2D-CODEC-INTEGRATION.md` (§0 records the review outcome).
+`docs/c2/C2D-CODEC-INTEGRATION.md` (§0 records the review outcome). The implementation (d1–d6
+and the focused review, `bf4e5e4`, `b52e2b3`) was formally accepted on 2026-12-09; see
+"Acceptance" at the end.
 
 **Review outcome.**
 - **Platform scope.** The production target is Win32 on Windows 95/98: 32-bit flat model,
@@ -4855,3 +4857,35 @@ host (`docs/c2/C2D-CODEC-INTEGRATION.md` §11). Acceptance of C2d awaits review.
   §4.6.4 and IMAGES.md §11 are unchanged.
 - The JPEG regression fixtures are committed files, independent of the installed Pillow
   (plan §11.7).
+
+**Acceptance (2026-12-09).** C2d is formally accepted. The acceptance covers:
+- full DEFLATE vector equivalence under D-131;
+- the JPEG adapter as implemented;
+- the 120 KiB executable growth;
+- the charged workspace measurements, with the 48 and 384 KiB caps unchanged;
+- the fixed JPEG fixtures and their mandatory output-hash checks;
+- the function-level UBSan `shift-base` exception for four libjpeg functions. Its limitation
+  is recorded: the exception hides the reports, and the shifts remain undefined behaviour.
+
+The UBSan exception stays open as an item for the security review milestone.
+
+**JPEG validation policy (2026-12-09).**
+- The server keeps 4:2:0 JPEG and is not restricted to 4:4:4.
+- The PROTOCOL.md §4.6.4 targets (E_p999 ≤ 8, E_mean ≤ 1.0 against the reference decoder)
+  stay as written. 4:4:4 and greyscale meet them. Subsampled JPEG decoded by libjpeg 9f does
+  not meet them against libjpeg-turbo.
+- This mismatch is an outstanding tolerance issue, documented and not resolved. It is not
+  claimed that the targets are met for subsampled images.
+- The accepted direction for subsampled JPEG is to measure a decoder's fidelity against the
+  original uncompressed image, rather than to require near-identical output from independent
+  chroma reconstruction algorithms.
+- The 1.0 dB PSNR margin of plan §11.3.2 is a candidate, not a normative threshold.
+- Final thresholds follow a bounded real-photograph study in C2g (IMAGES.md §11).
+- Approved for C2g: when JPEG is the selected representation of a genuinely achromatic
+  image, the server encodes it as greyscale JPEG.
+
+**Alternatives.**
+- Restricting the server to 4:4:4: rejected. It costs 1.44–1.63× on photographic content and
+  brings no measurable gain against the original.
+- Relaxing the §4.6.4 bounds now: rejected. That would be a bound fitted to one
+  implementation, before a representative corpus exists.

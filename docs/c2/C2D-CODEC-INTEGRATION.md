@@ -1,7 +1,8 @@
 # C2d: codec integration (architecture review and implementation plan)
 
 Status: **accepted 2026-12-09** with the scope correction and decisions of §0;
-implemented in steps d1–d6, results in §11, awaiting review. Decision record: D-133.
+implemented in steps d1–d6 (results in §11); **formally accepted 2026-12-09**, including the
+focused review (`bf4e5e4`, `b52e2b3`). Decision record: D-133.
 Inputs: PROTOCOL.md §4.3–§4.7, §9.4, §10.5;
 `docs/IMAGES.md` §2–§5, §8, §10; D-129, D-131, D-132; the vendored subsets in
 `third_party/` (C2c); libsplitweb as of `7c27270`.
@@ -757,9 +758,15 @@ Host decode times are for reference only, with no bearing on the target machines
   - 999 JPEG and 1 000 DEFLATE repetitions keep a constant peak.
   - These ran under GCC, Clang, ASan/UBSan and s390x.
 
-### 11.5 For review
+### 11.5 Review outcome (2026-12-09)
 
-- Accuracy (§11.3): the bound or the reference for subsampled JPEG. Proposal in §11.3.2.
+- Accuracy (§11.3): the server keeps 4:2:0, and the §4.6.4 targets stay as written; they
+  are met for 4:4:4 and greyscale only. The subsampled mismatch is outstanding.
+  - Measuring against the original image is the accepted direction. The 1.0 dB margin of
+    §11.3.2 remains a candidate.
+  - A real-photograph study in C2g sets the thresholds (IMAGES.md §11, D-133).
+  - Greyscale JPEG for achromatic images is approved for C2g.
+- UBSan exception (§11.6): accepted, and kept as an item for the security review.
 - Executable growth: 120 KiB against 70–110 KiB. Accepted in the review (2026-12-09); the
   unused libjpeg modules stay.
 - W_max (I6): measured W fits the 48 and 384 KiB caps, which are kept (review 2026-12-09).

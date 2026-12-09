@@ -329,8 +329,11 @@ C2d results (host only; `docs/c2/C2D-CODEC-INTEGRATION.md` §11):
   39 928 B. Both fit the 384 and 48 KiB caps.
 - Item 4: subsampled JPEG misses the initial §4.6.4 targets against libjpeg-turbo
   (4:2:0 E_p999 58, E_mean 2.6). 4:4:4 and greyscale meet them.
-  - Measured against the original images, neither decoder is closer everywhere.
-  - A policy is proposed, not adopted (plan §11.3.1–§11.3.2). Open for review.
+  - Measured against the original images, neither decoder is closer everywhere (plan
+    §11.3.1).
+  - **Outstanding.** The §4.6.4 targets are unchanged and are not met for subsampled JPEG.
+    Fidelity against the original image is the accepted direction. The thresholds follow the
+    C2g real-photograph study (§11, D-133).
 - Item 7 is linked but not executed on Windows.
 
 1. Both subsets build with OpenWatcom v2 in C89 mode with configuration headers only, and
@@ -430,12 +433,15 @@ are implemented and accepted. C2c accepted (`b999517`, `7c27270`): the zlib 1.3.
 compile-only check (`make -C third_party check`); nothing links them yet. C2d: architecture and
 plan accepted with a scope correction (Win32 32-bit flat is the production target; 16-bit
 codec builds are not a C2d target) and decisions I1, I2, I4 (`docs/c2/C2D-CODEC-INTEGRATION.md`
-§0, D-133); implemented in d1–d6 and awaiting review: the adapters, checker decoding at
-completion (81/81 vectors exact, no awaiting list) and the measurements of §8.3, items 1–4
-and 7 (`docs/c2/C2D-CODEC-INTEGRATION.md` §11). For C2e (D-133, I1): a PAL8 index at or above the
+§0, D-133); implemented in d1–d6 and **formally accepted 2026-12-09**, including the focused
+review (`bf4e5e4`, `b52e2b3`). It delivered the adapters, checker decoding at completion
+(81/81 vectors exact, no awaiting list) and the measurements of §8.3, items 1–4 and 7
+(`docs/c2/C2D-CODEC-INTEGRATION.md` §11). The JPEG tolerance mismatch for subsampled images
+is outstanding (§8.3 item 4, §11). For C2e (D-133, I1): a PAL8 index at or above the
 palette count in decoded DEFLATE data is a decoding failure in a client (FAILED,
 `DECODE_FAILED`), never clamped; RGB555 bit 15 and padding stay ignored; PROTOCOL.md §4.5
-gains this as a clarification, with no wire change. C2e onwards: not started.
+gains this as a clarification, with no wire change. C2e: architecture review in progress.
+C2f onwards: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at
@@ -467,6 +473,20 @@ For each crop in the session format F, with decoded size S:
    - No J is produced for an image taller than 65 500 rows (D-133, I2): such an image uses L
      or RAW. This is an implementation compatibility restriction of the selected decoder
      (libjpeg 9f, `JPEG_MAX_DIMENSION`), not a protocol dimension limit. For C2g.
+   - A genuinely achromatic image (R = G = B in every pixel), when JPEG is selected, is
+     encoded as greyscale JPEG (D-133, approved 2026-12-09). For C2g.
+   - **Real-photograph study (C2g, before final JPEG acceptance thresholds; D-133).** This
+     is bounded.
+     - Corpus: a diverse, reproducible set of appropriately licensed photographs.
+     - Settings: the q(S) quality steps, with 4:4:4, 4:2:2, 4:2:0 and greyscale.
+     - Measures, for both libjpeg 9f and the reference decoder against the original image:
+       PSNR, SSIM and the per-image error distribution; encoded size, decoding cost and
+       workspace.
+     - DEFLATE as a compression baseline.
+     - Pixel-level inter-decoder errors (§4.6.4 measures) are kept as diagnostics.
+     - The study ends with proposed, justified acceptance thresholds for a recorded
+       decision. Until then PROTOCOL.md §4.6.4 is unchanged, and the subsampled mismatch
+       stays documented as outstanding.
 3. **Preference.** L if L ≤ k × J, else J, with k = 2, or 4 in PAL8 sessions **[D]**. RAW if
    the preferred form does not save at least 10 % on S **[D]**, or if no codec is enabled.
 4. **Pressure rule** (per document, deterministic, no optimization).

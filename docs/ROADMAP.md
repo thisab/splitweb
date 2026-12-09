@@ -770,8 +770,9 @@ Status: C1 (specification) accepted 2026-12-09. Protocol 0.4 is frozen in `PROTO
 (libsplitweb wire decoding and session checks, without image decoding) are implemented and
 passed host validation (C2b accepted, with the D-131 corrections implemented). C2c (vendored
 zlib and libjpeg subsets in `third_party/`, not yet linked) is accepted. The C2d plan (codec
-integration, `docs/c2/C2D-CODEC-INTEGRATION.md`, D-133) is accepted and implemented (d1–d6,
-host-validated; results and open points in its §11), awaiting review. The
+integration, `docs/c2/C2D-CODEC-INTEGRATION.md`, D-133) is implemented and formally accepted
+(2026-12-09). The JPEG tolerance for subsampled images is outstanding until the C2g
+real-photograph study. C2e (image store and L1 cache) is in architecture review. The
 production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
 historical portability evidence, not a supported target, and a DOS client would be a separate
 line of work with no commitments made now. The other components still implement 0.3 against frozen
