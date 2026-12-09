@@ -22,7 +22,7 @@ B        = build
 LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c src/sw_encode.c
 TESTSUP  = tests/describe.c tests/testalloc.c tests/cp_tables.c
 TESTSRC  = $(TESTSUP) tests/test_main.c $(B)/vectors_data.c
-VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt)
+VECTORS  = $(wildcard ../protocol/vectors-0.3/*.vec ../protocol/vectors-0.3/*.bin ../protocol/vectors-0.3/*.txt)
 PYTHON  ?= python3
 
 .PHONY: all test clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean

@@ -1,0 +1,12 @@
+#! direction=c2s preamble=yes max_message=65536
+# The client sends HELLO right after its preamble, without waiting for the server's
+# (6.4), and lists the features it implements: STICKY_LAYERS, IMAGE_STRETCH and
+# DOWNLOADS. The navigation controls need no feature (10.7).
+raw "SPWB"  u8 0 3  u16 0             # magic, major, minor, reserved
+frame 0x0101 {                        # HELLO
+  u16 1  u32 4    u16 640 480         # VIEWPORT
+  u16 2  u32 2    u8 1  u8 2          # PIXEL_FORMATS: RGB555
+  u16 4  u32 3    u8 1  u16 1         # CHARSETS: windows-1252
+  u16 5  u32 12   u32 65536 1048576 0 # LIMITS
+  u16 8  u32 8    u16 3  u16 2 3 7    # FEATURES
+}

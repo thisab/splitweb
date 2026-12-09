@@ -1,0 +1,25 @@
+stream c2s, 110 bytes
+#1 DOWNLOAD_ACCEPT op=0x010a len=16
+  download_id: 1
+  credit: 16384
+  max_size: 4294967295
+#2 DOWNLOAD_CREDIT op=0x010b len=8
+  download_id: 1
+  credit: 8192
+#3 DOWNLOAD_CANCEL op=0x010c len=6
+  download_id: 1
+  reason: USER
+#4 DOWNLOAD_CANCEL op=0x010c len=6
+  download_id: 2
+  reason: REJECTED
+#5 DOWNLOAD_ACCEPT op=0x010a len=16
+  download_id: 3
+  credit: 16384
+  max_size: 4294967295
+#6 DOWNLOAD_CREDIT op=0x010b len=8
+  download_id: 3
+  credit: 8192
+#7 DOWNLOAD_CREDIT op=0x010b len=8
+  download_id: 3
+  credit: 8192
+-- 7 frames, 0 problems

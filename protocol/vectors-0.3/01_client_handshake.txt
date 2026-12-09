@@ -1,0 +1,36 @@
+stream c2s, 1268 bytes
+PREAMBLE magic="SPWB" version=0.3
+#1 HELLO op=0x0101 len=1254
+  tlv VIEWPORT (0x0001) len=4
+    size: 800x600
+  tlv PIXEL_FORMATS (0x0002) len=4
+    formats: [PAL8, RGB565, RGB555]
+  tlv PALETTE (0x0003) len=50
+    colors: 16 entries, [0]=(0,0,0) [15]=(255,255,255)
+  tlv CHARSETS (0x0004) len=5
+    charsets: [windows-1252, iso-8859-1]
+  tlv LIMITS (0x0005) len=12
+    max_message: 65536
+    image_cache: 4194304
+    document_budget: 262144
+  tlv FONT (0x0006) len=537
+    face_id: 1
+    family: "Arial"
+    style: []
+    flags: [SCALABLE]
+    charset: windows-1252
+    strike 16: ascent=14.484375 descent=3.03125 advances=single-byte, 2 glyphs: 0x20=4.4375 0x41=10.671875
+  tlv FONT (0x0006) len=540
+    face_id: 2
+    family: "Fixedsys"
+    style: [bold]
+    flags: []
+    charset: windows-1252
+    strike 15: ascent=12 descent=3 advances=single-byte, 11 glyphs: 0x20=8 0x30=8 0x31=8 0x32=8 0x33=8 0x34=8 0x35=8 0x36=8 0x37=8 0x38=8 0x39=8
+  tlv PEER_INFO (0x0007) len=29
+    name: "splitweb-refclient 0.3"
+    platform: "linux"
+  tlv FEATURES (0x0008) len=10
+    features: [SEMANTIC_TEXT, STICKY_LAYERS, IMAGE_STRETCH, IMPLICIT_ADVANCES]
+  tlv UNKNOWN (0x7123) len=3: platform-specific, ignored
+-- 1 frames, 0 problems

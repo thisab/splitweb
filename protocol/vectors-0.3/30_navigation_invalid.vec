@@ -1,0 +1,8 @@
+#! direction=c2s preamble=no max_message=65536
+# Negative. The navigation controls need no feature (10.7): FORWARD and STOP are valid in
+# a session without DOWNLOADS. RELOAD carries a payload byte it does not have, and
+# HELLO_ACK is a server-to-client message.
+frame 0x0107 { }
+frame 0x0108 { u8 0 }
+frame 0x0109 { }
+frame 0x0201 { u32 4 65536  u16 30  u16 1  u8 2 0 }

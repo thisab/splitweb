@@ -1,0 +1,62 @@
+stream s2c, 400 bytes
+#1 DOWNLOAD_OFFER op=0x0205 len=45
+  download_id: 5
+  flags: []
+  size: 0
+  filename: "log.txt"
+  url: "http://a.example/log"
+#2 DOWNLOAD_DATA op=0x0206 len=28
+  download_id: 5
+  offset: 0
+  data: 16 bytes: 30 31 32 33 34 35 36 37 38 39 61 62 63 64 65 66
+#3 DOWNLOAD_END op=0x0207 len=36
+  download_id: 5
+  status: TOO_LARGE
+  total: 16
+  message: "larger than max_size"
+#4 DOWNLOAD_OFFER op=0x0205 len=41
+  download_id: 6
+  flags: [SIZE_KNOWN]
+  size: 100
+  filename: "b.bin"
+  url: "http://a.example/b"
+#5 DOWNLOAD_DATA op=0x0206 len=16
+  download_id: 6
+  offset: 0
+  data: 4 bytes: 61 62 63 64
+#6 DOWNLOAD_DATA op=0x0206 len=16
+  download_id: 6
+  offset: 4
+  data: 4 bytes: 65 66 67 68
+#7 DOWNLOAD_END op=0x0207 len=16
+  download_id: 6
+  status: CANCELLED
+  total: 8
+  message: ""
+#8 DOWNLOAD_OFFER op=0x0205 len=41
+  download_id: 7
+  flags: [SIZE_KNOWN]
+  size: 8
+  filename: "c.bin"
+  url: "http://a.example/c"
+#9 DOWNLOAD_DATA op=0x0206 len=20
+  download_id: 7
+  offset: 0
+  data: 8 bytes: 31 32 33 34 35 36 37 38
+#10 DOWNLOAD_END op=0x0207 len=16
+  download_id: 7
+  status: COMPLETE
+  total: 8
+  message: ""
+#11 DOWNLOAD_OFFER op=0x0205 len=37
+  download_id: 8
+  flags: []
+  size: 0
+  filename: "d"
+  url: "http://a.example/d"
+#12 DOWNLOAD_END op=0x0207 len=16
+  download_id: 8
+  status: RESERVED(9), handled as FAILED
+  total: 0
+  message: ""
+-- 12 frames, 0 problems

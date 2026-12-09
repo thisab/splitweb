@@ -1,0 +1,16 @@
+stream s2c, 84 bytes
+PREAMBLE magic="SPWB" version=0.3 status=OK
+#1 HELLO_ACK op=0x0201 len=60
+  session_id: 7
+  max_message: 1048576
+  ping_interval: 15
+  charset: windows-1252
+  pixel_format: PAL8
+  tlv FEATURES (0x0008) len=8
+    features: [SEMANTIC_TEXT, STICKY_LAYERS, IMPLICIT_ADVANCES]
+  tlv PEER_INFO (0x0007) len=26
+    name: "splitweb-server 0.3"
+    platform: "linux"
+#2 PING op=0x0001 len=4
+  token: 42
+-- 2 frames, 0 problems

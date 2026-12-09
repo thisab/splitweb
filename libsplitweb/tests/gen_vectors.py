@@ -9,7 +9,7 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-VEC = ROOT / "protocol" / "vectors"
+VEC = ROOT / "protocol" / "vectors-0.3"
 
 
 def arr(name, data):

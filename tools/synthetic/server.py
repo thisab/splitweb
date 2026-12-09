@@ -74,7 +74,7 @@ from types import SimpleNamespace
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
-for d in ("server", "refclient", "client-win32/tests", "libsplitweb/tests/workloads"):
+for d in ("server", "refclient/v03", "client-win32/tests", "libsplitweb/tests/workloads"):
     sys.path.insert(0, str(ROOT / d))
 from splitweb import protocol as P  # noqa: E402
 from swcore.session import (FORMATS, DOC_OPS, Page, Session, Closed, encode_pixels,  # noqa: E402

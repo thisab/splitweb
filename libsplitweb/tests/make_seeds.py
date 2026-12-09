@@ -7,7 +7,7 @@ Usage: python3 libsplitweb/tests/make_seeds.py OUTDIR
 import pathlib
 import sys
 
-VEC = pathlib.Path(__file__).resolve().parents[2] / "protocol" / "vectors"
+VEC = pathlib.Path(__file__).resolve().parents[2] / "protocol" / "vectors-0.3"
 
 
 def header(meta):

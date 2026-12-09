@@ -1,0 +1,58 @@
+stream s2c, 221 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 96
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=14
+  image_id: 7
+  width: 4
+  height: 2
+  format: MASK1
+  data_size: 8
+  cost: 72
+#3 IMAGE_DATA op=0x0403 len=16
+  image_id: 7
+  offset: 0
+  data: 8 bytes: f0 00 00 00 90 00 00 00
+#4 DRAW_MASK op=0x0306 len=37
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 7
+  color: #000000
+  dest: x=0 y=0 w=5 h=2
+  cost: 32
+  !! dest size differs from the mask size (masks are never stretched)
+#5 DRAW_MASK op=0x0306 len=37
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  image_id: 7
+  color: #000000
+  dest: x=33554431 y=0 w=4 h=2
+  cost: 32
+  !! dest ends outside the fx range
+#6 DRAW_MASK op=0x0306 len=37
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  image_id: 7
+  color: #000000
+  dest: x=0 y=-33554432 w=4 h=-1
+  cost: 32
+  !! dest has negative size
+  !! dest ends outside the fx range
+  !! dest size differs from the mask size (masks are never stretched)
+#7 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 3
+  build_ms: 0
+-- 7 frames, 5 problems

@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "refclient"))
+sys.path.insert(0, str(ROOT / "refclient" / "v03"))
 from splitweb import protocol as P  # noqa: E402
 
 SERVER_MAX_MESSAGE = 65536

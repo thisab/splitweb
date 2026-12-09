@@ -1,0 +1,32 @@
+#! direction=s2c preamble=no max_message=65536 features=8 viewport=640x400
+# Negative. SCROLL_TO violations (10.9): a negative position, the reserved reason 2, a
+# reserved flag, INITIAL outside a document, FRAGMENT inside one, INITIAL for another
+# revision, a second INITIAL, INITIAL with URL_ONLY and a url, a url of 1025 bytes, a
+# url that is not ascii, a trailing byte, and last a truncated payload, which is fatal.
+frame 0x0202 {
+  u32 1  fx 640 2000  u8 255 255 255 0  u16 0  u32 0
+  bstr16 "http://a.invalid/p"  bstr16 "P"
+}
+frame 0x0203 { u32 1 0 0 }
+frame 0x0208 { u32 1  fx 0 -1  u8 1  u8 0  bstr16 "" }            # negative y
+frame 0x0208 { u32 1  fx 0 10  u8 2  u8 0  bstr16 "" }            # RESTORE is reserved
+frame 0x0208 { u32 1  fx 0 10  u8 1  u8 2  bstr16 "" }            # reserved flag
+frame 0x0208 { u32 1  fx 0 10  u8 0  u8 0  bstr16 "" }            # INITIAL outside a document
+frame 0x0202 {
+  u32 2  fx 640 2000  u8 255 255 255 0  u16 0  u32 0
+  bstr16 "http://a.invalid/q"  bstr16 "Q"
+}
+frame 0x0208 { u32 1  fx 0 10  u8 1  u8 0  bstr16 "" }            # FRAGMENT inside a document
+frame 0x0208 { u32 9  fx 0 10  u8 0  u8 0  bstr16 "" }            # INITIAL for revision 9
+frame 0x0208 { u32 2  fx 0 10  u8 0  u8 0  bstr16 "" }            # a second INITIAL
+frame 0x0203 { u32 2 0 0 }
+frame 0x0202 {
+  u32 3  fx 640 2000  u8 255 255 255 0  u16 0  u32 0
+  bstr16 "http://a.invalid/r"  bstr16 "R"
+}
+frame 0x0208 { u32 3  fx 0 10  u8 0  u8 1  bstr16 "http://a.invalid/r#x" }   # INITIAL with URL_ONLY and a url
+frame 0x0203 { u32 3 0 0 }
+frame 0x0208 { u32 3  fx 0 10  u8 1  u8 0  bstr16 "http://a.invalid/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }  # 1025 bytes
+frame 0x0208 { u32 3  fx 0 10  u8 1  u8 0  bstr16 "http://a.invalid/caf\xe9" }   # not ascii
+frame 0x0208 { u32 3  fx 0 10  u8 1  u8 0  bstr16 ""  u8 0 }      # a trailing byte
+frame 0x0208 { u32 3  fx 0 10  u8 1  u8 0 }                       # truncated: no url length

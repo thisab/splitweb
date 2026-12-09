@@ -31,7 +31,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "refclient"))
+sys.path.insert(0, str(ROOT / "refclient" / "v03"))
 from splitweb import protocol as P  # noqa: E402
 
 FORMATS = {"pal8": (1, 8), "rgb555": (2, 16), "rgb565": (3, 16), "rgb888": (4, 24)}

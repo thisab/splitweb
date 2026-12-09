@@ -1,0 +1,5 @@
+#! direction=c2s preamble=yes max_message=65536
+# A client of another 0.x version (0.2, the previous one) connects. Versions must match exactly (6.2):
+# nothing after the preamble is decoded, and the server answers VERSION_UNSUPPORTED.
+raw "SPWB"  u8 0 2  u16 0
+hex 00 00 00 00 01 01

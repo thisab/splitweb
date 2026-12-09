@@ -40,7 +40,7 @@ from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "refclient"))
+sys.path.insert(0, str(ROOT / "refclient" / "v03"))
 from splitweb import protocol as P  # noqa: E402
 from splitweb.palette import standin_palette  # noqa: E402
 

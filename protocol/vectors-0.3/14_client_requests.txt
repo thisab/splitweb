@@ -1,0 +1,24 @@
+stream c2s, 108 bytes
+#1 NAVIGATE op=0x0102 len=18
+  url: "example.org/café"
+#2 CLICK op=0x0103 len=18
+  revision: 3
+  layer_id: 0
+  x: 120.5
+  y: 2040.25
+  button: primary
+#3 CLICK op=0x0103 len=18
+  revision: 3
+  layer_id: 1
+  x: 30
+  y: 15
+  button: primary
+#4 RESIZE op=0x0104 len=4
+  width: 1024
+  height: 768
+#5 BACK op=0x0105 len=0
+#6 PING op=0x0001 len=4
+  token: 1
+#7 PONG op=0x0002 len=4
+  token: 153
+-- 7 frames, 0 problems

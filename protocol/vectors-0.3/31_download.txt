@@ -1,0 +1,75 @@
+stream s2c, 508 bytes
+#1 DOWNLOAD_OFFER op=0x0205 len=55
+  download_id: 1
+  flags: [SIZE_KNOWN]
+  size: 20
+  filename: "report.pdf"
+  url: "http://a.example/report.pdf"
+#2 DOWNLOAD_DATA op=0x0206 len=20
+  download_id: 1
+  offset: 0
+  data: 8 bytes: 25 50 44 46 2d 31 2e 34
+#3 BEGIN_DOCUMENT op=0x0202 len=44
+  revision: 1
+  width: 640
+  height: 480
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: "http://a.example/"
+  title: "A"
+#4 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 0
+  build_ms: 2
+#5 DOWNLOAD_DATA op=0x0206 len=20
+  download_id: 1
+  offset: 8
+  data: 8 bytes: 20 31 20 30 20 6f 62 6a
+#6 DOWNLOAD_DATA op=0x0206 len=16
+  download_id: 1
+  offset: 16
+  data: 4 bytes: 0a 25 25 45
+#7 DOWNLOAD_END op=0x0207 len=16
+  download_id: 1
+  status: COMPLETE
+  total: 20
+  message: ""
+#8 DOWNLOAD_OFFER op=0x0205 len=53
+  download_id: 2
+  flags: []
+  size: 0
+  filename: "setup.exe"
+  url: "http://a.example/setup.exe"
+#9 DOWNLOAD_END op=0x0207 len=24
+  download_id: 2
+  status: CANCELLED
+  total: 0
+  message: "declined"
+#10 DOWNLOAD_OFFER op=0x0205 len=51
+  download_id: 3
+  flags: [SIZE_KNOWN]
+  size: 1099511627776
+  filename: "disk.img"
+  url: "http://a.example/disk.img"
+#11 DOWNLOAD_END op=0x0207 len=16
+  download_id: 3
+  status: CANCELLED
+  total: 0
+  message: ""
+#12 DOWNLOAD_OFFER op=0x0205 len=39
+  download_id: 4
+  flags: []
+  size: 0
+  filename: ""
+  url: "http://a.example/feed"
+#13 DOWNLOAD_DATA op=0x0206 len=19
+  download_id: 4
+  offset: 0
+  data: 7 bytes: 70 61 72 74 69 61 6c
+#14 DOWNLOAD_END op=0x0207 len=39
+  download_id: 4
+  status: FAILED
+  total: 7
+  message: "source connection reset"
+-- 14 frames, 0 problems

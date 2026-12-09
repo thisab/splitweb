@@ -1,0 +1,5 @@
+stream s2c, 16 bytes
+#1 PING op=0x0001 len=4
+  token: 1
+!! frame at offset 10 is 9006 bytes, above max_message 8192: MESSAGE_TOO_LARGE, connection closed
+-- 1 frames, 1 problems

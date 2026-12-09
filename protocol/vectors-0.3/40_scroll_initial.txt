@@ -1,0 +1,48 @@
+stream s2c, 252 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=57
+  revision: 1
+  width: 640
+  height: 2000
+  background: #ffffff
+  flags: []
+  cost: 32
+  url: "http://a.invalid/page#part2"
+  title: "Page"
+#2 RECT op=0x0301 len=66
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  bounds: x=0 y=800 w=640 h=20
+  fill: #000080
+  border_top: none
+  border_right: none
+  border_bottom: none
+  border_left: none
+  cost: 32
+#3 SCROLL_TO op=0x0208 len=16
+  revision: 1
+  x: 0
+  y: 800
+  reason: INITIAL
+  flags: []
+  url: ""
+  scroll: applies to revision 1 at END_DOCUMENT
+#4 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 1
+  build_ms: 0
+#5 BEGIN_DOCUMENT op=0x0202 len=53
+  revision: 2
+  width: 640
+  height: 2000
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: "http://a.invalid/other"
+  title: "Other"
+#6 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 0
+  build_ms: 0
+-- 6 frames, 0 problems

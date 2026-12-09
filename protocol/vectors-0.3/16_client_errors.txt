@@ -1,0 +1,22 @@
+stream c2s, 137 bytes
+#1 CLIENT_ERROR op=0x0106 len=26
+  code: CACHE_OVERFLOW (8)
+  fatal: no
+  subject: 10
+  message: "image cache full"
+#2 CLIENT_ERROR op=0x0106 len=30
+  code: DOCUMENT_OVERFLOW (10)
+  fatal: no
+  subject: 4
+  message: "document over budget"
+#3 CLIENT_ERROR op=0x0106 len=27
+  code: OUT_OF_MEMORY (11)
+  fatal: no
+  subject: 5
+  message: "allocation failed"
+#4 CLIENT_ERROR op=0x0106 len=30
+  code: MESSAGE_TOO_LARGE (2)
+  fatal: yes
+  subject: 0
+  message: "frame of 70000 bytes"
+-- 4 frames, 0 problems

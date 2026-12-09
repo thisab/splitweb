@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "refclient"))
+sys.path.insert(0, str(ROOT / "refclient" / "v03"))
 from splitweb import protocol as P  # noqa: E402
 from splitweb.palette import standin_palette  # noqa: E402
 
@@ -774,7 +774,7 @@ def scene_broken():
 
 
 def check_stream(path, fmt, expect_ok=True, features="2,3"):
-    r = subprocess.run([sys.executable, str(ROOT / "refclient" / "decode.py"), str(path),
+    r = subprocess.run([sys.executable, str(ROOT / "refclient" / "v03" / "decode.py"), str(path),
                         "--direction", "s2c", "--preamble", "--max-message", "65536",
                         "--charset", "1", "--pixel-format", str(FMT[fmt]), "--palette", "256",
                         "--features", features], capture_output=True, text=True)

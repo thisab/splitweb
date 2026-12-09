@@ -1,0 +1,15 @@
+stream s2c, 46 bytes
+PREAMBLE magic="SPWB" version=0.3 status=OK
+#1 HELLO_ACK op=0x0201 len=32
+  session_id: 4
+  max_message: 65536
+  ping_interval: 30
+  charset: windows-1252
+  pixel_format: RGB555
+  tlv FEATURES (0x0008) len=12
+    features: [STICKY_LAYERS, STICKY_LAYERS, RESERVED(6), MASKS_2BPP, IMAGE_STRETCH]
+  !! feature STICKY_LAYERS listed twice
+  !! feature 6 is reserved
+  !! feature MASKS_2BPP enabled but not offered by the client
+  !! feature MASKS_2BPP without MASKS, which it requires
+-- 1 frames, 4 problems

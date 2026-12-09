@@ -1,0 +1,19 @@
+stream c2s, 84 bytes
+PREAMBLE magic="SPWB" version=0.3
+#1 HELLO op=0x0101 len=70
+  tlv VIEWPORT (0x0001) len=4
+    size: 640x480
+  tlv PIXEL_FORMATS (0x0002) len=2
+    formats: [RGB565]
+  tlv CHARSETS (0x0004) len=3
+    charsets: [windows-1252]
+  tlv LIMITS (0x0005) len=16
+    max_message: 65536
+    image_cache: 1048576
+    document_budget: none
+  tlv UNKNOWN (0x0009) len=2: reserved
+  tlv UNKNOWN (0x7001) len=1: platform-specific, ignored
+  tlv UNKNOWN (0x8001) len=0: experimental, ignored
+  !! TLV LIMITS has 4 bytes after its fields
+  !! TLV type 0x0009 is not defined
+-- 1 frames, 2 problems

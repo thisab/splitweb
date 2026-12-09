@@ -1,0 +1,78 @@
+stream s2c, 393 bytes
+#1 DOWNLOAD_OFFER op=0x0205 len=37
+  download_id: 3
+  flags: []
+  size: 5
+  filename: "a"
+  url: "http://a.example/a"
+  !! undefined DOWNLOAD_OFFER flags set
+  !! size must be 0 without SIZE_KNOWN
+#2 DOWNLOAD_OFFER op=0x0205 len=37
+  download_id: 4
+  flags: []
+  size: 0
+  filename: "b"
+  url: "http://a.example/b"
+  !! DOWNLOAD_OFFER while download 3 is open
+#3 DOWNLOAD_END op=0x0207 len=16
+  download_id: 3
+  status: FAILED
+  total: 0
+  message: ""
+#4 BEGIN_DOCUMENT op=0x0202 len=43
+  revision: 1
+  width: 640
+  height: 480
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: "http://a.example/"
+  title: ""
+#5 DOWNLOAD_OFFER op=0x0205 len=37
+  download_id: 5
+  flags: []
+  size: 0
+  filename: "c"
+  url: "http://a.example/c"
+  !! download message inside a document
+#6 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 0
+  build_ms: 1
+#7 DOWNLOAD_END op=0x0207 len=16
+  download_id: 5
+  status: FAILED
+  total: 0
+  message: ""
+#8 DOWNLOAD_OFFER op=0x0205 len=37
+  download_id: 2
+  flags: []
+  size: 0
+  filename: "d"
+  url: "http://a.example/d"
+  !! download_id 2 does not increase (previous 5)
+#9 DOWNLOAD_END op=0x0207 len=16
+  download_id: 2
+  status: FAILED
+  total: 0
+  message: ""
+#10 DOWNLOAD_OFFER op=0x0205 len=38
+  download_id: 0
+  flags: []
+  size: 0
+  filename: "e\x07"
+  url: "http://a.example/e"
+  !! download_id 0 is invalid
+  !! filename: forbidden byte 0x07
+#11 DOWNLOAD_END op=0x0207 len=16
+  download_id: 0
+  status: FAILED
+  total: 0
+  message: ""
+#12 DOWNLOAD_END op=0x0207 len=16
+  download_id: 9
+  status: FAILED
+  total: 0
+  message: ""
+  !! DOWNLOAD_END without an open download
+-- 12 frames, 8 problems
