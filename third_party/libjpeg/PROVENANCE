@@ -41,9 +41,17 @@ than README.
 Local file: jconfig.h, written for Splitweb from upstream's jconfig.txt and jconfig.wat
 (the configuration header that every libjpeg build supplies). It is the only local file.
 CHAR_IS_UNSIGNED is not defined, so the code is correct for signed and unsigned char.
+NO_GETENV is defined (C2d, D-133), so jmemmgr.c never reads the JPEGMEM environment variable.
 No upstream file is modified.
 
-Build check: `make -C third_party check` (as for zlib, with no extra definitions). The
+Built (C2d, D-133): the sources above except jmemnobs.c (malloc; replaced by the project
+memory system libsplitweb/src/sw_jmem.c, charged to the decode workspace, with no backing
+store), jerror.c (default error_exit calls exit, output_message uses stdio; the adapter fills
+the error manager itself) and jdatasrc.c (stdio source; jpeg_mem_src inserts a fake EOI).
+Those three stay vendored, unchanged and unbuilt.
+
+Build check: `make -C third_party check` (as for zlib, with no extra definitions; its 16-bit
+compiles are historical portability evidence only, not a supported target: D-133). The
 remaining compiler warnings are upstream's (unused parameters, unsigned comparisons) and
 are not fixed, since upstream files are not modified. Not linked into any Splitweb program
 yet: decoding is integrated in C2d.

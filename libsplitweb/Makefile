@@ -17,9 +17,27 @@
 
 CC      ?= gcc
 WARN     = -std=c89 -pedantic -Wall -Wextra -Werror
-INC      = -Iinclude -Itests
 B        = build
-LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c src/sw_encode.c src/sw_image.c
+LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c src/sw_encode.c src/sw_image.c \
+           src/sw_codec.c src/sw_jmem.c
+
+# Vendored codec subsets (third_party/, D-133). Upstream files are compiled
+# unchanged with their own warning flags (no -Werror); jmemnobs.c, jerror.c
+# and jdatasrc.c are vendored but not built.
+TP       = ../third_party
+ZSRC     = $(addprefix $(TP)/zlib/,inflate.c inftrees.c inffast.c adler32.c zutil.c)
+JSRC     = $(addprefix $(TP)/libjpeg/,jdapimin.c jdapistd.c jdarith.c jdinput.c jdmarker.c \
+           jdmaster.c jdhuff.c jdmainct.c jdcoefct.c jdpostct.c jddctmgr.c jidctfst.c \
+           jidctflt.c jidctint.c jdsample.c jdcolor.c jquant1.c jquant2.c jdmerge.c \
+           jaricom.c jcomapi.c jutils.c jmemmgr.c)
+CODECSRC = $(ZSRC) $(JSRC)
+CODECDEF = -DNO_GZIP -DZ_SOLO -Dz_off_t=long
+CODECINC = -I$(TP)/zlib -I$(TP)/libjpeg
+TPWARN   = -std=c89 -pedantic -Wall
+INC      = -Iinclude -Itests $(CODECINC) $(CODECDEF)
+# $(call tpobj,compiler,flags,dir): the codec objects of one build.
+tpobj    = mkdir -p $(3) && for f in $(CODECSRC); do \
+           $(1) $(TPWARN) $(2) $(CODECDEF) $(CODECINC) -c -o $(3)/$$(basename $$f .c).o $$f || exit 1; done
 TESTSUP  = tests/describe.c tests/testalloc.c tests/cp_tables.c
 TESTSRC  = $(TESTSUP) tests/test_main.c $(B)/vectors_data.c
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
@@ -35,32 +53,40 @@ $(B):
 $(B)/vectors_data.c: tests/gen_vectors.py $(VECTORS) | $(B)
 	$(PYTHON) tests/gen_vectors.py $@
 
-$(B)/sw_test: $(LIB) $(TESTSRC) include/splitweb.h src/sw_internal.h | $(B)
-	$(CC) $(WARN) $(INC) -O2 -g -o $@ $(LIB) $(TESTSRC)
+$(B)/tp/gcc/stamp: $(CODECSRC) $(TP)/libjpeg/jconfig.h
+	$(call tpobj,$(CC),-O2 -g,$(B)/tp/gcc)
+	touch $@
+
+$(B)/sw_test: $(LIB) $(TESTSRC) include/splitweb.h src/sw_internal.h src/sw_codec.h $(B)/tp/gcc/stamp | $(B)
+	$(CC) $(WARN) $(INC) -O2 -g -o $@ $(LIB) $(TESTSRC) $(B)/tp/gcc/*.o
 
 test: $(B)/sw_test
 	$(B)/sw_test -q
 
 clang: $(B)/vectors_data.c
-	clang $(WARN) $(INC) -O2 -g -o $(B)/sw_test_clang $(LIB) $(TESTSRC)
+	$(call tpobj,clang,-O2 -g,$(B)/tp/clang)
+	clang $(WARN) $(INC) -O2 -g -o $(B)/sw_test_clang $(LIB) $(TESTSRC) $(B)/tp/clang/*.o
 	$(B)/sw_test_clang -q
 
+SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+
 sanitize: $(B)/vectors_data.c
-	clang $(WARN) $(INC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-	    -fno-omit-frame-pointer -o $(B)/sw_test_asan $(LIB) $(TESTSRC)
+	$(call tpobj,clang,$(SANFLAGS),$(B)/tp/asan)
+	clang $(WARN) $(INC) $(SANFLAGS) -o $(B)/sw_test_asan $(LIB) $(TESTSRC) $(B)/tp/asan/*.o
 	$(B)/sw_test_asan -q
 
 fuzz: | $(B)
+	$(call tpobj,clang,$(SANFLAGS),$(B)/tp/asan)
 	clang $(WARN) $(INC) -O1 -g \
 	    -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
-	    -o $(B)/fuzz_decoder $(LIB) $(TESTSUP) tests/fuzz_decoder.c
+	    -o $(B)/fuzz_decoder $(LIB) $(TESTSUP) tests/fuzz_decoder.c $(B)/tp/asan/*.o
 	$(PYTHON) tests/make_seeds.py $(B)/seeds
 
-$(B)/sw_describe: $(LIB) $(TESTSUP) tests/sw_describe_main.c | $(B)
-	$(CC) $(WARN) $(INC) -O2 -o $@ $(LIB) $(TESTSUP) tests/sw_describe_main.c
+$(B)/sw_describe: $(LIB) $(TESTSUP) tests/sw_describe_main.c $(B)/tp/gcc/stamp | $(B)
+	$(CC) $(WARN) $(INC) -O2 -o $@ $(LIB) $(TESTSUP) tests/sw_describe_main.c $(B)/tp/gcc/*.o
 
-$(B)/sw_mem: $(LIB) tests/sw_mem.c include/splitweb.h src/sw_internal.h | $(B)
-	$(CC) $(WARN) $(INC) -O2 -o $@ $(LIB) tests/sw_mem.c
+$(B)/sw_mem: $(LIB) tests/sw_mem.c include/splitweb.h src/sw_internal.h src/sw_codec.h $(B)/tp/gcc/stamp | $(B)
+	$(CC) $(WARN) $(INC) -O2 -o $@ $(LIB) tests/sw_mem.c $(B)/tp/gcc/*.o
 
 # Workload streams for each profile (D-072): an adapting server, the five
 # sites once and a sequence with revisits, and a server that does not adapt.
@@ -94,7 +120,8 @@ differential: $(B)/sw_describe
 	$(PYTHON) tests/differential.py $(B)/sw_describe $(B)/seeds --mutations 200
 
 s390x: $(B)/vectors_data.c
-	s390x-linux-gnu-gcc $(WARN) $(INC) -O2 -static -o $(B)/sw_test_s390x $(LIB) $(TESTSRC)
+	$(call tpobj,s390x-linux-gnu-gcc,-O2,$(B)/tp/s390x)
+	s390x-linux-gnu-gcc $(WARN) $(INC) -O2 -static -o $(B)/sw_test_s390x $(LIB) $(TESTSRC) $(B)/tp/s390x/*.o
 
 s390x-run: s390x
 	qemu-s390x $(B)/sw_test_s390x -q
@@ -102,9 +129,15 @@ s390x-run: s390x
 # OpenWatcom v2. -bt=nt: Win32; -4r: 486 instruction set and register calling
 # convention; -fpc: floating point (none in the library) through library calls,
 # never inline x87; -za: strict ANSI C; -wx -we: all warnings, as errors.
-OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests
-OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude
-OWOBJ   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image describe testalloc cp_tables test_main vectors_data
+# Codec objects use the same flags without -wx -we. The 16-bit compiles are
+# historical portability evidence (D-133) and are built without codecs.
+OWCODEC = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
+OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests $(OWCODEC)
+OWTP    = -q -bt=nt -4r -fpc -ox -za $(OWCODEC)
+OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude -dSW_NO_CODECS
+OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_jmem
+OWOBJ   = $(OWLIB) describe testalloc cp_tables test_main vectors_data
+OWTPOBJ = $(addprefix tp/,$(notdir $(CODECSRC:.c=.obj)))
 
 watcom: $(B)/vectors_data.c
 	mkdir -p $(B)/ow $(B)/ow/16
@@ -112,11 +145,15 @@ watcom: $(B)/vectors_data.c
 	    n=$$(basename $$f .c); \
 	    INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWFLAGS) -fo=$(B)/ow/$$n.obj $$f || exit 1; \
 	done
+	mkdir -p $(B)/ow/tp
+	for f in $(CODECSRC); do \
+	    INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWTP) -fo=$(B)/ow/tp/$$(basename $$f .c).obj $$f || exit 1; \
+	done
 	cd $(B)/ow && wlink option quiet system nt option map=sw_test.map name sw_test.exe \
-	    file { $(addsuffix .obj,$(OWOBJ)) }
+	    file { $(addsuffix .obj,$(OWOBJ)) $(OWTPOBJ) }
 	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWFLAGS) -fo=$(B)/ow/sw_mem.obj tests/sw_mem.c
 	cd $(B)/ow && wlink option quiet system nt name sw_mem.exe \
-	    file { sw_decode.obj sw_tlv.obj sw_util.obj sw_doc.obj sw_session.obj sw_render.obj sw_encode.obj sw_image.obj sw_mem.obj }
+	    file { $(addsuffix .obj,$(OWLIB)) sw_mem.obj $(OWTPOBJ) }
 	for m in ms mc ml; do for f in $(LIB); do \
 	    INCLUDE=$(WATCOM)/h wcc $(OW16) -$$m -fo=$(B)/ow/16/$$(basename $$f .c)_$$m.obj $$f || exit 1; \
 	done; done

@@ -1,4 +1,5 @@
 /* Wire reads, checked and wide arithmetic, rounding, strings, images. */
+#include <string.h>
 #include "sw_internal.h"
 
 /* Returned by a reader after a failed read: enough zero bytes for any fixed
@@ -343,4 +344,68 @@ sw_u32 sw_object_cost(const sw_message *m)
         break;
     }
     return c;
+}
+
+/* --------------------------------------------------- memory accounting */
+
+sw_u32 sw_mem_charge(const sw_mem *m, sw_size n)
+{
+    sw_u32 v = (sw_u32)n, g = m->granule ? m->granule : 1, r;
+    if ((sw_size)v != n || n == 0)
+        return 0;
+    r = v % g;
+    if (r && !sw_add_u32(v, g - r, &v))
+        return 0;
+    if (!sw_add_u32(v, m->overhead, &v))
+        return 0;
+    return v;
+}
+
+static void *mem_alloc(void *user, sw_size n)
+{
+    sw_mem *m = (sw_mem *)user;
+    sw_u32 c = sw_mem_charge(m, n);
+    void *p;
+    if (c == 0 || (m->limit && (m->live > m->limit || c > m->limit - m->live))) {
+        m->failures++;
+        return 0;
+    }
+    p = m->base.alloc(m->base.user, n);
+    if (!p) {
+        m->failures++;
+        return 0;
+    }
+    m->live += c;
+    if (m->live > m->peak)
+        m->peak = m->live;
+    m->blocks++;
+    m->allocations++;
+    return p;
+}
+
+static void mem_free(void *user, void *p, sw_size n)
+{
+    sw_mem *m = (sw_mem *)user;
+    if (!p)
+        return;
+    m->base.free(m->base.user, p, n);
+    m->live -= sw_mem_charge(m, n);
+    m->blocks--;
+}
+
+void sw_mem_init(sw_mem *m, const sw_allocator *base, sw_u32 limit, sw_u32 granule,
+                 sw_u32 overhead)
+{
+    memset(m, 0, sizeof(*m));
+    m->base = *base;
+    m->limit = limit;
+    m->granule = granule ? granule : 1;
+    m->overhead = overhead;
+}
+
+void sw_mem_allocator(sw_mem *m, sw_allocator *out)
+{
+    out->alloc = mem_alloc;
+    out->free = mem_free;
+    out->user = m;
 }

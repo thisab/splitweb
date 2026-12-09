@@ -11,6 +11,7 @@
 #undef NEED_FAR_POINTERS	/* flat 32-bit, or 16-bit models with far data */
 #undef NEED_SHORT_EXTERNAL_NAMES
 #undef INCOMPLETE_TYPES_BROKEN
+#define NO_GETENV		/* no JPEGMEM environment override (D-133) */
 
 #ifdef JPEG_INTERNALS
 #undef RIGHT_SHIFT_IS_UNSIGNED

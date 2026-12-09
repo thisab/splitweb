@@ -6,51 +6,6 @@
 
 /* --------------------------------------------------- memory accounting */
 
-sw_u32 sw_mem_charge(const sw_mem *m, sw_size n)
-{
-    sw_u32 v = (sw_u32)n, g = m->granule ? m->granule : 1, r;
-    if ((sw_size)v != n || n == 0)
-        return 0;
-    r = v % g;
-    if (r && !sw_add_u32(v, g - r, &v))
-        return 0;
-    if (!sw_add_u32(v, m->overhead, &v))
-        return 0;
-    return v;
-}
-
-static void *mem_alloc(void *user, sw_size n)
-{
-    sw_mem *m = (sw_mem *)user;
-    sw_u32 c = sw_mem_charge(m, n);
-    void *p;
-    if (c == 0 || (m->limit && (m->live > m->limit || c > m->limit - m->live))) {
-        m->failures++;
-        return 0;
-    }
-    p = m->base.alloc(m->base.user, n);
-    if (!p) {
-        m->failures++;
-        return 0;
-    }
-    m->live += c;
-    if (m->live > m->peak)
-        m->peak = m->live;
-    m->blocks++;
-    m->allocations++;
-    return p;
-}
-
-static void mem_free(void *user, void *p, sw_size n)
-{
-    sw_mem *m = (sw_mem *)user;
-    if (!p)
-        return;
-    m->base.free(m->base.user, p, n);
-    m->live -= sw_mem_charge(m, n);
-    m->blocks--;
-}
-
 /* -------------------------------------------------------------- sinks */
 
 /* Storage for images of 0 bytes, never written. */
@@ -257,13 +212,8 @@ int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_par
     s->prm = *p;
     if (!s->prm.sink.create || !s->prm.sink.write || !s->prm.sink.read || !s->prm.sink.destroy)
         sw_sink_default(&s->prm.sink);
-    s->mem.base = *mem;
-    s->mem.limit = p->mem_limit;
-    s->mem.granule = p->mem_granule;
-    s->mem.overhead = p->mem_overhead;
-    s->alloc.alloc = mem_alloc;
-    s->alloc.free = mem_free;
-    s->alloc.user = &s->mem;
+    sw_mem_init(&s->mem, mem, p->mem_limit, p->mem_granule, p->mem_overhead);
+    sw_mem_allocator(&s->mem, &s->alloc);
     n = (sw_u32)p->max_images + SW_REFUSED_SLOTS;
     if (n > 0xFFFFUL || !sw_mul_u32(n, (sw_u32)sizeof(sw_image), &bytes)
         || (sw_u32)(sw_size)bytes != bytes)

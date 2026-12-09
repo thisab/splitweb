@@ -1,0 +1,2 @@
+../third_party/libjpeg/jdmaster.c(278): Warning! W136: Comparison equivalent to 'unsigned == 0'
+../third_party/libjpeg/jdmaster.c(278): Warning! W136: Comparison equivalent to 'unsigned == 0'

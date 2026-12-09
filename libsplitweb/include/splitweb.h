@@ -1028,6 +1028,11 @@ typedef struct sw_mem {
 
 /* Charge of an n-byte block; 0 if it does not fit 32 bits. */
 sw_u32 sw_mem_charge(const sw_mem *m, sw_size n);
+/* An account over base: limit 0 means none; granule 0 counts as 1. */
+void sw_mem_init(sw_mem *m, const sw_allocator *base, sw_u32 limit, sw_u32 granule,
+                 sw_u32 overhead);
+/* The counted allocator of m: charges before allocating, refuses above the limit. */
+void sw_mem_allocator(sw_mem *m, sw_allocator *out);
 
 /* Images (9.4, protocol 0.4). A sink stores an image's encoded bytes (D-067,
  * D-131): encoded_size bytes, which for RAW are the pixels themselves (stride x
@@ -1066,6 +1071,64 @@ typedef struct sw_image_sink {
  * DEFLATE and JPEG images cannot run and such images end FAILED. */
 void sw_sink_default(sw_image_sink *s);
 void sw_sink_null(sw_image_sink *s);
+
+/* Decoding (9.4.2 step 4; D-133). One synchronous decode of one complete
+ * DEFLATE or JPEG image into storage the caller allocated beforehand.
+ * - The encoded bytes are read in place through read (the sink's spans).
+ * - row(y) returns the stride writable bytes of row y (0 = top) of the
+ *   decoded form; it is never NULL. Nothing is written outside the rows.
+ *   DEFLATE writes the decoded form exactly; JPEG writes the pixels of
+ *   PROTOCOL.md 4.7 and zero padding.
+ * - Every allocation is charged to ws (the workspace account W) before it
+ *   is made; on return ws->live is what it was on entry.
+ * - JPEG to PAL8 needs the session palette (r, g, b x palette_n).
+ * - check_pal8 (DEFLATE, PAL8): an index >= palette_n fails the decode
+ *   (D-133, I1); the checker leaves it 0 and reports pixels itself.
+ * The function keeps no state; it is reentrant. */
+#define SW_DEC_OK          0  /* decoded */
+#define SW_DEC_FAILED      1  /* the data is bad: the image becomes FAILED */
+#define SW_DEC_NOMEM       2  /* the workspace was short: the image stays AVAILABLE */
+#define SW_DEC_UNSUPPORTED 3  /* not DEFLATE or JPEG, or a build without codecs */
+#define SW_DEC_PARAM       4  /* an invalid request (a caller error) */
+
+/* Why a decode failed (diagnostic; the outcome is the status). */
+#define SW_DR_NONE       0
+#define SW_DR_INVALID    1    /* DEFLATE: the data is invalid */
+#define SW_DR_ADLER      2    /* DEFLATE: the Adler-32 does not match */
+#define SW_DR_OVERRUN    3    /* DEFLATE: the output would exceed decoded_size */
+#define SW_DR_TRUNCATED  4    /* DEFLATE: the input ends before the stream does */
+#define SW_DR_TRAILING   5    /* DEFLATE: bytes follow the end of the stream */
+#define SW_DR_SHORT      6    /* DEFLATE: the stream ends before decoded_size */
+#define SW_DR_JPEG_ERROR 7    /* JPEG: the decoder raised an error (detail) */
+#define SW_DR_JPEG_WARNING 8  /* JPEG: the decoder reported a warning (detail) */
+#define SW_DR_GEOMETRY   9    /* JPEG: the frame does not match the registration */
+#define SW_DR_UNREADABLE 10   /* the sink returned no data */
+#define SW_DR_PAL8_INDEX 11   /* DEFLATE PAL8: an index >= palette_n (x, y) */
+#define SW_DR_MEMORY     12   /* NOMEM */
+
+typedef sw_u8 *(*sw_row_fn)(void *user, sw_u16 y);
+
+typedef struct sw_decode_req {
+    const sw_image_info *info;
+    sw_read_fn read;
+    void *read_user;
+    sw_row_fn row;
+    void *row_user;
+    sw_mem *ws;
+    const sw_u8 *palette;
+    sw_u16 palette_n;
+    sw_u8 check_pal8;
+} sw_decode_req;
+
+typedef struct sw_decode_result {
+    sw_u8 status;             /* SW_DEC_* (also the return value) */
+    sw_u8 reason;             /* SW_DR_* */
+    sw_u16 detail;            /* JPEG: the libjpeg message code */
+    sw_u32 produced;          /* DEFLATE: output bytes written */
+    sw_u16 x, y;              /* PAL8_INDEX: the first bad pixel */
+} sw_decode_result;
+
+int sw_image_decode(const sw_decode_req *req, sw_decode_result *res);
 
 /* Slot states of the image table. */
 #define SW_IMG_FREE    0
