@@ -2069,9 +2069,9 @@ with the sites and the network between runs.
 is not detected by the P3 fingerprint. The watchdog ends renderer processes only; a stage
 blocked outside the renderer is bounded by the deadline checks between stages.
 
-## Checkpoint B: client corrections (P5, transport indicator, P9), host validation, 2026-12-09
+## Checkpoint B: client corrections (P5, transport indicator, P9), host and hardware validation, 2026-12-09
 
-Commit 64c3674 (client 0.3-B); decision D-123. Host checks only: no hardware run.
+Commit 64c3674 (client 0.3-B); decision D-123.
 
 **What changed.** The window title is taken from the shown document (title, else its URL,
 else the address requested) after the effective URL is stored (P5). The plaintext title
@@ -2090,7 +2090,25 @@ logs the features offered and HELLO_ACK the features enabled (P9).
   the server's error page, Back, Back, Forward and Reload carry the URLs and titles the
   script expects; 0 problems from the reference checker.
 
-**Not done.** `NT.TXT` (title, indicator, offered and enabled features in the log) has not
-run on hardware; the indicator's look has not been seen on a real display. Protocol 0.3 is
-unchanged.
+**Hardware run (2026-12-09).** `NT.TXT` on the Pentium MMX 233 (64 MB, Windows 98 4.10.2222
+"A"), executable sha256 `e2203550eb1b0e6d9b096937340c77b9d5b91d61f1c53e98d219f75e757660e3`
+(the host-validated build), browsing server over development plaintext on the LAN, test
+pages on the test origin. The display was 1024x768 at 24 bits per pixel, 96 dpi, screen
+read-back available (the operator's setting; the 8-bit palette path was not exercised in
+this run). Result: `RESULT: ok (0 errors, 0 checks skipped)`, run 7.1 s.
+- Titles and effective URLs: document title, empty title falling back to the URL, two
+  redirects (title and address of the final URL, no stale title), the site's 404 page and
+  the server's error page for an unreachable origin all matched.
+- Back, Back, Forward and Reload restored the expected titles.
+- The "Unencrypted connection" indicator stayed present through navigation, errors,
+  history and disconnect, never in the title; after switching to local fixture mode it was
+  hidden and the title showed "(local fixture mode)".
+- Capability log: masks probe and renderer support (MASKS, MASKS_2BPP) logged after the
+  drawing setup; HELLO logged the offered features (SEMANTIC_TEXT, STICKY_LAYERS, 6,
+  DOWNLOADS, SCROLL_POSITION, MASKS) and HELLO_ACK the enabled ones (SEMANTIC_TEXT,
+  STICKY_LAYERS, 6, DOWNLOADS).
+- Exit: program heap live 0 bytes, GDI objects live 0 (peak 16).
+
+**Not done.** The indicator's look has been checked by script only, not by eye on a real
+display; the 8-bit palette display was not covered. Protocol 0.3 is unchanged.
 

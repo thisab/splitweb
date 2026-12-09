@@ -760,7 +760,7 @@ The adaptive memory budget is no longer part of B; it moved to C (D-121).
 Acceptance: host validation of the client; the existing client checks unchanged.
 
 Status: implemented in 64c3674 (client 0.3-B, D-123), host validation passed; the hardware
-script `NT.TXT` is prepared, not run. Results: `BENCHMARKS.md`, "Checkpoint B".
+script `NT.TXT` passed on the Pentium MMX 233 (24-bit display). Results: `BENCHMARKS.md`, "Checkpoint B".
 
 ### C: protocol 0.4, compression, two-level cache and memory budget
 
