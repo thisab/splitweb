@@ -36,7 +36,7 @@ Every rule here carries one of these tags:
 | RAW form (pixels and masks) | platform, through the sink (`create`/`write`/`destroy`); a bottom-up DIB on Win32 | at `REGISTER_IMAGE`, as in 0.3 | `FREE_IMAGE`, session end | L2: `encoded_cost` (= decoded) |
 | Decoded copy of a DEFLATE or JPEG image | platform storage through the sink; the L1 policy lives in libsplitweb | in the paint pre-pass | eviction, `FREE_IMAGE`, session end, or a failed decode (the partial copy is freed at once) | L1: `decoded_cost` |
 | Decoder workspace | the libsplitweb codec adapter | at the start of a decode | on every exit of that decode | W: capped at W_max |
-| Refusal record (id → reason) | libsplitweb | on a refused registration | FIFO overflow at 64 entries, or session end | fixed table |
+| Refusal record (id) | libsplitweb | on a refused registration | FIFO overflow at 16 entries (D-131), or session end | fixed table |
 
 Documents (the retained display tree) refer to images by id and look them up at draw time.
 They hold no pointers, reference counts or pins. Pins exist only inside one paint (§5).
@@ -411,7 +411,10 @@ host-validated: libsplitweb decodes the 0.4 wire format and checks the session r
 refusals); decoding awaits C2c; the vectors compared without decoding are listed in D-131. Until
 C2 completes, components not yet migrated implement 0.3 against the frozen copies
 `libsplitweb/v03/`, `protocol/vectors-0.3/` and `refclient/v03/` (`PROTOCOL.md`, "0.4
-implementation status"). C2c onwards: not started.
+implementation status"). C2b was reviewed and accepted with corrections (D-131): reference tracking for frees of
+referenced images, filter and refusal-record changes, specified in
+`docs/c2/C2B-REFERENCE-TRACKING.md`; C2b stays pending until they are implemented and
+validated. C2c onwards: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at

@@ -4606,9 +4606,12 @@ Refined on acceptance:
 **Rationale.** Makes the C2a interpretations normative before libsplitweb implements them
 (C2b), and separates allocation safety from server conformance checks.
 
-## D-131 · 2026-12-09 · libsplitweb 0.4 (C2b): image storage interface, checks and test comparison
+## D-131 · 2026-12-09 · libsplitweb 0.4 (C2b): image storage interface, checks, reference tracking and test comparison
 
-**Status.** Proposed 2026-12-09 with checkpoint C2b; awaiting review.
+**Status.** Accepted 2026-12-09 after review, with the corrections recorded here. The
+corrections (reference tracking, filter and refusal-record changes) are specified but not yet
+implemented: C2b stays pending until they are implemented and validated
+(`docs/c2/C2B-REFERENCE-TRACKING.md`).
 
 **Decision.**
 - **Temporary 0.3 copy.** The Win32 client compiles libsplitweb's sources directly. During C2
@@ -4625,36 +4628,69 @@ Refined on acceptance:
 - **Structural checks.** At completion the session runs the zlib header check (DEFLATE) or the
   JPEG marker walk (JPEG) over `read`, separately from any decoding. Both resume across spans.
   A sink that returns no data ends the image FAILED. RAW pixel checks run as the data arrives.
+  Structural validation is not decoded-image equivalence.
 - **Refusal flags.** The session takes explicit flags for the budget and count refusals instead
   of a sentinel value, since 0xFFFFFFFF is a valid limit.
+- **Refusal record.** Bounded at 16 entries (`SW_REFUSED_SLOTS`); past that the oldest is
+  forgotten. A forgotten id reads as stale: `IMAGE_DATA` and `FREE_IMAGE` are ignored, and a
+  `DRAW_IMAGE` draws "Image unavailable" instead of "Image cache full" (PROTOCOL.md §9.4.5,
+  §9.10.2). A record never holds storage or cost; ids only increase, so a forgotten id never
+  names a new image. `IMAGES.md` §2 said 64 entries; it is corrected to 16.
+- **`refusals_lost` is removed.** In 0.3 it downgraded unknown `IMAGE_DATA` and `FREE_IMAGE`
+  from violations to information in strict mode once refusals had been forgotten. In 0.4 the
+  highest-id rule (§9.4.5) decides that without any refusal history, and nothing reads the
+  field. A diagnostic counter, if the Win32 client wants one (C2f, `imgstat`), is specified
+  there.
 - **Checker mode after a violation.** An invalid registration is never refused (D-130). When
   `max_images` images are live, the checker keeps it in a spare refusal slot if one is free,
-  so diagnosis can continue; the table stays bounded at `max_images` + 16 slots.
-- **Test comparison.** libsplitweb's conformance tests and the differential tests compare
-  against the reference's description, with two documented differences until codec
-  integration:
+  so diagnosis can continue; the table stays bounded at `max_images` + 16 slots. A strict
+  client never stores an invalid registration: the decoder stops before the session sees it.
+- **Reference tracking (PROTOCOL.md §10.5, "Frees of referenced images").** Each held image
+  carries two flags: *referenced by the document being received* and *referenced by the last
+  document*. A `DRAW_IMAGE` or `DRAW_MASK` inside a document that names a held image sets the
+  first, whatever the object's kind check, visibility or storage. `END_DOCUMENT` moves the
+  first flag to the second for every image and clears the first; `BEGIN_DOCUMENT` clears the
+  first (abandoning a document left open); releasing an image clears both with its slot. A
+  `FREE_IMAGE` of an image with the first flag inside a document, or with the second flag
+  outside one, is reported as a server error at a new severity that never stops a strict
+  client and sends no `CLIENT_ERROR`; the image is released as before. Two flags suffice: the
+  rules concern only the document being sent and the last document, and the "will refer to"
+  half needs the rest of the stream, which no bounded state provides.
+- **Test comparison.** libsplitweb's conformance and differential tests compare against the
+  reference's description, with these documented differences:
   - for vectors whose expected text depends on decoding (62, 63, 64, 71, 72, 77, 78, 79), the
-    expected text is the reference's `--no-decode` description;
-  - lines that only a whole-stream checker can produce are removed or replaced
-    (`libsplitweb/tests/reference_only.py`): the D-130 budget rule evaluated after the
-    document's frames, references to freed images, and a mask freed before use, which a
-    client reports as not held.
+    expected text is the reference's `--no-decode` description; they stay pending full
+    validation until codec integration and decoding (C2d);
+  - the decode reserve rule U ≤ A − max(R, D), which §10.5 makes a server obligation that a
+    client does not evaluate, is removed from the reference's text (vectors 73, 78);
+  - a `DRAW_MASK` of a freed mask is rewritten as the client's note for a mask not held
+    (vector 52, frame 7): a bounded client cannot tell a freed id from a forgotten refusal or
+    a legally skipped id;
+  - notes are moved before problems only in a frame where such a rewrite happened.
 
-  The test checker's own sink keeps compressed data in a buffer that grows with the data
-  received, so a large declared `encoded_size` costs nothing until its data arrives; if it
-  cannot grow, the checker's output says so.
+  Frees of referenced images (vectors 52 frame 6, 76 frame 12, 77 frame 15) are no longer
+  filtered: the client detects them. The test checker's own sink keeps compressed data in a
+  buffer that grows with the data received, so a large declared `encoded_size` costs nothing
+  until its data arrives; if it cannot grow, the checker's output says so.
 
 **Alternatives.**
 - Migrating the Win32 client within C2b. Rejected: outside the phase (C2e).
 - A sink with a single in-memory buffer owned by libsplitweb. Rejected: storage stays the
   platform's (a DIB on Win32, `IMAGES.md` §2), and a 16-bit target needs bounded spans.
-- Decoding in the checks. Rejected for C2b: the codec libraries are integrated in C2c.
+- Decoding in the checks. Rejected for C2b: the codec libraries are integrated in C2c and C2d.
 - Changing the vectors' `.txt` to libsplitweb's output. Rejected: expected results stay
   independent of the implementation.
+- Treating every free of a referenced image as a whole-stream check (the first proposal of
+  this decision). Rejected in review: the references already received are known to the client
+  at the free, and filtering them hid server errors a streaming client detects.
+- A history of freed ids, to report references to freed images. Rejected: unbounded, and ids
+  may legally be skipped.
+- Reference counts per image instead of flags. Rejected: the rules need only whether a
+  reference exists, per document.
 
 **Rationale.** Keeps allocation safety in the client and conformance in the reference, keeps
-storage pluggable and bounded, and makes the remaining differences from the reference explicit
-and listed until codec integration removes the first of them.
+storage pluggable and bounded, reports every server error that bounded streaming state can
+detect, and keeps the remaining differences from the reference explicit and listed.
 
 ## D-132 · 2026-12-09 · Open Watcom runtime licensing and toolchain provenance for binary releases
 

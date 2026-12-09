@@ -1501,6 +1501,29 @@ previous one (§9.1):
   handles it as "Decoding memory" above says.
 - End-of-document checks never replace the client's checks before each allocation.
 
+**Frees of referenced images.** This paragraph makes precise the two free rules of the server
+obligations above, and what a client may do when it sees one broken. It changes no message.
+- A **reference** is a `DRAW_IMAGE` or `DRAW_MASK` object of a document that names an image
+  registered and not freed at that point. It counts whatever else holds for the object: its
+  visibility, clipping, layer, whether it is ever painted, whether its kind matches the image,
+  and whether the client stored it (objects dropped after `DOCUMENT_OVERFLOW` or a memory
+  failure still refer). An id that is not held names no image and makes no reference.
+- The **document being sent** is the one between a `BEGIN_DOCUMENT` and its `END_DOCUMENT`. Its
+  `END_DOCUMENT` makes it the **last document**, whatever problems it had; the last document
+  stays so until the next `END_DOCUMENT`. A `BEGIN_DOCUMENT` inside a document (a violation)
+  abandons the open one: its references are discarded and the last document does not change.
+  An `END_DOCUMENT` outside a document changes nothing. The session's end discards both.
+- A client can detect a `FREE_IMAGE` that breaks either rule for references it has already
+  received: inside a document, the image was referred to earlier in the same document;
+  outside a document, the last document refers to it. Inside a document, a reference of the
+  last document alone does not count (document transitions, above). A free followed by a
+  reference later in the same document ("will refer to") is visible only to a checker that
+  sees the whole stream (§9.4.5).
+- Such a free is a server error, never a `PROTOCOL_VIOLATION` for the client. A client that
+  detects it MAY record a local diagnostic. It MUST NOT close the session or send a
+  `CLIENT_ERROR` for it, and it handles the message exactly as any other `FREE_IMAGE`: it
+  releases the image, and later references draw as for any id that is not held (§9.4.5).
+
 ### 10.6 ERROR (`0x0204`, S → C) and CLIENT_ERROR (`0x0106`, C → S)
 
 | Field | Type | Meaning |

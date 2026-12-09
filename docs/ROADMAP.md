@@ -768,7 +768,7 @@ Status: C1 (specification) accepted 2026-12-09. Protocol 0.4 is frozen in `PROTO
 `docs/c1/PROTOCOL-0.4-CANDIDATE.md` is historical. C2 (implementation, phases C2a to C2k,
 `IMAGES.md` §10) is in progress. C2a (the 0.4 vectors and the Python reference) and C2b
 (libsplitweb wire decoding and session checks, without image decoding) are implemented and
-passed host validation (C2b awaits review); the other components still implement 0.3 against
+passed host validation (C2b accepted with corrections, D-131, pending their implementation); the other components still implement 0.3 against
 frozen copies (`PROTOCOL.md`, "0.4 implementation status"). The next phase, C2c (codec
 integration), needs authorization.
 
