@@ -4893,9 +4893,10 @@ The UBSan exception stays open as an item for the security review milestone.
 
 ## D-134 · 2026-12-09 · Client image store and L1 cache (C2e)
 
-**Status.** Proposed 2026-12-09, awaiting review. The plan is `docs/c2/C2E-IMAGE-STORE.md`.
+**Status.** Proposed 2026-12-09; accepted 2026-12-09 with E3 and E7 as refined below.
+Implementation in progress (C2e e1–e5). The plan is `docs/c2/C2E-IMAGE-STORE.md`.
 
-**Decision (proposed).**
+**Decision.**
 - **E1, storage.** The encoded form of every codec stays in platform storage through the D-131
   sink. libsplitweb owns the policy and the accounting (U in cost units).
 - **E2, decoded copies.**
@@ -4910,6 +4911,8 @@ The UBSan exception stays open as an item for the security review milestone.
   and sends no `DECODE_NO_MEMORY`.
   - Memory failure is unchanged: the budget is impossible (decoded_cost > A − U), the copy
     allocation fails, or the workspace fails.
+  - It is not subject to the retry rule and is considered again at the next paint.
+  - Whether a copy can fit is decided before the copy or a workspace is allocated.
   - Without this, an image blocked by pins would never be retried before the next document.
 - **E4, accounting.** A is enforced in cost units over U + L, before every allocation. The
   workspace is a nested account per decode, capped at W_max and outside A. All bytes remain
@@ -4925,6 +4928,15 @@ The UBSan exception stays open as an item for the security review milestone.
   - UNSUPPORTED and PARAM are internal errors, handled as FAILED.
 - **E7, palette.** The session parameters gain the palette colours for PAL8 sessions with
   JPEG.
+  - The session copies them at init into its own storage, charged to the session allocator
+    (outside A), and frees them at release. They are fixed for the session (PROTOCOL.md §6.5);
+    another palette needs a new session, whose predecessor releases all of its L1 copies, so
+    no decoded PAL8 copy outlives the palette it was decoded against.
+  - Init returns PARAM for a palette count outside 1–256, and for a PAL8 session with JPEG
+    and no palette. A JPEG image reaching PAL8 decoding without one anyway is an internal
+    error (E6).
+  - It is the declared protocol palette, distinct from the palette the Win32 client realizes
+    on the display (IMAGES.md §2).
 - **E8, renderer.** The platform keeps the record walk and reports wanted ids in paint order;
   libsplitweb decides residency, pins and placeholders.
 

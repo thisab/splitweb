@@ -34,12 +34,37 @@ Every rule here carries one of these tags:
 |---|---|---|---|---|
 | Encoded form, DEFLATE or JPEG | libsplitweb image store | at `REGISTER_IMAGE`, after the §9.4.2 step-1 and budget checks: one block of `encoded_size` | `FREE_IMAGE`, session end | L2: `encoded_cost` |
 | RAW form (pixels and masks) | platform, through the sink (`create`/`write`/`destroy`); a bottom-up DIB on Win32 | at `REGISTER_IMAGE`, as in 0.3 | `FREE_IMAGE`, session end | L2: `encoded_cost` (= decoded) |
-| Decoded copy of a DEFLATE or JPEG image | platform storage through the sink; the L1 policy lives in libsplitweb | in the paint pre-pass | eviction, `FREE_IMAGE`, session end, or a failed decode (the partial copy is freed at once) | L1: `decoded_cost` |
+| Decoded copy of a DEFLATE or JPEG image | platform storage through the copy operations (`sw_copy_ops`, D-134 E2); the L1 policy lives in libsplitweb | in the paint pre-pass | eviction, `FREE_IMAGE`, session end, or a failed decode (the partial copy is freed at once) | L1: `decoded_cost` |
+| Negotiated palette (the `PALETTE` the client declared, PROTOCOL.md §5.4) | libsplitweb session: its own copy | `sw_session_init`, from `palette_rgb` | session release | session allocator (`palette` × 3 bytes), outside A |
 | Decoder workspace | the libsplitweb codec adapter | at the start of a decode | on every exit of that decode | W: capped at W_max |
 | Refusal record (id) | libsplitweb | on a refused registration | FIFO overflow at 16 entries (D-131), or session end | fixed table |
 
 Documents (the retained display tree) refer to images by id and look them up at draw time.
 They hold no pointers, reference counts or pins. Pins exist only inside one paint (§5).
+
+**[C] The negotiated palette (D-134 E7).** Decoding JPEG to PAL8 maps colours to the palette the
+client declared in `HELLO` (PROTOCOL.md §5.4), which is the palette the server dithers PAL8
+images to.
+- **Ownership and lifetime.** `sw_session_init` copies `palette` × (r, g, b) from
+  `palette_rgb` into storage of the session. The caller's array is not kept. The copy is
+  freed at session release, after every decoded copy.
+- **Stability.** The palette is fixed for the session: capabilities do not change within a
+  session (PROTOCOL.md §6.5), and the session offers no way to replace its copy. Every decoded
+  PAL8 copy in L1 therefore holds indices into the same palette. A client that needs another
+  palette starts a new session; releasing the old one frees all of its L1 copies first, so no
+  copy decoded against an earlier palette can remain.
+- **Validation.** With the store enabled, `sw_session_init` returns PARAM when `palette_rgb`
+  is given with a `palette` count outside 1–256, or when the session format is PAL8 with JPEG
+  enabled and `palette_rgb` is NULL. A client that can negotiate PAL8 passes its palette. If
+  a JPEG image still reaches PAL8 decoding without one (a caller error), the decoder answers
+  PARAM and the image is FAILED (D-134 E6).
+- **Accounting.** The copy (at most 768 bytes) is charged to the session allocator, like the
+  image table. It is not in A.
+- **Protocol palette, not the realized one.** The copy is the declared protocol palette. The
+  Win32 client's realized system palette and its identity-palette handling
+  (`docs/clients/win32.md`) stay separate and may change during the session
+  (`WM_PALETTECHANGED`); decoded PAL8 copies are never re-mapped when they do. They are drawn
+  as any PAL8 pixels are.
 
 ## 3. Image store states [W]/[C]
 
@@ -67,7 +92,8 @@ FREE_IMAGE: any state → not registered (L2 and L1 released; never while pinned
 - a pin flag;
 - `fail_reason`;
 - the session's highest registered id;
-- `nomem_released`, the value of the released-bytes counter at the last memory failure (§5).
+- the values of the released-bytes counter and of the ended-documents counter at the last
+  memory failure (§4.8).
 
 ## 4. Memory budget
 
@@ -191,15 +217,28 @@ does not pretend: the 0.3 profile-2 cache of 640 KiB depended on swapping, and 0
 | Failure | Result |
 |---|---|
 | Encoded block, at registration | refused with OUT_OF_MEMORY; refusal record "Image cache full" |
-| Decoded copy or workspace (account full, or heap refusal) in the pre-pass | "Image cache full" for this paint; `nomem_released` recorded; `DECODE_NO_MEMORY` queued (once per image per revision), sent after the paint |
+| Budget insufficient: `decoded_cost` > A − U, so the copy cannot fit even with every other copy discarded | memory failure (below), found before anything is allocated |
+| Decoded copy or workspace (heap refusal, session limit, or the workspace above W_max) in the pre-pass | memory failure (below) |
+| Pinned by this paint: the copy would fit within A − U, but only once copies pinned by the current paint are gone (D-134 E3) | **not a memory failure.** "Image cache full" for this paint only. Nothing is allocated or recorded, no `DECODE_NO_MEMORY` is sent, and the retry rule does not apply: the image is considered again at the next paint |
 | Swap guard: before a decoded copy of 1 MiB or more **[D]**, `GlobalMemoryStatus` is read again, and `dwAvailPhys − size < H` | treated as a decoded-copy memory failure |
+
+**Memory failure.** The image stays AVAILABLE and draws "Image cache full". The values of the
+released-bytes counter and the ended-documents counter are recorded with it. `DECODE_NO_MEMORY`
+is queued at most once per image per painted revision, and sent after the paint. A memory
+failure never makes an image FAILED.
+
+**Order of the checks.** For each image the pre-pass decides whether the copy can fit
+(budget, then eviction of unpinned copies, then pins) before it allocates the copy or opens a
+workspace. Only a heap or workspace refusal is found after allocation starts; the partial copy
+and the workspace are then freed at once.
 
 **Retry rule.** A memory-failed image is attempted again only when one of these holds:
 - the released-bytes counter has grown by at least its `decoded_cost` since the failure
   (frees and evictions count; allocations do not);
 - a new document has ended.
 
-This prevents attempts that cannot succeed, without timers.
+This prevents attempts that cannot succeed, without timers. A pin-blocked image (above) is
+never under this rule.
 
 ## 5. Renderer integration (Win32) [C]
 
@@ -210,13 +249,17 @@ stay as they are. One step is added before the band loop.
    records that intersect the paint rectangle after clipping. Each image appears once.
 2. **Pin what is free.** Pin every RAW image, and every image that already has a decoded copy.
    This costs nothing and is done in collection order.
-3. **Decode what fits, in a fixed order.** The remaining images are taken in paint order, then
-   by image id. An image is skipped, and drawn as a placeholder, when it is FAILED, or when it
-   is memory-failed and the retry rule (§4.8) does not hold. Otherwise:
+3. **Decode what fits, in a fixed order.** The remaining images are taken in paint order (the
+   order of their first record in the walk; each image once). An image is skipped, and drawn
+   as a placeholder, when it is FAILED, or when it is memory-failed and the retry rule (§4.8)
+   does not hold. Otherwise, before any allocation:
+   - if `decoded_cost` > A − U, the image is a memory failure (§4.8);
    - evict unpinned least-recently-used copies until `decoded_cost` ≤ A − U − L;
-   - if that cannot succeed because everything left is pinned, mark the image "cache full for
-     this paint" without decoding;
-   - otherwise allocate, decode and pin it.
+   - if that cannot succeed because everything left is pinned by this paint, the image is
+     pin-blocked: "Image cache full" for this paint, with no memory failure recorded and no
+     report (§4.8, D-134 E3); it is considered again at the next paint;
+   - otherwise allocate the copy, decode into it and pin it. A heap or workspace refusal is a
+     memory failure; bad data makes the image FAILED.
 
    An image is decoded at most once per paint. Pinned copies are never evicted. Because resident
    images are pinned first, an image that did not fit cannot displace them in the next paint

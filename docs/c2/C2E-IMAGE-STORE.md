@@ -155,7 +155,7 @@ int  sw_paint_report(sw_session *s, sw_response *out); /* after end: 1 while rep
 A `DRAW_IMAGE` or `DRAW_MASK` of a RECEIVING image is a protocol violation at record time
 (PROTOCOL.md §9.4.1), so a shown document never refers to one.
 
-- `sw_session_feed` during an active paint returns PARAM, and host builds assert. Messages
+- `sw_session_feed` during an active paint is a caller error (§12: it ends the paint). Messages
   are never handled during a paint (IMAGES.md §4.4).
 - `sw_session_release` during a paint ends the paint first, then releases.
 
@@ -477,3 +477,30 @@ Each step ends with its tests passing and a local commit.
 7. GCC, Clang, ASan/UBSan, s390x and OpenWatcom 32-bit pass, and `check_exe` reports 486/387
    only.
 8. No vendored file, resource cap, protocol rule or expected vector output changes.
+
+## 12. Implementation notes
+
+Where the implementation differs from the plan above, and why. None changes the protocol, a
+resource cap or a vector.
+
+- **Copy operations at init.** With `store` set, `copy.create`, `copy.row` and `copy.destroy`
+  are required whether or not a codec is enabled (§3.1 asks for them only with a codec). A
+  registration that names a codec the session did not enable is a violation, but a
+  non-strict session keeps it; requiring the operations keeps the pre-pass from ever reaching
+  a missing one.
+- **Palette at init (E7).** As §3.1, plus PARAM for a palette count outside 1–256 when
+  `palette_rgb` is given. The negotiated format can still change at `HELLO_ACK`; a JPEG image
+  that then reaches PAL8 decoding without a palette is handled at decode time as an internal
+  error (FAILED, counted in `misuse`).
+- **Feed during a paint.** `sw_session_feed` cannot return PARAM: its return value is an
+  event code, and `SW_E_PARAM` has the value of a feed event. Instead, a feed during a paint
+  ends the paint, drops any undrained reports and counts the caller error in
+  `sw_session.misuse`, which every host test requires to be 0 unless the test commits the
+  error on purpose. The state stays consistent (M1–M9).
+- **Paint order.** Images are decoded in the order of their first record in the walk; the
+  "then by image id" tie-break of the original IMAGES.md §5 cannot apply, since each id is
+  listed once.
+- **Streams in the harness.** The library's encoders write client-to-server messages only;
+  `tests/test_store.c` builds server messages with its own small writers, and DEFLATE
+  payloads with stored blocks of known content so that decoded copies are compared byte for
+  byte.

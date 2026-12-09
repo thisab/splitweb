@@ -453,11 +453,20 @@ static void add_jpeg(env *e, sw_u32 id, const char *name)
               (sw_u32)c->size);
 }
 
-/* Completes a document (opening one if needed) placing ids[i] at (0, i * YSTEP), in order; ids that
+/* Completes a document (opening one if needed; one whose BEGIN was already
+   fed is ended empty first) placing ids[i] at (0, i * YSTEP), in order; ids that
    are not registered are drawn 1 x 1. */
 static void put_doc(env *e, const sw_u32 *ids, unsigned n)
 {
     unsigned i;
+    if (e->open && e->cost_at < 0) {
+        /* its BEGIN went out with cost 0: end it empty, start another */
+        hdr(SW_OP_END_DOCUMENT, 12);
+        le(e->rev, 4);
+        le(0, 4);
+        le(0, 4);
+        e->open = 0;
+    }
     doc_begin(e);
     for (i = 0; i < n; i++) {
         const timg *t = ids[i] < MAXID ? &e->img[ids[i]] : 0;
@@ -1136,6 +1145,185 @@ static void test_misuse(void)
     env_close(&e, 1, "store: misuse");
 }
 
+/* ------------------------------------------------------------ e3 */
+
+/* Frees a RAW image of 1 x rows (RGB888, cost 64 + 4 x rows) through the
+   stream: the released-bytes counter grows by exactly that. */
+static void release_raw(env *e, sw_u32 id, unsigned rows)
+{
+    add_img(e, id, 1, rows, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    feed(e);
+    put_free(id);
+    feed(e);
+}
+
+/* Retry rule (IMAGES.md 4.8): released >= dc since the failure, or a new
+   END_DOCUMENT; allocations do not count; the counter is wide. */
+static void test_retry(void)
+{
+    env e;
+    pres r;
+    static const sw_u32 ids[] = { 1 };
+    int first, wide_start;
+    sw_u32 D;
+    for (wide_start = 0; wide_start < 2; wide_start++)
+        for (first = 1; first <= 2; first++) {
+            env_params(&e, SW_PF_RGB888, 1000000, 0, 0);
+            env_start(&e);
+            add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+            put_doc(&e, ids, 1);
+            feed(&e);
+            D = dc(&e, 1);                  /* 832 */
+            if (wide_start) {               /* the counter crosses 2^32 below */
+                e.s.released.lo = 0xFFFFFF00UL;
+                e.s.released.hi = 0;
+            }
+            e.fk.fail_all = 1;
+            paint(&e, 0, YSTEP, &r);
+            CHECK(PH(&r, 1, SW_PH_CACHE_FULL) && reports(&r, SW_ERR_DECODE_NO_MEMORY, 1) == 1,
+                  "store: memory failure recorded");
+            e.fk.fail_all = 0;
+            paint(&e, 0, YSTEP, &r);
+            CHECK(PH(&r, 1, SW_PH_CACHE_FULL) && e.s.stats.skipped == 1 && r.nrep == 0
+                  && e.fk.attempts == 1, "store: no retry without released bytes");
+            /* registrations (allocations) do not count */
+            add_img(&e, 2, 1, 1, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+            feed(&e);
+            paint(&e, 0, YSTEP, &r);
+            CHECK(e.s.stats.skipped == 2, "store: allocations do not count");
+            /* first: 64 + 4 x first, then 64 + 696: 828 (one row short) or 832 = dc */
+            release_raw(&e, 3, (unsigned)first);
+            paint(&e, 0, YSTEP, &r);
+            CHECK(e.s.stats.skipped == 3, "store: a small release is not enough");
+            release_raw(&e, 4, 174);
+            paint(&e, 0, YSTEP, &r);
+            if (first == 2) {
+                CHECK(64 + 8 + 64 + 696 == D && PIX(&r, 1) && e.s.stats.skipped == 3
+                      && !(img(&e, 1)->sflags & SF_MEMFAIL_T),
+                      "store: retried once released reaches dc, and decoded");
+                CHECK(!wide_start || e.s.released.hi == 1, "store: the counter is wide");
+            } else {
+                CHECK(PH(&r, 1, SW_PH_CACHE_FULL) && e.s.stats.skipped == 4,
+                      "store: released one row short of dc: no retry");
+            }
+            env_close(&e, 0, "store: retry rule");
+        }
+    /* a new END_DOCUMENT allows the retry */
+    env_params(&e, SW_PF_RGB888, 1000000, 0, 0);
+    env_start(&e);
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    put_doc(&e, ids, 1);
+    feed(&e);
+    e.fk.fail_all = 1;
+    paint(&e, 0, YSTEP, &r);
+    e.fk.fail_all = 0;
+    paint(&e, 0, YSTEP, &r);
+    CHECK(e.s.stats.skipped == 1, "store: skipped before the document ends");
+    put_doc(&e, ids, 1);
+    feed(&e);
+    paint(&e, 0, YSTEP, &r);
+    CHECK(PIX(&r, 1) && e.s.stats.skipped == 1, "store: retried after END_DOCUMENT");
+    env_close(&e, 0, "store: retry after a document");
+}
+
+/* Reports: DECODE_FAILED once per image ever; DECODE_NO_MEMORY once per
+   image and revision; none with report_nomem 0. */
+static void test_reports(void)
+{
+    env e;
+    pres r;
+    static const sw_u32 ids[] = { 1, 2 };
+    int quiet;
+    env_params(&e, SW_PF_RGB888, 1000000, 0, 0);
+    env_start(&e);
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 1, 0);   /* bad Adler */
+    put_doc(&e, ids, 1);
+    feed(&e);
+    paint(&e, 0, YSTEP, &r);
+    CHECK(reports(&r, SW_ERR_DECODE_FAILED, 1) == 1, "store: DECODE_FAILED");
+    put_doc(&e, ids, 1);
+    feed(&e);
+    paint(&e, 0, YSTEP, &r);
+    CHECK(r.nrep == 0 && r.decodes == 0 && PH(&r, 1, SW_PH_DECODING_FAILED),
+          "store: DECODE_FAILED once across documents");
+    env_close(&e, 0, "store: DECODE_FAILED once");
+    for (quiet = 0; quiet < 2; quiet++) {
+        env_params(&e, SW_PF_RGB888, 1000000, 0, 0);
+        e.sp.report_nomem = (sw_u8)!quiet;
+        env_start(&e);
+        add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+        add_img(&e, 2, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 1, 0);  /* fails later */
+        put_doc(&e, ids, 2);
+        feed(&e);
+        e.fk.fail_all = 1;
+        paint(&e, 0, YSTEP, &r);
+        CHECK(reports(&r, SW_ERR_DECODE_NO_MEMORY, 1) == (unsigned)!quiet && r.nrep == !quiet,
+              "store: DECODE_NO_MEMORY, unless report_nomem is 0");
+        /* the retry rule holds again (a release of dc), same revision */
+        release_raw(&e, 3, 192);
+        paint(&e, 0, YSTEP, &r);
+        CHECK(e.fk.attempts == 2 && e.s.stats.memfail == 2 && r.nrep == 0,
+              "store: retried and failed again: not reported twice in a revision");
+        /* a new revision: reported again; the other image's data failure too */
+        put_doc(&e, ids, 2);
+        feed(&e);
+        e.fk.fail_all = 0;
+        e.fk.fail_create = e.fk.attempts + 1;
+        paint(&e, 0, 2 * YSTEP, &r);
+        CHECK(reports(&r, SW_ERR_DECODE_NO_MEMORY, 1) == (unsigned)!quiet
+              && reports(&r, SW_ERR_DECODE_FAILED, 2) == 1
+              && r.nrep == (unsigned)(1 + !quiet), "store: reported again in a new revision");
+        CHECK(r.rep[0].subject == (quiet ? 2UL : 1UL), "store: reports in paint order");
+        e.fk.fail_create = 0;
+        env_close(&e, 0, "store: DECODE_NO_MEMORY suppression");
+    }
+}
+
+/* Transitions: refused ids, images across documents, a document in
+   progress. */
+static void test_transitions(void)
+{
+    env e;
+    pres r;
+    static const sw_u32 ids[] = { 1, 2 };
+    sw_u32 E, D;
+    env_params(&e, SW_PF_RGB888, 0, 0, 0);
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    E = ec(&e, 1);
+    D = dc(&e, 1);
+    stream_reset(&e);
+    e.sp.image_budget = E + D;
+    env_start(&e);
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    add_img(&e, 2, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);   /* refused */
+    put_doc(&e, ids, 2);
+    feed(&e);
+    CHECK(e.overflow == 1 && !img(&e, 2), "store: the second registration is refused");
+    paint(&e, 0, 2 * YSTEP, &r);
+    CHECK(PIX(&r, 1) && PH(&r, 2, SW_PH_CACHE_FULL) && r.nrep == 0,
+          "store: a refused id draws Image cache full");
+    /* the next document uses the same image: resident, not decoded again */
+    put_doc(&e, ids, 1);
+    feed(&e);
+    paint(&e, 0, YSTEP, &r);
+    CHECK(PIX(&r, 1) && r.decodes == 0 && e.s.stats.hits == 1,
+          "store: images persist across documents");
+    env_close(&e, 0, "store: transitions");
+    /* BEGIN without END: the shown document stays paintable */
+    env_params(&e, SW_PF_RGB888, 1000000, 0, 0);
+    env_start(&e);
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    put_doc(&e, ids, 1);
+    feed(&e);
+    paint(&e, 0, YSTEP, &r);
+    add_img(&e, 3, 1, 1, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    feed(&e);
+    CHECK(e.s.in_doc, "store: a document is in progress");
+    paint(&e, 0, YSTEP, &r);
+    CHECK(PIX(&r, 1) && r.decodes == 0, "store: shown document painted during a transition");
+    env_close(&e, 0, "store: document in progress");
+}
+
 void test_store(codec_check_fn check)
 {
     chk = check;
@@ -1150,5 +1338,9 @@ void test_store(codec_check_fn check)
     test_mem_failures();
     test_pal8();
     test_misuse();
-    printf("image store: registration, eviction, pins, fit, outcomes, I1, misuse\n");
+    test_retry();
+    test_reports();
+    test_transitions();
+    printf("image store: registration, eviction, pins, fit, outcomes, I1, misuse, retry,"
+           " reports, transitions\n");
 }
