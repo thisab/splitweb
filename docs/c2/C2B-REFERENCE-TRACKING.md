@@ -1,6 +1,7 @@
 # C2b corrections: reference tracking, filter and refusal record (implementation plan)
 
-Status: specified 2026-12-09 (D-131, accepted with corrections); not implemented. C2b stays
+Status: specified 2026-12-09 (D-131, accepted with corrections); implemented 2026-12-09, awaiting
+C2b acceptance. C2b stays
 pending until this plan is implemented and passes the acceptance criteria below. Normative
 text: `PROTOCOL.md` §10.5, "Frees of referenced images". No wire change; the version stays 0.4.
 Checked-in vector outputs (`protocol/vectors/*.txt`) do not change.
@@ -26,7 +27,9 @@ Two flags per held image, in the existing `sw_image.flags` byte:
 | `FREE_IMAGE` of a LIVE image, outside a document, with `IF_REF_LAST` | report `SW_P_FREE_REFERENCED` (v0 id, v1 1), then release as before |
 | `FREE_IMAGE` inside a document with only `IF_REF_LAST` | nothing reported: allowed (document transition) |
 | `FREE_IMAGE` of an id not held | unchanged (`not_registered`) |
-| release of a slot (free, checker re-registration, session release) | flags vanish with the slot (`img_release` clears it whole) |
+| release of a slot (free, session release) | flags vanish with the slot (`img_release` clears it whole) |
+| `FREE_IMAGE` of a held id, then a re-registration of that id (a violation, checker mode only) | no flags: the free ended the id's references. The reference implementation keyed references by id for the whole document; it now forgets an id's references at its free, as §10.5 defines a reference (found by the session differential; every `.txt` unchanged) |
+| re-registration of a held id (a violation, checker mode only) | the new slot takes over the id's two flags: a reference names the id (corrected during implementation, so that vector 77 matches the reference) |
 | strict stop | nothing further is processed (existing `s->stopped` checks) |
 
 Diagnostic behaviour: new severity `SW_SEV_SERVER_ERROR` (5): "the server broke a rule that

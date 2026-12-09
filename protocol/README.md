@@ -121,10 +121,11 @@ Two documented differences separate libsplitweb's expectations from the checked-
   depends on decoding DEFLATE or JPEG data, the generator takes the expected text from
   `refclient/decode.py --no-decode` instead and marks the vector as awaiting codec
   integration; `gen_vectors.py` lists them when it runs.
-- A few checks need the whole stream, for example a document whose references exceed the
-  budget only once all its frames are known. A client cannot perform them while it
-  streams, so `libsplitweb/tests/reference_only.py` removes or replaces those lines in the
-  reference's text before comparison. The `.txt` files keep them.
+- A few checks need the whole stream: the decode reserve rule, which §10.5 makes a server
+  obligation evaluated once a document's references are known, and a reference to a freed
+  mask, which a bounded client cannot tell from a mask it never held.
+  `libsplitweb/tests/reference_only.py` removes or rewrites those lines in the reference's
+  text before comparison. The `.txt` files keep them.
 
 ## Positive, negative and boundary cases
 

@@ -21,8 +21,15 @@ only. **DEFLATE and JPEG data are not decoded yet:** decoding comes with codec i
 
 The tests use `protocol/vectors/` and the 0.4 `refclient/`. Vectors that await codec
 integration are compared with the reference's `--no-decode` description (62, 63, 64, 71, 72,
-77, 78, 79), and the whole-stream checks 52, 73, 76, 77 and 78 are filtered from the reference
-text (`tests/reference_only.py`); see D-131 and `../protocol/README.md`.
+77, 78, 79; full validation pending C2d), and two kinds of whole-stream check are filtered from
+the reference text (`tests/reference_only.py`): the decode reserve rule, a server obligation
+that a client does not evaluate (73, 78), and a `DRAW_MASK` of a freed mask, rewritten as a
+mask not held (52). See D-131 and `../protocol/README.md`.
+
+Frees of referenced images (PROTOCOL.md §10.5) are detected: each held image carries two
+flags, named by the document being received and named by the last document. A `FREE_IMAGE`
+that breaks the rule is reported as `SW_P_FREE_REFERENCED` at severity `SW_SEV_SERVER_ERROR`,
+which never stops a strict session and sends no response; the image is released as usual.
 
 The Win32 client still implements 0.3 and builds against the frozen copy `libsplitweb/v03/`
 (with its `tests/workloads`), which is removed when C2 completes.

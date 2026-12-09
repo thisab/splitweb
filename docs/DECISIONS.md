@@ -4655,7 +4655,9 @@ implemented: C2b stays pending until they are implemented and validated
   outside one, is reported as a server error at a new severity that never stops a strict
   client and sends no `CLIENT_ERROR`; the image is released as before. Two flags suffice: the
   rules concern only the document being sent and the last document, and the "will refer to"
-  half needs the rest of the stream, which no bounded state provides.
+  half needs the rest of the stream, which no bounded state provides. A re-registration of a
+  held id (a violation, checker mode only) keeps the id's flags, since a reference names the
+  id; a free ends them, so a re-registration after a free starts without references.
 - **Test comparison.** libsplitweb's conformance and differential tests compare against the
   reference's description, with these documented differences:
   - for vectors whose expected text depends on decoding (62, 63, 64, 71, 72, 77, 78, 79), the
