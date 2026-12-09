@@ -36,7 +36,7 @@ Every rule here carries one of these tags:
 | RAW form (pixels and masks) | platform, through the sink (`create`/`write`/`destroy`); a bottom-up DIB on Win32 | at `REGISTER_IMAGE`, as in 0.3 | `FREE_IMAGE`, session end | L2: `encoded_cost` (= decoded) |
 | Decoded copy of a DEFLATE or JPEG image | platform storage through the sink; the L1 policy lives in libsplitweb | in the paint pre-pass | eviction, `FREE_IMAGE`, session end, or a failed decode (the partial copy is freed at once) | L1: `decoded_cost` |
 | Decoder workspace | the libsplitweb codec adapter | at the start of a decode | on every exit of that decode | W: capped at W_max |
-| Refusal record (id → reason) | libsplitweb | on a refused registration | when the id is registered again, or FIFO overflow at 64 entries | fixed table |
+| Refusal record (id → reason) | libsplitweb | on a refused registration | FIFO overflow at 64 entries, or session end | fixed table |
 
 Documents (the retained display tree) refer to images by id and look them up at draw time.
 They hold no pointers, reference counts or pins. Pins exist only inside one paint (§5).
@@ -56,8 +56,9 @@ FREE_IMAGE: any state → not registered (L2 and L1 released; never while pinned
 - A `DRAW_IMAGE` that refers to it draws "Image decoding failed".
 - Registering its id again is a violation until `FREE_IMAGE`. After that, the id is free for
   any image.
-- A refused id is not registered; the server may register it again, and the refusal record is
-  then dropped.
+- Ids are never reused (PROTOCOL.md §9.4.5): a refused or freed id never names a new image.
+  The client keeps the highest id registered; `IMAGE_DATA` and `FREE_IMAGE` for a lower id that
+  is not registered are ignored.
 
 **[C] Fields added to `sw_image`:**
 - `codec`, `encoded_size`;
@@ -65,6 +66,7 @@ FREE_IMAGE: any state → not registered (L2 and L1 released; never while pinned
 - the L1 handle and the LRU links;
 - a pin flag;
 - `fail_reason`;
+- the session's highest registered id;
 - `nomem_released`, the value of the released-bytes counter at the last memory failure (§5).
 
 ## 4. Memory budget
@@ -335,6 +337,16 @@ visible on the web pages. It goes into the client documentation and the package 
    Otherwise the cap is lowered, or `VirtualAlloc` is used for large copies.
 7. `setjmp`/`longjmp` in the OpenWatcom runtime is safe across libjpeg frames.
 8. The V values of §4.7, the O values of §4.5, and the G1 encoded sizes.
+9. Long synchronous decodes and the connection. During a decode, the client reads no frames,
+   answers no `PING` and repaints nothing, while the server may be waiting for `PONG`
+   (PROTOCOL.md §10.1: silence for 3 × `ping_interval` may be taken as a lost connection).
+   C2j and D measure:
+   - the longest decode on the target pages, against `ping_interval`;
+   - whether the server or the client declares a live connection lost after a long decode;
+   - how long the window is unresponsive.
+
+   The result is recorded as an integration finding. Asynchronous or incremental decoding is
+   not introduced here (U5).
 
 **Fallbacks**, if 1, 2 or 7 fails: libjpeg-turbo without SIMD for JPEG, and miniz for inflate.
 The alternatives that were rejected are recorded in D-129.

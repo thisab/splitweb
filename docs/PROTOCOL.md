@@ -306,6 +306,12 @@ coding), held to this profile:
    EOI.
 2. Between SOI and SOS, only these segments appear:
    - APP0–APP15 and COM, each with a valid length. They are skipped and never interpreted.
+     No metadata changes the colour interpretation of §4.6.3 or the image geometry. That
+     covers JFIF and JFXX density and thumbnails, the Adobe APP14 colour transform flag,
+     EXIF orientation, ICC profiles, and the component ids of SOF0. A decoder MUST be
+     configured so that such segments have no effect. For example, a decoder that guesses
+     the colour space from markers is told explicitly that Nf = 3 is YCbCr and Nf = 1 is
+     grey.
    - DQT: Pq = 0, Tq 0–3, all 64 values from 1 to 255.
    - DHT: Tc 0 or 1, Th 0 or 1. The counts sum to at most 256. The code lengths form a valid
      prefix code (the Kraft sum is at most 1, and no code consists of 1-bits only). DC symbol
@@ -347,10 +353,24 @@ coding), held to this profile:
 - JPEG decoding is not bit-exact across decoders.
 - A receiver's IDCT MUST be at least as accurate as the IJG integer method ("islow").
 - Chroma upsampling may differ between decoders.
-- Conformance is judged before the conversion of §4.7, against the reference decoder of the
-  test suite. Every 8-bit channel MUST stay within a tolerance T of the reference.
-- T is fixed by measurement in checkpoint C2 and recorded here. The initial target is T = 8
-  at the 99.9th percentile of pixels, with a mean absolute error of at most 1.
+- Conformance is judged before the conversion of §4.7, on the 8-bit R, G and B samples,
+  against the reference decoder of the codec test corpus. Let `e = |c − c_ref|` for every
+  sample of every channel of every pixel. Three measures are used:
+
+| Measure | Definition | Bound |
+|---|---|---|
+| maximum error | the largest `e` | `E_max` |
+| percentile error | the 99.9th percentile of `e` | `E_p999` |
+| mean absolute error | the mean of `e` | `E_mean` |
+
+- **Status: provisional.** The bounds are fixed by the measurements of checkpoint C2 (codec
+  validation) and then recorded in this section.
+- **Initial targets**, used until then:
+  - `E_p999 ≤ 8`;
+  - `E_mean ≤ 1.0`;
+  - `E_max` has no target: it is measured and reported, then bounded.
+- **No relaxing to fit an implementation.** A bound MAY be relaxed only by a recorded
+  decision that cites the measurement, never because one implementation fails it.
 
 ### 4.7 Conversion of JPEG output
 
@@ -958,7 +978,7 @@ placeholder (§9.10.2) for an image it does not hold or cannot draw.
 
 | Field | Type | Meaning |
 |---|---|---|
-| image_id | `u32` | ≠ 0, not currently registered |
+| image_id | `u32` | ≠ 0; greater than the `image_id` of every earlier `REGISTER_IMAGE` of the session, accepted or refused (§9.4.5) |
 | width | `u16` | ≥ 1 |
 | height | `u16` | ≥ 1 |
 | format | `u8` | the session pixel format, or a coverage format with its feature (§9.9.2) |
@@ -971,7 +991,7 @@ placeholder (§9.10.2) for an image it does not hold or cannot draw.
 (at least 1 byte). Chunks MUST arrive in order and contiguous until `encoded_size` bytes are
 covered.
 
-**FREE_IMAGE** (`0x0404`): `u32 image_id` (currently registered, in any state).
+**FREE_IMAGE** (`0x0404`): `u32 image_id` (currently registered, in any state; §9.4.5 for other ids).
 
 Images persist across documents for the whole session.
 
@@ -994,13 +1014,18 @@ registered.
    - `decoded_size ≠ stride × height` (§11.1);
    - RAW with `encoded_size ≠ decoded_size`;
    - DEFLATE with `encoded_size < 7`;
+   - JPEG with `encoded_size < 136`, the size of the shortest stream that §4.6.1 allows
+     (SOI, one DQT, one SOF0 with one component, one DHT segment with one DC and one AC
+     table, one SOS and EOI). A JPEG registration with `encoded_size` 0 is therefore refused
+     here, without waiting for any `IMAGE_DATA`;
    - `encoded_size > max_encoded`;
    - a codec other than RAW with `decoded_cost > max_decoded`.
 
    Then come the budget and allocation checks of §10.5. They refuse non-fatally.
-2. **At `IMAGE_DATA`.** The id is registered and RECEIVING. The chunk starts where the
-   previous one ended and ends within `encoded_size`. An `IMAGE_DATA` for an id that was
-   refused is ignored (§10.5). Any other id is a `PROTOCOL_VIOLATION`.
+2. **At `IMAGE_DATA`.** For a registered image, it MUST be RECEIVING, and the chunk starts
+   where the previous one ended and ends within `encoded_size`. A chunk for an image that is
+   no longer RECEIVING is a `PROTOCOL_VIOLATION`. For an id that is not registered, see
+   §9.4.5.
 3. **At completion** (the chunk that reaches `encoded_size`). RAW: no further check. DEFLATE:
    the header (§4.5). JPEG: the structure (§4.6.1). A failure is a `PROTOCOL_VIOLATION`.
 4. **At decoding** (the first time the client needs the decoded form). The checks of §4.5 and
@@ -1028,6 +1053,29 @@ registered.
 Every allocation for an image is sized from `decoded_size` and `encoded_size` after step 1 has
 accepted them, and from nothing in the encoded data. A failure to allocate is never a
 protocol error: it is handled as §10.5 says.
+
+#### 9.4.5 Image identifier lifetime
+
+- **No reuse.** Image ids are never reused within a session. Each `REGISTER_IMAGE` carries an
+  id greater than every id registered before it, including refused ones (§9.4).
+  - A client checks this against one number: the highest id registered so far.
+  - A server that reaches id `0xFFFFFFFF` registers nothing more in that session.
+- **What no reuse guarantees:**
+  - an object of an earlier document never draws an image registered later;
+  - a freed or refused id never names a new resource;
+  - a `CLIENT_ERROR` whose subject is an image id always concerns the image registered under
+    that id, however late it arrives.
+- **Messages for ids that are not registered.**
+  - The server MAY have sent `IMAGE_DATA` or `FREE_IMAGE` for an image before it learned that
+    the image was refused. A client therefore ignores both messages for an id that is not
+    registered but is at most the highest id registered so far.
+  - The same messages for an id above that highest id are a `PROTOCOL_VIOLATION`.
+  - A server MUST NOT send `IMAGE_DATA` or `FREE_IMAGE` for an image that it freed, or that it
+    knows was refused.
+- **Drawing an id that is not held.** A `DRAW_IMAGE` that names such an id draws "Image cache
+  full" if the client recorded a refusal for it, and "Image unavailable" otherwise (§9.10.2).
+  The server never refers to an image it has freed (§10.5), so in a document that is still
+  arriving this only happens for refused images.
 
 ### 9.5 Interactive regions
 
@@ -1408,8 +1456,9 @@ previous one (§9.1):
   - it draws "Image cache full" wherever the image is used.
 
   If allocating the encoded form fails, it does the same with `OUT_OF_MEMORY`.
-- **After a refusal.** The server MUST consider the refused image not registered. It MAY
-  register the id again.
+- **After a refusal.** The server MUST consider the refused image not registered. It does not
+  register the same id again (§9.4.5): it registers the image again under a new id, or sends
+  an `IMAGE_PLACEHOLDER`.
 - **Decoding memory.** When the client lacks the memory to decode an AVAILABLE image at the
   time it needs it, it draws "Image cache full", and MAY send `CLIENT_ERROR DECODE_NO_MEMORY`
   (at most once per image per document revision). The image stays registered and AVAILABLE.
