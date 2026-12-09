@@ -18,7 +18,7 @@
 # the OpenWatcom extensions of windows.h. -4r: 486 instruction set; -fpc: no
 # inline x87 (the client uses no floating point).
 
-LIBDIR  = ../libsplitweb
+LIBDIR  = ../libsplitweb/v03
 B       = build
 PYTHON ?= python3
 SW_SERVER ?= 127.0.0.1

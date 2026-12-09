@@ -813,7 +813,7 @@ def main():
     add("http://scene.invalid/masks", "S10.BIN", scene_masks(), features="2,3,9,10")
 
     # the 2.5b workloads (D-072), as the libsplitweb Makefile generates them
-    gen = ROOT / "libsplitweb" / "tests" / "workloads" / "gen_workload.py"
+    gen = ROOT / "libsplitweb" / "v03" / "tests" / "workloads" / "gen_workload.py"
     prof = {2: ["--format", "pal8", "--max-message", "16384", "--image-cache", "655360",
                 "--document-budget", "314572"],
             4: ["--format", "rgb555", "--max-message", "65536", "--image-cache", "917504",
