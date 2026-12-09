@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) implemented and host-validated 2026-12-09, accepted; physical validation complete at 24 and 16 bits and at 256 colours on the Pentium 233 (16-bit regression of ordinary rendering accepted as a temporary limitation, 2026-12-09), awaiting final acceptance; 0.x-M3 (server, hardware) not authorized |
+| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) accepted and closed 2026-12-09 after host validation and physical validation at 24 and 16 bits and at 256 colours on the Pentium 233 (16-bit regression of ordinary rendering accepted as a temporary limitation); 0.x-M3 (server, hardware) not authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -26,9 +26,10 @@ changes; corrections need demonstrated evidence (D-052).
 **Status (2026-12-07): phases 1 and 2 accepted (phase 2: links, Back, Forward, Reload,
 Stop, redirects, one history; D-094).** Phase 3 (`docs/m2/PHASE3_PLAN.md`):
 checkpoints 3.1 to 3.3 are accepted and the mask feasibility study is closed (D-105).
-The protocol is one experimental version, now 0.2 (D-114, D-115). The scroll position
+The protocol is one experimental version, now 0.3 (D-114 to D-116). The scroll position
 is implemented (0.x-S). Coverage masks are split into checkpoints 0.x-M1 to 0.x-M3, and
-3.4 follows them; all are planned below under "Protocol 0.x". Each checkpoint is authorized separately. Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
+3.4 follows them; 0.x-M1 and 0.x-M2 are accepted, 0.x-M3 and 3.4 remain, all described
+below under "Protocol 0.x". Each checkpoint is authorized separately. Phase 1, `server/browse.py` (`docs/m2/MVP_PLAN.md` phase 1; D-091 to D-093):
 typed addresses and resizing, real pages converted from DOMSnapshot, one sandboxed
 Chromium per session behind a network guard, startup checks. Measured on the Pentium III
 in `docs/BENCHMARKS.md`, "Browsing server, milestone 2 phase 1". Installation and the
@@ -249,7 +250,9 @@ minimum CPU stays the 486DX class (D-064).
 
 **Buffer selection for masks (recorded, not started).** The 16-bit cost of the DIB band
 (D-117, amendment) is to be addressed here, guided by the mask workload characterization
-described under 0.x-M3.
+described under 0.x-M3. Additional data point: the 8-bit TP scrolling time was 24 %
+higher in the 0.x-M2 run than in the 2.5e final run (47.2 against 37.9 ms, single
+sample, cause not investigated).
 
 **Display driver acceleration (deferred investigation, recorded, not started; needs
 authorization).** Compare rendering through a compatible bitmap (DDB) and through the DIB
@@ -260,7 +263,8 @@ against a compatible-bitmap copy too short to measure, while the two cost the sa
 bits); this is a hypothesis, not established. No driver or acceleration setting is
 changed without explicit authorization. The graphics hardware, driver and acceleration
 setting, with the display depth, are recorded variables of the rendering performance
-studies (see "Mask workload characterization" under 0.x-M3).
+studies (see "Mask workload characterization" under 0.x-M3). The 8-bit scrolling
+observation (+24 %, single sample) belongs to the same investigation.
 
 **Acceptance of milestone 2.5:** the library passes all of its tests on every portability
 target, and the minimal client shows the synthetic documents and the reference sites
@@ -298,7 +302,8 @@ colours therefore showed only the 20 static colours.
     (baseline alignment), so the text colour was not sampled.
   - **Final validation** (`TP.TXT`, test fixed, production code unchanged): `RESULT: ok`,
     0 errors. Text colours verified on glyph pixels in the foreground and the background.
-    The manual package holds that executable. Manual browsing acceptance:
+    The manual package held that executable until 2026-12-08; it now holds the 0.3-M2
+    client (0.x-M2). Manual browsing acceptance:
     `docs/RUNNING.md` §6.
 
 **Known limitation: display changes during a session.**
@@ -358,21 +363,25 @@ Acceptance (focused):
 It is independent of the protocol changes and comes first in the order below. Authorized and
 implemented 2026-12-07. Its acceptance waits for the hardware run.
 
-## Protocol 0.x: scroll position and coverage masks (0.x-S and 0.x-M1 accepted; 0.x-M2 physically validated, awaiting final acceptance)
+## Protocol 0.x: scroll position and coverage masks (0.x-S, 0.x-M1 and 0.x-M2 accepted)
 
-The specification is in `PROTOCOL.md` (§9.9, §10.9; D-106, D-107, D-114), marked
-specified but not implemented. Until a checkpoint implements a feature, no client or
-server lists or enables it. Each implementation increments the protocol minor (0.2,
-0.3, ...): the version is matched exactly, so no mixed-version cases exist. Work happens
+The specification is in `PROTOCOL.md` (§9.9, §10.9; D-106, D-107, D-114).
+The scroll position (0.2) and the masks (0.3: the decoders and the Win32 client) are
+implemented; the servers do not enable masks yet. Until a checkpoint implements a
+feature, no client or server lists or enables it. Each implementation increments the
+protocol minor (0.2, 0.3, ...): the version is matched exactly, so no mixed-version cases exist. Work happens
 in this order, one checkpoint at a time, each authorized separately and stopped for
 review:
 
 1. **2.5e**, the client palette correction (above). It needs no protocol change and
-   comes first. Masks at 8 bits depend on its cached palette brushes.
-2. **0.x-S**, the scroll-position feature (8).
+   comes first. Masks at 8 bits depend on its cached palette brushes. Status:
+   implemented, manual acceptance pending.
+2. **0.x-S**, the scroll-position feature (8). Status: accepted (2026-12-08, as 0.2).
 3. **0.x-M1, 0.x-M2, 0.x-M3**, the compact mask features (9 and 10): protocol and
-   library, then the Win32 client, then the server and hardware.
-4. **3.4**, mathematical rendering improvements (`docs/m2/PHASE3_PLAN.md`).
+   library, then the Win32 client, then the server and hardware. Status: 0.x-M1
+   and 0.x-M2 accepted (2026-12-08 and 2026-12-09), 0.x-M3 not authorized.
+4. **3.4**, mathematical rendering improvements (`docs/m2/PHASE3_PLAN.md`). Status: not
+   started.
 
 **Migration to 0.1 (D-114), validated on the host 2026-12-08:** Python reference tests;
 libsplitweb `sw_test` with GCC, Clang and ASan/UBSan, the differential test against the
@@ -523,9 +532,37 @@ Acceptance:
 
 #### 0.x-M2: Win32 rendering and display-dependent negotiation
 
-**Status: implemented 2026-12-09 (D-117); host validation accepted 2026-12-09. Physical
-validation complete on the Pentium 233 at 24 and 16 bits and at 256 colours (TM, TR and
-TP, `docs/BENCHMARKS.md`); awaiting final acceptance.** Protocol unchanged (0.3).
+**Status: accepted and closed 2026-12-09 (D-117).** Host validation and physical
+validation on the Pentium 233 at 24 and 16 bits and at 256 colours (TM, TR and TP,
+`docs/BENCHMARKS.md`) are sufficient, subject to the limitations below. Protocol
+unchanged (0.3).
+
+Closure summary:
+- Validation scope: host tests against reference pixels (GDI mock, ASan/UBSan) and
+  physical runs at 24, 16 and 8 bits per pixel. The compares of the physical runs were
+  against the real screen at 24 bits (read-back available) and against the test-mode
+  shadow buffer at 16 bits and at 256 colours (at 256 colours on raw 8-bit indices).
+- The renderer is accepted and kept unchanged: DIB band at 16, 24 and 32 bits,
+  compatible-bitmap band with the palette ROP path at 256 colours.
+- The 16-bit regression of ordinary rendering stays accepted as a known, temporary
+  limitation (D-117, amendment).
+- The 8-bit scrolling observation of TP (+24 %, 47.2 against 37.9 ms, single sample,
+  cause not investigated) is a data point for the deferred 2.5d performance
+  investigation.
+- Remaining limitations: no mask negotiation over the network (no server enables masks
+  before 0.x-M3; the `HELLO` feature list was exercised on hardware only through local
+  fixtures, with no `HELLO` exchanged offering masks); end-to-end session reconnection
+  after a display change (needs 0.x-M3); a real display-mode change during a session
+  (`WM_DISPLAYCHANGE` only simulated by `mask display`); Windows 95 and the physical
+  486; the 16-bit colour difference between the DIB engine and the driver (not
+  observable without screen read-back).
+- Manual package: it holds the physically validated executable (client 0.3-M2,
+  SHA-256 prefix `d4fcd3af`), copied from the hardware job record. It needs a protocol
+  0.3 server (the current browsing and synthetic servers); servers of protocol 0.2 or
+  older refuse it, and it refuses them. Host check 2026-12-09: the synthetic server
+  given a `HELLO` offering features 2, 3, 7, 8, 9 and 10 enabled 2, 3, 7 and 8 only, and
+  the session decoded with 0 problems in the reference checker.
+- This closure is separate from the 2.5e manual palette acceptance, which stays pending.
 
 Implemented (`docs/clients/win32.md`, "Coverage masks"):
 - a DIB-section band in the display's own format (5-5-5, 5-6-5, 24-bit BGR, 32-bit
@@ -562,8 +599,8 @@ Host validation, 2026-12-09:
   features 2, 3, 9 and 10, and in a libsplitweb session (`sw_mem`) with nothing live
   after release.
 
-Physical validation (each job only after approval, one short Pentium 233 job at a
-time, log only, about 0.4 MB copied). TM is done at 24, 16 and 8 bits (256 colours), TR at
+Physical validation, 2026-12-09 (each job approved separately, one short Pentium 233 job
+at a time, log only, about 0.4 MB copied). TM is done at 24, 16 and 8 bits (256 colours), TR at
 24 and 16 bits, TP at 256 colours (2026-12-09):
 - **TM** (`TM.TXT`, S01 and S10): `mask selftest`, `mask verify` at several scroll and
   pan positions, paint time with and without masks, a document without masks, the
@@ -578,13 +615,14 @@ time, log only, about 0.4 MB copied). TM is done at 24, 16 and 8 bits (256 colou
   for now; the optimization is deferred to the mask workload characterization (0.x-M3).
 - **TP** (`TP.TXT`, the 2.5e palette regression script): done at 256 colours; every
   check has the same outcome as in the 2.5e final run.
-- Not testable yet: reconnection end to end (no server enables masks before 0.x-M3); a
-  real mode change during a session; Windows 95 and the 486.
+- Not tested (remaining limitations at closure): reconnection end to end (no server
+  enables masks before 0.x-M3); a real mode change during a session; Windows 95 and the
+  486.
 
 Prerequisite and **mandatory consideration**: display-format changes during an active
 session (2.5e, "Known limitation"). The features a client lists depend on its display
 (§5.9, `docs/clients/win32.md`), and `PROTOCOL.md` §6.5 binds it to them for the whole
-session. 0.x-M2 must therefore:
+session. 0.x-M2 therefore does the following (implemented and accepted 2026-12-09):
 - detect a change of depth, format or palette (`WM_DISPLAYCHANGE`, palette messages);
 - recreate its band, palette and colour caches;
 - keep honouring every enabled feature with another drawing path, or end the session
@@ -604,6 +642,8 @@ Checked at 16 bits (5-6-5) and at 24 or 32 bits, and at 8 bits with the 2.5e pal
 Drawing cost per band in the class the study measured.
 
 #### 0.x-M3: server integration and physical validation
+
+**Status: not authorized.**
 
 Scope:
 - extraction of single-colour content as masks (`MASK_STUDY.md`), coverage measured
@@ -766,7 +806,7 @@ Recorded for later; not scheduled in any milestone yet.
   selection and replacement of the whole address.
 
 These usability items stay deferred until the planned protocol and rendering work
-(0.x-S, 0.x-M1 to 0.x-M3, milestone 2 phase 3) is complete.
+(0.x-S, 0.x-M1 and 0.x-M2 are complete; 0.x-M3 and milestone 2 phase 3 remain) is complete.
 - **Graphical error pages** for websites that fail to load, with the browsing server.
 - **Menu organization** as the client gains settings and commands.
 - **Download throughput** evaluation, in milestone 2.5d.

@@ -124,7 +124,8 @@ Against the synthetic server; nothing here needs the internet.
 2. Start the server with the server machine's LAN address:
    `python3 tools/synthetic/server.py --plaintext --host 192.0.2.10`.
 3. Build the client (`client-win32/`, `make`, OpenWatcom v2; see its Makefile), or take a
-   prepared package. Copy `SPLITWEB.EXE` and a `SPLITWEB.INI` with the `[network]`
+   prepared package (client 0.3-M2, SHA-256 prefix `d4fcd3af`; it needs a protocol 0.3
+   server, such as the servers in this tree). Copy `SPLITWEB.EXE` and a `SPLITWEB.INI` with the `[network]`
    section above to a **local** directory of the Windows machine (not a network drive).
 4. Start `SPLITWEB.EXE`. The status strip says it connects to `192.0.2.10:8091` over
    development plaintext (not encrypted), then shows the home page.

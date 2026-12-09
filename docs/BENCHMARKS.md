@@ -1555,7 +1555,7 @@ SHA-256 `3e0f3d33abc57ce9…`, 163 328 bytes).
 
 Run: one W9xRunner job, script `TP.TXT`, client 0.3-2.5e with D-110 and the corrected
 `palette solid` test (exe SHA-256 `baea5a2386380d92…`, 163 840 bytes; the same
-executable is in the manual package).
+executable was in the manual package until 2026-12-08; it now holds the 0.3-M2 client).
 - About 344 KB copied, only the log collected, no screenshots.
 - 8.4 s, exit 0, **`RESULT: ok`, 0 errors, 0 checks skipped**.
 
@@ -1685,10 +1685,11 @@ read-back not available in this run (window checks use the test-mode shadow).
 | Exit | heap live 0, GDI objects live 0 (peak 8) |
 | Network | sent 616, received 19 333 bytes; longest input call 8.8 ms |
 
-## Coverage masks in the Win32 client (0.x-M2, D-117), host only, 2026-12-09
+## Coverage masks in the Win32 client (0.x-M2, D-117), 2026-12-09
 
-No hardware measurement yet. Client 0.3-M2, protocol 0.3. The host validation is recorded
-in `ROADMAP.md` (0.x-M2); these are not timings.
+Host validation first; the physical validation at 24 and 16 bits and 256 colours follows
+below. Client 0.3-M2, protocol 0.3. The host validation is recorded in `ROADMAP.md`
+(0.x-M2); it gives no timings.
 
 Prepared for the physical validation, each job one short W9xRunner run on the Pentium
 233, log only, no screenshots, about 0.4 MB copied, only after approval:
@@ -1891,3 +1892,9 @@ within the spread of the earlier 2.5e TP runs.
 Physical validation of 0.x-M2 is complete at 24, 16 and 8 bits. Still not covered: a real
 mode change during a session, Windows 95 and the 486, end-to-end reconnection (0.x-M3),
 and the 16-bit colour difference against the driver.
+
+Closure, 2026-12-09: 0.x-M2 is accepted. The 8-bit scrolling observation above is kept as a
+data point for the 2.5d performance investigation; it is not investigated now. The manual
+package now holds the tested executable (client 0.3-M2, SHA-256 `d4fcd3af…`, 182 784
+bytes), copied from the hardware job record. The 2.5e manual palette acceptance remains
+pending and separate.

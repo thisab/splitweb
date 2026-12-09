@@ -201,7 +201,7 @@ browsing.
 page shown scrolls without loading the page again. Restoring the position on Back is not
 implemented.
 
-**Coverage masks (protocol 0.3), in progress:** compact 1- and 2-bit masks for icons,
+**Coverage masks (protocol 0.3):** compact 1- and 2-bit masks for icons,
 glyphs and formulas, drawn by the client in any colour.
 - The protocol, the test vectors, the Python reference and libsplitweb support them
   (0.x-M1, D-116).
@@ -209,8 +209,11 @@ glyphs and formulas, drawn by the client in any colour.
   16, 24 and 32 bits, 1-bit masks at 256 colours (0.x-M2, D-117). This is validated on
   the host against the reference renderer and on the Pentium 233 at 24 and 16 bits and at
   256 colours.
+  The Win32 mask rendering (0.x-M2) is accepted.
 - The servers do not send masks yet, so no browsing session uses them. Extracting masks
-  from pages on the server is the next step (0.x-M3).
+  from pages on the server is the next step (0.x-M3, not started).
+- The manual package holds the validated client 0.3-M2; it needs a protocol 0.3 server
+  (the servers in this tree).
 
 **Planned:** MMX acceleration of the client's drawing, evaluated as an optional,
 run-time-selected path; the 486 path stays the baseline (`docs/ROADMAP.md`, 2.5d).

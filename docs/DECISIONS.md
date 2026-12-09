@@ -4097,3 +4097,19 @@ results as the 2.5e final run. Physical validation of 0.x-M2 is complete at 24, 
 bits (`docs/BENCHMARKS.md`). Still open: a real mode change during a session, Windows 95
 and the 486, end-to-end reconnection (0.x-M3), and the 16-bit colour difference against
 the driver.
+
+**Closure, 2026-12-09.** Checkpoint 0.x-M2 is accepted and closed. Host validation and
+physical validation at 8, 16 and 24 bits on the Pentium 233 are sufficient, subject to the
+limitations below. The renderer is accepted and kept unchanged (DIB band at 16, 24 and 32
+bits; compatible-bitmap band with the palette ROP path at 256 colours). The compares of
+the physical runs were against the real screen at 24 bits (read-back available) and
+against the test-mode shadow buffer at 16 bits and at 256 colours (raw 8-bit indices at
+256 colours). Remaining limitations: actual network mask negotiation (no server enables
+masks before 0.x-M3; the `HELLO` feature list was exercised on hardware only through
+local fixtures); end-to-end reconnection after a display change (needs 0.x-M3); a real
+display-mode change during a session (`WM_DISPLAYCHANGE` only simulated by `mask
+display`); Windows 95 and the physical 486; the 16-bit colour difference between the DIB
+engine and the driver (not observable without screen read-back). The 8-bit TP scrolling
+observation (+24 %, 47.2 against 37.9 ms, single sample) is deferred to the 2.5d
+performance investigation, with the 16-bit regression and the display-driver acceleration
+item. The 2.5e manual palette acceptance remains pending and separate.
