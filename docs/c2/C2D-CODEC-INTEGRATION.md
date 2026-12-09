@@ -584,10 +584,11 @@ The unit tests cover:
    size does not match the format (the reference decodes them). The DEFLATE request now
    requires only `stride ≠ 0`, `decoded_size ≠ 0` and at most 65 536 rows. The checker
    computes the pixel layout itself, and checks pixels only when the layout holds.
-4. **libjpeg signed shifts (d4).** UBSan stops in `jdhuff.c` (`get_buffer << 8` on a
-   signed `long`) on every JPEG. libjpeg 9f left-shifts signed values by design. The vendored
-   objects alone omit `-fsanitize=shift-base`; libsplitweb's sources keep every check, and
-   the output hashes check the result on each build. Vendored files are unchanged.
+4. **libjpeg signed shifts (d4; narrowed in the review, §11.6).** UBSan stops on every JPEG
+   in `jdhuff.c` (`get_buffer << 8` on a signed `long`). libjpeg 9f left-shifts signed values
+   by design. The sanitize build now silences only `shift-base`, and only in four named
+   libjpeg functions. libsplitweb's sources keep every check, and vendored files are
+   unchanged.
 5. **Accuracy (d5): the initial targets are missed for subsampled chroma.** See §11.3. Not
    resolved here; for review.
 6. **Executable growth (d5) above the estimate.** See §11.4.
@@ -614,21 +615,111 @@ decoded. Measures of PROTOCOL.md §4.6.4 on the R, G, B samples before §4.7:
   The luma alone, recomputed from R, G, B, gives E_mean ≤ 0.16 for every subsampling.
 - With fancy upsampling off (replication; a scratch build, not committed), the error is
   larger: 4:2:0 E_mean 3.924, all 1.585. The adapter keeps the default.
-- The bounds are not relaxed (§4.6.4). What follows is for review:
-  - a bound that cites this measurement;
-  - a different reference decoder for the corpus;
-  - or 4:4:4 encoding on the server.
+- The bounds are not relaxed (§4.6.4). The review asked for a comparison against the original
+  images (§11.3.1).
+
+#### 11.3.1 Subsampling study against the original images (review, 2026-12-09)
+
+`make jpeg-study` (`tests/jpeg_study.py`) uses four classes:
+- photo: synthetic photographic content, 640 × 400. No real photograph is in the repository.
+- text: a page screenshot from the Win32 client, 640 × 400.
+- ui: a dialog screenshot, 396 × 269.
+- flat: flat rectangles, 640 × 400.
+
+Each class is encoded at qualities 18, 30, 50, 70 and 85, in 4:4:4, 4:2:2, 4:2:0 and
+greyscale (Pillow encoder, baseline). Both decoders are measured against the original
+uncompressed image. Greyscale is measured against the greyscale of the original. Host
+times are for reference only. W is the charged peak (granule 8, overhead 8).
+
+Selected rows, q50 (all 80 rows: run the target):
+
+| Class, sub | Bytes | 9f vs original: E_mean / E_p999 / PSNR | Pillow vs original | 9f vs Pillow: E_max / E_p999 / E_mean | Host µs 9f / Pillow | W charged, RGB565 / PAL8 |
+|---|---|---|---|---|---|---|
+| photo 4:4:4 | 36 596 | 3.53 / 17 / 35.03 dB | 3.53 / 17 / 35.03 dB | 1 / 0 / 0.000 | 2 680 / 1 741 | 42 376 / 79 256 |
+| photo 4:2:2 | 28 156 | 4.45 / 22 / 32.94 dB | 4.31 / 21 / 33.27 dB | 16 / 9 / 0.600 | 2 208 / 1 533 | 42 376 / 79 256 |
+| photo 4:2:0 | 22 956 | 5.20 / 25 / 31.58 dB | 4.99 / 23 / 31.98 dB | 22 / 10 / 0.772 | 2 160 / 1 525 | 57 736 / 94 616 |
+| photo grey | 16 425 | 1.83 / 8 / 40.80 dB | identical | 0 / 0 / 0.000 | 1 160 / 890 | 25 280 / 62 160 |
+| text 4:4:4 | 45 421 | 3.32 / 64 / 29.25 dB | identical | 1 / 0 / 0.000 | 2 053 / 1 433 | 42 376 / 79 256 |
+| text 4:2:0 | 40 879 | 3.54 / 74 / 28.69 dB | 3.54 / 75 / 28.70 dB | 46 / 9 / 0.129 | 2 245 / 1 451 | 57 736 / 94 616 |
+| ui 4:2:0 | 14 859 | 3.87 / 63 / 28.56 dB | 3.85 / 63 / 28.72 dB | 55 / 26 / 0.286 | 891 / 535 | 45 488 / 82 368 |
+| flat 4:4:4 | 11 038 | 0.18 / 25 / 43.33 dB | identical | 0 / 0 / 0.000 | 1 347 / 1 293 | 42 376 / 79 256 |
+| flat 4:2:0 | 7 332 | 0.70 / 69 / 33.88 dB | 0.65 / 75 / 33.55 dB | 85 / 34 / 0.343 | 1 616 / 1 106 | 57 736 / 94 616 |
+
+PSNR against the original, libjpeg 9f minus Pillow, over the five qualities:
+
+| Class | 4:4:4 | 4:2:2 | 4:2:0 | grey |
+|---|---|---|---|---|
+| photo | 0.00 | −0.40 to −0.23 dB | −0.56 to −0.40 dB | 0.00 |
+| text | 0.00 | −0.13 to 0.00 dB | −0.15 to 0.00 dB | 0.00 |
+| ui | 0.00 | −0.54 to −0.03 dB | −0.38 to −0.02 dB | 0.00 |
+| flat | 0.00 | −0.43 to +0.06 dB | +0.21 to +1.00 dB | 0.00 |
+
+Size of 4:4:4 relative to 4:2:0 / 4:2:2 (the bandwidth cost of restricting the server to
+4:4:4):
+
+| Class | q18 | q50 | q85 | DEFLATE level 6 (RGB555) |
+|---|---|---|---|---|
+| photo | 1.49× / 1.26× | 1.59× / 1.30× | 1.63× / 1.32× | 364 589 B |
+| text | 1.13× / 1.09× | 1.11× / 1.08× | 1.13× / 1.09× | 9 766 B |
+| ui | 1.14× / 1.10× | 1.11× / 1.07× | 1.10× / 1.07× | 3 349 B |
+| flat | 1.54× / 1.30× | 1.51× / 1.28× | 1.44× / 1.25× | 1 067 B |
+
+Findings:
+- With 4:4:4 and greyscale, the two decoders agree (E_max ≤ 1). With subsampled chroma
+  they differ only in how chroma is upsampled. That difference (inter-decoder E_mean 0.1–0.9)
+  is small next to the encoding loss both share (E_mean 3.5–5.2 at q50 against the original for
+  photo, text and ui).
+- Neither reconstruction is more accurate everywhere. Pillow's triangle filter is closer to
+  the original for photo, text and ui (by up to 0.56 dB). libjpeg 9f is closer for flat 4:2:0
+  (by up to 1.0 dB), where its blockwise scaling smears colour edges less. The 4.6.4
+  inter-decoder measure therefore measures the choice of upsampling algorithm, not decoder
+  correctness. Across the 20 rows per subsampling, Pillow is closer in 18 (4:2:2) and 14
+  (4:2:0).
+- Restricting the server to 4:4:4 costs 1.44–1.63× the 4:2:0 size for photographic and flat
+  content, and 1.10–1.14× for text and ui.
+- For text, ui and flat content the server's rule (IMAGES.md §11: L when L ≤ 2 J) already
+  picks DEFLATE: 1–10 KB, against 7–74 KB of JPEG at q50 and q85. JPEG matters for photographic content,
+  where the penalty is largest.
+- Greyscale is the smallest and is exact across decoders, but only an achromatic image keeps
+  its colours in it.
+- W: 4:4:4 needs less workspace than 4:2:0 (42 376 against 57 736 B at 640 wide; 135 688
+  against 233 992 B at 4 096).
+- Limits of the study: one synthetic photographic image, not a real photograph; host times
+  only.
+
+#### 11.3.2 Proposal (not implemented; PROTOCOL.md §4.6.4 and IMAGES.md §11 unchanged)
+
+Validation:
+1. Non-subsampled JPEG (4:4:4, greyscale): keep the inter-decoder targets of §4.6.4 against
+   the reference decoder (E_p999 ≤ 8, E_mean ≤ 1.0). Both decoders meet them with margin.
+2. Subsampled JPEG (4:2:2, 4:2:0): judge fidelity against the original image, not against
+   another decoder's upsampling. On every corpus image, a receiver's PSNR against the
+   original must be at least the reference decoder's minus a margin Δ. A gross error
+   still fails, such as a wrong colour matrix or a misplaced chroma plane (several dB). The
+   worst value measured here is −0.56 dB. Δ = 1.0 dB is a candidate, to be fixed by a recorded
+   decision after a corpus of real photographs is measured (licence-clean sources). The
+   inter-decoder measures are still reported, not bounded.
+3. libsplitweb's own regression: the fixed fixtures and output hashes (§11.7).
+
+Server encoding:
+- Keep 4:2:0 for JPEG candidates (IMAGES.md §11). Restricting to 4:4:4 would cost 1.5–1.6×
+  on photographic images, the content for which JPEG is chosen, to buy exact agreement
+  between decoders. It would not bring the result measurably closer to the original.
+- Add one rule for C2g: an achromatic image (R = G = B in every pixel) is encoded as
+  greyscale JPEG. It is smaller and exact across decoders.
+- 4:4:4 stays a server option, for example when a test or diagnostic needs decoder-exact
+  output.
 
 ### 11.4 Measurements
 
 | Item | Estimate (§3.2) | Measured |
 |---|---|---|
-| DEFLATE W | ≈ 40 KiB | 39 928 B requested, 39 944 B charged (granule 8, overhead 8), 2 blocks; 7 160 B for a 1 × 1 image (no window) |
-| JPEG W, 4:2:0, width 4 096 | ≈ 224 KiB + row | 233 928 B requested (RGB888 and RGB565) |
-| JPEG W, 4:2:0, width 4 096, PAL8 | ≈ 272 KiB | 270 792 B requested, 270 872 B charged; under the 384 KiB cap |
-| JPEG W formula, 4:2:0 | 48 × width + 32 KiB | 51 × width + 25 032 B (requested; exact at 1 024 and 4 096: 77 256 and 233 928 B) |
-| JPEG W, 4:4:4 and 4:2:2 | — | 27 × width + 25 032 B (4 096 → 135 624 B) |
-| JPEG W, greyscale | — | 11 × width + 18 200 B (4 096 → 63 256 B) |
+| DEFLATE W | ≈ 40 KiB | 39 944 B charged (39 928 requested), 2 blocks; 7 168 B charged for a 1 × 1 image (no window) |
+| JPEG W, 4:2:0, width 4 096 | ≈ 224 KiB + row | 233 992 B charged (233 928 requested), RGB888 and RGB565 |
+| JPEG W, 4:2:0, width 4 096, PAL8 | ≈ 272 KiB | 270 872 B charged (270 792 requested); 122 344 B under the 384 KiB cap |
+| JPEG W formula, 4:2:0 | 48 × width + 32 KiB | 51 × width + 25 032 B requested, + 64 B charged (exact at widths 16 to 4 096) |
+| JPEG W, 4:4:4 and 4:2:2 | — | 27 × width + 25 032 B requested, + 64 B charged (4 096 → 135 688 B charged) |
+| JPEG W, greyscale | — | 11 × width + 18 200 B requested, + 40 B charged (4 096 → 63 296 B charged) |
 | PAL8 table and bitset | 36 KiB | + 36 864 B (32 768 + 4 096) |
 | Allocation calls per decode | — | JPEG 8 (5 greyscale), + 2 for PAL8; DEFLATE 2 |
 | Executable growth (Watcom, `sw_mem.exe` with and without codecs) | 70–110 KiB | 122 880 B (120 KiB): 111 503 B code and 6 674 B constants in the codec objects, 0 B writable data. `jidctint` alone is 37 760 B. About 15 KiB is code that the decoder never runs (quantizers, float and fast IDCT, arithmetic decoding) but the library references |
@@ -653,9 +744,67 @@ Host decode times are for reference only, with no bearing on the target machines
   compiled and linked, not executed: the Watcom test executable has not run on Windows in
   C2d.
 
+- **Charging rule.** "Charged" is the client's accounting rule (`client-win32/src/doc.c`:
+  granule 8 and 8 bytes per block), applied to the same decode. It adds 8–85 B per decode
+  (8 B per block plus rounding). The real `HeapAlloc` overhead on Windows 98 is not measured
+  (hardware deferred). The stack is separate from W and not charged (row "Stack").
+- **Allocation failure and cleanup.**
+  - Failure is injected at every allocation attempt of three JPEG decodes (23 points, PAL8
+    and RGB555) and of the DEFLATE fixtures (19 points). Every point gives NOMEM, never
+    FAILED, with W and the base allocator back to 0 live bytes, no size or pointer error,
+    and intact guards.
+  - Caps at the peak decode; at the peak − 1 they give NOMEM, clean.
+  - 999 JPEG and 1 000 DEFLATE repetitions keep a constant peak.
+  - These ran under GCC, Clang, ASan/UBSan and s390x.
+
 ### 11.5 For review
 
-- Accuracy (§11.3): the bound or the reference for subsampled JPEG.
-- Executable growth: 120 KiB against 70–110 KiB. The unused libjpeg modules can only be
-  dropped by changing vendored files or the build list, which is not done here.
-- W_max (I6): measured W fits the 48 and 384 KiB caps. No change is proposed.
+- Accuracy (§11.3): the bound or the reference for subsampled JPEG. Proposal in §11.3.2.
+- Executable growth: 120 KiB against 70–110 KiB. Accepted in the review (2026-12-09); the
+  unused libjpeg modules stay.
+- W_max (I6): measured W fits the 48 and 384 KiB caps, which are kept (review 2026-12-09).
+
+### 11.6 Sanitizer exemption (review, 2026-12-09)
+
+All `shift-base` sites that the unit tests and the 768-image corpus reach were collected with
+a recovering build (scratch only): 8 sites in four functions.
+
+| Function | Site | Behaviour |
+|---|---|---|
+| `jpeg_fill_bit_buffer` (`jdhuff.c:529`) | `get_buffer = (get_buffer << 8) \| c;` | `bit_buf_type` is `INT32` (a signed `long`). Shifting moves old bits into and past the sign bit, a result `long` cannot represent |
+| `jpeg_idct_islow` (`jidctint.c:213, 236, 237`) | `DEQUANTIZE(...) << PASS1_BITS`, `z2 <<= CONST_BITS` | left shift of a negative coefficient |
+| `jpeg_idct_16x8` (`jidctint.c:2903, 2926, 2927`) | the same, in the IDCT that scales 4:2:2 chroma | left shift of a negative value |
+| `jpeg_idct_16x16` (`jidctint.c:2625`) | the same, in the IDCT that scales 4:2:0 chroma | left shift of a negative value |
+
+- C99 and C11 leave both forms undefined. UBSan applies those rules, although the build
+  uses `-std=c89`.
+- The exemption hides the reports. It does not make the shifts defined. The behaviour relied
+  upon is that of the compilers in use: two's complement shifting, and no optimization that
+  assumes the shift cannot occur.
+- The JPEG output hashes compare the result on GCC, Clang, the sanitize build and s390x.
+- The exemption is narrowed without changing vendored files: `tests/ubsan_vendored.ignore`
+  (clang `-fsanitize-ignorelist`, section `[shift-base]`, four `fun:` entries) is passed to
+  the vendored objects only.
+  - Every other check stays on for them.
+  - `shift-base` stays on in every other libjpeg and zlib function. For example,
+    `decode_mcu*` and the other 25 scaled IDCTs keep their checks, as the object code shows.
+  - libsplitweb's own sources are compiled without the list.
+- These four are the only IDCTs reachable: the adapter accepts luma sampling 1×1, 2×1 and
+  2×2 with 1×1 chroma.
+- A signed-shift site that the tests have not reached would still stop a sanitize run. It
+  would then be examined and recorded, not silenced in advance.
+
+### 11.7 Fixed JPEG regression fixtures (review, 2026-12-09)
+
+- The 14 encoded JPEG fixtures are committed in `libsplitweb/tests/jpeg/` (20 945 B). They
+  were made once with Pillow 13.0.0 (libjpeg-turbo 6.2) by `gen_codec_data.py --write-jpeg`.
+  The 9 variants (markers, component ids, entropy damage) are byte edits of these files.
+- The fixtures no longer depend on the installed Pillow. Every output hash in
+  `test_codec.c` is always compared, and a fixture whose bytes differ from the recorded
+  SHA-256 fails.
+- Pillow is optional at build time: it only supplies its decoding of the fixtures as the
+  accuracy reference.
+  - Without Pillow, the generator says so on stderr, and the two 4:4:4/greyscale accuracy
+    checks are left out (262 960 instead of 262 962 checks). All 18 output hashes are still
+    compared.
+  - A one-byte change to a fixture fails as intended.

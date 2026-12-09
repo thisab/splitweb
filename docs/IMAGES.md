@@ -328,7 +328,9 @@ C2d results (host only; `docs/c2/C2D-CODEC-INTEGRATION.md` §11):
 - Item 3: W at width 4 096 is 233 928 B for 4:2:0 and 270 792 B with PAL8; DEFLATE is
   39 928 B. Both fit the 384 and 48 KiB caps.
 - Item 4: subsampled JPEG misses the initial §4.6.4 targets against libjpeg-turbo
-  (4:2:0 E_p999 58, E_mean 2.6). 4:4:4 and greyscale meet them. Open for review.
+  (4:2:0 E_p999 58, E_mean 2.6). 4:4:4 and greyscale meet them.
+  - Measured against the original images, neither decoder is closer everywhere.
+  - A policy is proposed, not adopted (plan §11.3.1–§11.3.2). Open for review.
 - Item 7 is linked but not executed on Windows.
 
 1. Both subsets build with OpenWatcom v2 in C89 mode with configuration headers only, and

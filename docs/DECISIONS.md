@@ -4828,9 +4828,12 @@ failure, and validates against the existing reference without new normalization.
 host (`docs/c2/C2D-CODEC-INTEGRATION.md` §11). Acceptance of C2d awaits review.
 - All 81 vectors are exact with no awaiting list. GCC, Clang, ASan/UBSan and s390x pass.
   OpenWatcom 32-bit links, and the instruction check reports 486/387 only.
-- In the sanitize build the vendored objects omit `-fsanitize=shift-base`, because libjpeg 9f
-  left-shifts signed values by design. libsplitweb's own sources keep every check, and the
-  JPEG output hashes check the result on every build. No vendored file changes.
+- In the sanitize build, `shift-base` reports are silenced only in four libjpeg 9f functions
+  that left-shift signed values by design: `jpeg_fill_bit_buffer`, `jpeg_idct_islow`,
+  `jpeg_idct_16x8` and `jpeg_idct_16x16`. A clang ignorelist applies to the vendored objects
+  only. This hides the reports; the shifts stay undefined in C99/C11. Every other check, and
+  every check on libsplitweb's own sources, stays on. No vendored file changes. (Narrowed in
+  the review; plan §11.6.)
 - Measured W fits the caps: DEFLATE 39 928 B; JPEG 4:2:0 at width 4 096 is 233 928 B, or
   270 792 B with PAL8. No change to W_max is proposed (I6).
 - Subsampled JPEG misses the initial PROTOCOL.md §4.6.4 targets against libjpeg-turbo: libjpeg
@@ -4838,3 +4841,17 @@ host (`docs/c2/C2D-CODEC-INTEGRATION.md` §11). Acceptance of C2d awaits review.
   them. The bounds are unchanged; the choice of a bound, a reference decoder or the server's
   subsampling is open.
 - The executable grows by 120 KiB, above the 70–110 KiB estimate.
+
+**Review (2026-12-09).** C2d is provisionally accepted, pending a focused review.
+- The 120 KiB growth is accepted; unused upstream functions stay.
+- The W caps stay at 48 and 384 KiB.
+- A comparison against the original images (plan §11.3.1) shows the following.
+  - The inter-decoder difference on subsampled JPEG comes from the upsampling algorithm.
+    Neither decoder is closer to the original everywhere: libjpeg-turbo is closer by up to
+    0.56 dB on photographic, text and dialog content; libjpeg 9f by up to 1.0 dB on flat
+    4:2:0.
+  - 4:4:4 costs 1.44–1.63× the 4:2:0 size for photographic and flat content.
+- A validation and encoding policy is proposed in plan §11.3.2, not adopted. PROTOCOL.md
+  §4.6.4 and IMAGES.md §11 are unchanged.
+- The JPEG regression fixtures are committed files, independent of the installed Pillow
+  (plan §11.7).

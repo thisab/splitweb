@@ -2121,16 +2121,17 @@ measurements only: no hardware run. The full report, with the estimates kept apa
 (accuracy, workspace, host times), `make -C libsplitweb measure` (stack) and
 `make -C libsplitweb watcom` (size).
 
-**Workspace W per decode** (bytes requested; charged under the client's rule, granule 8 and
-overhead 8, adds 8–85 B):
+**Workspace W per decode**: peak bytes charged under the client's accounting rule
+(granule 8, 8 bytes per block). That is 8–85 B above the bytes requested. The real
+Windows 98 heap overhead is not measured.
 
 | Codec | Width 320 | 1 024 | 4 096 |
 |---|---|---|---|
-| JPEG 4:2:0 | 41 352 | 77 256 | 233 928 |
-| JPEG 4:2:0, PAL8 session | 78 216 | 114 120 | 270 792 |
-| JPEG 4:4:4 or 4:2:2 | 33 672 | 52 680 | 135 624 |
-| JPEG greyscale | 21 720 | 29 464 | 63 256 |
-| DEFLATE (any width) | 39 928 | 39 928 | 39 928 |
+| JPEG 4:2:0 | 41 416 | 77 320 | 233 992 |
+| JPEG 4:2:0, PAL8 session | 78 296 | 114 200 | 270 872 |
+| JPEG 4:4:4 or 4:2:2 | 33 736 | 52 744 | 135 688 |
+| JPEG greyscale | 21 760 | 29 504 | 63 296 |
+| DEFLATE (any width) | 39 944 | 39 944 | 39 944 |
 
 **Size.** OpenWatcom 32-bit: the executable grows by 122 880 B. The codec objects hold
 111 503 B of code and 6 674 B of constants, and no writable data.
@@ -2148,6 +2149,15 @@ overhead 8, adds 8–85 B):
 | 4:2:0 | 158 | 58 | 2.599 |
 
 The subsampled classes miss the initial targets (chroma upsampling, open for review).
+
+**Against the original images** (`make -C libsplitweb jpeg-study`):
+- Classes: synthetic photo, page and dialog screenshots, flat colour.
+- Neither decoder is closer to the original everywhere:
+  - libjpeg 9f minus Pillow PSNR is −0.56 to 0 dB for photo, text and dialog content;
+  - it is +0.21 to +1.00 dB for flat 4:2:0.
+- 4:4:4 is 1.44–1.63× the 4:2:0 size for photo and flat content, and 1.10–1.14× for text
+  and dialog content.
+- Details and the proposed policy: `docs/c2/C2D-CODEC-INTEGRATION.md` §11.3.1–§11.3.2.
 
 **Host decode times** are for reference only, with no bearing on the targets:
 - JPEG 4:2:0 q50 640 × 480: 2.7 ms to RGB888, 12.2 ms to PAL8;
