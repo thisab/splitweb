@@ -2,7 +2,7 @@
 
 Usage:
   python3 gen_workload.py -o OUT.bin --sequence wikipedia,g1 [--format rgb555]
-         [--max-message N] [--image-cache N] [--document-budget N] [--palette N]
+         [--max-message N] [--image-budget N] [--document-budget N] [--palette N]
          [--backgrounds] [--no-adapt] [--summary]
 
 Each name in the sequence is one document: a reference-site profile from profiles.json,
@@ -31,7 +31,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "refclient" / "v03"))
+sys.path.insert(0, str(ROOT / "refclient"))
 from splitweb import protocol as P  # noqa: E402
 
 FORMATS = {"pal8": (1, 8), "rgb555": (2, 16), "rgb565": (3, 16), "rgb888": (4, 24)}
@@ -196,11 +196,11 @@ class Gen:
             data_size = stride(w, self.bpp) * h
             icost = 64 + data_size
             if not a.no_adapt:
-                if icost > a.image_cache:
+                if icost > a.image_budget:
                     stats["omitted"] += 1
                     continue
                 for old in list(self.cache):
-                    if self.used + icost <= a.image_cache:
+                    if self.used + icost <= a.image_budget:
                         break
                     if old in need:
                         continue
@@ -208,7 +208,7 @@ class Gen:
                     self.used -= oc
                     body.append({"op": P.FREE_IMAGE, "image_id": oid})
                     stats["freed"] += 1
-                if self.used + icost > a.image_cache:
+                if self.used + icost > a.image_budget:
                     stats["omitted"] += 1
                     continue
             iid = self.next_image
@@ -217,7 +217,8 @@ class Gen:
             self.used += icost
             ids[key] = iid
             body.append({"op": P.REGISTER_IMAGE, "image_id": iid, "width": w, "height": h,
-                         "format": self.fmt, "data_size": data_size})
+                         "format": self.fmt, "codec": 0, "decoded_size": data_size,
+                         "encoded_size": data_size})
             data = self.pixels(w, h)
             for off in range(0, len(data), self.chunk):
                 body.append({"op": P.IMAGE_DATA, "image_id": iid, "offset": off,
@@ -290,7 +291,7 @@ def main():
     ap.add_argument("--sequence", required=True)
     ap.add_argument("--format", choices=FORMATS, default="rgb555")
     ap.add_argument("--max-message", type=int, default=65536)
-    ap.add_argument("--image-cache", type=int, default=1 << 20)
+    ap.add_argument("--image-budget", type=int, default=1 << 20)
     ap.add_argument("--document-budget", type=int, default=0)
     ap.add_argument("--palette", type=int, default=256)
     ap.add_argument("--backgrounds", action="store_true")

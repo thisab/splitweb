@@ -53,6 +53,21 @@ static void show_diff(const char *name, const char *want, const char *got)
 static int session_mode = 0;
 static unsigned char meta_fonts[512];
 
+/* Nonzero: the session sink's read() returns at most this many bytes per call,
+ * so the structural walkers resume across spans (test_images). */
+static sw_u32 read_span = 0;
+static const sw_u8 *(*span_inner)(void *user, void *image, const sw_image_info *info,
+                                  sw_u32 offset, sw_u32 *n);
+
+static const sw_u8 *span_read(void *user, void *image, const sw_image_info *info,
+                              sw_u32 offset, sw_u32 *n)
+{
+    const sw_u8 *p = span_inner(user, image, info, offset, n);
+    if (p && *n > read_span)
+        *n = read_span;
+    return p;
+}
+
 /* Describes data with v's metadata, the given allocator and plan. */
 static char *run(const sw_vector *v, const unsigned char *data, unsigned long n,
                  const sw_allocator *a, const sw_feed_plan *plan, int *st)
@@ -60,6 +75,10 @@ static char *run(const sw_vector *v, const unsigned char *data, unsigned long n,
     if (session_mode) {
         sw_session_params sp;
         sw_meta_session(v->meta, &sp, meta_fonts, sizeof(meta_fonts));
+        if (read_span) {
+            span_inner = sp.sink.read;
+            sp.sink.read = span_read;
+        }
         return sw_describe_session(data, n, &sp, a, plan, st, 0);
     } else {
         sw_params p;
@@ -441,6 +460,7 @@ static void test_malformed(unsigned long *cases)
     v.name = "synthetic";
     v.meta = meta;
     v.txt = "";
+    v.awaiting_codec = 0;
     for (i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
         for (len = 0; len <= 120; len++) {
             sw_testalloc ta;
@@ -565,7 +585,9 @@ static void sb_pal8_image(sbuf *s, unsigned bad)
     sb_u16(s, 3);
     sb_u16(s, 2);
     sb_u8(s, SW_PF_PAL8);
-    sb_u8(s, 0);
+    sb_u8(s, SW_CODEC_RAW);
+    sb_u16(s, 0);
+    sb_u32(s, 8);
     sb_u32(s, 8);
     sb_end(s);
     sb_begin(s, SW_OP_IMAGE_DATA);
@@ -712,6 +734,7 @@ static void test_session_regressions(void)
     CHECK(o1 == o2 && o1 == sb.n - 18, "strict PAL8: stop at the completing frame's end");
     out = describe_stream_s(&sb, &sp, SW_FEED_BYTES);
     CHECK(out && strstr(out, "offset: 4\n  data: 4 bytes: 03 04 05 00\n"
+                             "  image 10 complete: AVAILABLE\n"
                              "  !! image 10: PAL8 index 134 at (1,0)"),
           "checker PAL8: reported on the completing frame");
     free(out);
@@ -1167,14 +1190,22 @@ static void test_encoders(void)
     sw_tlv_pixel_formats(&w, fmt01, 3);
     sw_tlv_palette(&w, pal16, 16);
     sw_tlv_charsets(&w, cs01, 2);
-    sw_tlv_limits(&w, 65536UL, 4194304UL, 262144UL);
+    {
+        sw_limits l;
+        l.max_message = 65536UL;
+        l.document_budget = 262144UL;
+        l.max_images = 1024;
+        l.image_budget = l.max_encoded = l.max_decoded = 4194304UL;
+        l.decode_reserve = 0;
+        sw_tlv_limits(&w, &l);
+    }
     sw_tlv_font_begin(&w, 1, 0, 1, 1, "Arial", 1);
     sw_tlv_font_strike(&w, 16, 927, 194, 1, tab_a, 0);
     sw_w_tlv_end(&w);
     sw_tlv_font_begin(&w, 2, 1, 0, 1, "Fixedsys", 1);
     sw_tlv_font_strike(&w, 15, 768, 192, 1, tab_f, 0);
     sw_w_tlv_end(&w);
-    sw_tlv_peer_info(&w, "splitweb-refclient 0.3", "linux");
+    sw_tlv_peer_info(&w, "splitweb-refclient 0.4", "linux");
     sw_tlv_features(&w, ft01, 4);
     sw_w_tlv_begin(&w, 0x7123);
     sw_w_bytes(&w, plat01, 3);
@@ -1229,8 +1260,12 @@ static void test_encoders(void)
     sw_tlv_charsets(&w, cs05 + 1, 1);
     sw_w_tlv_begin(&w, SW_TLV_LIMITS);
     sw_w_u32(&w, 65536UL);
+    sw_w_u32(&w, 0);
+    sw_w_u32(&w, 1024UL);
     sw_w_u32(&w, 1048576UL);
     sw_w_u32(&w, 0);
+    sw_w_u32(&w, 1048576UL);
+    sw_w_u32(&w, 1048576UL);
     sw_w_u32(&w, 7);
     sw_w_tlv_end(&w);
     sw_w_tlv_begin(&w, 9);
@@ -1297,7 +1332,34 @@ static void test_encoders(void)
         static const sw_u16 c7[1] = { 7 };
         REFUSED(sw_tlv_charsets(&w, c7, 1), SW_W_RANGE, "reserved charset");
     }
-    REFUSED(sw_tlv_limits(&w, 8191, 0, 0), SW_W_RANGE, "max_message below 8192");
+    {
+        sw_limits l;
+        l.max_message = 8191;
+        l.document_budget = 0;
+        l.max_images = 1;
+        l.image_budget = 1000;
+        l.decode_reserve = 200;
+        l.max_encoded = 800;
+        l.max_decoded = 1000;
+        REFUSED(sw_tlv_limits(&w, &l), SW_W_RANGE, "max_message below 8192");
+        l.max_message = 8192;
+        CHECK(sw_limits_valid(&l), "LIMITS relations: at every bound");
+        l.max_encoded = 801;
+        REFUSED(sw_tlv_limits(&w, &l), SW_W_RANGE, "max_encoded above A - R");
+        l.max_encoded = 800;
+        l.max_decoded = 1001;
+        REFUSED(sw_tlv_limits(&w, &l), SW_W_RANGE, "max_decoded above A");
+        l.max_decoded = 1000;
+        l.decode_reserve = 1001;
+        REFUSED(sw_tlv_limits(&w, &l), SW_W_RANGE, "decode_reserve above A");
+        l.decode_reserve = 200;
+        l.max_images = 0;
+        REFUSED(sw_tlv_limits(&w, &l), SW_W_RANGE, "max_images 0");
+        l.max_images = 1;
+        l.image_budget = l.decode_reserve = l.max_encoded = l.max_decoded = 0;
+        CHECK(sw_limits_valid(&l), "LIMITS relations: a zero budget is valid");
+        REFUSED(sw_tlv_limits(&w, &l), 0, "LIMITS with a zero budget encodes");
+    }
     REFUSED(sw_tlv_font_begin(&w, 0, 0, 1, 1, "A", 0), SW_W_RANGE, "face_id 0");
     REFUSED(sw_tlv_font_begin(&w, 1, 0, 0, 1, "A", 0), SW_W_RANGE, "bitmap face without strikes");
     REFUSED(sw_tlv_font_begin(&w, 1, 4, 1, 1, "A", 0), SW_W_RANGE, "undefined style bit");
@@ -1819,6 +1881,117 @@ static void scroll_run(const sw_params *p, const sw_u8 *b, unsigned long n, char
     CHECK(ta.live == 0, "scroll: no leak");
 }
 
+/* ------------------------------------------------------- images (0.4) */
+
+static char *describe_meta(const char *meta, const sbuf *sb)
+{
+    sw_vector v;
+    sw_testalloc ta;
+    char *out;
+    int st;
+    v.name = "test";
+    v.meta = meta;
+    v.bin = sb->b;
+    v.bin_len = sb->n;
+    v.txt = "";
+    v.awaiting_codec = 0;
+    session_mode = 1;
+    out = describe(&v, sb->b, sb->n, SW_FEED_WHOLE, 0, &ta, &st);
+    session_mode = 0;
+    CHECK(ta.live == 0 && ta.errors == 0, "images: no leak");
+    return out;
+}
+
+static void sb_register(sbuf *s, unsigned long id, unsigned w, unsigned h, unsigned fmt,
+                        unsigned codec, unsigned long dsize, unsigned long esize)
+{
+    sb_begin(s, SW_OP_REGISTER_IMAGE);
+    sb_u32(s, id);
+    sb_u16(s, w);
+    sb_u16(s, h);
+    sb_u8(s, fmt);
+    sb_u8(s, codec);
+    sb_u16(s, 0);
+    sb_u32(s, dsize);
+    sb_u32(s, esize);
+    sb_end(s);
+}
+
+static void test_images(void)
+{
+    static const sw_u32 spans[2] = { 1, 3 };
+    sbuf sb;
+    char *out;
+    unsigned long id;
+    int i, j, k, st, compared = 0;
+
+    /* The JPEG walker and the zlib check read the stored bytes through the
+       sink's read(), which may return any span: 1 and 3 bytes at a time give
+       the same description as one span, on every vector with DEFLATE or JPEG
+       data. */
+    for (i = 0; i < sw_vector_count; i++) {
+        const sw_vector *v = &sw_vectors[i];
+        char *whole;
+        if (!is_s2c(v) || !(strstr(v->name, "jpeg") || strstr(v->name, "deflate")
+                            || strstr(v->name, "compressed") || strstr(v->name, "incomplete")))
+            continue;
+        session_mode = 1;
+        whole = describe(v, v->bin, v->bin_len, SW_FEED_WHOLE, 0, 0, &st);
+        for (k = 0; k < 2; k++) {
+            read_span = spans[k];
+            out = describe(v, v->bin, v->bin_len, SW_FEED_WHOLE, 0, 0, &st);
+            read_span = 0;
+            CHECK(whole && out && strcmp(whole, out) == 0, v->name);
+            free(out);
+        }
+        session_mode = 0;
+        free(whole);
+        compared++;
+    }
+    CHECK(compared >= 8, "images: walker span vectors found");
+
+    /* The refusal record is bounded (SW_REFUSED_SLOTS = 16): of 20 refused
+       registrations the oldest 4 are forgotten, and their ids then read as
+       stale (ignored), the others as refused. */
+    memset(&sb, 0, sizeof(sb));
+    for (id = 1; id <= 20; id++)
+        sb_register(&sb, id, 1, 1, SW_PF_RGB555, SW_CODEC_RAW, 4, 4);
+    for (j = 0; j < 2; j++) {
+        sb_begin(&sb, SW_OP_IMAGE_DATA);
+        sb_u32(&sb, j ? 5 : 4);
+        sb_u32(&sb, 0);
+        sb_u32(&sb, 0);
+        sb_end(&sb);
+    }
+    out = describe_meta("#! direction=s2c preamble=no max_message=65536 pixel_format=2 "
+                        "image_budget=60", &sb);
+    CHECK(out && strstr(out, "IMAGE_DATA for image 4, which is not registered (freed)"),
+          "refusal record: the oldest forgotten, then stale");
+    CHECK(out && strstr(out, "note: image 5 was refused: IMAGE_DATA ignored"),
+          "refusal record: the 16 newest kept");
+    free(out);
+
+    /* encoded_cost is wide: 64 + 0xFFFFFFFF does not wrap, and is refused
+       against A - R = 0xFFFFFFFF. */
+    memset(&sb, 0, sizeof(sb));
+    sb_register(&sb, 1, 1, 1, SW_PF_RGB555, SW_CODEC_DEFLATE, 4, 0xFFFFFFFFUL);
+    out = describe_meta("#! direction=s2c preamble=no max_message=65536 pixel_format=2 "
+                        "features=11 image_budget=4294967295", &sb);
+    CHECK(out && strstr(out, "image budget: 0 + 4294967359 > image_budget - decode_reserve "
+                             "4294967295"), "encoded_cost: wide, no wrap");
+    free(out);
+    /* ... and accepted exactly at the bound: 64 + 0xFFFFFFBF = 0xFFFFFFFF */
+    memset(&sb, 0, sizeof(sb));
+    sb_register(&sb, 1, 1, 1, SW_PF_RGB555, SW_CODEC_DEFLATE, 4, 0xFFFFFFBFUL);
+    sb_register(&sb, 2, 1, 1, SW_PF_RGB555, SW_CODEC_RAW, 4, 4);
+    out = describe_meta("#! direction=s2c preamble=no max_message=65536 pixel_format=2 "
+                        "features=11 image_budget=4294967295", &sb);
+    CHECK(out && !strstr(out, "image budget: 0 +")
+              && strstr(out, "image budget: 4294967295 + 68 >"),
+          "encoded_cost: at the bound accepted, then full");
+    free(out);
+}
+
 static void test_scroll(void)
 {
     static sw_u8 b[4096];
@@ -1931,12 +2104,14 @@ static void test_scroll(void)
 static unsigned long put_register(sw_u8 *b, unsigned long at, unsigned long id, unsigned w,
                                   unsigned h, unsigned fmt, unsigned long size)
 {
-    at = put_hdr(b, at, SW_OP_REGISTER_IMAGE, 14);
+    at = put_hdr(b, at, SW_OP_REGISTER_IMAGE, 20);
     at = put_le(b, at, id, 4);
     at = put_le(b, at, w, 2);
     at = put_le(b, at, h, 2);
     at = put_le(b, at, fmt, 1);
-    at = put_le(b, at, 0, 1);
+    at = put_le(b, at, SW_CODEC_RAW, 1);
+    at = put_le(b, at, 0, 2);
+    at = put_le(b, at, size, 4);
     return put_le(b, at, size, 4);
 }
 
@@ -2006,7 +2181,8 @@ static void mask_session(sw_session *s, sw_allocator *a, sw_u16 features, sw_u32
     sp.dec.pixel_format = SW_PF_RGB555;
     sp.dec.on_problem = mask_on_problem;
     sp.dec.problem_user = r;
-    sp.image_cache = cache;
+    sp.image_budget = cache;
+    sp.budget_check = (sw_u8)(cache != SW_NO_LIMIT);
     sw_sink_default(&sp.sink);
     if (sw_session_init(s, a, &sp) != SW_OK) {
         CHECK(0, "masks: session init");
@@ -2108,13 +2284,15 @@ static void test_masks(void)
     mask_session(&s, &a, BOTH, 64 + 12 + 64 + 4, b, at, &r);
     CHECK(!r.fatal && r.missing == 0, "masks: valid stream accepted");
     im = sw_session_image(&s, 20);
-    CHECK(im && im->format == SW_PF_MASK1 && im->data_size == 12 && im->complete
+    CHECK(im && im->format == SW_PF_MASK1 && im->decoded_size == 12
+          && im->status == SW_IS_AVAILABLE
           && memcmp(im->handle, m1, 12) == 0, "masks: MASK1 stored compactly");
     im = sw_session_image(&s, 30);
-    CHECK(im && im->format == SW_PF_MASK2 && im->data_size == 4 && im->complete,
+    CHECK(im && im->format == SW_PF_MASK2 && im->decoded_size == 4
+          && im->status == SW_IS_AVAILABLE,
           "masks: MASK2 stored compactly");
     CHECK(s.image_used.hi == 0 && s.image_used.lo == 64 + 12 + 64 + 4,
-          "masks: image cost at the compact size fills image_cache exactly");
+          "masks: image cost at the compact size fills the image budget exactly");
     doc = sw_session_document(&s);
     i = 0;
     for (rec = doc ? sw_doc_first(doc, &it) : 0; rec; rec = sw_doc_next(&it)) {
@@ -2147,7 +2325,7 @@ static void test_masks(void)
     }
     CHECK(sw_session_image(&s, 7) != 0
           && s.mem.live - live0 == sw_mem_charge(&s.mem, 500UL * 1000),
-          "masks: default sink charges data_size");
+          "masks: default sink charges encoded_size");
     sw_session_release(&s);
     CHECK(ta.live == 0, "masks: no leak (charge)");
 
@@ -2285,6 +2463,8 @@ int main(int argc, char **argv)
     printf("downloads: streaming, credit, races, exact version and feature negotiation\n");
     test_scroll();
     test_masks();
+    test_images();
+    printf("images 0.4: walker spans, refusal record, wide costs\n");
     printf("scroll position: dispositions, violations, strict mode, feature gate\n");
     test_lifecycle();
     if (!quiet)

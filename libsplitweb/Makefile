@@ -19,10 +19,10 @@ CC      ?= gcc
 WARN     = -std=c89 -pedantic -Wall -Wextra -Werror
 INC      = -Iinclude -Itests
 B        = build
-LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c src/sw_encode.c
+LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c src/sw_encode.c src/sw_image.c
 TESTSUP  = tests/describe.c tests/testalloc.c tests/cp_tables.c
 TESTSRC  = $(TESTSUP) tests/test_main.c $(B)/vectors_data.c
-VECTORS  = $(wildcard ../protocol/vectors-0.3/*.vec ../protocol/vectors-0.3/*.bin ../protocol/vectors-0.3/*.txt)
+VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
 .PHONY: all test clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
@@ -68,9 +68,9 @@ SITES   = wikipedia,hn,github,g1,discourse
 REVISIT = g1,wikipedia,g1,discourse,github,hn,wikipedia
 GEN     = $(PYTHON) tests/workloads/gen_workload.py
 W       = $(B)/workloads
-GEN2    = --format pal8 --max-message 16384 --image-cache 655360 --document-budget 314572
-GEN4    = --format rgb555 --max-message 65536 --image-cache 917504 --document-budget 367001
-GEN8    = --format rgb555 --max-message 65536 --image-cache 3145728 --document-budget 838860
+GEN2    = --format pal8 --max-message 16384 --image-budget 655360 --document-budget 314572
+GEN4    = --format rgb555 --max-message 65536 --image-budget 917504 --document-budget 367001
+GEN8    = --format rgb555 --max-message 65536 --image-budget 3145728 --document-budget 838860
 
 $(W)/stamp: tests/workloads/gen_workload.py tests/workloads/profiles.json
 	mkdir -p $(W)
@@ -104,7 +104,7 @@ s390x-run: s390x
 # never inline x87; -za: strict ANSI C; -wx -we: all warnings, as errors.
 OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests
 OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude
-OWOBJ   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode describe testalloc cp_tables test_main vectors_data
+OWOBJ   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image describe testalloc cp_tables test_main vectors_data
 
 watcom: $(B)/vectors_data.c
 	mkdir -p $(B)/ow $(B)/ow/16
@@ -116,7 +116,7 @@ watcom: $(B)/vectors_data.c
 	    file { $(addsuffix .obj,$(OWOBJ)) }
 	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWFLAGS) -fo=$(B)/ow/sw_mem.obj tests/sw_mem.c
 	cd $(B)/ow && wlink option quiet system nt name sw_mem.exe \
-	    file { sw_decode.obj sw_tlv.obj sw_util.obj sw_doc.obj sw_session.obj sw_render.obj sw_encode.obj sw_mem.obj }
+	    file { sw_decode.obj sw_tlv.obj sw_util.obj sw_doc.obj sw_session.obj sw_render.obj sw_encode.obj sw_image.obj sw_mem.obj }
 	for m in ms mc ml; do for f in $(LIB); do \
 	    INCLUDE=$(WATCOM)/h wcc $(OW16) -$$m -fo=$(B)/ow/16/$$(basename $$f .c)_$$m.obj $$f || exit 1; \
 	done; done

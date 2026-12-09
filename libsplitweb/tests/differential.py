@@ -8,7 +8,8 @@ N random mutations of each (seeded, reproducible), the Python description is com
 with the C description, which must be identical. By default the C side is a session
 (milestone 2.5b) and the descriptions are complete; with --decoder it is the decoder
 alone and the Python description is first reduced with the C filter for the checks the
-decoder leaves to the session. A Python exception is reported as a defect of
+decoder leaves to the session. The reference runs without decoding image data, and its
+whole-stream server checks are filtered (tests/reference_only.py, D-131). A Python exception is reported as a defect of
 the reference.
 """
 import argparse
@@ -19,10 +20,12 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "refclient" / "v03"))
+sys.path.insert(0, str(ROOT / "refclient"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from reference_only import filter_reference  # noqa: E402
 from splitweb.protocol import Session, describe_stream  # noqa: E402
 
-FEATURES = {0: [], 1: [1, 2], 2: [1, 2, 3, 4, 5, 7, 8, 9, 10], 3: [3]}
+FEATURES = {0: [], 1: [1, 2], 2: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12], 3: [3]}
 
 
 def session_for(hdr0, hdr1, session):
@@ -31,7 +34,7 @@ def session_for(hdr0, hdr1, session):
     extra = {}
     if session:
         if hdr1 & 0x40:
-            extra["image_cache"] = 4096
+            extra.update(image_budget=4096, max_images=16)
         if hdr1 & 0x20:
             extra["palette"] = 16
         if hdr1 & 0x10:
@@ -40,7 +43,7 @@ def session_for(hdr0, hdr1, session):
                    charset=((hdr0 >> 1) & 7) % 6 + 1, pixel_format=((hdr0 >> 4) & 3) + 1,
                    features=FEATURES[(hdr0 >> 6) & 3],
                    document_budget=200 if budget else 0,
-                   viewport=(800, 600) if budget else None, **extra)
+                   viewport=(800, 600) if budget else None, decode=False, **extra)
 
 
 def mutate(data, rng):
@@ -72,7 +75,7 @@ def run_c(exe, data, session):
 
 
 def run_py(exe, data, session):
-    text = describe_stream(data[2:], session_for(data[0], data[1], session))
+    text, _ = filter_reference(describe_stream(data[2:], session_for(data[0], data[1], session)))
     if session:
         return text
     r = subprocess.run([exe, "--filter"], input=text.encode("utf-8", "surrogateescape"),

@@ -283,6 +283,7 @@ static const sw_rect *rec_bounds(const sw_rec *r)
     case SW_REC_RECT: return &((const sw_rec_rect *)b)->bounds;
     case SW_REC_IMAGE: return &((const sw_rec_image *)b)->dest;
     case SW_REC_MASK: return &((const sw_rec_mask *)b)->dest;
+    case SW_REC_PLACEHOLDER: return &((const sw_rec_placeholder *)b)->dest;
     case SW_REC_REGION: return &((const sw_rec_region *)b)->bounds;
     case SW_REC_LAYER: return &((const sw_rec_layer *)b)->bounds;
     case SW_REC_SEMANTIC: return &((const sw_rec_semantic *)b)->bounds;
@@ -395,7 +396,8 @@ int sw_hit_test(const sw_doc *d, sw_i32 sy, sw_i32 c, sw_i32 r, sw_hit *hit)
         const sw_rect *b;
         int is_region = rec->type == SW_REC_REGION, opaque;
         opaque = (rec->type == SW_REC_RECT && (rec->flags & SW_RF_FILL))
-                 || rec->type == SW_REC_IMAGE;
+                 || rec->type == SW_REC_IMAGE
+                 || rec->type == SW_REC_PLACEHOLDER;    /* an opaque fill (9.10.2) */
         if (!is_region && !(opaque && rec->layer != 0))
             continue;
         if ((sw_i32)rec->layer < best)

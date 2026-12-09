@@ -61,8 +61,9 @@ typedef struct sw_wide {
 /* ------------------------------------------------------------- constants */
 
 #define SW_VERSION_MAJOR 0
-#define SW_VERSION_MINOR 3
+#define SW_VERSION_MINOR 4
 #define SW_HEADER_SIZE 6
+#define SW_NO_LIMIT 0xFFFFFFFFUL
 #define SW_MIN_MAX_MESSAGE 8192UL
 #define SW_MAX_FONT_IDS 64
 #define SW_OPTIONAL_BIT 0x8000U
@@ -104,6 +105,8 @@ typedef struct sw_wide {
 /* Scroll position (10.9, feature 8) and coverage masks (9.9, feature 9) */
 #define SW_OP_SCROLL_TO          0x0208U
 #define SW_OP_DRAW_MASK          0x0306U
+/* Image placeholders (9.10, protocol 0.4) */
+#define SW_OP_IMAGE_PLACEHOLDER  0x0307U
 
 /* Charsets (3.1), pixel formats (4.1), features (5.9), TLV types (5.1). */
 #define SW_CS_WINDOWS_1252 1
@@ -131,7 +134,21 @@ typedef struct sw_wide {
 #define SW_FEAT_SCROLL_POSITION   8
 #define SW_FEAT_MASKS             9
 #define SW_FEAT_MASKS_2BPP        10  /* requires 9 */
-#define SW_FEAT_LAST              10
+#define SW_FEAT_IMAGE_DEFLATE     11
+#define SW_FEAT_IMAGE_JPEG        12
+#define SW_FEAT_LAST              12
+
+/* Image codecs (4.4) and placeholder reasons (9.10.1). */
+#define SW_CODEC_RAW     0
+#define SW_CODEC_DEFLATE 1
+#define SW_CODEC_JPEG    2
+#define SW_DEFLATE_MIN_SIZE 7UL      /* 9.4.2 */
+#define SW_JPEG_MIN_SIZE    136UL    /* 9.4.2: the shortest stream 4.6.1 allows */
+#define SW_JPEG_MAX_WIDTH   4096U    /* 4.4 */
+#define SW_PH_TOO_LARGE       1
+#define SW_PH_CACHE_FULL      2
+#define SW_PH_UNAVAILABLE     3
+#define SW_PH_DECODING_FAILED 4
 /* Bit for a known feature id in sw_params.features. */
 #define SW_FEATURE_BIT(id) ((sw_u16)(1U << ((id) - 1)))
 
@@ -156,6 +173,8 @@ typedef struct sw_wide {
 #define SW_ERR_UNSUPPORTED_MESSAGE    9
 #define SW_ERR_DOCUMENT_OVERFLOW      10
 #define SW_ERR_OUT_OF_MEMORY          11
+#define SW_ERR_DECODE_FAILED          12  /* client only, non-fatal (protocol 0.4) */
+#define SW_ERR_DECODE_NO_MEMORY       13  /* client only, non-fatal (protocol 0.4) */
 
 /* ------------------------------------------------------------- allocator */
 
@@ -210,6 +229,7 @@ enum sw_problem_code {
     SW_P_COLOR_RESERVED,
     SW_P_BORDER_RESERVED,
     SW_P_TRAILING,              /* v0 byte count                           */
+    SW_P_RESERVED_FIELD,        /* a reserved u16 is not 0                 */
     /* frame scope: session state */
     SW_P_AFTER_FATAL,
     SW_P_FIRST_NOT_ACK,
@@ -257,9 +277,21 @@ enum sw_problem_code {
     SW_P_IMAGE_ZERO_SIZE,
     SW_P_IMAGE_NOT_SESSION_FORMAT, /* v0 format, v1 session format         */
     SW_P_IMAGE_FORMAT_UNDEFINED,   /* v0 format                            */
-    SW_P_IMAGE_DATA_SIZE,       /* v0 data_size, v1:v2 stride*height (wide) */
+    SW_P_IMAGE_DATA_SIZE,       /* v0 decoded_size, v1:v2 stride*height (wide) */
     SW_P_IMAGE_EMPTY_CHUNK,
     SW_P_IMAGE_MASK_FEATURE,    /* v0 coverage format, v1 the feature it needs */
+    SW_P_IMAGE_ID_NOT_ABOVE,    /* v0 image id, v1 highest id so far (9.4.5) */
+    SW_P_IMAGE_CODEC_UNDEFINED, /* v0 codec                                 */
+    SW_P_IMAGE_CODEC_FEATURE,   /* v0 codec, v1 the feature it needs         */
+    SW_P_IMAGE_JPEG_MASK,       /* v0 coverage format                        */
+    SW_P_IMAGE_JPEG_WIDTH,      /* v0 width                                  */
+    SW_P_IMAGE_RAW_SIZE,        /* v0 encoded_size, v1 decoded_size          */
+    SW_P_IMAGE_DEFLATE_SMALL,   /* v0 encoded_size                           */
+    SW_P_IMAGE_JPEG_SMALL,      /* v0 encoded_size                           */
+    SW_P_IMAGE_MAX_ENCODED,     /* v0 encoded_size, v1 max_encoded           */
+    SW_P_IMAGE_MAX_DECODED,     /* v0:v1 decoded_cost (wide), v2 max_decoded */
+    SW_P_PLACEHOLDER_REASON,    /* v0 reason                                 */
+    SW_P_PLACEHOLDER_EMPTY,
     /* frame scope: objects */
     SW_P_OBJECT_ID_ZERO,
     SW_P_HEADER_FLAGS,
@@ -327,16 +359,32 @@ enum sw_problem_code {
     SW_P_STRIKE_UNDECLARED,     /* v0 strike, v1 face id                   */
     SW_P_FONT_UNDEFINED,        /* v0 font id                              */
     SW_P_IMPLICIT_NO_TABLE,
-    SW_P_IMAGE_TWICE,           /* v0 image id                             */
-    SW_P_CACHE_OVER,            /* v0:v1 cost of the images (wide), v2 image_cache */
-    SW_P_DATA_UNREGISTERED,     /* v0 image id                             */
+    SW_P_CACHE_OVER,            /* refused (10.5): v0:v1 U, v2:v3 encoded_cost
+                                   (wide), v4 image_budget - decode_reserve    */
+    SW_P_IMAGE_COUNT,           /* refused (10.5): v0 images held, v1 max_images */
+    SW_P_DATA_UNREGISTERED,     /* v0 image id, never registered (above the
+                                   highest id, or 0): a violation (9.4.5)      */
+    SW_P_DATA_STALE,            /* v0 image id: not registered, at most the
+                                   highest id: ignored (9.4.5)                 */
+    SW_P_DATA_REFUSED,          /* v0 image id: a refused image's data, ignored */
+    SW_P_DATA_COMPLETE,         /* v0 image id: no longer RECEIVING          */
     SW_P_CHUNK_OFFSET,          /* v0 offset, v1 expected                  */
-    SW_P_DATA_EXCEEDS,          /* v0:v1 bytes received (wide), v2 data_size */
+    SW_P_DATA_EXCEEDS,          /* v0:v1 bytes received (wide), v2 encoded_size */
+    SW_P_IMAGE_AVAILABLE,       /* v0 image id: complete and checked (a note) */
+    SW_P_ZLIB_HEADER,           /* v0 image id, v1 SW_ZH_*, v2 value (4.5)   */
+    SW_P_JPEG_STRUCTURE,        /* v0 image id, v1 SW_JS_*, v2-v4 values (4.6.1) */
+    SW_P_JPEG_VALID,            /* v0 image id, v1 Nf, v2 luma H, v3 luma V (a note) */
+    SW_P_IMAGE_INCOMPLETE_END,  /* v0 image id: RECEIVING at END_DOCUMENT (9.1) */
     SW_P_PIXEL_PADDING,         /* v0 image id, v1 row                     */
     SW_P_PIXEL_PAL8,            /* v0 image id, v1 index, v2 x, v3 y, v4 palette */
     SW_P_PIXEL_RGB555,          /* v0 image id, v1 x, v2 y                 */
-    SW_P_FREE_UNKNOWN,          /* v0 image id                             */
-    SW_P_DRAW_UNREGISTERED,     /* v0 image id                             */
+    SW_P_FREE_UNKNOWN,          /* v0 image id, never registered: a violation */
+    SW_P_FREE_STALE,            /* v0 image id: not registered, at most the
+                                   highest id: ignored (9.4.5)                 */
+    SW_P_FREE_REFUSED,          /* v0 image id: refused, ignored            */
+    SW_P_DRAW_UNREGISTERED,     /* v0 image id: not held, "Image unavailable" */
+    SW_P_DRAW_REFUSED,          /* v0 image id: refused, "Image cache full"  */
+    SW_P_DRAW_FAILED,           /* v0 image id: FAILED, "Image decoding failed" */
     SW_P_DRAW_INCOMPLETE,       /* v0 image id                             */
     SW_P_DRAW_STRETCH,
     SW_P_OBJECT_ID_TWICE,       /* v0 object id                            */
@@ -501,8 +549,18 @@ typedef struct sw_msg_register_image {
     sw_u32 image_id;
     sw_u16 width, height;
     sw_u8 format;
-    sw_u32 data_size;
+    sw_u8 codec;          /* SW_CODEC_* (4.4) */
+    sw_u32 decoded_size;
+    sw_u32 encoded_size;
+    sw_u8 invalid;        /* set by the decoder: a 9.4.2 step 1 check failed, so
+                             the registration is a violation, never refused */
 } sw_msg_register_image;
+
+typedef struct sw_msg_placeholder {
+    sw_obj_header h;
+    sw_rect dest;
+    sw_u8 reason;         /* SW_PH_* (9.10.1) */
+} sw_msg_placeholder;
 
 typedef struct sw_msg_image_data {
     sw_u32 image_id;
@@ -584,6 +642,7 @@ typedef struct sw_message {
         sw_msg_text text;
         sw_msg_draw_image draw_image;
         sw_msg_draw_mask draw_mask;
+        sw_msg_placeholder placeholder;
         sw_msg_region region;
         sw_msg_layer layer;
         sw_msg_semantic semantic;
@@ -652,10 +711,14 @@ typedef struct sw_params {
                                 0: checker mode, report and continue         */
     sw_u16 charset;          /* session charset (before HELLO_ACK)           */
     sw_u8 pixel_format;      /* session pixel format (before HELLO_ACK)      */
-    sw_u16 features;         /* enabled features: SW_FEATURE_BIT(id), ids 1-10 */
+    sw_u16 features;         /* enabled features: SW_FEATURE_BIT(id), ids 1-12 */
     sw_u16 offered;          /* features the client offered in HELLO, as
                                 SW_FEATURE_BIT; SW_OFFERED_ANY = not checked */
     sw_u32 document_budget;  /* the client's LIMITS document_budget, 0 = none */
+    sw_u32 max_encoded;      /* the client's LIMITS max_encoded                */
+    sw_u32 max_decoded;      /* the client's LIMITS max_decoded                */
+    sw_u8 image_limits;      /* 1 (default): check max_encoded and max_decoded;
+                                0: not declared (checker tools)               */
     sw_u16 viewport_width;   /* the client's VIEWPORT width, 0 = unknown      */
     sw_u32 reserve;          /* frame buffer bytes to allocate at init, 0 = on
                                 demand                                       */
@@ -733,11 +796,13 @@ typedef struct sw_decoder {
     sw_u8 doc_initials;      /* INITIAL frames in the open document (10.9) */
     sw_u8 have_completed;
     sw_u32 completed_revision; /* the last completed document */
+    sw_u32 image_highest;    /* highest image id registered so far (9.4.5) */
     sw_download dl;
 
     /* per-frame */
     sw_u8 frame_violation;
     sw_u16 first_violation;
+    sw_u32 frame_problems;   /* problems reported so far (wraps; differences only) */
     sw_u8 nqueued;
     sw_problem queued[12];
 
@@ -814,6 +879,48 @@ sw_u8 sw_mask_mix(sw_u8 v, sw_u8 c, sw_u8 d);
 /* stride * height for a resource format, as a wide value. */
 sw_wide sw_image_data_size(sw_u16 width, sw_u16 height, sw_u8 format);
 
+/* Structural checks at completion (9.4.2 step 3), without decoding. The data
+ * is read through rd: it returns a pointer to the bytes at offset (< size)
+ * and sets *n to how many are contiguous there (>= 1), or NULL if it cannot.
+ * Each problem goes to pf with a SW_ZH_* or SW_JS_* code and up to four
+ * values; the checks continue after a problem where the reference does. */
+typedef const sw_u8 *(*sw_read_fn)(void *user, sw_u32 offset, sw_u32 *n);
+typedef void (*sw_check_fn)(void *user, sw_u16 what, sw_u32 a, sw_u32 b, sw_u32 c, sw_u32 d);
+
+/* zlib header (4.5): returns 1 if it is valid. */
+#define SW_ZH_MISSING 1   /* fewer than 2 bytes                       */
+#define SW_ZH_CM      2   /* a: CM                                    */
+#define SW_ZH_CINFO   3   /* a: CINFO                                 */
+#define SW_ZH_FCHECK  4
+#define SW_ZH_FDICT   5
+int sw_zlib_header(const sw_u8 *p, sw_u32 n, sw_check_fn pf, void *pu);
+
+/* JPEG structure (4.6.1). Returns 1 if valid; then info has the frame. */
+typedef struct sw_jpeg_info {
+    sw_u8 nf;             /* 1 (grey) or 3 (YCbCr) */
+    sw_u8 h, v;           /* luma sampling factors */
+} sw_jpeg_info;
+enum sw_jpeg_problem {
+    SW_JS_NO_SOI = 1, SW_JS_ENDS_BEFORE_SOS, SW_JS_NO_MARKER /* a offset */,
+    SW_JS_MARKER_BEFORE_SOS /* a marker */, SW_JS_SEG_TRUNC /* a marker */,
+    SW_JS_SEG_LENGTH /* a marker, b length */, SW_JS_SEG_PAST_END /* a marker, b length */,
+    SW_JS_DQT_PRECISION /* a Pq */, SW_JS_DQT_ID /* a Tq */, SW_JS_DQT_SHORT,
+    SW_JS_DQT_ZERO /* a Tq */, SW_JS_DHT_CLASS /* a Tc, b Th */, SW_JS_DHT_COUNTS_TRUNC,
+    SW_JS_DHT_TOTAL /* a Tc, b Th, c codes */, SW_JS_DHT_SYMS_TRUNC,
+    SW_JS_DHT_PREFIX /* a Tc, b Th, c 1 over-subscribed / 0 all-ones code */,
+    SW_JS_DHT_DC_SYMBOL /* a Th */, SW_JS_SOF_SECOND, SW_JS_SOF_TRUNC,
+    SW_JS_SOF_PRECISION /* a P */, SW_JS_SOF_SIZE /* a X, b Y, c width, d height */,
+    SW_JS_SOF_NF /* a Nf */, SW_JS_SOF_LENGTH, SW_JS_SOF_IDS, SW_JS_SOF_GREY_SAMPLING,
+    SW_JS_SOF_LUMA /* a H, b V */, SW_JS_SOF_CHROMA, SW_JS_SOF_QT /* a component, b Tq */,
+    SW_JS_SOS_BEFORE_SOF, SW_JS_SOS_LENGTH, SW_JS_SOS_COMPONENTS,
+    SW_JS_SOS_SELECTORS /* a Td, b Ta */, SW_JS_SOS_NO_DC /* a Td */, SW_JS_SOS_NO_AC /* a Ta */,
+    SW_JS_SOS_PARAMS /* a Ss, b Se, c Ah/Al */, SW_JS_NO_EOI, SW_JS_AFTER_EOI,
+    SW_JS_RST /* a n */, SW_JS_FILL, SW_JS_MARKER_AFTER_SOS /* a marker */,
+    SW_JS_NOT_ALLOWED /* a marker */, SW_JS_UNREADABLE /* the data could not be read */
+};
+int sw_jpeg_structure(sw_read_fn rd, void *ru, sw_u32 size, sw_u16 width, sw_u16 height,
+                      sw_check_fn pf, void *pu, sw_jpeg_info *info);
+
 /* Wide arithmetic. */
 sw_wide sw_wide_from(sw_u32 v);
 sw_wide sw_wide_add(sw_wide a, sw_u32 b);
@@ -861,7 +968,10 @@ typedef struct sw_tlv_value {
         struct { sw_u8 count; const sw_u8 *formats; } pixel_formats;
         struct { sw_u16 count; const sw_u8 *rgb; } palette;
         struct { sw_u8 count; const sw_u8 *raw; } charsets;     /* u16 LE each */
-        struct { sw_u32 max_message, image_cache, document_budget; } limits;
+        struct {
+            sw_u32 max_message, document_budget, max_images, image_budget,
+                   decode_reserve, max_encoded, max_decoded;
+        } limits;
         struct {
             sw_u16 face_id;
             sw_u8 style, flags;
@@ -913,49 +1023,71 @@ typedef struct sw_mem {
 /* Charge of an n-byte block; 0 if it does not fit 32 bits. */
 sw_u32 sw_mem_charge(const sw_mem *m, sw_size n);
 
-/* Images. A sink stores pixels (D-067). write() gets n bytes of one row,
- * starting at byte x of the row: a span never crosses a row, and never
- * goes beyond data_size. mem is the session's accounting allocator. */
+/* Images (9.4, protocol 0.4). A sink stores an image's encoded bytes (D-067,
+ * D-131): encoded_size bytes, which for RAW are the pixels themselves (stride x
+ * height, top-down). create() is called once, at registration, before anything
+ * of the image is stored; it must reserve everything the image needs (the
+ * registration is atomic: a NULL return refuses it with OUT_OF_MEMORY).
+ * write() gets n bytes at offset, in order and contiguous, never beyond
+ * encoded_size. read() returns the stored bytes from offset (offset <
+ * encoded_size) and sets *n to the number of contiguous bytes there (>= 1), or
+ * returns NULL if the sink keeps no bytes; it is called only on complete
+ * images. mem is the session's accounting allocator. */
 typedef struct sw_image_info {
     sw_u32 image_id;
     sw_u16 width, height;
     sw_u8 format;
-    sw_u32 stride;
-    sw_u32 data_size;
+    sw_u8 codec;              /* SW_CODEC_* */
+    sw_u32 stride;            /* of the decoded form */
+    sw_u32 decoded_size;
+    sw_u32 encoded_size;
 } sw_image_info;
 
 typedef struct sw_image_sink {
     void *(*create)(void *user, const sw_allocator *mem, const sw_image_info *info);
     void (*write)(void *user, void *image, const sw_image_info *info,
-                  sw_u16 row, sw_u32 x, const sw_u8 *p, sw_u32 n);
+                  sw_u32 offset, const sw_u8 *p, sw_u32 n);
+    const sw_u8 *(*read)(void *user, void *image, const sw_image_info *info,
+                         sw_u32 offset, sw_u32 *n);
     void (*destroy)(void *user, const sw_allocator *mem, void *image,
                     const sw_image_info *info);
     void *user;
 } sw_image_sink;
 
-/* The default sink: one top-down block of data_size bytes (the handle is a
- * pointer to it). The null sink stores nothing (checker tools). */
+/* The default sink: one block of encoded_size bytes, allocated by create (the
+ * handle is a pointer to it; for RAW it is the top-down pixel block). The null
+ * sink stores nothing (checker tools): with it, the completion checks of
+ * DEFLATE and JPEG images cannot run and such images end FAILED. */
 void sw_sink_default(sw_image_sink *s);
 void sw_sink_null(sw_image_sink *s);
 
+/* Slot states of the image table. */
 #define SW_IMG_FREE    0
-#define SW_IMG_LIVE    1
-#define SW_IMG_REFUSED 2
+#define SW_IMG_LIVE    1      /* registered: see sw_image.status */
+#define SW_IMG_REFUSED 2      /* a refusal record (10.5), bounded */
+
+/* States of a registered image (9.4.1). */
+#define SW_IS_RECEIVING 0
+#define SW_IS_AVAILABLE 1
+#define SW_IS_FAILED    2
 
 typedef struct sw_image {
     sw_u32 id;
     sw_u16 width, height;
-    sw_u32 filled;            /* bytes received */
-    sw_u32 data_size;         /* as registered */
+    sw_u32 filled;            /* encoded bytes received */
+    sw_u32 decoded_size;      /* as registered */
+    sw_u32 encoded_size;      /* as registered */
+    sw_wide encoded_cost;     /* 64 + encoded_size, counted in U (10.5) */
     void *handle;             /* the sink's storage */
     sw_u32 seq;               /* refusal order */
     sw_u16 pad_row;           /* checker: first row with non-zero padding */
     sw_u16 bad_x, bad_y;      /* checker: first invalid pixel */
     sw_u8 bad_value;
     sw_u8 format;             /* as registered (SW_PF_*); MASK1/MASK2: a mask */
+    sw_u8 codec;              /* as registered (SW_CODEC_*) */
     sw_u8 state;              /* SW_IMG_* */
+    sw_u8 status;             /* SW_IS_*, for SW_IMG_LIVE */
     sw_u8 flags;              /* internal */
-    sw_u8 complete;           /* filled == data_size */
 } sw_image;
 
 /* Fonts defined by the server (session scope, ids 1-64). */
@@ -982,6 +1114,7 @@ typedef struct sw_font {
 #define SW_REC_LAYER    5
 #define SW_REC_SEMANTIC 6
 #define SW_REC_MASK     7
+#define SW_REC_PLACEHOLDER 8
 
 #define SW_RF_CLIP    0x01
 #define SW_RF_BORDERS 0x02    /* RECT: borders follow the body */
@@ -1026,6 +1159,12 @@ typedef struct sw_rec_mask {
     sw_rect dest;
     sw_u8 r, g, b, pad;       /* the mask colour */
 } sw_rec_mask;
+
+typedef struct sw_rec_placeholder {
+    sw_rect dest;
+    sw_u8 reason;             /* SW_PH_* as received (1-4 when valid) */
+    sw_u8 pad[3];
+} sw_rec_placeholder;
 
 typedef struct sw_rec_region {
     sw_rect bounds;
@@ -1094,8 +1233,18 @@ typedef struct sw_doc {
 typedef struct sw_session_params {
     sw_params dec;            /* decoder parameters; on_problem also gets the
                                  session's problems (after the decoder's) */
-    sw_u32 image_cache;       /* LIMITS image_cache; SW_NO_LIMIT = no check */
-    sw_u16 max_images;        /* live images in the table (>= 1) */
+    /* LIMITS image fields (5.6, 10.5). dec.max_encoded and dec.max_decoded hold
+       the other two. */
+    sw_u32 image_budget;      /* A */
+    sw_u32 decode_reserve;    /* R (<= A) */
+    sw_u16 max_images;        /* images registered at once (>= 1); also the
+                                 size of the image table */
+    sw_u8 budget_check;       /* 1 (default): refuse above A - R; 0: not
+                                 declared (checker tools) */
+    sw_u8 count_check;        /* 1 (default): refuse above max_images; 0: not
+                                 declared (checker tools; the table still holds
+                                 at most max_images, beyond which a
+                                 registration is refused with OUT_OF_MEMORY) */
     sw_u16 palette;           /* PALETTE entries the client declared, 1-256 */
     sw_u32 doc_bytes_max;     /* bytes for one document; 0 = no limit */
     sw_u32 block_size;        /* document block size (>= 256) */
@@ -1109,7 +1258,6 @@ typedef struct sw_session_params {
     sw_image_sink sink;       /* create == NULL: the default sink */
 } sw_session_params;
 
-#define SW_NO_LIMIT 0xFFFFFFFFUL
 #define SW_REFUSED_SLOTS 16
 
 void sw_session_params_default(sw_session_params *p);
@@ -1130,7 +1278,7 @@ typedef struct sw_session {
     sw_u16 last;              /* last image found */
     sw_u32 refusal_seq;
     sw_u8 refusals_lost;      /* a refused image was forgotten (D-067) */
-    sw_wide image_used;       /* image cost of the live images */
+    sw_wide image_used;       /* U: encoded_cost of the registered images */
     sw_doc *shown;            /* last complete document */
     sw_doc *building;         /* document being received, or NULL */
     sw_u8 in_doc;             /* inside BEGIN/END (even if building is NULL) */
@@ -1318,8 +1466,15 @@ void sw_tlv_viewport(sw_writer *w, sw_u16 width, sw_u16 height);
 void sw_tlv_pixel_formats(sw_writer *w, const sw_u8 *formats, sw_u16 count);
 void sw_tlv_palette(sw_writer *w, const sw_u8 *rgb, sw_u16 count);   /* count x r,g,b */
 void sw_tlv_charsets(sw_writer *w, const sw_u16 *charsets, sw_u16 count);
-void sw_tlv_limits(sw_writer *w, sw_u32 max_message, sw_u32 image_cache,
-                   sw_u32 document_budget);
+/* LIMITS (5.6): the seven fields in wire order. */
+typedef struct sw_limits {
+    sw_u32 max_message, document_budget, max_images, image_budget,
+           decode_reserve, max_encoded, max_decoded;
+} sw_limits;
+void sw_tlv_limits(sw_writer *w, const sw_limits *l);
+/* 1 if the relations of 5.6 hold (max_images >= 1, R <= A, max_encoded <= A - R,
+   max_decoded <= A, max_message >= 8192). */
+int sw_limits_valid(const sw_limits *l);
 /* FONT (5.7): begin, then strike_count strikes, then sw_w_tlv_end. A strike
  * table is given as on the wire: table 1, 256 ufx16 (512 bytes); table 2,
  * entries x (u32 code point, ufx16), ascending. */

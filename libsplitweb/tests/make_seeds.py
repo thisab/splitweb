@@ -7,7 +7,7 @@ Usage: python3 libsplitweb/tests/make_seeds.py OUTDIR
 import pathlib
 import sys
 
-VEC = pathlib.Path(__file__).resolve().parents[2] / "protocol" / "vectors-0.3"
+VEC = pathlib.Path(__file__).resolve().parents[2] / "protocol" / "vectors"
 
 
 def header(meta):
@@ -18,6 +18,10 @@ def header(meta):
     if kv.get("features"):
         b0 |= 2 << 6                       # all features
     b1 = 0x80 if "document_budget" in kv else 0
+    if "image_budget" in kv:
+        b1 |= 0x40                         # image budget 4096 (sw_fuzz_session)
+    if "palette" in kv:
+        b1 |= 0x20
     return bytes([b0, b1])
 
 

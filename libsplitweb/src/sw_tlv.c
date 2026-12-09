@@ -99,8 +99,12 @@ int sw_tlv_parse(sw_u16 type, const sw_u8 *v, sw_u32 n, sw_tlv_value *out, sw_pr
         break;
     case SW_TLV_LIMITS:
         out->u.limits.max_message = sw_rd_u32(&r);
-        out->u.limits.image_cache = sw_rd_u32(&r);
         out->u.limits.document_budget = sw_rd_u32(&r);
+        out->u.limits.max_images = sw_rd_u32(&r);
+        out->u.limits.image_budget = sw_rd_u32(&r);
+        out->u.limits.decode_reserve = sw_rd_u32(&r);
+        out->u.limits.max_encoded = sw_rd_u32(&r);
+        out->u.limits.max_decoded = sw_rd_u32(&r);
         break;
     case SW_TLV_FONT:
         out->u.font.face_id = sw_rd_u16(&r);

@@ -47,6 +47,8 @@ int sw_meta_session(const char *line, sw_session_params *p, unsigned char *fonts
  * the problem count on the last line. Returns a malloc'd string, and the
  * number of lines removed in *removed. */
 char *sw_filter_deferred(const char *expected, int *removed);
+/* The checker's image sink (keeps DEFLATE and JPEG data, as it arrives). */
+void sw_sink_check(sw_image_sink *s);
 
 /* Session parameters for a fuzz-format input, whose first two bytes select
  * them (layout in fuzz_decoder.c). Checker mode, max_message 4096. Returns

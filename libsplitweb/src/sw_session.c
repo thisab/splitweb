@@ -59,32 +59,42 @@ static const sw_u8 sw_no_pixels[1] = { 0 };
 static void *sink_default_create(void *user, const sw_allocator *mem, const sw_image_info *info)
 {
     (void)user;
-    if (info->data_size == 0)
+    if (info->encoded_size == 0)
         return (void *)sw_no_pixels;
-    if ((sw_u32)(sw_size)info->data_size != info->data_size)
+    if ((sw_u32)(sw_size)info->encoded_size != info->encoded_size)
         return 0;
-    return mem->alloc(mem->user, (sw_size)info->data_size);
+    return mem->alloc(mem->user, (sw_size)info->encoded_size);
 }
 
 static void sink_default_write(void *user, void *image, const sw_image_info *info,
-                               sw_u16 row, sw_u32 x, const sw_u8 *p, sw_u32 n)
+                               sw_u32 offset, const sw_u8 *p, sw_u32 n)
 {
     (void)user;
-    memcpy((sw_u8 *)image + (sw_size)((sw_u32)row * info->stride + x), p, (sw_size)n);
+    (void)info;
+    memcpy((sw_u8 *)image + (sw_size)offset, p, (sw_size)n);
+}
+
+static const sw_u8 *sink_default_read(void *user, void *image, const sw_image_info *info,
+                                      sw_u32 offset, sw_u32 *n)
+{
+    (void)user;
+    *n = info->encoded_size - offset;
+    return (const sw_u8 *)image + (sw_size)offset;
 }
 
 static void sink_default_destroy(void *user, const sw_allocator *mem, void *image,
                                  const sw_image_info *info)
 {
     (void)user;
-    if (info->data_size)
-        mem->free(mem->user, image, (sw_size)info->data_size);
+    if (info->encoded_size)
+        mem->free(mem->user, image, (sw_size)info->encoded_size);
 }
 
 void sw_sink_default(sw_image_sink *s)
 {
     s->create = sink_default_create;
     s->write = sink_default_write;
+    s->read = sink_default_read;
     s->destroy = sink_default_destroy;
     s->user = 0;
 }
@@ -98,15 +108,25 @@ static void *sink_null_create(void *user, const sw_allocator *mem, const sw_imag
 }
 
 static void sink_null_write(void *user, void *image, const sw_image_info *info,
-                            sw_u16 row, sw_u32 x, const sw_u8 *p, sw_u32 n)
+                            sw_u32 offset, const sw_u8 *p, sw_u32 n)
 {
     (void)user;
     (void)image;
     (void)info;
-    (void)row;
-    (void)x;
+    (void)offset;
     (void)p;
     (void)n;
+}
+
+static const sw_u8 *sink_null_read(void *user, void *image, const sw_image_info *info,
+                                   sw_u32 offset, sw_u32 *n)
+{
+    (void)user;
+    (void)image;
+    (void)info;
+    (void)offset;
+    *n = 0;
+    return 0;
 }
 
 static void sink_null_destroy(void *user, const sw_allocator *mem, void *image,
@@ -122,6 +142,7 @@ void sw_sink_null(sw_image_sink *s)
 {
     s->create = sink_null_create;
     s->write = sink_null_write;
+    s->read = sink_null_read;
     s->destroy = sink_null_destroy;
     s->user = 0;
 }
@@ -132,6 +153,7 @@ void sw_sink_null(sw_image_sink *s)
 #define IF_LAYOUT_OK 0x01
 #define IF_PAD_FOUND 0x02
 #define IF_BAD_FOUND 0x04
+#define IF_IN_DOC    0x08     /* registered in the open document */
 
 /* What the IMAGE_DATA frame in progress does. */
 #define CUR_IGNORE 0  /* consumed and ignored */
@@ -157,8 +179,17 @@ static void s_stop(sw_session *s, sw_u16 code)
     s->fatal.offset = d->msg.offset;
 }
 
+static void s_report6(sw_session *s, sw_u16 code, sw_u8 sev,
+                      sw_u32 a, sw_u32 b, sw_u32 c, sw_u32 e, sw_u32 f, sw_u32 g);
+
 static void s_report(sw_session *s, sw_u16 code, sw_u8 sev,
                      sw_u32 a, sw_u32 b, sw_u32 c, sw_u32 e, sw_u32 f)
+{
+    s_report6(s, code, sev, a, b, c, e, f, 0);
+}
+
+static void s_report6(sw_session *s, sw_u16 code, sw_u8 sev,
+                      sw_u32 a, sw_u32 b, sw_u32 c, sw_u32 e, sw_u32 f, sw_u32 g)
 {
     sw_problem p;
     if (s->stopped)
@@ -171,7 +202,7 @@ static void s_report(sw_session *s, sw_u16 code, sw_u8 sev,
     p.v[2] = c;
     p.v[3] = e;
     p.v[4] = f;
-    p.v[5] = 0;
+    p.v[5] = g;
     if (s->prm.dec.on_problem)
         s->prm.dec.on_problem(s->prm.dec.problem_user, &p);
     if (sev == SW_SEV_VIOLATION && strict(s))
@@ -195,8 +226,11 @@ void sw_session_params_default(sw_session_params *p)
 {
     memset(p, 0, sizeof(*p));
     sw_params_default(&p->dec);
-    p->image_cache = SW_NO_LIMIT;
+    p->image_budget = 0xFFFFFFFFUL;
+    p->decode_reserve = 0;
     p->max_images = 1024;
+    p->budget_check = 1;
+    p->count_check = 1;
     p->palette = 256;
     p->doc_bytes_max = 0;
     p->block_size = 16384;
@@ -215,10 +249,11 @@ int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_par
     memset(s, 0, sizeof(*s));
     if (!mem || !mem->alloc || !mem->free || !p || p->max_images == 0
         || p->palette == 0 || p->palette > 256 || p->block_size < 256
+        || p->decode_reserve > p->image_budget
         || p->block_size > 0x40000000UL || p->mem_granule == 0)
         return SW_E_PARAM;
     s->prm = *p;
-    if (!s->prm.sink.create || !s->prm.sink.write || !s->prm.sink.destroy)
+    if (!s->prm.sink.create || !s->prm.sink.write || !s->prm.sink.read || !s->prm.sink.destroy)
         sw_sink_default(&s->prm.sink);
     s->mem.base = *mem;
     s->mem.limit = p->mem_limit;
@@ -252,16 +287,17 @@ static sw_u32 img_bytes(const sw_session *s)
     return (sw_u32)s->nslots * (sw_u32)sizeof(sw_image);
 }
 
-static void img_info(const sw_session *s, const sw_image *im, sw_image_info *info)
+static void img_info(const sw_image *im, sw_image_info *info)
 {
     sw_wide st = sw_image_data_size(im->width, 1, im->format);
-    (void)s;
     info->image_id = im->id;
     info->width = im->width;
     info->height = im->height;
     info->format = im->format;
-    info->stride = st.lo;
-    info->data_size = im->data_size;
+    info->codec = im->codec;
+    info->stride = st.hi ? 0 : st.lo;
+    info->decoded_size = im->decoded_size;
+    info->encoded_size = im->encoded_size;
 }
 
 static sw_image *img_find(sw_session *s, sw_u32 id)
@@ -288,11 +324,6 @@ static sw_image *img_free_slot(sw_session *s)
     return 0;
 }
 
-static sw_wide img_cost(sw_u16 w, sw_u16 h, sw_u8 fmt)
-{
-    return sw_wide_add(sw_image_data_size(w, h, fmt), 64);
-}
-
 static sw_wide wide_sub(sw_wide a, sw_wide b)
 {
     sw_wide r;
@@ -313,9 +344,9 @@ static void img_release(sw_session *s, sw_image *im)
 {
     if (im->state == SW_IMG_LIVE) {
         sw_image_info info;
-        img_info(s, im, &info);
+        img_info(im, &info);
         s->prm.sink.destroy(s->prm.sink.user, &s->alloc, im->handle, &info);
-        s->image_used = wide_sub(s->image_used, img_cost(im->width, im->height, im->format));
+        s->image_used = wide_sub(s->image_used, im->encoded_cost);
         s->live--;
     } else if (im->state == SW_IMG_REFUSED) {
         s->refused--;
@@ -325,8 +356,11 @@ static void img_release(sw_session *s, sw_image *im)
     memset(im, 0, sizeof(*im));
 }
 
-/* Keeps a refused image's id, so its data in flight is ignored (D-067). */
-static void img_refuse(sw_session *s, const sw_msg_register_image *g)
+/* Records a refusal (10.5), so the image's messages in flight are ignored and
+ * its uses draw "Image cache full". The record is bounded: past
+ * SW_REFUSED_SLOTS the oldest is forgotten (D-067); a forgotten id then reads
+ * as a stale one (9.4.5), which a client also ignores. */
+static void img_refuse(sw_session *s, sw_u32 id)
 {
     sw_image *im;
     if (s->refused >= SW_REFUSED_SLOTS) {
@@ -346,83 +380,115 @@ static void img_refuse(sw_session *s, const sw_msg_register_image *g)
     }
     im = img_free_slot(s);
     if (!im)
-        return;   /* cannot happen: live <= max_images, refused < 16 */
-    im->id = g->image_id;
-    im->width = g->width;
-    im->height = g->height;
-    im->data_size = g->data_size;
-    im->format = g->format;
+        return;   /* only when invalid registrations filled the spare slots */
+    im->id = id;
     im->state = SW_IMG_REFUSED;
     im->seq = s->refusal_seq++;
     s->refused++;
 }
 
+/* 9.4.2 step 1 ran in the decoder (g->invalid). Then 10.5: the budget and
+ * count refusals, before anything is allocated, then the sink's reservation.
+ * Nothing of the image is kept unless all of them pass (atomic). */
 static void on_register(sw_session *s, const sw_msg_register_image *g)
 {
-    sw_image *im = img_find(s, g->image_id);
+    sw_image *im;
     sw_image_info info;
-    sw_wide cost, used, want;
+    sw_wide ecost, want;
     void *h;
-    if (im && im->state == SW_IMG_LIVE)
-        VIOL(s, SW_P_IMAGE_TWICE, g->image_id, 0);
-    if (s->stopped || !sw_resource_bpp(g->format))
-        return;
-    if (im)
+    if (s->stopped || g->image_id == 0 || !sw_resource_bpp(g->format))
+        return;               /* id 0 and undefined formats are never tracked */
+    im = img_find(s, g->image_id);
+    if (im)                   /* only after a violation (9.4.5): checker mode */
         img_release(s, im);
-    cost = img_cost(g->width, g->height, g->format);
-    if (s->prm.image_cache != SW_NO_LIMIT) {
-        used = wide_plus(s->image_used, cost);
-        if (sw_wide_cmp(used, sw_wide_from(s->prm.image_cache)) > 0) {
-            s_report(s, SW_P_CACHE_OVER, SW_SEV_RESPONSE, used.hi, used.lo,
-                     s->prm.image_cache, 0, 0);
+    ecost = sw_wide_add(sw_wide_from(g->encoded_size), 64);
+    if (!g->invalid && s->prm.budget_check) {
+        sw_u32 room = s->prm.image_budget - s->prm.decode_reserve;
+        if (sw_wide_cmp(wide_plus(s->image_used, ecost), sw_wide_from(room)) > 0) {
+            s_report(s, SW_P_CACHE_OVER, SW_SEV_RESPONSE, s->image_used.hi, s->image_used.lo,
+                     ecost.hi, ecost.lo, room);
             s_respond(s, SW_ERR_CACHE_OVERFLOW, g->image_id);
-            img_refuse(s, g);
+            img_refuse(s, g->image_id);
             return;
         }
     }
-    want = sw_image_data_size(g->width, g->height, g->format);
-    if (s->live >= s->prm.max_images) {
-        h = 0;
-    } else {
-        info.image_id = g->image_id;
-        info.width = g->width;
-        info.height = g->height;
-        info.format = g->format;
-        info.stride = sw_image_data_size(g->width, 1, g->format).lo;
-        info.data_size = g->data_size;
-        h = s->prm.sink.create(s->prm.sink.user, &s->alloc, &info);
+    /* An invalid registration is never refused (9.4.2): a strict client has
+     * stopped; a checker keeps it for diagnosis, in a spare refusal slot when
+     * max_images are live (the table stays bounded; without a spare slot, a
+     * later refusal goes unrecorded and its id reads as stale). */
+    if (s->live >= s->prm.max_images && !(g->invalid && img_free_slot(s))) {
+        if (!g->invalid && s->prm.count_check) {
+            s_report(s, SW_P_IMAGE_COUNT, SW_SEV_RESPONSE, s->live, s->prm.max_images, 0, 0, 0);
+            s_respond(s, SW_ERR_CACHE_OVERFLOW, g->image_id);
+        } else {
+            s_report(s, SW_P_IMAGE_NOMEM, SW_SEV_RESPONSE, g->image_id, 0, 0, 0, 0);
+            s_respond(s, SW_ERR_OUT_OF_MEMORY, g->image_id);
+        }
+        img_refuse(s, g->image_id);
+        return;
     }
+    info.image_id = g->image_id;
+    info.width = g->width;
+    info.height = g->height;
+    info.format = g->format;
+    info.codec = g->codec;
+    want = sw_image_data_size(g->width, 1, g->format);
+    info.stride = want.hi ? 0 : want.lo;
+    info.decoded_size = g->decoded_size;
+    info.encoded_size = g->encoded_size;
+    h = s->prm.sink.create(s->prm.sink.user, &s->alloc, &info);
     if (!h) {
         s_report(s, SW_P_IMAGE_NOMEM, SW_SEV_RESPONSE, g->image_id, 0, 0, 0, 0);
         s_respond(s, SW_ERR_OUT_OF_MEMORY, g->image_id);
-        img_refuse(s, g);
+        img_refuse(s, g->image_id);
         return;
     }
-    im = img_free_slot(s);
+    want = sw_image_data_size(g->width, g->height, g->format);
+    im = img_free_slot(s);   /* one exists: live < max_images, or checked above */
     im->id = g->image_id;
     im->width = g->width;
     im->height = g->height;
-    im->data_size = g->data_size;
+    im->decoded_size = g->decoded_size;
+    im->encoded_size = g->encoded_size;
+    im->encoded_cost = ecost;
     im->format = g->format;
+    im->codec = g->codec;
     im->handle = h;
     im->state = SW_IMG_LIVE;
-    im->flags = (sw_u8)(sw_wide_cmp(want, sw_wide_from(g->data_size)) == 0 ? IF_LAYOUT_OK : 0);
-    im->complete = (sw_u8)(g->data_size == 0);
+    im->status = SW_IS_RECEIVING;
+    /* the pixel checks of 4.2 run on RAW data laid out as stride x height */
+    im->flags = (sw_u8)((g->codec == SW_CODEC_RAW && g->encoded_size == g->decoded_size
+                         && sw_wide_cmp(want, sw_wide_from(g->decoded_size)) == 0)
+                        ? IF_LAYOUT_OK : 0);
+    if (s->in_doc)
+        im->flags |= IF_IN_DOC;
     s->live++;
-    s->image_used = wide_plus(s->image_used, cost);
+    s->image_used = wide_plus(s->image_used, ecost);
+}
+
+/* An id that is not registered (9.4.5): a refused one (its record is kept), a
+ * stale one (at most the highest id: freed, or refused and forgotten), both
+ * ignored; or one never registered, a violation. */
+static void not_registered(sw_session *s, const sw_image *im, sw_u32 id,
+                           sw_u16 refused, sw_u16 stale, sw_u16 never)
+{
+    if (im && im->state == SW_IMG_REFUSED)
+        s_report(s, refused, SW_SEV_INFO, id, 0, 0, 0, 0);
+    else if (id != 0 && id <= s->dec.image_highest)
+        s_report(s, stale, SW_SEV_INFO, id, 0, 0, 0, 0);
+    else
+        VIOL(s, never, id, 0);
 }
 
 static void on_free_image(sw_session *s, sw_u32 id)
 {
     sw_image *im = img_find(s, id);
-    if (!im || (im->state == SW_IMG_REFUSED && !strict(s))) {
-        /* unknown; in strict mode, possibly a refused image the session
-           has forgotten (D-067) */
-        s_report(s, SW_P_FREE_UNKNOWN,
-                 (strict(s) && s->refusals_lost) ? SW_SEV_INFO : SW_SEV_VIOLATION, id, 0, 0, 0, 0);
+    if (im && im->state == SW_IMG_LIVE) {
+        if (!s->stopped)
+            img_release(s, im);
+        return;
     }
-    if (im && !s->stopped)
-        img_release(s, im);
+    not_registered(s, im, id, SW_P_FREE_REFUSED, SW_P_FREE_STALE, SW_P_FREE_UNKNOWN);
 }
 
 static void on_image_data(sw_session *s, const sw_msg_image_data *g)
@@ -432,14 +498,18 @@ static void on_image_data(sw_session *s, const sw_msg_image_data *g)
     s->cur_mode = CUR_IGNORE;
     s->cur_offset = g->offset;
     s->cur_len = g->data_len;
-    if (!im || im->state != SW_IMG_LIVE) {
+    if (!im || im->state != SW_IMG_LIVE || im->status != SW_IS_RECEIVING) {
+        /* ignored (10.5, 9.4.5), or a violation; the checker reports at the
+           end of the frame, a client before the data */
         if (!strict(s)) {
             s->cur_mode = CUR_UNREG;
-        } else if (!im) {
-            s_report(s, SW_P_DATA_UNREGISTERED,
-                     s->refusals_lost ? SW_SEV_INFO : SW_SEV_VIOLATION, g->image_id, 0, 0, 0, 0);
+        } else if (im && im->state == SW_IMG_LIVE) {
+            VIOL(s, SW_P_DATA_COMPLETE, g->image_id, 0);
+        } else {
+            not_registered(s, im, g->image_id, SW_P_DATA_REFUSED, SW_P_DATA_STALE,
+                           SW_P_DATA_UNREGISTERED);
         }
-        return;   /* a refused image's data is ignored (10.5) */
+        return;
     }
     s->cur = (sw_u16)(im - s->images + 1);
     s->cur_mode = CUR_LIVE;
@@ -449,28 +519,25 @@ static void on_image_data(sw_session *s, const sw_msg_image_data *g)
         sw_wide end = sw_wide_add(sw_wide_from(im->filled), g->data_len);
         if (g->offset != im->filled)
             VIOL(s, SW_P_CHUNK_OFFSET, g->offset, im->filled);
-        else if (sw_wide_cmp(end, sw_wide_from(im->data_size)) > 0)
-            s_report(s, SW_P_DATA_EXCEEDS, SW_SEV_VIOLATION, end.hi, end.lo, im->data_size, 0, 0);
+        else if (sw_wide_cmp(end, sw_wide_from(im->encoded_size)) > 0)
+            s_report(s, SW_P_DATA_EXCEEDS, SW_SEV_VIOLATION, end.hi, end.lo,
+                     im->encoded_size, 0, 0);
     }
 }
 
-/* Checks and writes one span of row y (bytes [x, x + n) of the row). The
+/* Checks one span of RAW pixel data, row y, bytes [x, x + n) of the row. The
  * first problem of each kind is recorded and reported when the image is
- * complete (on_image_end), in both modes, so that a strict stop falls at the
- * end of a frame whatever the chunking. Strict mode checks only PAL8 indices:
- * padding and RGB555 bit 15 do not affect drawing (4.2). */
-static void img_span(sw_session *s, sw_image *im, const sw_image_info *info,
-                     sw_u16 y, sw_u32 x, const sw_u8 *p, sw_u32 n)
+ * complete, in both modes, so that a strict stop falls at the end of a frame
+ * whatever the chunking. Strict mode checks only PAL8 indices: padding and
+ * RGB555 bit 15 do not affect drawing (4.2). */
+static void img_span(sw_session *s, sw_image *im, sw_u16 y, sw_u32 x, const sw_u8 *p, sw_u32 n)
 {
-    sw_u8 fmt = info->format;
+    sw_u8 fmt = im->format;
     /* pixel bytes of a row; the rest of the stride is padding */
     sw_u32 rowbytes = (sw_u32)im->width * (fmt == SW_PF_PAL8 ? 1U : fmt == SW_PF_RGB888 ? 3U : 2U);
     sw_u32 i;
-    if (sw_format_is_mask(fmt)) {
-        /* 9.9.1: every value is valid, and padding bits are not checked */
-        s->prm.sink.write(s->prm.sink.user, im->handle, info, y, x, p, n);
-        return;
-    }
+    if (sw_format_is_mask(fmt))
+        return;               /* 9.9.1: every value is valid, padding not checked */
     if (!strict(s) && !(im->flags & IF_PAD_FOUND) && x + n > rowbytes) {
         for (i = (x > rowbytes ? x : rowbytes); i < x + n; i++) {
             if (p[i - x]) {
@@ -503,7 +570,6 @@ static void img_span(sw_session *s, sw_image *im, const sw_image_info *info,
             }
         }
     }
-    s->prm.sink.write(s->prm.sink.user, im->handle, info, y, x, p, n);
 }
 
 static void on_chunk(sw_session *s, const sw_u8 *p, sw_u32 n)
@@ -514,28 +580,121 @@ static void on_chunk(sw_session *s, const sw_u8 *p, sw_u32 n)
     if (s->cur_mode != CUR_LIVE || !s->cur)
         return;
     im = &s->images[s->cur - 1];
-    limit = im->data_size;
-    img_info(s, im, &info);
+    limit = im->encoded_size;
+    img_info(im, &info);
     while (n && !s->stopped) {
-        sw_u32 k, row, x;
-        if (s->cur_pos >= limit || !(im->flags & IF_LAYOUT_OK) || info.stride == 0) {
-            /* beyond data_size, or rows of no defined layout: not written */
+        sw_u32 k;
+        if (s->cur_pos >= limit) {
+            /* beyond encoded_size: not stored */
             sw_u32 left = 0xFFFFFFFFUL - s->cur_pos;
             s->cur_pos += n < left ? n : left;
             return;
         }
-        row = s->cur_pos / info.stride;
-        x = s->cur_pos % info.stride;
-        k = info.stride - x;
+        k = limit - s->cur_pos;
         if (k > n)
             k = n;
-        if (k > limit - s->cur_pos)
-            k = limit - s->cur_pos;
-        img_span(s, im, &info, (sw_u16)row, x, p, k);
+        if ((im->flags & IF_LAYOUT_OK) && info.stride) {
+            sw_u32 pos = s->cur_pos, left = k;
+            const sw_u8 *q = p;
+            while (left) {
+                sw_u32 x = pos % info.stride, m = info.stride - x;
+                if (m > left)
+                    m = left;
+                img_span(s, im, (sw_u16)(pos / info.stride), x, q, m);
+                pos += m;
+                q += m;
+                left -= m;
+            }
+        }
+        s->prm.sink.write(s->prm.sink.user, im->handle, &info, s->cur_pos, p, k);
         s->cur_pos += k;
         p += k;
         n -= k;
     }
+}
+
+/* Reading a complete image's stored bytes for the structural checks. */
+typedef struct img_reader {
+    sw_session *s;
+    sw_image *im;
+    sw_image_info info;
+} img_reader;
+
+static const sw_u8 *img_read(void *user, sw_u32 offset, sw_u32 *n)
+{
+    img_reader *r = (img_reader *)user;
+    return r->s->prm.sink.read(r->s->prm.sink.user, r->im->handle, &r->info, offset, n);
+}
+
+typedef struct img_check {
+    sw_session *s;
+    sw_u32 id;
+    sw_u16 code;
+} img_check;
+
+static void img_problem(void *user, sw_u16 what, sw_u32 a, sw_u32 b, sw_u32 c, sw_u32 d)
+{
+    img_check *k = (img_check *)user;
+    s_report6(k->s, k->code, SW_SEV_VIOLATION, k->id, what, a, b, c, d);
+}
+
+/* Completion (9.4.2 step 3): RAW, the pixel checks; DEFLATE, the zlib header;
+ * JPEG, the marker structure. The image becomes AVAILABLE; decoding (step 4)
+ * is the client's, later. */
+static void img_complete(sw_session *s, sw_image *im)
+{
+    img_reader r;
+    img_check k;
+    im->status = SW_IS_AVAILABLE;
+    r.s = s;
+    r.im = im;
+    img_info(im, &r.info);
+    k.s = s;
+    k.id = im->id;
+    if (im->codec == SW_CODEC_RAW) {
+        if (im->flags & IF_PAD_FOUND)
+            VIOL(s, SW_P_PIXEL_PADDING, im->id, im->pad_row);
+        if (im->flags & IF_BAD_FOUND) {
+            if (im->format == SW_PF_PAL8)
+                s_report(s, SW_P_PIXEL_PAL8, SW_SEV_VIOLATION, im->id, im->bad_value,
+                         im->bad_x, im->bad_y, s->prm.palette);
+            else
+                s_report(s, SW_P_PIXEL_RGB555, SW_SEV_VIOLATION, im->id, im->bad_x,
+                         im->bad_y, 0, 0);
+        }
+    } else if (im->codec == SW_CODEC_DEFLATE || im->codec == SW_CODEC_JPEG) {
+        sw_u32 n0 = 0, n1 = 0;
+        const sw_u8 *p0 = im->encoded_size ? img_read(&r, 0, &n0) : 0;
+        if (im->encoded_size && !p0) {
+            im->status = SW_IS_FAILED;   /* the sink keeps no data (null sink) */
+            return;
+        }
+        if (im->codec == SW_CODEC_DEFLATE) {
+            sw_u8 hdr[2];
+            sw_u32 have = im->encoded_size < 2 ? im->encoded_size : 2;
+            if (have >= 1)
+                hdr[0] = p0[0];
+            if (have == 2) {
+                const sw_u8 *p1 = n0 >= 2 ? p0 + 1 : img_read(&r, 1, &n1);
+                if (!p1) {
+                    im->status = SW_IS_FAILED;
+                    return;
+                }
+                hdr[1] = *p1;
+            }
+            k.code = SW_P_ZLIB_HEADER;
+            if (!sw_zlib_header(hdr, have, img_problem, &k))
+                return;               /* no AVAILABLE note, as the reference */
+        } else {
+            sw_jpeg_info ji;
+            k.code = SW_P_JPEG_STRUCTURE;
+            if (sw_jpeg_structure(img_read, &r, im->encoded_size, im->width, im->height,
+                                  img_problem, &k, &ji))
+                s_report(s, SW_P_JPEG_VALID, SW_SEV_INFO, im->id, ji.nf, ji.h, ji.v, 0);
+        }
+    }
+    if (!s->stopped)
+        s_report(s, SW_P_IMAGE_AVAILABLE, SW_SEV_INFO, im->id, 0, 0, 0, 0);
 }
 
 static void on_image_end(sw_session *s, sw_u32 image_id)
@@ -544,35 +703,64 @@ static void on_image_end(sw_session *s, sw_u32 image_id)
     sw_u32 newf;
     int over;
     if (s->cur_mode == CUR_UNREG) {
-        s_report(s, SW_P_DATA_UNREGISTERED, SW_SEV_VIOLATION, image_id, 0, 0, 0, 0);
+        im = img_find(s, image_id);
+        if (im && im->state == SW_IMG_LIVE)
+            VIOL(s, SW_P_DATA_COMPLETE, image_id, 0);
+        else
+            not_registered(s, im, image_id, SW_P_DATA_REFUSED, SW_P_DATA_STALE,
+                           SW_P_DATA_UNREGISTERED);
         return;
     }
     if (s->cur_mode != CUR_LIVE || !s->cur)
         return;
     im = &s->images[s->cur - 1];
+    s->cur = 0;
     over = !sw_add_u32(im->filled, s->cur_len, &newf);
     if (!strict(s)) {
         if (s->cur_offset != s->cur_expected)
             VIOL(s, SW_P_CHUNK_OFFSET, s->cur_offset, s->cur_expected);
-        if (over || newf > im->data_size) {
+    }
+    if (over || newf > im->encoded_size) {
+        if (!strict(s)) {
             sw_wide w = sw_wide_add(sw_wide_from(im->filled), s->cur_len);
-            s_report(s, SW_P_DATA_EXCEEDS, SW_SEV_VIOLATION, w.hi, w.lo, im->data_size, 0, 0);
-        } else if (newf == im->data_size && (im->flags & IF_PAD_FOUND)) {
-            VIOL(s, SW_P_PIXEL_PADDING, im->id, im->pad_row);
+            s_report(s, SW_P_DATA_EXCEEDS, SW_SEV_VIOLATION, w.hi, w.lo, im->encoded_size, 0, 0);
         }
+        im->filled = over ? 0xFFFFFFFFUL : newf;
+        im->status = SW_IS_AVAILABLE;      /* no longer RECEIVING; not checked */
+        return;
     }
-    /* recorded only with a defined layout, so complete means checked */
-    if (!over && newf == im->data_size && (im->flags & IF_BAD_FOUND)) {
-        if (im->format == SW_PF_PAL8)
-            s_report(s, SW_P_PIXEL_PAL8, SW_SEV_VIOLATION, im->id, im->bad_value,
-                     im->bad_x, im->bad_y, s->prm.palette);
-        else
-            s_report(s, SW_P_PIXEL_RGB555, SW_SEV_VIOLATION, im->id, im->bad_x,
-                     im->bad_y, 0, 0);
+    im->filled = newf;
+    if (newf == im->encoded_size && !s->stopped)
+        img_complete(s, im);
+}
+
+/* 9.1: an image registered in the document and still RECEIVING at its
+ * END_DOCUMENT, in increasing id order. */
+static void img_end_document(sw_session *s)
+{
+    sw_u32 last = 0;
+    for (;;) {
+        sw_u16 i;
+        sw_image *next = 0;
+        for (i = 0; i < s->nslots; i++) {
+            sw_image *im = &s->images[i];
+            if (im->state == SW_IMG_LIVE && (im->flags & IF_IN_DOC)
+                && im->status == SW_IS_RECEIVING && im->id > last
+                && (!next || im->id < next->id))
+                next = im;
+        }
+        if (!next)
+            break;
+        last = next->id;
+        VIOL(s, SW_P_IMAGE_INCOMPLETE_END, next->id, 0);
     }
-    im->filled = over ? 0xFFFFFFFFUL : newf;
-    im->complete = (sw_u8)(im->filled == im->data_size);
-    s->cur = 0;
+}
+
+static void img_clear_doc_flags(sw_session *s)
+{
+    sw_u16 i;
+    for (i = 0; i < s->nslots; i++)
+        s->images[i].flags &= (sw_u8)~IF_IN_DOC;
 }
 
 const sw_image *sw_session_image(const sw_session *s, sw_u32 image_id)
@@ -684,6 +872,7 @@ static void on_begin(sw_session *s, const sw_msg_begin *b)
         s->shown = 0;
     }
     s->in_doc = 1;
+    img_clear_doc_flags(s);
     s->doc_revision = b->revision;
     s->doc_nomem_sent = 0;
     s->changed = 1;
@@ -696,6 +885,8 @@ static void on_end(sw_session *s)
 {
     if (!s->in_doc)
         return;
+    img_end_document(s);
+    img_clear_doc_flags(s);
     s->in_doc = 0;
     s->changed = 1;
     if (s->shown && (s->prm.keep_previous || !s->building)) {
@@ -717,6 +908,7 @@ static const sw_obj_header *obj_header(const sw_message *m)
     case SW_OP_TEXT: return &m->u.text.h;
     case SW_OP_DRAW_IMAGE: return &m->u.draw_image.h;
     case SW_OP_DRAW_MASK: return &m->u.draw_mask.h;
+    case SW_OP_IMAGE_PLACEHOLDER: return &m->u.placeholder.h;
     case SW_OP_INTERACTIVE_REGION: return &m->u.region.h;
     case SW_OP_LAYER: return &m->u.layer.h;
     default: return &m->u.semantic.h;
@@ -761,15 +953,19 @@ static void on_object(sw_session *s, const sw_message *m)
         const sw_msg_draw_image *g = &m->u.draw_image;
         const sw_image *im = img_find(s, g->image_id);
         if (!im || im->state != SW_IMG_LIVE) {
-            /* not registered, or refused: the client draws a placeholder */
-            s_report(s, SW_P_DRAW_UNREGISTERED, SW_SEV_INFO, g->image_id, 0, 0, 0, 0);
+            /* not held (9.4.5): never a client-side violation; "Image cache
+               full" for a recorded refusal, else "Image unavailable" */
+            s_report(s, im ? SW_P_DRAW_REFUSED : SW_P_DRAW_UNREGISTERED, SW_SEV_INFO,
+                     g->image_id, 0, 0, 0, 0);
             break;
         }
+        if (im->status == SW_IS_FAILED)
+            s_report(s, SW_P_DRAW_FAILED, SW_SEV_INFO, g->image_id, 0, 0, 0, 0);
         if (sw_format_is_mask(im->format)) {
             VIOL(s, SW_P_DRAW_IMAGE_MASK, g->image_id, 0);    /* 9.9.2: kinds */
             break;
         }
-        if (!im->complete)
+        if (im->status == SW_IS_RECEIVING)
             VIOL(s, SW_P_DRAW_INCOMPLETE, g->image_id, 0);
         if (!(s->dec.features & SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH))
             && (g->dest.w != (sw_i32)im->width * 64 || g->dest.h != (sw_i32)im->height * 64))
@@ -789,7 +985,9 @@ static void on_object(sw_session *s, const sw_message *m)
             VIOL(s, SW_P_DRAW_MASK_PIXEL, g->image_id, 0);
             break;
         }
-        if (!im->complete)
+        if (im->status == SW_IS_FAILED)
+            break;              /* nothing drawn, as for any mask not drawable */
+        if (im->status == SW_IS_RECEIVING)
             VIOL(s, SW_P_MASK_INCOMPLETE, g->image_id, 0);
         if (g->dest.w != (sw_i32)im->width * 64 || g->dest.h != (sw_i32)im->height * 64)
             VIOL(s, SW_P_MASK_SIZE, 0, 0);             /* masks are never stretched */
@@ -855,6 +1053,7 @@ static void on_message(sw_session *s)
     case SW_OP_TEXT:
     case SW_OP_DRAW_IMAGE:
     case SW_OP_DRAW_MASK:
+    case SW_OP_IMAGE_PLACEHOLDER:
     case SW_OP_INTERACTIVE_REGION:
     case SW_OP_LAYER:
     case SW_OP_SEMANTIC_TEXT:

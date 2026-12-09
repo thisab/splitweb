@@ -287,17 +287,28 @@ void sw_tlv_charsets(sw_writer *w, const sw_u16 *charsets, sw_u16 count)
     sw_w_tlv_end(w);
 }
 
-void sw_tlv_limits(sw_writer *w, sw_u32 max_message, sw_u32 image_cache,
-                   sw_u32 document_budget)
+int sw_limits_valid(const sw_limits *l)
 {
-    if (max_message < 8192UL) {
+    return l->max_message >= SW_MIN_MAX_MESSAGE && l->max_images >= 1
+           && l->decode_reserve <= l->image_budget
+           && l->max_encoded <= l->image_budget - l->decode_reserve
+           && l->max_decoded <= l->image_budget;
+}
+
+void sw_tlv_limits(sw_writer *w, const sw_limits *l)
+{
+    if (!l || !sw_limits_valid(l)) {
         fail(w, SW_W_RANGE);
         return;
     }
     sw_w_tlv_begin(w, SW_TLV_LIMITS);
-    sw_w_u32(w, max_message);
-    sw_w_u32(w, image_cache);
-    sw_w_u32(w, document_budget);
+    sw_w_u32(w, l->max_message);
+    sw_w_u32(w, l->document_budget);
+    sw_w_u32(w, l->max_images);
+    sw_w_u32(w, l->image_budget);
+    sw_w_u32(w, l->decode_reserve);
+    sw_w_u32(w, l->max_encoded);
+    sw_w_u32(w, l->max_decoded);
     sw_w_tlv_end(w);
 }
 
@@ -493,6 +504,8 @@ void sw_enc_client_error(sw_writer *w, sw_u16 code, sw_u32 subject, const char *
     case SW_ERR_CACHE_OVERFLOW:
     case SW_ERR_DOCUMENT_OVERFLOW:
     case SW_ERR_OUT_OF_MEMORY:
+    case SW_ERR_DECODE_FAILED:
+    case SW_ERR_DECODE_NO_MEMORY:
         fatal = 0;
         break;
     default:

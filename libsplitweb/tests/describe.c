@@ -253,6 +253,7 @@ static const char *op_name(unsigned op)
     case 0x0207: return "DOWNLOAD_END";
     case 0x0208: return "SCROLL_TO";
     case 0x0306: return "DRAW_MASK";
+    case 0x0307: return "IMAGE_PLACEHOLDER";
     default: return 0;
     }
 }
@@ -289,15 +290,20 @@ static const char *const FORMAT_NAMES[] = {
 };
 static const char *const FEATURE_NAMES[] = {
     0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT",
-    0, "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP"
+    0, "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP", "IMAGE_DEFLATE", "IMAGE_JPEG"
+};
+static const char *const PH_REASONS[][2] = {
+    { 0, 0 }, { "TOO_LARGE", "Image too large" }, { "CACHE_FULL", "Image cache full" },
+    { "UNAVAILABLE", "Image unavailable" }, { "DECODING_FAILED", "Image decoding failed" }
 };
 static const char *const DL_STATUS[] = { "COMPLETE", "CANCELLED", "FAILED", "TOO_LARGE" };
 static const char *const SIZE_KNOWN[] = { "SIZE_KNOWN" };
 static const char *const URL_ONLY[] = { "URL_ONLY" };
+static unsigned long chk_lost;   /* images whose data the checker sink lost (below) */
 static const char *const ERROR_NAMES[] = {
     0, "PROTOCOL_VIOLATION", "MESSAGE_TOO_LARGE", "UNSUPPORTED_CAPABILITY", "NAVIGATION_FAILED",
     "LOAD_TIMEOUT", "SERVER_BUSY", "INTERNAL", "CACHE_OVERFLOW", "UNSUPPORTED_MESSAGE",
-    "DOCUMENT_OVERFLOW", "OUT_OF_MEMORY"
+    "DOCUMENT_OVERFLOW", "OUT_OF_MEMORY", "DECODE_FAILED", "DECODE_NO_MEMORY"
 };
 static const char *const TLV_NAMES[] = {
     0, "VIEWPORT", "PIXEL_FORMATS", "PALETTE", "CHARSETS", "LIMITS", "FONT", "PEER_INFO", "FEATURES"
@@ -326,6 +332,20 @@ static void ds_format_name(ds *s, unsigned long f)
         ds_puts(s, FORMAT_NAMES[f]);
     else
         ds_fmt(s, "%s(%lu)", range_kind(f, 0x6F, 0x70, 0x7F, 0x80, 0xFE, 1), f);
+}
+
+/* 4.4: codec ids, as the reference names them. */
+static void ds_codec_name(ds *s, unsigned long c)
+{
+    static const char *const names[] = { "RAW", "DEFLATE", "JPEG" };
+    if (c <= 2)
+        ds_puts(s, names[c]);
+    else if (c >= 0x70 && c <= 0x7F)
+        ds_fmt(s, "PLATFORM(%lu)", c);
+    else if (c >= 0x80 && c <= 0xFE)
+        ds_fmt(s, "EXPERIMENTAL(%lu)", c);
+    else
+        ds_fmt(s, "RESERVED(%lu)", c);
 }
 
 static void ds_feature_name(ds *s, unsigned long f)
@@ -421,6 +441,87 @@ static const char *field_name(unsigned long f)
     case SW_FIELD_DEST: return "dest";
     case SW_FIELD_FILENAME: return "filename";
     default: return "?";
+    }
+}
+
+/* The reference's text of a JPEG structure problem (4.6.1). */
+static void ds_jpeg_problem(ds *s, unsigned long w, unsigned long a, unsigned long b,
+                            unsigned long c, unsigned long d)
+{
+    switch (w) {
+    case SW_JS_NO_SOI: ds_puts(s, "JPEG does not start with SOI"); break;
+    case SW_JS_ENDS_BEFORE_SOS: ds_puts(s, "JPEG ends before SOS"); break;
+    case SW_JS_NO_MARKER: ds_fmt(s, "JPEG: no marker at offset %lu", a); break;
+    case SW_JS_MARKER_BEFORE_SOS: ds_fmt(s, "JPEG marker FF%02lX before SOS is not allowed", a); break;
+    case SW_JS_SEG_TRUNC: ds_fmt(s, "JPEG segment FF%02lX truncated", a); break;
+    case SW_JS_SEG_LENGTH: ds_fmt(s, "JPEG segment FF%02lX has an invalid length %lu", a, b); break;
+    case SW_JS_SEG_PAST_END:
+        ds_fmt(s, "JPEG segment FF%02lX length %lu runs past the end", a, b);
+        break;
+    case SW_JS_DQT_PRECISION: ds_fmt(s, "DQT precision Pq=%lu (only 8-bit tables)", a); break;
+    case SW_JS_DQT_ID: ds_fmt(s, "DQT table id %lu above 3", a); break;
+    case SW_JS_DQT_SHORT: ds_puts(s, "DQT table shorter than 64 values"); break;
+    case SW_JS_DQT_ZERO: ds_fmt(s, "DQT table %lu has a zero value", a); break;
+    case SW_JS_DHT_CLASS: ds_fmt(s, "DHT class/id %lu/%lu (baseline allows 0-1/0-1)", a, b); break;
+    case SW_JS_DHT_COUNTS_TRUNC: ds_puts(s, "DHT counts truncated"); break;
+    case SW_JS_DHT_TOTAL: ds_fmt(s, "DHT table %lu/%lu has %lu codes", a, b, c); break;
+    case SW_JS_DHT_SYMS_TRUNC: ds_puts(s, "DHT symbols truncated"); break;
+    case SW_JS_DHT_PREFIX:
+        ds_fmt(s, "DHT table %lu/%lu is not a valid prefix code (%s)", a, b,
+               c ? "over-subscribed" : "has an all-ones code");
+        break;
+    case SW_JS_DHT_DC_SYMBOL: ds_fmt(s, "DHT DC table %lu has a symbol above 11", a); break;
+    case SW_JS_SOF_SECOND: ds_puts(s, "second SOF0"); break;
+    case SW_JS_SOF_TRUNC: ds_puts(s, "SOF0 truncated"); break;
+    case SW_JS_SOF_PRECISION: ds_fmt(s, "SOF0 precision %lu, not 8", a); break;
+    case SW_JS_SOF_SIZE:
+        ds_fmt(s, "SOF0 size %lux%lu differs from REGISTER_IMAGE %lux%lu", a, b, c, d);
+        break;
+    case SW_JS_SOF_NF: ds_fmt(s, "SOF0 has %lu components (1 or 3 allowed)", a); break;
+    case SW_JS_SOF_LENGTH: ds_puts(s, "SOF0 length does not match its components"); break;
+    case SW_JS_SOF_IDS: ds_puts(s, "SOF0 component ids are not distinct"); break;
+    case SW_JS_SOF_GREY_SAMPLING: ds_puts(s, "grey SOF0 sampling is not 1x1"); break;
+    case SW_JS_SOF_LUMA: ds_fmt(s, "SOF0 luma sampling %lux%lu not allowed", a, b); break;
+    case SW_JS_SOF_CHROMA: ds_puts(s, "SOF0 chroma sampling is not 1x1"); break;
+    case SW_JS_SOF_QT:
+        ds_fmt(s, "SOF0 component %lu refers to undefined quantization table %lu", a, b);
+        break;
+    case SW_JS_SOS_BEFORE_SOF: ds_puts(s, "SOS before SOF0"); break;
+    case SW_JS_SOS_LENGTH: ds_puts(s, "SOS length does not match its components"); break;
+    case SW_JS_SOS_COMPONENTS: ds_puts(s, "SOS components differ from SOF0 (all, in SOF0 order)"); break;
+    case SW_JS_SOS_SELECTORS: ds_fmt(s, "SOS table selectors %lu/%lu above 1", a, b); break;
+    case SW_JS_SOS_NO_DC: ds_fmt(s, "SOS refers to undefined DC table %lu", a); break;
+    case SW_JS_SOS_NO_AC: ds_fmt(s, "SOS refers to undefined AC table %lu", a); break;
+    case SW_JS_SOS_PARAMS:
+        ds_fmt(s, "SOS Ss=%lu Se=%lu Ah/Al=%02lx (baseline: 0, 63, 0)", a, b, c);
+        break;
+    case SW_JS_NO_EOI: ds_puts(s, "JPEG has no EOI after the entropy-coded data"); break;
+    case SW_JS_AFTER_EOI: ds_puts(s, "JPEG has bytes after EOI"); break;
+    case SW_JS_RST: ds_fmt(s, "JPEG restart marker RST%lu is not allowed", a); break;
+    case SW_JS_FILL: ds_puts(s, "JPEG fill bytes not followed by EOI"); break;
+    case SW_JS_MARKER_AFTER_SOS: ds_fmt(s, "JPEG marker FF%02lX after SOS is not allowed", a); break;
+    case SW_JS_NOT_ALLOWED: {
+        ds_puts(s, "JPEG ");
+        if (a == 0xDD)
+            ds_puts(s, "DRI");
+        else if (a == 0xDE)
+            ds_puts(s, "DHP");
+        else if (a == 0xDF)
+            ds_puts(s, "EXP");
+        else if (a == 0xDC)
+            ds_puts(s, "DNL");
+        else if (a == 0xC8)
+            ds_puts(s, "JPG");
+        else if (a == 0xCC)
+            ds_puts(s, "DAC");
+        else if (a >= 0xC1 && a <= 0xCF)
+            ds_fmt(s, "SOF%lu", a - 0xC0);
+        else
+            ds_fmt(s, "marker FF%02lX", a);
+        ds_puts(s, " is not allowed");
+        break;
+    }
+    default: ds_puts(s, "JPEG data could not be read"); break;
     }
 }
 
@@ -584,9 +685,57 @@ static void ds_problem(ds *s, const sw_problem *p)
         ds_puts(s, " is not a defined pixel format: image not registered");
         break;
     case SW_P_IMAGE_DATA_SIZE:
-        ds_fmt(s, "data_size %lu != stride*height ", (unsigned long)v[0]);
+        ds_fmt(s, "decoded_size %lu != stride*height ", (unsigned long)v[0]);
         ds_wide(s, v[1], v[2]);
         break;
+    case SW_P_RESERVED_FIELD: ds_puts(s, "reserved field is not 0"); break;
+    case SW_P_IMAGE_ID_NOT_ABOVE:
+        ds_fmt(s, "image_id %lu is not above the highest image_id so far (%lu)",
+               (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_IMAGE_CODEC_UNDEFINED:
+        ds_puts(s, "codec ");
+        ds_codec_name(s, v[0]);
+        ds_puts(s, " is not defined");
+        break;
+    case SW_P_IMAGE_CODEC_FEATURE:
+        ds_puts(s, "codec ");
+        ds_codec_name(s, v[0]);
+        ds_puts(s, " without the ");
+        ds_feature_name(s, v[1]);
+        ds_puts(s, " feature");
+        break;
+    case SW_P_IMAGE_JPEG_MASK:
+        ds_puts(s, "JPEG for the mask format ");
+        ds_format_name(s, v[0]);
+        ds_puts(s, " (masks are lossless)");
+        break;
+    case SW_P_IMAGE_JPEG_WIDTH:
+        ds_fmt(s, "JPEG width %lu above 4096", (unsigned long)v[0]);
+        break;
+    case SW_P_IMAGE_RAW_SIZE:
+        ds_fmt(s, "RAW encoded_size %lu != decoded_size %lu", (unsigned long)v[0],
+               (unsigned long)v[1]);
+        break;
+    case SW_P_IMAGE_DEFLATE_SMALL:
+        ds_fmt(s, "DEFLATE encoded_size %lu below 7", (unsigned long)v[0]);
+        break;
+    case SW_P_IMAGE_JPEG_SMALL:
+        ds_fmt(s, "JPEG encoded_size %lu below 136", (unsigned long)v[0]);
+        break;
+    case SW_P_IMAGE_MAX_ENCODED:
+        ds_fmt(s, "encoded_size %lu above max_encoded %lu", (unsigned long)v[0],
+               (unsigned long)v[1]);
+        break;
+    case SW_P_IMAGE_MAX_DECODED:
+        ds_puts(s, "decoded_cost ");
+        ds_wide(s, v[0], v[1]);
+        ds_fmt(s, " above max_decoded %lu", (unsigned long)v[2]);
+        break;
+    case SW_P_PLACEHOLDER_REASON:
+        ds_fmt(s, "placeholder reason %lu is not defined", (unsigned long)v[0]);
+        break;
+    case SW_P_PLACEHOLDER_EMPTY: ds_puts(s, "placeholder dest is empty"); break;
     case SW_P_IMAGE_EMPTY_CHUNK: ds_puts(s, "empty IMAGE_DATA chunk"); break;
     case SW_P_IMAGE_MASK_FEATURE:
         ds_puts(s, "format ");
@@ -751,22 +900,66 @@ static void ds_problem(ds *s, const sw_problem *p)
     case SW_P_IMPLICIT_NO_TABLE:
         ds_puts(s, "IMPLICIT needs a matched strike with an advance table");
         break;
-    case SW_P_IMAGE_TWICE:
-        ds_fmt(s, "image %lu registered twice without FREE_IMAGE", (unsigned long)v[0]);
-        break;
     case SW_P_CACHE_OVER:
-        ds_puts(s, "image cache over budget: ");
+        ds_puts(s, "image budget: ");
         ds_wide(s, v[0], v[1]);
-        ds_fmt(s, " > %lu: the client answers CACHE_OVERFLOW", (unsigned long)v[2]);
+        ds_puts(s, " + ");
+        ds_wide(s, v[2], v[3]);
+        ds_fmt(s, " > image_budget - decode_reserve %lu: the client refuses it with CACHE_OVERFLOW",
+               (unsigned long)v[4]);
+        break;
+    case SW_P_IMAGE_COUNT:
+        ds_fmt(s, "%lu images already registered (max_images %lu): the client refuses it with "
+               "CACHE_OVERFLOW", (unsigned long)v[0], (unsigned long)v[1]);
         break;
     case SW_P_DATA_UNREGISTERED:
-        ds_fmt(s, "IMAGE_DATA for unregistered image %lu", (unsigned long)v[0]);
+        ds_fmt(s, "IMAGE_DATA for image %lu, which was never registered", (unsigned long)v[0]);
+        break;
+    case SW_P_DATA_STALE:
+        ds_fmt(s, "IMAGE_DATA for image %lu, which is not registered (freed): the client ignores it",
+               (unsigned long)v[0]);
+        break;
+    case SW_P_DATA_REFUSED:
+        ds_fmt(s, "note: image %lu was refused: IMAGE_DATA ignored", (unsigned long)v[0]);
+        break;
+    case SW_P_DATA_COMPLETE:
+        ds_fmt(s, "IMAGE_DATA for image %lu, which is already complete", (unsigned long)v[0]);
+        break;
+    case SW_P_IMAGE_AVAILABLE:
+        ds_fmt(s, "image %lu complete: AVAILABLE", (unsigned long)v[0]);
+        break;
+    case SW_P_ZLIB_HEADER:
+        ds_fmt(s, "image %lu: ", (unsigned long)v[0]);
+        switch (v[1]) {
+        case SW_ZH_MISSING: ds_puts(s, "zlib header missing"); break;
+        case SW_ZH_CM: ds_fmt(s, "zlib CM is %lu, not 8", (unsigned long)v[2]); break;
+        case SW_ZH_CINFO: ds_fmt(s, "zlib CINFO is %lu, above 7", (unsigned long)v[2]); break;
+        case SW_ZH_FCHECK:
+            ds_puts(s, "zlib FCHECK does not make the header a multiple of 31");
+            break;
+        default: ds_puts(s, "zlib FDICT is set"); break;
+        }
+        break;
+    case SW_P_JPEG_STRUCTURE:
+        ds_fmt(s, "image %lu: ", (unsigned long)v[0]);
+        ds_jpeg_problem(s, v[1], v[2], v[3], v[4], v[5]);
+        break;
+    case SW_P_JPEG_VALID:
+        ds_fmt(s, "JPEG structure valid: %lu component(s), ", (unsigned long)v[1]);
+        if (v[1] == 1)
+            ds_puts(s, "grey");
+        else
+            ds_puts(s, v[2] == 1 && v[3] == 1 ? "YCbCr 4:4:4" : v[2] == 2 && v[3] == 1
+                    ? "YCbCr 4:2:2" : v[2] == 2 && v[3] == 2 ? "YCbCr 4:2:0" : "YCbCr ?");
+        break;
+    case SW_P_IMAGE_INCOMPLETE_END:
+        ds_fmt(s, "image %lu is incomplete at END_DOCUMENT", (unsigned long)v[0]);
         break;
     case SW_P_CHUNK_OFFSET:
         ds_fmt(s, "chunk offset %lu, expected %lu", (unsigned long)v[0], (unsigned long)v[1]);
         break;
     case SW_P_DATA_EXCEEDS:
-        ds_puts(s, "image data exceeds data_size (");
+        ds_puts(s, "image data exceeds encoded_size (");
         ds_wide(s, v[0], v[1]);
         ds_fmt(s, " > %lu)", (unsigned long)v[2]);
         break;
@@ -783,10 +976,26 @@ static void ds_problem(ds *s, const sw_problem *p)
                (unsigned long)v[1], (unsigned long)v[2]);
         break;
     case SW_P_FREE_UNKNOWN:
-        ds_fmt(s, "FREE_IMAGE for unknown image %lu", (unsigned long)v[0]);
+        ds_fmt(s, "FREE_IMAGE for image %lu, which was never registered", (unsigned long)v[0]);
+        break;
+    case SW_P_FREE_STALE:
+        ds_fmt(s, "FREE_IMAGE for image %lu, which is not registered (freed): the client ignores it",
+               (unsigned long)v[0]);
+        break;
+    case SW_P_FREE_REFUSED:
+        ds_fmt(s, "note: image %lu was refused: FREE_IMAGE ignored", (unsigned long)v[0]);
         break;
     case SW_P_DRAW_UNREGISTERED:
-        ds_fmt(s, "image %lu not registered: the client draws a placeholder", (unsigned long)v[0]);
+        ds_fmt(s, "image %lu is not registered: the client draws \"Image unavailable\"",
+               (unsigned long)v[0]);
+        break;
+    case SW_P_DRAW_REFUSED:
+        ds_fmt(s, "note: image %lu was refused: the client draws \"Image cache full\"",
+               (unsigned long)v[0]);
+        break;
+    case SW_P_DRAW_FAILED:
+        ds_fmt(s, "note: image %lu is FAILED: the client draws \"Image decoding failed\"",
+               (unsigned long)v[0]);
         break;
     case SW_P_DRAW_INCOMPLETE:
         ds_fmt(s, "image %lu drawn before all its data arrived", (unsigned long)v[0]);
@@ -816,7 +1025,7 @@ static void ds_problem(ds *s, const sw_problem *p)
         ds_puts(s, "dest size differs from the mask size (masks are never stretched)");
         break;
     case SW_P_MASK_MISSING:
-        ds_fmt(s, "mask %lu not held: nothing drawn", (unsigned long)v[0]);
+        ds_fmt(s, "note: mask %lu not held: nothing drawn", (unsigned long)v[0]);
         break;
     case SW_P_IMAGE_NOMEM:
         ds_fmt(s, "image %lu cannot be stored: the client answers OUT_OF_MEMORY",
@@ -955,12 +1164,16 @@ static void ds_tlv(ds *s, sw_u16 t, const sw_u8 *val, sw_u32 n)
         ds_puts(s, "]\n");
         break;
     case SW_TLV_LIMITS:
-        ds_fmt(s, "    max_message: %lu\n    image_cache: %lu\n",
-               (unsigned long)v.u.limits.max_message, (unsigned long)v.u.limits.image_cache);
+        ds_fmt(s, "    max_message: %lu\n", (unsigned long)v.u.limits.max_message);
         if (v.u.limits.document_budget)
             ds_fmt(s, "    document_budget: %lu\n", (unsigned long)v.u.limits.document_budget);
         else
             ds_puts(s, "    document_budget: none\n");
+        ds_fmt(s, "    max_images: %lu\n    image_budget: %lu\n    decode_reserve: %lu\n"
+               "    max_encoded: %lu\n    max_decoded: %lu\n",
+               (unsigned long)v.u.limits.max_images, (unsigned long)v.u.limits.image_budget,
+               (unsigned long)v.u.limits.decode_reserve, (unsigned long)v.u.limits.max_encoded,
+               (unsigned long)v.u.limits.max_decoded);
         break;
     case SW_TLV_FONT: {
         const sw_u8 *p = v.u.font.strikes;
@@ -1120,7 +1333,7 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
     case SW_OP_ERROR: {
         const sw_msg_error *e = &m->u.error;
         ds_fmt(s, "  code: %s (%u)\n  fatal: %s\n  subject: %lu\n",
-               (e->code >= 1 && e->code <= 11) ? ERROR_NAMES[e->code] : "UNKNOWN",
+               (e->code >= 1 && e->code <= 13) ? ERROR_NAMES[e->code] : "UNKNOWN",
                (unsigned)e->code, e->fatal ? "yes" : "no", (unsigned long)e->subject);
         ds_line_str(s, "message", &e->message, 0);
         break;
@@ -1175,6 +1388,18 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
         ds_puts(s, "\n");
         ds_line_rect(s, "dest", &m->u.draw_mask.dest);
         break;
+    case SW_OP_IMAGE_PLACEHOLDER: {
+        const sw_msg_placeholder *g = &m->u.placeholder;
+        ds_header(s, &g->h);
+        ds_line_rect(s, "dest", &g->dest);
+        if (g->reason >= 1 && g->reason <= 4)
+            ds_fmt(s, "  reason: %s\n", PH_REASONS[g->reason][0]);
+        else if (g->reason)
+            ds_fmt(s, "  reason: RESERVED(%u)\n", (unsigned)g->reason);
+        else
+            ds_puts(s, "  reason: INVALID(0)\n");
+        break;
+    }
     case SW_OP_INTERACTIVE_REGION: {
         const sw_msg_region *g = &m->u.region;
         ds_header(s, &g->h);
@@ -1230,7 +1455,10 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
         ds_fmt(s, "  image_id: %lu\n  width: %u\n  height: %u\n  format: ",
                (unsigned long)g->image_id, (unsigned)g->width, (unsigned)g->height);
         ds_format_name(s, g->format);
-        ds_fmt(s, "\n  data_size: %lu\n", (unsigned long)g->data_size);
+        ds_puts(s, "\n  codec: ");
+        ds_codec_name(s, g->codec);
+        ds_fmt(s, "\n  decoded_size: %lu\n  encoded_size: %lu\n", (unsigned long)g->decoded_size,
+               (unsigned long)g->encoded_size);
         break;
     }
     case SW_OP_IMAGE_DATA: {
@@ -1338,16 +1566,25 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
     default:
         break;
     }
-    if (m->op >= SW_OP_RECT && (m->op <= SW_OP_DRAW_MASK || m->op == SW_OP_SEMANTIC_TEXT))
+    if (m->op >= SW_OP_RECT
+        && (m->op <= SW_OP_IMAGE_PLACEHOLDER || m->op == SW_OP_SEMANTIC_TEXT))
         ds_fmt(s, "  cost: %lu\n", (unsigned long)m->cost);
     /* notes, as the reference checker adds them */
+    if (m->op == SW_OP_IMAGE_PLACEHOLDER && m->checked && m->u.placeholder.reason >= 1
+        && m->u.placeholder.reason <= 4)
+        ds_fmt(s, "  note: the client draws \"%s\"\n", PH_REASONS[m->u.placeholder.reason][1]);
     if (m->op == SW_OP_REGISTER_IMAGE && sw_resource_bpp(m->u.register_image.format)) {
         const sw_msg_register_image *g = &m->u.register_image;
-        sw_wide c = sw_image_data_size(g->width, g->height, g->format);
-        sw_wide c2 = sw_wide_add(c, 64);
-        ds_puts(s, "  cost: ");
-        ds_wide(s, c2.hi, c2.lo);
+        sw_wide c = sw_wide_add(sw_wide_from(g->encoded_size), 64);
+        ds_puts(s, "  encoded_cost: ");
+        ds_wide(s, c.hi, c.lo);
         ds_puts(s, "\n");
+        if (g->codec != SW_CODEC_RAW) {
+            c = sw_wide_add(sw_wide_from(g->decoded_size), 64);
+            ds_puts(s, "  decoded_cost: ");
+            ds_wide(s, c.hi, c.lo);
+            ds_puts(s, "\n");
+        }
     }
     if (m->op == SW_OP_TEXT && m->checked && (m->u.text.flags & 3) == 2) {
         unsigned long k;
@@ -1398,14 +1635,17 @@ static int rank(unsigned code)
 {
     switch (code) {
     case SW_P_RESERVED_BYTE: case SW_P_COLOR_RESERVED: case SW_P_BORDER_RESERVED:
-    case SW_P_TRAILING:
+    case SW_P_TRAILING: case SW_P_RESERVED_FIELD:
         return 0;                               /* found while decoding */
-    case SW_P_FONT_REDEFINED: case SW_P_IMAGE_TWICE:
+    case SW_P_FONT_REDEFINED:
     case SW_P_OBJECT_ID_TWICE: case SW_P_PARENT_NOT_LAYER:
         return 2;
     case SW_P_FONT_SIZE: case SW_P_FONT_DECORATION:
     case SW_P_IMAGE_ZERO_SIZE: case SW_P_IMAGE_NOT_SESSION_FORMAT: case SW_P_IMAGE_MASK_FEATURE:
     case SW_P_IMAGE_FORMAT_UNDEFINED: case SW_P_IMAGE_DATA_SIZE:
+    case SW_P_IMAGE_CODEC_UNDEFINED: case SW_P_IMAGE_CODEC_FEATURE: case SW_P_IMAGE_JPEG_MASK:
+    case SW_P_IMAGE_JPEG_WIDTH: case SW_P_IMAGE_RAW_SIZE: case SW_P_IMAGE_DEFLATE_SMALL:
+    case SW_P_IMAGE_JPEG_SMALL: case SW_P_IMAGE_MAX_ENCODED: case SW_P_IMAGE_MAX_DECODED:
     case SW_P_HEADER_FLAGS: case SW_P_PAINT_ORDER: case SW_P_NEGATIVE_RECT:
         return 3;
     case SW_P_FONT_UNDEFINED:
@@ -1416,6 +1656,7 @@ static int rank(unsigned code)
     case SW_P_REGION_HREF_KIND: case SW_P_REGION_HREF_LONG: case SW_P_LAYER_PARENT:
     case SW_P_LAYER_MODE: case SW_P_LAYER_FIXED_VALUES: case SW_P_LAYER_STICKY_FEATURE:
     case SW_P_SEMANTIC_FEATURE: case SW_P_SEMANTIC_FLAGS: case SW_P_MASK_DEST_RANGE:
+    case SW_P_PLACEHOLDER_REASON: case SW_P_PLACEHOLDER_EMPTY:
         return 5;
     case SW_P_VISUAL_UNKNOWN:
         return 6;
@@ -1436,6 +1677,19 @@ static int rank(unsigned code)
     }
 }
 
+/* Session reports that the reference checker prints as notes. */
+static int is_note(unsigned code)
+{
+    switch (code) {
+    case SW_P_MASK_MISSING: case SW_P_DATA_REFUSED: case SW_P_FREE_REFUSED:
+    case SW_P_DRAW_REFUSED: case SW_P_DRAW_FAILED: case SW_P_IMAGE_AVAILABLE:
+    case SW_P_JPEG_VALID:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 static void frame_problems(ctx *c)
 {
     size_t i, j;
@@ -1446,17 +1700,17 @@ static void frame_problems(ctx *c)
             c->frame.v[j] = c->frame.v[j - 1];
         c->frame.v[j] = t;
     }
-    /* a missing mask is a note of the reference checker, not a problem (9.9.2);
-       notes come before the problems */
+    /* notes of the reference checker are not problems; they come before the
+       problems */
     for (i = 0; i < c->frame.n; i++) {
-        if (c->frame.v[i].code != SW_P_MASK_MISSING)
+        if (!is_note(c->frame.v[i].code))
             continue;
-        ds_puts(&c->frames, "  note: ");
+        ds_puts(&c->frames, "  ");
         ds_problem(&c->frames, &c->frame.v[i]);
         ds_puts(&c->frames, "\n");
     }
     for (i = 0; i < c->frame.n; i++) {
-        if (c->frame.v[i].code == SW_P_MASK_MISSING)
+        if (is_note(c->frame.v[i].code))
             continue;
         ds_puts(&c->frames, "  !! ");
         ds_problem(&c->frames, &c->frame.v[i]);
@@ -1655,6 +1909,12 @@ static char *run_describe(runner *r, ctx *c, const unsigned char *data, unsigned
         ds_problem(&out, &c->stream.v[i]);
         ds_puts(&out, "\n");
     }
+    if (chk_lost) {
+        /* the checker's own storage, not the library's (production sinks
+           allocate the encoded block at registration, IMAGES.md 4.8) */
+        ds_fmt(&out, "!! checker sink: out of memory, data of %lu image(s) lost\n", chk_lost);
+        chk_lost = 0;
+    }
     ds_fmt(&out, "-- %lu frames, %lu problems\n", c->nframes,
            (unsigned long)(c->nproblems + c->stream.n));
     st = c->frames.oom || c->frame.oom || c->stream.oom || out.oom;
@@ -1757,7 +2017,8 @@ static int key_is(const char *p, const char *key, const char **val)
 int sw_meta_parse(const char *line, sw_params *p)
 {
     const char *s = line, *v, *e;
-    int s2c = 0;
+    int s2c = 0, have_a = 0, have_e = 0, have_d = 0;
+    unsigned long a = 0;
     sw_params_default(p);
     p->preamble = 0;
     p->strict = 0;
@@ -1781,6 +2042,15 @@ int sw_meta_parse(const char *line, sw_params *p)
             p->pixel_format = (sw_u8)parse_num(v, &e);
         } else if (key_is(s, "document_budget", &v)) {
             p->document_budget = (sw_u32)parse_num(v, &e);
+        } else if (key_is(s, "image_budget", &v)) {
+            a = parse_num(v, &e);
+            have_a = 1;
+        } else if (key_is(s, "max_encoded", &v)) {
+            p->max_encoded = (sw_u32)parse_num(v, &e);
+            have_e = 1;
+        } else if (key_is(s, "max_decoded", &v)) {
+            p->max_decoded = (sw_u32)parse_num(v, &e);
+            have_d = 1;
         } else if (key_is(s, "viewport", &v)) {
             p->viewport_width = (sw_u16)parse_num(v, &e);
         } else if (key_is(s, "features", &v)) {
@@ -1825,10 +2095,17 @@ int sw_meta_parse(const char *line, sw_params *p)
                 v = e + 1;
             }
         }
-        /* palette, image_cache and faces: session only (sw_meta_session) */
+        /* palette, the image budget and faces: session only (sw_meta_session) */
         while (*s && *s != ' ' && *s != '\t' && *s != '\n' && *s != '\r')
             s++;
     }
+    /* as the reference's Session: max_encoded and max_decoded default to
+       image_budget; with neither, they are not checked */
+    if (!have_e && have_a)
+        p->max_encoded = (sw_u32)a;
+    if (!have_d && have_a)
+        p->max_decoded = (sw_u32)a;
+    p->image_limits = (sw_u8)(have_a || have_e || have_d);
     return s2c;
 }
 
@@ -1847,14 +2124,113 @@ static size_t put32(unsigned char *b, size_t at, size_t cap, unsigned long v)
     return put16(b, at, cap, (v >> 16) & 0xFFFFUL);
 }
 
+/* The checker's sink (D-131): RAW data is checked as it arrives and not kept;
+ * DEFLATE and JPEG data is kept for the completion checks, in a buffer that
+ * grows with the data received (at most encoded_size), so a large declared
+ * size costs nothing until its data arrives. If growing fails, the data is
+ * lost and read() returns NULL (the session then ends the image FAILED). */
+
+typedef struct chk_img {
+    const sw_allocator *mem;
+    sw_u8 *buf;
+    sw_u32 cap, len;
+    int lost;
+} chk_img;
+
+static void *chk_create(void *user, const sw_allocator *mem, const sw_image_info *info)
+{
+    chk_img *h = (chk_img *)mem->alloc(mem->user, sizeof(chk_img));
+    (void)user;
+    (void)info;
+    if (!h)
+        return 0;
+    h->mem = mem;
+    h->buf = 0;
+    h->cap = h->len = 0;
+    h->lost = 0;
+    return h;
+}
+
+static void chk_write(void *user, void *image, const sw_image_info *info,
+                      sw_u32 offset, const sw_u8 *p, sw_u32 n)
+{
+    chk_img *h = (chk_img *)image;
+    (void)user;
+    if (info->codec == SW_CODEC_RAW || h->lost)
+        return;
+    if (offset + n > h->cap) {
+        sw_u32 cap = h->cap ? h->cap : 256;
+        sw_u8 *nb;
+        while (cap < offset + n)
+            cap = cap > 0x7FFFFFFFUL ? 0xFFFFFFFFUL : cap * 2;
+        if (cap > info->encoded_size)
+            cap = info->encoded_size;
+        nb = (sw_u8 *)h->mem->alloc(h->mem->user, (sw_size)cap);
+        if (!nb) {
+            if (h->buf)
+                h->mem->free(h->mem->user, h->buf, (sw_size)h->cap);
+            h->buf = 0;
+            h->cap = h->len = 0;
+            h->lost = 1;
+            chk_lost++;
+            return;
+        }
+        if (h->len)
+            memcpy(nb, h->buf, (size_t)h->len);
+        if (h->buf)
+            h->mem->free(h->mem->user, h->buf, (sw_size)h->cap);
+        h->buf = nb;
+        h->cap = cap;
+    }
+    memcpy(h->buf + offset, p, (size_t)n);
+    if (offset + n > h->len)
+        h->len = offset + n;
+}
+
+static const sw_u8 *chk_read(void *user, void *image, const sw_image_info *info,
+                             sw_u32 offset, sw_u32 *n)
+{
+    chk_img *h = (chk_img *)image;
+    (void)user;
+    (void)info;
+    if (h->lost || offset >= h->len) {
+        *n = 0;
+        return 0;
+    }
+    *n = h->len - offset;
+    return h->buf + offset;
+}
+
+static void chk_destroy(void *user, const sw_allocator *mem, void *image,
+                        const sw_image_info *info)
+{
+    chk_img *h = (chk_img *)image;
+    (void)user;
+    (void)info;
+    if (h->buf)
+        mem->free(mem->user, h->buf, (sw_size)h->cap);
+    mem->free(mem->user, h, sizeof(chk_img));
+}
+
+void sw_sink_check(sw_image_sink *s)
+{
+    s->create = chk_create;
+    s->write = chk_write;
+    s->read = chk_read;
+    s->destroy = chk_destroy;
+    s->user = 0;
+}
+
 int sw_meta_session(const char *line, sw_session_params *p, unsigned char *fonts, size_t cap)
 {
     const char *s = line, *v, *e;
     int s2c;
     sw_session_params_default(p);
     s2c = sw_meta_parse(line, &p->dec);
-    sw_sink_null(&p->sink);
+    sw_sink_check(&p->sink);
     p->keep_previous = 1;
+    p->budget_check = 0;
+    p->count_check = 0;
     if (strncmp(s, "#!", 2) == 0)
         s += 2;
     while (*s) {
@@ -1864,8 +2240,14 @@ int sw_meta_session(const char *line, sw_session_params *p, unsigned char *fonts
             break;
         if (key_is(s, "palette", &v)) {
             p->palette = (sw_u16)parse_num(v, &e);
-        } else if (key_is(s, "image_cache", &v)) {
-            p->image_cache = (sw_u32)parse_num(v, &e);
+        } else if (key_is(s, "image_budget", &v)) {
+            p->image_budget = (sw_u32)parse_num(v, &e);
+            p->budget_check = 1;
+        } else if (key_is(s, "decode_reserve", &v)) {
+            p->decode_reserve = (sw_u32)parse_num(v, &e);
+        } else if (key_is(s, "max_images", &v)) {
+            p->max_images = (sw_u16)parse_num(v, &e);
+            p->count_check = 1;
         } else if (key_is(s, "faces", &v)) {
             /* faces=1:scalable,2:13/16: FONT entries with strikes without
                advance tables, as the reference's Session.from_meta reads them */
@@ -1939,16 +2321,15 @@ static const char *const DEFERRED[][2] = {
     { "strike 0 needs a SCALABLE face", "" },
     { "strike ", " was not declared for face " },
     { "IMPLICIT needs a matched strike with an advance table", "" },
-    { "image ", " registered twice without FREE_IMAGE" },
-    { "image cache over budget: ", "" },
-    { "IMAGE_DATA for unregistered image ", "" },
+    { "image budget: ", "" },
+    { "", " images already registered (max_images " },
+    { "IMAGE_DATA for image ", "" },
+    { "FREE_IMAGE for image ", "" },
     { "chunk offset ", ", expected " },
-    { "image data exceeds data_size ", "" },
-    { "image ", ": padding not 0 in row " },
-    { "image ", ": PAL8 index " },
-    { "image ", ": RGB555 pixel " },
-    { "FREE_IMAGE for unknown image ", "" },
-    { "image ", " not registered: the client draws a placeholder" },
+    { "image data exceeds encoded_size ", "" },
+    { "image ", ": " },
+    { "image ", " is not registered: the client draws " },
+    { "image ", " is incomplete at END_DOCUMENT" },
     { "image ", " drawn before all its data arrived" },
     { "dest size differs from the image size without IMAGE_STRETCH", "" },
     { "object_id ", " used twice" },
@@ -1962,12 +2343,26 @@ static const char *const DEFERRED[][2] = {
 
 /* A note of the session's image table (9.9.2): not a problem, so it is removed
    without changing the problem count. */
+static int has_prefix(const char *line, size_t len, const char *pre)
+{
+    size_t pl = strlen(pre);
+    return len >= pl && strncmp(line, pre, pl) == 0;
+}
+
+static int has_suffix(const char *line, size_t len, const char *suf)
+{
+    size_t sl = strlen(suf);
+    return len >= sl && strncmp(line + len - sl, suf, sl) == 0;
+}
+
 static int is_deferred_note(const char *line, size_t len)
 {
-    static const char pre[] = "  note: mask ", suf[] = " not held: nothing drawn";
-    size_t pl = sizeof(pre) - 1, sl = sizeof(suf) - 1;
-    return len >= pl + sl && strncmp(line, pre, pl) == 0
-           && strncmp(line + len - sl, suf, sl) == 0;
+    return (has_prefix(line, len, "  note: mask ") && has_suffix(line, len, " not held: nothing drawn"))
+           || has_prefix(line, len, "  note: image ")         /* refused, FAILED */
+           || has_prefix(line, len, "  note: mask ")
+           || (has_prefix(line, len, "  image ") && has_suffix(line, len, " complete: AVAILABLE"))
+           || has_prefix(line, len, "  JPEG structure valid: ")
+           || has_prefix(line, len, "  decoded: ");
 }
 
 static int is_deferred(const char *line, size_t len)
@@ -2039,6 +2434,7 @@ unsigned long sw_fuzz_params(const unsigned char hdr[2], sw_params *p)
     sw_params_default(p);
     meta_ndl = 0;
     p->max_message = 4096UL;
+    p->image_limits = 0;
     p->preamble = (sw_u8)(c & 1);
     p->strict = 0;
     p->charset = (sw_u16)(((c >> 1) & 7) % 6 + 1);
@@ -2046,10 +2442,12 @@ unsigned long sw_fuzz_params(const unsigned char hdr[2], sw_params *p)
     if (fs == 1)
         p->features = (sw_u16)(SW_FEATURE_BIT(1) | SW_FEATURE_BIT(2));
     else if (fs == 2) {
-        /* every implemented feature: 1-5 and 7-10 */
+        /* every implemented feature: 1-5 and 7-12 */
         p->features = (sw_u16)(0x1F | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS)
                                | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION)
-                               | SW_FEATURE_BIT(SW_FEAT_MASKS) | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP));
+                               | SW_FEATURE_BIT(SW_FEAT_MASKS) | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP)
+                               | SW_FEATURE_BIT(SW_FEAT_IMAGE_DEFLATE)
+                               | SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG));
     }
     else if (fs == 3)
         p->features = (sw_u16)SW_FEATURE_BIT(3);
@@ -2068,8 +2466,15 @@ int sw_fuzz_session(const unsigned char hdr[2], sw_session_params *sp, unsigned 
     sw_fuzz_params(hdr, &p);
     sw_meta_session(c & 0x10 ? "faces=1:scalable,2:13/16" : "", sp, fonts, cap);
     sp->dec = p;
-    if (c & 0x40)
-        sp->image_cache = 4096;
+    if (c & 0x40) {
+        /* A 4096, R 0; max_encoded and max_decoded default to A; 16 images */
+        sp->image_budget = 4096;
+        sp->budget_check = 1;
+        sp->max_images = 16;
+        sp->count_check = 1;
+        sp->dec.max_encoded = sp->dec.max_decoded = 4096;
+        sp->dec.image_limits = 1;
+    }
     if (c & 0x20)
         sp->palette = 16;
     return 1;

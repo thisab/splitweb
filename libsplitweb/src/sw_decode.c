@@ -32,6 +32,9 @@ void sw_params_default(sw_params *p)
     p->features = 0;
     p->offered = SW_OFFERED_ANY;
     p->document_budget = 0;
+    p->max_encoded = 0xFFFFFFFFUL;
+    p->max_decoded = 0xFFFFFFFFUL;
+    p->image_limits = 1;
     p->viewport_width = 0;
     p->reserve = 0;
     p->on_problem = 0;
@@ -78,6 +81,7 @@ static sw_u8 sw_severity(sw_u16 code, const sw_u32 *v)
 
 static void sw_emit(sw_decoder *d, const sw_problem *p)
 {
+    d->frame_problems++;
     if (p->severity == SW_SEV_VIOLATION && !d->frame_violation) {
         d->frame_violation = 1;
         d->first_violation = p->code;
@@ -224,7 +228,7 @@ static int sw_is_s2c(sw_u16 op)
     case SW_OP_DEFINE_FONT: case SW_OP_REGISTER_IMAGE: case SW_OP_IMAGE_DATA: case SW_OP_FREE_IMAGE:
     case SW_OP_SEMANTIC_TEXT:
     case SW_OP_DOWNLOAD_OFFER: case SW_OP_DOWNLOAD_DATA: case SW_OP_DOWNLOAD_END:
-    case SW_OP_SCROLL_TO: case SW_OP_DRAW_MASK:
+    case SW_OP_SCROLL_TO: case SW_OP_DRAW_MASK: case SW_OP_IMAGE_PLACEHOLDER:
         return 1;
     default:
         return 0;
@@ -251,7 +255,7 @@ static sw_u16 sw_feature_of(sw_u16 op)
 
 static int sw_is_object(sw_u16 op)
 {
-    return (op >= SW_OP_RECT && op <= SW_OP_DRAW_MASK) || op == SW_OP_SEMANTIC_TEXT;
+    return (op >= SW_OP_RECT && op <= SW_OP_IMAGE_PLACEHOLDER) || op == SW_OP_SEMANTIC_TEXT;
 }
 
 /* -------------------------------------------------------------- decoding */
@@ -270,6 +274,12 @@ static void sw_rd_res8(sw_decoder *d, sw_rd *r)
 {
     if (sw_rd_u8(r) && !r->bad)
         sw_queue(d, SW_P_RESERVED_BYTE, 0);
+}
+
+static void sw_rd_res16(sw_decoder *d, sw_rd *r)
+{
+    if (sw_rd_u16(r) && !r->bad)
+        sw_queue(d, SW_P_RESERVED_FIELD, 0);
 }
 
 static void sw_rd_rect(sw_rd *r, sw_rect *x)
@@ -411,6 +421,12 @@ static int sw_decode_payload(sw_decoder *d, const sw_u8 *p, sw_u32 len, sw_probl
         sw_rd_color(d, &r, &m->u.draw_mask.color);
         sw_rd_rect(&r, &m->u.draw_mask.dest);
         break;
+    case SW_OP_IMAGE_PLACEHOLDER:
+        sw_rd_header(&r, &m->u.placeholder.h);
+        sw_rd_rect(&r, &m->u.placeholder.dest);
+        m->u.placeholder.reason = sw_rd_u8(&r);
+        sw_rd_res8(d, &r);
+        break;
     case SW_OP_INTERACTIVE_REGION: {
         sw_msg_region *g = &m->u.region;
         sw_rd_header(&r, &g->h);
@@ -447,8 +463,11 @@ static int sw_decode_payload(sw_decoder *d, const sw_u8 *p, sw_u32 len, sw_probl
         g->width = sw_rd_u16(&r);
         g->height = sw_rd_u16(&r);
         g->format = sw_rd_u8(&r);
-        sw_rd_res8(d, &r);
-        g->data_size = sw_rd_u32(&r);
+        g->codec = sw_rd_u8(&r);
+        sw_rd_res16(d, &r);
+        g->decoded_size = sw_rd_u32(&r);
+        g->encoded_size = sw_rd_u32(&r);
+        g->invalid = 0;
         break;
     }
     case SW_OP_FREE_IMAGE:
@@ -628,11 +647,12 @@ static void sw_check_hello_ack(sw_decoder *d)
 static void sw_check_error(sw_decoder *d)
 {
     const sw_msg_error *e = &d->msg.u.error;
-    if (e->code >= 1 && e->code <= 11) {
+    if (e->code >= 1 && e->code <= 13) {
         sw_u8 expect = (sw_u8)(e->code == 1 || e->code == 2 || e->code == 3
                                || e->code == 6 || e->code == 9);
         if (e->code == SW_ERR_CACHE_OVERFLOW || e->code == SW_ERR_DOCUMENT_OVERFLOW
-            || e->code == SW_ERR_OUT_OF_MEMORY)
+            || e->code == SW_ERR_OUT_OF_MEMORY || e->code == SW_ERR_DECODE_FAILED
+            || e->code == SW_ERR_DECODE_NO_MEMORY)
             FRAME_P1(d, SW_P_ERROR_SENDER, e->code);
         if (e->fatal <= 1 && e->fatal != expect)
             FRAME_P2(d, SW_P_ERROR_FATAL_MISMATCH, e->code, expect);
@@ -713,12 +733,19 @@ static void sw_check_end(sw_decoder *d)
     d->completed_revision = d->doc_revision;
 }
 
+/* 9.4.2 step 1, in the reference's order. Every failure is a violation and
+ * marks the registration invalid, so the session never refuses it (9.4.2). */
 static void sw_check_register_image(sw_decoder *d)
 {
-    const sw_msg_register_image *g = &d->msg.u.register_image;
-    sw_wide want;
+    sw_msg_register_image *g = &d->msg.u.register_image;
+    sw_u32 n0 = d->frame_problems;
+    sw_wide want, dcost;
     if (g->image_id == 0)
         FRAME_P(d, SW_P_IMAGE_ID_ZERO);
+    else if (g->image_id <= d->image_highest)
+        FRAME_P2(d, SW_P_IMAGE_ID_NOT_ABOVE, g->image_id, d->image_highest);
+    if (g->image_id > d->image_highest)
+        d->image_highest = g->image_id;
     if (g->width == 0 || g->height == 0)
         FRAME_P(d, SW_P_IMAGE_ZERO_SIZE);
     if (sw_format_is_mask(g->format)) {
@@ -731,11 +758,39 @@ static void sw_check_register_image(sw_decoder *d)
     }
     if (!sw_resource_bpp(g->format)) {
         FRAME_P1(d, SW_P_IMAGE_FORMAT_UNDEFINED, g->format);
+        g->invalid = 1;
         return;
     }
+    if (g->codec > SW_CODEC_JPEG) {
+        FRAME_P1(d, SW_P_IMAGE_CODEC_UNDEFINED, g->codec);       /* 4.4 */
+    } else {
+        sw_u16 feat = g->codec == SW_CODEC_DEFLATE ? SW_FEAT_IMAGE_DEFLATE
+                    : g->codec == SW_CODEC_JPEG ? SW_FEAT_IMAGE_JPEG : 0;
+        if (feat && !(d->features & SW_FEATURE_BIT(feat)))
+            FRAME_P2(d, SW_P_IMAGE_CODEC_FEATURE, g->codec, feat);
+        if (g->codec == SW_CODEC_JPEG && sw_format_is_mask(g->format))
+            FRAME_P1(d, SW_P_IMAGE_JPEG_MASK, g->format);
+        if (g->codec == SW_CODEC_JPEG && g->width > SW_JPEG_MAX_WIDTH)
+            FRAME_P1(d, SW_P_IMAGE_JPEG_WIDTH, g->width);
+    }
     want = sw_image_data_size(g->width, g->height, g->format);
-    if (sw_wide_cmp(want, sw_wide_from(g->data_size)) != 0)
-        sw_report(d, SW_SCOPE_FRAME, SW_P_IMAGE_DATA_SIZE, g->data_size, want.hi, want.lo, 0);
+    if (sw_wide_cmp(want, sw_wide_from(g->decoded_size)) != 0)
+        sw_report(d, SW_SCOPE_FRAME, SW_P_IMAGE_DATA_SIZE, g->decoded_size, want.hi, want.lo, 0);
+    if (g->codec == SW_CODEC_RAW && g->encoded_size != g->decoded_size)
+        FRAME_P2(d, SW_P_IMAGE_RAW_SIZE, g->encoded_size, g->decoded_size);
+    if (g->codec == SW_CODEC_DEFLATE && g->encoded_size < SW_DEFLATE_MIN_SIZE)
+        FRAME_P1(d, SW_P_IMAGE_DEFLATE_SMALL, g->encoded_size);
+    if (g->codec == SW_CODEC_JPEG && g->encoded_size < SW_JPEG_MIN_SIZE)
+        FRAME_P1(d, SW_P_IMAGE_JPEG_SMALL, g->encoded_size);
+    if (d->prm.image_limits && g->encoded_size > d->prm.max_encoded)
+        FRAME_P2(d, SW_P_IMAGE_MAX_ENCODED, g->encoded_size, d->prm.max_encoded);
+    dcost = sw_wide_add(sw_wide_from(g->decoded_size), 64);
+    if (g->codec != SW_CODEC_RAW && d->prm.image_limits
+        && sw_wide_cmp(dcost, sw_wide_from(d->prm.max_decoded)) > 0)
+        sw_report(d, SW_SCOPE_FRAME, SW_P_IMAGE_MAX_DECODED, dcost.hi, dcost.lo,
+                  d->prm.max_decoded, 0);
+    if (d->frame_problems != n0)
+        g->invalid = 1;
 }
 
 static void sw_check_negative(sw_decoder *d, const sw_rect *r, sw_u32 field)
@@ -754,6 +809,7 @@ static void sw_check_object(sw_decoder *d)
     case SW_OP_TEXT: h = &m->u.text.h; break;
     case SW_OP_DRAW_IMAGE: h = &m->u.draw_image.h; break;
     case SW_OP_DRAW_MASK: h = &m->u.draw_mask.h; break;
+    case SW_OP_IMAGE_PLACEHOLDER: h = &m->u.placeholder.h; break;
     case SW_OP_INTERACTIVE_REGION: h = &m->u.region.h; break;
     case SW_OP_LAYER: h = &m->u.layer.h; break;
     default: h = &m->u.semantic.h; break;
@@ -813,6 +869,16 @@ static void sw_check_object(sw_decoder *d)
         sw_check_negative(d, r, SW_FIELD_DEST);
         if (!sw_add_i32(r->x, r->w, &sum) || !sw_add_i32(r->y, r->h, &sum))
             FRAME_P(d, SW_P_MASK_DEST_RANGE);
+        break;
+    }
+    case SW_OP_IMAGE_PLACEHOLDER: {
+        /* 9.10.1 */
+        const sw_msg_placeholder *g = &m->u.placeholder;
+        sw_check_negative(d, &g->dest, SW_FIELD_DEST);
+        if (g->reason < SW_PH_TOO_LARGE || g->reason > SW_PH_DECODING_FAILED)
+            FRAME_P1(d, SW_P_PLACEHOLDER_REASON, g->reason);
+        if (g->dest.w <= 0 || g->dest.h <= 0)
+            FRAME_P(d, SW_P_PLACEHOLDER_EMPTY);
         break;
     }
     case SW_OP_INTERACTIVE_REGION: {

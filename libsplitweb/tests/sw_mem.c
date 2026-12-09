@@ -168,7 +168,7 @@ static int run(const profile *pf, const char *path, unsigned long recv, int prea
        its byte cap holds at about 1.25 bytes per unit */
     p.dec.document_budget = pf->doc_kib * 1024UL / 5UL * 4UL;
     p.dec.viewport_width = 800;
-    p.image_cache = pf->cache_kib * 1024UL;
+    p.image_budget = pf->cache_kib * 1024UL;    /* A; R = 0 (RAW images only) */
     p.max_images = (sw_u16)pf->max_images;
     p.doc_bytes_max = pf->doc_kib * 1024UL;
     p.keep_previous = pf->keep_previous;

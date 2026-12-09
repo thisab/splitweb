@@ -277,6 +277,11 @@ int sw_doc_store(sw_session *s, sw_doc *d, const sw_message *m, sw_u16 layer)
         type = SW_REC_MASK;
         body = (sw_u32)sizeof(sw_rec_mask);
         break;
+    case SW_OP_IMAGE_PLACEHOLDER:
+        h = &m->u.placeholder.h;
+        type = SW_REC_PLACEHOLDER;
+        body = (sw_u32)sizeof(sw_rec_placeholder);
+        break;
     case SW_OP_INTERACTIVE_REGION:
         h = &m->u.region.h;
         type = SW_REC_REGION;
@@ -364,6 +369,13 @@ int sw_doc_store(sw_session *s, sw_doc *d, const sw_message *m, sw_u16 layer)
         b->dest = m->u.draw_mask.dest;
         PUT_RGB(b, m->u.draw_mask.color);
         b->pad = 0;
+        break;
+    }
+    case SW_REC_PLACEHOLDER: {
+        sw_rec_placeholder *b = (sw_rec_placeholder *)q;
+        b->dest = m->u.placeholder.dest;
+        b->reason = m->u.placeholder.reason;
+        b->pad[0] = b->pad[1] = b->pad[2] = 0;
         break;
     }
     case SW_REC_REGION: {
