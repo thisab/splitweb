@@ -2176,6 +2176,24 @@ static void run(char *line)
         log_line("hovertext: %s", shown);
         if (!strstr(shown, p))
             fail("hovertext: the status strip does not show the expected text");
+    } else if (!lstrcmpA(cmd, "title") || !lstrcmpA(cmd, "notitle")) {
+        /* the window title must (title) or must not (notitle) contain TEXT */
+        static char shown[300];
+        int want = !lstrcmpA(cmd, "title");
+        GetWindowTextA(G.frame, shown, sizeof(shown));
+        log_line("%s: %s", cmd, shown);
+        if ((strstr(shown, p) != 0) != want)
+            fail(want ? "title: the window title does not show the expected text"
+                      : "notitle: the window title shows a text it must not");
+    } else if (!lstrcmpA(cmd, "indicator")) {
+        /* the connection indicator shows TEXT, or nothing for "none" */
+        static char shown[64];
+        int none = !lstrcmpA(p, "none");
+        GetWindowTextA(G.conn, shown, sizeof(shown));
+        log_line("indicator: \"%s\", %s", shown, IsWindowVisible(G.conn) ? "visible" : "hidden");
+        if (none ? (shown[0] || IsWindowVisible(G.conn))
+                 : (lstrcmpA(shown, p) || !IsWindowVisible(G.conn)))
+            fail("indicator: not as expected");
     } else if (!lstrcmpA(cmd, "status")) {
         /* the status strip must contain TEXT */
         if (!strstr(G.status_text, p))

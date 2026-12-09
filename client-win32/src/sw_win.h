@@ -12,7 +12,7 @@
 #include "mask.h"
 
 #define SWW_NAME    "Splitweb"
-#define SWW_VERSION "0.3-M2"
+#define SWW_VERSION "0.3-B"
 
 #define WM_APP_FEED   (WM_APP + 1)   /* read and decode the next piece of input */
 #define WM_APP_SCRIPT (WM_APP + 2)   /* run the next test-script command */
@@ -46,6 +46,7 @@
 #define ID_ADDR     105
 #define ID_GO       106
 #define ID_STATUS   107
+#define ID_CONN     108   /* the connection indicator */
 #define ID_NEXTDOC  120   /* local fixtures: next document of the stream */
 #define ID_FOCUS    121   /* focus the address bar */
 #define ID_SETTINGS 122   /* Settings, Connection... */
@@ -87,7 +88,7 @@ typedef struct sww_transport {
 
 typedef struct sww_app {
     HINSTANCE inst;
-    HWND frame, view, addr, status, back, fwd, reload, stop, go;
+    HWND frame, view, addr, status, conn, back, fwd, reload, stop, go;
     HFONT ui_font;
     int ui_h, bar_h, status_h;
     HACCEL acc;
@@ -248,6 +249,7 @@ void net_transport_closed(const char *why);
 /* main.c */
 void sww_status(const char *fmt, ...);
 void sww_title(void);
+void sww_indicator(void);
 void sww_set_address(const char *url);
 int sww_navigate(const char *url);
 void sww_nav_buttons(void);

@@ -12,6 +12,7 @@
  * work (D-086). Nothing here blocks. */
 #include <string.h>
 #include <winsock.h>
+#include "uitext.h"
 #include "sw_win.h"
 #include "cfgcheck.h"
 
@@ -553,6 +554,11 @@ static void send_hello(void)
     log_line("network: protocol %u.%u; HELLO, viewport %ux%u, %s, max_message %lu, image_cache %lu, document_budget %lu, %d faces, features 0x%x",
              (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR, (unsigned)hello_w, (unsigned)hello_h, pal8 ? (ident ? "PAL8 (identity palette)" : "PAL8 (stand-in palette)") : "RGB555",
              G.prof->max_message, G.prof->cache_kib * 1024UL, doc_budget_units(), G.faces, (unsigned)offer);
+    {
+        char names[160];
+        ui_features(names, sizeof(names), (unsigned long)offer);
+        log_line("network: features offered: %s (renderer supports masks: %d)", names, mask_caps());
+    }
     out_end(&w, "HELLO");
 }
 
@@ -748,6 +754,11 @@ void net_ready(sw_u32 max_message, sw_u16 ping_interval)
     peer_max = max_message;
     ping_ms = (unsigned long)ping_interval * 1000UL;
     t_recv = GetTickCount();
+    {
+        char names[160];
+        ui_features(names, sizeof(names), (unsigned long)G.s->dec.features);
+        log_line("network: HELLO_ACK, features enabled: %s", names);
+    }
     sww_status("Connected to %s:%u (%s).", G.server, (unsigned)G.port, G.tr->name);
     sww_title();
     sww_nav_buttons();

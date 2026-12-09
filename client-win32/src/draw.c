@@ -181,6 +181,7 @@ int draw_init(void)
     screen = GetDC(NULL);
     pal_init(screen, G.memdc, 0);
     ReleaseDC(NULL, screen);
+    mask_log_caps(pal_active() ? "after drawing setup, palette active" : "after drawing setup");
     log_line("drawing: screen %dx%d at %d bits, band %dx%d (%lu bytes, cap %lu), %s",
              GetSystemMetrics(SM_CXSCREEN), sh, G.bpp, G.band_w, G.band_h,
              (unsigned long)G.band_h * bytes, G.draw_cap,

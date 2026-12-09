@@ -125,8 +125,7 @@ int mask_init(HDC screen)
             sbm_old = (HBITMAP)SelectObject(sdc, sbm);
         }
     }
-    log_line("masks: %d bits per pixel%s, band format %s, offered: %s", bits, pal8 ? " (palette)" : "",
-             mp_name(kind), mask_caps() == 3 ? "MASKS, MASKS_2BPP" : mask_caps() ? "MASKS" : "none");
+    log_line("masks: %d bits per pixel%s, band format %s", bits, pal8 ? " (palette)" : "", mp_name(kind));
     return kind;
 }
 
@@ -182,6 +181,17 @@ int mask_caps(void)
     if (pal8 && pal_active())
         return MASK_CAP_1BPP;
     return 0;
+}
+
+/* What the renderer can draw now, once the palette is set up (the palette
+   path needs it): logged after drawing's initialization and after a palette
+   change. Offered (HELLO) and enabled (HELLO_ACK) features are net.c's. */
+void mask_log_caps(const char *when)
+{
+    int c = mask_caps();
+    log_line("masks: renderer supports %s (%s%s)",
+             (c & MASK_CAP_2BPP) ? "MASKS, MASKS_2BPP" : (c & MASK_CAP_1BPP) ? "MASKS" : "none", when,
+             forced >= 0 ? ", forced by test" : "");
 }
 
 int mask_session_ok(unsigned long features, int caps)

@@ -21,6 +21,7 @@
 #include <stdarg.h>
 #include "sw_win.h"
 #include "pal.h"
+#include "uitext.h"
 
 sww_app G;
 
@@ -47,28 +48,38 @@ void sww_status(const char *fmt, ...)
 
 void sww_title(void)
 {
-    char t[300], name[201];
+    char t[UI_TITLE_MAX], name[UI_NAME_MAX + 1];
     const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
-    const char *src = G.url;
-    int n;
-    if (d && d->title_len)
-        src = (const char *)d->title;
-    n = (src == G.url) ? lstrlenA(G.url) : (int)d->title_len;
-    if (n > 200)
-        n = 200;
-    memcpy(name, src, (size_t)n);
-    name[n] = 0;
-    if (G.net && d)
-        wsprintfA(t, "[DEVELOPMENT PLAINTEXT] %s - %s", name, SWW_NAME);
-    else if (G.net)
-        wsprintfA(t, "%s %s (development plaintext, not encrypted)", SWW_NAME, SWW_VERSION);
+    int mode;
+    /* the shown document's own title or URL: never the previous page's
+       address, whatever the order of the updates of G.url */
+    ui_page_name(name, d ? (const char *)d->title : 0, d ? (unsigned)d->title_len : 0,
+                 d ? (const char *)d->url : 0, d ? (unsigned)d->url_len : 0, G.url);
+    if (G.net)
+        mode = d ? UI_NET_PAGE : UI_NET_IDLE;
     else if (G.net_refused)
-        wsprintfA(t, "%s %s (no connection: see Settings, Connection)", SWW_NAME, SWW_VERSION);
-    else if (G.file_name[0])
-        wsprintfA(t, "[LOCAL FIXTURE] %s - %s", name, SWW_NAME);
+        mode = UI_REFUSED;
     else
-        wsprintfA(t, "%s %s (local fixture mode)", SWW_NAME, SWW_VERSION);
+        mode = G.file_name[0] ? UI_FIXTURE_PAGE : UI_FIXTURE_IDLE;
+    ui_title(t, mode, name, SWW_NAME, SWW_VERSION);
     SetWindowTextA(G.frame, t);
+    sww_indicator();
+}
+
+/* The permanent connection indicator, beside the status strip: the Splitweb
+   transport's, not the website's; messages and link texts never replace it. */
+void sww_indicator(void)
+{
+    const char *s = ui_indicator(G.net && !G.net_refused);
+    char now[64];
+    if (!G.conn)
+        return;
+    GetWindowTextA(G.conn, now, sizeof(now));
+    if (lstrcmpA(now, s)) {
+        SetWindowTextA(G.conn, s);
+        sww_layout();
+        log_line("indicator: %s", s[0] ? s : "(none)");
+    }
 }
 
 void sww_set_address(const char *url)
@@ -331,7 +342,23 @@ void sww_layout(void)
     MoveWindow(G.go, cw - wgo - 4, y, wgo, h, TRUE);
     MoveWindow(G.view, 0, G.bar_h, cw, ch - G.bar_h - G.status_h > 1 ? ch - G.bar_h - G.status_h : 1,
                TRUE);
-    MoveWindow(G.status, 4, ch - G.status_h + 2, cw - 8, G.status_h - 4, TRUE);
+    {
+        char ind[64];
+        int iw = 0;
+        if (G.conn)
+            GetWindowTextA(G.conn, ind, sizeof(ind));
+        else
+            ind[0] = 0;
+        if (ind[0])
+            iw = text_width(ind) + 12;
+        if (iw > cw / 2)
+            iw = cw / 2;
+        MoveWindow(G.status, 4, ch - G.status_h + 2, cw - 8 - (iw ? iw + 4 : 0), G.status_h - 4, TRUE);
+        if (G.conn) {
+            MoveWindow(G.conn, cw - 4 - iw, ch - G.status_h + 1, iw, G.status_h - 2, TRUE);
+            ShowWindow(G.conn, iw ? SW_SHOWNA : SW_HIDE);
+        }
+    }
 }
 
 static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -354,7 +381,11 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
                                  WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | WS_CLIPSIBLINGS,
                                  0, 0, 10, 10, h, NULL, G.inst, NULL);
         G.status = control("STATIC", "", SS_LEFTNOWORDWRAP | SS_NOPREFIX, ID_STATUS);
-        if (!G.back || !G.addr || !G.view || !G.status)
+        G.conn = CreateWindowExA(WS_EX_STATICEDGE, "STATIC", "", WS_CHILD | SS_CENTER | SS_NOPREFIX,
+                                 0, 0, 10, 10, h, (HMENU)ID_CONN, G.inst, NULL);
+        if (G.conn)
+            SendMessageA(G.conn, WM_SETFONT, (WPARAM)G.ui_font, 0);
+        if (!G.back || !G.addr || !G.view || !G.status || !G.conn)
             return -1;
         return 0;
     case WM_SIZE:

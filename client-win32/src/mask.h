@@ -58,6 +58,7 @@ void mask_free(void);
 HBITMAP mask_band_create(HDC screen, int w, int h, mp_u8 **bits, long *stride);
 int mask_kind(void);
 /* MASK_CAP_* the renderer supports now. */
+void mask_log_caps(const char *when);
 int mask_caps(void);
 /* 1 if a session with these enabled features (SW_FEATURE_BIT) can be drawn
  * by a renderer with caps; 0 means reconnect (6.5): a client never draws

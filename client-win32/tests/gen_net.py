@@ -57,6 +57,13 @@ Writes, next to the fixtures of gen_scenes.py:
 - NH2.TXT   NH with the built-in hand, the fallback for Windows 95 (which has no
             system hand), forced where the system has one;
 - NK2.TXT   a new start with the INI file NK saved (collect it): the settings persist.
+- NT.TXT    checkpoint B, against the browsing server and its test origin (as NR): the
+            window title follows the shown document through navigation, an empty
+            document title (its URL), redirects (the effective URL), the site's error
+            page, the server's error page, Back, Forward and Reload, and never keeps
+            the previous page's address; the "Unencrypted connection" indicator stays
+            while status messages change, and goes in local fixture mode (the
+            Settings step rewrites the INI file of the job's directory);
 - NR.TXT    milestone 2 phase 1, against the browsing server (server/browse.py): the
             local test pages of server/tests/pages on the server's test origin
             (--pages, default 127.0.0.1:8097, as seen from the server), then Hacker News
@@ -446,7 +453,28 @@ def main():
            f"size {VW + 160} {VH + 100}", "wait 120", "mem resized", "shot R6.BMP", "compare",
            f"size {VW} {VH}", "wait 120", "mem end", "netstats", "disconnect", "mem closed", "quit"]
 
-    for name, lines in (("N01.TXT", n01), ("NF.TXT", nf), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
+    pg = f"http://{a.pages}"
+    ind = "indicator Unencrypted connection"
+    nt = ["info", f"size {VW} {VH}", "mem start", "netstate idle", ind, "notitle PLAINTEXT",
+          f"type {pg}/links.html", "wait 120", "netstate ready", "title Splitweb test: links - Splitweb",
+          ind,
+          f"type {pg}/almostempty.html", "wait 120", f"title {pg}/almostempty.html - Splitweb",
+          "notitle links", ind,
+          f"type {pg}/redirect?to=/text.html", "wait 120", "title Splitweb test: text - Splitweb",
+          f"address {pg}/text.html", "notitle almostempty", "notitle redirect",
+          f"type {pg}/redirect?to=/almostempty.html", "wait 120",
+          f"title {pg}/almostempty.html - Splitweb", f"address {pg}/almostempty.html", "notitle redirect",
+          "notitle text",
+          f"type {pg}/status/404", "wait 120", "title status 404 - Splitweb", "notitle almostempty",
+          "type http://127.0.0.1:8099/", "wait 120", "title could not be loaded", "notitle status 404", ind,
+          "back", "wait 120", "title status 404 - Splitweb", "notitle could not be loaded",
+          "back", "wait 120", f"title {pg}/almostempty.html - Splitweb", "notitle status 404",
+          "forward", "wait 120", "title status 404 - Splitweb", "notitle almostempty",
+          "reload", "wait 120", "title status 404 - Splitweb", ind,
+          "mem end", "netstats", "disconnect", "netstate idle", ind,
+          "settings ok none - - -", "indicator none", "notitle PLAINTEXT", "mem closed", "quit"]
+
+    for name, lines in (("N01.TXT", n01), ("NT.TXT", nt), ("NF.TXT", nf), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
                         ("NB.TXT", nb), ("NC.TXT", nc), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_), ("NH.TXT", nh),
                         ("NH2.TXT", nh[:1] + ["linkcursor builtin"] + nh[1:])):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")

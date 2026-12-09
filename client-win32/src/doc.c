@@ -512,13 +512,13 @@ static void after_input(void)
         t_shown = GetTickCount();
         G.s->changed = 0;
         view_document_changed();
-        sww_title();
         doc_url(u);
         if (u[0]) {
             if (G.net)
                 lstrcpyA(G.url, u);    /* the effective URL, as the server says */
             sww_set_address(u);
         }
+        sww_title();                   /* after G.url: never the previous address */
     }
     sww_nav_buttons();
 }
