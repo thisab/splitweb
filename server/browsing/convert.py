@@ -77,6 +77,23 @@ SCREENSHOT_MAX_HEIGHT = 16000     # px of the page captured for images
 WHITE = (255, 255, 255)
 MAP_FONTS_BUDGET_MS = 5000   # reading the page's fonts (MAP_FONTS_JS), at most
 FONTS_READY_MS = 2500        # document.fonts.ready, at most
+# The layout the bitmaps depend on: the document's size, and the position and size of
+# every replaced element (the boxes bitmaps are cut from). Taken just before the layout
+# snapshot and again after the bitmaps were captured (worker.py): a difference means the
+# page moved in between (a late web font, a lazy image, a script), and the bitmaps may
+# not match the snapshot. Transforms count (an element moved by a transform moves its
+# pixels too).
+LAYOUT_JS = r"""() => {
+  const d = document.documentElement, sx = scrollX, sy = scrollY;
+  let h = 0, n = 0;
+  const add = (v) => { h = (Math.imul(h, 31) + Math.round(v)) | 0; };
+  for (const e of document.querySelectorAll('img,svg,canvas,video,picture,iframe,embed,object,input,textarea,select')) {
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    n++; add(r.left + sx); add(r.top + sy); add(r.width); add(r.height);
+  }
+  return [d.scrollWidth, d.scrollHeight, n, h];
+}"""
 FONTS_READY_JS = """(ms) => Promise.race([document.fonts.ready.then(() => 'ready'),
   new Promise(r => setTimeout(() => r('timeout'), ms))])"""
 
@@ -287,6 +304,7 @@ def capture(page, cdp, full_shot=False):
     # local; this matters for icon fonts and for the pixels of glyph bitmaps)
     t["fonts_ready"] = page.evaluate(FONTS_READY_JS, FONTS_READY_MS)
     t["fonts_ms"] = int((time.monotonic() - t0) * 1000)
+    layout = page.evaluate(LAYOUT_JS)
     t0 = time.monotonic()
     snap = cdp.send("DOMSnapshot.captureSnapshot", {"computedStyles": STYLE_PROPS,
                                                     "includePaintOrder": True})
@@ -323,7 +341,7 @@ def capture(page, cdp, full_shot=False):
                                    type="png", animations="disabled", caret="hide")
         t["screenshot_ms"] = int((time.monotonic() - t0) * 1000)
     return {"snapshot": snap, "screenshot": shot, "mapped": mapped, "colors": colors,
-            "revealed": revealed, "title": page.title(), "url": page.url}, t
+            "revealed": revealed, "title": page.title(), "url": page.url, "layout": layout}, t
 
 
 ANCHOR_SCAN = 64     # nodes after a target without a box searched for one

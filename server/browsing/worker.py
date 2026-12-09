@@ -20,6 +20,7 @@ SETTLE_MAX_MS = 3000
 RELAYOUT_MS = 300           # at most, after a viewport change (settle())
 STABLE_POLL_MS = 50
 MAX_RELAYOUTS = 3           # viewport changes followed within one request
+MAX_RECAPTURES = 1          # captures taken again because the page moved during one
 PAGE_DEADLINE_S = 60        # one request, load to converted page (--page-deadline)
 CANCEL_GRACE_S = 2.0        # an abandoned request still blocked in Chromium after this ...
 KILL_GRACE_S = 5.0          # ... or one this long past its deadline: its renderers are ended
@@ -250,7 +251,7 @@ class Worker(threading.Thread):
 
     def handle(self, job):
         """job: gen, url, alt (http alternative or None), reload, referer."""
-        from .convert import Converter, capture
+        from .convert import Converter, capture, LAYOUT_JS
         self.check(job)
         b = self.browser
         b.guard.resume()
@@ -276,11 +277,8 @@ class Worker(threading.Thread):
         # A RESIZE that arrives during the capture or conversion is followed here: the
         # work is done again at the newest size (at most MAX_RELAYOUTS times; the
         # session checks the size of the result once more, D-097).
-        for attempt in range(MAX_RELAYOUTS):
-            if attempt:
-                note += f", laid out again for {self.viewport()[0]}x{self.viewport()[1]}"
-                with self.stage(job, "layout"):
-                    size = self.fit_viewport()
+        relayouts = recaptures = 0
+        while True:
             t1 = time.monotonic()
             with self.stage(job, "capture"):
                 cap, tm = capture(b.page, b.cdp)
@@ -291,8 +289,29 @@ class Worker(threading.Thread):
                 conv.prepare(cap, page=b.page, cdp=b.cdp)
                 page, st = conv.to_page(cap, cap["url"])
             t3 = time.monotonic()
-            if self.stale(job) or tuple(self.viewport()) == size:
+            self.check(job)
+            # The bitmaps were cut from the live page after the snapshot: if the layout
+            # they depend on moved in between, they may not match it (P3).
+            if st["bitmaps"] or st["bitmap_over_budget"]:
+                with self.stage(job, "layout check"):
+                    now = b.page.evaluate(LAYOUT_JS)
+                if now != cap["layout"]:
+                    was = cap["layout"]
+                    if recaptures < MAX_RECAPTURES:
+                        recaptures += 1
+                        self.log(f"layout changed during the capture (size {was[0]}x{was[1]} -> {now[0]}x{now[1]}, "
+                                 f"{was[2]} -> {now[2]} replaced elements): capturing again")
+                        note += ", captured again (the layout changed)"
+                        continue
+                    self.log(f"layout changed again during the second capture (size {now[0]}x{now[1]}): "
+                             f"shown as captured; its bitmaps may not match its text")
+                    note += ", layout still changing"
+            if tuple(self.viewport()) == size or relayouts + 1 >= MAX_RELAYOUTS:
                 break
+            relayouts += 1
+            note += f", laid out again for {self.viewport()[0]}x{self.viewport()[1]}"
+            with self.stage(job, "layout"):
+                size = self.fit_viewport()
         self.check(job)
         mem = b.memory_kib()
         self.log(f"{cap['url']}: {note}, capture {int((t2 - t1) * 1000)} ms {tm}, "
