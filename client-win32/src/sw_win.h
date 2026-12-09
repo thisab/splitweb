@@ -12,7 +12,7 @@
 #include "mask.h"
 
 #define SWW_NAME    "Splitweb"
-#define SWW_VERSION "0.3-2.5e"
+#define SWW_VERSION "0.3-M2"
 
 #define WM_APP_FEED   (WM_APP + 1)   /* read and decode the next piece of input */
 #define WM_APP_SCRIPT (WM_APP + 2)   /* run the next test-script command */

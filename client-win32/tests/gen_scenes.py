@@ -7,7 +7,8 @@ Writes into OUTDIR (flat, 8.3 names, for the test runner):
   reference encoder (refclient/splitweb/protocol.py), and S09.BIN, a synthetic web page
   (header, navigation, headings, paragraphs, pictures, sidebar, footer) for visual and
   usability checks, with advances from fonts metric-compatible with Arial and Times New
-  Roman (Liberation, where installed; SW_FONT_DIR to point elsewhere);
+  Roman (Liberation, where installed; SW_FONT_DIR to point elsewhere), and S10.BIN, coverage
+  masks (features 9 and 10, D-117);
 - the 2.5b workload streams for the 2, 4 and 8 MiB profiles (gen_workload.py, D-072);
 - SPLITWEB.INI, whose [fixtures] section maps URLs to the streams;
 - test scripts T*.TXT for the client's test mode (TS.TXT: scrolling by copy);
@@ -66,7 +67,8 @@ class Stream:
 
     def document(self, w, h, objects, url, bg=WHITE, title=b"scene"):
         self.rev += 1
-        objs = [o for o in objects if o["op"] in (P.RECT, P.TEXT, P.DRAW_IMAGE, P.INTERACTIVE_REGION, P.LAYER)]
+        objs = [o for o in objects if o["op"] in (P.RECT, P.TEXT, P.DRAW_IMAGE, P.INTERACTIVE_REGION, P.LAYER,
+                                                  P.DRAW_MASK)]
         for i, o in enumerate(objs):
             o.setdefault("object_id", i + 1)
             o.setdefault("parent_id", 0)
@@ -117,6 +119,27 @@ class Stream:
                            "data": data[off:off + 32768]})
         return iid, frames
 
+    def mask(self, fmt, w, h, value):
+        """REGISTER_IMAGE and IMAGE_DATA of a coverage mask (fmt P.MASK1 or P.MASK2);
+        value(x, y) -> 0..1 or 0..3. Rows go top first on the wire (9.9.1)."""
+        iid = self.next_image
+        self.next_image += 1
+        stride = P.image_stride(w, fmt)
+        data = bytearray(stride * h)
+        for y in range(h):
+            for x in range(w):
+                v = value(x, y)
+                if fmt == P.MASK1:
+                    data[y * stride + x // 8] |= v << (7 - x % 8)
+                else:
+                    data[y * stride + x // 4] |= v << (6 - 2 * (x % 4))
+        frames = [{"op": P.REGISTER_IMAGE, "image_id": iid, "width": w, "height": h,
+                   "format": fmt, "data_size": len(data)}]
+        for off in range(0, len(data), 32768):
+            frames.append({"op": P.IMAGE_DATA, "image_id": iid, "offset": off,
+                           "data": bytes(data[off:off + 32768])})
+        return iid, frames
+
 
 def rect(x, y, w, h, fill=None, borders=None, clip=None, parent=0):
     return {"op": P.RECT, "bounds": (px(x), px(y), px(w), px(h)), "flags": 1 if fill else 0,
@@ -144,6 +167,12 @@ def widths(s, size):
 
 def draw(iid, x, y, w, h, clip=None, parent=0):
     return {"op": P.DRAW_IMAGE, "image_id": iid, "dest": (px(x), px(y), px(w), px(h)),
+            "clip": (px(clip[0]), px(clip[1]), px(clip[2]), px(clip[3])) if clip else None,
+            "parent_id": parent}
+
+
+def mdraw(iid, x, y, w, h, color, clip=None, parent=0):
+    return {"op": P.DRAW_MASK, "image_id": iid, "color": color, "dest": (px(x), px(y), px(w), px(h)),
             "clip": (px(clip[0]), px(clip[1]), px(clip[2]), px(clip[3])) if clip else None,
             "parent_id": parent}
 
@@ -666,6 +695,67 @@ def scene_sections(s=None):
     s.document(W, H, pre + objs, url=SECTIONS_URL, title=b"Sections (fragment targets)")
     return s.out
 
+# ------------------------------------------------------------------ masks
+
+def disc(w, h, cx, cy, rad, levels=3):
+    """Coverage of a disc by 4 x 4 samples per pixel, in 0..levels."""
+    def value(x, y):
+        n = 0
+        for j in range(4):
+            for i in range(4):
+                dx, dy = x + (i + 0.5) / 4 - cx, y + (j + 0.5) / 4 - cy
+                n += dx * dx + dy * dy <= rad * rad
+        return (n * levels + 8) // 16
+    return value
+
+
+def scene_masks(s=None):
+    """S10: coverage masks (D-117) over solid colours, an image, each other and a
+    fixed layer; clipped, past the left edge, taller than a band, and one small
+    glyph-like mask drawn many times. Checked on the client by "mask verify"."""
+    s = s or Stream(features=(2, 3, 9, 10))
+    objs = []
+    # backgrounds: bands of colour and a gradient picture, so partial coverage
+    # mixes with many destination levels
+    for k, c in enumerate((WHITE, (200, 220, 255), GRAY, (40, 40, 40), (255, 240, 200), WHITE)):
+        objs.append(rect(0, 400 * k, 800, 400, c))
+    gid, frames = s.image(400, 200, lambda x, y: ((x * 255) // 399, (y * 255) // 199, ((x + y) * 255) // 598))
+    objs = frames + objs + [draw(gid, 50, 250, 400, 200)]
+    a, f = s.mask(P.MASK2, 120, 120, disc(120, 120, 60, 60, 57))
+    objs = f + objs
+    objs.append(mdraw(a, 30.3, 20.6, 120, 120, BLACK))
+    objs.append(mdraw(a, 100, 60, 120, 120, (200, 30, 90)))                     # over the first
+    b, f = s.mask(P.MASK1, 333, 41, lambda x, y: int((x // 3 + y // 5) % 3 == 0 or x % 37 == 0))
+    objs = f + objs
+    objs.append(mdraw(b, 300.5, 30, 333, 41, BLUE))
+    c, f = s.mask(P.MASK2, 400, 200, lambda x, y: (x // 25 + y // 50) % 4)
+    objs = f + objs
+    objs.append(mdraw(c, 50, 250, 400, 200, WHITE))                             # over the picture
+    objs.append(mdraw(a, 380, 300, 120, 120, YELLOW))                           # over both
+    d, f = s.mask(P.MASK2, 300, 100, lambda x, y: (x * 7 + y * 3) % 4)
+    objs = f + objs
+    objs.append(mdraw(d, 500, 300, 300, 100, (17, 240, 130), clip=(520, 310, 200, 60)))
+    e, f = s.mask(P.MASK1, 16, 700, lambda x, y: int((x + y // 4) % 5 < 2))
+    objs = f + objs
+    objs.append(mdraw(e, 760, 100, 16, 700, RED))                               # many bands tall
+    g, f = s.mask(P.MASK2, 100, 50, disc(100, 50, 50, 25, 40))
+    objs = f + objs
+    objs.append(mdraw(g, -20, 900, 100, 50, MAGENTA))                           # past the left edge
+    # glyph-like: one 9x12 mask, many times, in two colours
+    h, f = s.mask(P.MASK2, 9, 12, lambda x, y: 3 if x in (1, 7) or y == 6 else (1 if x in (0, 8) else 0))
+    objs = f + objs
+    for k in range(120):
+        objs.append(mdraw(h, 20 + 10.5 * (k % 60), 1200 + 16 * (k // 60), 9, 12, BLACK if k % 2 else (0, 0, 238)))
+    # a fixed header with a mask inside
+    objs.append(layer(1000, 0, 0, 800, 40, 1))
+    objs.append(rect(0, 0, 800, 40, (30, 60, 120), parent=1000))
+    t, f = s.mask(P.MASK2, 200, 24, lambda x, y: (x // 2 + y) % 4)
+    objs = f + objs
+    objs.append(mdraw(t, 10, 8, 200, 24, WHITE, parent=1000))
+    s.document(800, 2400, objs, title=b"masks", url=b"http://scene.invalid/masks")
+    return s.out
+
+
 def scene_broken():
     """A document whose fourth object repeats an object id: a violation."""
     s = Stream()
@@ -683,11 +773,11 @@ def scene_broken():
     return s.out
 
 
-def check_stream(path, fmt, expect_ok=True):
+def check_stream(path, fmt, expect_ok=True, features="2,3"):
     r = subprocess.run([sys.executable, str(ROOT / "refclient" / "decode.py"), str(path),
                         "--direction", "s2c", "--preamble", "--max-message", "65536",
                         "--charset", "1", "--pixel-format", str(FMT[fmt]), "--palette", "256",
-                        "--features", "2,3"], capture_output=True, text=True)
+                        "--features", features], capture_output=True, text=True)
     if (r.returncode == 0) != expect_ok:
         print(r.stdout[-2000:])
         raise SystemExit(f"{path.name}: the reference decoder's verdict is not the expected one")
@@ -700,9 +790,9 @@ def main():
     fixtures = []      # (url, file)
     scripts = {}
 
-    def add(url, name, data, fmt="rgb555", ok=True):
+    def add(url, name, data, fmt="rgb555", ok=True, features="2,3"):
         (out / name).write_bytes(bytes(data))
-        check_stream(out / name, fmt, ok)
+        check_stream(out / name, fmt, ok, features)
         fixtures.append((url, name))
 
     d, sc_r = scene_rects(shots)
@@ -720,6 +810,7 @@ def main():
     add("http://scene.invalid/tall", "S07.BIN", d)
     add("http://scene.invalid/broken", "S08.BIN", scene_broken(), ok=False)
     add("http://scene.invalid/page", "S09.BIN", scene_page())
+    add("http://scene.invalid/masks", "S10.BIN", scene_masks(), features="2,3,9,10")
 
     # the 2.5b workloads (D-072), as the libsplitweb Makefile generates them
     gen = ROOT / "libsplitweb" / "tests" / "workloads" / "gen_workload.py"
@@ -821,6 +912,21 @@ def main():
         "go http://scene.invalid/page", "paint 3", "scrolltime 10 300", "compare", "palette",
         "mem scenes", "cycle 10 http://scene.invalid/images-pal8", "cycle 10 http://scene.invalid/page",
         "palette", "mem end", "quit"]
+    # TM: coverage masks (D-117), in-memory checks only (no screenshots): each
+    # visible mask against the same paint without masks, band by band, at
+    # several scroll positions; the synthetic self-test; drawing time with and
+    # without masks; a document without masks; the WM_DISPLAYCHANGE path. On
+    # displays without a mask renderer the checks report "skipped".
+    scripts["TM.TXT"] = [
+        "info", f"size {VW} {VH}", "mem start", "mask", "shadow",
+        "mask selftest",
+        "go http://scene.invalid/masks", "mask mark", "paint 1", "mask expect drawn", "compare", "mask verify",
+        "scrollby 37", "compare", "mask verify", "scroll 250", "mask verify", "scroll 640", "mask verify",
+        "scroll 1100", "compare", "mask verify", "pan 160", "mask verify", "compare", "pan 0", "scroll 0",
+        "mask off", "paint 5", "mask on", "paint 5", "scrolltime 10 300", "compare", "mask",
+        "go http://scene.invalid/rects", "mask mark", "paint 1", "mask expect none", "compare",
+        "mask display", "go http://scene.invalid/masks", "compare", "mask verify",
+        "cycle 5 http://scene.invalid/masks", "mask", "mem end", "quit"]
     # TP: the 8-bit identity palette (D-108), for a 256-colour display; on other
     # displays the palette commands are skipped and "palette expect off" holds
     scripts["TP.TXT"] = [

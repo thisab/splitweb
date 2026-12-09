@@ -1366,6 +1366,21 @@ static void palette_rgbdiag(void)
 /* The client's own path on the document shown: viewport rows y0..y0+n drawn
  * as one area, and as two areas split at row k (as when a scroll exposes a
  * strip and the rest was drawn before): differing pixels. Report only. */
+/* The band's top rows, n of them, row bytes each, top first: the compatible
+ * bitmap through GetBitmapBits, a DIB section band (masks, D-117) from its
+ * bottom-up pixels, whose layout GetBitmapBits does not promise. */
+static void band_top_rows(sw_u8 *dst, int n, unsigned long row)
+{
+    int j;
+    if (!G.band_bits) {
+        GetBitmapBits(G.band, (LONG)(row * (unsigned long)n), dst);
+        return;
+    }
+    mask_flush();
+    for (j = 0; j < n; j++)
+        memcpy(dst + row * (unsigned long)j, G.band_bits + (long)(G.band_h - 1 - j) * G.band_stride, row);
+}
+
 static void palette_seams(void)
 {
     int bpp = (G.bpp + 7) / 8, w = G.vw < G.band_w ? G.vw : G.band_w, n = 96, j, i, y0;
@@ -1393,7 +1408,7 @@ static void palette_seams(void)
         r.top = y0;
         r.bottom = y0 + n;
         draw_area(&r);
-        GetBitmapBits(G.band, (LONG)size, a);
+        band_top_rows(a, n, row);
         for (i = 0; i < (int)(sizeof(ks) / sizeof(ks[0])); i++) {
             long d = 0;
             int x;
@@ -1401,11 +1416,11 @@ static void palette_seams(void)
             r.top = y0;
             r.bottom = y0 + ks[i];
             draw_area(&r);
-            GetBitmapBits(G.band, (LONG)(row * (unsigned long)ks[i]), b);
+            band_top_rows(b, ks[i], row);
             r.top = y0 + ks[i];
             r.bottom = y0 + n;
             draw_area(&r);
-            GetBitmapBits(G.band, (LONG)(row * (unsigned long)(n - ks[i])), b + row * (unsigned long)ks[i]);
+            band_top_rows(b + row * (unsigned long)ks[i], n - ks[i], row);
             for (j = 0; j < n; j++)
                 for (x = 0; x < w * bpp; x++)
                     if (a[row * (unsigned long)j + (unsigned long)x] != b[row * (unsigned long)j + (unsigned long)x]) {
