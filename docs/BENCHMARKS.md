@@ -1898,3 +1898,110 @@ data point for the 2.5d performance investigation; it is not investigated now. T
 package now holds the tested executable (client 0.3-M2, SHA-256 `d4fcd3af…`, 182 784
 bytes), copied from the hardware job record. The 2.5e manual palette acceptance remains
 pending and separate.
+
+## Manual browsing triage, client 0.3-M2, 2026-12-09
+
+Context: the operator browsed with the validated 0.3-M2 client (Pentium 233, Windows 98
+Lite, display at 24 bits; viewport 1004x634, RGB555, image cache 3 145 728 bytes, document
+budget 838 860 bytes). The triage was done on the host only: code inspection and one
+diagnostic load per URL with the production capture and conversion (sandboxed Chromium
+behind the network guard, same viewport and budgets), instrumented to time each in-page
+script and to record the HTTP status, the redirect chain, main-frame navigations, bitmaps
+refused or over budget and network-guard events; plus one extra NVIDIA load to test the
+cause. Live sites change; the results are of 2026-12-09. They are host measurements, not
+hardware observations.
+
+| URL | HTTP | load (ms) | capture (ms) | convert (ms) | total (ms) |
+|---|---|---|---|---|---|
+| https://www.nvidia.com/pt-br/ | 200 | 2 641 | 68 351 | 1 832 | 75 880 |
+| https://www.cnn.com/ (to edition.cnn.com) | 302, then 200 | 140 | 15 | 1 | 665 |
+| https://www.chatgpt.com/ (to chatgpt.com) | 301/307, then 403 | 448 | 14 | 28 | 3 503 |
+| G1 article (URL below) | 200 | 4 176 | 892 | 1 168 | 9 285 |
+| https://g1.globo.com/ | 200 | 3 378 | 751 | 592 | 7 759 |
+| https://www.microsoft.com/pt-br | 200 | 3 515 | 337 | 641 | 6 647 |
+| https://pt.wikipedia.org/wiki/Wikip%C3%A9dia:P%C3%A1gina_principal | 200 | 425 | 299 | 541 | 1 969 |
+
+A comparison page, https://www.wikipedia.org/, in a smoke test: 200, capture 191 ms,
+convert 319 ms.
+
+### Findings
+
+1. **NVIDIA, font stage.** `fonts_ms` (part of the capture) covers two in-page scripts:
+   `MAP_FONTS_JS` (maps each element's font to a client face by setting an inline
+   `font-family`, also for pseudo-elements and open shadow roots) and `document.fonts.ready`.
+   Measured: `MAP_FONTS_JS` 68 093 ms, `document.fonts.ready` 21 ms (fonts status "loaded", 0
+   loading, 80 faces), 4 871 elements. It is not a font-loading deadline: the cause is the
+   mapping loop, which alternates writes (an inline style per element) with reads
+   (`getComputedStyle` of the next element and its `::before`, `::after` and `::marker`), so
+   the engine recalculates style for each element, and on this page each recalculation is
+   expensive. Test on the same page: the same reads without writes took 158 ms; reads first
+   and then all writes (two phases) took 119 ms. Other pages: 141 to 328 ms for the same
+   script (G1 article 328 ms with 5 470 elements).
+   Related: `document.fonts.ready`, `MAP_FONTS_JS`, DOMSnapshot, colour resolution,
+   measurement and band screenshots have no time bound; STOP and a new navigation only cut
+   network connections (the worker finishes the abandoned capture first, so a new
+   navigation waited behind it); only completed timings are logged, not the start of a
+   stage. The snapshot and the band screenshots are not checked for consistency (a layout
+   change between them is not detected).
+2. **CNN.** www.cnn.com answered 302 to https://edition.cnn.com/, which answered HTTP 200
+   with a 5-element document whose body is "Unknown Error" and whose title is empty; no
+   network-guard refusal or failure (all requests allowed). The document comes from the
+   site (an HTTP 200 response), not from Chromium (no error page) or from Splitweb. Why the
+   site served it to this browser (for example a reaction to the headless browser) is not
+   established.
+   Window title: the client sets the title before it stores the new effective URL
+   (`after_input()` in `client-win32/src/doc.c` calls `sww_title()` before updating the
+   URL); for a document with an empty title the window then shows the previous page's
+   address, here the home address `scene.invalid/page`. This is a client defect present
+   since the network client (2.5c), not related to 0.x-M2.
+3. **G1 article**
+   (https://g1.globo.com/rj/rio-de-janeiro/noticia/2026/12/09/infografico-veja-a-cronologia-de-assassinatos-e-atentados-contra-familias-do-jogo-do-bicho-no-rio.ghtml).
+   The infographic is one image (AMP `img`, loaded, complete) of 964x6 472 px at y 1 764,
+   over a skeleton placeholder of the same size with a grey gradient background. As an
+   RGB555 bitmap it costs about 12.5 MB (computed), more than the whole 3 MiB image cache,
+   so it is refused as over budget; the placeholder's grey background is drawn and nothing
+   over it. The other two over-budget bitmaps are two 452x254 advertising placeholders
+   lower on the page. It is not an iframe (the 23 frames not shown are advertising and
+   empty frames), not lazy loading (the image was loaded) and not a CSS background.
+   Classification: existing resource-budget limitation; the drop is silent. Page
+   1004x15 286 px, 24 bitmaps (2 953 048 bytes), document 3 009 905 bytes on the wire
+   (close to the operator's 3 011 960).
+4. **ChatGPT.** www.chatgpt.com to chatgpt.com (301, 307, 301), then HTTP 403 "Just a
+   moment..." (a Cloudflare verification page). Its verification frame loads from
+   challenges.cloudflare.com; a request to brunhild.challenges.cloudflare.com failed with
+   "Network is unreachable" (Errno 101): that host resolves only to IPv6 addresses and the
+   server host has no IPv6 route. The network guard behaved as specified (no IPv4 address
+   to use). There was no navigation after the load event within the measured time; the
+   server captures whatever document is current after the load event and at most 3 s of
+   network idle, with no detection of later client-side navigations. Classification: site
+   verification that the server does not and must not bypass, made impossible here by
+   missing IPv6 connectivity; not a regression.
+5. **Pixel format.** The client offers one pixel format chosen by display depth: PAL8 (with
+   its palette) at 8 bits or with the 2 MiB profile, RGB555 otherwise; the server takes the
+   first offered format. The manual session ran at 24 bits, so RGB555 was correct. The
+   server's log line lists the enabled features (offered and implemented: 2, 3, 7, 8); the
+   client offered 2, 3, 7, 8, 9, 10 at 24 bits. The startup `masks:` log line at 8 bits is
+   written before the palette is active and may say "offered: none" (cosmetic; the HELLO
+   is built later).
+6. **Default home.** The client has no compiled-in home; an INI without `home` starts with
+   an empty window and a status line. The manual package's INI sets
+   `home=scene.invalid/page` (a synthetic-server fixture), set by hand for testing.
+
+### Classification
+
+| Finding | Class |
+|---|---|
+| Font-mapping layout thrashing (NVIDIA, 68 s) | existing defect (server), performance |
+| Unbounded in-page waits, non-interruptible capture, no stage-start log | existing limitation (server robustness) |
+| Snapshot and bitmap consistency not checked | existing limitation |
+| Empty-title window title shows the previous address | existing defect (client, since 2.5c) |
+| CNN "Unknown Error" | upstream response; cause on the site's side not established |
+| G1 infographic over the image cache budget, dropped silently | existing limitation (budget) |
+| ChatGPT verification page; IPv6-only challenge host unreachable | upstream verification and host connectivity; not a defect |
+| HTTP status of the main document not logged | existing limitation (diagnostics) |
+| RGB555 at 24 bits | expected behaviour |
+| Startup `masks:` log line at 8 bits | cosmetic |
+| Manual package home `scene.invalid/page` | release packaging item |
+
+None of the findings is a regression of 0.x-M2. Proposed corrections are listed in the
+ROADMAP backlog (not authorized, not implemented).

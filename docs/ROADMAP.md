@@ -810,6 +810,40 @@ These usability items stay deferred until the planned protocol and rendering wor
 - **Graphical error pages** for websites that fail to load, with the browsing server.
 - **Menu organization** as the client gains settings and commands.
 - **Download throughput** evaluation, in milestone 2.5d.
+- **Manual browsing triage of 2026-12-09 (proposed corrections, not authorized)**; findings
+  in `BENCHMARKS.md` ("Manual browsing triage, client 0.3-M2, 2026-12-09"). All proposed,
+  not implemented:
+  - P1: font mapping in two phases (read every element's computed font and pseudo-elements
+    first, then write all inline styles) with the same mapping results, plus an in-page time
+    bound (stop mapping after a fixed time, leave the rest at its own font, count it in the
+    log).
+  - P2: bounded in-page waits: `document.fonts.ready` raced against a short timeout (about
+    2 to 3 s; the mapped Liberation faces are local, so web fonts matter mainly for icon fonts
+    and glyph bitmaps); a per-job deadline that ends the job with "showing what arrived" or
+    an error page; each stage logged when it starts, with the job's progress, not only
+    completed timings; STOP and new navigations checked between stages, and the mapping loop
+    made interruptible by its time bound.
+  - P3: capture consistency: after the band screenshots, compare a cheap layout fingerprint
+    (document size, node count, positions of the captured boxes) with the snapshot; if it
+    changed, take the snapshot again once, else log it.
+  - P4: main-document HTTP status and redirect chain in the server log; when the main
+    document has an error status, keep showing it (it is what the site sent) and log it.
+  - P5: window title after the URL update: `after_input()` stores the effective URL before
+    `sww_title()` (client change; needs a rebuilt and re-validated client).
+  - P6: images over the image cache budget: send a reduced-resolution bitmap that fits (the
+    client already stretches images; feature 3, IMAGE_STRETCH, is enabled), largest images
+    reduced first, instead of dropping; when an image is still dropped, draw a visible
+    marker instead of the bare placeholder background. Needs a design decision (quality
+    against budget; interaction with the document budget).
+  - P7: verification pages: detect a challenge response (for example HTTP 403 or 503 with a
+    challenge marker) and say so in the status and log; never bypass verification and never
+    change the user agent to evade checks. IPv6: a documentation note that sites with
+    IPv6-only subresources need IPv6 connectivity on the server host; the network guard could
+    also try further allowed addresses of a host when the first connect fails (robustness
+    only).
+  - P8: release package: the public package's INI has no `home` (empty start) or a neutral,
+    user-chosen home; never `scene.invalid/page`.
+  - P9: cosmetic: log the `masks:` line after palette activation (client).
 
 ## Milestone 5: measurements
 

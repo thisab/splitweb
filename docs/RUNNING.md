@@ -102,6 +102,7 @@ home=scene.invalid/page
 
 `server` is the server machine's address as given to `--host` (or a host name that
 resolves to it), `port` its `--port`. `home` is optional: the page requested at start.
+`scene.invalid/page` is a synthetic-server fixture for testing only; a public package leaves `home` empty.
 
 **Without a server** (local fixture mode): no `[network]` section, or `transport=none`;
 addresses are looked up in `[fixtures]`, which `make fixtures` writes together with the
