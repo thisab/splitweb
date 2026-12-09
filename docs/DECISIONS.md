@@ -4599,3 +4599,53 @@ Refined on acceptance:
 
 **Rationale.** Makes the C2a interpretations normative before libsplitweb implements them
 (C2b), and separates allocation safety from server conformance checks.
+
+## D-131 · 2026-12-09 · libsplitweb 0.4 (C2b): image storage interface, checks and test comparison
+
+**Status.** Proposed 2026-12-09 with checkpoint C2b; awaiting review.
+
+**Decision.**
+- **Temporary 0.3 copy.** The Win32 client compiles libsplitweb's sources directly. During C2
+  it builds against a frozen copy, `libsplitweb/v03/` (`client-win32/Makefile`, `LIBDIR`), as
+  do its fixture generators and the synthetic server's workload import. The copy is removed
+  when C2 completes; it is not multi-version support.
+- **Image sink.** The platform stores image data through a sink of four functions: `create`
+  (given the image's id, size, format, codec, `decoded_size` and `encoded_size`), `write` (a
+  span of the encoded data at an offset), `read` (the stored bytes from an offset, in spans of
+  any length) and `destroy`. A NULL from `create` refuses the registration with
+  `OUT_OF_MEMORY`, atomically: only the refusal record and the highest id remain. A production
+  sink allocates the whole encoded block in `create` (`IMAGES.md` §4.8), so storage never
+  fails after registration.
+- **Structural checks.** At completion the session runs the zlib header check (DEFLATE) or the
+  JPEG marker walk (JPEG) over `read`, separately from any decoding. Both resume across spans.
+  A sink that returns no data ends the image FAILED. RAW pixel checks run as the data arrives.
+- **Refusal flags.** The session takes explicit flags for the budget and count refusals instead
+  of a sentinel value, since 0xFFFFFFFF is a valid limit.
+- **Checker mode after a violation.** An invalid registration is never refused (D-130). When
+  `max_images` images are live, the checker keeps it in a spare refusal slot if one is free,
+  so diagnosis can continue; the table stays bounded at `max_images` + 16 slots.
+- **Test comparison.** libsplitweb's conformance tests and the differential tests compare
+  against the reference's description, with two documented differences until codec
+  integration:
+  - for vectors whose expected text depends on decoding (62, 63, 64, 71, 72, 77, 78, 79), the
+    expected text is the reference's `--no-decode` description;
+  - lines that only a whole-stream checker can produce are removed or replaced
+    (`libsplitweb/tests/reference_only.py`): the D-130 budget rule evaluated after the
+    document's frames, references to freed images, and a mask freed before use, which a
+    client reports as not held.
+
+  The test checker's own sink keeps compressed data in a buffer that grows with the data
+  received, so a large declared `encoded_size` costs nothing until its data arrives; if it
+  cannot grow, the checker's output says so.
+
+**Alternatives.**
+- Migrating the Win32 client within C2b. Rejected: outside the phase (C2e).
+- A sink with a single in-memory buffer owned by libsplitweb. Rejected: storage stays the
+  platform's (a DIB on Win32, `IMAGES.md` §2), and a 16-bit target needs bounded spans.
+- Decoding in the checks. Rejected for C2b: the codec libraries are integrated in C2c.
+- Changing the vectors' `.txt` to libsplitweb's output. Rejected: expected results stay
+  independent of the implementation.
+
+**Rationale.** Keeps allocation safety in the client and conformance in the reference, keeps
+storage pluggable and bounded, and makes the remaining differences from the reference explicit
+and listed until codec integration removes the first of them.

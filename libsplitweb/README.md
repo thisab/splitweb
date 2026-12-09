@@ -1,16 +1,39 @@
 # libsplitweb
 
-Portable C89 library for the Splitweb display protocol 0.3 (`docs/PROTOCOL.md`, which is
+Portable C89 library for the Splitweb display protocol 0.4 (`docs/PROTOCOL.md`, which is
 normative). Design: `docs/ARCHITECTURE.md` §2. Decisions: `docs/DECISIONS.md` D-057 to
 D-062.
 
-**Status: milestone 2.5a.** The library contains the decoder for the client's direction
+**Status: protocol 0.4, phase C2b** (`docs/IMAGES.md` §10, D-131). The text below describes the
+decoder of milestone 2.5a and the 0.3 features it still carries; the 0.4 image rules come first.
+
+**Protocol 0.4 images (C2b).** The library implements the 20-byte `REGISTER_IMAGE` and the
+28-byte `LIMITS` layouts, the codec ids and their feature gating (`IMAGE_DEFLATE` 11,
+`IMAGE_JPEG` 12), the checks of PROTOCOL.md §9.4.2, bounded refusal records, highest-id
+tracking and stale references, accounting of the encoded cost against `image_budget` minus
+`decode_reserve` and `max_images`, `IMAGE_PLACEHOLDER` parsing and records, the error codes 12
+and 13, and images still incomplete at `END_DOCUMENT`. Image bytes go through an image sink
+(`sw_image_sink` in `splitweb.h`: `create`, `write(offset)`, `read(offset, spans)`, `destroy`;
+`sw_sink_default` keeps one block of `encoded_size` bytes, `sw_sink_null` keeps nothing, D-131).
+`src/sw_image.c` checks the zlib header and walks the JPEG structure: structural validation
+only. **DEFLATE and JPEG data are not decoded yet:** decoding comes with codec integration
+(C2c, zlib and IJG libjpeg subsets) and the decoded cache later (C2d).
+
+The tests use `protocol/vectors/` and the 0.4 `refclient/`. Vectors that await codec
+integration are compared with the reference's `--no-decode` description (62, 63, 64, 71, 72,
+77, 78, 79), and the whole-stream checks 52, 73, 76, 77 and 78 are filtered from the reference
+text (`tests/reference_only.py`); see D-131 and `../protocol/README.md`.
+
+The Win32 client still implements 0.3 and builds against the frozen copy `libsplitweb/v03/`
+(with its `tests/workloads`), which is removed when C2 completes.
+
+**Milestone 2.5a (the decoder).** The library contains the decoder for the client's direction
 (server to client): preamble, framing, field-by-field decoding of every message and
 capability TLV, structural validation, and the session rules that need only constant
 state. The display tree, the image cache, the font table and the Win32 backend are later
 stages (2.5b and 2.5c).
 
-**Protocol 0.3** (D-114 to D-116): the library accepts only a server preamble with exactly its
+**Features carried from 0.3** (D-114 to D-116): the library accepts only a server preamble with exactly its
 own version (`SW_VERSION_MAJOR`, `SW_VERSION_MINOR`), checks the features against
 `params.offered` (repeats, the reserved id 6 and MASKS_2BPP without MASKS are
 violations), decodes the navigation and download messages, keeps the state of the
@@ -41,6 +64,7 @@ destination); a mask record does not make a layer take the pointer in `sw_hit_te
 include/splitweb.h   public API (the only header a client includes)
 src/sw_decode.c      preamble and frame state machine, payload decoding, session checks
 src/sw_tlv.c         capability TLVs (HELLO_ACK)
+src/sw_image.c       image sink, zlib header check, JPEG structure walker (no decoding)
 src/sw_util.c        byte readers, checked and wide arithmetic, UTF-8, costs
 src/sw_internal.h    private declarations
 tests/               test suite, test tools, fuzz target, differential test (not library)
@@ -176,10 +200,9 @@ deferred.
 
 ## Scope: server to client only
 
-The library decodes what a client receives. Of the 22 vectors, 15 are
-server-to-client and are tested: 02, 03, 07–13, 15, 17, 18, 19, 21 and 22. The 7
-client-to-server vectors (01, 04, 05, 06, 14, 16, 20) describe what a server receives,
-and do not apply to a client decoder. The client's encoder (HELLO, NAVIGATE, CLICK and
+The library decodes what a client receives. The vectors in `protocol/vectors/` that are
+server-to-client are tested; the client-to-server ones describe what a server receives and do
+not apply to a client decoder (the list is in `tests/test_main.c`). The client's encoder (HELLO, NAVIGATE, CLICK and
 the others) belongs to 2.5c.
 
 ## Differences from the Python reference
@@ -200,10 +223,10 @@ object that crosses the total needs the 2.5b display tree.
 | Target | What runs |
 |---|---|
 | `make memory` | `build/sw_mem`: generates the workload streams and measures the 2, 4 and 8 MiB profiles (`docs/BENCHMARKS.md`) |
-| `make test` (GCC), `make clang` | `build/sw_test`: unit tests for arithmetic and helpers; conformance of the 15 vectors against their filtered `.txt`; every vector fed whole, one byte at a time and in 1 000 random chunkings each; every prefix of every vector (truncation); allocation failure injected at every allocation point; heap budgets from 1 byte up to each vector's peak; strict mode; 3 025 synthetic malformed streams fed three ways each; limit and boundary cases; 1 000 init/release cycles with a leak check (every other run also checks that all memory is freed); resource measurements |
+| `make test` (GCC), `make clang` | `build/sw_test`: unit tests for arithmetic and helpers; conformance of the server-to-client vectors against the reference description (filtered or compared without decoding, see D-131); every vector fed whole, one byte at a time and in 1 000 random chunkings each; every prefix of every vector (truncation); allocation failure injected at every allocation point; heap budgets from 1 byte up to each vector's peak; strict mode; 3 025 synthetic malformed streams fed three ways each; limit and boundary cases; 1 000 init/release cycles with a leak check (every other run also checks that all memory is freed); resource measurements |
 | `make sanitize` | the same under AddressSanitizer and UndefinedBehaviorSanitizer (Clang), and with GCC's sanitizers |
 | `make fuzz` | builds `build/fuzz_decoder` (libFuzzer, ASan, UBSan) and its seeds. Each input is decoded in checker mode whole, one byte at a time and in random chunks, and the three descriptions must be identical. Strict mode, whole and chunked, must stop at the same byte. The allocator checks that everything is freed with the right size. Run with `build/fuzz_decoder -max_total_time=N build/corpus build/seeds` |
-| `make differential` | `tests/differential.py`: the C description against the Python reference's (deferred lines removed from the Python side; otherwise identical) on the vectors and seeded mutations. Also accepts a fuzz corpus directory |
+| `make differential` | `tests/differential.py`: the C description against the Python reference's (see `tests/reference_only.py` and D-131 for the filtering) on the vectors and seeded mutations. Also accepts a fuzz corpus directory |
 | `make s390x`, `make s390x-run` | static big-endian build of `sw_test`, run under `qemu-s390x` |
 | `make w98` | packages the OpenWatcom test executable and `tests/run98.bat` for a manual Windows 98 run (below) |
 | `make watcom` | OpenWatcom v2: `build/ow/sw_test.exe` (Win32 console, 486, no inline x87) and a 16-bit compile of the library in the small, compact and large models |

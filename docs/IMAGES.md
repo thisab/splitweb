@@ -405,9 +405,13 @@ finds a real conflict stops and reports it, and does not redesign.
 | C2k | Final independent review of protocol parsing, decompression, resource lifetimes and memory safety | review notes, fixes as separate commits | **High** |
 
 **Status.** C2a implemented and host-validated: 58 existing vectors migrated to 0.4, 23 new
-vectors (59–81); the refclient matches every expected `.txt`. Until C2 completes, components
-not yet migrated implement 0.3 against the frozen copies `protocol/vectors-0.3/` and
-`refclient/v03/` (`PROTOCOL.md`, "0.4 implementation status"). C2b onwards: not started.
+vectors (59–81); the refclient matches every expected `.txt`. C2b implemented and
+host-validated: libsplitweb decodes the 0.4 wire format and checks the session rules
+(structural validation of DEFLATE and JPEG images, accounting of the encoded cost, placeholders,
+refusals); decoding awaits C2c; the vectors compared without decoding are listed in D-131. Until
+C2 completes, components not yet migrated implement 0.3 against the frozen copies
+`libsplitweb/v03/`, `protocol/vectors-0.3/` and `refclient/v03/` (`PROTOCOL.md`, "0.4
+implementation status"). C2c onwards: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at

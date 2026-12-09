@@ -45,12 +45,12 @@ client draws them and lists them where its display allows (0.x-M2, D-117; accept
 
 **0.4 implementation status (informative).** Image codecs, the image budget and image
 placeholders (§4.3–§4.7, §5.6, §9.4, §9.10, §10.5) are frozen as of 2026-12-09. Checkpoint C2
-implements them in phases. As of phase C2a, `protocol/vectors/` and the Python reference
-(`refclient/`) implement 0.4. Until C2 completes, the other components still implement 0.3:
-libsplitweb is tested against the frozen copy `protocol/vectors-0.3/`, and the servers, the
-synthetic tools, the Win32 client and its fixture generators use the frozen 0.3 reference
-`refclient/v03/` (identical to the reference of commit `a39a560`). Both copies are removed when
-C2 completes. The client and server policies that sit on top of these wire rules (memory
+implements them in phases. As of phase C2b, `protocol/vectors/`, the Python reference
+(`refclient/`) and libsplitweb implement 0.4 (libsplitweb without image decoding, which arrives
+in phase C2c). Until C2 completes, the servers, the synthetic tools, the Win32 client (built
+against the frozen copy `libsplitweb/v03/`) and its fixture generators still implement 0.3, with
+the frozen 0.3 reference `refclient/v03/` (identical to the reference of commit `a39a560`) and
+the frozen vectors `protocol/vectors-0.3/`. All these copies are removed when C2 completes. The client and server policies that sit on top of these wire rules (memory
 budget constants, decoding schedule, encoding choice) are not part of this specification: they are in `docs/IMAGES.md`.
 
 ## 0. Conventions
