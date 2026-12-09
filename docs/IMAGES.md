@@ -413,10 +413,11 @@ C2 completes, components not yet migrated implement 0.3 against the frozen copie
 `libsplitweb/v03/`, `protocol/vectors-0.3/` and `refclient/v03/` (`PROTOCOL.md`, "0.4
 implementation status"). C2b was accepted with corrections (D-131); the corrections (reference tracking for frees of
 referenced images, filter and refusal-record changes, `docs/c2/C2B-REFERENCE-TRACKING.md`)
-are implemented and accepted. C2c done, pending review: the zlib 1.3.2 and libjpeg 9f subsets
-are vendored unchanged in `third_party/` with PROVENANCE files, hash manifests and a
-compile-only check (`make -C third_party check`); nothing links them yet. C2d onwards: not
-started.
+are implemented and accepted. C2c accepted (`b999517`, `7c27270`): the zlib 1.3.2 and libjpeg
+9f subsets are vendored unchanged in `third_party/` with PROVENANCE files, hash manifests and a
+compile-only check (`make -C third_party check`); nothing links them yet. C2d: architecture and
+plan proposed, awaiting review (`docs/c2/C2D-CODEC-INTEGRATION.md`, D-133); not implemented.
+C2e onwards: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at

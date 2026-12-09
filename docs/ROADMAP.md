@@ -769,9 +769,10 @@ Status: C1 (specification) accepted 2026-12-09. Protocol 0.4 is frozen in `PROTO
 `IMAGES.md` §10) is in progress. C2a (the 0.4 vectors and the Python reference) and C2b
 (libsplitweb wire decoding and session checks, without image decoding) are implemented and
 passed host validation (C2b accepted, with the D-131 corrections implemented). C2c (vendored
-zlib and libjpeg subsets in `third_party/`, not yet linked) is done, pending review. The other
-components still implement 0.3 against frozen copies (`PROTOCOL.md`, "0.4 implementation
-status"). The next phase, C2d (codec integration), needs authorization.
+zlib and libjpeg subsets in `third_party/`, not yet linked) is accepted. The C2d plan (codec
+integration, `docs/c2/C2D-CODEC-INTEGRATION.md`, D-133) is proposed and awaits review;
+implementation needs authorization. The other components still implement 0.3 against frozen
+copies (`PROTOCOL.md`, "0.4 implementation status").
 
 Principles in D-120 and D-121; the wire format is specified at this checkpoint, in
 `PROTOCOL.md` and `protocol/vectors/` before code.
