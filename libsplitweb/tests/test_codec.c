@@ -7,6 +7,7 @@
 #include "testalloc.h"
 #include "codec_data.h"
 #include "sha256.h"
+#include "sw_codec.h"
 
 static codec_check_fn chk;
 #define CHECK(cond, what) chk((cond) ? 1 : 0, (what), __LINE__)
@@ -176,10 +177,8 @@ static void run_close(run *r)
 
 /* After every decode: the workspace is back to 0 and every block was freed
  * with its size. */
-static int clean(const run *r)
-{
-    return r->w.live == 0 && r->w.blocks == 0 && r->ta.live == 0 && r->ta.errors == 0;
-}
+#define clean(r) \
+    ((r)->w.live == 0 && (r)->w.blocks == 0 && (r)->ta.live == 0 && (r)->ta.errors == 0)
 
 static const codec_case *find(const char *name)
 {
@@ -378,6 +377,514 @@ static void test_requests(void)
     free(d.buf);
 }
 
+/* ---------------------------------------------------------------- JPEG */
+
+static const sw_u8 *jcase_ref(const jpeg_case *c)
+{
+    return c->ref >= 0 ? jpeg_refs[c->ref] : 0;
+}
+
+typedef struct jrun {
+    sw_testalloc ta;
+    sw_allocator base;
+    sw_mem w;
+    sw_decode_result res;
+    dest d;
+    sw_image_info in;
+} jrun;
+
+
+/* Decodes JPEG case c to format fmt (width/height overridable). */
+static int jrun_case(jrun *r, const jpeg_case *c, unsigned fmt, int mode, sw_u32 limit,
+                     unsigned long fail_at, const sw_u8 *pal, sw_u16 pal_n, unsigned w,
+                     unsigned h)
+{
+    sw_decode_req q;
+    reader rr;
+    codec_case cc;
+    memset(&cc, 0, sizeof(cc));
+    cc.width = w;
+    cc.height = h;
+    cc.format = fmt;
+    cc.size = c->size;
+    info_of(&cc, &r->in, SW_CODEC_JPEG);
+    sw_testalloc_init(&r->ta, &r->base);
+    r->ta.fail_at = fail_at;
+    sw_mem_init(&r->w, &r->base, limit, 1, 0);
+    if (!dest_open(&r->d, r->in.stride, r->in.height, 1))
+        return -1;
+    rr.p = c->data;
+    rr.n = (sw_u32)c->size;
+    rr.mode = mode;
+    rr.seed = 777UL + (sw_u32)mode;
+    memset(&q, 0, sizeof(q));
+    q.info = &r->in;
+    q.read = rd;
+    q.read_user = &rr;
+    q.row = row;
+    q.row_user = &r->d;
+    q.ws = &r->w;
+    q.palette = pal;
+    q.palette_n = pal_n;
+    return sw_image_decode(&q, &r->res);
+}
+
+static const jpeg_case *jfind(const char *name)
+{
+    unsigned i;
+    for (i = 0; i < jpeg_ncases; i++)
+        if (strcmp(jpeg_cases[i].name, name) == 0)
+            return &jpeg_cases[i];
+    return 0;
+}
+
+/* The measures of PROTOCOL.md 4.6.4 for an RGB888 output (b, g, r bytes)
+ * against the reference (r, g, b): E_max, E_p999 (the sample at rank
+ * ceil(0.999 n)) and E_mean (as sum and count). */
+typedef struct emeas {
+    unsigned max, p999;
+    unsigned long sum, n;
+} emeas;
+
+static void measure(const dest *d, const jpeg_case *c, emeas *e)
+{
+    const sw_u8 *ref = jcase_ref(c);
+    unsigned long hist[256], acc = 0, rank;
+    sw_u32 x, y;
+    int k;
+    memset(hist, 0, sizeof(hist));
+    for (y = 0; y < c->height; y++) {
+        const sw_u8 *p = row((void *)d, (sw_u16)y);
+        for (x = 0; x < c->width; x++)
+            for (k = 0; k < 3; k++) {
+                int a = p[3 * x + 2 - k], b = ref[(y * c->width + x) * 3 + k];
+                hist[a > b ? a - b : b - a]++;
+            }
+    }
+    memset(e, 0, sizeof(*e));
+    for (k = 0; k < 256; k++) {
+        e->n += hist[k];
+        e->sum += hist[k] * (unsigned long)k;
+        if (hist[k])
+            e->max = (unsigned)k;
+    }
+    rank = (e->n * 999UL + 999UL) / 1000UL;
+    for (k = 0; k < 256; k++) {
+        acc += hist[k];
+        if (acc >= rank) {
+            e->p999 = (unsigned)k;
+            break;
+        }
+    }
+}
+
+static int targets_met(const emeas *e)
+{
+    return e->p999 <= 8 && e->sum <= e->n;
+}
+
+/* SHA-256 of the RGB888 rows (3 x width bytes each, no padding). */
+static void rgb_hash(const dest *d, unsigned w, unsigned h, char *hex)
+{
+    sha256_ctx sc;
+    sw_u8 dg[32];
+    unsigned y;
+    sha256_init(&sc);
+    for (y = 0; y < h; y++)
+        sha256_update(&sc, row((void *)d, (sw_u16)y), (sw_u32)(3UL * w));
+    sha256_final(&sc, dg);
+    for (y = 0; y < 32; y++)
+        sprintf(hex + 2 * y, "%02x", dg[y]);
+}
+
+/* libjpeg 9f (islow, library-default upsampling) output of each fixture
+ * that decodes, recorded at C2d with the fixture's own SHA-256 (Pillow
+ * 13.0.0, libjpeg-turbo 6.2 encoder): a regression check, the same on every
+ * host and byte order. Another encoder version gives other fixture bytes;
+ * their output is then not compared. */
+static const char *const jpeg_hashes[][3] = {
+    { "adobe_transform_0",
+      "b273d8726dd97f414483278fa91245730a5230177e417200b6c10fd154990ef8",
+      "42908c225e287b053dd4c39a6e723a1794d49c4eb72edd180a4236ac55a2d664" },
+    { "com_and_app15",
+      "a9c2313d08169a617318439f87e96763b75558c5ebe04e57abcc26ecd0192768",
+      "42908c225e287b053dd4c39a6e723a1794d49c4eb72edd180a4236ac55a2d664" },
+    { "ids_1_34_35",
+      "2ec329de25f3cc2581d59e514bf18541b2823cfeefb49f8696bb2eb36c73b089",
+      "42908c225e287b053dd4c39a6e723a1794d49c4eb72edd180a4236ac55a2d664" },
+    { "ids_R_G_B",
+      "270c42d077b4eff030534d7ccffd8772fd25da6582bf4d9f5f765fa95dde379c",
+      "42908c225e287b053dd4c39a6e723a1794d49c4eb72edd180a4236ac55a2d664" },
+    { "j420_1x9",
+      "12e0eba22a439bd8e765aa19bddab7a18401cb6c807729e9ca525aa8bc48da55",
+      "0a9c0af58a1b8c8da53b11b58d19d72a50afe673ef58a0cd7df502907976a3ed" },
+    { "j420_4096x8",
+      "2ca664ebbfe17a1b135a1548ccb0ca511f517bfb152ec2168c41424b4ff07390",
+      "ff64edead4ff940a38279de9acd918211ab59f621c2917b57e55d77f0fd98425" },
+    { "j420_7x5",
+      "c2d535ab104c88a612a3fbbd246f735871d412e5ebc874e08f0913014ced3e97",
+      "9e3d4c4cb3a8abb01b63aa6caa8398e385e6406c2f0cb2a231da827ed646ca7e" },
+    { "j420_8x8",
+      "1e98137f2bded22000a8c5c000dfa431dccc501e70e3e92d3546956ecf4b8a16",
+      "dfbdea68b15b33ace26352ee9d0320641b3bf1c298eea724f8e392ab4d337abc" },
+    { "j420_9x3",
+      "7de837841e42f3961c79955d57211504a4cbb35abd8619b7c08e9e56a57954d6",
+      "303635cdda855b95d54e82ff566702f96f80f3d7ee8a0f745fdcd80c0efb78ca" },
+    { "j420_q15_64x48",
+      "7c7c43984c052fb5132ee2a8d23d98cd73203a11490a520b1bb796f18853734b",
+      "d39420a57195f1482a99933fa6bdda8c6cd2b0ee05b54f9f738a920f5e955f01" },
+    { "j420_q50_64x48",
+      "ab06d4b9dbcac60bf1a09dcd7858a781809cbbe806eaf4bcc50f59fd231f3984",
+      "f00e93a7db300b42333c2f7bb87c55e910a351d8bead11037f10f0feecb92cf2" },
+    { "j420_q75_33x17",
+      "524c415b6c1e1faa740e16f4f73afd6aba97c8c1d1419f8886014fc262cd089a",
+      "42908c225e287b053dd4c39a6e723a1794d49c4eb72edd180a4236ac55a2d664" },
+    { "j420_q85_64x48",
+      "098750055e88ba05a6a01d0459e9b5e7f0f178f4facd48e3591f94fea232fbdc",
+      "1cdb8e41d421453907bac37137adae554d12900f6ea74570f9e86db06256bb24" },
+    { "j422_1x1",
+      "77f93bc8879b4d4b2a358962031d7d931e1bda5b29dc49bf24d5c4fdcf4faf1d",
+      "91147ecbd5b9324a18f381688ca3b992bdc0a7b920f99f5732eb9d5f4245f727" },
+    { "j422_q75_33x17",
+      "ccba25f39e4f4461032ecf4774028fa311edf576a8876a87d7f3531987407e09",
+      "64495e3c3b9def2f4d5b703c94c9ddd4515a8a36e2aac9af00090bb4364a1cbc" },
+    { "j444_q75_33x17",
+      "a264bfb2f9946334f8addea9dc17ef9e353d945228014e58c80d293ad72efca3",
+      "ea4426e4b94e71caf0baf642ad27302a46c3765dacea0a5f9376737aa8f9c4eb" },
+    { "jfif_version_9_99",
+      "0af9437ddb81606e989cfb82a6ab47596873b5bbf03c63fe79b5b9083872617d",
+      "42908c225e287b053dd4c39a6e723a1794d49c4eb72edd180a4236ac55a2d664" },
+    { "jgrey_q75_33x17",
+      "57843c2ce689d4fb9115dab71ed62861d02779a4db915696f0e62d43992065c1",
+      "e5f218c7baedf05d24edfa7f21c59a728005e35ef707913c6627f207e858fe7e" },
+    { 0, 0, 0 }
+};
+
+static void sha_hex(const sw_u8 *p, unsigned long n, char *hex)
+{
+    sha256_ctx sc;
+    sw_u8 dg[32];
+    int i;
+    sha256_init(&sc);
+    sha256_update(&sc, p, (sw_u32)n);
+    sha256_final(&sc, dg);
+    for (i = 0; i < 32; i++)
+        sprintf(hex + 2 * i, "%02x", dg[i]);
+}
+
+/* The recorded output hash of c, or 0 when the fixture bytes differ. */
+static const char *expected_hash(const jpeg_case *c, int *listed)
+{
+    char hex[65];
+    unsigned i;
+    *listed = 0;
+    for (i = 0; jpeg_hashes[i][0]; i++)
+        if (strcmp(jpeg_hashes[i][0], c->name) == 0) {
+            *listed = 1;
+            sha_hex(c->data, c->size, hex);
+            return strcmp(jpeg_hashes[i][1], hex) == 0 ? jpeg_hashes[i][2] : 0;
+        }
+    return 0;
+}
+
+/* The brute-force PAL8 rule of 4.7, written apart from the library's. */
+static unsigned pal8_brute(const sw_u8 *pal, unsigned n, unsigned r, unsigned g, unsigned b)
+{
+    unsigned i, best = 0;
+    unsigned long bd = 0;
+    unsigned er = ((r >> 3) << 3) | ((r >> 3) >> 2), eg = ((g >> 3) << 3) | ((g >> 3) >> 2),
+             eb = ((b >> 3) << 3) | ((b >> 3) >> 2);
+    for (i = 0; i < n; i++) {
+        long dr = (long)pal[3 * i] - (long)er, dg = (long)pal[3 * i + 1] - (long)eg,
+             db = (long)pal[3 * i + 2] - (long)eb;
+        unsigned long dd = (unsigned long)(dr * dr + dg * dg + db * db);
+        if (i == 0 || dd < bd) {
+            bd = dd;
+            best = i;
+        }
+    }
+    return best;
+}
+
+/* A session-format output equals 4.7 applied to the RGB888 output. */
+static int converted_ok(const dest *rgb, const dest *out, unsigned fmt, unsigned w, unsigned h,
+                        const sw_u8 *pal, unsigned pal_n)
+{
+    sw_u32 x, y, bpp = fmt == SW_PF_PAL8 ? 1 : fmt == SW_PF_RGB888 ? 3 : 2;
+    for (y = 0; y < h; y++) {
+        const sw_u8 *s = row((void *)rgb, (sw_u16)y), *d = row((void *)out, (sw_u16)y);
+        for (x = 0; x < w; x++) {
+            unsigned b = s[3 * x], g = s[3 * x + 1], r = s[3 * x + 2], v;
+            if (fmt == SW_PF_PAL8) {
+                if (d[x] != pal8_brute(pal, pal_n, r, g, b))
+                    return 0;
+                continue;
+            }
+            v = fmt == SW_PF_RGB555 ? ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)
+              : ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+            if (fmt == SW_PF_RGB888) {
+                if (d[3 * x] != b || d[3 * x + 1] != g || d[3 * x + 2] != r)
+                    return 0;
+            } else if (d[2 * x] != (v & 0xFF) || d[2 * x + 1] != (v >> 8)) {
+                return 0;
+            }
+        }
+        for (x = w * bpp; x < out->stride; x++)
+            if (d[x])
+                return 0;                       /* padding */
+    }
+    return 1;
+}
+
+static void make_palette(sw_u8 *pal, unsigned n, sw_u32 seed)
+{
+    unsigned i;
+    for (i = 0; i < n * 3; i++) {
+        seed = seed * 1103515245UL + 12345UL;
+        pal[i] = (sw_u8)(seed >> 16);
+    }
+    if (n >= 4) {               /* duplicates: ties go to the lowest index */
+        memcpy(pal + 3 * (n - 1), pal, 3);
+        memcpy(pal + 3 * (n - 2), pal + 3, 3);
+    }
+}
+
+static void test_jpeg_cases(unsigned *emax_all, sw_u32 *wpeak)
+{
+    static sw_u8 pal[256 * 3];
+    static const unsigned fmts[3] = { SW_PF_RGB555, SW_PF_RGB565, SW_PF_PAL8 };
+    unsigned i, f;
+    int mode;
+    *emax_all = 0;
+    *wpeak = 0;
+    make_palette(pal, 216, 99);
+    for (i = 0; i < jpeg_ncases; i++) {
+        const jpeg_case *c = &jpeg_cases[i];
+        for (mode = RD_WHOLE; mode <= RD_RANDOM; mode++) {
+            jrun r;
+            int st = jrun_case(&r, c, SW_PF_RGB888, mode, 0, 0, 0, 0, c->width, c->height);
+            int reason_ok = c->reason >= 0 ? r.res.reason == c->reason
+                          : (r.res.reason == SW_DR_JPEG_ERROR || r.res.reason == SW_DR_JPEG_WARNING);
+            CHECK(st == c->status && reason_ok, c->name);
+            if (st != c->status || !reason_ok)
+                printf("  %s mode %d: status %d reason %d detail %d\n", c->name, mode, st,
+                       r.res.reason, r.res.detail);
+            CHECK(guards_ok(&r.d) && clean(&r), "JPEG: nothing outside the copy; workspace 0");
+            if (r.w.peak > *wpeak)
+                *wpeak = r.w.peak;
+            if (st == SW_DEC_OK && mode == RD_WHOLE) {
+                char hex[65];
+                int listed;
+                const char *want = expected_hash(c, &listed);
+                rgb_hash(&r.d, c->width, c->height, hex);
+                CHECK(listed, "JPEG fixture has a recorded output hash");
+                if (want)
+                    CHECK(strcmp(want, hex) == 0, "JPEG output hash (libjpeg 9f, C2d)");
+                else if (listed)
+                    printf("  JPEG %s: fixture bytes differ from C2d's (encoder version): "
+                           "output hash not compared\n", c->name);
+                if (c->ref >= 0) {
+                    emeas e;
+                    measure(&r.d, c, &e);
+                    printf("  JPEG %-18s E_max %3u  E_p999 %3u  E_mean %5.3f%s\n", c->name, e.max,
+                           e.p999, (double)e.sum / (double)e.n,
+                           targets_met(&e) ? "" : "  (targets missed)");
+                    /* No upsampling: the 4.6.4 targets hold. Subsampled
+                     * chroma: measured and reported (C2d plan 6.3). */
+                    if (!c->subsampled)
+                        CHECK(targets_met(&e), "JPEG within E_p999 <= 8, E_mean <= 1.0");
+                    if (e.max > *emax_all)
+                        *emax_all = e.max;
+                }
+                for (f = 0; f < 3; f++) {
+                    jrun o;
+                    int so = jrun_case(&o, c, fmts[f], RD_RANDOM, 0, 0, pal, 216, c->width,
+                                       c->height);
+                    CHECK(so == SW_DEC_OK && converted_ok(&r.d, &o.d, fmts[f], c->width,
+                                                         c->height, pal, 216),
+                          "JPEG: session format = 4.7 of the RGB output");
+                    CHECK(guards_ok(&o.d) && clean(&o), "JPEG conversion: clean");
+                    free(o.d.buf);
+                }
+            }
+            free(r.d.buf);
+        }
+    }
+}
+
+/* Markers and component ids never change the colour: identical output. */
+static void test_jpeg_colour_rules(void)
+{
+    static const char *const same[5] = {
+        "jfif_version_9_99", "ids_R_G_B", "ids_1_34_35", "adobe_transform_0", "com_and_app15"
+    };
+    jrun a, b;
+    int i;
+    jrun_case(&a, jfind("j420_q75_33x17"), SW_PF_RGB888, RD_WHOLE, 0, 0, 0, 0, 33, 17);
+    for (i = 0; i < 5; i++) {
+        int st = jrun_case(&b, jfind(same[i]), SW_PF_RGB888, RD_WHOLE, 0, 0, 0, 0, 33, 17);
+        CHECK(st == SW_DEC_OK && memcmp(a.d.buf, b.d.buf, (size_t)a.d.size + 2 * GUARD) == 0,
+              same[i]);
+        free(b.d.buf);
+    }
+    free(a.d.buf);
+    CHECK(jrun_case(&b, jfind("j420_q75_33x17"), SW_PF_RGB888, RD_WHOLE, 0, 0, 0, 0, 34, 17)
+          == SW_DEC_FAILED && b.res.reason == SW_DR_GEOMETRY && clean(&b),
+          "JPEG width differs from the registration: GEOMETRY");
+    free(b.d.buf);
+    CHECK(jrun_case(&b, jfind("j420_q75_33x17"), SW_PF_RGB888, RD_WHOLE, 0, 0, 0, 0, 33, 16)
+          == SW_DEC_FAILED && b.res.reason == SW_DR_GEOMETRY && clean(&b),
+          "JPEG height differs from the registration: GEOMETRY");
+    free(b.d.buf);
+    jrun_case(&b, jfind("j420_q75_33x17"), SW_PF_RGB888, RD_NULL, 0, 0, 0, 0, 33, 17);
+    CHECK(b.res.status == SW_DEC_FAILED && b.res.reason == SW_DR_UNREADABLE && clean(&b),
+          "JPEG, no data: FAILED (D-131)");
+    free(b.d.buf);
+}
+
+/* Failure at every workspace allocation: NOMEM, never FAILED; the cap. */
+static void test_jpeg_memory(unsigned long *points)
+{
+    static const char *const names[3] = { "j420_q50_64x48", "jgrey_q75_33x17", "j444_q75_33x17" };
+    static sw_u8 pal[256 * 3];
+    int i;
+    make_palette(pal, 256, 5);
+    for (i = 0; i < 3; i++) {
+        const jpeg_case *c = jfind(names[i]);
+        unsigned fmt = i == 0 ? SW_PF_PAL8 : SW_PF_RGB555;
+        jrun r;
+        unsigned long n, k;
+        sw_u32 peak;
+        jrun_case(&r, c, fmt, RD_RANDOM, 0, 0, pal, 256, c->width, c->height);
+        n = r.ta.attempts;
+        peak = r.w.peak;
+        free(r.d.buf);
+        for (k = 1; k <= n; k++) {
+            int st = jrun_case(&r, c, fmt, RD_RANDOM, 0, k, pal, 256, c->width, c->height);
+            CHECK(st == SW_DEC_NOMEM && r.res.reason == SW_DR_MEMORY, "JPEG injected failure: NOMEM");
+            CHECK(clean(&r) && guards_ok(&r.d), "JPEG injected failure: clean");
+            free(r.d.buf);
+            (*points)++;
+        }
+        CHECK(jrun_case(&r, c, fmt, RD_WHOLE, peak, 0, pal, 256, c->width, c->height) == SW_DEC_OK,
+              "JPEG cap = peak: decodes");
+        free(r.d.buf);
+        CHECK(jrun_case(&r, c, fmt, RD_WHOLE, peak - 1, 0, pal, 256, c->width, c->height)
+              == SW_DEC_NOMEM && clean(&r), "JPEG cap = peak - 1: NOMEM, clean");
+        free(r.d.buf);
+    }
+}
+
+/* 999 decodes on one workspace account, alternating success, a data
+ * failure and a memory failure: the peak stays, nothing is left behind. */
+static void test_jpeg_repetition(void)
+{
+    const jpeg_case *ok = jfind("j420_q50_64x48"), *bad = jfind("huffman_all_ones");
+    sw_testalloc ta;
+    sw_allocator base;
+    sw_mem m;
+    sw_u32 peak = 0;
+    unsigned i, wrong = 0;
+    sw_testalloc_init(&ta, &base);
+    sw_mem_init(&m, &base, 0, 1, 0);
+    for (i = 0; i < 999; i++) {
+        const jpeg_case *c = i % 3 == 1 ? bad : ok;
+        sw_decode_req q;
+        sw_decode_result res;
+        sw_image_info in;
+        codec_case cc;
+        reader rr;
+        dest d;
+        int want = i % 3 == 0 ? SW_DEC_OK : i % 3 == 1 ? SW_DEC_FAILED : SW_DEC_NOMEM;
+        memset(&cc, 0, sizeof(cc));
+        cc.width = c->width;
+        cc.height = c->height;
+        cc.format = SW_PF_RGB565;
+        cc.size = c->size;
+        info_of(&cc, &in, SW_CODEC_JPEG);
+        if (!dest_open(&d, in.stride, in.height, 0))
+            return;
+        rr.p = c->data;
+        rr.n = (sw_u32)c->size;
+        rr.mode = RD_RANDOM;
+        rr.seed = i;
+        memset(&q, 0, sizeof(q));
+        q.info = &in;
+        q.read = rd;
+        q.read_user = &rr;
+        q.row = row;
+        q.row_user = &d;
+        q.ws = &m;
+        m.limit = i % 3 == 2 ? peak - 1 : 0;
+        if (sw_image_decode(&q, &res) != want || m.live || m.blocks || !guards_ok(&d))
+            wrong++;
+        if (i == 0)
+            peak = m.peak;
+        free(d.buf);
+    }
+    CHECK(!wrong, "JPEG repetition: every outcome as expected, workspace 0 after each");
+    CHECK(m.peak == peak && ta.live == 0 && ta.errors == 0, "JPEG repetition: the peak stays");
+}
+
+/* 4.7 over every 15-bit colour (random low bits), and PAL8 tables against
+ * the brute-force rule with random palettes holding duplicates. */
+static void test_conversion(void)
+{
+    static sw_u8 rgb[32768 * 3], out[32768 * 3 + 4], pal[256 * 3];
+    static const unsigned ns[4] = { 1, 2, 16, 256 };
+    sw_testalloc ta;
+    sw_allocator base;
+    sw_mem m;
+    sw_ws ws;
+    sw_image_info in;
+    sw_conv cv;
+    sw_u32 k, seed = 1;
+    unsigned f, i, bad = 0;
+    for (k = 0; k < 32768; k++) {
+        seed = seed * 1103515245UL + 12345UL;
+        rgb[3 * k] = (sw_u8)(((k >> 10) << 3) | ((seed >> 16) & 7));
+        rgb[3 * k + 1] = (sw_u8)((((k >> 5) & 31) << 3) | ((seed >> 19) & 7));
+        rgb[3 * k + 2] = (sw_u8)(((k & 31) << 3) | ((seed >> 22) & 7));
+    }
+    sw_testalloc_init(&ta, &base);
+    sw_mem_init(&m, &base, 0, 1, 0);
+    sw_ws_init(&ws, &m);
+    memset(&in, 0, sizeof(in));
+    in.width = 32768U;
+    in.height = 1;
+    for (f = 0; f < 3; f++) {
+        static const unsigned fm[3] = { SW_PF_RGB555, SW_PF_RGB565, SW_PF_RGB888 };
+        in.format = (sw_u8)fm[f];
+        in.stride = sw_image_data_size(in.width, 1, in.format).lo;
+        sw_conv_open(&cv, &ws, &in, 0, 0);
+        sw_conv_row(&cv, rgb, out);
+        for (k = 0; k < 32768 && !bad; k++) {
+            unsigned r = rgb[3 * k], g = rgb[3 * k + 1], b = rgb[3 * k + 2];
+            unsigned v = fm[f] == SW_PF_RGB555 ? ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)
+                       : ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+            if (fm[f] == SW_PF_RGB888)
+                bad = out[3 * k] != b || out[3 * k + 1] != g || out[3 * k + 2] != r;
+            else
+                bad = out[2 * k] != (v & 0xFF) || out[2 * k + 1] != (v >> 8);
+        }
+        sw_conv_close(&cv, &ws);
+    }
+    CHECK(!bad, "4.7 RGB555, RGB565, RGB888 over every 15-bit colour");
+    in.format = SW_PF_PAL8;
+    in.stride = 32768;
+    for (i = 0; i < 4; i++) {
+        make_palette(pal, ns[i], 1000 + i);
+        CHECK(sw_conv_open(&cv, &ws, &in, pal, (sw_u16)ns[i]), "PAL8 table");
+        sw_conv_row(&cv, rgb, out);
+        sw_conv_row(&cv, rgb, out + 0);       /* the second pass reads the table */
+        for (k = 0; k < 32768 && !bad; k++)
+            bad = out[k] != pal8_brute(pal, ns[i], rgb[3 * k], rgb[3 * k + 1], rgb[3 * k + 2]);
+        sw_conv_close(&cv, &ws);
+    }
+    CHECK(!bad, "4.7 PAL8: nearest entry, lowest index on a tie, every 15-bit colour");
+    CHECK(m.live == 0 && ta.live == 0 && ta.errors == 0, "conversion: workspace back to 0");
+}
+
 /* SHA-256 of the test tools (D-133, I4): FIPS 180-2 appendix B examples
  * (also in NIST's SHA examples), block-boundary lengths, and incremental
  * hashing in irregular pieces. */
@@ -450,6 +957,19 @@ void test_codec(codec_check_fn check)
     test_pal8_index();
     test_deflate_memory(&points, &wpeak);
     test_repetition();
+    {
+        unsigned emax;
+        unsigned long jpoints = 0;
+        sw_u32 jpeak;
+        test_conversion();
+        test_jpeg_cases(&emax, &jpeak);
+        test_jpeg_colour_rules();
+        test_jpeg_memory(&jpoints);
+        test_jpeg_repetition();
+        printf("codec JPEG: %u fixtures x 3 readings, 4 session formats; E_max %u; "
+               "%lu injected failures; workspace peak %lu bytes\n", jpeg_ncases, emax, jpoints,
+               (unsigned long)jpeak);
+    }
     printf("codec DEFLATE: %u fixtures x 3 readings x 2 row orders; %lu injected failures; "
            "workspace peak %lu bytes\n", codec_ncases, points, (unsigned long)wpeak);
 }

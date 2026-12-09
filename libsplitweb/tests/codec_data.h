@@ -26,6 +26,21 @@ typedef struct sha_case {
 extern const sha_case sha_cases[];
 extern const unsigned sha_ncases;
 
+typedef struct jpeg_case {
+    const char *name;
+    unsigned width, height;
+    const unsigned char *data;
+    unsigned long size;
+    int ref;                  /* index in jpeg_refs (Pillow's RGB), or -1 */
+    int subsampled;           /* chroma subsampled: upsampled on decoding */
+    int status;               /* expected SW_DEC_* */
+    int reason;               /* expected SW_DR_*, -1: any JPEG reason */
+} jpeg_case;
+
+extern const jpeg_case jpeg_cases[];
+extern const unsigned jpeg_ncases;
+extern const unsigned char *const jpeg_refs[];
+
 /* The tests of test_codec.c; check() is the test program's counter. */
 typedef void (*codec_check_fn)(int ok, const char *what, int line);
 void test_codec(codec_check_fn check);

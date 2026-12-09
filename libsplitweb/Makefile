@@ -34,7 +34,7 @@ CODECSRC = $(ZSRC) $(JSRC)
 CODECDEF = -DNO_GZIP -DZ_SOLO -Dz_off_t=long
 CODECINC = -I$(TP)/zlib -I$(TP)/libjpeg
 TPWARN   = -std=c89 -pedantic -Wall
-INC      = -Iinclude -Itests $(CODECINC) $(CODECDEF)
+INC      = -Iinclude -Itests -Isrc $(CODECINC) $(CODECDEF)
 # $(call tpobj,compiler,flags,dir): the codec objects of one build.
 tpobj    = mkdir -p $(3) && for f in $(CODECSRC); do \
            $(1) $(TPWARN) $(2) $(CODECDEF) $(CODECINC) -c -o $(3)/$$(basename $$f .c).o $$f || exit 1; done
@@ -72,14 +72,21 @@ clang: $(B)/vectors_data.c $(B)/codec_data.c
 	$(B)/sw_test_clang -q
 
 SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+# libjpeg 9f left-shifts signed values by design (the Huffman bit buffer of
+# jdhuff.c, among others): undefined in C when the value is negative or the
+# result overflows. GCC documents that it does not treat signed << as
+# undefined; the JPEG output hashes of test_codec.c check the result on every
+# build. The vendored objects alone omit shift-base; every other check stays,
+# and libsplitweb's own sources keep all of them.
+TPSAN    = $(SANFLAGS) -fno-sanitize=shift-base
 
 sanitize: $(B)/vectors_data.c $(B)/codec_data.c
-	$(call tpobj,clang,$(SANFLAGS),$(B)/tp/asan)
+	$(call tpobj,clang,$(TPSAN),$(B)/tp/asan)
 	clang $(WARN) $(INC) $(SANFLAGS) -o $(B)/sw_test_asan $(LIB) $(TESTSRC) $(B)/tp/asan/*.o
 	$(B)/sw_test_asan -q
 
 fuzz: | $(B)
-	$(call tpobj,clang,$(SANFLAGS),$(B)/tp/asan)
+	$(call tpobj,clang,$(TPSAN),$(B)/tp/asan)
 	clang $(WARN) $(INC) -O1 -g \
 	    -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
 	    -o $(B)/fuzz_decoder $(LIB) $(TESTSUP) tests/fuzz_decoder.c $(B)/tp/asan/*.o
@@ -135,7 +142,7 @@ s390x-run: s390x
 # Codec objects use the same flags without -wx -we. The 16-bit compiles are
 # historical portability evidence (D-133) and are built without codecs.
 OWCODEC = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
-OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests $(OWCODEC)
+OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests -Isrc $(OWCODEC)
 OWTP    = -q -bt=nt -4r -fpc -ox -za $(OWCODEC)
 OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude -dSW_NO_CODECS
 OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_inflate sw_jpeg sw_jmem

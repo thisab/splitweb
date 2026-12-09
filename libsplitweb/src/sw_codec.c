@@ -39,6 +39,99 @@ sw_u32 sw_ws_left(const sw_ws *w)
     return m->live >= m->limit ? 0 : m->limit - m->live;
 }
 
+/* ---------------------------------------------------- conversion (4.7) */
+
+#define CONV_TABLE  32768UL
+#define CONV_FILLED 4096UL
+
+int sw_conv_open(sw_conv *c, sw_ws *ws, const sw_image_info *in, const sw_u8 *palette,
+                 sw_u16 palette_n)
+{
+    memset(c, 0, sizeof(*c));
+    c->format = in->format;
+    c->width = in->width;
+    c->stride = in->stride;
+    c->palette = palette;
+    c->palette_n = palette_n;
+    if (in->format != SW_PF_PAL8)
+        return 1;
+    c->table = (sw_u8 *)sw_ws_alloc(ws, CONV_TABLE);
+    c->filled = c->table ? (sw_u8 *)sw_ws_alloc(ws, CONV_FILLED) : 0;
+    if (!c->filled)
+        return 0;
+    memset(c->filled, 0, (size_t)CONV_FILLED);
+    return 1;
+}
+
+void sw_conv_close(sw_conv *c, sw_ws *ws)
+{
+    sw_ws_free(ws, c->filled, CONV_FILLED);
+    sw_ws_free(ws, c->table, CONV_TABLE);
+    c->filled = c->table = 0;
+}
+
+sw_u8 sw_pal8_nearest(const sw_u8 *palette, sw_u16 palette_n, sw_u32 c15)
+{
+    /* e(v) = (v << 3) | (v >> 2) of each 5-bit channel */
+    sw_u32 r = (c15 >> 10) & 31, g = (c15 >> 5) & 31, b = c15 & 31, best = 0xFFFFFFFFUL;
+    sw_u16 i, idx = 0;
+    sw_i32 er = (sw_i32)((r << 3) | (r >> 2)), eg = (sw_i32)((g << 3) | (g >> 2)),
+           eb = (sw_i32)((b << 3) | (b >> 2));
+    for (i = 0; i < palette_n; i++) {
+        sw_i32 dr = (sw_i32)palette[3 * i] - er, dg = (sw_i32)palette[3 * i + 1] - eg,
+               db = (sw_i32)palette[3 * i + 2] - eb;
+        sw_u32 d = (sw_u32)(dr * dr) + (sw_u32)(dg * dg) + (sw_u32)(db * db);
+        if (d < best) {       /* strictly less: the lowest index wins a tie */
+            best = d;
+            idx = i;
+        }
+    }
+    return (sw_u8)idx;
+}
+
+void sw_conv_row(sw_conv *c, const sw_u8 *rgb, sw_u8 *dst)
+{
+    sw_u32 x, n = 0;
+    switch (c->format) {
+    case SW_PF_RGB555:
+        for (x = 0; x < c->width; x++, rgb += 3) {
+            sw_u32 v = ((sw_u32)(rgb[0] >> 3) << 10) | ((sw_u32)(rgb[1] >> 3) << 5)
+                     | (sw_u32)(rgb[2] >> 3);
+            dst[n++] = (sw_u8)(v & 0xFF);       /* little-endian word (4.2) */
+            dst[n++] = (sw_u8)(v >> 8);
+        }
+        break;
+    case SW_PF_RGB565:
+        for (x = 0; x < c->width; x++, rgb += 3) {
+            sw_u32 v = ((sw_u32)(rgb[0] >> 3) << 11) | ((sw_u32)(rgb[1] >> 2) << 5)
+                     | (sw_u32)(rgb[2] >> 3);
+            dst[n++] = (sw_u8)(v & 0xFF);
+            dst[n++] = (sw_u8)(v >> 8);
+        }
+        break;
+    case SW_PF_RGB888:
+        for (x = 0; x < c->width; x++, rgb += 3) {
+            dst[n++] = rgb[2];                  /* blue, green, red (4.2) */
+            dst[n++] = rgb[1];
+            dst[n++] = rgb[0];
+        }
+        break;
+    default:                                    /* PAL8 */
+        for (x = 0; x < c->width; x++, rgb += 3) {
+            sw_u32 k = ((sw_u32)(rgb[0] >> 3) << 10) | ((sw_u32)(rgb[1] >> 3) << 5)
+                     | (sw_u32)(rgb[2] >> 3);
+            if (!(c->filled[k >> 3] & (1U << (k & 7)))) {
+                c->table[k] = sw_pal8_nearest(c->palette, c->palette_n, k);
+                c->filled[k >> 3] |= (sw_u8)(1U << (k & 7));
+            }
+            dst[n++] = c->table[k];
+        }
+        break;
+    }
+    while (n < c->stride)
+        dst[n++] = 0;                           /* padding */
+}
+
 /* -------------------------------------------------------------- request */
 
 /* The decoded form has the layout of its registration (4.2, 9.9.1). */
