@@ -1494,6 +1494,7 @@ static void measurements(void)
         printf("  %-28s %8lu %10lu %10lu %10lu\n", v->name, v->bin_len, whole.peak, bytes.peak,
                bytes.count);
     }
+    store_measure();
 }
 
 static int usage(void)

@@ -4894,7 +4894,8 @@ The UBSan exception stays open as an item for the security review milestone.
 ## D-134 · 2026-12-09 · Client image store and L1 cache (C2e)
 
 **Status.** Proposed 2026-12-09; accepted 2026-12-09 with E3 and E7 as refined below.
-Implementation in progress (C2e e1–e5). The plan is `docs/c2/C2E-IMAGE-STORE.md`.
+Implemented in libsplitweb (C2e e1–e5), awaiting review. The plan is
+`docs/c2/C2E-IMAGE-STORE.md`; where the implementation differs from it, its §12 says why.
 
 **Decision.**
 - **E1, storage.** The encoded form of every codec stays in platform storage through the D-131
@@ -4950,3 +4951,16 @@ Implementation in progress (C2e e1–e5). The plan is `docs/c2/C2E-IMAGE-STORE.m
 **Rationale.** Keeps one storage interface per level and fixed metadata. Every allocation
 stays charged before it is made, and the IMAGES.md §4–§5 behaviour is preserved, refined
 only where it would starve an image.
+
+**Outcome (implementation, host only).**
+- `src/sw_store.c` holds the L1 cache, the pins, the paint pre-pass and the reports. The
+  session calls it at registration (T1), `FREE_IMAGE`, `END_DOCUMENT`, every feed and
+  release. The table entry grows from 48 to 80 bytes on 32-bit; no other metadata is
+  allocated.
+- The invariants of the plan (§5.2) are checked after every feed and paint call in the host
+  tests, including a failure at each allocation of a scripted session, release after each of
+  its steps, a seeded randomized model and 1 000-paint repetition (BENCHMARKS.md, C2e).
+- Three departures from the plan's wording, none affecting the protocol (plan §12): the copy
+  operations are required whenever the store is on; a feed during a paint ends the paint and
+  counts a caller error, since the feed result cannot carry PARAM; init also checks the
+  palette count.

@@ -32,7 +32,7 @@ Every rule here carries one of these tags:
 
 | Object | Owner | Allocated | Freed | Account |
 |---|---|---|---|---|
-| Encoded form, DEFLATE or JPEG | libsplitweb image store | at `REGISTER_IMAGE`, after the §9.4.2 step-1 and budget checks: one block of `encoded_size` | `FREE_IMAGE`, session end | L2: `encoded_cost` |
+| Encoded form, DEFLATE or JPEG | platform storage through the D-131 sink, as for RAW (D-134 E1); libsplitweb owns the policy and the account | at `REGISTER_IMAGE`, after the §9.4.2 step-1 and budget checks: one block of `encoded_size` | `FREE_IMAGE`, session end | L2: `encoded_cost` |
 | RAW form (pixels and masks) | platform, through the sink (`create`/`write`/`destroy`); a bottom-up DIB on Win32 | at `REGISTER_IMAGE`, as in 0.3 | `FREE_IMAGE`, session end | L2: `encoded_cost` (= decoded) |
 | Decoded copy of a DEFLATE or JPEG image | platform storage through the copy operations (`sw_copy_ops`, D-134 E2); the L1 policy lives in libsplitweb | in the paint pre-pass | eviction, `FREE_IMAGE`, session end, or a failed decode (the partial copy is freed at once) | L1: `decoded_cost` |
 | Negotiated palette (the `PALETTE` the client declared, PROTOCOL.md §5.4) | libsplitweb session: its own copy | `sw_session_init`, from `palette_rgb` | session release | session allocator (`palette` × 3 bytes), outside A |

@@ -2162,3 +2162,57 @@ The subsampled classes miss the initial targets (chroma upsampling, open for rev
 **Host decode times** are for reference only, with no bearing on the targets:
 - JPEG 4:2:0 q50 640 × 480: 2.7 ms to RGB888, 12.2 ms to PAL8;
 - DEFLATE RGB555 640 × 480: 3.2 ms.
+
+## C2e: image store and L1 cache, host measurements, 2026-12-09
+
+libsplitweb image store, L1 cache of decoded copies and paint API (D-134). Host
+measurements and checks only: no hardware run. Reproduce with `make -C libsplitweb test`
+(checks) and `libsplitweb/build/sw_test` without `-q` (measurements).
+
+**Structure sizes** (bytes):
+
+| Item | Before | After | Platform |
+|---|---|---|---|
+| `sw_image` | 48 | 80 | OpenWatcom 32-bit (checked at compile time with wcc386) |
+| `sw_image` | 56 | 96 | host GCC x86-64 |
+| Image table, max_images 1024 (1040 entries with 16 refusal slots) | 49 920 | 83 200 | OpenWatcom 32-bit |
+| Image table, same | 58 240 | 99 840 | host GCC x86-64 |
+| `sw_session` | 3 784 | 3 944 | host GCC x86-64 (+160) |
+
+The added `sw_image` fields are the decoded-copy handle, the retry-rule stamps (a 64-bit
+released-bytes value and the ended-documents count), the revision of the last
+DECODE_NO_MEMORY, three 16-bit list links, the store flags and the failure reason. The
+image table is allocated once at session init; nothing else in the store allocates
+metadata.
+
+**Workspace per decode** is unchanged from C2d (W capped at ws_max: 384 KiB with JPEG,
+48 KiB DEFLATE only).
+
+**Paint API host cost** (GCC -O2, x86-64 host): with 32 resident images (begin, 32 wants,
+prepare, 32 gets, end, report drain; no decoding, no drawing), about 1.5 µs per paint,
+roughly 48 ns per image, over 20 000 paints. A host figure only; no P233 or 486 estimate
+is derived from it.
+
+**Harness totals** (identical on GCC x86-64, Clang and s390x big-endian):
+
+| Counter | Total |
+|---|---|
+| paints | 2 930 |
+| hits | 3 076 |
+| misses | 3 132 |
+| decode attempts | 3 105 |
+| evictions | 3 018 |
+| cache-pressure placeholders (pin-blocked, D-134 E3) | 2 |
+| memory failures | 11 |
+| data failures (planted bad images) | 13 |
+| skipped by the retry rule | 14 |
+
+- Failure injected at each of the 39 allocations of a scripted session.
+- Randomized model: 8 seeds × 300 operations, 0 mismatches.
+
+**Checks**:
+- `make test` (`-q`): 264 056 passed, 0 failed, with GCC, Clang, ASan/UBSan and s390x. The
+  run without `-q` adds the measurements and their 3 checks (264 059).
+- Differential: 12 663/12 663 in both modes.
+- OpenWatcom 32-bit builds with no libsplitweb warnings; `check_exe.py` instruction check
+  reports 486/387 only.

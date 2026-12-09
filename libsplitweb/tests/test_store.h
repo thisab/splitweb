@@ -5,5 +5,7 @@
 #include "codec_data.h"
 
 void test_store(codec_check_fn check);
+/* Store sizes and the host cost of a paint (printed). */
+void store_measure(void);
 
 #endif

@@ -772,8 +772,11 @@ passed host validation (C2b accepted, with the D-131 corrections implemented). C
 zlib and libjpeg subsets in `third_party/`, not yet linked) is accepted. The C2d plan (codec
 integration, `docs/c2/C2D-CODEC-INTEGRATION.md`, D-133) is implemented and formally accepted
 (2026-12-09). The JPEG tolerance for subsampled images is outstanding until the C2g
-real-photograph study. C2e (image store and L1 cache) has a proposed plan
-(`docs/c2/C2E-IMAGE-STORE.md`, D-134), awaiting review. The
+real-photograph study. C2e's plan (`docs/c2/C2E-IMAGE-STORE.md`) and D-134 were
+accepted (2026-12-09, with E3 and E7 refined). C2e is implemented in libsplitweb (e1-e5: the
+L1 cache of decoded copies, the paint API, the retry rule and reports, the host paint
+harness) and awaits review; the Win32 client does not use it yet (its migration is later
+work). The
 production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
 historical portability evidence, not a supported target, and a DOS client would be a separate
 line of work with no commitments made now. The other components still implement 0.3 against frozen

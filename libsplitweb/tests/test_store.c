@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "splitweb.h"
 #include "testalloc.h"
 #include "test_store.h"
@@ -1625,6 +1626,57 @@ static void test_repetition(void)
         env_close(&e, 0, "store: repetition");
     }
     printf("image store: 1000 paints x 2 budgets, constant allocator peak\n");
+}
+
+/* ------------------------------------------------------------ e5 */
+
+/* Measurements (not checks): the table entry, the table at max_images
+   1024, and the host cost of the paint API when every image is resident
+   (the bookkeeping per paint, without decoding or drawing). */
+void store_measure(void)
+{
+    env e;
+    pres r;
+    sw_u32 ids[32];
+    sw_draw dr;
+    sw_response rp;
+    clock_t t0;
+    unsigned long ticks, us, reps = 20000, k;
+    unsigned i;
+    printf("image store:\n  sizeof(sw_image) = %lu bytes; table at max_images 1024: %lu bytes;"
+           " sizeof(sw_session) = %lu bytes\n", (unsigned long)sizeof(sw_image),
+           (unsigned long)((1024UL + SW_REFUSED_SLOTS) * sizeof(sw_image)),
+           (unsigned long)sizeof(sw_session));
+    env_params(&e, SW_PF_RGB888, 4000000UL, 0, 0);
+    if (env_start(&e) != SW_OK)
+        return;
+    for (i = 0; i < 32; i++) {
+        ids[i] = i + 1;
+        add_img(&e, ids[i], 8, 8, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    }
+    put_doc(&e, ids, 32);
+    feed(&e);
+    paint(&e, 0, 32 * YSTEP, &r);
+    t0 = clock();
+    for (k = 0; k < reps; k++) {
+        sw_paint_begin(&e.s);
+        for (i = 0; i < 32; i++)
+            sw_paint_want(&e.s, ids[i]);
+        sw_paint_prepare(&e.s);
+        for (i = 0; i < 32; i++)
+            sw_paint_get(&e.s, ids[i], &dr);
+        sw_paint_end(&e.s);
+        while (sw_paint_report(&e.s, &rp))
+            ;
+    }
+    ticks = (unsigned long)(clock() - t0);
+    env_close(&e, 0, "store: measurement");
+    if (t0 == (clock_t)-1)
+        return;
+    /* integer only; CLOCKS_PER_SEC is 1000 or more where this runs */
+    us = ticks * 1000UL / ((unsigned long)CLOCKS_PER_SEC / 1000UL);
+    printf("  paint API, 32 resident images, %lu paints: %lu us (%lu ns per paint)\n", reps, us,
+           us / (reps / 1000UL));
 }
 
 void test_store(codec_check_fn check)
