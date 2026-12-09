@@ -12,6 +12,11 @@
  *   are truncated to 5 or 6 bits in 16-bit DIB sections (the DIB engine's
  *   rule; a driver may round otherwise, which rule 2 makes irrelevant), stored
  *   exactly at 24 and 32 bits; PALETTEINDEX(i) is index i at 8 bits;
+ * - device variations a test can select: the display driver (compatible
+ *   bitmaps) rounding to the nearest level instead (mock_driver_round; MASK
+ *   STUDY 14 found driver levels that are not the DIB engine's), the DIB
+ *   section fill rounding (mock_dib_round), CreateDIBSection failing after a
+ *   number of successes (mock_dib_left: low memory), GdiFlush not exported;
  * - CreateSolidBrush and StretchDIBits of 1-bit DIBs (colour table black,
  *   white) 1:1 with ROP 0xE20746 into the 8-bit band: per pixel
  *   D ^ (S & (P ^ D)) on the indices, S = 0x00 or 0xFF, P the brush's index;
@@ -41,7 +46,8 @@ struct mock_dc {
     long ox, oy;
 };
 
-int mock_display = MOCK_565, mock_no_dib, mock_no_flush;
+int mock_display = MOCK_565, mock_no_dib, mock_no_flush, mock_driver_round, mock_dib_round;
+int mock_dib_left = -1;
 long mock_live_objs, mock_live_dcs, mock_flushes, mock_brushes_made, mock_rop_calls;
 static struct mock_dc dcs[16];
 static struct mock_dc screen_dc;
@@ -49,14 +55,16 @@ static struct mock_obj stock_bmp, stock_brush = { K_BRUSH, 0, 0, 0, 0, 0, 0, 0, 
 
 static void fail(const char *what)
 {
-    printf("MOCK FAIL: %s\n", what);
+    fflush(stdout);
+    fprintf(stderr, "MOCK FAIL: %s\n", what);
     exit(2);
 }
 
 void mock_reset(int display)
 {
     mock_display = display;
-    mock_no_dib = mock_no_flush = 0;
+    mock_no_dib = mock_no_flush = mock_driver_round = mock_dib_round = 0;
+    mock_dib_left = -1;
     mock_flushes = mock_brushes_made = mock_rop_calls = 0;
     if (mock_live_objs || mock_live_dcs)
         fail("objects or DCs left from the previous case");
@@ -117,8 +125,10 @@ HBITMAP CreateDIBSection(HDC dc, const BITMAPINFO *bi, UINT use, void **bits, HA
     (void)sec;
     (void)off;
     *bits = 0;
-    if (mock_no_dib || use != DIB_RGB_COLORS || h->biHeight <= 0)
+    if (mock_no_dib || mock_dib_left == 0 || use != DIB_RGB_COLORS || h->biHeight <= 0)
         return 0;
+    if (mock_dib_left > 0)
+        mock_dib_left--;
     o = new_obj(K_DIB);
     o->w = (int)h->biWidth;
     o->h = (int)h->biHeight;
@@ -210,8 +220,15 @@ BOOL DeleteObject(HGDIOBJ o)
     return TRUE;
 }
 
+/* an 8-bit channel to n bits: truncated, or rounded to the nearest level */
+static unsigned level(unsigned c, int n, int round)
+{
+    unsigned m = (1U << n) - 1;
+    return round ? (2U * c * m + 255U) / 510U : c >> (8 - n);
+}
+
 /* the raw pixel of a colour in a format; 8 bits: PALETTEINDEX only */
-static void encode(int fmt, COLORREF c, BYTE *p)
+static void encode(int fmt, COLORREF c, BYTE *p, int round)
 {
     unsigned r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, w;
     if (fmt == MOCK_PAL8) {
@@ -224,17 +241,17 @@ static void encode(int fmt, COLORREF c, BYTE *p)
         fail("a palette colour on a direct-colour surface");
     switch (fmt) {
     case MOCK_555:
-        w = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+        w = (level(r, 5, round) << 10) | (level(g, 5, round) << 5) | level(b, 5, round);
         p[0] = (BYTE)w;
         p[1] = (BYTE)(w >> 8);
         break;
     case MOCK_565:
-        w = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+        w = (level(r, 5, round) << 11) | (level(g, 6, round) << 5) | level(b, 5, round);
         p[0] = (BYTE)w;
         p[1] = (BYTE)(w >> 8);
         break;
     case MOCK_16_OTHER:
-        w = ((b >> 3) << 11) | ((g >> 2) << 5) | (r >> 3);   /* blue high */
+        w = (level(b, 5, round) << 11) | (level(g, 6, round) << 5) | level(r, 5, round);   /* blue high */
         p[0] = (BYTE)w;
         p[1] = (BYTE)(w >> 8);
         break;
@@ -249,6 +266,12 @@ static void encode(int fmt, COLORREF c, BYTE *p)
     default:
         p[0] = 0;
     }
+}
+
+/* the fill rule of a surface: the driver's or the DIB engine's */
+static int rounds(const struct mock_obj *o)
+{
+    return o->kind == K_DIB ? mock_dib_round : mock_driver_round;
 }
 
 static BYTE *at(struct mock_obj *o, long x, long y)
@@ -266,7 +289,7 @@ COLORREF SetPixel(HDC dc, int x, int y, COLORREF c)
         return c;
     if (o->fmt == MOCK_PAL8)
         c = PALETTEINDEX((c & 0xFFFFFFUL) == 0 ? 0 : 255);
-    encode(o->fmt, c, at(o, x + dc->ox, y + dc->oy));
+    encode(o->fmt, c, at(o, x + dc->ox, y + dc->oy), rounds(o));
     return c;
 }
 
@@ -302,7 +325,7 @@ BOOL ExtTextOutA(HDC dc, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT 
         fail("only ETO_OPAQUE fills are modelled");
     if (!o || o == &stock_bmp)
         fail("fill without a bitmap");
-    encode(o->fmt, dc->bk, pix);
+    encode(o->fmt, dc->bk, pix, rounds(o));
     for (j = rc->top + dc->oy; j < rc->bottom + dc->oy; j++)
         for (i = rc->left + dc->ox; i < rc->right + dc->ox; i++)
             if (i >= 0 && j >= 0 && i < o->w && j < o->h)

@@ -9,8 +9,9 @@
 #   make check      import and instruction checks of the executable, and the
 #                   host tests of the download file-name rules, the
 #                   connection settings checks and the 8-bit palette module
-#                   against a palette display mock, and of the coverage-mask
-#                   composition (hosttest)
+#                   against a palette display mock, and of the coverage masks:
+#                   the portable composition, and the renderer against a GDI
+#                   mock and reference pixels from refclient (hosttest)
 #   make clean
 #
 # The library is compiled with its own strict flags (-za); the backend needs
@@ -75,6 +76,11 @@ hosttest:
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src \
 	    -o $(B)/test_maskpx src/maskpx.c $(LIBDIR)/src/sw_util.c tests/test_maskpx.c -lm
 	$(B)/test_maskpx
+	$(PYTHON) tests/gen_maskref.py $(B)/maskref.h
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Itests/maskmock -Isrc -I$(B) \
+	    -I$(LIBDIR)/include -I$(LIBDIR)/src -o $(B)/test_mask src/mask.c src/maskpx.c \
+	    tests/maskmock/maskmock.c $(LIBDIR)/src/sw_util.c tests/test_mask.c
+	$(B)/test_mask
 
 clean:
 	rm -rf $(B)

@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
 """Reference pixels for the Win32 mask host test (tests/test_mask.c, D-117).
 
-Draws a fixed set of MASK1 and MASK2 resources with refclient/splitweb/masks.py, the
-reference renderer of PROTOCOL.md §9.9, over a background given in each display
-format's own channel levels (widened to 8 bits as §4.2 reads them), and writes a C
-header with the masks and, per format, the level each pixel must hold:
-- coverage 0: the background level (rule 1);
-- partial coverage: the reference value R quantized to the format, q_ref (rule 3);
-- full coverage: -1, meaning "the pixel the client's own solid fill gives" (rule 2),
-  which the test reads from the display mock.
-The masks do not overlap, so every destination is the background.
+Draws a fixed list of MASK1 and MASK2 resources, in order, with
+refclient/splitweb/masks.py, the reference renderer of PROTOCOL.md §9.9, and writes a
+C header with the masks and, per display format, the channel levels every pixel of
+an 80 x 22 canvas must hold afterwards.
+
+The client stores each pixel in the display's own levels, so each format is drawn
+in those levels: before every mask the canvas is the stored levels widened to 8 bits
+(§4.2), and after it every pixel the mask covers is stored again as
+- coverage 0: unchanged (rule 1);
+- full coverage: the level the display's own solid fill gives (rule 2): for the host
+  mock, the DIB engine's truncation c >> (8 - bits) at 16 bits, c itself at 24 and 32;
+- partial coverage: the reference value R quantized to the format, q_ref (rule 3).
+Masks overlap, run past the canvas on every side and are clipped, so a later mask
+reads what an earlier one stored.
+
+For the 256-colour palette band, where only MASK1 is drawn (by GDI, as the fill's
+palette index), the header gives for every pixel the last MASK1 item whose coverage
+is 1 there, or -1 (the background).
 
 usage: gen_maskref.py OUT.h
 """
@@ -38,6 +47,11 @@ def quantize(bits, r):
     return (2 * r * m + 255) // 510
 
 
+def fill_level(bits, c):
+    """The mock's solid fill (the DIB engine): truncation."""
+    return c >> (8 - bits)
+
+
 def background(x, y, ch, bits):
     return (x * 7 + y * 13 + ch * 29 + (x * y) % 11) % (1 << bits)
 
@@ -60,30 +74,34 @@ def px(v):
     return int(round(v * 64))
 
 
+SPECS = [
+    # fmt, w, h, colour, dest (x, y) in px, clip (x, y, w, h) in px or None
+    (MASK2, 37, 7, (255, 255, 255), (2.4, 1.6), None),                        # rounds to 2, 2
+    (MASK1, 29, 6, (0, 0, 238), (41.5, 1.0), None),                           # .5 rounds up: 42
+    (MASK2, 30, 6, (200, 30, 90), (3.0, 11.0), (5.0, 12.0, 20.0, 4.0)),       # clipped
+    (MASK1, 33, 5, (0, 0, 0), (40.0, 9.49), (44.0, 0.0, 100.0, 100.0)),       # 9.49 -> 9
+    (MASK2, 9, 3, (17, 240, 130), (70.0, 17.0), None),                        # past the right edge
+    (MASK1, 8, 2, (123, 45, 67), (60.0, 19.0), None),                         # one byte wide
+    # overlapping the ones above, and each other
+    (MASK1, 21, 9, (250, 128, 3), (12.0, 3.0), None),                         # over item 0
+    (MASK2, 25, 8, (40, 200, 220), (20.0, 5.0), None),                        # over items 0 and 6
+    (MASK2, 25, 8, (40, 200, 220), (21.0, 6.0), (0.0, 0.0, 44.0, 22.0)),      # same colour again
+    (MASK2, 14, 6, (0, 0, 0), (-5.0, -2.0), None),                            # past the left and top
+    (MASK1, 19, 7, (255, 255, 255), (66.0, 18.0), None),                      # past right and bottom
+    (MASK2, 41, 4, (90, 90, 90), (30.25, 8.75), (32.0, 9.0, 30.0, 3.0)),      # over 1, 3, 7; clipped
+    (MASK1, 70, 1, (7, 8, 9), (5.0, 20.0), None),                             # one row, many bytes
+    (MASK2, 1, 22, (255, 0, 255), (79.0, 0.0), None),                         # one column
+]
+
+
 def main():
     rng = random.Random(20261208)
-    # (mask, colour, dest fx (x, y, w, h), clip fx or None): no two overlap
     items = []
-    specs = [
-        (MASK2, 37, 7, (255, 255, 255), (2.4, 1.6), None),        # rounds to 2, 2
-        (MASK1, 29, 6, (0, 0, 238), (41.5, 1.0), None),           # .5 rounds up: 42
-        (MASK2, 30, 6, (200, 30, 90), (3.0, 11.0), (5.0, 12.0, 20.0, 4.0)),   # clipped
-        (MASK1, 33, 5, (0, 0, 0), (40.0, 9.49), (44.0, 0.0, 100.0, 100.0)),   # 9.49 -> 9
-        (MASK2, 9, 3, (17, 240, 130), (70.0, 17.0), None),        # past the right edge
-        (MASK1, 8, 2, (123, 45, 67), (60.0, 19.0), None),         # one byte wide
-    ]
-    for fmt, w, h, color, (x, y), clip in specs:
+    for fmt, w, h, color, (x, y), clip in SPECS:
         mask = make_mask(rng, fmt, w, h, full_rows=True)
         dest = (px(x), px(y), w * 64, h * 64)
         cl = tuple(px(v) for v in clip) if clip else None
         items.append((mask, color, dest, cl))
-    boxes = []
-    for mask, _, dest, _ in items:
-        x0, y0 = fx_round(dest[0]), fx_round(dest[1])
-        b = (x0, y0, x0 + mask["w"], y0 + mask["h"])
-        for o in boxes:
-            assert not (b[0] < o[2] and o[0] < b[2] and b[1] < o[3] and o[1] < b[3]), "overlap"
-        boxes.append(b)
 
     out = []
     out.append("/* Generated by tests/gen_maskref.py from refclient/splitweb/masks.py. */")
@@ -98,34 +116,53 @@ def main():
         out.append(f"  {{ {mask['fmt']}, {mask['w']}, {mask['h']}, ref_data{i}, {color[0]}, {color[1]}, {color[2]},"
                    f" {dest[0]}L, {dest[1]}L, {1 if clip else 0}, {c[0]}L, {c[1]}L, {c[2]}L, {c[3]}L }},")
     out.append("};")
+
+    def covered(mask, dest, clip):
+        """(x, y, v) of every canvas pixel inside the mask's visible part."""
+        x0, y0 = fx_round(dest[0]), fx_round(dest[1])
+        box = M.intersect((0, 0, W, H), (x0, y0, x0 + mask["w"], y0 + mask["h"]))
+        if clip:
+            box = M.intersect(box, M.device_box(clip))
+        st = image_stride(mask["w"], mask["fmt"])
+        for yy in range(box[1], box[3]):
+            for xx in range(box[0], box[2]):
+                yield xx, yy, M.coverage(mask["data"], st, mask["fmt"], xx - x0, yy - y0)
+
     for name, bits in KINDS:
-        canvas = M.Canvas(W, H, lambda x, y, b=bits: tuple(widen(b[c], background(x, y, c, b[c])) for c in range(3)))
-        full = set()
+        lv = [[tuple(background(x, y, c, bits[c]) for c in range(3)) for x in range(W)] for y in range(H)]
         for mask, color, dest, clip in items:
-            before = canvas.copy()
+            canvas = M.Canvas(W, H, lambda x, y: tuple(widen(bits[c], lv[y][x][c]) for c in range(3)))
+            before = list(canvas.px)
             M.draw_mask(canvas, mask, color, dest, clip)
-            x0, y0 = fx_round(dest[0]), fx_round(dest[1])
-            box = M.intersect((0, 0, W, H), (x0, y0, x0 + mask["w"], y0 + mask["h"]))
-            if clip:
-                box = M.intersect(box, M.device_box(clip))
-            st = image_stride(mask["w"], mask["fmt"])
-            for yy in range(box[1], box[3]):
-                for xx in range(box[0], box[2]):
-                    v = M.coverage(mask["data"], st, mask["fmt"], xx - x0, yy - y0)
-                    if v == M.MASK_MAX[mask["fmt"]]:
-                        full.add((xx, yy))
-            del before
-        vals = []
-        for y in range(H):
-            for x in range(W):
-                if (x, y) in full:
-                    vals += [-1, -1, -1]
+            inside = set()
+            for xx, yy, v in covered(mask, dest, clip):
+                inside.add((xx, yy))
+                if v == M.MASK_MAX[mask["fmt"]]:
+                    lv[yy][xx] = tuple(fill_level(bits[c], color[c]) for c in range(3))
+                elif v:
+                    lv[yy][xx] = tuple(quantize(bits[c], canvas.get(xx, yy)[c]) for c in range(3))
                 else:
-                    vals += [quantize(bits[c], canvas.get(x, y)[c]) for c in range(3)]
+                    assert canvas.get(xx, yy) == before[yy * W + xx]
+            for k, p in enumerate(before):
+                if (k % W, k // W) not in inside:
+                    assert canvas.px[k] == p, "the reference changed a pixel outside the mask"
         out.append(f"static const short ref_{name.lower()}[REF_W * REF_H * 3] = {{")
+        vals = [c for y in range(H) for x in range(W) for c in lv[y][x]]
         for k in range(0, len(vals), 24):
             out.append("  " + ", ".join(str(v) for v in vals[k:k + 24]) + ",")
         out.append("};")
+
+    owner = [-1] * (W * H)
+    for i, (mask, color, dest, clip) in enumerate(items):
+        if mask["fmt"] != MASK1:
+            continue
+        for xx, yy, v in covered(mask, dest, clip):
+            if v:
+                owner[yy * W + xx] = i
+    out.append("static const signed char ref_pal_owner[REF_W * REF_H] = {")
+    for k in range(0, len(owner), 40):
+        out.append("  " + ", ".join(str(v) for v in owner[k:k + 40]) + ",")
+    out.append("};")
     out.append("static int ref_background(int x, int y, int ch, int bits)")
     out.append("{\n    return (x * 7 + y * 13 + ch * 29 + (x * y) % 11) % (1 << bits);\n}")
     Path(sys.argv[1]).write_text("\n".join(out) + "\n")

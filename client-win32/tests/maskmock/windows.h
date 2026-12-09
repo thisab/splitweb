@@ -74,6 +74,8 @@ FARPROC GetProcAddress(HMODULE, LPCSTR);
 extern int mock_display;
 extern int mock_no_dib;     /* CreateDIBSection fails */
 extern int mock_no_flush;   /* GdiFlush not exported */
+extern int mock_driver_round, mock_dib_round;   /* fills round to the nearest level */
+extern int mock_dib_left;   /* CreateDIBSection succeeds this many more times; -1: always */
 extern long mock_live_objs, mock_live_dcs, mock_flushes, mock_brushes_made, mock_rop_calls;
 void mock_reset(int display);
 /* raw pixels of a bitmap (DIB section bits or compatible bitmap storage) */
