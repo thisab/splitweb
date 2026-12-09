@@ -19,7 +19,7 @@ CC      ?= gcc
 WARN     = -std=c89 -pedantic -Wall -Wextra -Werror
 B        = build
 LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c src/sw_encode.c src/sw_image.c \
-           src/sw_codec.c src/sw_inflate.c src/sw_jpeg.c src/sw_jmem.c
+           src/sw_codec.c src/sw_inflate.c src/sw_jpeg.c src/sw_jmem.c src/sw_store.c
 
 # Vendored codec subsets (third_party/, D-133). Upstream files are compiled
 # unchanged with their own warning flags (no -Werror); jmemnobs.c, jerror.c
@@ -39,7 +39,7 @@ INC      = -Iinclude -Itests -Isrc $(CODECINC) $(CODECDEF)
 tpobj    = mkdir -p $(3) && for f in $(CODECSRC); do \
            $(1) $(TPWARN) $(2) $(CODECDEF) $(CODECINC) -c -o $(3)/$$(basename $$f .c).o $$f || exit 1; done
 TESTSUP  = tests/describe.c tests/testalloc.c tests/cp_tables.c tests/sha256.c
-TESTSRC  = $(TESTSUP) tests/test_main.c tests/test_codec.c $(B)/vectors_data.c $(B)/codec_data.c
+TESTSRC  = $(TESTSUP) tests/test_main.c tests/test_codec.c tests/test_store.c $(B)/vectors_data.c $(B)/codec_data.c
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
@@ -155,13 +155,13 @@ OWCODEC = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
 OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests -Isrc $(OWCODEC)
 OWTP    = -q -bt=nt -4r -fpc -ox -za $(OWCODEC)
 OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude -dSW_NO_CODECS
-OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_inflate sw_jpeg sw_jmem
-OWOBJ   = $(OWLIB) describe testalloc cp_tables sha256 test_main test_codec vectors_data codec_data
+OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_inflate sw_jpeg sw_jmem sw_store
+OWOBJ   = $(OWLIB) describe testalloc cp_tables sha256 test_main test_codec test_store vectors_data codec_data
 OWTPOBJ = $(addprefix tp/,$(notdir $(CODECSRC:.c=.obj)))
 
 watcom: $(B)/vectors_data.c $(B)/codec_data.c
 	mkdir -p $(B)/ow $(B)/ow/16
-	for f in $(LIB) $(TESTSUP) tests/test_main.c tests/test_codec.c $(B)/vectors_data.c $(B)/codec_data.c; do \
+	for f in $(LIB) $(TESTSUP) tests/test_main.c tests/test_codec.c tests/test_store.c $(B)/vectors_data.c $(B)/codec_data.c; do \
 	    n=$$(basename $$f .c); \
 	    INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWFLAGS) -fo=$(B)/ow/$$n.obj $$f || exit 1; \
 	done

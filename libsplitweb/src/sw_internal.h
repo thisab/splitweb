@@ -57,4 +57,12 @@ void sw_doc_build_done(sw_session *s, sw_doc *d);
  * its parent layer. Returns 1, or 0 if it could not be stored. */
 int sw_doc_store(sw_session *s, sw_doc *d, const sw_message *m, sw_u16 layer);
 
+/* Images and the client store (C2e, D-134). */
+void sw_img_info(const sw_image *im, sw_image_info *info);
+sw_image *sw_img_find(sw_session *s, sw_u32 id);
+void sw_store_room(sw_session *s, sw_wide need);
+void sw_store_drop(sw_session *s, sw_image *im);
+void sw_store_quiesce(sw_session *s);
+void sw_store_release(sw_session *s);
+
 #endif

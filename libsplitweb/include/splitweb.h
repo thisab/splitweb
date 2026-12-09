@@ -1073,6 +1073,22 @@ typedef struct sw_image_sink {
     void *user;
 } sw_image_sink;
 
+/* Decoded copies of DEFLATE and JPEG images (C2e, D-134 E2): the L1 cache.
+ * The platform holds the bytes (a DIB on Win32); libsplitweb decides what is
+ * resident and accounts for it. create() returns a copy of decoded_size bytes
+ * in rows of info->stride, or NULL (a memory failure); row() returns row y
+ * (0 = top) of a live copy and never fails; destroy() frees it. decoding(),
+ * optional, is called once before each decode (a wait cursor, a status
+ * line). mem is the session's accounting allocator. */
+typedef struct sw_copy_ops {
+    void *(*create)(void *user, const sw_allocator *mem, const sw_image_info *info);
+    sw_u8 *(*row)(void *user, void *copy, const sw_image_info *info, sw_u16 y);
+    void (*destroy)(void *user, const sw_allocator *mem, void *copy,
+                    const sw_image_info *info);
+    void (*decoding)(void *user, const sw_image_info *info);
+    void *user;
+} sw_copy_ops;
+
 /* The default sink: one block of encoded_size bytes, allocated by create (the
  * handle is a pointer to it; for RAW it is the top-down pixel block). The null
  * sink stores nothing (checker tools): with it, the completion checks of
@@ -1168,6 +1184,15 @@ typedef struct sw_image {
     sw_u8 state;              /* SW_IMG_* */
     sw_u8 status;             /* SW_IS_*, for SW_IMG_LIVE */
     sw_u8 flags;              /* internal */
+    /* image store (C2e, D-134); internal */
+    void *copy;               /* the decoded copy (L1), or NULL */
+    sw_wide mf_released;      /* released-bytes counter at the memory failure */
+    sw_u32 mf_docs;           /* ended-documents counter at the memory failure */
+    sw_u32 nomem_rev;         /* revision of the last DECODE_NO_MEMORY */
+    sw_u16 lru_prev, lru_next;/* least-recently-used list (slot indices) */
+    sw_u16 paint_next;        /* paint list (slot index) */
+    sw_u16 sflags;            /* store flags */
+    sw_u8 fail_reason;        /* SW_DR_* of a FAILED image */
 } sw_image;
 
 /* Fonts defined by the server (session scope, ids 1-64). */
@@ -1348,6 +1373,19 @@ typedef struct sw_session_params {
     void (*decoded_close)(void *user, const sw_allocator *mem, sw_u8 *buf,
                           const sw_image_info *info, int status);
     void *decoded_user;
+    /* Client image store (C2e, D-134). Excludes decode_at_completion.
+       copy: the decoded-copy operations (required). ws_max: W_max, the cap
+       of each decode's workspace (required; 384 KiB with JPEG, 48 KiB with
+       DEFLATE only, IMAGES.md 4.1). palette_rgb: the PALETTE the client
+       declared in HELLO (palette x r,g,b), copied at init and fixed for the
+       session (PROTOCOL.md 6.5); required when the session can be PAL8 with
+       JPEG. It is the protocol palette, not the display's realized one.
+       report_nomem: 1 (default) sends DECODE_NO_MEMORY (10.5 MAY). */
+    sw_u8 store;
+    sw_copy_ops copy;
+    sw_u32 ws_max;
+    const sw_u8 *palette_rgb;
+    sw_u8 report_nomem;
 } sw_session_params;
 
 #define SW_REFUSED_SLOTS 16
@@ -1358,6 +1396,20 @@ typedef struct sw_response {
     sw_u16 code;              /* CLIENT_ERROR code to send (non-fatal) */
     sw_u32 subject;
 } sw_response;
+
+/* Host statistics of the image store (diagnostics, not protocol state). */
+typedef struct sw_store_stats {
+    sw_u32 paints;            /* sw_paint_begin calls */
+    sw_u32 hits;              /* wanted images already resident (copies) */
+    sw_u32 misses;            /* wanted images without a copy */
+    sw_u32 decodes;           /* decode attempts */
+    sw_u32 evictions;         /* copies evicted */
+    sw_u32 pressure;          /* pin-blocked: "Image cache full" for one paint */
+    sw_u32 memfail;           /* memory failures (budget, copy, workspace) */
+    sw_u32 failed;            /* data failures (FAILED) */
+    sw_u32 skipped;           /* memory-failed images not retried */
+    sw_u32 ws_peak;           /* largest workspace of one decode (charged) */
+} sw_store_stats;
 
 typedef struct sw_session {
     sw_session_params prm;
@@ -1387,6 +1439,19 @@ typedef struct sw_session {
     sw_u8 stopped;
     sw_fatal fatal;
     sw_wide after_stop;
+    /* image store (C2e, D-134) */
+    sw_u32 l1_used;           /* L: decoded_cost of the resident copies */
+    sw_wide released;         /* cost released by frees and evictions */
+    sw_u32 docs_ended;        /* END_DOCUMENT count (retry rule) */
+    sw_u16 lru_head, lru_tail;      /* most recent first; SW_NIL when empty */
+    sw_u16 paint_head, paint_tail;  /* the paint list (reports after the paint) */
+    sw_u16 report_at;         /* next paint-list entry to report */
+    sw_u8 painting;           /* between sw_paint_begin and sw_paint_end */
+    sw_u8 prepared;
+    sw_u32 paint_rev;         /* revision of the painted document */
+    sw_u8 *palette_rgb;       /* the session's copy (palette x 3), or NULL */
+    sw_u32 misuse;            /* contract breaks by the caller (tests expect 0) */
+    sw_store_stats stats;
 } sw_session;
 
 int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_params *p);
@@ -1402,6 +1467,40 @@ void sw_session_release(sw_session *s);
 const sw_doc *sw_session_document(const sw_session *s);
 /* A live image, or NULL (not registered, refused or freed). */
 const sw_image *sw_session_image(const sw_session *s, sw_u32 image_id);
+
+/* Painting with the image store (C2e, IMAGES.md 5, D-134). One paint:
+ *   sw_paint_begin;
+ *   sw_paint_want for each DRAW_IMAGE and DRAW_MASK in the paint rectangle,
+ *     in paint order;
+ *   sw_paint_prepare (pins resident images, then decodes what fits);
+ *   sw_paint_get while drawing (never decodes);
+ *   sw_paint_end on every exit path;
+ *   then sw_paint_report until it returns 0, and send the reports, before
+ *   the next sw_session_feed. No message may be fed during a paint. */
+#define SW_NIL 0xFFFFU
+
+#define SW_DRAW_PIXELS      1
+#define SW_DRAW_PLACEHOLDER 2
+
+typedef struct sw_draw {
+    sw_u8 kind;               /* SW_DRAW_* */
+    sw_u8 placeholder;        /* SW_DRAW_PLACEHOLDER: SW_PH_CACHE_FULL, SW_PH_UNAVAILABLE or
+                                 SW_PH_DECODING_FAILED (the texts of 9.10) */
+    const sw_image *img;      /* SW_DRAW_PIXELS: the image */
+    void *pixels;             /* SW_DRAW_PIXELS: the sink handle (RAW) or the copy */
+} sw_draw;
+
+int sw_paint_begin(sw_session *s);   /* SW_E_PARAM without a store, or in a paint */
+void sw_paint_want(sw_session *s, sw_u32 image_id);
+void sw_paint_prepare(sw_session *s);
+void sw_paint_get(sw_session *s, sw_u32 image_id, sw_draw *out);
+void sw_paint_end(sw_session *s);
+/* The next CLIENT_ERROR (DECODE_FAILED, DECODE_NO_MEMORY) of the last paint:
+   1 and *out, or 0 when none is left. */
+int sw_paint_report(sw_session *s, sw_response *out);
+/* Checks the store's invariants (C2e plan 5.2): 0, or the number of the
+   first that fails. Host diagnostics. */
+int sw_store_check(const sw_session *s);
 
 /* Records of a document, in paint order. */
 typedef struct sw_iter {

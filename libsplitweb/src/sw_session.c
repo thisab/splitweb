@@ -197,6 +197,14 @@ void sw_session_params_default(sw_session_params *p)
     p->keep_previous = 1;
     p->fonts = 0;
     p->fonts_len = 0;
+    p->report_nomem = 1;
+}
+
+static void palette_free(sw_session *s)
+{
+    if (s->palette_rgb)
+        s->alloc.free(s->alloc.user, s->palette_rgb, (sw_size)s->prm.palette * 3);
+    s->palette_rgb = 0;
 }
 
 int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_params *p)
@@ -214,21 +222,44 @@ int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_par
         sw_sink_default(&s->prm.sink);
     if (p->decode_at_completion && (!p->decoded_open || !p->decoded_close))
         return SW_E_PARAM;
+    /* the client image store (C2e, D-134) */
+    if (p->store && (p->decode_at_completion || !p->copy.create || !p->copy.row
+                     || !p->copy.destroy || p->ws_max == 0))
+        return SW_E_PARAM;
+    /* the negotiated palette (E7): a valid count; required for PAL8 with JPEG */
+    if (p->store && p->palette_rgb && (p->palette == 0 || p->palette > 256))
+        return SW_E_PARAM;
+    if (p->store && !p->palette_rgb && p->dec.pixel_format == SW_PF_PAL8
+        && (p->dec.features & SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG)))
+        return SW_E_PARAM;
+    s->lru_head = s->lru_tail = SW_NIL;
+    s->paint_head = s->paint_tail = s->report_at = SW_NIL;
     sw_mem_init(&s->mem, mem, p->mem_limit, p->mem_granule, p->mem_overhead);
     sw_mem_allocator(&s->mem, &s->alloc);
+    if (p->store && p->palette_rgb) {
+        /* the negotiated palette (E7): the session's own copy, fixed for the
+           session, charged to its account */
+        s->palette_rgb = (sw_u8 *)s->alloc.alloc(s->alloc.user, (sw_size)p->palette * 3);
+        if (!s->palette_rgb)
+            return SW_E_NOMEM;
+        memcpy(s->palette_rgb, p->palette_rgb, (sw_size)p->palette * 3);
+    }
     n = (sw_u32)p->max_images + SW_REFUSED_SLOTS;
     if (n > 0xFFFFUL || !sw_mul_u32(n, (sw_u32)sizeof(sw_image), &bytes)
         || (sw_u32)(sw_size)bytes != bytes)
         return SW_E_PARAM;
     s->images = (sw_image *)s->alloc.alloc(s->alloc.user, (sw_size)bytes);
-    if (!s->images)
+    if (!s->images) {
+        palette_free(s);
         return SW_E_NOMEM;
+    }
     memset(s->images, 0, (sw_size)bytes);
     s->nslots = (sw_u16)n;
     st = sw_init(&s->dec, &s->alloc, &p->dec);
     if (st != SW_OK) {
         s->alloc.free(s->alloc.user, s->images, (sw_size)bytes);
         s->images = 0;
+        palette_free(s);
         return st;
     }
     return SW_OK;
@@ -241,7 +272,7 @@ static sw_u32 img_bytes(const sw_session *s)
     return (sw_u32)s->nslots * (sw_u32)sizeof(sw_image);
 }
 
-static void img_info(const sw_image *im, sw_image_info *info)
+void sw_img_info(const sw_image *im, sw_image_info *info)
 {
     sw_wide st = sw_image_data_size(im->width, 1, im->format);
     info->image_id = im->id;
@@ -254,7 +285,7 @@ static void img_info(const sw_image *im, sw_image_info *info)
     info->encoded_size = im->encoded_size;
 }
 
-static sw_image *img_find(sw_session *s, sw_u32 id)
+sw_image *sw_img_find(sw_session *s, sw_u32 id)
 {
     sw_u16 i;
     if (s->last < s->nslots && s->images[s->last].state != SW_IMG_FREE
@@ -298,9 +329,12 @@ static void img_release(sw_session *s, sw_image *im)
 {
     if (im->state == SW_IMG_LIVE) {
         sw_image_info info;
-        img_info(im, &info);
+        sw_store_drop(s, im);          /* L1 before L2 */
+        sw_img_info(im, &info);
         s->prm.sink.destroy(s->prm.sink.user, &s->alloc, im->handle, &info);
         s->image_used = wide_sub(s->image_used, im->encoded_cost);
+        if (s->prm.store)
+            s->released = wide_plus(s->released, im->encoded_cost);
         s->live--;
     } else if (im->state == SW_IMG_REFUSED) {
         s->refused--;
@@ -352,7 +386,7 @@ static void on_register(sw_session *s, const sw_msg_register_image *g)
     sw_u8 refs = 0;
     if (s->stopped || g->image_id == 0 || !sw_resource_bpp(g->format))
         return;               /* id 0 and undefined formats are never tracked */
-    im = img_find(s, g->image_id);
+    im = sw_img_find(s, g->image_id);
     if (im) {                 /* only after a violation (9.4.5): checker mode */
         refs = (sw_u8)(im->flags & (IF_REF_CUR | IF_REF_LAST));
         img_release(s, im);   /* references name the id (10.5): they carry over */
@@ -392,6 +426,8 @@ static void on_register(sw_session *s, const sw_msg_register_image *g)
     info.stride = want.hi ? 0 : want.lo;
     info.decoded_size = g->decoded_size;
     info.encoded_size = g->encoded_size;
+    /* L <= A - (U + cost) before the encoded form is stored (10.5; T1) */
+    sw_store_room(s, ecost);
     h = s->prm.sink.create(s->prm.sink.user, &s->alloc, &info);
     if (!h) {
         s_report(s, SW_P_IMAGE_NOMEM, SW_SEV_RESPONSE, g->image_id, 0, 0, 0, 0);
@@ -412,6 +448,7 @@ static void on_register(sw_session *s, const sw_msg_register_image *g)
     im->handle = h;
     im->state = SW_IMG_LIVE;
     im->status = SW_IS_RECEIVING;
+    im->lru_prev = im->lru_next = im->paint_next = SW_NIL;
     /* the pixel checks of 4.2 run on RAW data laid out as stride x height */
     im->flags = (sw_u8)((g->codec == SW_CODEC_RAW && g->encoded_size == g->decoded_size
                          && sw_wide_cmp(want, sw_wide_from(g->decoded_size)) == 0)
@@ -439,7 +476,7 @@ static void not_registered(sw_session *s, const sw_image *im, sw_u32 id,
 
 static void on_free_image(sw_session *s, sw_u32 id)
 {
-    sw_image *im = img_find(s, id);
+    sw_image *im = sw_img_find(s, id);
     if (im && im->state == SW_IMG_LIVE) {
         /* 10.5, "Frees of referenced images": a server error the client
            only reports; the image is released as for any free */
@@ -454,7 +491,7 @@ static void on_free_image(sw_session *s, sw_u32 id)
 
 static void on_image_data(sw_session *s, const sw_msg_image_data *g)
 {
-    sw_image *im = img_find(s, g->image_id);
+    sw_image *im = sw_img_find(s, g->image_id);
     s->cur = 0;
     s->cur_mode = CUR_IGNORE;
     s->cur_offset = g->offset;
@@ -542,7 +579,7 @@ static void on_chunk(sw_session *s, const sw_u8 *p, sw_u32 n)
         return;
     im = &s->images[s->cur - 1];
     limit = im->encoded_size;
-    img_info(im, &info);
+    sw_img_info(im, &info);
     while (n && !s->stopped) {
         sw_u32 k;
         if (s->cur_pos >= limit) {
@@ -687,7 +724,7 @@ static void img_complete(sw_session *s, sw_image *im)
     im->status = SW_IS_AVAILABLE;
     r.s = s;
     r.im = im;
-    img_info(im, &r.info);
+    sw_img_info(im, &r.info);
     k.s = s;
     k.id = im->id;
     if (im->codec == SW_CODEC_RAW) {
@@ -735,7 +772,7 @@ static void on_image_end(sw_session *s, sw_u32 image_id)
     sw_u32 newf;
     int over;
     if (s->cur_mode == CUR_UNREG) {
-        im = img_find(s, image_id);
+        im = sw_img_find(s, image_id);
         if (im && im->state == SW_IMG_LIVE)
             VIOL(s, SW_P_DATA_COMPLETE, image_id, 0);
         else
@@ -928,6 +965,7 @@ static void on_end(sw_session *s)
     img_end_document(s);
     img_doc_boundary(s, 1);
     s->in_doc = 0;
+    s->docs_ended++;                  /* the retry rule (IMAGES.md 4.8) */
     s->changed = 1;
     if (s->shown && (s->prm.keep_previous || !s->building)) {
         sw_doc_free(s, s->shown);
@@ -991,7 +1029,7 @@ static void on_object(sw_session *s, const sw_message *m)
     }
     case SW_OP_DRAW_IMAGE: {
         const sw_msg_draw_image *g = &m->u.draw_image;
-        sw_image *im = img_find(s, g->image_id);
+        sw_image *im = sw_img_find(s, g->image_id);
         if (im && im->state == SW_IMG_LIVE)
             im->flags |= IF_REF_CUR;          /* 10.5: whatever the checks below */
         if (!im || im->state != SW_IMG_LIVE) {
@@ -1016,7 +1054,7 @@ static void on_object(sw_session *s, const sw_message *m)
     }
     case SW_OP_DRAW_MASK: {
         const sw_msg_draw_mask *g = &m->u.draw_mask;
-        sw_image *im = img_find(s, g->image_id);
+        sw_image *im = sw_img_find(s, g->image_id);
         if (im && im->state == SW_IMG_LIVE)
             im->flags |= IF_REF_CUR;          /* 10.5: whatever the checks below */
         if (!im || im->state != SW_IMG_LIVE) {
@@ -1112,6 +1150,7 @@ int sw_session_feed(sw_session *s, const sw_u8 *in, sw_size len, sw_size *used)
 {
     int ev;
     s->nresp = 0;
+    sw_store_quiesce(s);              /* no paint and no report across a message */
     if (s->stopped) {
         sw_size left = len;
         while (left) {
@@ -1176,6 +1215,7 @@ int sw_session_finish(sw_session *s)
 void sw_session_release(sw_session *s)
 {
     sw_u16 i;
+    sw_store_release(s);              /* every decoded copy, then the rest */
     sw_doc_free(s, s->building);
     sw_doc_free(s, s->shown);
     s->building = s->shown = 0;
@@ -1186,6 +1226,7 @@ void sw_session_release(sw_session *s)
         s->alloc.free(s->alloc.user, s->images, (sw_size)img_bytes(s));
         s->images = 0;
     }
+    palette_free(s);
     sw_release(&s->dec);
 }
 
