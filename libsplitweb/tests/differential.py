@@ -8,8 +8,8 @@ N random mutations of each (seeded, reproducible), the Python description is com
 with the C description, which must be identical. By default the C side is a session
 (milestone 2.5b) and the descriptions are complete; with --decoder it is the decoder
 alone and the Python description is first reduced with the C filter for the checks the
-decoder leaves to the session. The reference runs without decoding image data, and its
-whole-stream server checks are filtered (tests/reference_only.py, D-131). A Python exception is reported as a defect of
+decoder leaves to the session. Both sides decode DEFLATE images at completion (D-133);
+the reference's whole-stream server checks are filtered (tests/reference_only.py, D-131). A Python exception is reported as a defect of
 the reference.
 """
 import argparse
@@ -43,7 +43,7 @@ def session_for(hdr0, hdr1, session):
                    charset=((hdr0 >> 1) & 7) % 6 + 1, pixel_format=((hdr0 >> 4) & 3) + 1,
                    features=FEATURES[(hdr0 >> 6) & 3],
                    document_budget=200 if budget else 0,
-                   viewport=(800, 600) if budget else None, decode=False, **extra)
+                   viewport=(800, 600) if budget else None, **extra)
 
 
 def mutate(data, rng):

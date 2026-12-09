@@ -10,6 +10,7 @@ in each case.
 
 Usage: python3 libsplitweb/tests/gen_codec_data.py OUT.c
 """
+import hashlib
 import sys
 import zlib
 
@@ -73,11 +74,20 @@ def cases():
     flg += (31 - (cmf * 256 + flg) % 31) % 31
     out.append(("fdict", 4, 4, "RGB888", 0, bytes([cmf, flg]) + b"\0\0\0\0" + good[2:],
                 "FAILED", "INVALID"))
+    # found by the differential: the probe call finishes a pending match (one
+    # byte past decoded_size) and then meets an invalid distance code; the
+    # error wins, as in the reference
+    out.append(("error_after_probe_byte", 3, 2, "RGB555", 0,
+                bytes.fromhex("78dafbcbfc42feb23503c33518003d100652140000000204"),
+                "FAILED", "INVALID"))
     # PAL8 index check (D-133, I1): index 16 with a 16-entry palette
     p = bytearray(pattern(13, 5, "PAL8", 16))
     p[2 * 16 + 5] = 16
     out.append(("pal8_bad_index", 13, 5, "PAL8", 16, z(bytes(p)), "OK", "NONE"))
     return out
+
+
+SHA_LENGTHS = [0, 1, 3, 55, 56, 57, 63, 64, 65, 111, 112, 119, 120, 127, 128, 129, 1000, 4096]
 
 
 def arr(name, data):
@@ -94,6 +104,14 @@ def main():
                        % (name, w, h, FMT[fmt], m, i, len(stream), st, rs))
     out.append("const codec_case codec_cases[] = {\n%s\n};" % ",\n".join(entries))
     out.append("const unsigned codec_ncases = %d;" % len(entries))
+    # SHA-256 (test tools, D-133 I4): block-boundary lengths of the bytes
+    # (31i + 7) mod 256, with digests from Python's hashlib.
+    sha = []
+    for n in SHA_LENGTHS:
+        msg = bytes((31 * i + 7) & 0xFF for i in range(n))
+        sha.append('    { %dUL, "%s" }' % (n, hashlib.sha256(msg).hexdigest()))
+    out.append("const sha_case sha_cases[] = {\n%s\n};" % ",\n".join(sha))
+    out.append("const unsigned sha_ncases = %d;" % len(sha))
     with open(sys.argv[1], "w", encoding="ascii") as f:
         f.write("\n".join(out) + "\n")
 

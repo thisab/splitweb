@@ -212,6 +212,8 @@ int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_par
     s->prm = *p;
     if (!s->prm.sink.create || !s->prm.sink.write || !s->prm.sink.read || !s->prm.sink.destroy)
         sw_sink_default(&s->prm.sink);
+    if (p->decode_at_completion && (!p->decoded_open || !p->decoded_close))
+        return SW_E_PARAM;
     sw_mem_init(&s->mem, mem, p->mem_limit, p->mem_granule, p->mem_overhead);
     sw_mem_allocator(&s->mem, &s->alloc);
     n = (sw_u32)p->max_images + SW_REFUSED_SLOTS;
@@ -597,9 +599,87 @@ static void img_problem(void *user, sw_u16 what, sw_u32 a, sw_u32 b, sw_u32 c, s
     s_report6(k->s, k->code, SW_SEV_VIOLATION, k->id, what, a, b, c, d);
 }
 
+/* The pixel checks of 4.2 found while the data arrived (RAW) or on the
+ * decoded rows (DEFLATE in checker mode). */
+static void img_pixel_report(sw_session *s, sw_image *im)
+{
+    if (im->flags & IF_PAD_FOUND)
+        VIOL(s, SW_P_PIXEL_PADDING, im->id, im->pad_row);
+    if (im->flags & IF_BAD_FOUND) {
+        if (im->format == SW_PF_PAL8)
+            s_report(s, SW_P_PIXEL_PAL8, SW_SEV_VIOLATION, im->id, im->bad_value,
+                     im->bad_x, im->bad_y, s->prm.palette);
+        else
+            s_report(s, SW_P_PIXEL_RGB555, SW_SEV_VIOLATION, im->id, im->bad_x,
+                     im->bad_y, 0, 0);
+    }
+}
+
+typedef struct img_flat {
+    sw_u8 *buf;
+    sw_u32 stride;
+} img_flat;
+
+static sw_u8 *img_flat_row(void *user, sw_u16 y)
+{
+    img_flat *f = (img_flat *)user;
+    return f->buf + (sw_size)y * f->stride;
+}
+
+/* Checker mode (D-133): decoding at completion, as the reference checker
+ * does. Returns 0 if the image became FAILED. */
+static int img_check_decode(sw_session *s, sw_image *im, img_reader *r)
+{
+    sw_mem w;
+    sw_decode_req q;
+    sw_decode_result res;
+    img_flat f;
+    sw_u16 y;
+    sw_image_info info = r->info;
+    sw_wide want = sw_image_data_size(im->width, im->height, im->format);
+    int layout = info.stride != 0 && sw_wide_cmp(want, sw_wide_from(im->decoded_size)) == 0;
+    /* a registration that broke 9.4.2 step 1 is kept by a checker and
+       decoded as the reference does: decoded_size bytes, rows of the
+       stride when it has one (no pixel checks without a layout) */
+    info.decoded_size = im->decoded_size;
+    if (info.stride == 0 || (info.decoded_size && (info.decoded_size - 1) / info.stride > 0xFFFFUL))
+        info.stride = info.decoded_size / 0xFFFFUL + 1;
+    f.buf = info.decoded_size ? s->prm.decoded_open(s->prm.decoded_user, &s->alloc, &info) : 0;
+    if (!f.buf) {
+        s_report(s, SW_P_DECODE_NOMEM, SW_SEV_RESPONSE, im->id, 0, 0, 0, 0);
+        return 1;
+    }
+    f.stride = info.stride;
+    sw_mem_init(&w, &s->alloc, s->prm.decode_ws_cap, 1, 0);
+    memset(&q, 0, sizeof(q));
+    q.info = &info;
+    q.read = img_read;
+    q.read_user = r;
+    q.row = img_flat_row;
+    q.row_user = &f;
+    q.ws = &w;
+    sw_image_decode(&q, &res);
+    if (res.status == SW_DEC_OK) {
+        s_report(s, SW_P_IMAGE_DECODED, SW_SEV_INFO, im->id, im->decoded_size, 0, 0, 0);
+        if (layout) {
+            for (y = 0; y < im->height; y++)
+                img_span(s, im, y, 0, img_flat_row(&f, y), f.stride);
+            img_pixel_report(s, im);
+        }
+    } else if (res.status == SW_DEC_FAILED) {
+        im->status = SW_IS_FAILED;
+        s_report(s, SW_P_DEFLATE_DECODE, SW_SEV_RESPONSE, im->id, res.reason, res.produced,
+                 im->decoded_size, 0);
+    } else {
+        s_report(s, SW_P_DECODE_NOMEM, SW_SEV_RESPONSE, im->id, 0, 0, 0, 0);
+    }
+    s->prm.decoded_close(s->prm.decoded_user, &s->alloc, f.buf, &info, res.status);
+    return res.status != SW_DEC_FAILED;
+}
+
 /* Completion (9.4.2 step 3): RAW, the pixel checks; DEFLATE, the zlib header;
  * JPEG, the marker structure. The image becomes AVAILABLE; decoding (step 4)
- * is the client's, later. */
+ * is the client's, later (or here, in checker mode, for DEFLATE). */
 static void img_complete(sw_session *s, sw_image *im)
 {
     img_reader r;
@@ -611,16 +691,7 @@ static void img_complete(sw_session *s, sw_image *im)
     k.s = s;
     k.id = im->id;
     if (im->codec == SW_CODEC_RAW) {
-        if (im->flags & IF_PAD_FOUND)
-            VIOL(s, SW_P_PIXEL_PADDING, im->id, im->pad_row);
-        if (im->flags & IF_BAD_FOUND) {
-            if (im->format == SW_PF_PAL8)
-                s_report(s, SW_P_PIXEL_PAL8, SW_SEV_VIOLATION, im->id, im->bad_value,
-                         im->bad_x, im->bad_y, s->prm.palette);
-            else
-                s_report(s, SW_P_PIXEL_RGB555, SW_SEV_VIOLATION, im->id, im->bad_x,
-                         im->bad_y, 0, 0);
-        }
+        img_pixel_report(s, im);
     } else if (im->codec == SW_CODEC_DEFLATE || im->codec == SW_CODEC_JPEG) {
         sw_u32 n0 = 0, n1 = 0;
         const sw_u8 *p0 = im->encoded_size ? img_read(&r, 0, &n0) : 0;
@@ -644,6 +715,8 @@ static void img_complete(sw_session *s, sw_image *im)
             k.code = SW_P_ZLIB_HEADER;
             if (!sw_zlib_header(hdr, have, img_problem, &k))
                 return;               /* no AVAILABLE note, as the reference */
+            if (s->prm.decode_at_completion && !img_check_decode(s, im, &r))
+                return;               /* FAILED: no AVAILABLE note */
         } else {
             sw_jpeg_info ji;
             k.code = SW_P_JPEG_STRUCTURE;
@@ -956,9 +1029,9 @@ static void on_object(sw_session *s, const sw_message *m)
             VIOL(s, SW_P_DRAW_MASK_PIXEL, g->image_id, 0);
             break;
         }
-        if (im->status == SW_IS_FAILED)
-            break;              /* nothing drawn, as for any mask not drawable */
-        if (im->status == SW_IS_RECEIVING)
+        if (im->status == SW_IS_FAILED)    /* nothing drawn; the size is still checked */
+            s_report(s, SW_P_MASK_FAILED, SW_SEV_INFO, g->image_id, 0, 0, 0, 0);
+        else if (im->status == SW_IS_RECEIVING)
             VIOL(s, SW_P_MASK_INCOMPLETE, g->image_id, 0);
         if (g->dest.w != (sw_i32)im->width * 64 || g->dest.h != (sw_i32)im->height * 64)
             VIOL(s, SW_P_MASK_SIZE, 0, 0);             /* masks are never stretched */

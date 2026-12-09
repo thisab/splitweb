@@ -49,6 +49,9 @@ int sw_meta_session(const char *line, sw_session_params *p, unsigned char *fonts
 char *sw_filter_deferred(const char *expected, int *removed);
 /* The checker's image sink (keeps DEFLATE and JPEG data, as it arrives). */
 void sw_sink_check(sw_image_sink *s);
+/* Checker decoding at completion, as the reference (D-133): DEFLATE images
+ * are decoded and their SHA-256 printed. Set by sw_meta_session. */
+void sw_check_decoding(sw_session_params *p);
 
 /* Session parameters for a fuzz-format input, whose first two bytes select
  * them (layout in fuzz_decoder.c). Checker mode, max_message 4096. Returns

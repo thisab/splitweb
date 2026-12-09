@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "describe.h"
+#include "sha256.h"
 
 extern const unsigned short sw_cp_high[6][128];
 
@@ -300,6 +301,14 @@ static const char *const DL_STATUS[] = { "COMPLETE", "CANCELLED", "FAILED", "TOO
 static const char *const SIZE_KNOWN[] = { "SIZE_KNOWN" };
 static const char *const URL_ONLY[] = { "URL_ONLY" };
 static unsigned long chk_lost;   /* images whose data the checker sink lost (below) */
+/* SHA-256 of the images decoded at completion (checker mode, D-133), for the
+ * "decoded:" notes: the session reports the note after decoded_close. */
+#define DEC_HASHES 8
+static struct {
+    sw_u32 id;
+    char hex[65];
+} dec_hash[DEC_HASHES];
+static unsigned dec_next;
 static const char *const ERROR_NAMES[] = {
     0, "PROTOCOL_VIOLATION", "MESSAGE_TOO_LARGE", "UNSUPPORTED_CAPABILITY", "NAVIGATION_FAILED",
     "LOAD_TIMEOUT", "SERVER_BUSY", "INTERNAL", "CACHE_OVERFLOW", "UNSUPPORTED_MESSAGE",
@@ -927,6 +936,39 @@ static void ds_problem(ds *s, const sw_problem *p)
         break;
     case SW_P_IMAGE_AVAILABLE:
         ds_fmt(s, "image %lu complete: AVAILABLE", (unsigned long)v[0]);
+        break;
+    case SW_P_IMAGE_DECODED: {
+        unsigned i;
+        const char *hex = "?";
+        for (i = 0; i < DEC_HASHES; i++)
+            if (dec_hash[i].id == v[0] && dec_hash[i].hex[0])
+                hex = dec_hash[i].hex;
+        ds_fmt(s, "decoded: %lu bytes sha256=%s", (unsigned long)v[1], hex);
+        break;
+    }
+    case SW_P_DEFLATE_DECODE:
+        ds_fmt(s, "image %lu: DEFLATE decoding fails: ", (unsigned long)v[0]);
+        switch (v[1]) {
+        case SW_DR_ADLER: ds_puts(s, "the Adler-32 does not match"); break;
+        case SW_DR_OVERRUN:
+            ds_fmt(s, "the output exceeds decoded_size %lu", (unsigned long)v[3]);
+            break;
+        case SW_DR_TRUNCATED: ds_puts(s, "the stream is truncated (no end of stream)"); break;
+        case SW_DR_TRAILING: ds_puts(s, "bytes follow the end of the stream"); break;
+        case SW_DR_SHORT:
+            ds_fmt(s, "the stream ends after %lu of %lu bytes", (unsigned long)v[2],
+                   (unsigned long)v[3]);
+            break;
+        case SW_DR_UNREADABLE: ds_puts(s, "the data cannot be read"); break;
+        default: ds_puts(s, "the data is invalid"); break;
+        }
+        ds_puts(s, ": FAILED, the client answers DECODE_FAILED");
+        break;
+    case SW_P_MASK_FAILED:
+        ds_fmt(s, "note: mask %lu is FAILED: nothing drawn", (unsigned long)v[0]);
+        break;
+    case SW_P_DECODE_NOMEM:
+        ds_fmt(s, "image %lu: checker out of memory, not decoded", (unsigned long)v[0]);
         break;
     case SW_P_ZLIB_HEADER:
         ds_fmt(s, "image %lu: ", (unsigned long)v[0]);
@@ -1688,7 +1730,7 @@ static int is_note(unsigned code)
     switch (code) {
     case SW_P_MASK_MISSING: case SW_P_DATA_REFUSED: case SW_P_FREE_REFUSED:
     case SW_P_DRAW_REFUSED: case SW_P_DRAW_FAILED: case SW_P_IMAGE_AVAILABLE:
-    case SW_P_JPEG_VALID:
+    case SW_P_JPEG_VALID: case SW_P_IMAGE_DECODED: case SW_P_MASK_FAILED:
         return 1;
     default:
         return 0;
@@ -2217,6 +2259,41 @@ static void chk_destroy(void *user, const sw_allocator *mem, void *image,
     mem->free(mem->user, h, sizeof(chk_img));
 }
 
+/* Checker decoding at completion: one block per decode, hashed when it is
+ * given back. */
+static sw_u8 *dec_open(void *user, const sw_allocator *mem, const sw_image_info *info)
+{
+    (void)user;
+    if ((sw_u32)(sw_size)info->decoded_size != info->decoded_size)
+        return 0;
+    return (sw_u8 *)mem->alloc(mem->user, (sw_size)info->decoded_size);
+}
+
+static void dec_close(void *user, const sw_allocator *mem, sw_u8 *buf,
+                      const sw_image_info *info, int status)
+{
+    (void)user;
+    if (status == SW_DEC_OK) {
+        unsigned i;
+        for (i = 0; i < DEC_HASHES; i++)    /* an earlier description's image */
+            if (dec_hash[i].id == info->image_id)
+                dec_hash[i].hex[0] = 0;
+        dec_hash[dec_next].id = info->image_id;
+        sha256_hex(buf, info->decoded_size, dec_hash[dec_next].hex);
+        dec_next = (dec_next + 1) % DEC_HASHES;
+    }
+    mem->free(mem->user, buf, (sw_size)info->decoded_size);
+}
+
+void sw_check_decoding(sw_session_params *p)
+{
+    p->decode_at_completion = 1;
+    p->decode_ws_cap = 0;
+    p->decoded_open = dec_open;
+    p->decoded_close = dec_close;
+    p->decoded_user = 0;
+}
+
 void sw_sink_check(sw_image_sink *s)
 {
     s->create = chk_create;
@@ -2233,6 +2310,7 @@ int sw_meta_session(const char *line, sw_session_params *p, unsigned char *fonts
     sw_session_params_default(p);
     s2c = sw_meta_parse(line, &p->dec);
     sw_sink_check(&p->sink);
+    sw_check_decoding(p);
     p->keep_previous = 1;
     p->budget_check = 0;
     p->count_check = 0;

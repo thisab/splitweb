@@ -38,7 +38,7 @@ INC      = -Iinclude -Itests $(CODECINC) $(CODECDEF)
 # $(call tpobj,compiler,flags,dir): the codec objects of one build.
 tpobj    = mkdir -p $(3) && for f in $(CODECSRC); do \
            $(1) $(TPWARN) $(2) $(CODECDEF) $(CODECINC) -c -o $(3)/$$(basename $$f .c).o $$f || exit 1; done
-TESTSUP  = tests/describe.c tests/testalloc.c tests/cp_tables.c
+TESTSUP  = tests/describe.c tests/testalloc.c tests/cp_tables.c tests/sha256.c
 TESTSRC  = $(TESTSUP) tests/test_main.c tests/test_codec.c $(B)/vectors_data.c $(B)/codec_data.c
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
@@ -139,7 +139,7 @@ OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests $(OWCODEC)
 OWTP    = -q -bt=nt -4r -fpc -ox -za $(OWCODEC)
 OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude -dSW_NO_CODECS
 OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_inflate sw_jpeg sw_jmem
-OWOBJ   = $(OWLIB) describe testalloc cp_tables test_main test_codec vectors_data codec_data
+OWOBJ   = $(OWLIB) describe testalloc cp_tables sha256 test_main test_codec vectors_data codec_data
 OWTPOBJ = $(addprefix tp/,$(notdir $(CODECSRC:.c=.obj)))
 
 watcom: $(B)/vectors_data.c $(B)/codec_data.c

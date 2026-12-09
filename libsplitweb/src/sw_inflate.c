@@ -105,6 +105,8 @@ void sw_inflate_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r)
             if (pos < in->decoded_size) {
                 /* the rest of the current row, in pieces of at most umax */
                 sw_u32 y = pos / in->stride, at = pos % in->stride, n = in->stride - at;
+                if (n > in->decoded_size - pos)
+                    n = in->decoded_size - pos;   /* a shorter last row */
                 if (n > (sw_u32)umax)
                     n = (sw_u32)umax;
                 z.next_out = q->row(q->row_user, (sw_u16)y) + at;
@@ -116,10 +118,17 @@ void sw_inflate_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r)
         }
         {
             uInt before = z.avail_out;
+            int overran = 0;
             zr = inflate(&z, Z_NO_FLUSH);
             if (pos < in->decoded_size)
                 pos += (sw_u32)(before - z.avail_out);
-            else if (z.avail_out == 0) {
+            else if (z.avail_out == 0)
+                overran = 1;        /* the probe byte was written */
+            /* the reference's order (D-133, F4): an error reported by this
+               call, then the overrun */
+            if (zr != Z_OK && zr != Z_BUF_ERROR && zr != Z_STREAM_END)
+                ;
+            else if (overran) {
                 fail(r, SW_DEC_FAILED, SW_DR_OVERRUN);
                 break;
             }

@@ -18,6 +18,14 @@ typedef struct codec_case {
 extern const codec_case codec_cases[];
 extern const unsigned codec_ncases;
 
+typedef struct sha_case {
+    unsigned long length;     /* bytes (31i + 7) mod 256 */
+    const char *hex;          /* Python hashlib */
+} sha_case;
+
+extern const sha_case sha_cases[];
+extern const unsigned sha_ncases;
+
 /* The tests of test_codec.c; check() is the test program's counter. */
 typedef void (*codec_check_fn)(int ok, const char *what, int line);
 void test_codec(codec_check_fn check);

@@ -405,6 +405,14 @@ enum sw_problem_code {
     /* session: client resource limits (not protocol violations) */
     SW_P_IMAGE_NOMEM,           /* v0 image id: refused, OUT_OF_MEMORY     */
     SW_P_DOC_NOMEM,             /* v0 revision: document incomplete, OUT_OF_MEMORY */
+    /* session, checker decoding at completion (D-133) */
+    SW_P_IMAGE_DECODED,         /* v0 image id, v1 decoded_size: informational */
+    SW_P_DEFLATE_DECODE,        /* v0 image id, v1 SW_DR_*, v2 bytes produced,
+                                   v3 decoded_size: FAILED, the client answers
+                                   DECODE_FAILED                           */
+    SW_P_DECODE_NOMEM,          /* v0 image id: the checker could not decode it */
+    SW_P_MASK_FAILED,           /* v0 image id: DRAW_MASK of a FAILED mask, nothing
+                                   drawn: informational                    */
     SW_P_COUNT
 };
 
@@ -1077,8 +1085,11 @@ void sw_sink_null(sw_image_sink *s);
  * - The encoded bytes are read in place through read (the sink's spans).
  * - row(y) returns the stride writable bytes of row y (0 = top) of the
  *   decoded form; it is never NULL. Nothing is written outside the rows.
- *   DEFLATE writes the decoded form exactly; JPEG writes the pixels of
- *   PROTOCOL.md 4.7 and zero padding.
+ *   DEFLATE writes exactly decoded_size bytes, row after row (the last row
+ *   may be shorter when decoded_size is not stride x height, which only a
+ *   checker keeping an invalid registration asks for); JPEG needs the
+ *   registration's layout and writes the pixels of PROTOCOL.md 4.7 and
+ *   zero padding.
  * - Every allocation is charged to ws (the workspace account W) before it
  *   is made; on return ws->live is what it was on entry.
  * - JPEG to PAL8 needs the session palette (r, g, b x palette_n).
@@ -1325,6 +1336,18 @@ typedef struct sw_session_params {
                                  entries (kept by the caller); NULL: unknown */
     sw_u32 fonts_len;
     sw_image_sink sink;       /* create == NULL: the default sink */
+    /* Checker mode (D-133): decode each DEFLATE image at completion, as the
+       reference checker does. decoded_open returns decoded_size bytes (or
+       NULL), allocated with mem; decoded_close gets them back with the
+       SW_DEC_* status, and frees them. The workspace is charged to the
+       session's account, capped at decode_ws_cap (0: none). A client leaves
+       this off and decodes when it paints (C2e). */
+    sw_u8 decode_at_completion;
+    sw_u32 decode_ws_cap;
+    sw_u8 *(*decoded_open)(void *user, const sw_allocator *mem, const sw_image_info *info);
+    void (*decoded_close)(void *user, const sw_allocator *mem, sw_u8 *buf,
+                          const sw_image_info *info, int status);
+    void *decoded_user;
 } sw_session_params;
 
 #define SW_REFUSED_SLOTS 16

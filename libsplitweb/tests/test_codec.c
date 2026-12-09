@@ -6,6 +6,7 @@
 #include "splitweb.h"
 #include "testalloc.h"
 #include "codec_data.h"
+#include "sha256.h"
 
 static codec_check_fn chk;
 #define CHECK(cond, what) chk((cond) ? 1 : 0, (what), __LINE__)
@@ -350,12 +351,20 @@ static void test_requests(void)
     q.row = row;
     q.row_user = &d;
     q.ws = &w;
+    in.codec = SW_CODEC_JPEG;      /* JPEG needs the registration's layout */
     in.stride++;
-    CHECK(sw_image_decode(&q, &res) == SW_DEC_PARAM, "wrong stride: PARAM");
+    CHECK(sw_image_decode(&q, &res) == SW_DEC_PARAM, "JPEG, wrong stride: PARAM");
     in.stride--;
     in.decoded_size++;
-    CHECK(sw_image_decode(&q, &res) == SW_DEC_PARAM, "wrong decoded_size: PARAM");
+    CHECK(sw_image_decode(&q, &res) == SW_DEC_PARAM, "JPEG, wrong decoded_size: PARAM");
     in.decoded_size--;
+    in.codec = SW_CODEC_DEFLATE;
+    in.stride = 0;
+    CHECK(sw_image_decode(&q, &res) == SW_DEC_PARAM, "DEFLATE, stride 0: PARAM");
+    in.stride = 1;
+    in.decoded_size = 0x10000UL + 1;
+    CHECK(sw_image_decode(&q, &res) == SW_DEC_PARAM, "DEFLATE, over 65536 rows: PARAM");
+    info_of(c, &in, SW_CODEC_DEFLATE);
     in.codec = SW_CODEC_RAW;
     CHECK(sw_image_decode(&q, &res) == SW_DEC_UNSUPPORTED, "RAW: UNSUPPORTED");
     in.codec = SW_CODEC_DEFLATE;
@@ -369,11 +378,73 @@ static void test_requests(void)
     free(d.buf);
 }
 
+/* SHA-256 of the test tools (D-133, I4): FIPS 180-2 appendix B examples
+ * (also in NIST's SHA examples), block-boundary lengths, and incremental
+ * hashing in irregular pieces. */
+static void hex32(const sw_u8 *d, char *out)
+{
+    static const char hx[] = "0123456789abcdef";
+    int i;
+    for (i = 0; i < 32; i++) {
+        out[2 * i] = hx[d[i] >> 4];
+        out[2 * i + 1] = hx[d[i] & 15];
+    }
+    out[64] = 0;
+}
+
+static void test_sha256(void)
+{
+    static const char *const msg[3] = {
+        "", "abc", "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+    };
+    static const char *const want[3] = {
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    };
+    static sw_u8 buf[4096];
+    char hex[65];
+    sw_u8 d[32];
+    sha256_ctx c;
+    unsigned i;
+    unsigned long k;
+    for (i = 0; i < 3; i++) {
+        sha256_hex((const sw_u8 *)msg[i], (sw_u32)strlen(msg[i]), hex);
+        CHECK(strcmp(hex, want[i]) == 0, "SHA-256 FIPS example");
+    }
+    memset(buf, 'a', 1000);
+    sha256_init(&c);
+    for (k = 0; k < 1000; k++)
+        sha256_update(&c, buf, 1000);
+    sha256_final(&c, d);
+    hex32(d, hex);
+    CHECK(strcmp(hex, "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0") == 0,
+          "SHA-256 of one million 'a'");
+    for (i = 0; i < sha_ncases; i++) {
+        unsigned long n = sha_cases[i].length, at = 0, step = 1;
+        for (k = 0; k < n; k++)
+            buf[k] = (sw_u8)((31 * k + 7) & 0xFF);
+        sha256_hex(buf, (sw_u32)n, hex);
+        CHECK(strcmp(hex, sha_cases[i].hex) == 0, "SHA-256 block-boundary length");
+        sha256_init(&c);            /* pieces of 1, 2, 3 ... bytes */
+        while (at < n) {
+            unsigned long m = n - at < step ? n - at : step;
+            sha256_update(&c, buf + at, (sw_u32)m);
+            at += m;
+            step = step % 70 + 1;
+        }
+        sha256_final(&c, d);
+        hex32(d, hex);
+        CHECK(strcmp(hex, sha_cases[i].hex) == 0, "SHA-256 incremental");
+    }
+}
+
 void test_codec(codec_check_fn check)
 {
     unsigned long points = 0;
     sw_u32 wpeak = 0;
     chk = check;
+    test_sha256();
     test_requests();
     test_deflate_cases();
     test_pal8_index();

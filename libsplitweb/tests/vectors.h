@@ -8,7 +8,6 @@ typedef struct sw_vector {
     const unsigned char *bin;
     unsigned long bin_len;
     const char *txt;             /* expected description (gen_vectors.py) */
-    int awaiting_codec;          /* 1: the description without decoding (D-131) */
 } sw_vector;
 
 extern const sw_vector sw_vectors[];

@@ -41,20 +41,30 @@ sw_u32 sw_ws_left(const sw_ws *w)
 
 /* -------------------------------------------------------------- request */
 
+/* The decoded form has the layout of its registration (4.2, 9.9.1). */
+static int layout_ok(const sw_image_info *in)
+{
+    sw_wide st = sw_image_data_size(in->width, 1, in->format);
+    sw_wide ds = sw_image_data_size(in->width, in->height, in->format);
+    return in->width && in->height && sw_resource_bpp(in->format) && !st.hi
+           && st.lo == in->stride && !ds.hi && ds.lo == in->decoded_size;
+}
+
 static int req_valid(const sw_decode_req *q)
 {
     const sw_image_info *in = q->info;
-    sw_wide st, ds;
-    if (!in || !q->read || !q->row || !q->ws || in->width == 0 || in->height == 0)
+    if (!in || !q->read || !q->row || !q->ws || in->encoded_size == 0)
         return 0;
-    if (!sw_resource_bpp(in->format))
+    if (in->codec == SW_CODEC_DEFLATE) {
+        /* decoded_size bytes in rows of stride bytes, the last one possibly
+           shorter: rows 0 .. ceil(decoded_size / stride) - 1 (= height when
+           the layout is that of the registration) */
+        if (in->stride == 0 || in->decoded_size == 0
+            || (in->decoded_size - 1) / in->stride > 0xFFFFUL)
+            return 0;
+    } else if (!layout_ok(in)) {
         return 0;
-    st = sw_image_data_size(in->width, 1, in->format);
-    ds = sw_image_data_size(in->width, in->height, in->format);
-    if (st.hi || st.lo != in->stride || ds.hi || ds.lo != in->decoded_size)
-        return 0;
-    if (in->encoded_size == 0)
-        return 0;
+    }
     if (in->codec == SW_CODEC_JPEG) {
         if (in->format != SW_PF_PAL8 && in->format != SW_PF_RGB555
             && in->format != SW_PF_RGB565 && in->format != SW_PF_RGB888)
@@ -65,7 +75,8 @@ static int req_valid(const sw_decode_req *q)
             && (!q->palette || q->palette_n == 0 || q->palette_n > 256))
             return 0;
     }
-    if (q->check_pal8 && (in->format != SW_PF_PAL8 || q->palette_n == 0 || q->palette_n > 256))
+    if (q->check_pal8 && (!layout_ok(in) || in->format != SW_PF_PAL8 || q->palette_n == 0
+                          || q->palette_n > 256))
         return 0;
     return 1;
 }

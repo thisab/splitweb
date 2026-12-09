@@ -461,7 +461,6 @@ static void test_malformed(unsigned long *cases)
     v.name = "synthetic";
     v.meta = meta;
     v.txt = "";
-    v.awaiting_codec = 0;
     for (i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
         for (len = 0; len <= 120; len++) {
             sw_testalloc ta;
@@ -1895,7 +1894,6 @@ static char *describe_meta(const char *meta, const sbuf *sb)
     v.bin = sb->b;
     v.bin_len = sb->n;
     v.txt = "";
-    v.awaiting_codec = 0;
     session_mode = 1;
     out = describe(&v, sb->b, sb->n, SW_FEED_WHOLE, 0, &ta, &st);
     session_mode = 0;
