@@ -187,9 +187,11 @@ class BrowseSession(Session):
                 continue
             if res.error:
                 from browsing.convert import message_page
+                heading = {"timeout": "The page took too long to process",
+                           "internal": "Internal error in the Splitweb server"}.get(
+                               res.kind, "The page could not be loaded")
                 page = message_page(self.fonts_db(), self.face_info, f"error:{self.next_key()}",
-                                    self.vw, "The page could not be loaded",
-                                    [self.history[idx][1], res.error])
+                                    self.vw, heading, [self.history[idx][1], res.error])
             else:
                 page = res.page
                 self.history[idx] = (res.url, res.url)      # the effective URL
@@ -238,6 +240,8 @@ def main():
     add_common_args(ap)
     ap.add_argument("--load-timeout", type=int, default=LOAD_TIMEOUT_MS // 1000,
                     help="seconds to wait for a page's load event (default 30)")
+    ap.add_argument("--page-deadline", type=int, default=60,
+                    help="seconds a request may take from load to converted page (default 60)")
     ap.add_argument("--allow-test-origin", type=parse_origin, action="append", default=[],
                     metavar="ADDRESS:PORT",
                     help="testing only: also allow this exact non-public address and port "

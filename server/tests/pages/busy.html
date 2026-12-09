@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>busy page</title></head>
+<body><p>This page keeps its main thread busy after loading.</p>
+<script>
+  // after the load event: ten minutes of a loop that never yields
+  addEventListener('load', () => setTimeout(() => { const end = Date.now() + 600000; while (Date.now() < end) {} }, 0));
+</script>
+</body></html>

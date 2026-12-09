@@ -76,6 +76,9 @@ def spans(idx):
 SCREENSHOT_MAX_HEIGHT = 16000     # px of the page captured for images
 WHITE = (255, 255, 255)
 MAP_FONTS_BUDGET_MS = 5000   # reading the page's fonts (MAP_FONTS_JS), at most
+FONTS_READY_MS = 2500        # document.fonts.ready, at most
+FONTS_READY_JS = """(ms) => Promise.race([document.fonts.ready.then(() => 'ready'),
+  new Promise(r => setTimeout(() => r('timeout'), ms))])"""
 
 # Maps families to Liberation and disables kerning and ligatures (M2 text validation).
 MAP_FONTS_JS = r"""(budget_ms) => {
@@ -280,7 +283,9 @@ def capture(page, cdp, full_shot=False):
     t["reveal_ms"] = int((time.monotonic() - t0) * 1000)
     t0 = time.monotonic()
     mapped = page.evaluate(MAP_FONTS_JS, MAP_FONTS_BUDGET_MS)
-    page.evaluate("document.fonts.ready.then(() => 0)")
+    # web fonts still loading: waited for, within FONTS_READY_MS (the mapped faces are
+    # local; this matters for icon fonts and for the pixels of glyph bitmaps)
+    t["fonts_ready"] = page.evaluate(FONTS_READY_JS, FONTS_READY_MS)
     t["fonts_ms"] = int((time.monotonic() - t0) * 1000)
     t0 = time.monotonic()
     snap = cdp.send("DOMSnapshot.captureSnapshot", {"computedStyles": STYLE_PROPS,

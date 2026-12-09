@@ -10,14 +10,28 @@ through a queue, with a byte on a pipe to wake the session's select().
 """
 import os
 import queue
+import signal
 import threading
 import time
+from contextlib import contextmanager
 from urllib.parse import urldefrag
 
 SETTLE_MAX_MS = 3000
 RELAYOUT_MS = 300           # at most, after a viewport change (settle())
 STABLE_POLL_MS = 50
 MAX_RELAYOUTS = 3           # viewport changes followed within one request
+PAGE_DEADLINE_S = 60        # one request, load to converted page (--page-deadline)
+CANCEL_GRACE_S = 2.0        # an abandoned request still blocked in Chromium after this ...
+KILL_GRACE_S = 5.0          # ... or one this long past its deadline: its renderers are ended
+WATCH_S = 0.25
+
+
+class Abandoned(Exception):
+    """The request is no longer the session's current one (STOP, a newer request)."""
+
+
+class Overdue(Exception):
+    """The request passed its deadline."""
 
 
 def same_document(a, b):
@@ -25,9 +39,13 @@ def same_document(a, b):
 
 
 class Result:
-    def __init__(self, gen, page=None, url=None, error=None, size=None):
+    """kind: "page" (a converted page), or for an error: "network" (the site could not be
+    reached or was refused), "timeout" (the request passed its deadline) or "internal"
+    (a failure inside the server)."""
+    def __init__(self, gen, page=None, url=None, error=None, size=None, kind=None):
         self.gen, self.page, self.url, self.error = gen, page, url, error
         self.size = size            # (w, h) of the viewport the page was laid out for
+        self.kind = kind or ("page" if error is None else "network")
 
 
 SIGNATURE_JS = """() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight,
@@ -63,6 +81,9 @@ class Worker(threading.Thread):
         self.ready = threading.Event()
         self.browser, self.start_error, self.alive_after_close = None, None, []
         self.tab_url = None         # URL of the document loaded in the tab, None after a failure
+        self.cur = None             # the request being handled: job, stage, deadline (watchdog)
+        self.closing = threading.Event()
+        self.browser_pid = None
 
     # ------------------------------------------------ session thread
     def submit(self, job):
@@ -75,6 +96,7 @@ class Worker(threading.Thread):
 
     def stop(self, timeout=30):
         self.interrupt()
+        self.closing.set()
         self.jobs.put(None)
         self.join(timeout)
         for fd in (self.wake_r, self.wake_w):
@@ -114,20 +136,114 @@ class Worker(threading.Thread):
             self.start_error = str(e).splitlines()[0] if str(e) else type(e).__name__
             self.ready.set()
             return
+        self.browser_pid = next((p for t, p in self.browser.processes() if t == "browser"), None)
+        threading.Thread(target=self.watch, daemon=True, name=f"watchdog-{self.sid}").start()
         self.ready.set()
         try:
             while True:
                 job = self.jobs.get()
                 if job is None:
                     break
+                deadline = time.monotonic() + getattr(self.a, "page_deadline", PAGE_DEADLINE_S)
+                self.cur = {"job": job, "stage": None, "deadline": deadline, "ended": None}
                 try:
                     self.handle(job)
                 except Exception as e:
                     self.tab_url = None
-                    self.log(f"error while loading {job['url']}: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}")
-                    self.post(Result(job["gen"], error=f"internal error ({type(e).__name__})"))
+                    ended = self.cur["ended"]
+                    what = f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
+                    if isinstance(e, Abandoned) or ended == "abandoned" or self.stale(job):
+                        self.log(f"{job['url']}: abandoned ({what})" if ended else f"{job['url']}: abandoned")
+                    elif isinstance(e, Overdue) or ended == "deadline":
+                        self.log(f"{job['url']}: deadline passed ({what})")
+                        self.post(Result(job["gen"], kind="timeout",
+                                         error=f"the page took longer than {getattr(self.a, 'page_deadline', PAGE_DEADLINE_S)} s to process"))
+                    else:
+                        self.log(f"error while loading {job['url']}: {what}")
+                        self.post(Result(job["gen"], kind="internal", error=f"internal error ({type(e).__name__})"))
+                finally:
+                    self.cur = None
         finally:
+            self.closing.set()
             self.alive_after_close = self.browser.close()
+
+    # ------------------------------------------------ stages, deadline, watchdog
+    def check(self, job):
+        if self.stale(job):
+            raise Abandoned()
+        if time.monotonic() > self.cur["deadline"]:
+            raise Overdue()
+
+    @contextmanager
+    def stage(self, job, name):
+        """A step that may take long: checked against STOP and the deadline before it
+        starts, logged when it starts and when it ends, and watched while it runs."""
+        self.check(job)
+        cur = self.cur
+        t = time.monotonic()
+        cur["stage"], cur["t_stage"] = name, t
+        self.log(f"{name}: started")
+        try:
+            yield
+        finally:
+            cur["stage"] = None
+        self.log(f"{name}: {int((time.monotonic() - t) * 1000)} ms")
+
+    def watch(self):
+        """Ends the session's renderer processes when a request is blocked in Chromium
+        (a page script that never yields, a step that never answers) after it was
+        abandoned or past its deadline. Playwright's calls belong to the worker thread and
+        cannot be interrupted from here; with its renderer gone, the blocked call fails and
+        the next request opens a new tab."""
+        while not self.closing.wait(WATCH_S):
+            cur = self.cur
+            if not cur or cur["ended"] or cur["stage"] is None:
+                continue
+            now = time.monotonic()
+            reason = None
+            if self.stale(cur["job"]):
+                cur.setdefault("stale_at", now)
+                if now - cur["stale_at"] >= CANCEL_GRACE_S:
+                    reason = "abandoned"
+            elif now > cur["deadline"] + KILL_GRACE_S:
+                reason = "deadline"
+            if reason:
+                cur["ended"] = reason
+                n = self.end_renderers()
+                self.log(f"watchdog: {cur['stage']} still running {now - cur['t_stage']:.1f} s after "
+                         f"{'the request was abandoned' if reason == 'abandoned' else 'its deadline'}; "
+                         f"{n} renderer processes ended")
+
+    def end_renderers(self):
+        """SIGKILL to the renderer processes of this session's browser only: processes
+        whose command line says --type=renderer and whose parent chain reaches the
+        browser process. Returns how many."""
+        bpid, n = self.browser_pid, 0
+        if not bpid:
+            return 0
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            pid = int(d)
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    if b"--type=renderer" not in f.read():
+                        continue
+                q, ok = pid, False
+                for _ in range(8):
+                    with open(f"/proc/{q}/status") as f:
+                        q = int(next(ln for ln in f if ln.startswith("PPid:")).split()[1])
+                    if q == bpid:
+                        ok = True
+                        break
+                    if q <= 1:
+                        break
+                if ok:
+                    os.kill(pid, signal.SIGKILL)
+                    n += 1
+            except (OSError, StopIteration, ValueError):
+                continue
+        return n
 
     def stale(self, job):
         return job["gen"] != self.current_gen()
@@ -135,50 +251,49 @@ class Worker(threading.Thread):
     def handle(self, job):
         """job: gen, url, alt (http alternative or None), reload, referer."""
         from .convert import Converter, capture
-        if self.stale(job):
-            return
+        self.check(job)
         b = self.browser
         b.guard.resume()
         t0 = time.monotonic()
         if not job["reload"] and same_document(self.tab_url, job["url"]) \
                 and urldefrag(self.tab_url)[1] == urldefrag(job["url"])[1]:
             note = "relayout"
-            size = self.fit_viewport()
+            with self.stage(job, "layout"):
+                size = self.fit_viewport()
         else:
             self.tab_url = None
-            err = self.navigate(job)
-            if self.stale(job):
-                return
+            with self.stage(job, "load"):
+                err = self.navigate(job)
+            self.check(job)
             if err:
                 self.log(f"load failed: {err}")
-                self.post(Result(job["gen"], error=err))
+                self.post(Result(job["gen"], error=err, kind="network"))
                 return
             self.tab_url = b.page.url
             note = f"load {int((time.monotonic() - t0) * 1000)} ms"
-            size = self.fit_viewport()
+            with self.stage(job, "layout"):
+                size = self.fit_viewport()
         # A RESIZE that arrives during the capture or conversion is followed here: the
         # work is done again at the newest size (at most MAX_RELAYOUTS times; the
         # session checks the size of the result once more, D-097).
         for attempt in range(MAX_RELAYOUTS):
             if attempt:
                 note += f", laid out again for {self.viewport()[0]}x{self.viewport()[1]}"
-                size = self.fit_viewport()
-            if self.stale(job):
-                return
+                with self.stage(job, "layout"):
+                    size = self.fit_viewport()
             t1 = time.monotonic()
-            cap, tm = capture(b.page, b.cdp)
-            if self.stale(job):
-                return
+            with self.stage(job, "capture"):
+                cap, tm = capture(b.page, b.cdp)
             t2 = time.monotonic()
-            fonts, face_info, fmt, palette, image_cache = self.convert_args
-            conv = Converter(fonts, face_info, fmt, palette, image_budget=image_cache)
-            conv.prepare(cap, page=b.page, cdp=b.cdp)
-            page, st = conv.to_page(cap, cap["url"])
+            with self.stage(job, "convert"):
+                fonts, face_info, fmt, palette, image_cache = self.convert_args
+                conv = Converter(fonts, face_info, fmt, palette, image_budget=image_cache)
+                conv.prepare(cap, page=b.page, cdp=b.cdp)
+                page, st = conv.to_page(cap, cap["url"])
             t3 = time.monotonic()
             if self.stale(job) or tuple(self.viewport()) == size:
                 break
-        if self.stale(job):
-            return
+        self.check(job)
         mem = b.memory_kib()
         self.log(f"{cap['url']}: {note}, capture {int((t2 - t1) * 1000)} ms {tm}, "
                  f"convert {int((t3 - t2) * 1000)} ms; {cap.get('revealed', 0)} content-visibility:auto "
@@ -219,7 +334,9 @@ class Worker(threading.Thread):
             b.fresh_page()
             b.guard.take()
             try:
-                r = b.page.goto(url, wait_until="load", timeout=self.a.load_timeout * 1000,
+                left = self.cur["deadline"] - time.monotonic() if self.cur else self.a.load_timeout
+                r = b.page.goto(url, wait_until="load",
+                                timeout=max(1000, min(self.a.load_timeout, left) * 1000),
                                 referer=job.get("referer") or None)
             except PlaywrightTimeout:
                 if b.page.url in ("about:blank", ""):
