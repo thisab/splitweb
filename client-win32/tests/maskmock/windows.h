@@ -78,5 +78,4 @@ extern long mock_live_objs, mock_live_dcs, mock_flushes, mock_brushes_made, mock
 void mock_reset(int display);
 /* raw pixels of a bitmap (DIB section bits or compatible bitmap storage) */
 BYTE *mock_pixels(HBITMAP b, long *stride, int *bottom_up);
-HDC mock_dc_of(HBITMAP b);
 #endif

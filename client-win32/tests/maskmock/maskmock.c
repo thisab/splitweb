@@ -45,7 +45,7 @@ int mock_display = MOCK_565, mock_no_dib, mock_no_flush;
 long mock_live_objs, mock_live_dcs, mock_flushes, mock_brushes_made, mock_rop_calls;
 static struct mock_dc dcs[16];
 static struct mock_dc screen_dc;
-static struct mock_obj stock_bmp;
+static struct mock_obj stock_bmp, stock_brush = { K_BRUSH, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
 static void fail(const char *what)
 {
@@ -182,13 +182,10 @@ HGDIOBJ SelectObject(HDC dc, HGDIOBJ o)
         old = dc->brush;
         if (old)
             old->sel = 0;
-        dc->brush = o;
-        o->sel = 1;
-        return old ? old : &stock_bmp;   /* a stand-in for the stock brush */
-    }
-    if (o == &stock_bmp) {
-        if (dc->brush == 0 && 0)
-            return 0;
+        dc->brush = o == &stock_brush ? 0 : o;
+        if (dc->brush)
+            o->sel = 1;
+        return old ? old : &stock_brush;
     }
     old = dc->bmp;
     if (old && old != &stock_bmp)
@@ -203,7 +200,7 @@ HGDIOBJ SelectObject(HDC dc, HGDIOBJ o)
 
 BOOL DeleteObject(HGDIOBJ o)
 {
-    if (!o || o == &stock_bmp)
+    if (!o || o == &stock_bmp || o == &stock_brush)
         return FALSE;
     if (o->sel)
         fail("DeleteObject of a selected object");

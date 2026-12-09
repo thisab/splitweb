@@ -9,7 +9,8 @@
 #   make check      import and instruction checks of the executable, and the
 #                   host tests of the download file-name rules, the
 #                   connection settings checks and the 8-bit palette module
-#                   against a palette display mock (hosttest)
+#                   against a palette display mock, and of the coverage-mask
+#                   composition (hosttest)
 #   make clean
 #
 # The library is compiled with its own strict flags (-za); the backend needs
@@ -71,6 +72,9 @@ hosttest:
 	    src/pal.c src/palcore.c tests/palmock/palmock.c tests/test_pal.c
 	$(B)/test_pal > $(B)/test_pal.log || { cat $(B)/test_pal.log; exit 1; }
 	tail -1 $(B)/test_pal.log
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src \
+	    -o $(B)/test_maskpx src/maskpx.c $(LIBDIR)/src/sw_util.c tests/test_maskpx.c -lm
+	$(B)/test_maskpx
 
 clean:
 	rm -rf $(B)
