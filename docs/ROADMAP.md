@@ -718,23 +718,24 @@ Acceptance:
 
 ## Pre-release corrections and protocol 0.4 (checkpoints A to E)
 
-**Status: approved 2026-12-09 (D-118 to D-120).** A is authorized and in progress; B to E
-are authorized in that order, each stopped for review (A is stopped for review before B
-starts). The public binary release is postponed until A to D are complete and physically
-validated. 0.x-M3 (server mask extraction) is not started. The findings are in
-`BENCHMARKS.md` ("Manual browsing triage, client 0.3-M2, 2026-12-09"); the item numbers
-P1 to P9 are those of the backlog entry of that name.
+**Status: approved 2026-12-09 (D-118 to D-120); checkpoint contents revised by D-121.** A is
+authorized and in progress (P1 committed as 09c1646; P2 implemented and under test; P3 and
+P4 next). B to E are authorized in that order, each stopped for review (A is stopped for
+review before B starts). The public binary release is postponed until A to D are complete
+and physically validated. 0.x-M2 stays accepted; 0.x-M3 (server mask extraction) is not
+started. The findings are in `BENCHMARKS.md` ("Manual browsing triage, client 0.3-M2,
+2026-12-09"); the item numbers P1 to P9 are those of the backlog entry of that name.
 
 ### A: server correctness and responsiveness (P1 to P4)
 
 - **P1, font mapping.** Computed-style reads are separated from font-mapping writes; the
   mapping semantics are unchanged, including inherited styles. Regression tests; validated
-  on the NVIDIA page and the existing workloads.
+  on the NVIDIA page and the existing workloads. Committed (09c1646).
 - **P2, deadlines, cancellation, observability.** Bounded waits for in-page operations and
   an overall navigation deadline. STOP and a later navigation abandon stalled processing,
   not only network connections. Cancelled work never publishes a document. The start and
   completion of expensive stages are logged. Session isolation, the Chromium sandbox and
-  the network guard are preserved.
+  the network guard are preserved. Implemented, under test.
 - **P3, capture consistency.** Relevant layout changes between the layout snapshot and the
   bitmap captures are detected; at most one bounded recapture; no unbounded retries and no
   inconsistent document published silently.
@@ -744,46 +745,90 @@ P1 to P9 are those of the backlog entry of that name.
 
 Acceptance: host validation; each correction committed separately.
 
-### B: client corrections and adaptive memory budget
+### B: client corrections only
 
 - **P5.** The window title is set after the effective-URL update.
-- **Transport indicator.** No persistent "DEVELOPMENT PLAINTEXT" title prefix. Instead, a
-  persistent unencrypted-connection indicator in the status area, independent of transient
-  loading messages, so that upstream HTTPS is not mistaken for an encrypted Splitweb
+- **Transport indicator.** The "DEVELOPMENT PLAINTEXT" title prefix is replaced by a
+  persistent, clear unencrypted-transport indicator in the status area, independent of
+  transient loading messages. Upstream HTTPS must not be mistaken for an encrypted Splitweb
   transport.
 - **P9.** The mask-capability log line is written at startup.
-- **Adaptive decoded-image cache** (D-119), advertised to the server in `LIMITS`. The
-  motivating workload is the G1 infographic (964x6 472): it fits at its original resolution
-  on the 64 MiB Pentium 233 when memory allows, with no unconditional downscaling.
 
-### C: protocol 0.4, compressed image transport
+The adaptive memory budget is no longer part of B; it moved to C (D-121).
 
-Principles in D-120; the wire format is specified at this checkpoint, in `PROTOCOL.md` and
-`protocol/vectors/` before code.
-- Transport codecs: JPEG baseline, DEFLATE and RAW.
-- Mature existing C implementations with compatible licences, chosen and recorded in
-  `THIRD_PARTY.md` at C, with OpenWatcom, portability, memory and 486/387 use verified. No
-  codec is written from scratch and no extensive codec study comes first.
+Acceptance: host validation of the client; the existing client checks unchanged.
 
-### D: integration and validation at 0.4
+### C: protocol 0.4, compression, two-level cache and memory budget
+
+Principles in D-120 and D-121; the wire format is specified at this checkpoint, in
+`PROTOCOL.md` and `protocol/vectors/` before code.
+- **Transport codecs.** JPEG baseline for suitable colour images, DEFLATE for lossless
+  resources (masks, diagrams, icons, fidelity-sensitive images), RAW when compression gives
+  no meaningful benefit. The protocol separates transport codec, encoded size, decoded size,
+  pixel format and dimensions. Exact single-version policy, no 0.3 compatibility.
+- **Libraries.** Mature existing C implementations with compatible licences, chosen and
+  recorded in `THIRD_PARTY.md` at C, with OpenWatcom, portability, memory and 486/387 use
+  verified. No codec is written from scratch and no extensive codec study comes first.
+- **JPEG policy.** Practical browsing on constrained machines over maximum fidelity. Initial
+  quality from the decoded size: up to 64 KiB, 85; 64 to 256 KiB, 70; 256 to 512 KiB, 50;
+  512 KiB to 1 MiB, 30; above 1 MiB, 15 to 20. These are initial defaults, not established
+  optima. Lossless is preferred where it fits the budget; masks are always lossless.
+  Encoded sizes and ratios are recorded.
+- **Two-level cache.** L2, the primary cache, holds encoded image resources; L1, a smaller
+  bounded cache, holds decoded images for drawing. Decoding on demand for presentation,
+  reuse while held, simple LRU eviction of L1 with the encoded form kept in L2, no repeated
+  decoding in ordinary repaints and scrolling when L1 allows reuse. Renderer architecture,
+  GDI, clipping, layering and palette behaviour preserved.
+- **Memory budget.** Up to 30 % of the physical RAM recognized by the OS as the aggregate
+  ceiling for both caches, subject to available memory and the client's other needs;
+  initial configurable split up to 25 % encoded and up to 5 % decoded, starting values and
+  not reservations; nothing allocated in full at start. Explicit accounting for encoded and
+  decoded resources, decoder workspace, temporary allocations, documents, network buffers,
+  rendering buffers and GDI resources; bounded peaks; manual limits and graceful allocation
+  failure kept. The limits are advertised in `LIMITS`, with the encoded-cache capacity
+  distinct from the maximum decoded image size. The existing memory profiles and the
+  protocol's resource accounting are reconciled with the policy.
+- **Placeholders.** An image that cannot be stored or decoded safely within the limits is
+  never silently omitted: a visible placeholder carries "Image too large", "Image cache
+  full", "Image unavailable" or "Image decoding failed"; client and server diagnostics
+  distinguish these. Dimensions, layout, scrolling coordinates and links are kept; for very
+  tall images the message is visible wherever the region is shown. An image may fit L2 and
+  exceed the decoded limit; this is handled explicitly. No limit bypass, no temporary
+  full-size bitmap outside the budget, no partial decoding. The motivating case is the G1
+  infographic (964x6 472, 12 478 016 bytes as RGB555): displayed within safe limits or
+  visibly explained.
+- **Correctness and security.** Strict validation of dimensions, sizes, codec parameters,
+  integer arithmetic and the resource lifecycle. Encoded resources are validated (structure
+  and limits) before they become usable; deferred decoding does not defer validation.
+  Decoder allocations and execution are bounded. Malformed, truncated and inconsistent
+  resources are rejected safely, and malformed protocol data is distinguished from valid
+  images that cannot be rendered because of local limits. Lossless decoding is exact; JPEG
+  tolerances are documented.
+
+### D: integration, host validation and preparation of physical tests
 
 Integration across the specification, libsplitweb, the Python reference, the synthetic and
 browsing servers, the Win32 client, the vectors, and the differential and diagnostic tools.
-Validation:
-- codec negotiation;
-- exact lossless decoding;
-- JPEG against an independent reference decoder, with documented tolerances;
-- fragmented encoded resources;
-- malformed input and budget enforcement;
-- existing navigation, scrolling, downloads, masks and palette behaviour;
-- cross-endian runs, memory and GDI accounting, 486/387 instructions;
-- compression ratios on real resources and end-to-end performance.
+Acceptance criteria (items also measured at C where applicable):
+- encoded and decoded sizes, compression ratios and network traffic;
+- decode, first-render, repaint and scroll latency;
+- L1 hit and eviction counts and the frequency of repeated decoding;
+- peak memory, memory and GDI accounting;
+- placeholder correctness;
+- codec negotiation, exact lossless decoding, JPEG against an independent reference decoder
+  with documented tolerances, fragmented encoded resources;
+- repeated repaints, cache pressure, large images, malformed input, allocation failures,
+  low-memory profiles;
+- existing navigation, scrolling, downloads, masks and palette behaviour, with the existing
+  workloads reused;
+- cross-endian runs and 486/387 instructions.
 
-Bounded Pentium 233 jobs are prepared and run only after separate authorization.
+Bounded Pentium MMX 233 jobs are prepared and run only after separate authorization.
 
-### E: public release
+### E: physical validation, documentation, package and release preparation
 
-After host and physical validation and final acceptance:
+After host validation and with separate authorization for the physical jobs:
+- physical validation on the Pentium 233;
 - documentation updated (README, RUNNING, PROTOCOL, ARCHITECTURE, SECURITY, BENCHMARKS,
   ROADMAP, client documents);
 - `THIRD_PARTY.md` with the codec licences;
@@ -798,10 +843,12 @@ Nothing is published, tagged or pushed without explicit authorization.
 ### Deferred (kept separate)
 
 0.x-M3 server mask generation; mask workload characterization; DDB/DIB adaptive rendering;
-driver acceleration comparison; MMX and other accelerated implementations; compressed
-resource caching and on-demand image tiles; verification-page handling (P7);
-oversized-image downscaling or other fallback policies (P6) beyond the adaptive budget.
-Resources that still cannot fit are handled safely and reported clearly.
+driver acceleration comparison; MMX and other accelerated implementations (including codec
+acceleration); verification-page handling (P7); oversized-image downscaling (P6); image
+tiling and segmentation; partial decoding and random-access regions; on-demand image
+retrieval; disk-backed caching; alternative modern codecs; adaptive quality beyond the size
+thresholds. Resources that still cannot fit are handled safely and reported with a visible
+placeholder (D-121).
 
 ## Milestone 2.6: security evaluation
 
@@ -898,7 +945,7 @@ milestone 2 phase 3 remain) is complete.
 - **Graphical error pages** for websites that fail to load, with the browsing server.
 - **Menu organization** as the client gains settings and commands.
 - **Download throughput** evaluation, in milestone 2.5d.
-- **Manual browsing triage of 2026-12-09 (P1 to P5, P8 and P9 authorized in checkpoints A, B and E; P6 and P7 deferred; see
+- **Manual browsing triage of 2026-12-09 (P1 to P5, P8 and P9 authorized in checkpoints A, B and E (P5 and P9 in B, which holds client corrections only, D-121); P6 and P7 deferred; see
   "Pre-release corrections and protocol 0.4")**; findings
   in `BENCHMARKS.md` ("Manual browsing triage, client 0.3-M2, 2026-12-09"). Descriptions as proposed:
   - P1 (checkpoint A): font mapping in two phases (read every element's computed font and pseudo-elements
@@ -918,10 +965,11 @@ milestone 2 phase 3 remain) is complete.
     document has an error status, keep showing it (it is what the site sent) and log it.
   - P5 (B): window title after the URL update: `after_input()` stores the effective URL before
     `sww_title()` (client change; needs a rebuilt and re-validated client).
-  - P6 (deferred): images over the image cache budget: send a reduced-resolution bitmap that fits (the
+  - P6 (deferred, as downscaling only; the visible placeholders for images that do not fit are
+    part of checkpoint C, D-121): images over the image cache budget: send a reduced-resolution bitmap that fits (the
     client already stretches images; feature 3, IMAGE_STRETCH, is enabled), largest images
-    reduced first, instead of dropping; when an image is still dropped, draw a visible
-    marker instead of the bare placeholder background. Needs a design decision (quality
+    reduced first, instead of dropping (the visible marker for a dropped image is now the
+    checkpoint C placeholder). Needs a design decision (quality
     against budget; interaction with the document budget).
   - P7 (deferred): verification pages: detect a challenge response (for example HTTP 403 or 503 with a
     challenge marker) and say so in the status and log; never bypass verification and never

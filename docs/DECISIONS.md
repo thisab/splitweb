@@ -4149,6 +4149,9 @@ Checkpoint 0.x-M2 is accepted and a public binary release was being considered.
 **Rationale.** The findings of the triage; the checkpoint plan is in `docs/ROADMAP.md`
 ("Pre-release corrections and protocol 0.4").
 
+Checkpoint contents revised by D-121 (B: client corrections only; adaptive memory budget
+and cache in C).
+
 ## D-119 · 2026-12-09 · Adaptive decoded-image cache in the Win32 client
 
 **Context.** The client's decoded-image cache has a fixed profile of 3 MiB. The G1
@@ -4179,6 +4182,8 @@ the implementation details are recorded at checkpoint B.
 
 **Rationale.** With about 23 MB available on the 64 MiB Pentium 233, a larger ceiling is
 usable, and the server already honours the advertised budget.
+
+Superseded in part by D-121 (two-level cache; budget split; moved to checkpoint C).
 
 ## D-120 · 2026-12-09 · Protocol 0.4: compressed image transport
 
@@ -4225,3 +4230,101 @@ specified at checkpoint C, in `docs/PROTOCOL.md` and `protocol/vectors/` before 
 
 **Rationale.** The measured wire sizes are dominated by raw image bytes; compression
 addresses them while keeping the decoded formats and the cache accounting unchanged.
+
+Amended by D-121 (JPEG quality by decoded size; placeholders).
+
+## D-121 · 2026-12-09 · Two-level compressed image cache, JPEG size policy and visible placeholders (revises D-119 and D-120)
+
+**Context.** D-119 planned a decoded-image cache sized up to 30 % of the physical RAM, and
+D-120 planned compressed transport with a decoded cache behind it. Storing every received
+image decoded keeps the memory cost of large images unchanged by compression: the G1
+infographic (964x6 472) is 12 478 016 bytes as RGB555 and was dropped by the earlier 3 MiB
+cache. The Pentium 233 test machine has 64 MB of RAM. This entry revises the cache
+architecture, the checkpoint contents and the handling of images that cannot be shown.
+
+**Decision.**
+- Checkpoints (revises D-118): A server corrections P1 to P4 (unchanged); B client
+  corrections only (P5, the persistent unencrypted-transport indicator in the status area,
+  independent of transient messages, so that upstream HTTPS is not mistaken for an encrypted
+  Splitweb transport, and P9); C protocol 0.4 specification, compression, the two-level
+  resource cache, the memory budget and the placeholders; D integration, host validation and
+  preparation of bounded physical tests, run only with separate authorization; E physical
+  validation, documentation, public package and release preparation. Each boundary stops for
+  review. Nothing is published, tagged or pushed without authorization. 0.x-M2 stays
+  accepted; 0.x-M3 is not started.
+- Codecs: as in D-120 (JPEG baseline, DEFLATE, RAW; mature licence-compatible C
+  implementations, none written from scratch; 486/387 baseline and OpenWatcom kept; exact
+  single-version policy, no 0.3 compatibility). The protocol separates the transport codec,
+  encoded size, decoded size, pixel format and dimensions.
+- JPEG policy: practical browsing on memory-constrained machines takes priority over maximum
+  fidelity. The initial quality follows the decoded image size: up to 64 KiB, 85; 64 to
+  256 KiB, 70; 256 to 512 KiB, 50; 512 KiB to 1 MiB, 30; above 1 MiB, 15 to 20. These are
+  initial engineering defaults, not established optima. Above 512 KiB aggressive compression
+  is justified, and above 1 MiB substantial degradation is acceptable. Lossless coding is
+  preferred where it gives a suitable representation within the budget; masks are always
+  lossless. Encoded sizes and ratios are recorded, since quality does not guarantee a size.
+  No codec-selection study comes first.
+- Two-level cache in the client. L2, the primary cache, holds encoded image resources. L1, a
+  smaller bounded cache, holds decoded images ready for drawing. Images are decoded when
+  needed for presentation, decoded entries are reused while held, and L1 evicts by simple
+  LRU while the encoded form stays in L2. Ordinary repaints and scrolling do not decode
+  again when L1 allows reuse. JPEG is a transport and L2 encoding, not a transport encoding
+  followed by permanent decoded storage. The renderer stays simple; GDI, clipping, layering
+  and palette behaviour are preserved. Not now: tiles, independently compressed bands,
+  partial decoding, network requests for visible regions, disk-backed caching.
+- Memory budget (replaces the budget of D-119): up to 30 % of the physical RAM recognized
+  by the operating system is the aggregate ceiling for the image caches, subject to the
+  memory available and the client's other needs. The initial configurable split is up to
+  25 % encoded (L2) and up to 5 % decoded (L1); these are starting values, not fixed
+  reservations, and nothing is allocated in full at start. Accounting is explicit for
+  encoded resources, decoded resources, decoder workspace, temporary allocations, document
+  storage, network buffers, rendering buffers and GDI resources. Peak allocations,
+  including decoder workspace, stay within safe limits. Manual limits and graceful
+  allocation failure remain. The limits are advertised to the server, with the
+  encoded-cache capacity distinct from the maximum decoded image size. The existing memory
+  profiles and the protocol's resource accounting are reconciled with this policy.
+- Oversized and unavailable images are never silently omitted and leave no unexplained
+  holes. When an image cannot be stored or decoded safely within the limits, the client
+  draws a visible placeholder with one of the English messages "Image too large", "Image
+  cache full", "Image unavailable" or "Image decoding failed"; client and server
+  diagnostics distinguish these cases. The element's dimensions, layout, scrolling
+  coordinates and links are kept. For very tall images the message is visible wherever the
+  region is shown, not as one label that may lie outside the viewport. An image may fit the
+  encoded cache and still exceed the decoded limit; this is handled explicitly. Limits are
+  not bypassed, no temporary full-size bitmap is allocated outside the budget, and there is
+  no partial decoding: some exceptionally large images are not displayed in this first
+  implementation. The motivating case is the G1 infographic (964x6 472, 12 478 016 bytes
+  decoded as RGB555): it is displayed within safe limits or visibly explained.
+- Correctness and security: dimensions, encoded and decoded sizes, codec parameters,
+  integer arithmetic and the resource lifecycle are validated strictly. Encoded resources
+  are validated (structure and resource limits) before they become usable; deferred
+  decoding does not defer that validation. Decoder allocations and execution are bounded.
+  Malformed, truncated and inconsistent resources are rejected safely. Malformed protocol
+  data is distinguished from valid images that cannot be rendered because of local resource
+  limits. Lossless decoding is exact; JPEG tolerances are documented. libsplitweb, the
+  Python reference, the synthetic and browsing servers, the Win32 client, the vectors and
+  the tools are updated together.
+- Validation (C and D): encoded and decoded sizes, compression ratios, network traffic,
+  decode latency, first-render latency, repaint and scroll latency, L1 hit and eviction
+  counts, frequency of repeated decoding, peak memory, placeholder correctness, memory and
+  GDI accounting; repeated repaints, cache pressure, large images, malformed input,
+  allocation failures and low-memory profiles; existing workloads are reused.
+- Deferred: image tiling and segmentation; partial decoding and random-access regions;
+  on-demand image retrieval; disk-backed caching; alternative modern codecs; adaptive
+  quality beyond the size thresholds; MMX codec acceleration; DDB/DIB adaptive rendering;
+  0.x-M3 mask extraction; the earlier deferred items (mask workload study, driver
+  acceleration comparison, verification-page handling P7, oversized-image downscaling P6).
+
+**Alternatives.**
+- A decoded-only cache as in D-119. Rejected: memory; compression would reduce traffic but
+  not the memory cost of large images.
+- Tiles, partial decoding or a disk cache now. Deferred: complexity.
+- A single fixed JPEG quality. Rejected: large images dominate memory and traffic.
+- Silent omission of images that do not fit. Rejected: unexplained holes in the page.
+
+**Rationale.** Encoded images are much smaller than decoded ones, so holding the encoded
+form as the primary cache and decoding on demand fits more pages in 64 MB while keeping
+repaints cheap through the bounded decoded cache. Size-dependent quality targets the images
+that dominate memory and traffic, and visible placeholders keep page layout and the cause of
+a missing image apparent. Checkpoint contents are in `docs/ROADMAP.md` ("Pre-release
+corrections and protocol 0.4").
