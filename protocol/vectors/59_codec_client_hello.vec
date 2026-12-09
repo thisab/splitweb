@@ -1,0 +1,13 @@
+#! direction=c2s preamble=yes max_message=65536
+# A client offers both codecs (features 11 IMAGE_DEFLATE and 12 IMAGE_JPEG, 4.4, 5.9) with the
+# 0.4 LIMITS (5.6): max_message 65536, no document budget, 256 images, image_budget A 1048576,
+# decode_reserve R 174762 (A/6), max_encoded A - R = 873814, max_decoded 983040 (15A/16). Every
+# relation of 5.6 holds. Positive.
+raw "SPWB"  u8 0 4  u16 0
+frame 0x0101 {
+  u16 1  u32 4   u16 640 400              # VIEWPORT
+  u16 2  u32 2   u8 1 2                   # PIXEL_FORMATS: RGB555
+  u16 4  u32 3   u8 1  u16 1              # CHARSETS
+  u16 5  u32 28  u32 65536 0 256 1048576 174762 873814 983040   # LIMITS
+  u16 8  u32 8  u16 3  u16 9 11 12   # FEATURES
+}

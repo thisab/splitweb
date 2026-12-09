@@ -1,17 +1,17 @@
 #! direction=s2c preamble=yes max_message=65536 offered=2,3,7,8,9,10
-# The server accepts 0.3 and enables MASKS (9) and MASKS_2BPP (10) with SCROLL_POSITION
+# The server accepts 0.4 and enables MASKS (9) and MASKS_2BPP (10) with SCROLL_POSITION
 # and the other features the client offered (5.9, 9.9). A document then draws one MASK1
 # and one MASK2 resource. MASKS alone and MASKS with MASKS_2BPP are the sessions of
 # vectors 46-57; their absence is vector 58.
-raw "SPWB"  u8 0 3  u16 0             # version 0.3, status OK
+raw "SPWB"  u8 0 4  u16 0             # version 0.4, status OK
 frame 0x0201 {                        # HELLO_ACK
   u32 9 65536  u16 30  u16 1  u8 2 0
   u16 8  u32 14   u16 6  u16 2 3 7 8 9 10   # FEATURES enabled
 }
 frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 64  bstr16 ""  bstr16 "" }
-frame 0x0402 { u32 1  u16 8 1  u8 8 0  u32 4 }        # REGISTER_IMAGE MASK1 8x1
+frame 0x0402 { u32 1  u16 8 1  u8 8 0  u16 0  u32 4 4 }        # REGISTER_IMAGE MASK1 8x1
 frame 0x0403 { u32 1 0  hex f0 00 00 00 }
-frame 0x0402 { u32 2  u16 4 1  u8 9 0  u32 4 }        # REGISTER_IMAGE MASK2 4x1
+frame 0x0402 { u32 2  u16 4 1  u8 9 0  u16 0  u32 4 4 }        # REGISTER_IMAGE MASK2 4x1
 frame 0x0403 { u32 2 0  hex 1b 00 00 00 }             # values 0 1 2 3
 frame 0x0306 { u32 1 0 1  u8 0  u32 1  u8 0 0 0 0  fx 10 10 8 1 }       # DRAW_MASK
 frame 0x0306 { u32 2 0 2  u8 0  u32 2  u8 0 0 255 0  fx 10 20 4 1 }     # DRAW_MASK

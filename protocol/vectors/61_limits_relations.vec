@@ -1,0 +1,43 @@
+#! direction=c2s preamble=no max_message=65536
+# LIMITS relations (5.6). Each HELLO is decoded on its own (no preamble, so several are
+# checked). 1: decode_reserve above image_budget. 2: max_encoded above image_budget -
+# decode_reserve. 3: max_decoded above image_budget. 4: max_images 0. Each makes the server answer
+# UNSUPPORTED_CAPABILITY. 5: a zero image budget with every image limit 0 is valid: the client
+# holds no images and every image arrives as an IMAGE_PLACEHOLDER (TOO_LARGE). 6: the boundary
+# values max_encoded = A - R and max_decoded = A are valid.
+frame 0x0101 {
+  u16 1  u32 4   u16 640 400              # VIEWPORT
+  u16 2  u32 2   u8 1 2                   # PIXEL_FORMATS: RGB555
+  u16 4  u32 3   u8 1  u16 1              # CHARSETS
+  u16 5  u32 28  u32 65536 0 16 1000 1001 0 0   # LIMITS decode_reserve > image_budget
+}
+frame 0x0101 {
+  u16 1  u32 4   u16 640 400              # VIEWPORT
+  u16 2  u32 2   u8 1 2                   # PIXEL_FORMATS: RGB555
+  u16 4  u32 3   u8 1  u16 1              # CHARSETS
+  u16 5  u32 28  u32 65536 0 16 1000 100 901 1000   # LIMITS max_encoded > A - R
+}
+frame 0x0101 {
+  u16 1  u32 4   u16 640 400              # VIEWPORT
+  u16 2  u32 2   u8 1 2                   # PIXEL_FORMATS: RGB555
+  u16 4  u32 3   u8 1  u16 1              # CHARSETS
+  u16 5  u32 28  u32 65536 0 16 1000 100 900 1001   # LIMITS max_decoded > A
+}
+frame 0x0101 {
+  u16 1  u32 4   u16 640 400              # VIEWPORT
+  u16 2  u32 2   u8 1 2                   # PIXEL_FORMATS: RGB555
+  u16 4  u32 3   u8 1  u16 1              # CHARSETS
+  u16 5  u32 28  u32 65536 0 0 1000 100 900 1000   # LIMITS max_images 0
+}
+frame 0x0101 {
+  u16 1  u32 4   u16 640 400              # VIEWPORT
+  u16 2  u32 2   u8 1 2                   # PIXEL_FORMATS: RGB555
+  u16 4  u32 3   u8 1  u16 1              # CHARSETS
+  u16 5  u32 28  u32 65536 0 16 0 0 0 0   # LIMITS zero budget: valid
+}
+frame 0x0101 {
+  u16 1  u32 4   u16 640 400              # VIEWPORT
+  u16 2  u32 2   u8 1 2                   # PIXEL_FORMATS: RGB555
+  u16 4  u32 3   u8 1  u16 1              # CHARSETS
+  u16 5  u32 28  u32 65536 0 16 1000 100 900 1000   # LIMITS boundary: valid
+}

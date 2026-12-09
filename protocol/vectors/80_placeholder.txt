@@ -1,0 +1,123 @@
+stream s2c, 510 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 352
+  url: ""
+  title: ""
+#2 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  dest: x=0 y=0 w=100 h=50
+  reason: TOO_LARGE
+  cost: 32
+  note: the client draws "Image too large"
+#3 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  dest: x=0 y=60 w=100 h=50
+  reason: CACHE_FULL
+  cost: 32
+  note: the client draws "Image cache full"
+#4 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  dest: x=0 y=120 w=100 h=50
+  reason: UNAVAILABLE
+  cost: 32
+  note: the client draws "Image unavailable"
+#5 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 4
+  parent_id: 0
+  paint_order: 4
+  clip: none
+  dest: x=0 y=180 w=100 h=50
+  reason: DECODING_FAILED
+  cost: 32
+  note: the client draws "Image decoding failed"
+#6 LAYER op=0x0305 len=39
+  object_id: 5
+  parent_id: 0
+  paint_order: 5
+  clip: none
+  bounds: x=0 y=0 w=640 h=40
+  mode: FIXED
+  sticky_top: 0
+  limit_bottom: 0
+  cost: 32
+#7 IMAGE_PLACEHOLDER op=0x0307 len=47
+  object_id: 6
+  parent_id: 5
+  paint_order: 6
+  clip: x=10 y=10 w=50 h=20
+  dest: x=10 y=10 w=200 h=100
+  reason: CACHE_FULL
+  cost: 32
+  note: the client draws "Image cache full"
+#8 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 7
+  parent_id: 0
+  paint_order: 7
+  clip: none
+  dest: x=0 y=300 w=964 h=6472
+  reason: TOO_LARGE
+  cost: 32
+  note: the client draws "Image too large"
+#9 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 8
+  parent_id: 0
+  paint_order: 8
+  clip: none
+  dest: x=0 y=0 w=10 h=10
+  reason: INVALID(0)
+  cost: 32
+  !! placeholder reason 0 is not defined
+#10 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 9
+  parent_id: 0
+  paint_order: 9
+  clip: none
+  dest: x=0 y=0 w=10 h=10
+  reason: RESERVED(5)
+  cost: 32
+  !! placeholder reason 5 is not defined
+#11 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 10
+  parent_id: 0
+  paint_order: 10
+  clip: none
+  dest: x=0 y=0 w=0 h=10
+  reason: TOO_LARGE
+  cost: 32
+  note: the client draws "Image too large"
+  !! placeholder dest is empty
+#12 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 11
+  parent_id: 0
+  paint_order: 11
+  clip: none
+  dest: x=0 y=0 w=10 h=0
+  reason: TOO_LARGE
+  cost: 32
+  note: the client draws "Image too large"
+  !! placeholder dest is empty
+#13 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 11
+  build_ms: 0
+#14 ERROR op=0x0204 len=23
+  code: DECODE_FAILED (12)
+  fatal: no
+  subject: 1
+  message: "decode failed"
+  !! DECODE_FAILED is not sent by the server
+-- 14 frames, 5 problems

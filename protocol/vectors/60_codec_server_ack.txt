@@ -1,0 +1,11 @@
+stream s2c, 38 bytes
+PREAMBLE magic="SPWB" version=0.4 status=OK
+#1 HELLO_ACK op=0x0201 len=24
+  session_id: 7
+  max_message: 65536
+  ping_interval: 30
+  charset: windows-1252
+  pixel_format: RGB555
+  tlv FEATURES (0x0008) len=4
+    features: [IMAGE_DEFLATE]
+-- 1 frames, 0 problems

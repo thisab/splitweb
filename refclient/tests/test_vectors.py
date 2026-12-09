@@ -57,7 +57,9 @@ def hello(*entries):
 BASIC_HELLO = [(P.T_VIEWPORT, {"width": 800, "height": 600}),
                (P.T_PIXEL_FORMATS, {"formats": [P.RGB565]}),
                (P.T_CHARSETS, {"charsets": [1]}),
-               (P.T_LIMITS, {"max_message": 65536, "image_cache": 1 << 20, "document_budget": 0})]
+               (P.T_LIMITS, {"max_message": 65536, "document_budget": 0, "max_images": 1024,
+                             "image_budget": 1 << 20, "decode_reserve": 0,
+                             "max_encoded": 1 << 20, "max_decoded": 1 << 20})]
 
 
 class VectorTests(unittest.TestCase):
@@ -126,7 +128,7 @@ class FramingTests(unittest.TestCase):
     def test_preambles(self):
         self.assertEqual(P.client_preamble(1, 0), b"SPWB\x01\x00\x00\x00")
         self.assertEqual(P.server_preamble(1, 1, 0, reason=b"no"), b"SPWB\x01\x00\x01\x00\x02\x00no")
-        self.assertEqual(P.client_preamble(), b"SPWB\x00\x03\x00\x00")   # this codec is 0.3
+        self.assertEqual(P.client_preamble(), b"SPWB\x00\x04\x00\x00")   # this codec is 0.4
 
     def test_short_payload_is_fatal(self):
         data = struct.pack("<IH", 2, P.PING) + b"\0\0" + P.encode_frame({"op": P.PING, "token": 1})
@@ -227,7 +229,8 @@ class PixelFormatTests(unittest.TestCase):
 
     def image(self, fmt, w, h, data, **kw):
         reg = {"op": P.REGISTER_IMAGE, "image_id": 1, "width": w, "height": h, "format": fmt,
-               "data_size": len(data)}
+               "codec": P.IMG.RAW, "decoded_size": len(data),
+               "encoded_size": len(data)}
         return all_problems(run(stream(doc(), reg, {"op": P.IMAGE_DATA, "image_id": 1, "offset": 0,
                                                     "data": data}, end(0)), pixel_format=fmt, **kw))
 
@@ -351,11 +354,11 @@ class CompatibilityTests(unittest.TestCase):
     def test_feature_registry(self):
         h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [5]}))
         self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [])
-        for bad, why in ((6, "feature 6 is reserved"), (11, "feature 11 is reserved"),
+        for bad, why in ((6, "feature 6 is reserved"), (13, "feature 13 is reserved"),
                          (0, "feature 0 is invalid")):
             h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [bad]}))
             self.assertIn(why, all_problems(run(P.encode_frame(h), "c2s")))
-        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [7, 8, 9, 10, 0x8001]}))
+        h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [7, 8, 9, 10, 11, 12, 0x8001]}))
         self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [])
         h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [7, 7, 10]}))
         self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [
@@ -374,14 +377,18 @@ class CompatibilityTests(unittest.TestCase):
 class LimitTests(unittest.TestCase):
     def test_refused_image_draws_placeholder(self):
         reg = {"op": P.REGISTER_IMAGE, "image_id": 1, "width": 10, "height": 10, "format": P.PAL8,
-               "data_size": 120}
+               "codec": P.IMG.RAW, "decoded_size": 120, "encoded_size": 120}
         draw = {"op": P.DRAW_IMAGE, "object_id": 1, "parent_id": 0, "paint_order": 1,
                 "header_flags": 0, "clip": None, "image_id": 1, "dest": (0, 0, 640, 640)}
-        probs = all_problems(run(stream(doc(32), reg, draw, end(1)), image_cache=183))
-        self.assertTrue(any("CACHE_OVERFLOW" in p for p in probs))
-        self.assertIn("image 1 not registered: the client draws a placeholder", probs)
-        self.assertEqual(all_problems(run(stream(doc(32), reg, draw, end(1)), image_cache=184)),
-                         ["image 1 drawn before all its data arrived"])
+        result = run(stream(doc(32), reg, draw, end(1)), image_budget=183)
+        probs = all_problems(result)
+        self.assertEqual(len(probs), 1)
+        self.assertIn("CACHE_OVERFLOW", probs[0])
+        notes = [n for f in result[1] for n in f.notes]
+        self.assertIn('note: image 1 was refused: the client draws "Image cache full"', notes)
+        self.assertEqual(all_problems(run(stream(doc(32), reg, draw, end(1)), image_budget=184)),
+                         ["image 1 drawn before all its data arrived",
+                          "image 1 is incomplete at END_DOCUMENT"])
 
     def test_document_cost(self):
         t = {"op": P.TEXT, "text": b"abc", "char_count": 3, "advances": [1, 2, 3]}
@@ -409,7 +416,8 @@ class ReferenceFixTests(unittest.TestCase):
 
     def register(self, data_size, w=2, h=2, fmt=P.RGB555):
         return {"op": P.REGISTER_IMAGE, "image_id": 1, "width": w, "height": h, "format": fmt,
-                "data_size": data_size}
+                "codec": P.IMG.RAW, "decoded_size": data_size,
+                "encoded_size": data_size}
 
     def image_run(self, data_size, data):
         chunk = {"op": P.IMAGE_DATA, "image_id": 1, "offset": 0, "data": data}
@@ -420,12 +428,12 @@ class ReferenceFixTests(unittest.TestCase):
         # 2x2 RGB555: stride 4, so stride*height is 8. A 2-byte image used to raise
         # IndexError in the pixel check.
         probs = self.image_run(2, b"\x00\x00")
-        self.assertIn("data_size 2 != stride*height 8", probs)
+        self.assertIn("decoded_size 2 != stride*height 8", probs)
         self.assertFalse(any("bit 15" in p or "padding" in p for p in probs))
 
     def test_long_data_size_skips_pixel_checks(self):
         probs = self.image_run(12, b"\xff\xff" * 6)
-        self.assertIn("data_size 12 != stride*height 8", probs)
+        self.assertIn("decoded_size 12 != stride*height 8", probs)
         self.assertFalse(any("bit 15" in p or "padding" in p for p in probs))
 
     def test_pixel_checks_still_run_on_a_consistent_image(self):
@@ -468,9 +476,9 @@ class ReferenceFixTests(unittest.TestCase):
         chunk = {"op": P.IMAGE_DATA, "image_id": 7, "offset": 0, "data": b""}
         probs = all_problems(run(stream(doc(), chunk, end(0))))
         self.assertIn("empty IMAGE_DATA chunk", probs)
-        self.assertIn("IMAGE_DATA for unregistered image 7", probs)
+        self.assertIn("IMAGE_DATA for image 7, which was never registered", probs)
         self.assertLess(probs.index("empty IMAGE_DATA chunk"),
-                        probs.index("IMAGE_DATA for unregistered image 7"))
+                        probs.index("IMAGE_DATA for image 7, which was never registered"))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-stream s2c, 163 bytes
+stream s2c, 219 bytes
 #1 BEGIN_DOCUMENT op=0x0202 len=26
   revision: 1
   width: 640
@@ -8,13 +8,15 @@ stream s2c, 163 bytes
   cost: 32
   url: ""
   title: ""
-#2 REGISTER_IMAGE op=0x0402 len=14
+#2 REGISTER_IMAGE op=0x0402 len=20
   image_id: 20
   width: 13
   height: 3
   format: MASK1
-  data_size: 12
-  cost: 76
+  codec: RAW
+  decoded_size: 12
+  encoded_size: 12
+  encoded_cost: 76
 #3 IMAGE_DATA op=0x0403 len=16
   image_id: 20
   offset: 0
@@ -23,6 +25,7 @@ stream s2c, 163 bytes
   image_id: 20
   offset: 8
   data: 4 bytes: 80 08 00 00
+  image 20 complete: AVAILABLE
 #5 DRAW_MASK op=0x0306 len=37
   object_id: 1
   parent_id: 0
@@ -36,6 +39,19 @@ stream s2c, 163 bytes
   revision: 1
   object_count: 1
   build_ms: 0
-#7 FREE_IMAGE op=0x0404 len=4
+#7 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 2
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: ""
+  title: ""
+#8 FREE_IMAGE op=0x0404 len=4
   image_id: 20
--- 7 frames, 0 problems
+#9 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 0
+  build_ms: 0
+-- 9 frames, 0 problems

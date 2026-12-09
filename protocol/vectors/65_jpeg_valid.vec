@@ -1,0 +1,58 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=2 features=12 image_budget=65536
+# JPEG streams that meet the profile of 4.6.1 (structure only: vectors do not decode JPEG
+# pixels, 11.4). 1: the minimal grey 8x8 stream, 137 bytes (SOI, DQT, SOF0 with one
+# component, one DHT segment with a DC and an AC table, SOS, one entropy byte, EOI). 2: the same
+# without entropy data, 136 bytes, the registration minimum (9.4.2); its structure is valid
+# (decoding it would fail, which the vectors do not test). 3: YCbCr 4:2:0 16x16 with an FF 00
+# stuffed byte. 4: YCbCr 4:2:2 16x8 after a COM segment. 5: 4:4:4 8x8 after APP0 (JFIF), APP14
+# (Adobe, transform 0) and APP1 (EXIF, orientation 6), with two quantization tables in one DQT
+# segment and FF fill bytes before EOI. The metadata changes nothing: three components are YCbCr
+# and one is grey (4.6.3), and the geometry is SOF0's.
+frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 64  bstr16 ""  bstr16 "" }
+frame 0x0402 { u32 1  u16 8 8  u8 2 2  u16 0  u32 128 137 }   # minimal grey
+frame 0x0403 { u32 1 0
+  hex ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 ff c4 00 26 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 10 01 00
+  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ff c0 00 0b 08 00 08 00 08 01 01 11 00 ff da 00 08
+  hex 01 01 00 00 3f 00 3f ff d9
+}
+frame 0x0402 { u32 2  u16 8 8  u8 2 2  u16 0  u32 128 136 }   # 136 bytes
+frame 0x0403 { u32 2 0
+  hex ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 ff c4 00 26 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 10 01 00
+  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ff c0 00 0b 08 00 08 00 08 01 01 11 00 ff da 00 08
+  hex 01 01 00 00 3f 00 ff d9
+}
+frame 0x0402 { u32 3  u16 16 16  u8 2 2  u16 0  u32 512 151 }   # 4:2:0
+frame 0x0403 { u32 3 0
+  hex ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 ff c4 00 26 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 10 01 00
+  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ff c0 00 11 08 00 10 00 10 03 01 22 00 02 11 00 03
+  hex 11 00 ff da 00 0c 03 01 00 02 00 03 00 00 3f 00 12 ff 00 34 56 ff d9
+}
+frame 0x0402 { u32 4  u16 16 8  u8 2 2  u16 0  u32 256 158 }   # 4:2:2
+frame 0x0403 { u32 4 0
+  hex ff d8 ff fe 00 09 63 6f 6d 6d 65 6e 74 ff db 00 43 00 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 ff c4 00 26 00 01 00 00 00 00 00 00 00 00
+  hex 00 00 00 00 00 00 00 00 10 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ff c0 00 11 08 00
+  hex 08 00 10 03 01 21 00 02 11 00 03 11 00 ff da 00 0c 03 01 00 02 00 03 00 00 3f 00 3f ff d9
+}
+frame 0x0402 { u32 5  u16 8 8  u8 2 2  u16 0  u32 128 281 }   # 4:4:4 with metadata
+frame 0x0403 { u32 5 0
+  hex ff d8 ff e0 00 10 4a 46 49 46 00 01 02 00 00 01 00 01 00 00 ff ee 00 0e 41 64 6f 62 65 00 64 00
+  hex 00 00 00 00 ff e1 00 1e 45 78 69 66 00 00 49 49 2a 00 08 00 00 00 01 00 12 01 03 00 01 00 00 00
+  hex 06 00 00 00 ff db 00 84 00 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 01 01 01 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02
+  hex 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02
+  hex 02 02 02 02 02 02 02 02 02 02 ff c4 00 26 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  hex 10 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ff c0 00 11 08 00 08 00 08 03 01 11 00 02
+  hex 11 00 03 11 00 ff da 00 0c 03 01 00 02 00 03 00 00 3f 00 3f 3f ff ff ff d9
+}
+frame 0x0303 { u32 1 0 1  u8 0  u32 1  fx 0 0 8 8 }
+frame 0x0303 { u32 2 0 2  u8 0  u32 3  fx 10 0 16 16 }
+frame 0x0203 { u32 1 2 0 }

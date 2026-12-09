@@ -404,6 +404,11 @@ finds a real conflict stops and reports it, and does not redesign.
 | C2j | Host integration and regression on existing workloads (navigation, scroll, downloads, masks, palette); the measurements below; BENCHMARKS entry | the criteria below | Medium; documentation Low |
 | C2k | Final independent review of protocol parsing, decompression, resource lifetimes and memory safety | review notes, fixes as separate commits | **High** |
 
+**Status.** C2a implemented and host-validated: 58 existing vectors migrated to 0.4, 23 new
+vectors (59–81); the refclient matches every expected `.txt`. Until C2 completes, components
+not yet migrated implement 0.3 against the frozen copies `protocol/vectors-0.3/` and
+`refclient/v03/` (`PROTOCOL.md`, "0.4 implementation status"). C2b onwards: not started.
+
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at
   0 on exit; peak recorded per page.

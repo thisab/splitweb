@@ -1,0 +1,42 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=2 features=11 image_budget=65536
+# DEFLATE decoding failures (4.5, 9.4.2 step 4, 9.4.3). Each stream has a valid header, so
+# completion accepts it; decoding then fails, the image becomes FAILED, and the client answers
+# DECODE_FAILED once. None of this is a protocol violation, and the stream of frames stays
+# consistent. Images (all 3x2 RGB555, decoded_size 16): 1 Adler-32 wrong; 2 output 20 bytes
+# (exceeds decoded_size: the decompressor is given only the remaining space plus one byte, so it
+# can never write more); 3 output 12 bytes (short); 4 a byte after the end of the stream; 5 the
+# last three bytes missing (truncated); 6 reserved block type 3. Image 7 decodes exactly but its
+# first pixel has bit 15 set (4.2), a problem in the decoded pixels. Then DRAW_IMAGE of FAILED
+# images draws "Image decoding failed"; a FAILED image keeps its id until FREE_IMAGE.
+frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 64  bstr16 ""  bstr16 "" }
+frame 0x0402 { u32 1  u16 3 2  u8 2 1  u16 0  u32 16 24 }   # Adler-32 wrong
+frame 0x0403 { u32 1 0
+  hex 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b f2 19 18 00 3d 10 06 53
+}
+frame 0x0402 { u32 2  u16 3 2  u8 2 1  u16 0  u32 16 25 }   # 20 bytes of output
+frame 0x0403 { u32 2 0
+  hex 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b f2 19 c0 00 00 56 58 06 52
+}
+frame 0x0402 { u32 3  u16 3 2  u8 2 1  u16 0  u32 16 20 }   # 12 bytes of output
+frame 0x0403 { u32 3 0
+  hex 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 00 24 37 05 37
+}
+frame 0x0402 { u32 4  u16 3 2  u8 2 1  u16 0  u32 16 25 }   # a byte after the stream
+frame 0x0403 { u32 4 0
+  hex 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b f2 19 18 00 3d 10 06 52 00
+}
+frame 0x0402 { u32 5  u16 3 2  u8 2 1  u16 0  u32 16 21 }   # truncated
+frame 0x0403 { u32 5 0
+  hex 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b f2 19 18 00 3d
+}
+frame 0x0402 { u32 6  u16 3 2  u8 2 1  u16 0  u32 16 11 }   # block type 3
+frame 0x0403 { u32 6 0
+  hex 78 da 07 00 00 00 00 00 00 00 00
+}
+frame 0x0402 { u32 7  u16 3 2  u8 2 1  u16 0  u32 16 12 }   # bit 15 set in the decoded data
+frame 0x0403 { u32 7 0
+  hex 78 da 63 6c 60 40 01 00 07 a0 00 82
+}
+frame 0x0303 { u32 1 0 1  u8 0  u32 1  fx 0 0 3 2 }   # FAILED
+frame 0x0303 { u32 2 0 2  u8 0  u32 6  fx 0 10 3 2 }   # FAILED
+frame 0x0203 { u32 1 2 0 }

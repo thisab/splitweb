@@ -1,0 +1,38 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=2 image_budget=4096
+# Image identifier lifetime (9.4.5, 10.5). Ids increase across documents. Document 1 draws
+# images 1 and 2. Outside a document the server frees image 3, which no document refers to
+# (allowed), but also image 2, which the last document refers to (server error). During document
+# 2 it frees image 1 (only the previous document refers to it: allowed, the previous document
+# draws "Image unavailable" until END_DOCUMENT), registers image 4, and then draws image 1 again
+# (it is no longer registered: "Image unavailable"; a server error). Id 0 is invalid; id 3 after 4
+# does not increase.
+frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 64  bstr16 ""  bstr16 "" }
+frame 0x0402 { u32 1  u16 1 1  u8 2 0  u16 0  u32 4 4 }
+frame 0x0403 { u32 1 0
+  hex 00 00 00 00
+}
+frame 0x0402 { u32 2  u16 1 1  u8 2 0  u16 0  u32 4 4 }
+frame 0x0403 { u32 2 0
+  hex 00 00 00 00
+}
+frame 0x0402 { u32 3  u16 1 1  u8 2 0  u16 0  u32 4 4 }
+frame 0x0403 { u32 3 0
+  hex 00 00 00 00
+}
+frame 0x0303 { u32 1 0 1  u8 0  u32 1  fx 0 0 1 1 }
+frame 0x0303 { u32 2 0 2  u8 0  u32 2  fx 2 0 1 1 }
+frame 0x0203 { u32 1 2 0 }
+frame 0x0404 { u32 3 }   # outside a document, not referred to: allowed
+frame 0x0404 { u32 2 }   # outside a document, but the last document refers to it
+frame 0x0202 { u32 2  fx 640 400  u8 255 255 255 0  u16 0  u32 64  bstr16 ""  bstr16 "" }
+frame 0x0404 { u32 1 }   # previous document only: allowed
+frame 0x0402 { u32 4  u16 1 1  u8 2 0  u16 0  u32 4 4 }
+frame 0x0403 { u32 4 0
+  hex 00 00 00 00
+}
+frame 0x0303 { u32 3 0 3  u8 0  u32 4  fx 0 0 1 1 }
+frame 0x0303 { u32 4 0 4  u8 0  u32 1  fx 2 0 1 1 }   # freed: Image unavailable
+frame 0x0402 { u32 0  u16 1 1  u8 2 0  u16 0  u32 4 4 }   # id 0
+frame 0x0402 { u32 3  u16 1 1  u8 2 0  u16 0  u32 4 4 }   # id 3 after 4
+frame 0x0404 { u32 3 }
+frame 0x0203 { u32 2 2 0 }

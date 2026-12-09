@@ -4,7 +4,7 @@
 # (0 1 2 3 3 2), row 1 is 3 3 0 0 1 1. The same resource is drawn in two colours: one
 # mask, any number of colours and places (9.9.6).
 frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 64  bstr16 ""  bstr16 "" }
-frame 0x0402 { u32 30  u16 6 2  u8 9 0  u32 8 }       # REGISTER_IMAGE MASK2
+frame 0x0402 { u32 30  u16 6 2  u8 9 0  u16 0  u32 8 8 }       # REGISTER_IMAGE MASK2
 frame 0x0403 { u32 30 0  hex 1b e0 00 00  f0 50 00 00 }
 frame 0x0306 { u32 1 0 1  u8 0  u32 30  u8 200 0 0 0  fx 0 0 6 2 }     # red
 frame 0x0306 { u32 2 0 2  u8 0  u32 30  u8 0 0 255 0  fx 0 10 6 2 }    # blue

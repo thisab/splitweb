@@ -1,0 +1,59 @@
+stream s2c, 210 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 64
+  url: ""
+  title: ""
+#2 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  dest: x=0 y=0 w=100 h=50
+  reason: TOO_LARGE
+  cost: 32
+  note: the client draws "Image too large"
+#3 IMAGE_PLACEHOLDER op=0x0307 len=31
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  dest: x=0 y=60 w=964 h=6472
+  reason: TOO_LARGE
+  cost: 32
+  note: the client draws "Image too large"
+#4 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 2
+  build_ms: 0
+#5 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 2
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: ""
+  title: ""
+#6 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+  !! encoded_size 4 above max_encoded 0
+#7 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#8 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 0
+  build_ms: 0
+  !! image budget exceeded after frame 6: U 68 > image_budget - max(R, D) = 0
+-- 8 frames, 2 problems

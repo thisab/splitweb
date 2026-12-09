@@ -1,0 +1,8 @@
+#! direction=s2c preamble=yes max_message=65536 offered=9,11,12
+# The server accepts 0.4 and enables IMAGE_DEFLATE (11) only, of the client's 9, 11 and 12: any
+# subset is valid (5.9). JPEG is then not usable in this session. Positive.
+raw "SPWB"  u8 0 4  u16 0
+frame 0x0201 {
+  u32 7 65536  u16 30  u16 1  u8 2 0
+  u16 8  u32 4  u16 1  u16 11   # FEATURES
+}

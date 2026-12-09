@@ -1,0 +1,146 @@
+stream s2c, 1567 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 32
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 40
+  height: 10
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 800
+  encoded_size: 16
+  encoded_cost: 80
+  decoded_cost: 864
+#3 IMAGE_DATA op=0x0403 len=24
+  image_id: 1
+  offset: 0
+  data: 16 bytes: 78 da 63 60 18 05 a3 60 14 e0 02 00 03 20 00 01
+  decoded: 800 bytes sha256=67042dfda5683aead81b6055d19c4dba238341f9dd82f49c0e7cc0c19c5f10d1
+  image 1 complete: AVAILABLE
+#4 DRAW_IMAGE op=0x0303 len=33
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 1
+  dest: x=0 y=0 w=40 h=10
+  cost: 32
+#5 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 1
+  build_ms: 0
+#6 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 2
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 32
+  url: ""
+  title: ""
+#7 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#8 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 500
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 1000
+  encoded_size: 1000
+  encoded_cost: 1064
+#9 IMAGE_DATA op=0x0403 len=1008
+  image_id: 2
+  offset: 0
+  data: 1000 bytes: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ...
+  image 2 complete: AVAILABLE
+#10 DRAW_IMAGE op=0x0303 len=33
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  image_id: 2
+  dest: x=0 y=0 w=500 h=1
+  cost: 32
+#11 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 1
+  build_ms: 0
+#12 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 3
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 64
+  url: ""
+  title: ""
+#13 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 40
+  height: 10
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 800
+  encoded_size: 16
+  encoded_cost: 80
+  decoded_cost: 864
+#14 IMAGE_DATA op=0x0403 len=24
+  image_id: 3
+  offset: 0
+  data: 16 bytes: 78 da 63 60 18 05 a3 60 14 e0 02 00 03 20 00 01
+  decoded: 800 bytes sha256=67042dfda5683aead81b6055d19c4dba238341f9dd82f49c0e7cc0c19c5f10d1
+  image 3 complete: AVAILABLE
+#15 DRAW_IMAGE op=0x0303 len=33
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  image_id: 2
+  dest: x=0 y=0 w=500 h=1
+  cost: 32
+#16 DRAW_IMAGE op=0x0303 len=33
+  object_id: 4
+  parent_id: 0
+  paint_order: 4
+  clip: none
+  image_id: 3
+  dest: x=0 y=10 w=40 h=10
+  cost: 32
+#17 END_DOCUMENT op=0x0203 len=12
+  revision: 3
+  object_count: 2
+  build_ms: 0
+  !! image budget exceeded after frame 13: U 1144 > image_budget - max(R, D) = 1136
+#18 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 4
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 32
+  url: ""
+  title: ""
+#19 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+#20 DRAW_IMAGE op=0x0303 len=33
+  object_id: 5
+  parent_id: 0
+  paint_order: 5
+  clip: none
+  image_id: 3
+  dest: x=0 y=0 w=40 h=10
+  cost: 32
+#21 END_DOCUMENT op=0x0203 len=12
+  revision: 4
+  object_count: 1
+  build_ms: 0
+  !! image budget exceeded after frame 18: U 1144 > image_budget - max(R, D) = 1136
+-- 21 frames, 2 problems

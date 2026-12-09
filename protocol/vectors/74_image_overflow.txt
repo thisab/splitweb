@@ -1,0 +1,91 @@
+stream s2c, 280 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 65535
+  height: 65535
+  format: RGB888
+  codec: RAW
+  decoded_size: 4294705152
+  encoded_size: 4294705152
+  encoded_cost: 4294705216
+  !! decoded_size 4294705152 != stride*height 12884705280
+#3 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#4 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 65535
+  height: 21845
+  format: RGB888
+  codec: RAW
+  decoded_size: 4294901760
+  encoded_size: 4294901760
+  encoded_cost: 4294901824
+#5 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 1
+  height: 1
+  format: RGB888
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#6 IMAGE_DATA op=0x0403 len=12
+  image_id: 3
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  image 3 complete: AVAILABLE
+#7 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 4
+  width: 65535
+  height: 1
+  format: RGB888
+  codec: RAW
+  decoded_size: 196608
+  encoded_size: 196608
+  encoded_cost: 196672
+  !! image budget: 4294901892 + 196672 > image_budget - decode_reserve 4294967295: the client refuses it with CACHE_OVERFLOW
+#8 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 5
+  width: 1
+  height: 1
+  format: RGB888
+  codec: DEFLATE
+  decoded_size: 4
+  encoded_size: 4294967295
+  encoded_cost: 4294967359
+  decoded_cost: 68
+  !! image budget: 4294901892 + 4294967359 > image_budget - decode_reserve 4294967295: the client refuses it with CACHE_OVERFLOW
+#9 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 6
+  width: 1
+  height: 1
+  format: RGB888
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#10 IMAGE_DATA op=0x0403 len=10
+  image_id: 6
+  offset: 4294967295
+  data: 2 bytes: 00 00
+  !! chunk offset 4294967295, expected 0
+#11 FREE_IMAGE op=0x0404 len=4
+  image_id: 6
+#12 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+#13 FREE_IMAGE op=0x0404 len=4
+  image_id: 3
+#14 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 0
+  build_ms: 0
+-- 14 frames, 4 problems

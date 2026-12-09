@@ -1,0 +1,14 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=1 palette=16 features=12 image_budget=65536
+# JPEG in a PAL8 session (4.4): allowed; decoded_size is the PAL8 layout (stride 8 for width 8),
+# and the client maps the decoded colours to the palette by 4.7. Positive.
+frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 32  bstr16 ""  bstr16 "" }
+frame 0x0402 { u32 1  u16 8 8  u8 1 2  u16 0  u32 64 147 }
+frame 0x0403 { u32 1 0
+  hex ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 ff c4 00 26 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 10 01 00
+  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ff c0 00 11 08 00 08 00 08 03 01 11 00 02 11 00 03
+  hex 11 00 ff da 00 0c 03 01 00 02 00 03 00 00 3f 00 3f ff d9
+}
+frame 0x0303 { u32 1 0 1  u8 0  u32 1  fx 0 0 8 8 }
+frame 0x0203 { u32 1 1 0 }

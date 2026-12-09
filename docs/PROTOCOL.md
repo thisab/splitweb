@@ -43,13 +43,15 @@ client draws them and lists them where its display allows (0.x-M2, D-117; accept
 2026-12-09 after host and physical validation); the servers do not enable them yet, since they produce no masks (§5.9;
 `docs/ROADMAP.md`, checkpoint 0.x-M3).
 
-**0.4 is specified, not yet implemented (informative).** Image codecs, the image budget
-and image placeholders (§4.3–§4.7, §5.6, §9.4, §9.10, §10.5) are frozen as of 2026-12-09.
-Until checkpoint C2 completes, `protocol/vectors/`, the decoders, the clients and the
-servers in this repository still implement 0.3 (commit `a29648b`); phase C2a regenerates
-the vectors for 0.4 before any other code changes. The client and server policies that
-sit on top of these wire rules (memory budget constants, decoding schedule, encoding
-choice) are not part of this specification: they are in `docs/IMAGES.md`.
+**0.4 implementation status (informative).** Image codecs, the image budget and image
+placeholders (§4.3–§4.7, §5.6, §9.4, §9.10, §10.5) are frozen as of 2026-12-09. Checkpoint C2
+implements them in phases. As of phase C2a, `protocol/vectors/` and the Python reference
+(`refclient/`) implement 0.4. Until C2 completes, the other components still implement 0.3:
+libsplitweb is tested against the frozen copy `protocol/vectors-0.3/`, and the servers, the
+synthetic tools, the Win32 client and its fixture generators use the frozen 0.3 reference
+`refclient/v03/` (identical to the reference of commit `a39a560`). Both copies are removed when
+C2 completes. The client and server policies that sit on top of these wire rules (memory
+budget constants, decoding schedule, encoding choice) are not part of this specification: they are in `docs/IMAGES.md`.
 
 ## 0. Conventions
 

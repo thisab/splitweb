@@ -1,0 +1,140 @@
+stream s2c, 546 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 64
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 24
+  encoded_cost: 88
+  decoded_cost: 80
+#3 IMAGE_DATA op=0x0403 len=32
+  image_id: 1
+  offset: 0
+  data: 24 bytes: 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b ...
+  !! image 1: DEFLATE decoding fails: the Adler-32 does not match: FAILED, the client answers DECODE_FAILED
+#4 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 25
+  encoded_cost: 89
+  decoded_cost: 80
+#5 IMAGE_DATA op=0x0403 len=33
+  image_id: 2
+  offset: 0
+  data: 25 bytes: 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b ...
+  !! image 2: DEFLATE decoding fails: the output exceeds decoded_size 16: FAILED, the client answers DECODE_FAILED
+#6 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 20
+  encoded_cost: 84
+  decoded_cost: 80
+#7 IMAGE_DATA op=0x0403 len=28
+  image_id: 3
+  offset: 0
+  data: 20 bytes: 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 00 ...
+  !! image 3: DEFLATE decoding fails: the stream ends after 12 of 16 bytes: FAILED, the client answers DECODE_FAILED
+#8 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 4
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 25
+  encoded_cost: 89
+  decoded_cost: 80
+#9 IMAGE_DATA op=0x0403 len=33
+  image_id: 4
+  offset: 0
+  data: 25 bytes: 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b ...
+  !! image 4: DEFLATE decoding fails: bytes follow the end of the stream: FAILED, the client answers DECODE_FAILED
+#10 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 5
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 21
+  encoded_cost: 85
+  decoded_cost: 80
+#11 IMAGE_DATA op=0x0403 len=29
+  image_id: 5
+  offset: 0
+  data: 21 bytes: 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b ...
+  !! image 5: DEFLATE decoding fails: the stream is truncated (no end of stream): FAILED, the client answers DECODE_FAILED
+#12 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 6
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 11
+  encoded_cost: 75
+  decoded_cost: 80
+#13 IMAGE_DATA op=0x0403 len=19
+  image_id: 6
+  offset: 0
+  data: 11 bytes: 78 da 07 00 00 00 00 00 00 00 00
+  !! image 6: DEFLATE decoding fails: the data is invalid: FAILED, the client answers DECODE_FAILED
+#14 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 7
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 12
+  encoded_cost: 76
+  decoded_cost: 80
+#15 IMAGE_DATA op=0x0403 len=20
+  image_id: 7
+  offset: 0
+  data: 12 bytes: 78 da 63 6c 60 40 01 00 07 a0 00 82
+  decoded: 16 bytes sha256=3a46b475591e753267a5ec61ababca9d596cc1e8f0bd398ce9d878b3f6d18e6c
+  image 7 complete: AVAILABLE
+  !! image 7: RGB555 pixel (0,0) has bit 15 set
+#16 DRAW_IMAGE op=0x0303 len=33
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 1
+  dest: x=0 y=0 w=3 h=2
+  cost: 32
+  note: image 1 is FAILED: the client draws "Image decoding failed"
+#17 DRAW_IMAGE op=0x0303 len=33
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  image_id: 6
+  dest: x=0 y=10 w=3 h=2
+  cost: 32
+  note: image 6 is FAILED: the client draws "Image decoding failed"
+#18 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 2
+  build_ms: 0
+-- 18 frames, 7 problems

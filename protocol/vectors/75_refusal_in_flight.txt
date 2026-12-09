@@ -1,0 +1,99 @@
+stream s2c, 461 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 32
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 34
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 68
+  encoded_size: 68
+  encoded_cost: 132
+#3 IMAGE_DATA op=0x0403 len=76
+  image_id: 1
+  offset: 0
+  data: 68 bytes: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ...
+  image 1 complete: AVAILABLE
+#4 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 34
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 68
+  encoded_size: 68
+  encoded_cost: 132
+  !! image budget: 132 + 132 > image_budget - decode_reserve 200: the client refuses it with CACHE_OVERFLOW
+#5 IMAGE_DATA op=0x0403 len=76
+  image_id: 2
+  offset: 0
+  data: 68 bytes: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ...
+  note: image 2 was refused: IMAGE_DATA ignored
+#6 DRAW_IMAGE op=0x0303 len=33
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 2
+  dest: x=0 y=0 w=34 h=1
+  cost: 32
+  note: image 2 was refused: the client draws "Image cache full"
+#7 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+  note: image 2 was refused: FREE_IMAGE ignored
+#8 IMAGE_DATA op=0x0403 len=9
+  image_id: 1
+  offset: 68
+  data: 1 bytes: 00
+  !! IMAGE_DATA for image 1, which is already complete
+#9 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+  !! image_id 2 is not above the highest image_id so far (2)
+#10 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+#11 IMAGE_DATA op=0x0403 len=9
+  image_id: 9
+  offset: 0
+  data: 1 bytes: 00
+  !! IMAGE_DATA for image 9, which was never registered
+#12 FREE_IMAGE op=0x0404 len=4
+  image_id: 9
+  !! FREE_IMAGE for image 9, which was never registered
+#13 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 1
+  build_ms: 0
+#14 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 2
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: ""
+  title: ""
+#15 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#16 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+  !! FREE_IMAGE for image 1, which is not registered (freed): the client ignores it
+#17 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 0
+  build_ms: 0
+-- 17 frames, 6 problems

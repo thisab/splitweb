@@ -1,0 +1,103 @@
+stream s2c, 389 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 96
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 13
+  height: 3
+  format: MASK1
+  codec: DEFLATE
+  decoded_size: 12
+  encoded_size: 20
+  encoded_cost: 84
+  decoded_cost: 76
+#3 IMAGE_DATA op=0x0403 len=28
+  image_id: 1
+  offset: 0
+  data: 20 bytes: 78 da 5b f3 82 81 a1 fe 03 03 43 03 07 03 03 00 ...
+  decoded: 12 bytes sha256=094a2b424017fed320d224345b535c2c3066acb7dfd303007e1f1df718e3a9a4
+  image 1 complete: AVAILABLE
+#4 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 8
+  height: 2
+  format: MASK2
+  codec: DEFLATE
+  decoded_size: 8
+  encoded_size: 14
+  encoded_cost: 78
+  decoded_cost: 72
+#5 IMAGE_DATA op=0x0403 len=22
+  image_id: 2
+  offset: 0
+  data: 14 bytes: 78 da 93 7e c2 c0 20 0d c4 00 0a 34 01 ff
+  decoded: 8 bytes sha256=c7bce234c80e96d47cfbe338768ada362da6e15b8da084e85bcde60b382ea25e
+  image 2 complete: AVAILABLE
+#6 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 8
+  height: 8
+  format: MASK1
+  codec: JPEG
+  decoded_size: 32
+  encoded_size: 137
+  encoded_cost: 201
+  decoded_cost: 96
+  !! JPEG for the mask format MASK1 (masks are lossless)
+#7 FREE_IMAGE op=0x0404 len=4
+  image_id: 3
+#8 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 4
+  width: 13
+  height: 3
+  format: MASK1
+  codec: DEFLATE
+  decoded_size: 12
+  encoded_size: 20
+  encoded_cost: 84
+  decoded_cost: 76
+#9 IMAGE_DATA op=0x0403 len=28
+  image_id: 4
+  offset: 0
+  data: 20 bytes: 78 da 5b f3 82 81 a1 fe 03 03 43 03 07 03 03 00 ...
+  !! image 4: DEFLATE decoding fails: the Adler-32 does not match: FAILED, the client answers DECODE_FAILED
+#10 DRAW_MASK op=0x0306 len=37
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 1
+  color: #000000
+  dest: x=0 y=0 w=13 h=3
+  cost: 32
+#11 DRAW_MASK op=0x0306 len=37
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  image_id: 2
+  color: #000000
+  dest: x=0 y=10 w=8 h=2
+  cost: 32
+#12 DRAW_MASK op=0x0306 len=37
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  image_id: 4
+  color: #000000
+  dest: x=0 y=20 w=13 h=3
+  cost: 32
+  note: mask 4 is FAILED: nothing drawn
+#13 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 3
+  build_ms: 0
+-- 13 frames, 2 problems

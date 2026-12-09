@@ -1,0 +1,111 @@
+stream s2c, 1191 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 64
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 137
+  encoded_cost: 201
+  decoded_cost: 192
+#3 IMAGE_DATA op=0x0403 len=145
+  image_id: 1
+  offset: 0
+  data: 137 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  JPEG structure valid: 1 component(s), grey
+  image 1 complete: AVAILABLE
+#4 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 136
+  encoded_cost: 200
+  decoded_cost: 192
+#5 IMAGE_DATA op=0x0403 len=144
+  image_id: 2
+  offset: 0
+  data: 136 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  JPEG structure valid: 1 component(s), grey
+  image 2 complete: AVAILABLE
+#6 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 16
+  height: 16
+  format: RGB555
+  codec: JPEG
+  decoded_size: 512
+  encoded_size: 151
+  encoded_cost: 215
+  decoded_cost: 576
+#7 IMAGE_DATA op=0x0403 len=159
+  image_id: 3
+  offset: 0
+  data: 151 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  JPEG structure valid: 3 component(s), YCbCr 4:2:0
+  image 3 complete: AVAILABLE
+#8 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 4
+  width: 16
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 256
+  encoded_size: 158
+  encoded_cost: 222
+  decoded_cost: 320
+#9 IMAGE_DATA op=0x0403 len=166
+  image_id: 4
+  offset: 0
+  data: 158 bytes: ff d8 ff fe 00 09 63 6f 6d 6d 65 6e 74 ff db 00 ...
+  JPEG structure valid: 3 component(s), YCbCr 4:2:2
+  image 4 complete: AVAILABLE
+#10 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 5
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 281
+  encoded_cost: 345
+  decoded_cost: 192
+#11 IMAGE_DATA op=0x0403 len=289
+  image_id: 5
+  offset: 0
+  data: 281 bytes: ff d8 ff e0 00 10 4a 46 49 46 00 01 02 00 00 01 ...
+  JPEG structure valid: 3 component(s), YCbCr 4:4:4
+  image 5 complete: AVAILABLE
+#12 DRAW_IMAGE op=0x0303 len=33
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 1
+  dest: x=0 y=0 w=8 h=8
+  cost: 32
+#13 DRAW_IMAGE op=0x0303 len=33
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  image_id: 3
+  dest: x=10 y=0 w=16 h=16
+  cost: 32
+#14 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 2
+  build_ms: 0
+-- 14 frames, 0 problems

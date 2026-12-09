@@ -1,0 +1,32 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=2 features=11 image_budget=65536
+# Incomplete and failed resources (9.1, 9.4.1, 9.4.3). Image 1 is drawn while still
+# RECEIVING (violation) and is still incomplete at END_DOCUMENT (violation). Image 2 fails to
+# decode (Adler-32): FAILED, DECODE_FAILED; it stays registered, a DRAW_IMAGE in the next
+# document draws "Image decoding failed", a chunk for it is a violation (it is no longer
+# RECEIVING), and re-registering its id is a violation; FREE_IMAGE then removes it. Image 3 is
+# registered and freed while RECEIVING (allowed), so it is not incomplete at the end.
+frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 32  bstr16 ""  bstr16 "" }
+frame 0x0402 { u32 1  u16 3 2  u8 2 0  u16 0  u32 16 16 }
+frame 0x0403 { u32 1 0   # half
+  hex 00 00 00 00 00 00 00 00
+}
+frame 0x0303 { u32 1 0 1  u8 0  u32 1  fx 0 0 3 2 }   # drawn while RECEIVING
+frame 0x0402 { u32 2  u16 3 2  u8 2 1  u16 0  u32 16 24 }   # Adler-32 wrong: FAILED
+frame 0x0403 { u32 2 0
+  hex 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b f2 19 18 00 3d 10 06 00
+}
+frame 0x0402 { u32 3  u16 3 2  u8 2 0  u16 0  u32 16 16 }
+frame 0x0403 { u32 3 0
+  hex 00 00 00 00 00 00 00 00
+}
+frame 0x0404 { u32 3 }   # freed while RECEIVING
+frame 0x0203 { u32 1 1 0 }
+frame 0x0202 { u32 2  fx 640 400  u8 255 255 255 0  u16 0  u32 32  bstr16 ""  bstr16 "" }
+frame 0x0303 { u32 2 0 2  u8 0  u32 2  fx 0 0 3 2 }   # FAILED: Image decoding failed
+frame 0x0403 { u32 2 0   # chunk for a FAILED image
+  hex 00
+}
+frame 0x0402 { u32 2  u16 3 2  u8 2 0  u16 0  u32 16 16 }   # id still registered
+frame 0x0404 { u32 2 }
+frame 0x0404 { u32 1 }
+frame 0x0203 { u32 2 1 0 }

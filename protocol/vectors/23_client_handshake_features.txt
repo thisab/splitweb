@@ -1,16 +1,20 @@
-stream c2s, 73 bytes
-PREAMBLE magic="SPWB" version=0.3
-#1 HELLO op=0x0101 len=59
+stream c2s, 89 bytes
+PREAMBLE magic="SPWB" version=0.4
+#1 HELLO op=0x0101 len=75
   tlv VIEWPORT (0x0001) len=4
     size: 640x480
   tlv PIXEL_FORMATS (0x0002) len=2
     formats: [RGB555]
   tlv CHARSETS (0x0004) len=3
     charsets: [windows-1252]
-  tlv LIMITS (0x0005) len=12
+  tlv LIMITS (0x0005) len=28
     max_message: 65536
-    image_cache: 1048576
     document_budget: none
+    max_images: 1024
+    image_budget: 1048576
+    decode_reserve: 0
+    max_encoded: 1048576
+    max_decoded: 1048576
   tlv FEATURES (0x0008) len=8
     features: [STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS]
 -- 1 frames, 0 problems

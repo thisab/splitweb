@@ -1,0 +1,96 @@
+stream c2s, 402 bytes
+#1 HELLO op=0x0101 len=61
+  tlv VIEWPORT (0x0001) len=4
+    size: 640x400
+  tlv PIXEL_FORMATS (0x0002) len=2
+    formats: [RGB555]
+  tlv CHARSETS (0x0004) len=3
+    charsets: [windows-1252]
+  tlv LIMITS (0x0005) len=28
+    max_message: 65536
+    document_budget: none
+    max_images: 16
+    image_budget: 1000
+    decode_reserve: 1001
+    max_encoded: 0
+    max_decoded: 0
+  !! LIMITS decode_reserve 1001 above image_budget 1000: the server answers UNSUPPORTED_CAPABILITY
+#2 HELLO op=0x0101 len=61
+  tlv VIEWPORT (0x0001) len=4
+    size: 640x400
+  tlv PIXEL_FORMATS (0x0002) len=2
+    formats: [RGB555]
+  tlv CHARSETS (0x0004) len=3
+    charsets: [windows-1252]
+  tlv LIMITS (0x0005) len=28
+    max_message: 65536
+    document_budget: none
+    max_images: 16
+    image_budget: 1000
+    decode_reserve: 100
+    max_encoded: 901
+    max_decoded: 1000
+  !! LIMITS max_encoded 901 above image_budget - decode_reserve 900: the server answers UNSUPPORTED_CAPABILITY
+#3 HELLO op=0x0101 len=61
+  tlv VIEWPORT (0x0001) len=4
+    size: 640x400
+  tlv PIXEL_FORMATS (0x0002) len=2
+    formats: [RGB555]
+  tlv CHARSETS (0x0004) len=3
+    charsets: [windows-1252]
+  tlv LIMITS (0x0005) len=28
+    max_message: 65536
+    document_budget: none
+    max_images: 16
+    image_budget: 1000
+    decode_reserve: 100
+    max_encoded: 900
+    max_decoded: 1001
+  !! LIMITS max_decoded 1001 above image_budget 1000: the server answers UNSUPPORTED_CAPABILITY
+#4 HELLO op=0x0101 len=61
+  tlv VIEWPORT (0x0001) len=4
+    size: 640x400
+  tlv PIXEL_FORMATS (0x0002) len=2
+    formats: [RGB555]
+  tlv CHARSETS (0x0004) len=3
+    charsets: [windows-1252]
+  tlv LIMITS (0x0005) len=28
+    max_message: 65536
+    document_budget: none
+    max_images: 0
+    image_budget: 1000
+    decode_reserve: 100
+    max_encoded: 900
+    max_decoded: 1000
+  !! LIMITS max_images is 0: the server answers UNSUPPORTED_CAPABILITY
+#5 HELLO op=0x0101 len=61
+  tlv VIEWPORT (0x0001) len=4
+    size: 640x400
+  tlv PIXEL_FORMATS (0x0002) len=2
+    formats: [RGB555]
+  tlv CHARSETS (0x0004) len=3
+    charsets: [windows-1252]
+  tlv LIMITS (0x0005) len=28
+    max_message: 65536
+    document_budget: none
+    max_images: 16
+    image_budget: 0
+    decode_reserve: 0
+    max_encoded: 0
+    max_decoded: 0
+#6 HELLO op=0x0101 len=61
+  tlv VIEWPORT (0x0001) len=4
+    size: 640x400
+  tlv PIXEL_FORMATS (0x0002) len=2
+    formats: [RGB555]
+  tlv CHARSETS (0x0004) len=3
+    charsets: [windows-1252]
+  tlv LIMITS (0x0005) len=28
+    max_message: 65536
+    document_budget: none
+    max_images: 16
+    image_budget: 1000
+    decode_reserve: 100
+    max_encoded: 900
+    max_decoded: 1000
+-- 6 frames, 4 problems

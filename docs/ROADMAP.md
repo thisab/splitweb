@@ -766,8 +766,10 @@ script `NT.TXT` passed on the Pentium MMX 233 (24-bit display). Results: `BENCHM
 Status: C1 (specification) accepted 2026-12-09. Protocol 0.4 is frozen in `PROTOCOL.md`
 (D-124 to D-129, accepted with refinements). Policy and the C2 plan are in `docs/IMAGES.md`;
 `docs/c1/PROTOCOL-0.4-CANDIDATE.md` is historical. C2 (implementation, phases C2a to C2k,
-`IMAGES.md` §10) is not started and needs authorization. Its first phase is C2a: the 0.4
-vectors and the Python reference.
+`IMAGES.md` §10) is in progress. C2a (the 0.4 vectors and the Python reference) is
+implemented and passed host validation; the other components still implement 0.3 against
+frozen copies (`PROTOCOL.md`, "0.4 implementation status"). The next phase, C2b, needs
+authorization.
 
 Principles in D-120 and D-121; the wire format is specified at this checkpoint, in
 `PROTOCOL.md` and `protocol/vectors/` before code.

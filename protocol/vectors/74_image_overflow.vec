@@ -1,0 +1,27 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=4 features=11 image_budget=4294967295 decode_reserve=0
+# Integer arithmetic (11.1) with A = 2^32 - 1. 1: an RGB888 image 65535x65535: stride x
+# height = 196608 x 65535 = 12884705280, above 32 bits, cannot equal decoded_size (violation).
+# 2: RAW 65535x21845, decoded_size 4294901760 (encoded_cost 4294901824 <= A): accepted. 3: RAW
+# 1x1 (cost 68): U = 4294901892, accepted. 4: RAW 65535x1 (cost 196672): U + cost =
+# 4295098564 overflows 32 bits, which means the budget is exceeded: refused. 5: DEFLATE with
+# encoded_size 2^32 - 1 (at max_encoded): 64 + encoded_size overflows: refused. 6: an IMAGE_DATA
+# chunk at offset 2^32 - 1: not where the previous chunk ended, and offset + length is not
+# computed with wrapping. Nothing is decoded; the large images are freed while RECEIVING.
+frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 0  bstr16 ""  bstr16 "" }
+frame 0x0402 { u32 1  u16 65535 65535  u8 4 0  u16 0  u32 4294705152 4294705152 }   # product above 32 bits
+frame 0x0404 { u32 1 }
+frame 0x0402 { u32 2  u16 65535 21845  u8 4 0  u16 0  u32 4294901760 4294901760 }   # accepted
+frame 0x0402 { u32 3  u16 1 1  u8 4 0  u16 0  u32 4 4 }   # U = 4294901892
+frame 0x0403 { u32 3 0
+  hex 00 00 00 00
+}
+frame 0x0402 { u32 4  u16 65535 1  u8 4 0  u16 0  u32 196608 196608 }   # running total overflows: refused
+frame 0x0402 { u32 5  u16 1 1  u8 4 1  u16 0  u32 4 4294967295 }   # 64 + encoded_size overflows: refused
+frame 0x0402 { u32 6  u16 1 1  u8 4 0  u16 0  u32 4 4 }
+frame 0x0403 { u32 6 4294967295   # offset 2^32 - 1
+  hex 00 00
+}
+frame 0x0404 { u32 6 }
+frame 0x0404 { u32 2 }
+frame 0x0404 { u32 3 }
+frame 0x0203 { u32 1 0 0 }

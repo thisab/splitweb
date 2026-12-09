@@ -1,0 +1,112 @@
+stream s2c, 368 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 64
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RESERVED(3)
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+  decoded_cost: 68
+  !! codec RESERVED(3) is not defined
+#3 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#4 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 1
+  height: 1
+  format: RGB555
+  codec: PLATFORM(112)
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+  decoded_cost: 68
+  !! codec PLATFORM(112) is not defined
+#5 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+#6 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 5
+  encoded_cost: 69
+  !! RAW encoded_size 5 != decoded_size 4
+#7 FREE_IMAGE op=0x0404 len=4
+  image_id: 3
+#8 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 4
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 137
+  encoded_cost: 201
+  decoded_cost: 192
+  !! codec JPEG without the IMAGE_JPEG feature
+#9 FREE_IMAGE op=0x0404 len=4
+  image_id: 4
+#10 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 5
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#11 IMAGE_DATA op=0x0403 len=12
+  image_id: 5
+  offset: 0
+  data: 4 bytes: 01 02 00 00
+  image 5 complete: AVAILABLE
+#12 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 6
+  width: 1
+  height: 1
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 4
+  encoded_size: 12
+  encoded_cost: 76
+  decoded_cost: 68
+#13 IMAGE_DATA op=0x0403 len=20
+  image_id: 6
+  offset: 0
+  data: 12 bytes: 78 da 63 64 62 60 00 00 00 0e 00 04
+  decoded: 4 bytes sha256=d81fe96dc500bc43e1cd5800bef9d72b3d030bdb7e860e10c522e4246b30bd93
+  image 6 complete: AVAILABLE
+#14 DRAW_IMAGE op=0x0303 len=33
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 5
+  dest: x=0 y=0 w=1 h=1
+  cost: 32
+#15 DRAW_IMAGE op=0x0303 len=33
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  image_id: 6
+  dest: x=2 y=0 w=1 h=1
+  cost: 32
+#16 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 2
+  build_ms: 0
+-- 16 frames, 4 problems

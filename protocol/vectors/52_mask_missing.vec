@@ -1,10 +1,12 @@
 #! direction=s2c preamble=no max_message=65536 features=9
-# DRAW_MASK of an id the client does not hold is not an error (9.9.2): never registered
-# (99), or freed (5). The client draws nothing there, no placeholder, and records a local
-# diagnostic; the decoders note it without a problem.
+# DRAW_MASK of an id the client does not hold is not a protocol error (9.9.2): never
+# registered (99), or freed (5). The client draws nothing there, no placeholder, and records
+# a local diagnostic. In 0.4 the server may not free an image that the document being sent
+# refers to (10.5), so freeing mask 5 after drawing it is a server error, which the checker
+# reports; the client's behaviour is unchanged.
 frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 96  bstr16 ""  bstr16 "" }
 frame 0x0306 { u32 1 0 1  u8 0  u32 99  u8 0 0 0 0  fx 0 0 4 4 }       # never registered
-frame 0x0402 { u32 5  u16 2 1  u8 8 0  u32 4 }
+frame 0x0402 { u32 5  u16 2 1  u8 8 0  u16 0  u32 4 4 }
 frame 0x0403 { u32 5 0  hex c0 00 00 00 }
 frame 0x0306 { u32 2 0 2  u8 0  u32 5  u8 0 0 0 0  fx 0 10 2 1 }       # held: drawn
 frame 0x0404 { u32 5 }

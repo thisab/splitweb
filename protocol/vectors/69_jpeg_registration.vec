@@ -1,0 +1,37 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=2 features=9,12 image_budget=1048576
+# JPEG rules at REGISTER_IMAGE (4.4, 9.4.2 step 1), before any data: encoded_size 135 and 0
+# are below the minimum 136 (violations, found without waiting for IMAGE_DATA: image 2 is
+# complete at once and image 3 needs no chunk); width 4097 is above the JPEG limit 4096; JPEG for
+# a MASK1 resource (masks are lossless). The boundary width 4096 is accepted. Then image 6, sent
+# as JPEG while only features 9 and 12 are enabled, is fine, but image 7 uses DEFLATE, which is
+# not enabled.
+frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 0  bstr16 ""  bstr16 "" }
+frame 0x0402 { u32 1  u16 8 8  u8 2 2  u16 0  u32 128 135 }   # 135 < 136
+frame 0x0404 { u32 1 }
+frame 0x0402 { u32 2  u16 8 8  u8 2 2  u16 0  u32 128 0 }   # 0 < 136
+frame 0x0404 { u32 2 }
+frame 0x0402 { u32 3  u16 4097 1  u8 2 2  u16 0  u32 8196 200 }   # width 4097
+frame 0x0404 { u32 3 }
+frame 0x0402 { u32 4  u16 8 1  u8 8 2  u16 0  u32 4 200 }   # JPEG mask
+frame 0x0404 { u32 4 }
+frame 0x0402 { u32 5  u16 4096 1  u8 2 2  u16 0  u32 8192 137 }   # width 4096: accepted
+frame 0x0403 { u32 5 0
+  hex ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 ff c4 00 26 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 10 01 00
+  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ff c0 00 0b 08 00 01 10 00 01 01 11 00 ff da 00 08
+  hex 01 01 00 00 3f 00 3f ff d9
+}
+frame 0x0402 { u32 6  u16 8 8  u8 2 2  u16 0  u32 128 137 }
+frame 0x0403 { u32 6 0
+  hex ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+  hex 01 01 01 01 01 01 01 ff c4 00 26 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 10 01 00
+  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ff c0 00 0b 08 00 08 00 08 01 01 11 00 ff da 00 08
+  hex 01 01 00 00 3f 00 3f ff d9
+}
+frame 0x0402 { u32 7  u16 1 1  u8 2 1  u16 0  u32 4 12 }   # DEFLATE not enabled
+frame 0x0404 { u32 7 }
+frame 0x0404 { u32 5 }
+frame 0x0404 { u32 6 }
+frame 0x0203 { u32 1 0 0 }

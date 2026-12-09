@@ -1,0 +1,110 @@
+stream s2c, 409 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 32
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 3
+  height: 2
+  format: RGB555
+  codec: RAW
+  decoded_size: 16
+  encoded_size: 16
+  encoded_cost: 80
+#3 IMAGE_DATA op=0x0403 len=16
+  image_id: 1
+  offset: 0
+  data: 8 bytes: 00 00 00 00 00 00 00 00
+#4 DRAW_IMAGE op=0x0303 len=33
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 1
+  dest: x=0 y=0 w=3 h=2
+  cost: 32
+  !! image 1 drawn before all its data arrived
+#5 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 24
+  encoded_cost: 88
+  decoded_cost: 80
+#6 IMAGE_DATA op=0x0403 len=32
+  image_id: 2
+  offset: 0
+  data: 24 bytes: 78 da fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b ...
+  !! image 2: DEFLATE decoding fails: the Adler-32 does not match: FAILED, the client answers DECODE_FAILED
+#7 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 3
+  height: 2
+  format: RGB555
+  codec: RAW
+  decoded_size: 16
+  encoded_size: 16
+  encoded_cost: 80
+#8 IMAGE_DATA op=0x0403 len=16
+  image_id: 3
+  offset: 0
+  data: 8 bytes: 00 00 00 00 00 00 00 00
+#9 FREE_IMAGE op=0x0404 len=4
+  image_id: 3
+#10 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 1
+  build_ms: 0
+  !! image 1 is incomplete at END_DOCUMENT
+#11 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 2
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 32
+  url: ""
+  title: ""
+#12 DRAW_IMAGE op=0x0303 len=33
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  image_id: 2
+  dest: x=0 y=0 w=3 h=2
+  cost: 32
+  note: image 2 is FAILED: the client draws "Image decoding failed"
+#13 IMAGE_DATA op=0x0403 len=9
+  image_id: 2
+  offset: 0
+  data: 1 bytes: 00
+  !! IMAGE_DATA for image 2, which is already complete
+#14 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 3
+  height: 2
+  format: RGB555
+  codec: RAW
+  decoded_size: 16
+  encoded_size: 16
+  encoded_cost: 80
+  !! image_id 2 is not above the highest image_id so far (3)
+#15 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+  !! image 2 freed although the document being sent refers to it
+#16 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#17 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 1
+  build_ms: 0
+-- 17 frames, 6 problems

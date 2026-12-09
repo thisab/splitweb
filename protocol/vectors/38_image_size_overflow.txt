@@ -1,4 +1,4 @@
-stream s2c, 150 bytes
+stream s2c, 194 bytes
 #1 BEGIN_DOCUMENT op=0x0202 len=26
   revision: 1
   width: 800
@@ -8,42 +8,54 @@ stream s2c, 150 bytes
   cost: 0
   url: ""
   title: ""
-#2 REGISTER_IMAGE op=0x0402 len=14
+#2 REGISTER_IMAGE op=0x0402 len=20
   image_id: 1
   width: 65535
   height: 21845
   format: RGB888
-  data_size: 4294901760
-  cost: 4294901824
+  codec: RAW
+  decoded_size: 4294901760
+  encoded_size: 4294901760
+  encoded_cost: 4294901824
 #3 FREE_IMAGE op=0x0404 len=4
   image_id: 1
-#4 REGISTER_IMAGE op=0x0402 len=14
+#4 REGISTER_IMAGE op=0x0402 len=20
   image_id: 2
   width: 21845
   height: 65535
   format: RGB888
-  data_size: 4294901760
-  cost: 4294901824
+  codec: RAW
+  decoded_size: 4294901760
+  encoded_size: 4294901760
+  encoded_cost: 4294901824
 #5 FREE_IMAGE op=0x0404 len=4
   image_id: 2
-#6 REGISTER_IMAGE op=0x0402 len=14
+#6 REGISTER_IMAGE op=0x0402 len=20
   image_id: 3
   width: 65535
   height: 21846
   format: RGB888
-  data_size: 131072
-  cost: 4295098432
-  !! data_size 131072 != stride*height 4295098368
-#7 REGISTER_IMAGE op=0x0402 len=14
+  codec: RAW
+  decoded_size: 131072
+  encoded_size: 131072
+  encoded_cost: 131136
+  !! decoded_size 131072 != stride*height 4295098368
+#7 REGISTER_IMAGE op=0x0402 len=20
   image_id: 4
   width: 65535
   height: 65535
   format: RGB888
-  data_size: 4294770688
-  cost: 12884705344
-  !! data_size 4294770688 != stride*height 12884705280
-#8 END_DOCUMENT op=0x0203 len=12
+  codec: RAW
+  decoded_size: 4294770688
+  encoded_size: 4294770688
+  encoded_cost: 4294770752
+  !! decoded_size 4294770688 != stride*height 12884705280
+#8 FREE_IMAGE op=0x0404 len=4
+  image_id: 3
+#9 FREE_IMAGE op=0x0404 len=4
+  image_id: 4
+#10 END_DOCUMENT op=0x0203 len=12
   revision: 1
   object_count: 0
   build_ms: 0
--- 8 frames, 2 problems
+-- 10 frames, 2 problems

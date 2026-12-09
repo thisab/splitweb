@@ -1,5 +1,5 @@
-stream s2c, 260 bytes
-PREAMBLE magic="SPWB" version=0.3 status=OK
+stream s2c, 272 bytes
+PREAMBLE magic="SPWB" version=0.4 status=OK
 #1 HELLO_ACK op=0x0201 len=34
   session_id: 9
   max_message: 65536
@@ -17,28 +17,34 @@ PREAMBLE magic="SPWB" version=0.3 status=OK
   cost: 64
   url: ""
   title: ""
-#3 REGISTER_IMAGE op=0x0402 len=14
+#3 REGISTER_IMAGE op=0x0402 len=20
   image_id: 1
   width: 8
   height: 1
   format: MASK1
-  data_size: 4
-  cost: 68
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
 #4 IMAGE_DATA op=0x0403 len=12
   image_id: 1
   offset: 0
   data: 4 bytes: f0 00 00 00
-#5 REGISTER_IMAGE op=0x0402 len=14
+  image 1 complete: AVAILABLE
+#5 REGISTER_IMAGE op=0x0402 len=20
   image_id: 2
   width: 4
   height: 1
   format: MASK2
-  data_size: 4
-  cost: 68
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
 #6 IMAGE_DATA op=0x0403 len=12
   image_id: 2
   offset: 0
   data: 4 bytes: 1b 00 00 00
+  image 2 complete: AVAILABLE
 #7 DRAW_MASK op=0x0306 len=37
   object_id: 1
   parent_id: 0

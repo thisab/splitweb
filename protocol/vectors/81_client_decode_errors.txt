@@ -1,0 +1,18 @@
+stream c2s, 106 bytes
+#1 CLIENT_ERROR op=0x0106 len=36
+  code: DECODE_FAILED (12)
+  fatal: no
+  subject: 7
+  message: "image 7: Adler-32 mismatch"
+#2 CLIENT_ERROR op=0x0106 len=37
+  code: DECODE_NO_MEMORY (13)
+  fatal: no
+  subject: 8
+  message: "image 8: no decoding memory"
+#3 CLIENT_ERROR op=0x0106 len=15
+  code: DECODE_FAILED (12)
+  fatal: yes
+  subject: 9
+  message: "fatal"
+  !! DECODE_FAILED must have fatal=0
+-- 3 frames, 1 problems

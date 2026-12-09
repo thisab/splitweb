@@ -1,4 +1,4 @@
-stream s2c, 203 bytes
+stream s2c, 327 bytes
 #1 BEGIN_DOCUMENT op=0x0202 len=26
   revision: 1
   width: 640
@@ -8,35 +8,43 @@ stream s2c, 203 bytes
   cost: 32
   url: ""
   title: ""
-#2 REGISTER_IMAGE op=0x0402 len=14
+#2 REGISTER_IMAGE op=0x0402 len=20
   image_id: 1
   width: 32
   height: 4
   format: MASK1
-  data_size: 16
-  cost: 80
-#3 REGISTER_IMAGE op=0x0402 len=14
+  codec: RAW
+  decoded_size: 16
+  encoded_size: 16
+  encoded_cost: 80
+#3 REGISTER_IMAGE op=0x0402 len=20
   image_id: 2
   width: 16
   height: 8
   format: MASK2
-  data_size: 32
-  cost: 96
-#4 REGISTER_IMAGE op=0x0402 len=14
+  codec: RAW
+  decoded_size: 32
+  encoded_size: 32
+  encoded_cost: 96
+#4 REGISTER_IMAGE op=0x0402 len=20
   image_id: 3
   width: 4
   height: 4
   format: PAL8
-  data_size: 16
-  cost: 80
-#5 REGISTER_IMAGE op=0x0402 len=14
+  codec: RAW
+  decoded_size: 16
+  encoded_size: 16
+  encoded_cost: 80
+#5 REGISTER_IMAGE op=0x0402 len=20
   image_id: 4
   width: 1
   height: 1
   format: MASK1
-  data_size: 4
-  cost: 68
-  !! image cache over budget: 324 > 256: the client answers CACHE_OVERFLOW
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+  !! image budget: 256 + 68 > image_budget - decode_reserve 256: the client refuses it with CACHE_OVERFLOW
 #6 DRAW_MASK op=0x0306 len=37
   object_id: 1
   parent_id: 0
@@ -49,15 +57,32 @@ stream s2c, 203 bytes
   note: mask 4 not held: nothing drawn
 #7 FREE_IMAGE op=0x0404 len=4
   image_id: 1
-#8 REGISTER_IMAGE op=0x0402 len=14
-  image_id: 4
+#8 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 5
   width: 1
   height: 1
   format: MASK1
-  data_size: 4
-  cost: 68
-#9 END_DOCUMENT op=0x0203 len=12
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#9 IMAGE_DATA op=0x0403 len=40
+  image_id: 2
+  offset: 0
+  data: 32 bytes: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ...
+  image 2 complete: AVAILABLE
+#10 IMAGE_DATA op=0x0403 len=24
+  image_id: 3
+  offset: 0
+  data: 16 bytes: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  image 3 complete: AVAILABLE
+#11 IMAGE_DATA op=0x0403 len=12
+  image_id: 5
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  image 5 complete: AVAILABLE
+#12 END_DOCUMENT op=0x0203 len=12
   revision: 1
   object_count: 1
   build_ms: 0
--- 9 frames, 1 problems
+-- 12 frames, 1 problems

@@ -1,0 +1,159 @@
+stream s2c, 1868 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 334
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 668
+  encoded_size: 668
+  encoded_cost: 732
+#3 IMAGE_DATA op=0x0403 len=676
+  image_id: 1
+  offset: 0
+  data: 668 bytes: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ...
+  image 1 complete: AVAILABLE
+#4 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#5 IMAGE_DATA op=0x0403 len=12
+  image_id: 2
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  image 2 complete: AVAILABLE
+#6 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+  !! image budget: 800 + 68 > image_budget - decode_reserve 800: the client refuses it with CACHE_OVERFLOW
+#7 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#8 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+#9 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 4
+  width: 1
+  height: 1
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 4
+  encoded_size: 701
+  encoded_cost: 765
+  decoded_cost: 68
+  !! encoded_size 701 above max_encoded 700
+#10 FREE_IMAGE op=0x0404 len=4
+  image_id: 4
+#11 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 5
+  width: 220
+  height: 1
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 440
+  encoded_size: 20
+  encoded_cost: 84
+  decoded_cost: 504
+  !! decoded_cost 504 above max_decoded 500
+#12 FREE_IMAGE op=0x0404 len=4
+  image_id: 5
+#13 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 6
+  width: 350
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 700
+  encoded_size: 700
+  encoded_cost: 764
+#14 IMAGE_DATA op=0x0403 len=708
+  image_id: 6
+  offset: 0
+  data: 700 bytes: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ...
+  image 6 complete: AVAILABLE
+#15 FREE_IMAGE op=0x0404 len=4
+  image_id: 6
+#16 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 7
+  width: 218
+  height: 1
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 436
+  encoded_size: 14
+  encoded_cost: 78
+  decoded_cost: 500
+#17 IMAGE_DATA op=0x0403 len=22
+  image_id: 7
+  offset: 0
+  data: 14 bytes: 78 da 63 60 18 05 43 0d 00 00 01 b4 00 01
+  decoded: 436 bytes sha256=8026a1ab9529c7d14086fe468e3e0067f47930d4fde0ff02821cb891fcb93ca8
+  image 7 complete: AVAILABLE
+#18 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 8
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#19 IMAGE_DATA op=0x0403 len=12
+  image_id: 8
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  image 8 complete: AVAILABLE
+#20 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 9
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#21 IMAGE_DATA op=0x0403 len=12
+  image_id: 9
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  image 9 complete: AVAILABLE
+#22 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 10
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+  !! 3 images already registered (max_images 3): the client refuses it with CACHE_OVERFLOW
+#23 FREE_IMAGE op=0x0404 len=4
+  image_id: 7
+#24 FREE_IMAGE op=0x0404 len=4
+  image_id: 8
+#25 FREE_IMAGE op=0x0404 len=4
+  image_id: 9
+#26 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 0
+  build_ms: 0
+-- 26 frames, 4 problems

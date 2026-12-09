@@ -1,0 +1,19 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=2 features=2 image_budget=4096
+# IMAGE_PLACEHOLDER (9.10.1): the four reasons, each drawn with its text (9.10.2); one inside
+# a FIXED layer with a clip; a tall one (964x6472, the G1 infographic) keeps its geometry. Each
+# costs 32 (9.8). Reasons 0 and 5 are invalid; a dest of width 0 or height 0 is invalid. An ERROR
+# with code 12 from the server is wrong (DECODE_FAILED is sent by the client).
+frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 352  bstr16 ""  bstr16 "" }
+frame 0x0307 { u32 1 0 1  u8 0  fx 0 0 100 50  u8 1 0 }   # TOO_LARGE
+frame 0x0307 { u32 2 0 2  u8 0  fx 0 60 100 50  u8 2 0 }   # CACHE_FULL
+frame 0x0307 { u32 3 0 3  u8 0  fx 0 120 100 50  u8 3 0 }   # UNAVAILABLE
+frame 0x0307 { u32 4 0 4  u8 0  fx 0 180 100 50  u8 4 0 }   # DECODING_FAILED
+frame 0x0305 { u32 5 0 5  u8 0  fx 0 0 640 40  u8 1 0  fx 0 0 }   # LAYER FIXED
+frame 0x0307 { u32 6 5 6  u8 1  fx 10 10 50 20  fx 10 10 200 100  u8 2 0 }   # in the layer, clipped
+frame 0x0307 { u32 7 0 7  u8 0  fx 0 300 964 6472  u8 1 0 }   # tall
+frame 0x0307 { u32 8 0 8  u8 0  fx 0 0 10 10  u8 0 0 }   # reason 0
+frame 0x0307 { u32 9 0 9  u8 0  fx 0 0 10 10  u8 5 0 }   # reason 5
+frame 0x0307 { u32 10 0 10  u8 0  fx 0 0 0 10  u8 1 0 }   # width 0
+frame 0x0307 { u32 11 0 11  u8 0  fx 0 0 10 0  u8 1 0 }   # height 0
+frame 0x0203 { u32 1 11 0 }
+frame 0x0204 { u16 12  u8 0 0  u32 1  bstr16 "decode failed" }   # ERROR code 12 from the server

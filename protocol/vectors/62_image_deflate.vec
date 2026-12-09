@@ -1,0 +1,21 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=2 features=11 image_budget=4096
+# A DEFLATE RGB555 image (4.4, 4.5): 3x2, stride 8, decoded_size 16, a zlib stream of
+# 24 bytes sent in two chunks. At completion the header is checked; the decoding is exact,
+# so the description gives the SHA-256 of the 16 decoded bytes. encoded_cost = 64 +
+# 24, decoded_cost = 80 (4.3). DRAW_IMAGE draws it. A second image, 1x1, uses DEFLATE at
+# the boundary decoded_size 4. Positive.
+frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 64  bstr16 ""  bstr16 "" }
+frame 0x0402 { u32 1  u16 3 2  u8 2 1  u16 0  u32 16 24 }
+frame 0x0403 { u32 1 0   # first chunk
+  hex 78 da fb cb fc
+}
+frame 0x0403 { u32 1 5   # second chunk: complete
+  hex 42 fe b2 35 03 c3 35 f3 83 c1 6b f2 19 18 00 3d 10 06 52
+}
+frame 0x0402 { u32 2  u16 1 1  u8 2 1  u16 0  u32 4 12 }
+frame 0x0403 { u32 2 0
+  hex 78 da 33 11 62 60 00 00 01 0a 00 47
+}
+frame 0x0303 { u32 1 0 1  u8 0  u32 1  fx 0 0 3 2 }
+frame 0x0303 { u32 2 0 2  u8 0  u32 2  fx 10 0 1 1 }
+frame 0x0203 { u32 1 2 0 }

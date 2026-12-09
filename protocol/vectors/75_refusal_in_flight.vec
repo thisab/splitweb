@@ -1,0 +1,37 @@
+#! direction=s2c preamble=no max_message=65536 pixel_format=2 image_budget=200 decode_reserve=0
+# A refusal and the frames already in flight (9.4.5, 10.5), with A 200. Image 1 (cost 132)
+# is accepted; image 2 (cost 132) would exceed 200 and is refused with CACHE_OVERFLOW. The server
+# had already sent IMAGE_DATA, a DRAW_IMAGE and a FREE_IMAGE for image 2: the client ignores the
+# chunk and the FREE_IMAGE (id at most the highest registered) and draws "Image cache full". The
+# server must not register id 2 again (ids increase): violation. IMAGE_DATA and FREE_IMAGE for
+# id 9, above the highest id, are violations. A second FREE_IMAGE of image 1 is a server error
+# that the client ignores; so is IMAGE_DATA after an image is complete.
+frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 32  bstr16 ""  bstr16 "" }
+frame 0x0402 { u32 1  u16 34 1  u8 2 0  u16 0  u32 68 68 }
+frame 0x0403 { u32 1 0
+  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  hex 00 00 00 00
+}
+frame 0x0402 { u32 2  u16 34 1  u8 2 0  u16 0  u32 68 68 }   # refused
+frame 0x0403 { u32 2 0   # in flight: ignored
+  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  hex 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  hex 00 00 00 00
+}
+frame 0x0303 { u32 1 0 1  u8 0  u32 2  fx 0 0 34 1 }   # draws Image cache full
+frame 0x0404 { u32 2 }   # in flight: ignored
+frame 0x0403 { u32 1 68   # after completion: violation
+  hex 00
+}
+frame 0x0402 { u32 2  u16 1 1  u8 2 0  u16 0  u32 4 4 }   # id 2 again: violation
+frame 0x0404 { u32 2 }
+frame 0x0403 { u32 9 0   # never registered
+  hex 00
+}
+frame 0x0404 { u32 9 }   # never registered
+frame 0x0203 { u32 1 1 0 }
+frame 0x0202 { u32 2  fx 640 400  u8 255 255 255 0  u16 0  u32 0  bstr16 ""  bstr16 "" }
+frame 0x0404 { u32 1 }
+frame 0x0404 { u32 1 }   # twice
+frame 0x0203 { u32 2 0 0 }

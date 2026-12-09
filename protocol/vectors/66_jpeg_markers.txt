@@ -1,0 +1,231 @@
+stream s2c, 2331 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 137
+  encoded_cost: 201
+  decoded_cost: 192
+#3 IMAGE_DATA op=0x0403 len=145
+  image_id: 1
+  offset: 0
+  data: 137 bytes: ff d9 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  image 1 complete: AVAILABLE
+  !! image 1: JPEG does not start with SOI
+#4 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 138
+  encoded_cost: 202
+  decoded_cost: 192
+#5 IMAGE_DATA op=0x0403 len=146
+  image_id: 2
+  offset: 0
+  data: 138 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  image 2 complete: AVAILABLE
+  !! image 2: JPEG has bytes after EOI
+#6 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 137
+  encoded_cost: 201
+  decoded_cost: 192
+#7 IMAGE_DATA op=0x0403 len=145
+  image_id: 3
+  offset: 0
+  data: 137 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  image 3 complete: AVAILABLE
+  !! image 3: JPEG has no EOI after the entropy-coded data
+#8 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 4
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 137
+  encoded_cost: 201
+  decoded_cost: 192
+#9 IMAGE_DATA op=0x0403 len=145
+  image_id: 4
+  offset: 0
+  data: 137 bytes: ff d8 ff d8 ff db 00 43 00 01 01 01 01 01 01 01 ...
+  image 4 complete: AVAILABLE
+  !! image 4: JPEG marker FFD8 before SOS is not allowed
+#10 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 5
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 143
+  encoded_cost: 207
+  decoded_cost: 192
+#11 IMAGE_DATA op=0x0403 len=151
+  image_id: 5
+  offset: 0
+  data: 143 bytes: ff d8 ff dd 00 04 00 04 ff db 00 43 00 01 01 01 ...
+  image 5 complete: AVAILABLE
+  !! image 5: JPEG DRI is not allowed
+#12 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 6
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 140
+  encoded_cost: 204
+  decoded_cost: 192
+#13 IMAGE_DATA op=0x0403 len=148
+  image_id: 6
+  offset: 0
+  data: 140 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  image 6 complete: AVAILABLE
+  !! image 6: JPEG restart marker RST0 is not allowed
+#14 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 7
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 140
+  encoded_cost: 204
+  decoded_cost: 192
+#15 IMAGE_DATA op=0x0403 len=148
+  image_id: 7
+  offset: 0
+  data: 140 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  image 7 complete: AVAILABLE
+  !! image 7: JPEG marker FFC4 after SOS is not allowed
+#16 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 8
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 148
+  encoded_cost: 212
+  decoded_cost: 192
+#17 IMAGE_DATA op=0x0403 len=156
+  image_id: 8
+  offset: 0
+  data: 148 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  image 8 complete: AVAILABLE
+  !! image 8: JPEG marker FFDA after SOS is not allowed
+#18 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 9
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 140
+  encoded_cost: 204
+  decoded_cost: 192
+#19 IMAGE_DATA op=0x0403 len=148
+  image_id: 9
+  offset: 0
+  data: 140 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  image 9 complete: AVAILABLE
+  !! image 9: JPEG fill bytes not followed by EOI
+#20 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 10
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 141
+  encoded_cost: 205
+  decoded_cost: 192
+#21 IMAGE_DATA op=0x0403 len=149
+  image_id: 10
+  offset: 0
+  data: 141 bytes: ff d8 ff fe 40 00 ff db 00 43 00 01 01 01 01 01 ...
+  image 10 complete: AVAILABLE
+  !! image 10: JPEG segment FFFE length 16384 runs past the end
+#22 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 11
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 141
+  encoded_cost: 205
+  decoded_cost: 192
+#23 IMAGE_DATA op=0x0403 len=149
+  image_id: 11
+  offset: 0
+  data: 141 bytes: ff d8 ff e0 00 01 ff db 00 43 00 01 01 01 01 01 ...
+  image 11 complete: AVAILABLE
+  !! image 11: JPEG segment FFE0 has an invalid length 1
+#24 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 12
+  width: 8
+  height: 8
+  format: RGB555
+  codec: JPEG
+  decoded_size: 128
+  encoded_size: 139
+  encoded_cost: 203
+  decoded_cost: 192
+#25 IMAGE_DATA op=0x0403 len=147
+  image_id: 12
+  offset: 0
+  data: 139 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  image 12 complete: AVAILABLE
+  !! image 12: JPEG marker FFD9 before SOS is not allowed
+#26 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#27 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+#28 FREE_IMAGE op=0x0404 len=4
+  image_id: 3
+#29 FREE_IMAGE op=0x0404 len=4
+  image_id: 4
+#30 FREE_IMAGE op=0x0404 len=4
+  image_id: 5
+#31 FREE_IMAGE op=0x0404 len=4
+  image_id: 6
+#32 FREE_IMAGE op=0x0404 len=4
+  image_id: 7
+#33 FREE_IMAGE op=0x0404 len=4
+  image_id: 8
+#34 FREE_IMAGE op=0x0404 len=4
+  image_id: 9
+#35 FREE_IMAGE op=0x0404 len=4
+  image_id: 10
+#36 FREE_IMAGE op=0x0404 len=4
+  image_id: 11
+#37 FREE_IMAGE op=0x0404 len=4
+  image_id: 12
+#38 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 0
+  build_ms: 0
+-- 38 frames, 12 problems

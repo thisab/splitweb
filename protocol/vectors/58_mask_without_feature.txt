@@ -1,4 +1,4 @@
-stream s2c, 131 bytes
+stream s2c, 137 bytes
 #1 BEGIN_DOCUMENT op=0x0202 len=26
   revision: 1
   width: 640
@@ -8,18 +8,21 @@ stream s2c, 131 bytes
   cost: 32
   url: ""
   title: ""
-#2 REGISTER_IMAGE op=0x0402 len=14
+#2 REGISTER_IMAGE op=0x0402 len=20
   image_id: 1
   width: 8
   height: 1
   format: MASK1
-  data_size: 4
-  cost: 68
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
   !! format MASK1 without the MASKS feature
 #3 IMAGE_DATA op=0x0403 len=12
   image_id: 1
   offset: 0
   data: 4 bytes: ff 00 00 00
+  image 1 complete: AVAILABLE
 #4 DRAW_MASK op=0x0306 len=37
   object_id: 1
   parent_id: 0

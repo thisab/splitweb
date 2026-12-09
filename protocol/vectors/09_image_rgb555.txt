@@ -1,4 +1,4 @@
-stream s2c, 139 bytes
+stream s2c, 145 bytes
 #1 BEGIN_DOCUMENT op=0x0202 len=26
   revision: 1
   width: 800
@@ -8,17 +8,20 @@ stream s2c, 139 bytes
   cost: 32
   url: ""
   title: ""
-#2 REGISTER_IMAGE op=0x0402 len=14
+#2 REGISTER_IMAGE op=0x0402 len=20
   image_id: 1
   width: 3
   height: 2
   format: RGB555
-  data_size: 16
-  cost: 80
+  codec: RAW
+  decoded_size: 16
+  encoded_size: 16
+  encoded_cost: 80
 #3 IMAGE_DATA op=0x0403 len=24
   image_id: 1
   offset: 0
   data: 16 bytes: 00 7c e0 03 1f 00 00 00 ff 7f 00 00 10 42 00 00
+  image 1 complete: AVAILABLE
 #4 DRAW_IMAGE op=0x0303 len=33
   object_id: 1
   parent_id: 0

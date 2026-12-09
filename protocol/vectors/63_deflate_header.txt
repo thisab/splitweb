@@ -1,0 +1,113 @@
+stream s2c, 439 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 1
+  height: 1
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 4
+  encoded_size: 6
+  encoded_cost: 70
+  decoded_cost: 68
+  !! DEFLATE encoded_size 6 below 7
+#3 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#4 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 1
+  height: 1
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 4
+  encoded_size: 7
+  encoded_cost: 71
+  decoded_cost: 68
+#5 IMAGE_DATA op=0x0403 len=15
+  image_id: 2
+  offset: 0
+  data: 7 bytes: 78 da 63 60 00 00 00
+  !! image 2: DEFLATE decoding fails: the stream is truncated (no end of stream): FAILED, the client answers DECODE_FAILED
+#6 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 24
+  encoded_cost: 88
+  decoded_cost: 80
+#7 IMAGE_DATA op=0x0403 len=32
+  image_id: 3
+  offset: 0
+  data: 24 bytes: 77 09 fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b ...
+  !! image 3: zlib CM is 7, not 8
+#8 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 4
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 24
+  encoded_cost: 88
+  decoded_cost: 80
+#9 IMAGE_DATA op=0x0403 len=32
+  image_id: 4
+  offset: 0
+  data: 24 bytes: 88 1c fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b ...
+  !! image 4: zlib CINFO is 8, above 7
+#10 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 5
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 24
+  encoded_cost: 88
+  decoded_cost: 80
+#11 IMAGE_DATA op=0x0403 len=32
+  image_id: 5
+  offset: 0
+  data: 24 bytes: 78 db fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b ...
+  !! image 5: zlib FCHECK does not make the header a multiple of 31
+#12 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 6
+  width: 3
+  height: 2
+  format: RGB555
+  codec: DEFLATE
+  decoded_size: 16
+  encoded_size: 24
+  encoded_cost: 88
+  decoded_cost: 80
+#13 IMAGE_DATA op=0x0403 len=32
+  image_id: 6
+  offset: 0
+  data: 24 bytes: 78 20 fb cb fc 42 fe b2 35 03 c3 35 f3 83 c1 6b ...
+  !! image 6: zlib FDICT is set
+#14 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+#15 FREE_IMAGE op=0x0404 len=4
+  image_id: 3
+#16 FREE_IMAGE op=0x0404 len=4
+  image_id: 4
+#17 FREE_IMAGE op=0x0404 len=4
+  image_id: 5
+#18 FREE_IMAGE op=0x0404 len=4
+  image_id: 6
+#19 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 0
+  build_ms: 0
+-- 19 frames, 6 problems

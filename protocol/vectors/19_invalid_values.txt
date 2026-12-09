@@ -1,4 +1,4 @@
-stream s2c, 464 bytes
+stream s2c, 506 bytes
 #1 BEGIN_DOCUMENT op=0x0202 len=31
   revision: 5
   width: 800
@@ -29,48 +29,57 @@ stream s2c, 464 bytes
   strike: 13
   decoration: []
   !! face_id 9 was not declared by the client
-#5 REGISTER_IMAGE op=0x0402 len=14
+#5 REGISTER_IMAGE op=0x0402 len=20
   image_id: 1
   width: 2
   height: 1
   format: RGB565
-  data_size: 4
-  cost: 68
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
   !! format RGB565 is not the session pixel format RGB555
-#6 REGISTER_IMAGE op=0x0402 len=14
+#6 REGISTER_IMAGE op=0x0402 len=20
   image_id: 2
   width: 1
   height: 1
   format: MONO1
-  data_size: 4
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
   !! format MONO1 is not the session pixel format RGB555
   !! pixel format MONO1 is not a defined pixel format: image not registered
-#7 REGISTER_IMAGE op=0x0402 len=14
+#7 REGISTER_IMAGE op=0x0402 len=20
   image_id: 3
   width: 1
   height: 1
   format: RGB555
-  data_size: 4
-  cost: 68
-#8 REGISTER_IMAGE op=0x0402 len=14
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#8 REGISTER_IMAGE op=0x0402 len=20
   image_id: 4
   width: 1
   height: 1
   format: RGB555
-  data_size: 4
-  cost: 68
-  !! image cache over budget: 204 > 200: the client answers CACHE_OVERFLOW
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+  !! image budget: 136 + 68 > image_budget - decode_reserve 200: the client refuses it with CACHE_OVERFLOW
 #9 IMAGE_DATA op=0x0403 len=12
   image_id: 3
   offset: 0
   data: 4 bytes: ff ff 01 00
+  image 3 complete: AVAILABLE
   !! image 3: padding not 0 in row 0
   !! image 3: RGB555 pixel (0,0) has bit 15 set
 #10 IMAGE_DATA op=0x0403 len=12
   image_id: 4
   offset: 0
   data: 4 bytes: 00 00 00 00
-  !! IMAGE_DATA for unregistered image 4
+  note: image 4 was refused: IMAGE_DATA ignored
 #11 TEXT op=0x0302 len=35
   object_id: 1
   parent_id: 0
@@ -97,7 +106,12 @@ stream s2c, 464 bytes
   cost: 32
   !! paint_order 1 < previous 2
   !! image 1 drawn before all its data arrived
-#13 LAYER op=0x0305 len=39
+#13 IMAGE_DATA op=0x0403 len=12
+  image_id: 1
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  image 1 complete: AVAILABLE
+#14 LAYER op=0x0305 len=39
   object_id: 3
   parent_id: 0
   paint_order: 3
@@ -108,7 +122,7 @@ stream s2c, 464 bytes
   limit_bottom: 100
   cost: 32
   !! STICKY layer without the STICKY_LAYERS feature
-#14 INTERACTIVE_REGION op=0x0304 len=39
+#15 INTERACTIVE_REGION op=0x0304 len=39
   object_id: 4
   parent_id: 0
   paint_order: 4
@@ -121,7 +135,7 @@ stream s2c, 464 bytes
   href: ""
   cost: 32
   !! region kind 9 is not defined
-#15 RECT op=0x0301 len=66
+#16 RECT op=0x0301 len=66
   object_id: 4
   parent_id: 0
   paint_order: 5
@@ -134,8 +148,8 @@ stream s2c, 464 bytes
   border_left: none
   cost: 32
   !! object_id 4 used twice
-#16 END_DOCUMENT op=0x0203 len=12
+#17 END_DOCUMENT op=0x0203 len=12
   revision: 5
   object_count: 5
   build_ms: 0
--- 16 frames, 17 problems
+-- 17 frames, 16 problems

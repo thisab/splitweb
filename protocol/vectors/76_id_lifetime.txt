@@ -1,0 +1,146 @@
+stream s2c, 524 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 64
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#3 IMAGE_DATA op=0x0403 len=12
+  image_id: 1
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  image 1 complete: AVAILABLE
+#4 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 2
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#5 IMAGE_DATA op=0x0403 len=12
+  image_id: 2
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  image 2 complete: AVAILABLE
+#6 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#7 IMAGE_DATA op=0x0403 len=12
+  image_id: 3
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  image 3 complete: AVAILABLE
+#8 DRAW_IMAGE op=0x0303 len=33
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 1
+  dest: x=0 y=0 w=1 h=1
+  cost: 32
+#9 DRAW_IMAGE op=0x0303 len=33
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  image_id: 2
+  dest: x=2 y=0 w=1 h=1
+  cost: 32
+#10 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 2
+  build_ms: 0
+#11 FREE_IMAGE op=0x0404 len=4
+  image_id: 3
+#12 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+  !! image 2 freed outside a document although the last document refers to it
+#13 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 2
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 64
+  url: ""
+  title: ""
+#14 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#15 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 4
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#16 IMAGE_DATA op=0x0403 len=12
+  image_id: 4
+  offset: 0
+  data: 4 bytes: 00 00 00 00
+  image 4 complete: AVAILABLE
+#17 DRAW_IMAGE op=0x0303 len=33
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  image_id: 4
+  dest: x=0 y=0 w=1 h=1
+  cost: 32
+#18 DRAW_IMAGE op=0x0303 len=33
+  object_id: 4
+  parent_id: 0
+  paint_order: 4
+  clip: none
+  image_id: 1
+  dest: x=2 y=0 w=1 h=1
+  cost: 32
+  !! image 1 is not registered: the client draws "Image unavailable"
+#19 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 0
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+  !! image_id 0 is invalid
+#20 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 3
+  width: 1
+  height: 1
+  format: RGB555
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+  !! image_id 3 is not above the highest image_id so far (4)
+#21 FREE_IMAGE op=0x0404 len=4
+  image_id: 3
+#22 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 2
+  build_ms: 0
+-- 22 frames, 4 problems

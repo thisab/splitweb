@@ -1,4 +1,4 @@
-"""Splitweb protocol 0.1 codec: framing, message schemas, TLV capabilities, encoder,
+"""Splitweb protocol 0.4 codec: framing, message schemas, TLV capabilities, encoder,
 decoder, a stream checker and the canonical description used by the test vectors.
 docs/PROTOCOL.md is the source of truth; section numbers below refer to it.
 
@@ -12,8 +12,10 @@ Messages are plain dicts: {"op": opcode, <field>: value, ...}. Value types:
 import codecs
 import struct
 
+from . import images as IMG
+
 MAGIC = b"SPWB"
-VERSION = (0, 3)
+VERSION = (0, 4)
 HEADER_SIZE = 6
 MIN_MAX_MESSAGE = 8192
 MAX_FONT_IDS = 64
@@ -44,12 +46,19 @@ PAL8, RGB555, RGB565, RGB888, MASK1, MASK2 = 1, 2, 3, 4, 8, 9
 # §5.9 features
 # (6 is reserved: formerly NAVIGATION_CONTROLS)
 FEATURES = {1: "SEMANTIC_TEXT", 2: "STICKY_LAYERS", 3: "IMAGE_STRETCH", 4: "IMPLICIT_ADVANCES",
-            5: "DEGRADED_TEXT", 7: "DOWNLOADS", 8: "SCROLL_POSITION", 9: "MASKS", 10: "MASKS_2BPP"}
+            5: "DEGRADED_TEXT", 7: "DOWNLOADS", 8: "SCROLL_POSITION", 9: "MASKS", 10: "MASKS_2BPP",
+            11: "IMAGE_DEFLATE", 12: "IMAGE_JPEG"}
 F_SEMANTIC, F_STICKY, F_STRETCH, F_IMPLICIT, F_DEGRADED, F_DOWNLOADS = 1, 2, 3, 4, 5, 7
-F_SCROLL, F_MASKS, F_MASKS_2BPP = 8, 9, 10
+F_SCROLL, F_MASKS, F_MASKS_2BPP, F_DEFLATE, F_JPEG = 8, 9, 10, 11, 12
 FEATURE_REQUIRES = {F_MASKS_2BPP: F_MASKS}
 # §9.9.2: the feature a coverage format needs
 MASK_FEATURE = {MASK1: F_MASKS, MASK2: F_MASKS_2BPP}
+# §4.4: the feature a codec needs (RAW needs none)
+CODEC_FEATURE = {IMG.DEFLATE: F_DEFLATE, IMG.JPEG: F_JPEG}
+# §9.10.1 placeholder reasons, with the text a client draws (§9.10.2)
+PLACEHOLDER_REASONS = {1: ("TOO_LARGE", "Image too large"), 2: ("CACHE_FULL", "Image cache full"),
+                       3: ("UNAVAILABLE", "Image unavailable"),
+                       4: ("DECODING_FAILED", "Image decoding failed")}
 
 # §10.8 downloads
 DL_SIZE_KNOWN = 1
@@ -64,7 +73,8 @@ ERROR_CODES = {1: ("PROTOCOL_VIOLATION", "both", True), 2: ("MESSAGE_TOO_LARGE",
                5: ("LOAD_TIMEOUT", "s2c", False), 6: ("SERVER_BUSY", "s2c", True),
                7: ("INTERNAL", "s2c", False), 8: ("CACHE_OVERFLOW", "c2s", False),
                9: ("UNSUPPORTED_MESSAGE", "both", True), 10: ("DOCUMENT_OVERFLOW", "c2s", False),
-               11: ("OUT_OF_MEMORY", "c2s", False)}
+               11: ("OUT_OF_MEMORY", "c2s", False), 12: ("DECODE_FAILED", "c2s", False),
+               13: ("DECODE_NO_MEMORY", "c2s", False)}
 
 BORDER_STYLES = {0: "none", 1: "solid", 2: "dashed", 3: "dotted"}
 LAYER_MODES = {1: "FIXED", 2: "STICKY"}
@@ -91,7 +101,7 @@ SEMANTIC_TEXT = 0x8301
 FORWARD, RELOAD, STOP = 0x0107, 0x0108, 0x0109
 DOWNLOAD_ACCEPT, DOWNLOAD_CREDIT, DOWNLOAD_CANCEL = 0x010A, 0x010B, 0x010C
 DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END = 0x0205, 0x0206, 0x0207
-SCROLL_TO, DRAW_MASK = 0x0208, 0x0306
+SCROLL_TO, DRAW_MASK, IMAGE_PLACEHOLDER = 0x0208, 0x0306, 0x0307
 # Messages of features specified but not implemented here: defined, so not
 # UNSUPPORTED_MESSAGE, but never valid, since their feature is never enabled. None in 0.3.
 UNIMPLEMENTED_OPS = {}
@@ -132,6 +142,8 @@ SCHEMAS = {
     DRAW_IMAGE: ("DRAW_IMAGE", "s2c", OBJ_HEADER + [("image_id", "u32"), ("dest", "fxrect")]),
     DRAW_MASK: ("DRAW_MASK", "s2c", OBJ_HEADER + [("image_id", "u32"), ("color", "color"),
                                                   ("dest", "fxrect")]),
+    IMAGE_PLACEHOLDER: ("IMAGE_PLACEHOLDER", "s2c", OBJ_HEADER + [("dest", "fxrect"), ("reason", "u8"),
+                                                                (None, "res8")]),
     INTERACTIVE_REGION: ("INTERACTIVE_REGION", "s2c", OBJ_HEADER + [
         ("bounds", "fxrect"), ("kind", "u8"), ("action", "u8"), ("flags", "u16"),
         ("target_node", "u32"), ("href", "bstr16a")]),
@@ -141,7 +153,7 @@ SCHEMAS = {
                                          ("strike", "u16"), ("decoration", "u8")]),
     REGISTER_IMAGE: ("REGISTER_IMAGE", "s2c", [
         ("image_id", "u32"), ("width", "u16"), ("height", "u16"), ("format", "u8"),
-        (None, "res8"), ("data_size", "u32")]),
+        ("codec", "u8"), (None, "res16"), ("decoded_size", "u32"), ("encoded_size", "u32")]),
     IMAGE_DATA: ("IMAGE_DATA", "s2c", [("image_id", "u32"), ("offset", "u32"), ("data", "rest")]),
     FREE_IMAGE: ("FREE_IMAGE", "s2c", [("image_id", "u32")]),
     SEMANTIC_TEXT: ("SEMANTIC_TEXT", "s2c", OBJ_HEADER + [
@@ -173,7 +185,8 @@ FEATURE_OF = {DOWNLOAD_ACCEPT: F_DOWNLOADS,
 DOWNLOAD_S2C = {DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END}
 NAMES = {op: s[0] for op, s in SCHEMAS.items()}
 NAMES.update({op: n for op, (n, _) in UNIMPLEMENTED_OPS.items()})
-OBJECT_OPS = {RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER, SEMANTIC_TEXT, DRAW_MASK}
+OBJECT_OPS = {RECT, TEXT, DRAW_IMAGE, INTERACTIVE_REGION, LAYER, SEMANTIC_TEXT, DRAW_MASK,
+              IMAGE_PLACEHOLDER}
 RESOURCE_OPS = {DEFINE_FONT, REGISTER_IMAGE, IMAGE_DATA, FREE_IMAGE}
 INT = {"u8": "<B", "u16": "<H", "u32": "<I", "u64": "<Q", "fx": "<i", "ufx16": "<H"}
 
@@ -183,6 +196,9 @@ TLV_NAMES = {1: "VIEWPORT", 2: "PIXEL_FORMATS", 3: "PALETTE", 4: "CHARSETS", 5: 
              6: "FONT", 7: "PEER_INFO", 8: "FEATURES"}
 TLV_ALLOWED = {HELLO: set(range(1, 9)), HELLO_ACK: {T_PEER_INFO, T_FEATURES}}
 REPEATABLE_TLVS = {T_FONT}
+# §5.6 LIMITS, in wire order
+LIMITS_FIELDS = ("max_message", "document_budget", "max_images", "image_budget", "decode_reserve",
+                 "max_encoded", "max_decoded")
 
 
 class ProtocolError(Exception):
@@ -243,6 +259,11 @@ def feature_name(f):
 
 def image_stride(width, fmt):
     return ((width * PIXEL_FORMATS[fmt][1] + 31) // 32) * 4
+
+
+def encoded_cost(encoded_size):
+    """§4.3"""
+    return 64 + encoded_size
 
 
 def image_cost(width, height, fmt):
@@ -348,7 +369,8 @@ def parse_tlv(t: int, raw: bytes):
     elif t == T_CHARSETS:
         v["charsets"] = [r.int("u16") for _ in range(r.int("u8"))]
     elif t == T_LIMITS:
-        v["max_message"], v["image_cache"], v["document_budget"] = (r.int("u32") for _ in range(3))
+        for k in LIMITS_FIELDS:
+            v[k] = r.int("u32")
     elif t == T_FONT:
         v["face_id"], v["style"], v["flags"], v["charset"] = r.int("u16"), r.int("u8"), r.int("u8"), r.int("u16")
         v["family"] = r.take(r.int("u8"))
@@ -383,6 +405,9 @@ def decode_payload(op: int, payload: bytes):
         elif ftype == "res8":
             if r.int("u8"):
                 problems.append("reserved byte is not 0")
+        elif ftype == "res16":
+            if r.int("u16"):
+                problems.append("reserved field is not 0")
         elif ftype == "color":
             msg[fname] = r.color(problems)
         elif ftype == "fxrect":
@@ -433,7 +458,7 @@ def encode_tlv(t: int, v: dict) -> dict:
     elif t == T_CHARSETS:
         out += struct.pack("<B", len(v["charsets"])) + b"".join(struct.pack("<H", c) for c in v["charsets"])
     elif t == T_LIMITS:
-        out += struct.pack("<III", v["max_message"], v["image_cache"], v["document_budget"])
+        out += struct.pack("<7I", *(v[k] for k in LIMITS_FIELDS))
     elif t == T_FONT:
         out += struct.pack("<HBBH", v["face_id"], v["style"], v["flags"], v["charset"])
         out += struct.pack("<B", len(v["family"])) + v["family"]
@@ -465,6 +490,8 @@ def encode_payload(msg: dict) -> bytes:
             out += struct.pack(INT[ftype], v)
         elif ftype == "res8":
             out.append(0)
+        elif ftype == "res16":
+            out += b"\0\0"
         elif ftype == "color":
             out += bytes(v) + b"\0"
         elif ftype == "fxrect":
@@ -533,12 +560,18 @@ class Session:
     metadata line; a HELLO_ACK in an s2c stream overrides charset, format and features."""
 
     def __init__(self, direction, preamble=False, max_message=65536, charset=1, pixel_format=1,
-                 palette=256, features=(), image_cache=None, document_budget=0, faces=None,
+                 palette=256, features=(), image_budget=None, decode_reserve=0, max_encoded=None,
+                 max_decoded=None, max_images=None, document_budget=0, faces=None,
                  viewport=None, offered=None, credit=None, max_size=None, received=None):
         self.direction, self.preamble, self.max_message = direction, preamble, max_message
         self.charset, self.pixel_format, self.palette = charset, pixel_format, palette
         self.features = set(features)
-        self.image_cache, self.document_budget = image_cache, document_budget
+        # §5.6 image limits; None = not declared (not checked). max_encoded and max_decoded
+        # default to image_budget.
+        self.image_budget, self.decode_reserve = image_budget, decode_reserve
+        self.max_encoded = image_budget if max_encoded is None else max_encoded
+        self.max_decoded = image_budget if max_decoded is None else max_decoded
+        self.max_images, self.document_budget = max_images, document_budget
         self.faces = faces          # None = unknown; else {face_id: (scalable, {size: table})}
         self.viewport = viewport    # None = unknown; else (w, h)
         self.offered = None if offered is None else set(offered)  # s2c: features in HELLO
@@ -556,8 +589,9 @@ class Session:
         for k in ("charset", "pixel_format", "palette", "document_budget"):
             if k in meta:
                 kw[k] = int(meta[k], 0)
-        if "image_cache" in meta:
-            kw["image_cache"] = int(meta["image_cache"], 0)
+        for k in ("image_budget", "decode_reserve", "max_encoded", "max_decoded", "max_images"):
+            if k in meta:
+                kw[k] = int(meta[k], 0)
         if "features" in meta:
             kw["features"] = ints(meta["features"])
         if "offered" in meta:
@@ -600,7 +634,12 @@ class StreamChecker:
         self.closed = False
         self.doc = None              # document being received
         self.last_revision = None
-        self.images = {}             # image_id -> {"w", "h", "fmt", "size", "data", "cost"}
+        self.images = {}             # registered: image_id -> record (see on_register_image)
+        self.history = {}            # every accepted registration, freed ones included
+        self.refused = set()         # ids refused under §10.5 (exact here; bounded in clients)
+        self.highest_id = 0          # §9.4.5
+        self.nframe = 0              # frames checked so far
+        self.checkpoints = []        # §10.5 budget points in the open document
         self.fonts = {}              # font_id -> DEFINE_FONT msg (session scope)
         self.dl = None               # s2c: the open download {"id", "size", "received"}
         self.dl_last = 0             # s2c: highest download_id offered
@@ -611,6 +650,7 @@ class StreamChecker:
 
     def check(self, f: Frame):
         p, m, op = f.problems, f.msg, f.op
+        self.nframe += 1
         if self.closed:
             p.append("frame after a fatal error (the connection is closed)")
         want = HELLO if self.s.direction == "c2s" else HELLO_ACK
@@ -693,6 +733,19 @@ class StreamChecker:
         lim = caps.get(T_LIMITS)
         if lim is not None and lim["max_message"] < MIN_MAX_MESSAGE:
             p.append(f"LIMITS max_message below {MIN_MAX_MESSAGE}")
+        if lim is not None:                                 # §5.6 relations
+            a, r = lim["image_budget"], lim["decode_reserve"]
+            bad = []
+            if lim["max_images"] < 1:
+                bad.append("max_images is 0")
+            if r > a:
+                bad.append(f"decode_reserve {r} above image_budget {a}")
+            elif lim["max_encoded"] > a - r:
+                bad.append(f"max_encoded {lim['max_encoded']} above image_budget - decode_reserve {a - r}")
+            if lim["max_decoded"] > a:
+                bad.append(f"max_decoded {lim['max_decoded']} above image_budget {a}")
+            for b in bad:
+                p.append(f"LIMITS {b}: the server answers UNSUPPORTED_CAPABILITY")
         self.check_features(caps.get(T_FEATURES), p)
         face_ids = set()
         for v in fonts:
@@ -934,7 +987,10 @@ class StreamChecker:
         self.last_revision = m["revision"]
         self.doc = {"revision": m["revision"], "objects": 0, "ids": set(), "layers": set(),
                     "order": None, "cost": 0, "announced": m["cost"], "width": m["width"],
-                    "height": m["height"], "initials": 0, "initial": None}
+                    "height": m["height"], "initials": 0, "initial": None,
+                    "refs": set(), "refs_all": set(), "registered": set()}
+        self.checkpoints = []
+        self.checkpoint()
 
     def on_end_document(self, f, m, p):
         d = self.doc
@@ -947,9 +1003,30 @@ class StreamChecker:
             p.append(f"object_count {m['object_count']} but {d['objects']} objects were sent")
         if d["cost"] != d["announced"]:
             p.append(f"objects cost {d['cost']} but BEGIN_DOCUMENT announced {d['announced']}")
+        for i in sorted(d["registered"]):                              # §9.1
+            if i in self.images and self.images[i]["state"] == "RECEIVING":
+                p.append(f"image {i} is incomplete at END_DOCUMENT")
+        p += self.budget_problems(d)
         self.doc = None
         self.completed = d
         self.position = self.clamp(d, *(d["initial"] or (0, 0)))
+
+    def budget_problems(self, d):
+        """§10.5: U <= A - max(R, D) at every point of the document, D over the paintable
+        documents. Checked here, once every reference of the document is known."""
+        out = []
+        if self.s.image_budget is None:
+            return out
+        for frame, u, dprev in self.checkpoints:
+            dnew = max((self.history[i]["dcost"] for i in d["refs"]
+                        if self.history[i]["reg"] <= frame
+                        and (self.history[i]["free"] is None or self.history[i]["free"] > frame)),
+                       default=0)
+            limit = self.s.image_budget - max(self.s.decode_reserve, dprev, dnew)
+            if u > limit:
+                out.append(f"image budget exceeded after frame {frame}: U {u} > image_budget - "
+                           f"max(R, D) = {limit}")
+        return out
 
     # ------------------------------------------------ scroll position (§10.9)
     def clamp(self, d, x, y):
@@ -1019,13 +1096,33 @@ class StreamChecker:
         if 1 <= fid <= MAX_FONT_IDS:     # a client keeps 64 fonts: no other id is defined
             self.fonts[fid] = m
 
+    # ------------------------------------------------ images (§4.3-§4.6, §9.4, §10.5)
+    def used(self):
+        """U: the encoded cost of the registered images (every state)."""
+        return sum(v["ecost"] for v in self.images.values())
+
+    def prev_d(self):
+        """D of the last complete document: its non-RAW images still registered."""
+        if self.completed is None:
+            return 0
+        return max((self.images[i]["dcost"] for i in self.completed["refs"] if i in self.images),
+                   default=0)
+
+    def checkpoint(self):
+        """Record U at this point of the open document, for the check at END_DOCUMENT."""
+        if self.doc is not None and self.s.image_budget is not None:
+            self.checkpoints.append((self.nframe, self.used(), self.prev_d()))
+
     def on_register_image(self, f, m, p):
-        i, fmt = m["image_id"], m["format"]
+        i, fmt, codec = m["image_id"], m["format"], m["codec"]
+        w, h, dsize, esize = m["width"], m["height"], m["decoded_size"], m["encoded_size"]
+        violations_before = len(p)
         if i == 0:
             p.append("image_id 0 is invalid")
-        if i in self.images:
-            p.append(f"image {i} registered twice without FREE_IMAGE")
-        if m["width"] == 0 or m["height"] == 0:
+        elif i <= self.highest_id:                          # §9.4.5
+            p.append(f"image_id {i} is not above the highest image_id so far ({self.highest_id})")
+        self.highest_id = max(self.highest_id, i)
+        if w == 0 or h == 0:
             p.append("image has zero width or height")
         kind = PIXEL_FORMATS[fmt][2] if fmt in PIXEL_FORMATS else None
         if kind == "coverage":
@@ -1037,44 +1134,126 @@ class StreamChecker:
         if kind not in ("pixel", "coverage"):
             p.append(f"pixel format {format_name(fmt)} is not a defined pixel format: image not registered")
             return
-        want = image_stride(m["width"], fmt) * m["height"]
-        if m["data_size"] != want:
-            p.append(f"data_size {m['data_size']} != stride*height {want}")
-        layout_ok = m["data_size"] == want
-        cost = image_cost(m["width"], m["height"], fmt)
-        f.notes.append(f"cost: {cost}")
-        self.images[i] = {"w": m["width"], "h": m["height"], "fmt": fmt, "size": m["data_size"],
-                          "data": bytearray(), "cost": cost, "layout_ok": layout_ok, "kind": kind}
-        if self.s.image_cache is not None:
-            used = sum(v["cost"] for v in self.images.values())
-            if used > self.s.image_cache:
-                p.append(f"image cache over budget: {used} > {self.s.image_cache}: "
-                         "the client answers CACHE_OVERFLOW")
-                del self.images[i]     # the client refuses it (§10.5)
+        if codec not in IMG.CODECS:                           # §4.4
+            p.append(f"codec {IMG.codec_name(codec)} is not defined")
+        else:
+            feat = CODEC_FEATURE.get(codec)
+            if feat is not None and feat not in self.s.features:
+                p.append(f"codec {IMG.CODECS[codec]} without the {FEATURES[feat]} feature")
+            if codec == IMG.JPEG and kind == "coverage":
+                p.append(f"JPEG for the mask format {format_name(fmt)} (masks are lossless)")
+            if codec == IMG.JPEG and w > IMG.JPEG_MAX_WIDTH:
+                p.append(f"JPEG width {w} above {IMG.JPEG_MAX_WIDTH}")
+        want = image_stride(w, fmt) * h
+        if dsize != want:
+            p.append(f"decoded_size {dsize} != stride*height {want}")
+        if codec == IMG.RAW and esize != dsize:
+            p.append(f"RAW encoded_size {esize} != decoded_size {dsize}")
+        if codec == IMG.DEFLATE and esize < IMG.DEFLATE_MIN_SIZE:
+            p.append(f"DEFLATE encoded_size {esize} below {IMG.DEFLATE_MIN_SIZE}")
+        if codec == IMG.JPEG and esize < IMG.JPEG_MIN_SIZE:
+            p.append(f"JPEG encoded_size {esize} below {IMG.JPEG_MIN_SIZE}")
+        ecost, dcost = encoded_cost(esize), 64 + dsize
+        f.notes.append(f"encoded_cost: {ecost}")
+        if codec != IMG.RAW:
+            f.notes.append(f"decoded_cost: {dcost}")
+        if self.s.max_encoded is not None and esize > self.s.max_encoded:
+            p.append(f"encoded_size {esize} above max_encoded {self.s.max_encoded}")
+        if codec != IMG.RAW and self.s.max_decoded is not None and dcost > self.s.max_decoded:
+            p.append(f"decoded_cost {dcost} above max_decoded {self.s.max_decoded}")
+        # §10.5 refusal: budget, then the image count. Only for a registration that passed
+        # step 1: a violation closes the connection, so nothing is refused after it.
+        refuse = None
+        if len(p) == violations_before and self.s.image_budget is not None:
+            u = self.used()
+            room = self.s.image_budget - self.s.decode_reserve
+            if u + ecost > room:
+                refuse = (f"image budget: {u} + {ecost} > image_budget - decode_reserve {room}: "
+                          "the client refuses it with CACHE_OVERFLOW")
+        if refuse is None and len(p) == violations_before and self.s.max_images is not None \
+                and len(self.images) >= self.s.max_images:
+            refuse = (f"{len(self.images)} images already registered (max_images "
+                      f"{self.s.max_images}): the client refuses it with CACHE_OVERFLOW")
+        if refuse:
+            p.append(refuse)
+            self.refused.add(i)
+            return
+        if i == 0:
+            return              # id 0 cannot be referred to: nothing to track
+        rec = {"w": w, "h": h, "fmt": fmt, "codec": codec, "dsize": dsize, "esize": esize,
+               "data": bytearray(), "ecost": ecost, "dcost": dcost, "kind": kind,
+               "layout_ok": dsize == want, "state": "RECEIVING", "reg": self.nframe, "free": None}
+        self.images[i] = self.history[i] = rec
+        if self.doc is not None:
+            self.doc["registered"].add(i)
+        self.checkpoint()
+
+    def not_registered(self, what, i, f, p):
+        """§9.4.5: IMAGE_DATA or FREE_IMAGE for an id that is not registered."""
+        if i in self.refused:
+            f.notes.append(f"note: image {i} was refused: {what} ignored")
+        elif i != 0 and i <= self.highest_id:
+            p.append(f"{what} for image {i}, which is not registered (freed): the client ignores it")
+        else:
+            p.append(f"{what} for image {i}, which was never registered")
 
     def on_image_data(self, f, m, p):
         if not m["data"]:
             p.append("empty IMAGE_DATA chunk")      # §9.4: structural, registered or not
-        im = self.images.get(m["image_id"])
+        i = m["image_id"]
+        im = self.images.get(i)
         if im is None:
-            p.append(f"IMAGE_DATA for unregistered image {m['image_id']}")
+            self.not_registered("IMAGE_DATA", i, f, p)
+            return
+        if im["state"] != "RECEIVING":
+            p.append(f"IMAGE_DATA for image {i}, which is already complete")
             return
         if m["offset"] != len(im["data"]):
             p.append(f"chunk offset {m['offset']}, expected {len(im['data'])}")
         im["data"] += m["data"]
-        if len(im["data"]) > im["size"]:
-            p.append(f"image data exceeds data_size ({len(im['data'])} > {im['size']})")
-        elif len(im["data"]) == im["size"]:
-            p += self.pixel_problems(m["image_id"], im)
+        if len(im["data"]) > im["esize"]:
+            p.append(f"image data exceeds encoded_size ({len(im['data'])} > {im['esize']})")
+            im["state"] = "AVAILABLE"
+        elif len(im["data"]) == im["esize"]:
+            self.complete(i, im, f.notes, p)
+
+    def complete(self, i, im, notes, p):
+        """Completion (§9.4.2 step 3), then the result of decoding (step 4)."""
+        im["state"] = "AVAILABLE"
+        data, codec = bytes(im["data"]), im["codec"]
+        if codec == IMG.DEFLATE:
+            bad = IMG.deflate_header_problems(data)
+            p += [f"image {i}: {b}" for b in bad]
+            if bad:
+                return
+            out, why = IMG.inflate_bounded(data, im["dsize"])
+            if out is None:
+                im["state"] = "FAILED"
+                p.append(f"image {i}: DEFLATE decoding fails: {why}: "
+                         "FAILED, the client answers DECODE_FAILED")
+                return
+            notes.append(f"decoded: {len(out)} bytes sha256={IMG.sha256(out)}")
+            im["decoded"] = out
+            p += self.pixel_problems(i, im)
+        elif codec == IMG.JPEG:
+            summary, bad = IMG.jpeg_structure(data, im["w"], im["h"])
+            p += [f"image {i}: {b}" for b in bad]
+            if summary is not None:
+                notes.append(f"JPEG structure valid: {summary['nf']} component(s), {summary['colour']}")
+        elif codec == IMG.RAW:
+            im["decoded"] = data
+            p += self.pixel_problems(i, im)
+        if im["state"] == "AVAILABLE":
+            notes.append(f"image {i} complete: AVAILABLE")
 
     def pixel_problems(self, image_id, im):
-        """§4.2: zero padding, RGB555 bit 15, PAL8 indices within the palette. Not checked
-        when data_size differs from stride*height (already reported at REGISTER_IMAGE):
+        """§4.2: zero padding, RGB555 bit 15, PAL8 indices within the palette, on the decoded
+        form. Not checked when decoded_size differs from stride*height (already reported at REGISTER_IMAGE):
         the rows of such data have no defined layout."""
         out = []
         if not im["layout_ok"] or im["kind"] == "coverage":
             return out              # §9.9.1: mask padding is not checked; every value is valid
-        fmt, w, data = im["fmt"], im["w"], im["data"]
+        fmt, w, data = im["fmt"], im["w"], im["decoded"]
         bpp = PIXEL_FORMATS[fmt][1] // 8
         stride = image_stride(w, fmt)
         for y in range(im["h"]):
@@ -1095,8 +1274,16 @@ class StreamChecker:
         return out
 
     def on_free_image(self, f, m, p):
-        if self.images.pop(m["image_id"], None) is None:
-            p.append(f"FREE_IMAGE for unknown image {m['image_id']}")
+        i = m["image_id"]
+        im = self.images.pop(i, None)
+        if im is None:
+            self.not_registered("FREE_IMAGE", i, f, p)
+            return
+        im["free"] = self.nframe
+        if self.doc is not None and i in self.doc["refs_all"]:      # §10.5
+            p.append(f"image {i} freed although the document being sent refers to it")
+        elif self.doc is None and self.completed is not None and i in self.completed["refs_all"]:
+            p.append(f"image {i} freed outside a document although the last document refers to it")
 
     def on_object(self, f, m, p):
         d = self.doc
@@ -1152,15 +1339,27 @@ class StreamChecker:
         elif m["flags"] & 2 and all(0 <= a <= 0xFFFF for a in m["advances"]):
             f.notes.append("note: WIDE although every advance fits ufx16 (SHOULD use ufx16)")
 
+    def refer(self, i, im):
+        self.doc["refs_all"].add(i)
+        if im["codec"] != IMG.RAW:
+            self.doc["refs"].add(i)
+
     def obj_draw_image(self, f, m, p):
-        im = self.images.get(m["image_id"])
+        i = m["image_id"]
+        im = self.images.get(i)
         if im is None:
-            p.append(f"image {m['image_id']} not registered: the client draws a placeholder")
+            if i in self.refused:
+                f.notes.append(f"note: image {i} was refused: the client draws \"Image cache full\"")
+            else:
+                p.append(f"image {i} is not registered: the client draws \"Image unavailable\"")
             return
+        self.refer(i, im)
+        if im["state"] == "FAILED":
+            f.notes.append(f"note: image {i} is FAILED: the client draws \"Image decoding failed\"")
         if im["kind"] == "coverage":
             p.append(f"image {m['image_id']} is a mask: DRAW_IMAGE needs a pixel image")
             return
-        if len(im["data"]) != im["size"]:
+        if im["state"] == "RECEIVING":
             p.append(f"image {m['image_id']} drawn before all its data arrived")
         dw, dh = m["dest"][2], m["dest"][3]
         if F_STRETCH not in self.s.features and (dw != im["w"] * 64 or dh != im["h"] * 64):
@@ -1170,17 +1369,33 @@ class StreamChecker:
         x, y, w, h = m["dest"]
         if not (-2**31 <= x + w < 2**31 and -2**31 <= y + h < 2**31):     # §9.9.3, §11.1
             p.append("dest ends outside the fx range")
-        im = self.images.get(m["image_id"])
-        if im is None:                 # §9.9.2: not an error; nothing is drawn
-            f.notes.append(f"note: mask {m['image_id']} not held: nothing drawn")
+        i = m["image_id"]
+        im = self.images.get(i)
+        if im is None:                 # §9.9.2: not an error for the client; nothing is drawn
+            if i in self.history and i not in self.refused:     # §9.4.5, §10.5
+                p.append(f"mask {i} was freed: the server must not refer to it (the client draws nothing)")
+            else:
+                f.notes.append(f"note: mask {i} not held: nothing drawn")
             return
         if im["kind"] != "coverage":
             p.append(f"image {m['image_id']} is a pixel image: DRAW_MASK needs a mask")
             return
-        if len(im["data"]) != im["size"]:
+        self.refer(m["image_id"], im)
+        if im["state"] == "RECEIVING":
             p.append(f"mask {m['image_id']} drawn before all its data arrived")
+        if im["state"] == "FAILED":
+            f.notes.append(f"note: mask {m['image_id']} is FAILED: nothing drawn")
         if w != im["w"] * 64 or h != im["h"] * 64:
             p.append("dest size differs from the mask size (masks are never stretched)")
+
+    def obj_image_placeholder(self, f, m, p):
+        r = PLACEHOLDER_REASONS.get(m["reason"])
+        if r is None:
+            p.append(f"placeholder reason {m['reason']} is not defined")
+        else:
+            f.notes.append(f"note: the client draws \"{r[1]}\"")
+        if m["dest"][2] <= 0 or m["dest"][3] <= 0:
+            p.append("placeholder dest is empty")
 
     def obj_interactive_region(self, f, m, p):
         if m["kind"] not in REGION_KINDS:
@@ -1450,8 +1665,9 @@ def describe_tlv(e, msg_op):
         add("charsets", fmt_list(charset_name(x) for x in v["charsets"]))
     elif t == T_LIMITS:
         add("max_message", v["max_message"])
-        add("image_cache", v["image_cache"])
         add("document_budget", v["document_budget"] or "none")
+        for k in LIMITS_FIELDS[2:]:
+            add(k, v[k])
     elif t == T_FONT:
         add("face_id", v["face_id"])
         add("family", q(v["family"]))
@@ -1551,6 +1767,11 @@ def describe_fields(m: dict, charset: int):
             add(fname, REGION_KINDS.get(v, f"RESERVED({v})" if v else "INVALID(0)"))
         elif op == INTERACTIVE_REGION and fname == "action":
             add(fname, REGION_ACTIONS.get(v, f"RESERVED({v})" if v else "INVALID(0)"))
+        elif op == REGISTER_IMAGE and fname == "codec":
+            add(fname, IMG.codec_name(v))
+        elif op == IMAGE_PLACEHOLDER and fname == "reason":
+            add(fname, PLACEHOLDER_REASONS[v][0] if v in PLACEHOLDER_REASONS
+                else (f"RESERVED({v})" if v else "INVALID(0)"))
         elif op == LAYER and fname == "mode":
             add(fname, LAYER_MODES.get(v, f"UNKNOWN({v})"))
         elif op == DEFINE_FONT and fname == "decoration":

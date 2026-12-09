@@ -1,0 +1,39 @@
+stream s2c, 276 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=26
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 32
+  url: ""
+  title: ""
+#2 REGISTER_IMAGE op=0x0402 len=20
+  image_id: 1
+  width: 8
+  height: 8
+  format: PAL8
+  codec: JPEG
+  decoded_size: 64
+  encoded_size: 147
+  encoded_cost: 211
+  decoded_cost: 128
+#3 IMAGE_DATA op=0x0403 len=155
+  image_id: 1
+  offset: 0
+  data: 147 bytes: ff d8 ff db 00 43 00 01 01 01 01 01 01 01 01 01 ...
+  JPEG structure valid: 3 component(s), YCbCr 4:4:4
+  image 1 complete: AVAILABLE
+#4 DRAW_IMAGE op=0x0303 len=33
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  image_id: 1
+  dest: x=0 y=0 w=8 h=8
+  cost: 32
+#5 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 1
+  build_ms: 0
+-- 5 frames, 0 problems

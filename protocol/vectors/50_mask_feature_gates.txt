@@ -1,4 +1,4 @@
-stream s2c, 90 bytes
+stream s2c, 122 bytes
 #1 BEGIN_DOCUMENT op=0x0202 len=26
   revision: 1
   width: 640
@@ -8,23 +8,31 @@ stream s2c, 90 bytes
   cost: 0
   url: ""
   title: ""
-#2 REGISTER_IMAGE op=0x0402 len=14
+#2 REGISTER_IMAGE op=0x0402 len=20
   image_id: 1
   width: 4
   height: 1
   format: MASK1
-  data_size: 4
-  cost: 68
-#3 REGISTER_IMAGE op=0x0402 len=14
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
+#3 REGISTER_IMAGE op=0x0402 len=20
   image_id: 2
   width: 4
   height: 1
   format: MASK2
-  data_size: 4
-  cost: 68
+  codec: RAW
+  decoded_size: 4
+  encoded_size: 4
+  encoded_cost: 68
   !! format MASK2 without the MASKS_2BPP feature
-#4 END_DOCUMENT op=0x0203 len=12
+#4 FREE_IMAGE op=0x0404 len=4
+  image_id: 1
+#5 FREE_IMAGE op=0x0404 len=4
+  image_id: 2
+#6 END_DOCUMENT op=0x0203 len=12
   revision: 1
   object_count: 0
   build_ms: 0
--- 4 frames, 1 problems
+-- 6 frames, 1 problems
