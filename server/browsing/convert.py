@@ -75,9 +75,10 @@ def spans(idx):
 
 SCREENSHOT_MAX_HEIGHT = 16000     # px of the page captured for images
 WHITE = (255, 255, 255)
+MAP_FONTS_BUDGET_MS = 5000   # reading the page's fonts (MAP_FONTS_JS), at most
 
 # Maps families to Liberation and disables kerning and ligatures (M2 text validation).
-MAP_FONTS_JS = r"""() => {
+MAP_FONTS_JS = r"""(budget_ms) => {
   const CSS = '*, *::before, *::after { font-kerning: none !important; ' +
     'font-variant-ligatures: none !important; font-feature-settings: "kern" 0, "liga" 0 !important; }' +
     // a pseudo-element with a font of its own: an inline style cannot reach it, so the
@@ -87,7 +88,7 @@ MAP_FONTS_JS = r"""() => {
   const ICON = /icon|awesome|material|glyph|symbol|octicon|emoji|fontello|dashicons/i;
   const MONO = /mono|courier|consolas|menlo|monaco|code|lucida console|ui-monospace|sfmono/i;
   const SERIF = /^(times|georgia|garamond|palatino|cambria|charter|book antiqua|ui-serif)|serif/i;
-  const counts = {sans: 0, serif: 0, mono: 0, icon: 0, shadow_roots: 0, pseudo: 0};
+  const counts = {sans: 0, serif: 0, mono: 0, icon: 0, shadow_roots: 0, pseudo: 0, unread: 0};
   const kind = (fam) => {
     const first = fam.split(',')[0].trim().replace(/^["']|["']$/g, '');
     if (ICON.test(first)) return null;
@@ -95,30 +96,54 @@ MAP_FONTS_JS = r"""() => {
     if (SERIF.test(first) && !/sans/i.test(first)) return 'Serif';
     return 'Sans';
   };
-  // the document, then every open shadow root in it (D-098): a page's style sheets do
-  // not reach into a shadow tree, so each one gets the rule too; closed roots are not
-  // reachable from the page and stay as they are
-  const visit = (root, into) => {
-    const st = document.createElement('style');
-    st.textContent = CSS;
-    into.appendChild(st);
-    for (const el of root.querySelectorAll('*')) {
-      if (el === st) continue;
-      if (el.shadowRoot) { counts.shadow_roots++; visit(el.shadowRoot, el.shadowRoot); }
-      const own = getComputedStyle(el).fontFamily;
+  // Three passes, so that no style is read after a write (the page's styles are then
+  // computed once, not once per element: on large style sheets the interleaved form took
+  // over a minute, BENCHMARKS "Manual browsing triage"). 1: the document and every open
+  // shadow root in it (D-098; a page's style sheets do not reach into a shadow tree, so
+  // each one gets the rules too; closed roots are not reachable and stay as they are).
+  // 2: every element's own font and its pseudo-elements' fonts, as the page sets them,
+  // within budget_ms (elements not read keep their own fonts and are counted). 3: the
+  // writes. An element whose family is inherited from a mapped ancestor gets the same
+  // kind as that ancestor, as before. A pseudo-element with content is marked whenever
+  // its family has a kind: where it only inherits from its element this gives the font
+  // it would inherit anyway; where it declares its element's family itself it is now
+  // mapped too.
+  const t0 = performance.now();
+  const roots = [document];
+  for (let i = 0; i < roots.length; i++)
+    for (const el of roots[i].querySelectorAll('*'))
+      if (el.shadowRoot) { counts.shadow_roots++; roots.push(el.shadowRoot); }
+  const own = [], marks = [];
+  let read = 0, total = 0, stopped = false;
+  for (const root of roots) {
+    const els = root.querySelectorAll('*');
+    total += els.length;
+    if (stopped) continue;
+    for (const el of els) {
+      if ((read & 127) === 0 && performance.now() - t0 > budget_ms) { stopped = true; break; }
+      read++;
+      const k = kind(getComputedStyle(el).fontFamily);
       for (const p of ['before', 'after', 'marker']) {
         const cs = getComputedStyle(el, '::' + p);
-        if (cs.content === 'none' || cs.content === 'normal' || cs.fontFamily === own) continue;
-        const k = kind(cs.fontFamily);
-        if (k) { el.setAttribute('data-sw-' + p, k); counts.pseudo++; }
+        if (cs.content === 'none' || cs.content === 'normal') continue;
+        const pk = kind(cs.fontFamily);
+        if (pk) marks.push([el, p, pk]);
       }
-      const k = kind(own);
       if (!k) { counts.icon++; continue; }
       counts[k.toLowerCase()]++;
-      el.style.setProperty('font-family', '"Liberation ' + k + '"', 'important');
+      own.push([el, k]);
     }
-  };
-  visit(document, document.head || document.documentElement);
+  }
+  counts.unread = total - read;
+  counts.read_ms = Math.round(performance.now() - t0);
+  for (const root of roots) {
+    const st = document.createElement('style');
+    st.textContent = CSS;
+    (root === document ? (document.head || document.documentElement) : root).appendChild(st);
+  }
+  for (const [el, p, k] of marks) { el.setAttribute('data-sw-' + p, k); counts.pseudo++; }
+  for (const [el, k] of own) el.style.setProperty('font-family', '"Liberation ' + k + '"', 'important');
+  counts.ms = Math.round(performance.now() - t0);
   return counts;
 }"""
 
@@ -254,7 +279,7 @@ def capture(page, cdp, full_shot=False):
         settle(page)        # the revealed content's own layout replaces its placeholder size
     t["reveal_ms"] = int((time.monotonic() - t0) * 1000)
     t0 = time.monotonic()
-    mapped = page.evaluate(MAP_FONTS_JS)
+    mapped = page.evaluate(MAP_FONTS_JS, MAP_FONTS_BUDGET_MS)
     page.evaluate("document.fonts.ready.then(() => 0)")
     t["fonts_ms"] = int((time.monotonic() - t0) * 1000)
     t0 = time.monotonic()

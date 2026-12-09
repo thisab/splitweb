@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>font mapping</title>
+<style>
+  body { font-family: Georgia, serif; }
+  .sans { font-family: Arial, Helvetica, sans-serif; }
+  .mono { font-family: "Courier New", monospace; }
+  .icon::before { content: "\f101"; font-family: FontAwesome; }
+  .pin::before { content: "> "; }
+  .tail::after { content: " <"; font-family: "Times New Roman", serif; }
+  .plain::after { content: " +"; font-family: inherit; }
+  li::marker { font-family: "Courier New", monospace; }
+  .iconfam { font-family: "Material Icons"; }
+  .iconfam::before { content: "x"; font-family: Verdana, sans-serif; }
+  /* the element declares its parent's family, and its ::before declares it too */
+  .same { font-family: Georgia, serif; }
+  .same::before { content: "* "; font-family: Georgia, serif; }
+  .g { margin: 0; }
+</style></head>
+<body>
+<p id="p1">Serif paragraph <span class="sans">sans span <b class="mono">mono bold</b></span></p>
+<div class="sans pin">pinned <i>inherited italic</i></div>
+<div class="mono tail">mono with serif after</div>
+<div class="sans plain">plus after</div>
+<p class="icon">icon before</p>
+<p class="iconfam">icon family element</p>
+<ul><li>one</li><li class="sans">two</li></ul>
+<div class="sans"><span id="corner" class="same">corner</span></div>
+<div id="host"><span class="mono" slot="s">slotted mono</span></div>
+<div id="many"></div>
+<script>
+  const h = document.getElementById('host').attachShadow({mode: 'open'});
+  h.innerHTML = '<style>.in { font-family: "Courier New", monospace; } .in::before { content: "# "; }</style>' +
+    '<p class="in">shadow mono</p><p>shadow inherited</p><slot name="s"></slot>';
+  const m = document.getElementById('many');
+  for (let i = 0; i < 400; i++) {
+    const d = document.createElement('p');
+    d.className = 'g ' + ['', 'sans', 'mono', 'pin'][i % 4];
+    d.textContent = 'line ' + i;
+    m.appendChild(d);
+  }
+</script>
+</body></html>
