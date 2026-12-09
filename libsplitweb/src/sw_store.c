@@ -136,16 +136,13 @@ void sw_store_room(sw_session *s, sw_wide need)
         evict_for(s, need);
 }
 
-/* A message is about to be fed: no paint may be active and every report
- * should have been taken. Anything left is a caller error, undone safely. */
+/* A message is about to be fed (sw_session_feed has refused it during a
+ * paint): every report should have been taken. Any left is a caller error,
+ * undone safely. */
 void sw_store_quiesce(sw_session *s)
 {
     if (!store_on(s))
         return;
-    if (s->painting) {
-        s->misuse++;
-        sw_paint_end(s);
-    }
     if (s->paint_head != SW_NIL) {
         sw_response r;
         sw_u32 n = 0;

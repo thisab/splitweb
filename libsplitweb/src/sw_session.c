@@ -1149,8 +1149,15 @@ static void on_message(sw_session *s)
 int sw_session_feed(sw_session *s, const sw_u8 *in, sw_size len, sw_size *used)
 {
     int ev;
+    /* during a paint the renderer holds pins and pixel pointers: refuse
+       before touching anything (C2e; IMAGES.md 4.4) */
+    if (s->painting) {
+        s->misuse++;
+        *used = 0;
+        return SW_EV_BUSY;
+    }
     s->nresp = 0;
-    sw_store_quiesce(s);              /* no paint and no report across a message */
+    sw_store_quiesce(s);              /* no report across a message */
     if (s->stopped) {
         sw_size left = len;
         while (left) {

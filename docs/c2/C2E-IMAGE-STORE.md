@@ -155,7 +155,8 @@ int  sw_paint_report(sw_session *s, sw_response *out); /* after end: 1 while rep
 A `DRAW_IMAGE` or `DRAW_MASK` of a RECEIVING image is a protocol violation at record time
 (PROTOCOL.md §9.4.1), so a shown document never refers to one.
 
-- `sw_session_feed` during an active paint is a caller error (§12: it ends the paint). Messages
+- `sw_session_feed` during an active paint is refused with `SW_EV_BUSY` (§12): nothing is
+  consumed and the paint is left intact. Messages
   are never handled during a paint (IMAGES.md §4.4).
 - `sw_session_release` during a paint ends the paint first, then releases.
 
@@ -434,7 +435,7 @@ the same view. There is no decode-and-evict cycle within a view, and a smaller v
 | Retry | blocked until released ≥ dc (frees and evictions counted, allocations not); allowed after END_DOCUMENT; the counter is wide (forced near 2^32) |
 | Reports | DECODE_FAILED once per id across paints and documents; DECODE_NO_MEMORY once per revision, again after a new END_DOCUMENT; `report_nomem` 0 sends none |
 | Transitions | FREE of an image of the shown document gives UNAVAILABLE; refused ids give CACHE_FULL; images persist across documents; BEGIN without END keeps the shown document paintable |
-| Lifecycle | feed during a paint gives PARAM; release during a paint; release at every point of a scripted session leaves U = L = 0 and allocator 0 |
+| Lifecycle | feed during a paint is refused (`SW_EV_BUSY`, §12) and changes nothing; release during a paint; release at every point of a scripted session leaves U = L = 0 and allocator 0 |
 | Failure injection | failure at every allocation (sink, copy, W, documents) of a scripted session with registrations, paints, evictions, frees and transitions: no leak; accounts consistent; no FAILED caused by a memory failure |
 | Randomized model | a seeded sequence (bounded count, fixed seeds) of register, data, free, documents and paints over random views, checked by M1–M9 and against a simple reference model of U, L and states |
 | Repetition | 1 000 paints over alternating views: a constant allocator peak and no drift |
@@ -492,11 +493,31 @@ resource cap or a vector.
   `palette_rgb` is given. The negotiated format can still change at `HELLO_ACK`; a JPEG image
   that then reaches PAL8 decoding without a palette is handled at decode time as an internal
   error (FAILED, counted in `misuse`).
-- **Feed during a paint.** `sw_session_feed` cannot return PARAM: its return value is an
-  event code, and `SW_E_PARAM` has the value of a feed event. Instead, a feed during a paint
-  ends the paint, drops any undrained reports and counts the caller error in
-  `sw_session.misuse`, which every host test requires to be 0 unless the test commits the
-  error on purpose. The state stays consistent (M1–M9).
+- **Feed during a paint: a new event, `SW_EV_BUSY` (9).** `sw_session_feed` returns event
+  codes (`SW_EV_*`, 0–8), not status codes: `SW_E_PARAM` (1) would read as
+  `SW_EV_PREAMBLE`, so the plan's "returns PARAM" cannot be expressed. A first implementation
+  (e1–e5) instead ended the paint inside the feed, which invalidated the pins and pixel
+  pointers the renderer still held; it was corrected before acceptance. Now, while a paint is
+  active (`sw_paint_begin` to `sw_paint_end`), `sw_session_feed` returns `SW_EV_BUSY` before
+  touching anything:
+  - `*used` = 0: no input is consumed, so the caller feeds the same bytes again after
+    `sw_paint_end`;
+  - the paint, its pins, the copies and RAW pixels handed out by `sw_paint_get`, the queued
+    reports, the parser (also in the middle of a frame), the accounts and `s->resp` are
+    unchanged; only `sw_session.misuse` is incremented (host diagnostics; every test requires
+    it to be 0 unless it commits the error on purpose);
+  - the paint continues and ends normally.
+
+  `SW_EV_BUSY` is returned only by `sw_session_feed`, never by `sw_feed`, and only in store
+  mode (`painting` is never set otherwise), so the decoder, the checker mode and the existing
+  callers (test programs, fuzzer, memory tool; the Win32 client still links the frozen 0.3
+  library) are unaffected. A new event was chosen over the alternatives: ending the paint
+  (breaks the renderer's ownership), `SW_EV_FATAL` (would end the session for a caller
+  error), or a separate "may I feed" query (leaves the unsafe call accepted). A caller that
+  ignores `SW_EV_BUSY` and loops on `*used` makes no progress instead of corrupting state.
+  `sw_session_finish` touches only the decoder's end-of-stream checks, and
+  `sw_session_release` during a paint still ends it before freeing (destruction: the
+  renderer's pointers end with the session).
 - **Paint order.** Images are decoded in the order of their first record in the walk; the
   "then by image id" tie-break of the original IMAGES.md §5 cannot apply, since each id is
   listed once.

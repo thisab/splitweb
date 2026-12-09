@@ -4961,6 +4961,8 @@ only where it would starve an image.
   tests, including a failure at each allocation of a scripted session, release after each of
   its steps, a seeded randomized model and 1 000-paint repetition (BENCHMARKS.md, C2e).
 - Three departures from the plan's wording, none affecting the protocol (plan §12): the copy
-  operations are required whenever the store is on; a feed during a paint ends the paint and
-  counts a caller error, since the feed result cannot carry PARAM; init also checks the
-  palette count.
+  operations are required whenever the store is on; a feed during a paint is refused with a
+  new event, `SW_EV_BUSY`, consuming nothing and leaving the paint, its pins, pixel pointers,
+  queued reports and the parser untouched (the feed result is an event code and cannot carry
+  PARAM; the first implementation ended the paint instead and was corrected); init also
+  checks the palette count.

@@ -276,8 +276,8 @@ static void feed(env *e)
             e->fatal++;
             break;
         }
-        if (ev == SW_EV_NEED_INPUT)
-            break;
+        if (ev == SW_EV_NEED_INPUT || ev == SW_EV_BUSY)
+            break;                         /* BUSY: a test feeding inside a paint */
     }
     sn = 0;
     e->cost_at = -1;
@@ -1124,11 +1124,10 @@ static void test_pal8(void)
     env_close(&e, 1, "store: PAL8 without palette");
 }
 
-/* Paint API misuse is undone safely and counted. */
+/* One paint at a time. */
 static void test_misuse(void)
 {
     env e;
-    pres r;
     static const sw_u32 ids[] = { 1 };
     env_params(&e, SW_PF_RGB888, 1000000, 0, 0);
     env_start(&e);
@@ -1140,13 +1139,163 @@ static void test_misuse(void)
     sw_paint_want(&e.s, 1);
     sw_paint_prepare(&e.s);
     inv(&e, "misuse");
-    put_free(1);                           /* a message inside the paint */
+    sw_paint_end(&e.s);
+    env_close(&e, 0, "store: misuse");
+}
+
+/* Feeds the whole of p[0..n) outside a paint; returns 0 if an event other
+   than the usual ones stopped it. */
+static int feed_all(env *e, const sw_u8 *p, unsigned long n)
+{
+    unsigned long pos = 0;
+    sw_size used;
+    int ev;
+    while (pos < n) {
+        ev = sw_session_feed(&e->s, p + pos, (sw_size)(n - pos), &used);
+        pos += (unsigned long)used;
+        inv(e, "feed_all");
+        if (ev == SW_EV_FATAL || ev == SW_EV_BUSY)
+            return 0;
+    }
+    return 1;
+}
+
+/* A feed during a paint is refused (SW_EV_BUSY): nothing consumed, the
+   paint, its pins, the pixel pointers handed out, the pending reports, the
+   parser (here in the middle of an IMAGE_DATA frame) and the session's
+   answers stay exactly as they were; the paint then completes normally and
+   the same input is accepted afterwards. */
+static void test_feed_busy(void)
+{
+    env e;
+    pres r;
+    static const sw_u32 ids[] = { 1, 2, 3 }, ids2[] = { 3, 4 };
+    sw_u8 *tail = 0, *table = 0, *snap = 0, *px = 0;
+    unsigned long tn, half, k, tbytes;
+    sw_session before;
+    sw_testalloc ta0;
+    fake fk0;
+    sw_draw d1, d3, g;
+    sw_response rp;
+    sw_size used;
+    unsigned nfailed = 0, nother = 0;
+    int ev, ok;
+    env_params(&e, SW_PF_RGB888, 1000000, 0, 0);
+    env_start(&e);
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    add_img(&e, 2, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 1, 0);   /* bad Adler */
+    add_img(&e, 3, 7, 3, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    put_doc(&e, ids, 3);
     feed(&e);
-    CHECK(e.s.misuse == 1 && !e.s.painting && !img(&e, 1) && e.fk.live == 0,
-          "store: feed during a paint ends it first");
-    paint(&e, 0, YSTEP, &r);
-    CHECK(PH(&r, 1, SW_PH_UNAVAILABLE), "store: after the forced end");
-    env_close(&e, 1, "store: misuse");
+    /* the next input: image 4, FREE of the shown image 1, a document */
+    add_img(&e, 4, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    put_free(1);
+    put_doc(&e, ids2, 2);
+    tn = sn;
+    tail = (sw_u8 *)malloc((size_t)tn);
+    if (!tail) {
+        CHECK(0, "store: busy: buffer");
+        return;
+    }
+    memcpy(tail, sb, (size_t)tn);
+    sn = 0;
+    /* stop the parser inside image 4's IMAGE_DATA frame */
+    half = 0;
+    for (k = 0; k + 6 <= tn; k++)
+        if (tail[k + 4] == (SW_OP_IMAGE_DATA & 0xFF) && tail[k + 5] == (SW_OP_IMAGE_DATA >> 8)) {
+            half = k + 6 + 8 + 100;
+            break;
+        }
+    CHECK(half > 0 && half < tn, "store: busy: split inside IMAGE_DATA");
+    CHECK(feed_all(&e, tail, half), "store: busy: first part fed");
+    CHECK(img(&e, 4) && img(&e, 4)->status == SW_IS_RECEIVING && e.s.cur != 0,
+          "store: busy: the parser is inside the frame");
+    /* the paint: 1 decoded and pinned, 2 FAILED with DECODE_FAILED queued, 3 RAW */
+    CHECK(sw_paint_begin(&e.s) == SW_OK, "store: busy: begin");
+    sw_paint_want(&e.s, 1);
+    sw_paint_want(&e.s, 2);
+    sw_paint_want(&e.s, 3);
+    sw_paint_prepare(&e.s);
+    sw_paint_get(&e.s, 1, &d1);
+    sw_paint_get(&e.s, 3, &d3);
+    verify(&e, 1, &d1);
+    verify(&e, 3, &d3);
+    CHECK(d1.kind == SW_DRAW_PIXELS && d3.kind == SW_DRAW_PIXELS && e.s.nresp == 0,
+          "store: busy: pixels handed out");
+    /* snapshot: the session, its image table, the copy's bytes, the allocator */
+    tbytes = (unsigned long)e.s.nslots * (unsigned long)sizeof(sw_image);
+    table = (sw_u8 *)malloc((size_t)tbytes);
+    snap = (sw_u8 *)malloc((size_t)tbytes);
+    px = (sw_u8 *)malloc((size_t)((fcopy *)d1.pixels)->size);
+    if (!table || !snap || !px) {
+        CHECK(0, "store: busy: buffers");
+        free(tail);
+        free(table);
+        free(snap);
+        free(px);
+        return;
+    }
+    memcpy(&before, &e.s, sizeof(before));
+    memcpy(table, e.s.images, (size_t)tbytes);
+    memcpy(px, fc_body((fcopy *)d1.pixels), (size_t)((fcopy *)d1.pixels)->size);
+    ta0 = e.ta;
+    fk0 = e.fk;
+    /* refused three times: the rest of the stream, an empty input, one byte */
+    ok = 1;
+    used = 12345;
+    ev = sw_session_feed(&e.s, tail + half, (sw_size)(tn - half), &used);
+    ok = ok && ev == SW_EV_BUSY && used == 0;
+    used = 12345;
+    ev = sw_session_feed(&e.s, tail + half, 0, &used);
+    ok = ok && ev == SW_EV_BUSY && used == 0;
+    used = 12345;
+    ev = sw_session_feed(&e.s, tail + half, 1, &used);
+    ok = ok && ev == SW_EV_BUSY && used == 0;
+    CHECK(ok, "store: busy: refused, nothing consumed");
+    CHECK(e.s.misuse == before.misuse + 3, "store: busy: counted as misuse");
+    before.misuse = e.s.misuse;
+    CHECK(memcmp(&before, &e.s, sizeof(before)) == 0,
+          "store: busy: session state unchanged (paint, lists, accounts, parser, answers)");
+    memcpy(snap, e.s.images, (size_t)tbytes);
+    CHECK(memcmp(table, snap, (size_t)tbytes) == 0,
+          "store: busy: image table unchanged (pins, copies, queued reports)");
+    CHECK(fc_guards((fcopy *)d1.pixels)
+          && memcmp(px, fc_body((fcopy *)d1.pixels), (size_t)((fcopy *)d1.pixels)->size) == 0,
+          "store: busy: the copy handed out is intact");
+    CHECK(e.ta.live == ta0.live && e.ta.count == ta0.count && e.ta.frees == ta0.frees
+          && e.fk.creates == fk0.creates && e.fk.destroys == fk0.destroys
+          && e.fk.attempts == fk0.attempts, "store: busy: nothing allocated or freed");
+    inv(&e, "busy");
+    /* the paint continues and completes normally */
+    sw_paint_get(&e.s, 1, &g);
+    CHECK(g.kind == SW_DRAW_PIXELS && g.pixels == d1.pixels, "store: busy: same copy after");
+    sw_paint_get(&e.s, 3, &g);
+    CHECK(g.kind == SW_DRAW_PIXELS && g.pixels == d3.pixels, "store: busy: same RAW pixels after");
+    sw_paint_get(&e.s, 2, &g);
+    CHECK(g.kind == SW_DRAW_PLACEHOLDER && g.placeholder == SW_PH_DECODING_FAILED,
+          "store: busy: FAILED image after");
+    verify(&e, 1, &d1);
+    sw_paint_end(&e.s);
+    inv(&e, "busy end");
+    while (sw_paint_report(&e.s, &rp)) {
+        if (rp.code == SW_ERR_DECODE_FAILED && rp.subject == 2)
+            nfailed++;
+        else
+            nother++;
+    }
+    CHECK(nfailed == 1 && nother == 0, "store: busy: the queued report survives");
+    /* the same input is accepted now, from where it stopped */
+    CHECK(feed_all(&e, tail + half, tn - half), "store: busy: rest fed after the paint");
+    CHECK(!img(&e, 1) && img(&e, 4) && img(&e, 4)->status == SW_IS_AVAILABLE,
+          "store: busy: FREE and IMAGE_DATA applied after the paint");
+    paint(&e, 0, 2 * YSTEP, &r);
+    CHECK(PIX(&r, 3) && PIX(&r, 4) && r.nrep == 0,
+          "store: busy: the interrupted frame decodes as sent");
+    free(tail);
+    free(table);
+    free(snap);
+    free(px);
+    env_close(&e, 3, "store: feed during a paint");
 }
 
 /* ------------------------------------------------------------ e3 */
@@ -1693,6 +1842,7 @@ void test_store(codec_check_fn check)
     test_mem_failures();
     test_pal8();
     test_misuse();
+    test_feed_busy();
     test_retry();
     test_reports();
     test_transitions();

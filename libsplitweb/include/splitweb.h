@@ -693,6 +693,8 @@ typedef struct sw_preamble {
 #define SW_EV_FATAL       6 /* terminal: d->fatal says why                  */
 #define SW_EV_DOWNLOAD_CHUNK 7 /* d->chunk: DOWNLOAD_DATA bytes (in the input) */
 #define SW_EV_DOWNLOAD_END   8 /* the current DOWNLOAD_DATA frame is complete */
+#define SW_EV_BUSY        9 /* sw_session_feed only: a paint is active; the
+                               call was refused, *used = 0, nothing changed */
 
 /* Why the decoder stopped (d->fatal.reason). */
 #define SW_STOP_NONE        0
@@ -1457,7 +1459,11 @@ typedef struct sw_session {
 int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_params *p);
 /* As sw_feed. After each event, s->resp[0..nresp) are the CLIENT_ERROR
  * answers to send, in order. SW_EV_FATAL: s->fatal says why (the decoder's
- * or the session's stop). */
+ * or the session's stop). SW_EV_BUSY: a paint of the image store is active
+ * (between sw_paint_begin and sw_paint_end); the call consumed nothing
+ * (*used = 0) and changed nothing but s->misuse: the paint, its pins, the
+ * pixel pointers it handed out, its pending reports, the parser and
+ * s->resp stay as they were. End the paint, then feed the same input again. */
 int sw_session_feed(sw_session *s, const sw_u8 *in, sw_size len, sw_size *used);
 int sw_session_finish(sw_session *s);
 void sw_session_release(sw_session *s);
@@ -1476,7 +1482,8 @@ const sw_image *sw_session_image(const sw_session *s, sw_u32 image_id);
  *   sw_paint_get while drawing (never decodes);
  *   sw_paint_end on every exit path;
  *   then sw_paint_report until it returns 0, and send the reports, before
- *   the next sw_session_feed. No message may be fed during a paint. */
+ *   the next sw_session_feed. No message is handled during a paint:
+ *   sw_session_feed refuses with SW_EV_BUSY and leaves the paint intact. */
 #define SW_NIL 0xFFFFU
 
 #define SW_DRAW_PIXELS      1

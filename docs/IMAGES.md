@@ -169,8 +169,9 @@ checks afterwards.
 
 **[C] Messages are never handled during a paint.** The client handles network messages from its
 message loop. The paint pre-pass and the decoders never dispatch messages, so no registration
-or free can happen while an image is pinned. Host builds assert that no pins exist outside a
-paint.
+or free can happen while an image is pinned. A feed attempted during a paint is refused
+(`SW_EV_BUSY`): nothing is consumed and the paint is unaffected. Host builds assert that no
+pins exist outside a paint.
 
 ### 4.5 Memory profiles [C]
 
