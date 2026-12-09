@@ -498,10 +498,10 @@ static void rgb_hash(const dest *d, unsigned w, unsigned h, char *hex)
 }
 
 /* libjpeg 9f (islow, library-default upsampling) output of each fixture
- * that decodes, recorded at C2d with the fixture's own SHA-256 (Pillow
- * 13.0.0, libjpeg-turbo 6.2 encoder): a regression check, the same on every
- * host and byte order. Another encoder version gives other fixture bytes;
- * their output is then not compared. */
+ * that decodes, recorded at C2d with the fixture's own SHA-256: a
+ * regression check, the same on every host and byte order. The fixtures are
+ * committed files (tests/jpeg/) or byte edits of them, so they do not depend
+ * on the installed Pillow; a fixture whose bytes differ fails. */
 static const char *const jpeg_hashes[][3] = {
     { "adobe_transform_0",
       "b273d8726dd97f414483278fa91245730a5230177e417200b6c10fd154990ef8",
@@ -572,7 +572,8 @@ static void sha_hex(const sw_u8 *p, unsigned long n, char *hex)
         sprintf(hex + 2 * i, "%02x", dg[i]);
 }
 
-/* The recorded output hash of c, or 0 when the fixture bytes differ. */
+/* The recorded output hash of c; *listed 0: no entry, -1: the fixture's
+ * bytes differ from the recorded ones. */
 static const char *expected_hash(const jpeg_case *c, int *listed)
 {
     char hex[65];
@@ -582,7 +583,9 @@ static const char *expected_hash(const jpeg_case *c, int *listed)
         if (strcmp(jpeg_hashes[i][0], c->name) == 0) {
             *listed = 1;
             sha_hex(c->data, c->size, hex);
-            return strcmp(jpeg_hashes[i][1], hex) == 0 ? jpeg_hashes[i][2] : 0;
+            if (strcmp(jpeg_hashes[i][1], hex) != 0)
+                *listed = -1;
+            return jpeg_hashes[i][2];
         }
     return 0;
 }
@@ -677,12 +680,8 @@ static void test_jpeg_cases(unsigned *emax_all, sw_u32 *wpeak)
                 int listed;
                 const char *want = expected_hash(c, &listed);
                 rgb_hash(&r.d, c->width, c->height, hex);
-                CHECK(listed, "JPEG fixture has a recorded output hash");
-                if (want)
-                    CHECK(strcmp(want, hex) == 0, "JPEG output hash (libjpeg 9f, C2d)");
-                else if (listed)
-                    printf("  JPEG %s: fixture bytes differ from C2d's (encoder version): "
-                           "output hash not compared\n", c->name);
+                CHECK(listed == 1, "JPEG fixture: recorded, with its recorded bytes");
+                CHECK(want && strcmp(want, hex) == 0, "JPEG output hash (libjpeg 9f, C2d)");
                 if (c->ref >= 0) {
                     emeas e;
                     measure(&r.d, c, &e);

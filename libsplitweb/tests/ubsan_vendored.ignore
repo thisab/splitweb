@@ -1,0 +1,23 @@
+# UBSan ignorelist for the vendored libjpeg 9f objects only (C2d; the
+# sanitize target of the Makefile). libsplitweb's own sources are compiled
+# without it and keep every check.
+#
+# Only shift-base is affected, and only in these four functions. Each
+# left-shifts a signed value by design, which C99 and C11 leave undefined
+# (a negative left operand, or a result the type cannot represent). The
+# exemption hides these reports; it does not make the shifts defined.
+#   jdhuff.c   jpeg_fill_bit_buffer  get_buffer = (get_buffer << 8) | c;
+#              (bit_buf_type is a signed long; old bits move into and past
+#              the sign bit)
+#   jidctint.c jpeg_idct_islow       DC-only and even-part terms, e.g.
+#              z2 <<= CONST_BITS; with z2 a negative dequantized coefficient
+#   jidctint.c jpeg_idct_16x8        the same, 4:2:2 chroma scaled by the IDCT
+#   jidctint.c jpeg_idct_16x16       the same, 4:2:0 chroma scaled by the IDCT
+# These are the only IDCTs the adapter can reach: it accepts luma sampling
+# 1x1, 2x1 and 2x2 with chroma 1x1 (src/sw_jpeg.c, header_ok). Any other
+# vendored function that shifts a negative value still stops the run.
+[shift-base]
+fun:jpeg_fill_bit_buffer
+fun:jpeg_idct_islow
+fun:jpeg_idct_16x8
+fun:jpeg_idct_16x16

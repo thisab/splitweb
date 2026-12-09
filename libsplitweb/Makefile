@@ -43,7 +43,7 @@ TESTSRC  = $(TESTSUP) tests/test_main.c tests/test_codec.c $(B)/vectors_data.c $
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
-.PHONY: all test tolerance clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
+.PHONY: all test tolerance jpeg-study clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
 
 all: test
 
@@ -53,7 +53,7 @@ $(B):
 $(B)/vectors_data.c: tests/gen_vectors.py $(VECTORS) | $(B)
 	$(PYTHON) tests/gen_vectors.py $@
 
-$(B)/codec_data.c: tests/gen_codec_data.py | $(B)
+$(B)/codec_data.c: tests/gen_codec_data.py $(wildcard tests/jpeg/*.jpg) | $(B)
 	$(PYTHON) tests/gen_codec_data.py $@
 
 $(B)/tp/gcc/stamp: $(CODECSRC) $(TP)/libjpeg/jconfig.h
@@ -73,19 +73,22 @@ $(B)/sw_jpegdec: $(LIB) tests/sw_jpegdec.c tests/testalloc.c include/splitweb.h 
 tolerance: $(B)/sw_jpegdec
 	$(PYTHON) tests/jpeg_tolerance.py $(B)/sw_jpegdec $(B)/tolerance
 
+# C2d review: both decoders against the original images, by subsampling.
+jpeg-study: $(B)/sw_jpegdec
+	$(PYTHON) tests/jpeg_study.py $(B)/sw_jpegdec $(B)/study
+
 clang: $(B)/vectors_data.c $(B)/codec_data.c
 	$(call tpobj,clang,-O2 -g,$(B)/tp/clang)
 	clang $(WARN) $(INC) -O2 -g -o $(B)/sw_test_clang $(LIB) $(TESTSRC) $(B)/tp/clang/*.o
 	$(B)/sw_test_clang -q
 
 SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
-# libjpeg 9f left-shifts signed values by design (the Huffman bit buffer of
-# jdhuff.c, among others): undefined in C when the value is negative or the
-# result overflows. GCC documents that it does not treat signed << as
-# undefined; the JPEG output hashes of test_codec.c check the result on every
-# build. The vendored objects alone omit shift-base; every other check stays,
-# and libsplitweb's own sources keep all of them.
-TPSAN    = $(SANFLAGS) -fno-sanitize=shift-base
+# The vendored objects alone use tests/ubsan_vendored.ignore: shift-base is
+# not reported in the four libjpeg functions listed there (signed left
+# shifts by design; undefined in C99 and C11, not made defined by this).
+# Every other check stays on for them, and libsplitweb's own sources keep
+# all checks.
+TPSAN    = $(SANFLAGS) -fsanitize-ignorelist=tests/ubsan_vendored.ignore
 
 sanitize: $(B)/vectors_data.c $(B)/codec_data.c
 	$(call tpobj,clang,$(TPSAN),$(B)/tp/asan)
