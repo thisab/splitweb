@@ -114,7 +114,7 @@ sw_u8 report_nomem;       /* 1 (default): send DECODE_NO_MEMORY (MAY, §10.5) */
 `sw_session_init` returns PARAM when:
 - `store` is set together with `decode_at_completion`;
 - `store` is set and a codec is enabled, but `copy.create`, `copy.row` or `copy.destroy` is
-  missing;
+  missing ("enabled" includes "can be enabled by `HELLO_ACK`", §12);
 - `store` is set and `ws_max` is 0;
 - the format is PAL8 with JPEG enabled and `palette_rgb` is NULL.
 
@@ -484,11 +484,24 @@ Each step ends with its tests passing and a local commit.
 Where the implementation differs from the plan above, and why. None changes the protocol, a
 resource cap or a vector.
 
-- **Copy operations at init.** With `store` set, `copy.create`, `copy.row` and `copy.destroy`
-  are required whether or not a codec is enabled (§3.1 asks for them only with a codec). A
-  registration that names a codec the session did not enable is a violation, but a
-  non-strict session keeps it; requiring the operations keeps the pre-pass from ever reaching
-  a missing one.
+- **Copy operations at init (as §3.1, made precise).** The first implementation (e1–e5)
+  required `copy.create`, `copy.row` and `copy.destroy` whenever `store` was set, so a
+  RAW-only client had to supply decoded-storage callbacks it would never use. It was
+  corrected to the plan's conditional rule:
+  - the three operations come as a set: all or none (`copy.decoding` stays optional); a
+    partial set is PARAM in every configuration;
+  - they are required when a compressed codec can be in use: DEFLATE or JPEG in
+    `dec.features` (enabled now, or without a handshake), or in `dec.offered` (`HELLO_ACK`
+    enables only what the client offered, §6.4), or `dec.offered` = `SW_OFFERED_ANY` (nothing
+    is checked, so any codec may be enabled). Negotiation therefore cannot enable a codec in a
+    store without the operations;
+  - a RAW-only store (none of the three, no codec enabled or offered) initializes and paints
+    RAW images from the sink: no copy, no L, no decode, as before.
+
+  The defensive check stays: a non-strict session keeps a registration that names a codec it
+  did not enable (a server violation). In a store without the operations, the pre-pass makes
+  such an image FAILED (`DECODE_FAILED`, once) and counts `misuse`, as for an unsupported
+  codec (E6), before any charge or allocation. `ws_max` is still required as §3.1 says.
 - **Palette at init (E7).** As §3.1, plus PARAM for a palette count outside 1–256 when
   `palette_rgb` is given. The negotiated format can still change at `HELLO_ACK`; a JPEG image
   that then reaches PAL8 decoding without a palette is handled at decode time as an internal

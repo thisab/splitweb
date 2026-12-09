@@ -1376,7 +1376,11 @@ typedef struct sw_session_params {
                           const sw_image_info *info, int status);
     void *decoded_user;
     /* Client image store (C2e, D-134). Excludes decode_at_completion.
-       copy: the decoded-copy operations (required). ws_max: W_max, the cap
+       copy: the decoded-copy operations: create, row and destroy as a set
+       (decoding optional); required when DEFLATE or JPEG is enabled in
+       dec.features or can be enabled by HELLO_ACK (in dec.offered, or
+       dec.offered = SW_OFFERED_ANY); a RAW-only store leaves them all NULL
+       and draws RAW images from the sink. ws_max: W_max, the cap
        of each decode's workspace (required; 384 KiB with JPEG, 48 KiB with
        DEFLATE only, IMAGES.md 4.1). palette_rgb: the PALETTE the client
        declared in HELLO (palette x r,g,b), copied at init and fixed for the

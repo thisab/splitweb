@@ -200,6 +200,17 @@ void sw_session_params_default(sw_session_params *p)
     p->report_nomem = 1;
 }
 
+/* Whether a compressed codec (DEFLATE, JPEG) is enabled now or can be enabled
+ * by HELLO_ACK: the server enables only what the client offered, and
+ * SW_OFFERED_ANY checks nothing. */
+static int store_codecs(const sw_session_params *p)
+{
+    sw_u16 codecs = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_IMAGE_DEFLATE)
+                             | SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG));
+    sw_u16 may = p->dec.offered == SW_OFFERED_ANY ? (sw_u16)0xFFFFU : p->dec.offered;
+    return ((p->dec.features | may) & codecs) != 0;
+}
+
 static void palette_free(sw_session *s)
 {
     if (s->palette_rgb)
@@ -222,10 +233,15 @@ int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_par
         sw_sink_default(&s->prm.sink);
     if (p->decode_at_completion && (!p->decoded_open || !p->decoded_close))
         return SW_E_PARAM;
-    /* the client image store (C2e, D-134) */
-    if (p->store && (p->decode_at_completion || !p->copy.create || !p->copy.row
-                     || !p->copy.destroy || p->ws_max == 0))
-        return SW_E_PARAM;
+    /* the client image store (C2e, D-134): the copy operations come as a set
+       (create, row, destroy; decoding stays optional), and are required when
+       a compressed codec is enabled or can be negotiated */
+    if (p->store) {
+        int ops = (p->copy.create != 0) + (p->copy.row != 0) + (p->copy.destroy != 0);
+        if (p->decode_at_completion || p->ws_max == 0 || (ops != 0 && ops != 3)
+            || (ops == 0 && store_codecs(p)))
+            return SW_E_PARAM;
+    }
     /* the negotiated palette (E7): a valid count; required for PAL8 with JPEG */
     if (p->store && p->palette_rgb && (p->palette == 0 || p->palette > 256))
         return SW_E_PARAM;

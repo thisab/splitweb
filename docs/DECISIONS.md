@@ -4960,9 +4960,13 @@ only where it would starve an image.
 - The invariants of the plan (§5.2) are checked after every feed and paint call in the host
   tests, including a failure at each allocation of a scripted session, release after each of
   its steps, a seeded randomized model and 1 000-paint repetition (BENCHMARKS.md, C2e).
-- Three departures from the plan's wording, none affecting the protocol (plan §12): the copy
-  operations are required whenever the store is on; a feed during a paint is refused with a
-  new event, `SW_EV_BUSY`, consuming nothing and leaving the paint, its pins, pixel pointers,
-  queued reports and the parser untouched (the feed result is an event code and cannot carry
-  PARAM; the first implementation ended the paint instead and was corrected); init also
-  checks the palette count.
+- Departures from the plan's wording, none affecting the protocol (plan §12): a feed during a
+  paint is refused with a new event, `SW_EV_BUSY`, consuming nothing and leaving the paint,
+  its pins, pixel pointers, queued reports and the parser untouched (the feed result is an
+  event code and cannot carry PARAM; the first implementation ended the paint instead and was
+  corrected); init also checks the palette count.
+- The copy operations follow the plan's conditional rule (the first implementation required
+  them in every store and was corrected): all three or none; required when DEFLATE or JPEG is
+  enabled or can be negotiated (in `dec.features`, in `dec.offered`, or with
+  `SW_OFFERED_ANY`); a RAW-only store initializes and paints RAW images without them. A
+  compressed image that a non-strict session keeps anyway becomes FAILED there (E6).

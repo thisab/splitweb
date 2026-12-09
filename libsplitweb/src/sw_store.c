@@ -300,6 +300,14 @@ static void decode_one(sw_session *s, sw_image *im)
         s->stats.skipped++;
         return;
     }
+    /* a RAW-only store has no copy operations: init refuses them only when no
+       codec can be enabled, so a compressed image here broke a rule that a
+       non-strict session kept; it cannot be decoded (internal, as E6) */
+    if (!s->prm.copy.create || !s->prm.copy.row || !s->prm.copy.destroy) {
+        s->misuse++;
+        data_failed(s, im, SW_DR_NONE);
+        return;
+    }
     /* 3b: cannot fit even with every copy discarded */
     if (sw_wide_cmp(add_w(s->image_used, dc), sw_wide_from(s->prm.image_budget)) > 0) {
         mem_failed(s, im);

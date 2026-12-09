@@ -1298,6 +1298,186 @@ static void test_feed_busy(void)
     env_close(&e, 3, "store: feed during a paint");
 }
 
+/* ------------------------------------------------------------ RAW-only store */
+
+/* HELLO_ACK enabling n features (PROTOCOL.md 6.4, 5.9). */
+static void put_ack(env *e, unsigned n, const sw_u16 *feat)
+{
+    unsigned i;
+    hdr(SW_OP_HELLO_ACK, 14 + (n ? 6 + 2 + 2 * (unsigned long)n : 0));
+    le(1, 4);
+    le(65536UL, 4);
+    le(30, 2);
+    le(e->sp.dec.charset, 2);
+    le(e->sp.dec.pixel_format, 1);
+    le(0, 1);
+    if (n) {
+        le(SW_TLV_FEATURES, 2);
+        le(2 + 2 * (unsigned long)n, 4);
+        le(n, 2);
+        for (i = 0; i < n; i++)
+            le(feat[i], 2);
+    }
+}
+
+#define F_MASKS ((sw_u16)(SW_FEATURE_BIT(SW_FEAT_MASKS) | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP)))
+#define F_DEFLATE SW_FEATURE_BIT(SW_FEAT_IMAGE_DEFLATE)
+#define F_JPEG SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG)
+
+/* A store session whose copy operations are the subset ops (bit 0 create,
+   1 row, 2 destroy), with features and offered as given. */
+static void raw_params(env *e, int ops, sw_u16 features, sw_u16 offered)
+{
+    env_params(e, SW_PF_RGB888, 1000000, 0, 0);
+    if (!(ops & 1))
+        e->sp.copy.create = 0;
+    if (!(ops & 2))
+        e->sp.copy.row = 0;
+    if (!(ops & 4))
+        e->sp.copy.destroy = 0;
+    e->sp.dec.features = features;
+    e->sp.dec.offered = offered;
+}
+
+/* The copy operations are required exactly when a compressed codec is
+   enabled or can be negotiated, and come as a set. */
+static void test_raw_only_config(void)
+{
+    env e;
+    int ops, ok = 1;
+    /* RAW-only: no copy operations, no codec enabled or offered */
+    raw_params(&e, 0, F_MASKS, F_MASKS);
+    CHECK(env_start(&e) == SW_OK, "store: RAW-only session without copy operations");
+    env_close(&e, 0, "store: RAW-only init");
+    raw_params(&e, 0, 0, 0);
+    e.sp.copy.decoding = 0;
+    CHECK(env_start(&e) == SW_OK, "store: RAW-only session, no features at all");
+    env_close(&e, 0, "store: RAW-only init, no features");
+    raw_params(&e, 0, F_MASKS, F_MASKS);         /* decoding alone is not a copy set */
+    CHECK(env_start(&e) == SW_OK, "store: RAW-only with only the optional decoding hook");
+    env_close(&e, 0, "store: RAW-only init with decoding");
+    /* a codec enabled now, or negotiable later: the operations are required */
+    raw_params(&e, 0, (sw_u16)(F_MASKS | F_DEFLATE), F_MASKS);
+    CHECK(env_start(&e) == SW_E_PARAM, "store: DEFLATE enabled without copy operations");
+    env_close(&e, 0, "store: refused, nothing allocated");
+    raw_params(&e, 0, (sw_u16)(F_MASKS | F_JPEG), (sw_u16)(F_MASKS | F_JPEG));
+    CHECK(env_start(&e) == SW_E_PARAM, "store: JPEG enabled without copy operations");
+    env_close(&e, 0, "store: refused, nothing allocated");
+    raw_params(&e, 0, F_MASKS, (sw_u16)(F_MASKS | F_DEFLATE));
+    CHECK(env_start(&e) == SW_E_PARAM, "store: DEFLATE offered without copy operations");
+    env_close(&e, 0, "store: refused, nothing allocated");
+    raw_params(&e, 0, F_MASKS, (sw_u16)(F_MASKS | F_JPEG));
+    CHECK(env_start(&e) == SW_E_PARAM, "store: JPEG offered without copy operations");
+    env_close(&e, 0, "store: refused, nothing allocated");
+    raw_params(&e, 0, F_MASKS, SW_OFFERED_ANY);
+    CHECK(env_start(&e) == SW_E_PARAM, "store: offered not checked: a codec may come");
+    env_close(&e, 0, "store: refused, nothing allocated");
+    /* incomplete sets: refused with or without codecs */
+    for (ops = 1; ops < 7; ops++) {
+        raw_params(&e, ops, F_MASKS, F_MASKS);
+        ok = ok && env_start(&e) == SW_E_PARAM;
+        env_close(&e, 0, "store: incomplete set refused, nothing allocated");
+        raw_params(&e, ops, (sw_u16)(F_MASKS | F_DEFLATE | F_JPEG), SW_OFFERED_ANY);
+        ok = ok && env_start(&e) == SW_E_PARAM;
+        env_close(&e, 0, "store: incomplete set refused, nothing allocated");
+    }
+    CHECK(ok, "store: an incomplete set of copy operations is refused");
+    /* the complete set with codecs, and also without (allowed) */
+    raw_params(&e, 7, F_MASKS, F_MASKS);
+    CHECK(env_start(&e) == SW_OK, "store: copy operations without codecs");
+    env_close(&e, 0, "store: copy operations without codecs");
+}
+
+/* RAW images are painted from the sink without copy operations: no copy,
+   no L, no decode; frees and documents work as with them. */
+static void test_raw_only_paint(void)
+{
+    env e;
+    pres r;
+    static const sw_u32 ids[] = { 1, 2 }, ids2[] = { 2 };
+    raw_params(&e, 0, F_MASKS, F_MASKS);
+    e.sp.copy.decoding = 0;
+    if (env_start(&e) != SW_OK) {
+        CHECK(0, "store: RAW-only start");
+        return;
+    }
+    add_img(&e, 1, 7, 3, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    add_img(&e, 2, 16, 16, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    put_doc(&e, ids, 2);
+    feed(&e);
+    paint(&e, 0, 2 * YSTEP, &r);
+    CHECK(PIX(&r, 1) && PIX(&r, 2) && r.decodes == 0 && r.nrep == 0,
+          "store: RAW-only: pixels from the sink");
+    paint(&e, 0, 2 * YSTEP, &r);
+    CHECK(PIX(&r, 1) && PIX(&r, 2) && e.s.l1_used == 0 && e.s.lru_head == SW_NIL
+          && e.s.stats.misses == 0 && e.s.stats.decodes == 0 && e.fk.attempts == 0,
+          "store: RAW-only: no copy, no L, no decode");
+    put_free(1);
+    put_doc(&e, ids2, 1);
+    feed(&e);
+    paint(&e, 0, 2 * YSTEP, &r);
+    CHECK(PIX(&r, 2) && !img(&e, 1), "store: RAW-only: frees and documents");
+    env_close(&e, 0, "store: RAW-only paint");
+}
+
+/* Negotiation cannot enable a codec the store has no copy operations for:
+   HELLO_ACK enables only what was offered. A non-strict session that still
+   receives a compressed image cannot decode it (FAILED, counted). With
+   the operations and the codec offered, the negotiated codec decodes. */
+static void test_raw_only_negotiation(void)
+{
+    env e;
+    pres r;
+    static const sw_u16 codecs[] = { SW_FEAT_IMAGE_DEFLATE, SW_FEAT_IMAGE_JPEG, SW_FEAT_MASKS };
+    static const sw_u32 ids[] = { 1, 2 };
+    /* strict: a HELLO_ACK enabling a codec not offered is a violation */
+    raw_params(&e, 0, F_MASKS, F_MASKS);
+    env_start(&e);
+    e.allow_fatal = 1;
+    put_ack(&e, 3, codecs);
+    feed(&e);
+    CHECK(e.fatal == 1 && !(e.s.dec.features & (F_DEFLATE | F_JPEG)),
+          "store: RAW-only, strict: an unoffered codec stops the session, never enabled");
+    env_close(&e, 0, "store: RAW-only negotiation, strict");
+    /* non-strict: the codecs stay disabled; a DEFLATE image kept anyway
+       fails safely, RAW still draws */
+    raw_params(&e, 0, F_MASKS, F_MASKS);
+    e.sp.dec.strict = 0;
+    env_start(&e);
+    put_ack(&e, 3, codecs);
+    feed(&e);
+    CHECK(!(e.s.dec.features & (F_DEFLATE | F_JPEG))
+          && (e.s.dec.features & SW_FEATURE_BIT(SW_FEAT_MASKS)),
+          "store: RAW-only, non-strict: only offered features enabled");
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    add_img(&e, 2, 7, 3, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    put_doc(&e, ids, 2);
+    feed(&e);
+    paint(&e, 0, 2 * YSTEP, &r);
+    CHECK(PIX(&r, 2), "store: RAW-only, non-strict: RAW drawn");
+    CHECK(img(&e, 1) && PH(&r, 1, SW_PH_DECODING_FAILED) && img(&e, 1)->status == SW_IS_FAILED
+          && e.s.misuse == 1 && reports(&r, SW_ERR_DECODE_FAILED, 1) == 1,
+          "store: RAW-only: a compressed image kept by a non-strict session fails safely");
+    paint(&e, 0, 2 * YSTEP, &r);
+    CHECK(PH(&r, 1, SW_PH_DECODING_FAILED) && r.nrep == 0 && e.s.misuse == 1,
+          "store: RAW-only: FAILED is sticky, reported and counted once");
+    CHECK(e.s.l1_used == 0 && e.s.stats.decodes == 0, "store: RAW-only: still no copy");
+    env_close(&e, 1, "store: RAW-only negotiation, non-strict");
+    /* with the operations and DEFLATE offered: negotiated, and it decodes */
+    raw_params(&e, 7, 0, (sw_u16)(F_MASKS | F_DEFLATE));
+    env_start(&e);
+    put_ack(&e, 1, codecs);
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    put_doc(&e, ids, 1);
+    feed(&e);
+    CHECK((e.s.dec.features & F_DEFLATE) && !(e.s.dec.features & F_JPEG),
+          "store: DEFLATE negotiated");
+    paint(&e, 0, YSTEP, &r);
+    CHECK(PIX(&r, 1) && r.decodes == 1 && e.s.l1_used == dc(&e, 1),
+          "store: the negotiated codec decodes into a copy");
+    env_close(&e, 0, "store: codec negotiation");
+}
+
 /* ------------------------------------------------------------ e3 */
 
 /* Frees a RAW image of 1 x rows (RGB888, cost 64 + 4 x rows) through the
@@ -1843,6 +2023,9 @@ void test_store(codec_check_fn check)
     test_pal8();
     test_misuse();
     test_feed_busy();
+    test_raw_only_config();
+    test_raw_only_paint();
+    test_raw_only_negotiation();
     test_retry();
     test_reports();
     test_transitions();
