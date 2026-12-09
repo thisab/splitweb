@@ -700,6 +700,12 @@ void draw_area(const RECT *r)
             && rec->type != SW_REC_MASK)
             continue;
         oy = sw_layer_offset(d, rec->layer, G.sy);
+        if (rec == G.paint_stop) {
+            /* tests (mask verify): what lies under one mask, then with it */
+            if (G.paint_stop_incl)
+                draw_mask(rec, ox, oy, r);
+            break;
+        }
         if (rec->type == SW_REC_TEXT) {
             draw_text(rec, ox, oy);
             continue;

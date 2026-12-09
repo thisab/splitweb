@@ -4,8 +4,11 @@
  * or the raw indices of the palette band) and writes nothing to disk:
  *   mask                 state and counters
  *   mask verify          the current document: each visible mask, band by
- *                        band, against the same paint without masks (rules
- *                        1-3 of 9.9.5, the clip, the area outside masks)
+ *                        band, against the paint just before it (rules 1-3
+ *                        of 9.9.5, the clip; overlaps and later records
+ *                        included), and the area outside masks unchanged
+ *   mask blit N          band transfer time to the window, the band against
+ *                        a compatible bitmap (N x 10 viewports each)
  *   mask selftest        synthetic masks over solid fills on the real band:
  *                        every coverage value, odd alignments, clipping,
  *                        drawing in parts against drawing whole
@@ -104,13 +107,19 @@ static int check_px(const mp_ink *ink, int format, int v, const sw_u8 *before, c
 
 /* ------------------------------------------------------------ verify */
 
-#define VMAX 64
+#define VMAX 160
 
+/* Every visible mask of the document, band by band. Each mask k is checked
+ * against what lies under it: the band painted up to just before k, then up
+ * to and including k (draw_area's test stop). The difference is k's effect
+ * alone, whatever masks it overlaps and whatever is painted over it later
+ * (pixels covered later are not in these two paints). Separately, a paint
+ * without masks and one with them must agree outside every mask. */
 static void verify(void)
 {
     const sw_doc *doc = G.s ? sw_session_document(G.s) : 0;
-    unsigned long bst = band_bst(), pixels = 0, unsup = 0;
-    long bad = 0, outside = 0, overlapped = 0, missing = 0, masks = 0, more = 0;
+    unsigned long bst = band_bst(), pixels = 0, unsup = 0, nb = bst * (unsigned long)G.band_h;
+    long bad = 0, outside = 0, overlapping = 0, missing = 0, masks = 0, more = 0;
     int bp = band_bpp(), worst = 0, y, x0;
     sw_u8 *a, *b, *map;
     static const sw_rec *rec_k[VMAX];
@@ -125,12 +134,12 @@ static void verify(void)
         G.skipped++;
         return;
     }
-    a = (sw_u8 *)mem_alloc(0, bst * (unsigned long)G.band_h);
-    b = (sw_u8 *)mem_alloc(0, bst * (unsigned long)G.band_h);
+    a = (sw_u8 *)mem_alloc(0, nb);
+    b = (sw_u8 *)mem_alloc(0, nb);
     map = (sw_u8 *)mem_alloc(0, (unsigned long)G.band_w * (unsigned long)G.band_h);
     if (!a || !b || !map) {
-        mem_free(0, a, bst * (unsigned long)G.band_h);
-        mem_free(0, b, bst * (unsigned long)G.band_h);
+        mem_free(0, a, nb);
+        mem_free(0, b, nb);
         mem_free(0, map, (unsigned long)G.band_w * (unsigned long)G.band_h);
         test_fail("mask verify: no memory for the band copies");
         return;
@@ -146,29 +155,38 @@ static void verify(void)
             ar.top = y;
             ar.right = x0 + w;
             ar.bottom = y + n;
-            G.mask_off = 1;
-            draw_area(&ar);
-            band_raw(a, n);
-            G.mask_off = 0;
-            draw_area(&ar);
-            band_raw(b, n);
             memset(map, 0, (size_t)((unsigned long)G.band_w * (unsigned long)n));
             for (rec = sw_doc_first(doc, &it); rec; rec = sw_doc_next(&it)) {
                 sw_drect d, v;
                 if (rec->type != SW_REC_MASK || !draw_mask_place(rec, &ar, &d, &v))
                     continue;
+                for (j = (int)v.y0; j < v.y1; j++)
+                    memset(map + (unsigned long)(j - y) * G.band_w + (v.x0 - x0), 1, (size_t)(v.x1 - v.x0));
                 if (nm < VMAX) {
                     rec_k[nm] = rec;
                     dk[nm] = d;
                     vk[nm] = v;
                     nm++;
                 } else {
-                    /* not checked; its pixels are not "outside" either */
-                    more++;
-                    for (j = (int)v.y0; j < v.y1; j++)
-                        memset(map + (unsigned long)(j - y) * G.band_w + (v.x0 - x0), 1, (size_t)(v.x1 - v.x0));
+                    more++;     /* not checked; its pixels are not "outside" either */
                 }
             }
+            /* outside every mask: masks change nothing */
+            G.mask_off = 1;
+            draw_area(&ar);
+            band_raw(a, n);
+            G.mask_off = 0;
+            draw_area(&ar);
+            band_raw(b, n);
+            for (j = 0; j < n; j++)
+                for (i = 0; i < w; i++) {
+                    unsigned long o = (unsigned long)j * bst + (unsigned long)i * bp;
+                    if (!map[(unsigned long)j * G.band_w + i] && memcmp(a + o, b + o, (size_t)bp)) {
+                        if (!outside)
+                            log_line("mask verify: pixel %d,%d outside every mask changed", x0 + i, y + j);
+                        outside++;
+                    }
+                }
             for (k = 0; k < nm; k++) {
                 const sw_rec_mask *mb = (const sw_rec_mask *)sw_rec_body(rec_k[k]);
                 const sw_image *im = sw_session_image(G.s, mb->image_id);
@@ -176,26 +194,30 @@ static void verify(void)
                 sw_u8 fillpx[4];
                 sw_drect d = dk[k], v = vk[k];
                 sw_u32 mst;
-                int fmt, over = 0;
-                for (l = 0; l < k; l++)
-                    if (vk[l].x0 < v.x1 && v.x0 < vk[l].x1 && vk[l].y0 < v.y1 && v.y0 < vk[l].y1)
-                        over = 1;
+                int fmt;
                 if (!im || !im->handle) {
-                    missing++;      /* nothing drawn: its pixels must be unchanged */
+                    missing++;
                     continue;
                 }
-                for (j = (int)v.y0; j < v.y1; j++)
-                    memset(map + (unsigned long)(j - y) * G.band_w + (v.x0 - x0), 1, (size_t)(v.x1 - v.x0));
-                if (over) {
-                    overlapped++;
-                    continue;
-                }
+                for (l = 0; l < k; l++)
+                    if (vk[l].x0 < v.x1 && v.x0 < vk[l].x1 && vk[l].y0 < v.y1 && v.y0 < vk[l].y1) {
+                        overlapping++;
+                        break;
+                    }
                 masks++;
+                G.paint_stop = rec_k[k];
+                G.paint_stop_incl = 0;
+                draw_area(&ar);
+                band_raw(a, n);
+                G.paint_stop_incl = 1;
+                draw_area(&ar);
+                band_raw(b, n);
+                G.paint_stop = 0;
                 fmt = im->format == SW_PF_MASK1 ? MP_MASK1 : MP_MASK2;
                 mst = ((sw_u32)im->width * (fmt == MP_MASK1 ? 1U : 2U) + 31) / 32 * 4;
                 if (G.band_bits)
                     ink = mask_ink(mb->r, mb->g, mb->b);
-                /* the fill of this colour, then the pixels */
+                /* the fill of this colour (rule 2), then the pixels */
                 fill_pixel(mb->r, mb->g, mb->b, fillpx);
                 for (j = (int)v.y0; j < v.y1; j++) {
                     const sw_u8 *mrow = (const sw_u8 *)im->handle + (sw_u32)(im->height - 1 - (j - d.y0)) * mst;
@@ -212,26 +234,72 @@ static void verify(void)
                     }
                 }
             }
-            for (j = 0; j < n; j++)
-                for (i = 0; i < w; i++) {
-                    unsigned long o = (unsigned long)j * bst + (unsigned long)i * bp;
-                    if (!map[(unsigned long)j * G.band_w + i] && memcmp(a + o, b + o, (size_t)bp)) {
-                        if (!outside)
-                            log_line("mask verify: pixel %d,%d outside every mask changed", x0 + i, y + j);
-                        outside++;
-                    }
-                }
         }
     }
-    mem_free(0, a, bst * (unsigned long)G.band_h);
-    mem_free(0, b, bst * (unsigned long)G.band_h);
+    G.paint_stop = 0;
+    mem_free(0, a, nb);
+    mem_free(0, b, nb);
     mem_free(0, map, (unsigned long)G.band_w * (unsigned long)G.band_h);
     InvalidateRect(G.view, NULL, FALSE);
-    log_line("mask verify: %ld masks checked (%lu pixels), worst level error %d, %ld wrong, %ld changed outside, "
-             "%ld overlapping not checked, %ld not held, %ld past the list, %lu MASK2 pixels not drawable here",
-             masks, pixels, worst, bad, outside, overlapped, missing, more, unsup);
-    if (bad || outside)
-        test_fail("mask verify: wrong pixels");
+    log_line("mask verify: %ld mask parts checked (%lu pixels; %ld over earlier masks), worst level error %d, "
+             "%ld wrong, %ld changed outside, %ld not held, %ld past the list, %lu MASK2 pixels not drawable here",
+             masks, pixels, overlapping, worst, bad, outside, missing, more, unsup);
+    if (bad || outside || more)
+        test_fail("mask verify: wrong or unchecked pixels");
+}
+
+/* The band's transfer to the window: the whole viewport band by band, from
+ * the band (a DIB section where masks are composed, D-117) and from a
+ * compatible bitmap of the same size, n times each; then a repaint. */
+static void blit(int n)
+{
+    HDC wdc = GetDC(G.view), tdc = CreateCompatibleDC(wdc);
+    HBITMAP tbm = (HBITMAP)gdi_new(CreateCompatibleBitmap(wdc, G.band_w, G.band_h)), old = 0;
+    unsigned long us_band, us_ddb, bands = 0;
+    LONGLONG t;
+    int i, y, x;
+    if (n < 1)
+        n = 1;
+    if (!wdc || !tdc || !tbm) {
+        if (tdc)
+            DeleteDC(tdc);
+        gdi_delete(tbm);
+        if (wdc)
+            ReleaseDC(G.view, wdc);
+        test_fail("mask blit: no DC or bitmap");
+        return;
+    }
+    old = (HBITMAP)SelectObject(tdc, tbm);
+    SetViewportOrgEx(G.memdc, 0, 0, NULL);
+    mask_flush();
+    t = clock_now();
+    for (i = 0; i < n; i++)
+        for (y = 0; y < G.vh; y += G.band_h)
+            for (x = 0; x < G.vw; x += G.band_w) {
+                BitBlt(wdc, x, y, G.vw - x < G.band_w ? G.vw - x : G.band_w, G.vh - y < G.band_h ? G.vh - y : G.band_h,
+                       G.memdc, 0, 0, SRCCOPY);
+                bands++;
+            }
+    mask_flush();
+    us_band = clock_us(t);
+    t = clock_now();
+    for (i = 0; i < n; i++)
+        for (y = 0; y < G.vh; y += G.band_h)
+            for (x = 0; x < G.vw; x += G.band_w)
+                BitBlt(wdc, x, y, G.vw - x < G.band_w ? G.vw - x : G.band_w, G.vh - y < G.band_h ? G.vh - y : G.band_h,
+                       tdc, 0, 0, SRCCOPY);
+    mask_flush();
+    us_ddb = clock_us(t);
+    SelectObject(tdc, old);
+    DeleteDC(tdc);
+    gdi_delete(tbm);
+    ReleaseDC(G.view, wdc);
+    log_line("mask blit: viewport %dx%d in %lu bands of %dx%d; per viewport: band (%s) %lu us, compatible bitmap %lu us",
+             G.vw, G.vh, bands / (unsigned long)n, G.band_w, G.band_h,
+             G.band_bits ? mp_name(mask_kind()) : "compatible bitmap", us_band / (unsigned long)n,
+             us_ddb / (unsigned long)n);
+    InvalidateRect(G.view, NULL, FALSE);
+    UpdateWindow(G.view);
 }
 
 /* ---------------------------------------------------------- selftest */
@@ -414,6 +482,12 @@ void test_mask_cmd(char *p)
         char *e = word(&p);
         mask_test_force(!e || !lstrcmpA(e, "auto") ? -1 : (e[0] - '0') & 3);
         log_line("mask: caps %d%s", mask_caps(), mask_test_forced() >= 0 ? " (forced)" : "");
+    } else if (!lstrcmpA(w, "blit")) {
+        char *e = word(&p);
+        int k = 0;
+        while (e && *e >= '0' && *e <= '9' && k < 1000)
+            k = k * 10 + (*e++ - '0');
+        blit(k > 0 ? k * 10 : 10);
     } else if (!lstrcmpA(w, "display")) {
         if (!draw_display_changed("test"))
             test_fail("mask display: the drawing resources were not made again");

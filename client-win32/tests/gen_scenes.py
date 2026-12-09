@@ -915,7 +915,8 @@ def main():
     # TM: coverage masks (D-117), in-memory checks only (no screenshots): each
     # visible mask against the same paint without masks, band by band, at
     # several scroll positions; the synthetic self-test; drawing time with and
-    # without masks; a document without masks; the WM_DISPLAYCHANGE path. On
+    # without masks; the band's transfer time against a compatible bitmap; a
+    # document without masks; the WM_DISPLAYCHANGE path. On
     # displays without a mask renderer the checks report "skipped".
     scripts["TM.TXT"] = [
         "info", f"size {VW} {VH}", "mem start", "mask", "shadow",
@@ -923,7 +924,7 @@ def main():
         "go http://scene.invalid/masks", "mask mark", "paint 1", "mask expect drawn", "compare", "mask verify",
         "scrollby 37", "compare", "mask verify", "scroll 250", "mask verify", "scroll 640", "mask verify",
         "scroll 1100", "compare", "mask verify", "pan 160", "mask verify", "compare", "pan 0", "scroll 0",
-        "mask off", "paint 5", "mask on", "paint 5", "scrolltime 10 300", "compare", "mask",
+        "mask off", "paint 5", "mask on", "paint 5", "mask blit 2", "scrolltime 10 300", "compare", "mask",
         "go http://scene.invalid/rects", "mask mark", "paint 1", "mask expect none", "compare",
         "mask display", "go http://scene.invalid/masks", "compare", "mask verify",
         "cycle 5 http://scene.invalid/masks", "mask", "mem end", "quit"]

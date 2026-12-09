@@ -146,6 +146,8 @@ typedef struct sww_app {
     mp_u8 *band_bits;           /* the band's pixels if it is a DIB section (D-117) */
     long band_stride;
     int mask_off;               /* test: masks not drawn (mask verify) */
+    const sw_rec *paint_stop;   /* test: draw_area stops at this mask record ... */
+    int paint_stop_incl;        /* ... after drawing it (1) or before it (0) */
     HRGN rgn;
     HGDIOBJ font_old;
     unsigned long fonts_created;
