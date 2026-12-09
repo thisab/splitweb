@@ -20,7 +20,9 @@ static mp_ink inks[INKS];
 static int ink_n, ink_next;
 
 static HBRUSH brush;                /* palette band: the brush of the last colour */
-static COLORREF brush_col;
+static COLORREF brush_col;          /* ... as pal_color gave it */
+static unsigned long brush_serial;  /* ... for this drawing palette: a PALETTEINDEX
+                                       names another colour in another palette */
 
 static mask_stats st;
 
@@ -226,10 +228,11 @@ static void draw_mono(const mask_band *band, const sw_image *im, const sw_drect 
     sw_u32 stride = ((sw_u32)im->width + 31) / 32 * 4;
     sw_i32 ty0 = v->y0 - d->y0, ty1 = v->y1 - d->y0;
     HGDIOBJ old;
-    if (!brush || c != brush_col) {
+    if (!brush || c != brush_col || pal_serial() != brush_serial) {
         gdi_delete(brush);
         brush = (HBRUSH)gdi_new(CreateSolidBrush(c));
         brush_col = c;
+        brush_serial = pal_serial();
         st.brushes++;
         if (!brush)
             return;

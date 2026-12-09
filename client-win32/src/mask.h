@@ -25,6 +25,7 @@ void gdi_delete(HGDIOBJ o);
 void log_line(const char *fmt, ...);
 COLORREF pal_color(int r, int g, int b);
 int pal_active(void);
+unsigned long pal_serial(void);
 
 #define MASK_CAP_1BPP 1   /* MASKS (feature 9) */
 #define MASK_CAP_2BPP 2   /* MASKS_2BPP (feature 10) */

@@ -30,6 +30,12 @@ static long checks, failures;
 /* ------------------------------------------------------- client stubs */
 
 static int pal_on, verbose;
+static unsigned long serial = 1;
+
+unsigned long pal_serial(void)
+{
+    return serial;
+}
 
 HGDIOBJ gdi_new(HGDIOBJ o)
 {
@@ -527,6 +533,30 @@ static void test_palette(void)
         CHECK(mock_rop_calls > 0 && mask_get_stats()->unsupported > 0, "ROP used, MASK2 counted as not drawable");
         /* one brush per change of colour, not per call */
         CHECK(mask_get_stats()->brushes <= mask_get_stats()->drawn, "brushes");
+        if (s == 0) {
+            /* the same colour twice: one brush; after a change of drawing
+               palette (D-110), a new one */
+            unsigned long n0;
+            sw_drect d, v;
+            mask_band mb;
+            area.x0 = area.y0 = 0;
+            area.x1 = REF_W;
+            area.y1 = REF_H;
+            mb.dc = b.dc;
+            mb.bits = 0;
+            mb.stride = 0;
+            mb.h = b.h;
+            mb.left = mb.top = 0;
+            SetViewportOrgEx(b.dc, 0, 0, NULL);
+            place(1, &area, &d, &v);
+            mask_draw(&mb, &ims[1], &d, &v, 9, 9, 9);
+            n0 = mask_get_stats()->brushes;
+            mask_draw(&mb, &ims[1], &d, &v, 9, 9, 9);
+            CHECK(mask_get_stats()->brushes == n0, "brush reused for the same colour");
+            serial++;
+            mask_draw(&mb, &ims[1], &d, &v, 9, 9, 9);
+            CHECK(mask_get_stats()->brushes == n0 + 1, "brush made again after a palette change");
+        }
         band_free(&b);
         mask_free();
     }
