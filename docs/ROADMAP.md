@@ -15,7 +15,7 @@ changes; corrections need demonstrated evidence (D-052).
 | 2.5c | Win32 browser client: local rendering, network, navigation controls and downloads | completed (phases A, B and C accepted after manual testing on the physical Windows 98 SE machine, 2026-12-07) |
 | 2.5d | Windows 95/98 compatibility, client font metrics, performance and resources | planned |
 | 2.5e | Win32 client: 8-bit identity palette (no protocol change) | implemented (D-108, D-110); automated validation passed at 16 bits and 256 colours on the Pentium 233; manual acceptance in progress: G1 improved at 256 colours; the defects seen at 24 bits are not from 2.5e (`docs/m2/PHASE3_PLAN.md` §5) |
-| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) implemented and host-validated 2026-12-09, accepted; physical validation passed at 24 and 16 bits, 256 colours pending; 0.x-M3 (server, hardware) not authorized |
+| 0.x | Protocol 0.x: one experimental version, exact version match (D-114) | 0.1 migration and 0.x-S (protocol 0.2, scroll position, D-115) accepted 2026-12-08. Coverage masks: 0.x-M1 (protocol 0.3: spec, vectors, Python reference, libsplitweb; D-116) accepted 2026-12-08; 0.x-M2 (Win32 rendering, D-117) implemented and host-validated 2026-12-09, accepted; physical validation passed at 24 and 16 bits (16-bit regression of ordinary rendering accepted as a temporary limitation, 2026-12-09), 256 colours pending; 0.x-M3 (server, hardware) not authorized |
 | 2.6 | Security evaluation | planned |
 | 3 | Reference client (Python) | planned |
 | 4 | Full Win32 client | planned |
@@ -246,6 +246,10 @@ on the Pentium MMX, Pentium II and III, AMD K6, K6-2 and K6-III, and Cyrix 6x86M
 
 3DNow!, SSE and builds per CPU are deferred. The current renderer uses no MMX, and the
 minimum CPU stays the 486DX class (D-064).
+
+**Buffer selection for masks (recorded, not started).** The 16-bit cost of the DIB band
+(D-117, amendment) is to be addressed here, guided by the mask workload characterization
+described under 0.x-M3.
 
 **Acceptance of milestone 2.5:** the library passes all of its tests on every portability
 target, and the minimal client shows the synthetic documents and the reference sites
@@ -558,7 +562,9 @@ time, log only, about 0.4 MB copied). TM and TR are done at 24 and 16 bits (2026
   band, at 16 bits in particular, compared with the 2.5e record. Done at 24 and 16 bits.
   At 16 bits an ordinary full repaint costs 46 % more than in 2.5e (82.1 against
   56.1 ms), of the order of the DIB band's transfer to the screen (31.7 ms per
-  viewport); see `docs/BENCHMARKS.md`. To be reviewed before closing M2.
+  viewport); see `docs/BENCHMARKS.md`. Accepted on 2026-12-09 as a known, temporary
+  limitation of D-117 (amendment): no adaptive buffer selection and no renderer change
+  for now; the optimization is deferred to the mask workload characterization (0.x-M3).
 - Not testable yet: reconnection end to end (no server enables masks before 0.x-M3); a
   real mode change during a session; Windows 95 and the 486.
 
@@ -598,6 +604,39 @@ Acceptance:
   comparison (`server/tests/compare.py`). Without masks, output is unchanged.
 - **Hardware.** One short Pentium 233 job per display depth used, each only after the
   operator sets the mode and confirms, plus T1, N1 and ND regressions.
+
+**Mask workload characterization (recorded, not started; needs authorization).** Decided
+on 2026-12-09 with the acceptance of the 16-bit regression of D-117 (amendment): there is
+not yet evidence on how masks are distributed in real documents, so no adaptive
+compatible-bitmap/DIB buffer selection is implemented. The study needs mask extraction on
+the server, so it follows or is part of 0.x-M3. It also feeds the rendering optimization
+of 2.5d.
+- *Sample:* diverse common public websites: news, search engines, encyclopedias,
+  development platforms, e-commerce, forums, institutional websites, blogs, scientific
+  content. Existing reference sites and the corpus in `docs/BENCHMARKS.md` and
+  `docs/m2/PHASE3_PLAN.md` are reused where appropriate, avoiding a bias towards
+  mask-heavy mathematical content.
+- *Collected:*
+  - share of documents containing masks;
+  - share of viewports and drawing bands intersecting masks, at representative scroll
+    positions;
+  - number, dimensions, types (MASK1, MASK2; glyph, effect, math) and spatial
+    distribution of masks;
+  - mask coverage relative to the viewport area;
+  - mask resource reuse;
+  - wire traffic and decoded resource memory, against the equivalent bitmap
+    representations;
+  - estimated benefit of document-level and band-level buffer selection.
+- *Method:* several viewport and band sizes are evaluated by server-side display-list
+  analysis first, before any physical benchmark. Recorded for reproducibility: URLs,
+  capture conditions (date, server version, Chromium version, colour scheme), viewport
+  dimensions, extraction settings and unsuccessful captures.
+- *Use:* the findings select representative physical benchmark workloads to evaluate
+  (1) the current DIB renderer, (2) document-level compatible-bitmap/DIB selection,
+  (3) band-level selection, (4) alternative approaches only if the measurements justify
+  them. The evaluation accounts for implementation complexity, additional memory, GDI
+  operations, colour consistency (DIB engine against driver levels at 16 bits, D-117),
+  scrolling behaviour and end-to-end rendering latency.
 
 ### 3.4: mathematical rendering (after 0.x-M3)
 

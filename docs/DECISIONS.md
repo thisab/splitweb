@@ -4072,3 +4072,21 @@ transfer to the screen costs 31.7 ms per 640×400 viewport, where the compatible
 copy is not measurable, and ordinary full repaints are 46 % slower than in 2.5e. The
 colour difference against the driver at 16 bits is not observable without screen
 read-back. 256 colours, a real mode change and Windows 95 remain open.
+
+**Amendment, 2026-12-09: accepted limitation.** The 16-bit functional validation of
+0.x-M2 is accepted. The 16-bit performance regression of ordinary rendering with the DIB
+band (full repaint +46 %, 56.1 to 82.1 ms; 300-row scroll +23 %, 35.2 to 43.2 ms, against
+2.5e) is accepted as a known, temporary limitation of this decision. The renderer is not
+changed at this stage.
+- Alternative considered: choosing the buffer adaptively now, per document or per drawing
+  band (compatible bitmap where a document or band has no masks, DIB band where it has).
+  Rejected for now for lack of evidence.
+- Rationale: the relative benefit of the compatible bitmap and of the DIB band depends on
+  how masks are distributed across real documents, viewports and drawing bands, which has
+  not been measured on a representative sample. Adaptive rendering is not assumed to be
+  faster, and it adds complexity, memory and GDI operations.
+- Follow-up: a workload characterization study, recorded and not started
+  (`docs/ROADMAP.md`, "Mask workload characterization"), will select the physical
+  benchmarks that decide between the options.
+- Remaining for 0.x-M2: physical validation at 256 colours, after the operator changes the
+  display and the run is explicitly authorized; then closure after review.

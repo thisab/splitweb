@@ -1800,3 +1800,7 @@ Not covered: a one-level colour difference between the DIB engine and the driver
 bits (D-117) cannot be seen, because compares use the shadow, which also goes through the
 band; it needs screen read-back or an observer. Still open: 256 colours (after the
 operator changes the display), a real mode change, Windows 95 and the 486.
+
+The 16-bit regression of ordinary rendering was accepted on 2026-12-09 as a known,
+temporary limitation of D-117. Optimization is deferred to the mask workload
+characterization (`docs/ROADMAP.md`, 0.x-M3); there are no new measurements here.

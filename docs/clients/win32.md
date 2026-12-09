@@ -573,7 +573,9 @@ With a DIB-section band, fills, text and images are drawn by GDI's DIB engine in
 the display driver. At 16 bits the two can map a colour to levels one apart (MASK_STUDY
 §14), so colours may differ by one level from builds before 0.x-M2. The TR run at 16 bits
 (2026-12-09) found full repaints 46 % slower than in 2.5e (`docs/BENCHMARKS.md`); a
-colour difference against the driver cannot be seen with shadow compares.
+colour difference against the driver cannot be seen with shadow compares. This regression
+is accepted as a known, temporary limitation (D-117, amendment, 2026-12-09); optimization
+is deferred to the mask workload characterization (`docs/ROADMAP.md`, 0.x-M3).
 
 ### Test mode
 
