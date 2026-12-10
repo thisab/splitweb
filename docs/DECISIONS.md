@@ -5004,6 +5004,8 @@ interface; the decoding status drawn without reentrancy and restored afterwards;
 categories accounted separately and without double counting; budget constants and caps
 unchanged; the client on protocol 0.4 only. The plan is
 `docs/c2/C2F-WIN32-INTEGRATION.md`.
+Implemented in C2f f1-f6 (0d80889, 1fe1e88, 6edcea9, 28d5523, 26c2b9f, 39647b0 and the f6
+commit); host validation passed; hardware validation pending (D).
 
 **Context.** The Win32 client implements protocol 0.3 against the frozen copy
 `libsplitweb/v03/`. C2f moves it to the 0.4 library and applies the image budget, the store
@@ -5038,3 +5040,39 @@ dual 0.3/0.4 client build; a C2f-only 0.4 replay peer; sending reports inside `W
 the session parameters and `HELLO` come from one computation, and keeps the production server
 at 0.3 until C2g. Each alternative either adds a resource class outside the accounts or
 temporary code without a validation benefit before C2g.
+
+## D-136 · 2026-12-09 · C2f implementation choices
+
+**Status.** Proposed with the C2f review.
+
+**Context.** The implementation of D-135 (C2f f1-f6) left several details open in the plan
+(`docs/c2/C2F-WIN32-INTEGRATION.md`). They are recorded here.
+
+**Decision.**
+- (a) The client's report queue holds 2 x `max_images` entries (the plan's §5.2 said
+  `max_images`).
+- (b) A held compressed mask whose pixels cannot be decoded in the current paint draws
+  nothing, like a mask that is not held (PROTOCOL.md §9.9.2).
+- (c) The metadata part of `mem_limit` includes a fixed 16 KiB slack.
+- (d) An empty `Codecs` setting in `[images]` means the tier "RAW only": no codec is offered
+  and no decoder workspace is reserved.
+- (i) A byte-identical copy of the 0.3 `gen_scenes.py` is kept in `client-win32/tests_v03/`
+  (with a README) for `tools/synthetic/server.py`, `gen_net.py` and
+  `server/tests/test_scroll.py` until C2g. `gen_net.py` moved from `make fixtures` to the
+  new target `make fixtures-net`, pending C2g.
+
+**Alternatives.** (a) A queue of `max_images` entries, dropping or merging codes. (b) Drawing
+the mask partially or a placeholder in its place. (c) No slack, or a proportional one. (d)
+Treating an empty value as "use the default codecs", or reserving the workspace regardless.
+(i) Porting the 0.3 servers and scripts to 0.4 inside C2f; changing the scenes of the 0.3
+tools; a dual build.
+
+**Rationale.**
+- (a) The bound has to cover the most one paint can produce, which is two codes per image
+  (`DECODE_FAILED` and `DECODE_NO_MEMORY`), so that nothing is dropped.
+- (b) Consistent with §9.9.2 and with the rule that a mask is never drawn partially.
+- (c) Covers small library allocations that are not modelled per block, so the limit never
+  binds before the store's accounts do (I1).
+- (d) A setting that lists no codec leaves no codec to offer, so no workspace is needed.
+- (i) Keeps the 0.3 synthetic server, `gen_net.py` and `test_scroll.py` working until C2g
+  without changing their scenes, the same pattern as `refclient/v03` and `libsplitweb/v03`.

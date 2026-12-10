@@ -258,8 +258,9 @@ int sww_navigate(const char *url)
 }
 
 /* Help, About (D-018, OWPL 1.0 section 2.2(d)): the version, Splitweb's MIT licence,
- * and the notice for the Open Watcom C runtime linked into this program. The notice
- * is one string so that it stays readable in the executable itself. */
+ * the notice for the Open Watcom C runtime linked into this program, and those of the
+ * image codecs (C2f): the IJG acknowledgement and the zlib notice. Each notice is one
+ * string so that it stays readable in the executable itself (tests/check_exe.py). */
 static const char about_notice[] =
     "This program contains portions of the Open Watcom C runtime library, linked "
     "unmodified. Those portions are not covered by the MIT License: they remain under "
@@ -271,6 +272,11 @@ static const char about_notice[] =
     "Open Watcom C/C++32 Run-Time system. Copyright (c) Open Watcom Contributors "
     "2002-2026. Portions Copyright (C) Sybase, Inc. 1988-2002.";
 
+static const char codec_notice[] =
+    "This software is based in part on the work of the Independent JPEG Group.\n\n"
+    "zlib 1.3.2 (inflate): Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler, "
+    "under the zlib License.";
+
 static void about(void)
 {
     static char t[1400];
@@ -279,6 +285,8 @@ static void about(void)
     lstrcatA(t, "Splitweb's own code: Copyright (c) 2026 Thiago Silva, released under the "
                 "MIT License (LICENSE.TXT).\n\n");
     lstrcatA(t, about_notice);
+    lstrcatA(t, "\n\n");
+    lstrcatA(t, codec_notice);
     MessageBoxA(G.frame, t, "About Splitweb", MB_OK | MB_ICONINFORMATION);
 }
 

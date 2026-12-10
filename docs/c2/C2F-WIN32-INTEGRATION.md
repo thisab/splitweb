@@ -1,7 +1,9 @@
 # C2f: Win32 client integration (architecture review and implementation plan)
 
 Status: proposed 2026-12-09; **accepted 2026-12-09** (D-135 F1–F8, with the implementation
-requirements recorded there). Implementation in progress (f1–f6). Decision record: D-135.
+requirements recorded there). Implemented in f1–f6 (`0d80889`, `1fe1e88`, `6edcea9`, `28d5523`,
+`26c2b9f`, `39647b0` and the f6 commit); host validation passed; hardware validation (D)
+pending; awaiting final review. Decision records: D-135, D-136.
 
 Inputs:
 - `docs/IMAGES.md` §2–§6, §4.5–§4.8, §8.2–§8.3 and the C2f row of §10;
@@ -425,3 +427,74 @@ None of this is done in C2f, and host results do not stand in for it:
   `VirtualAlloc` path unless D measures refusals.
 - **F8. `mem_limit`.** Computed as §4.3 from the parameters, so the store's accounts bind
   first for images (I1–I3); `allot_kib` stops being a profile constant.
+
+## 13. Implementation notes (f1-f6)
+
+What was built, per step (host only; no hardware run was done for C2f):
+
+- **f1** (`0d80889`, build fix `1fe1e88`): the client builds on the 0.4 library: `imgmem` sink
+  in bottom-up DIB layout, pre-pass in every paint, report queue, codec sources linked; no
+  OpenWatcom error files for the vendored sources.
+- **f2** (`6edcea9`): `caps.c`: automatic memory profile from physical memory P (below 12 MiB
+  profile 2, below 24 MiB profile 4, else 8; `-m` overrides); image budget A per IMAGES.md
+  §4.1-§4.6; `[images]` INI keys; `mem_limit` per D-135 F8.
+- **f3** (`28d5523`): decoded copies through the `imgmem` copy operations;
+  `IMAGE_DEFLATE`/`IMAGE_JPEG` offered as the budget tier allows (none when A = 0); swap
+  guard (before a copy of 1 MiB or more, `GlobalMemoryStatus` is read again and the copy is a
+  memory failure if `dwAvailPhys` - size < H); decoding feedback (wait cursor and, above 256
+  KiB decoded, "Decoding image WxH ..." drawn directly on the status strip, no message
+  dispatch, restored at paint end); decode and prepare durations logged.
+- **f4** (`26c2b9f`): portable `prepass.c` (`pp_begin`/`pp_end`/`pp_flush`); report queue;
+  placeholders for `IMAGE_PLACEHOLDER` records and local reasons with the PROTOCOL.md §9.10
+  texts, centred and repeated at document rows dest.y + top + k x 256 (top = 8 or less in a
+  short area; text left out when it does not fit); "placeholder server:<reason>" and
+  "placeholder local:<reason> (image N)" logged once per image or record and document, first
+  64 per document.
+- **f5** (`39647b0`): fixtures at 0.4, HELLO check, `imgstat` and `imgfail` script commands.
+- **f6**: Help, About gains the IJG acknowledgement and the zlib 1.3.2 (inflate) notice;
+  `tests/check_exe.py` requires both strings; the client version string is "0.4-A".
+
+Implementation choices beyond the plan's text:
+
+- (a) The report queue holds 2 x `max_images` entries, because one paint can queue
+  `DECODE_FAILED` and `DECODE_NO_MEMORY` for the same image (§5.2 said `max_images`).
+- (b) A held compressed mask whose pixels cannot be decoded in this paint draws nothing, like
+  a mask that is not held (§9.9.2).
+- (c) The metadata part of `mem_limit` includes a fixed 16 KiB slack.
+- (d) An empty `Codecs` setting means the tier "RAW only", with no workspace.
+- (e) The pre-pass lives in the portable module `prepass.c`, called by `draw_begin` and
+  `draw_end`, instead of `img_paint_begin`/`img_paint_end`.
+- (f) The placeholder text layout described under f4.
+- (g) `GetSysColor` (present in the Windows 3.x USER and the Windows 95 USER32) is imported
+  for the status-strip note.
+- (h) The HELLO is encoded by the portable `caps_hello`, shared by `net.c` and the host
+  check.
+- (i) A frozen copy of the 0.3 `gen_scenes.py` in `client-win32/tests_v03/` and the target
+  `make fixtures-net` (`gen_net.py` moved out of `make fixtures`), until C2g.
+- Choices (a), (b), (c), (d) and (i) are recorded in D-136.
+
+Host validation: `make check` ok (host tests caps 109/0, prepass 30/0, imgmem 556/0, hello 8
+HELLOs decoded by refclient 0.4 with 0 failures, dlname 36/0, cfgcheck 41/0, uitext 32/0,
+palcore 1222/0, pal 63/0, maskpx 3306/0, mask 1395/0; imports within the Windows 95 list;
+instructions within 486/387; five notices present). `make fixturecheck` (new): 17 fixtures
+on machines of 8, 16 and 64 MiB, 412637 checks, 0 failures. Executable 331,776 bytes (185,344
+at 0.3-B). `server/tests/test_scroll.py` passes with the frozen copy.
+
+Fixtures: S11.BIN (`http://scene.invalid/codecs`: DEFLATE images, a JPEG, DEFLATE masks, the
+four `IMAGE_PLACEHOLDER` reasons, an image never sent); script TI.TXT (in-memory: `imgstat`,
+`imgfail`, workloads, cycles); T1 and TR include S11. With A = 0 (for example an 8 MiB
+machine) a local fixture stream that registers an image stops at its first image, because the
+client declared `max_encoded` 0; a negotiating server sends placeholders instead.
+
+Mixed-version state: the 0.4 client and the 0.3 browsing and synthetic servers refuse each
+other at the preamble. Network runs of the 0.4 client wait for C2g.
+
+Pending:
+- hardware validation (phase D, separate authorization);
+- decode timing against `ping_interval`, which needs a 0.4 server;
+- a full description differential of the fixtures with the client's session parameters
+  (refclient against the libsplitweb describer): not done because `sw_describe` has no
+  parameterized session; the fixtures are checked by the reference decoder's verdict and by
+  `test_fixtures` (libsplitweb with the client's parameters);
+- the zlib and IJG texts in `NOTICE.TXT`, due at the first release with codecs (E),
+  unchanged in C2f.

@@ -64,6 +64,10 @@ the browsing server must be built from the same commit's protocol version. A cli
 another version is refused, and its status strip names both versions; the manual
 packages must be rebuilt whenever the protocol changes.
 
+The Win32 client from checkpoint C2f speaks protocol 0.4, while the synthetic and browsing
+servers still speak 0.3 until C2g: the 0.4 client cannot connect to them (both refuse at the
+preamble). Local fixture mode works. Network runs wait for C2g.
+
 To see that refusal, `tools/synthetic/other_version.py` runs the same synthetic server
 as another 0.x version; it refuses every client of the current version:
 
@@ -106,7 +110,31 @@ resolves to it), `port` its `--port`. `home` is optional: the page requested at 
 
 **Without a server** (local fixture mode): no `[network]` section, or `transport=none`;
 addresses are looked up in `[fixtures]`, which `make fixtures` writes together with the
-fixture files (`client-win32/build/fix/`).
+fixture files (`client-win32/build/fix/`). The network scripts that `make fixtures` used to
+write now come from `make fixtures-net`, which waits for C2g (they need a 0.4 server).
+
+**Image limits** (optional, `[images]`; IMAGES.md §4.6). The client computes the image
+budget from the machine's physical memory; each key can only lower the computed value (a
+larger value is ignored and logged):
+
+```ini
+[images]
+ImageBudgetKiB=4096
+DecodeReserveKiB=1024
+MaxEncodedKiB=512
+MaxDecodedKiB=2048
+Codecs=deflate,jpeg
+```
+
+- `ImageBudgetKiB`: upper bound of the image budget A.
+- `DecodeReserveKiB`: upper bound of the decode reserve R.
+- `MaxEncodedKiB`: upper bound of the largest encoded image accepted.
+- `MaxDecodedKiB`: upper bound of the largest decoded image accepted.
+- `Codecs`: the codecs offered, a list of `deflate` and/or `jpeg`; an empty value offers
+  none (RAW images only, no decoder workspace).
+
+When A is 0 (very little memory) the status strip adds "Insufficient memory for images." and
+every image is shown as a placeholder.
 
 **For the browsing server**: the same `[network]` keys, with its address and port. `home`
 may be a website address, for example `home=news.ycombinator.com`.

@@ -20,8 +20,9 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 > - The browsing server loads real websites, and the Windows client browses them over a
 >   LAN. This has been tested on physical Windows 98 machines (protocol 0.3).
 > - Protocol 0.4 (JPEG and DEFLATE images, a two-level image cache) is implemented and
->   validated on the host in the portable library only. The Windows client and the
->   servers do not use it yet.
+>   validated on the host in the portable library. The Windows client uses it since C2f
+>   (host-validated only; hardware validation and network runs are pending); the servers
+>   do not use it yet (C2g).
 > - Connections are not encrypted or authenticated (see "Security"). Use Splitweb only
 >   on an isolated test network.
 > - No binary release exists. The public release waits for checkpoint E (protocol 0.4);
@@ -29,16 +30,16 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 
 ## Project status at a glance
 
-The project is in a mixed-version state: the Win32 client and the servers speak protocol
-0.3, while the protocol document, the vectors, the Python reference and libsplitweb are at
-0.4 (`docs/PROTOCOL.md`, "0.4 implementation status"). The four categories below are kept
+The project is in a mixed-version state: the servers speak protocol 0.3, while the Win32
+client (since C2f), the protocol document, the vectors, the Python reference and libsplitweb
+are at 0.4 (`docs/PROTOCOL.md`, "0.4 implementation status"). The four categories below are kept
 separate on purpose.
 
 | Category | What | Evidence |
 |---|---|---|
-| **1. Implemented and physically validated** | The Win32 client with protocol 0.3 (it links the frozen copy `libsplitweb/v03`) and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator | Runs on real Windows 98 machines; see "Tested hardware" |
-| **2. Implemented and host-validated** | libsplitweb with protocol 0.4: wire decoding and session checks (C2b), vendored zlib and libjpeg decoders (C2c), codec adapters with workspace accounting (C2d), image store, L1 cache and paint API (C2e) | Host tests only; C2b to C2e accepted |
-| **3. Protocol 0.4, awaiting integration** | Win32 integration (C2f, plan proposed, not implemented) and server codec choice and encoding policy (C2g, not started) | JPEG and DEFLATE images do **not** work end to end and are in no binary |
+| **1. Implemented and physically validated** | The Win32 client 0.3 (frozen executable; it linked `libsplitweb/v03`) and the browsing server, protocol 0.3: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator | Runs on real Windows 98 machines; see "Tested hardware" |
+| **2. Implemented and host-validated** | libsplitweb with protocol 0.4: wire decoding and session checks (C2b), vendored zlib and libjpeg decoders (C2c), codec adapters with workspace accounting (C2d), image store, L1 cache and paint API (C2e); the Win32 client on protocol 0.4 (C2f, client 0.4-A): DEFLATE and JPEG decoding, image budget from the machine's memory, placeholders, reports | Host tests only; C2b to C2e accepted, C2f awaiting review |
+| **3. Protocol 0.4, awaiting integration** | Hardware validation of the 0.4 client (D, not authorized yet) and server codec choice and encoding policy (C2g, not started) | JPEG and DEFLATE images do **not** work end to end, the 0.4 client cannot connect to the 0.3 servers, and nothing is in a binary release |
 | **4. Future directions** | JPEG fidelity study on real photographs, incremental decoding (only after measurements), MMX drawing, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
@@ -90,14 +91,14 @@ While the major version is 0:
 
 Every protocol change starts in `docs/PROTOCOL.md` and the vectors in `protocol/vectors/`,
 and only then goes into code. Frozen 0.3 copies (`refclient/v03`, `protocol/vectors-0.3`,
-`libsplitweb/v03`) are used by the servers, `tools/synthetic` and the Win32 client until
+`libsplitweb/v03`) are used by the servers and `tools/synthetic` until
 checkpoint C2 completes; they are then removed. Native clients share the portable C89
 library `libsplitweb` ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 
 ### Images: encoded and decoded caches (protocol 0.4 design)
 
 This is the design of [`docs/IMAGES.md`](docs/IMAGES.md). The client side is implemented
-and host-validated in libsplitweb; the server side and the Win32 client are not.
+and host-validated in libsplitweb and in the Win32 client (not on hardware); the server side is not implemented.
 - **L2, encoded resources.** Images arrive as RAW, DEFLATE or JPEG data. The server
   manages the encoded resources exactly, within the client's advertised budget, and never
   frees what a paintable document needs.
@@ -114,7 +115,7 @@ and host-validated in libsplitweb; the server side and the Win32 client are not.
 - **Codecs.** JPEG (IJG libjpeg 9f decompression subset) for suitable colour images,
   DEFLATE (zlib 1.3.2 inflate subset) for lossless resources such as masks and icons, and
   RAW when compression does not help. The codecs are vendored in `third_party/` and linked
-  into libsplitweb only; the Win32 client does not link them yet.
+  into libsplitweb and, since C2f, the Win32 client.
 
 ### Memory management principles
 
@@ -186,8 +187,8 @@ uses about 300 to 600 MB.
 
 ## 2. Implemented and host-validated (libsplitweb, protocol 0.4)
 
-Host-validated only; none of this has run on a physical machine and none is in the Win32
-client.
+Host-validated only; none of this has run on a physical machine. The Win32 client links it since
+C2f (see section 3).
 
 | Checkpoint | Content | Status |
 |---|---|---|
@@ -207,8 +208,9 @@ real-photograph study. Checkpoint C2b has its own record in
 ## 3. Protocol 0.4 awaiting Win32 and server integration
 
 - **C2f, Win32 integration:** budget computation, paint pre-pass, placeholder drawing, a
-  swap guard. The plan is proposed and not implemented
-  ([`docs/c2/C2F-WIN32-INTEGRATION.md`](docs/c2/C2F-WIN32-INTEGRATION.md), D-135 proposed).
+  swap guard. Implemented and host-validated (`make check`, `make fixturecheck`); awaiting
+  review; hardware validation and network runs are pending
+  ([`docs/c2/C2F-WIN32-INTEGRATION.md`](docs/c2/C2F-WIN32-INTEGRATION.md), D-135, D-136).
 - **C2g, server:** codec choice, JPEG quality steps, the planner that keeps encoded
   resources within the client's budget, and image placeholders. Not started.
 - Later phases: placeholders in the reference client (C2h), further differential tests and
@@ -216,9 +218,10 @@ real-photograph study. Checkpoint C2b has its own record in
   checkpoints D (integration and physical test preparation) and E (physical validation,
   package and release).
 
-Until these are done, **JPEG and DEFLATE images are not available end to end**, the Win32
-client and the servers send and expect protocol 0.3, and no released binary contains
-them. A 0.3 client and a 0.4 server (or the reverse) refuse each other at the preamble.
+Until these are done, **JPEG and DEFLATE images are not available end to end**, the servers
+send and expect protocol 0.3, and no released binary contains them. The 0.4 Win32 client and
+the 0.3 servers refuse each other at the preamble; the client runs local fixtures only until
+C2g.
 
 ## 4. Future research directions
 
@@ -337,7 +340,7 @@ compiler emitted; it is not a test on a 486.
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | client architecture and libsplitweb |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | the normative protocol (0.4) |
 | [`docs/IMAGES.md`](docs/IMAGES.md) | two-level cache, memory budget, codecs and encoding policy |
-| [`docs/c2/`](docs/c2/) | checkpoint C2 plans: [reference tracking](docs/c2/C2B-REFERENCE-TRACKING.md), [codec integration](docs/c2/C2D-CODEC-INTEGRATION.md), [image store](docs/c2/C2E-IMAGE-STORE.md), [Win32 integration](docs/c2/C2F-WIN32-INTEGRATION.md) (proposed plan) |
+| [`docs/c2/`](docs/c2/) | checkpoint C2 plans: [reference tracking](docs/c2/C2B-REFERENCE-TRACKING.md), [codec integration](docs/c2/C2D-CODEC-INTEGRATION.md), [image store](docs/c2/C2E-IMAGE-STORE.md), [Win32 integration](docs/c2/C2F-WIN32-INTEGRATION.md) (implemented, awaiting review) |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | transport security |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | measurements and physical test results |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | milestones, status and what comes next |
@@ -363,7 +366,7 @@ compiler emitted; it is not a test on a 486.
 Splitweb is released under the [MIT License](LICENSE). It uses only open-source
 dependencies, listed with their licenses in [`THIRD_PARTY.md`](THIRD_PARTY.md). The
 vendored zlib (Zlib license) and libjpeg (IJG license) subsets are linked into libsplitweb
-and its tests; they are not yet in the Windows client.
+and its tests and, since C2f, into the Windows client.
 
 Windows binaries of the client contain the unmodified Open Watcom C runtime, which remains
 under the Sybase Open Watcom Public License 1.0; its source is available at the pinned upstream

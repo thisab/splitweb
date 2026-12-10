@@ -31,6 +31,9 @@ NOTICES = {
     "OWPL notice": b"they remain under the Sybase Open Watcom Public License version 1.0",
     "pinned source URL": b"https://github.com/open-watcom/open-watcom-v2/tree/"
                          b"863c45c6e5a507a5466c38fbbb7cf1171b23c5f8",
+    # the image codecs linked since C2f (src/main.c, Help, About)
+    "IJG acknowledgement": b"This software is based in part on the work of the Independent JPEG Group.",
+    "zlib notice": b"zlib 1.3.2 (inflate): Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler",
 }
 
 ALLOWED_DLLS = {"KERNEL32.DLL", "USER32.DLL", "GDI32.DLL"}
@@ -238,7 +241,7 @@ def main():
         print("FAIL: notices missing:", ", ".join(missing))
         ok = False
     else:
-        print("notices: runtime copyright, OWPL notice and pinned source URL present")
+        print("notices: " + ", ".join(NOTICES) + " present")
     print("RESULT:", "ok" if ok else "FAILED")
     return 0 if ok else 1
 

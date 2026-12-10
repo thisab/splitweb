@@ -1,6 +1,6 @@
 # Client profile: Win32 (Windows 95, 98 and ME)
 
-This profile describes how the native client in `client-win32/` implements protocol 0.3
+This profile describes how the native client in `client-win32/` implements protocol 0.4
 (`docs/PROTOCOL.md`) on Windows 95, 98 and ME. It is not normative for other clients: the
 protocol never depends on anything here. Statements marked **to verify** have not yet been
 checked on the original Windows 95 release. Each one has a fallback, and the client must
@@ -19,9 +19,10 @@ work with the fallback alone.
   `setsockopt`. The keepalive (§10.1) uses `SetTimer`.
 - Configuration: `SPLITWEB.INI` next to the executable, or `-i FILE`
   (`GetPrivateProfileString`): `[fixtures]` for local fixture mode, `[network]` for
-  network mode, also edited with Settings, Connection (below). Memory budgets come from the profile chosen with `-m 2|4|8`;
-  INI settings for them, and defaults scaled to `GlobalMemoryStatus`, are planned with
-  2.5d.
+  network mode, also edited with Settings, Connection (below). The memory profile is chosen automatically
+  from the physical memory P reported by `GlobalMemoryStatus` (below 12 MiB profile 2, below
+  24 MiB profile 4, otherwise profile 8); `-m 2|4|8` overrides it. The `[images]` section
+  can lower the image limits (see `docs/RUNNING.md` §3).
 - Structure: the client is the platform backend of `docs/ARCHITECTURE.md`. Protocol
   decoding, the display tree and resource accounting are in `libsplitweb`. Encryption is
   in the secure transport layer, between Winsock and the library. The client never
@@ -34,7 +35,9 @@ work with the fallback alone.
   file and its handling are specified with the secure channel (`docs/SECURITY.md` §4).
 - No DLLs beyond those of a clean Windows 95 install. The OpenWatcom runtime is linked
   statically. The notice required by its license is in Help, About (from client 0.3-B; the
-  0.3-M2 executable has none) and, in binary releases, in `NOTICE.TXT` and `OWPL.TXT`
+  0.3-M2 executable has none; since client 0.4-A it also carries the IJG acknowledgement
+  "This software is based in part on the work of the Independent JPEG Group." and the zlib
+  1.3.2 (inflate) notice) and, in binary releases, in `NOTICE.TXT` and `OWPL.TXT`
   (D-018, D-132).
 
 ## Capabilities sent in HELLO
@@ -45,12 +48,35 @@ work with the fallback alone.
 | PIXEL_FORMATS | phase B (D-086): `[PAL8]` under the 2 MiB profile or at 8 bits or fewer, `[RGB555]` otherwise. Planned: 24 or 32 → `[RGB888, RGB555]`; 4 or fewer → `[PAL8]` with a 16-entry palette |
 | PALETTE | only for PAL8: the realized identity palette on a 256-colour palette display (D-108, below); otherwise the stand-in palette (D-079) |
 | CHARSETS | `[windows-1252]`; planned, `[windows-1252, cp437]` if an OEM font is declared |
-| LIMITS | phase B: `max_message`, `image_cache` and `document_budget` of the memory profile. Planned: from the INI file, with defaults scaled to `GlobalMemoryStatus` |
+| LIMITS | from the budget computation of IMAGES.md §4: `image_budget` A, `decode_reserve` R, `max_encoded`, `max_decoded`, `max_images`, `document_budget` and `max_message`, from the memory profile and the machine's memory; `[images]` keys can only lower them |
 | FONT | one entry per usable face (below) |
 | PEER_INFO | `"splitweb-win32 <version>"`, platform `"windows-95"`, `"windows-98"` or `"windows-me"` from `GetVersionEx` |
-| FEATURES | phase B: STICKY_LAYERS, IMAGE_STRETCH. Planned: IMPLICIT_ADVANCES once the client has advance tables (2.5d); SEMANTIC_TEXT once text selection exists; DEGRADED_TEXT only if the user chooses it in the INI file (off by default) |
+| FEATURES | STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION, the mask features below, and IMAGE_DEFLATE and IMAGE_JPEG as the budget tier allows (none when A = 0 or `Codecs` is empty). Planned: IMPLICIT_ADVANCES once the client has advance tables (2.5d); SEMANTIC_TEXT once text selection exists; DEGRADED_TEXT only if the user chooses it in the INI file (off by default) |
 
 The client defines no platform-specific TLVs or messages.
+
+### Images (protocol 0.4)
+
+Statements here are host-validated only; hardware validation is pending (**to verify**).
+
+- Storage: images (encoded, RAW and decoded) are plain heap blocks of the client's private
+  heap in bottom-up DIB layout, charged through the session's accounting allocator; decoded
+  copies are the L1 cache; there is no GDI object per image.
+- Budget: A, R and the per-image limits come from P per IMAGES.md §4.1-§4.6. When A = 0 the
+  status strip adds "Insufficient memory for images." and every image is a placeholder.
+- Codecs: IMAGE_DEFLATE and IMAGE_JPEG are offered as the budget tier allows. An empty
+  `Codecs` setting offers none (RAW only, no workspace).
+- Pre-pass: every paint runs the image pre-pass; the reports it produces go to a queue of
+  2 x `max_images` entries, sent from the message loop and flushed before every feed.
+- Swap guard: before a decoded copy of 1 MiB or more, `GlobalMemoryStatus` is read again and
+  the copy is a memory failure if `dwAvailPhys` minus its size would fall below the headroom.
+- Decoding feedback: wait cursor and, above 256 KiB decoded, "Decoding image WxH ..." drawn
+  directly on the status strip (no message dispatch), restored at the end of the paint.
+  Decode and prepare durations are logged.
+- Placeholders: drawn for `IMAGE_PLACEHOLDER` records and for local reasons, with the
+  PROTOCOL.md §9.10 texts centred and repeated every 256 document rows; the text is left out
+  when it does not fit.
+- Decode timings on the Pentium 233 and on a 486 are not measured (**to verify**).
 
 ### Charset
 
@@ -399,7 +425,7 @@ next navigation reconnects.
 
 In network mode every address goes to the server: Enter and Go send `NAVIGATE`, a click
 on a link sends `CLICK`, Back sends `BACK`, and the address bar shows the URL the server
-announces. The client speaks protocol 0.3 only: it sends its preamble and `HELLO` at once (§6.4,
+announces. The client speaks protocol 0.4 only (from C2f; the 0.3 browsing and synthetic servers refuse it at the preamble until C2g): it sends its preamble and `HELLO` at once (§6.4,
 D-114), listing STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS and SCROLL_POSITION. The navigation controls are
 part of every session: Forward and Reload are enabled once a
 document has arrived and send `FORWARD` and `RELOAD`; Stop is enabled while a request has
