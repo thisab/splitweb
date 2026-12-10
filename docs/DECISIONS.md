@@ -4991,3 +4991,42 @@ only where it would starve an image.
   palette rule stricter, never weaker. No wire format, protocol version or vector changes.
   Alternative not taken: a palette required whenever JPEG can be enabled, which would burden
   RGB-only clients.
+
+## D-135 · 2026-12-09 · Win32 client integration of protocol 0.4 (C2f)
+
+**Status.** Proposed 2026-12-09, awaiting review. Planning only; nothing is implemented. The
+plan is `docs/c2/C2F-WIN32-INTEGRATION.md`.
+
+**Context.** The Win32 client implements protocol 0.3 against the frozen copy
+`libsplitweb/v03/`. C2f moves it to the 0.4 library and applies the image budget, the store
+and the codecs (IMAGES.md §4–§6, §8). The client creates its session before building `HELLO`
+and writes the offered features into the live decoder; 0.4 needs the palette and the offered
+features and pixel formats at `sw_session_init` (D-134 E7 and its correction).
+
+**Decision (proposed).**
+- The capabilities (profile, budget, codecs, pixel format, palette, features) are computed
+  once per connection before the session and used both for the session parameters and for
+  `HELLO`.
+- F1: images (encoded, RAW and decoded) are plain heap blocks in bottom-up DIB layout from the
+  client's private heap, through the session's accounting allocator; no GDI object per image.
+- F2: the client offers exactly the one pixel format it offers in 0.3 (PAL8 on palette displays
+  or profile 2, else RGB555), declared in `offered_formats`.
+- F3: from the first C2f step until C2g the client is 0.4-only, validated on the host and with
+  0.4 fixtures; the 0.3 executable and package are kept unchanged; no dual build.
+- F4: physical network runs of the 0.4 client wait for C2g's 0.4 synthetic server.
+- F5: image reports are drained at the end of every paint into a bounded client queue, sent
+  from the message loop and flushed before every feed.
+- F6: decoding feedback draws the status strip directly, without message dispatch.
+- F7: `HeapAlloc` for every image block; `VirtualAlloc` only if D measures refusals.
+- F8: the library's `mem_limit` is computed from the parameters (metadata, documents, A,
+  W_max), so the store's accounts bind first for images.
+
+**Alternatives.** A DIB section per decoded copy; offering RGB888 on true-colour displays; a
+dual 0.3/0.4 client build; a C2f-only 0.4 replay peer; sending reports inside `WM_PAINT`;
+`SetWindowText` for the decoding status; a `VirtualAlloc` path for large blocks now; keeping
+`allot_kib` as a profile constant.
+
+**Rationale.** Keeps the renderer, the palette handling and the GDI footprint of 0.3, makes
+the session parameters and `HELLO` come from one computation, and keeps the production server
+at 0.3 until C2g. Each alternative either adds a resource class outside the accounts or
+temporary code without a validation benefit before C2g.
