@@ -1,0 +1,304 @@
+"""Image candidates for protocol 0.4 (C2g g1): the server encoding policy of docs/IMAGES.md §11
+(sections 1-3) and the per-form eligibility of D-137 (U2).
+
+Pure functions of their inputs: no session state, no sockets, no Chromium. The pressure rule
+and the planner (§11.4-§11.5) are in `imgplan`. The candidate store, the capture limits and the
+execution context belong to the session integration (C2g g3; docs/c2/C2G-SERVER-MIGRATION.md
+§12, U6-U7).
+
+Inputs:
+- a pixel image: an 8-bit RGB Pillow image (the screenshot crop, kept at full 8-bit fidelity:
+  JPEG is encoded from it, never from the session format);
+- a mask: its packed bytes in MASK1 or MASK2 (PROTOCOL.md §9.9.1), rows top first.
+
+Forms (PROTOCOL.md §4.4-§4.6):
+- RAW: the exact session-format bytes (always);
+- L: one zlib stream of those bytes, level 6 (feature 11);
+- J: baseline JPEG of the RGB source, 4:2:0 at q(S), greyscale when R = G = B everywhere
+  (feature 12; pixel images only; width <= 4096; height <= 65 500, D-133 I2); checked with the
+  §4.6.1 walker and dropped if it fails;
+- M: for masks, one zlib stream at level 9 (feature 11). Masks are never JPEG.
+"""
+import io
+import time
+import zlib
+from dataclasses import dataclass, field
+
+from .ref04 import IMG, P
+
+RAW, DEFLATE, JPEG = IMG.RAW, IMG.DEFLATE, IMG.JPEG
+PAL8, RGB555, RGB565, RGB888, MASK1, MASK2 = P.PAL8, P.RGB555, P.RGB565, P.RGB888, P.MASK1, P.MASK2
+PIXEL_FORMATS = (PAL8, RGB555, RGB565, RGB888)
+MASK_FORMATS = (MASK1, MASK2)
+
+JPEG_MAX_WIDTH = IMG.JPEG_MAX_WIDTH      # §4.4
+JPEG_MAX_HEIGHT = 65500                  # D-133 I2: decoder restriction, not a protocol limit
+L_LEVEL, M_LEVEL = 6, 9                  # IMAGES.md §11.1, §11.2
+# q(S): the largest decoded size of each step (inclusive) and its quality; above: the low step
+Q_STEPS = ((64 * 1024, 85), (256 * 1024, 70), (512 * 1024, 50), (1024 * 1024, 30))
+Q_LOW_DEFAULT, Q_LOW_RANGE = 18, (15, 20)
+K_DEFAULT, K_PAL8 = 2, 4                 # §11.3: L if L <= k x J
+# Pillow's subsampling argument for each mode (the policy uses 4:2:0; the others are for tests
+# and the fidelity study)
+SUBSAMPLING = {"4:4:4": 0, "4:2:2": 1, "4:2:0": 2}
+
+
+class EncodeError(Exception):
+    """Bad input to the encoder (a caller error, never a property of the pixels)."""
+
+
+def stride(width, fmt):
+    return P.image_stride(width, fmt)
+
+
+def decoded_size(width, height, fmt):
+    return stride(width, fmt) * height
+
+
+def quality(s, q_low=Q_LOW_DEFAULT):
+    """q(S), IMAGES.md §11.2."""
+    for top, q in Q_STEPS:
+        if s <= top:
+            return q
+    return q_low
+
+
+def saves(size, s):
+    """True when a form of `size` bytes saves at least 10 % of S (IMAGES.md §11.3)."""
+    return size * 10 <= s * 9
+
+
+@dataclass(frozen=True)
+class Policy:
+    """What the session fixes at HELLO: the session format, its palette (PAL8), the enabled
+    codecs (features 11 and 12) and the low quality step."""
+    fmt: int
+    palette: tuple = ()
+    deflate: bool = False
+    jpeg: bool = False
+    q_low: int = Q_LOW_DEFAULT
+
+    def __post_init__(self):
+        if self.fmt not in PIXEL_FORMATS:
+            raise EncodeError(f"session format {self.fmt} is not a pixel format")
+        if self.fmt == PAL8 and not self.palette:
+            raise EncodeError("PAL8 needs the session palette")
+        if not Q_LOW_RANGE[0] <= self.q_low <= Q_LOW_RANGE[1]:
+            raise EncodeError(f"low quality step {self.q_low} outside {Q_LOW_RANGE}")
+
+    @property
+    def k(self):
+        return K_PAL8 if self.fmt == PAL8 else K_DEFAULT
+
+
+@dataclass(frozen=True)
+class Limits:
+    """The per-image limits of LIMITS (PROTOCOL.md §5.6) that decide eligibility."""
+    max_encoded: int
+    max_decoded: int
+
+
+@dataclass
+class Candidate:
+    """The forms of one image for one session format. `forms` maps a codec to its bytes; RAW is
+    always present. `s` is decoded_size (stride x height in the image's format)."""
+    kind: str                       # "pixel" or "mask"
+    width: int
+    height: int
+    fmt: int
+    s: int
+    forms: dict
+    k: int = K_DEFAULT
+    q: int = 0                      # J's quality, 0 when no J was attempted
+    grey: bool = False              # J is greyscale (Nf = 1)
+    j_note: str = ""                # why there is no J ("" when there is one or none was due)
+    encode_ms: float = 0.0
+    record: dict = field(default_factory=dict)
+
+    @property
+    def decoded_cost(self):
+        return 64 + self.s
+
+    def size(self, codec):
+        return len(self.forms[codec])
+
+    def eligible(self, limits):
+        """{codec: encoded_size} of the forms the client accepts (D-137 U2; PROTOCOL.md
+        §9.4.2): every form within max_encoded; DEFLATE and JPEG also need decoded_cost <=
+        max_decoded."""
+        out = {}
+        for codec, data in self.forms.items():
+            if len(data) > limits.max_encoded:
+                continue
+            if codec != RAW and self.decoded_cost > limits.max_decoded:
+                continue
+            out[codec] = len(data)
+        return out
+
+    def preferred(self, limits):
+        """The preferred form (IMAGES.md §11.3), or None when no form is eligible (TOO_LARGE)."""
+        el = self.eligible(limits)
+        if not el:
+            return None
+        if self.kind == "mask":
+            first = DEFLATE if DEFLATE in el else None
+        elif DEFLATE in el and JPEG in el:
+            first = DEFLATE if el[DEFLATE] <= self.k * el[JPEG] else JPEG
+        elif DEFLATE in el:
+            first = DEFLATE
+        elif JPEG in el:
+            first = JPEG
+        else:
+            first = None
+        if first is None:
+            return RAW
+        if not saves(el[first], self.s) and RAW in el:
+            return RAW
+        return first
+
+    def pressure_form(self, limits):
+        """The form under the pressure rule (IMAGES.md §11.4): an image with an eligible J
+        switches to the smaller of L and J; masks and images without J keep their preference.
+        The switch never moves to a form larger than the preferred one (that happens only when
+        the preference is RAW and every codec form is larger, as for tiny images); ties keep the
+        preference, then prefer L."""
+        pref = self.preferred(limits)
+        if pref is None or self.kind == "mask":
+            return pref
+        el = self.eligible(limits)
+        if JPEG not in el:
+            return pref
+        best = pref
+        for codec in (DEFLATE, JPEG):
+            if codec in el and el[codec] < el[best]:
+                best = codec
+        return best
+
+
+def pack(img, fmt, palette=()):
+    """The bytes of an 8-bit RGB Pillow image in a pixel format (PROTOCOL.md §4.2): rows top to
+    bottom, padded to 4 bytes. PAL8: the nearest palette entry by squared distance, the first on
+    ties (the same rule as `swcore.session.encode_pixels` and `browsing.convert.pack`)."""
+    import numpy as np
+    if img.mode != "RGB":
+        raise EncodeError(f"pixel source must be mode RGB, not {img.mode}")
+    w, h = img.size
+    a = np.asarray(img, dtype=np.int32)
+    if fmt == PAL8:
+        flat = a.reshape(-1, 3)
+        uniq, inv = np.unique(flat, axis=0, return_inverse=True)
+        pal = np.asarray(palette, dtype=np.int32).reshape(-1, 3)
+        best = np.empty(len(uniq), dtype=np.uint8)
+        for i in range(0, len(uniq), 4096):
+            d = ((uniq[i:i + 4096, None, :] - pal[None, :, :]) ** 2).sum(axis=2)
+            best[i:i + 4096] = d.argmin(axis=1)
+        rows = best[inv.reshape(-1)].reshape(h, w)
+    elif fmt in (RGB555, RGB565):
+        r, g, b = a[..., 0], a[..., 1], a[..., 2]
+        if fmt == RGB555:
+            v = (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)
+        else:
+            v = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)
+        rows = v.astype("<u2").view(np.uint8).reshape(h, w * 2)
+    elif fmt == RGB888:
+        rows = a.astype(np.uint8)[..., ::-1].reshape(h, w * 3)
+    else:
+        raise EncodeError(f"format {fmt} is not a pixel format")
+    pad = stride(w, fmt) - rows.shape[1]
+    if pad:
+        rows = np.concatenate([rows, np.zeros((h, pad), dtype=np.uint8)], axis=1)
+    return np.ascontiguousarray(rows).tobytes()
+
+
+def achromatic(img):
+    """True when R = G = B in every pixel (D-133: greyscale JPEG)."""
+    import numpy as np
+    a = np.asarray(img)
+    return bool((a[..., 0] == a[..., 1]).all() and (a[..., 1] == a[..., 2]).all())
+
+
+def encode_jpeg(img, q, mode="4:2:0", grey=False):
+    """Baseline sequential JPEG of an RGB image (PROTOCOL.md §4.6.1): Huffman, 8-bit, no
+    progressive or optimized coding, no restart interval, no EXIF or ICC data. `grey` encodes
+    one component (Nf = 1) from the R channel, which equals G and B in an achromatic image."""
+    out = io.BytesIO()
+    if grey:
+        img.getchannel("R").save(out, format="JPEG", quality=q, optimize=False,
+                                 progressive=False)
+    else:
+        img.save(out, format="JPEG", quality=q, subsampling=SUBSAMPLING[mode],
+                 optimize=False, progressive=False)
+    return out.getvalue()
+
+
+def jpeg_problems(data, width, height):
+    """The §4.6.1 structure problems of a JPEG stream (empty when it conforms)."""
+    summary, problems = IMG.jpeg_structure(data, width, height)
+    if summary is None and not problems:
+        problems = ["JPEG structure not recognised"]
+    return problems
+
+
+def pixel_candidate(img, policy):
+    """The candidate forms of a pixel image for the session (IMAGES.md §11.2)."""
+    t0 = time.perf_counter()
+    if img.mode != "RGB":
+        raise EncodeError(f"pixel source must be mode RGB, not {img.mode}")
+    w, h = img.size
+    if w < 1 or h < 1:
+        raise EncodeError("empty image")
+    fmt = policy.fmt
+    raw = pack(img, fmt, policy.palette)
+    s = len(raw)
+    assert s == decoded_size(w, h, fmt)
+    forms = {RAW: raw}
+    if policy.deflate:
+        forms[DEFLATE] = zlib.compress(raw, L_LEVEL)
+    q, grey, note = 0, False, ""
+    if policy.jpeg:
+        if w > JPEG_MAX_WIDTH:
+            note = f"width {w} above {JPEG_MAX_WIDTH}"
+        elif h > JPEG_MAX_HEIGHT:
+            note = f"height {h} above {JPEG_MAX_HEIGHT} (D-133 I2)"
+        else:
+            q, grey = quality(s, policy.q_low), achromatic(img)
+            j = encode_jpeg(img, q, grey=grey)
+            bad = jpeg_problems(j, w, h)
+            if bad:
+                note = "J dropped: " + "; ".join(bad)
+            elif len(j) < IMG.JPEG_MIN_SIZE:
+                note = f"J dropped: {len(j)} bytes below {IMG.JPEG_MIN_SIZE}"
+            else:
+                forms[JPEG] = j
+    c = Candidate("pixel", w, h, fmt, s, forms, k=policy.k, q=q, grey=grey, j_note=note)
+    c.encode_ms = (time.perf_counter() - t0) * 1000
+    return c
+
+
+def mask_candidate(width, height, fmt, data, policy):
+    """The candidate forms of a coverage mask (IMAGES.md §11.1): RAW, and M (DEFLATE level 9)
+    when DEFLATE is enabled. Never JPEG."""
+    t0 = time.perf_counter()
+    if fmt not in MASK_FORMATS:
+        raise EncodeError(f"format {fmt} is not a mask format")
+    if width < 1 or height < 1:
+        raise EncodeError("empty mask")
+    data = bytes(data)
+    if len(data) != decoded_size(width, height, fmt):
+        raise EncodeError(f"mask of {len(data)} bytes, expected {decoded_size(width, height, fmt)}")
+    forms = {RAW: data}
+    if policy.deflate:
+        forms[DEFLATE] = zlib.compress(data, M_LEVEL)
+    c = Candidate("mask", width, height, fmt, len(data), forms)
+    c.encode_ms = (time.perf_counter() - t0) * 1000
+    return c
+
+
+def record(c, limits, chosen=None, reason=""):
+    """The per-image record (C2g plan §5.4; logged by the session in g3)."""
+    return {"kind": c.kind, "w": c.width, "h": c.height, "fmt": c.fmt, "s": c.s,
+            "raw": c.s, "l": len(c.forms[DEFLATE]) if DEFLATE in c.forms else None,
+            "j": len(c.forms[JPEG]) if JPEG in c.forms else None,
+            "q": c.q, "sampling": ("grey" if c.grey else "4:2:0") if JPEG in c.forms else "",
+            "j_note": c.j_note, "preferred": c.preferred(limits), "chosen": chosen,
+            "reason": reason, "encode_ms": round(c.encode_ms, 3)}
