@@ -1,7 +1,7 @@
 # C2f: Win32 client integration (architecture review and implementation plan)
 
-Status: **proposed 2026-12-09, awaiting review.** Planning only: nothing here is implemented.
-Decision record: D-135 (proposed).
+Status: proposed 2026-12-09; **accepted 2026-12-09** (D-135 F1–F8, with the implementation
+requirements recorded there). Implementation in progress (f1–f6). Decision record: D-135.
 
 Inputs:
 - `docs/IMAGES.md` §2–§6, §4.5–§4.8, §8.2–§8.3 and the C2f row of §10;

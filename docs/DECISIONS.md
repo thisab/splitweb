@@ -4994,8 +4994,16 @@ only where it would starve an image.
 
 ## D-135 · 2026-12-09 · Win32 client integration of protocol 0.4 (C2f)
 
-**Status.** Proposed 2026-12-09, awaiting review. Planning only; nothing is implemented. The
-plan is `docs/c2/C2F-WIN32-INTEGRATION.md`.
+**Status.** Proposed 2026-12-09; F1–F8 accepted 2026-12-09 with these implementation
+requirements: no persistent GDI object per cached image, and direct access to decoded rows;
+the offered features, pixel format and palette computed before the session and used for both
+it and `HELLO`, with `offered_formats` explicit; reports collected right after
+`sw_paint_end`, in a queue bounded by the most one paint can produce, sent through the
+existing non-blocking output with backpressure, never silently dropped and never blocking the
+interface; the decoding status drawn without reentrancy and restored afterwards; the memory
+categories accounted separately and without double counting; budget constants and caps
+unchanged; the client on protocol 0.4 only. The plan is
+`docs/c2/C2F-WIN32-INTEGRATION.md`.
 
 **Context.** The Win32 client implements protocol 0.3 against the frozen copy
 `libsplitweb/v03/`. C2f moves it to the 0.4 library and applies the image budget, the store
