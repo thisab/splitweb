@@ -235,8 +235,14 @@ static int session_new(sw_u16 viewport_width)
     p.dec.viewport_width = viewport_width;
     p.fonts = G.hello;
     p.fonts_len = G.hello_len;
-    memset(&G.img, 0, sizeof(G.img));
+    {
+        unsigned long forced = G.img.fail_next;     /* imgfail before a go applies to its session */
+        memset(&G.img, 0, sizeof(G.img));
+        G.img.fail_next = forced;
+    }
     im_sink(&G.img, &p.sink);
+    G.img.granule = p.mem_granule;
+    G.img.overhead = p.mem_overhead;
     G.img.guard = img_guard;
     G.img.guard_min = CAPS_GUARD_MIN;
     G.img.decoding = draw_decoding;

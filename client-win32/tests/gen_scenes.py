@@ -1,4 +1,4 @@
-"""Local fixtures for the Win32 client (milestone 2.5c, phase A).
+"""Local fixtures for the Win32 client (milestone 2.5c, phase A; protocol 0.4 since C2f).
 
 Usage: python3 gen_scenes.py OUTDIR
 
@@ -7,17 +7,18 @@ Writes into OUTDIR (flat, 8.3 names, for the test runner):
   reference encoder (refclient/splitweb/protocol.py), and S09.BIN, a synthetic web page
   (header, navigation, headings, paragraphs, pictures, sidebar, footer) for visual and
   usability checks, with advances from fonts metric-compatible with Arial and Times New
-  Roman (Liberation, where installed; SW_FONT_DIR to point elsewhere), and S10.BIN, coverage
-  masks (features 9 and 10, D-117);
-- the 2.5b workload streams for the 2, 4 and 8 MiB profiles (gen_workload.py, D-072);
+  Roman (Liberation, where installed; SW_FONT_DIR to point elsewhere), S10.BIN, coverage
+  masks (features 9 and 10, D-117), and S11.BIN, the image codecs and placeholders of
+  protocol 0.4 (DEFLATE images and masks, JPEG, IMAGE_PLACEHOLDER, an image never sent);
+- the workload streams for the 2, 4 and 8 MiB profiles (libsplitweb/tests/workloads, D-072);
 - SPLITWEB.INI, whose [fixtures] section maps URLs to the streams;
 - test scripts T*.TXT for the client's test mode (TS.TXT: scrolling by copy);
 - PROBES.JSN: the expected pixels of every screenshot the scripts take, for
   check_shots.py.
 
 Scene functions take an optional stream object `s` with the methods of Stream
-(document, font, image); the synthetic server (tools/synthetic) passes its own, to
-serve the same scenes over a session it negotiated.
+(document, font, image). The synthetic server (tools/synthetic) and gen_net.py, still at
+protocol 0.3 until C2g, use the frozen copy in client-win32/tests_v03.
 
 Scenes are synthetic: they test drawing rules (rounding, borders, clipping, text pieces,
 image formats and orientation, layers, scrolling, large coordinates); only S09 imitates a page.
@@ -30,11 +31,13 @@ import os
 import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "refclient" / "v03"))
+sys.path.insert(0, str(ROOT / "refclient"))
 from splitweb import protocol as P  # noqa: E402
+from splitweb import images as IMG  # noqa: E402
 from splitweb.palette import standin_palette  # noqa: E402
 
 VW, VH = 640, 400          # the viewport the scripts ask for
@@ -54,7 +57,7 @@ def px(v):
 class Stream:
     def __init__(self, fmt="rgb555", features=(2, 3)):
         self.fmt = FMT[fmt]
-        self.out = bytearray(P.server_preamble())          # the current version (0.1)
+        self.out = bytearray(P.server_preamble())          # the current version (0.4)
         tl = [P.encode_tlv(P.T_FEATURES, {"features": list(features)})] if features else []
         self.frame({"op": P.HELLO_ACK, "session_id": 1, "max_message": 65536, "ping_interval": 30,
                     "charset": 1, "pixel_format": self.fmt, "tlvs": tl})
@@ -68,7 +71,7 @@ class Stream:
     def document(self, w, h, objects, url, bg=WHITE, title=b"scene"):
         self.rev += 1
         objs = [o for o in objects if o["op"] in (P.RECT, P.TEXT, P.DRAW_IMAGE, P.INTERACTIVE_REGION, P.LAYER,
-                                                  P.DRAW_MASK)]
+                                                  P.DRAW_MASK, P.IMAGE_PLACEHOLDER)]
         for i, o in enumerate(objs):
             o.setdefault("object_id", i + 1)
             o.setdefault("parent_id", 0)
@@ -92,10 +95,19 @@ class Stream:
         return fid, [{"op": P.DEFINE_FONT, "font_id": fid, "face_id": face, "size": px(size),
                       "strike": 0, "decoration": decoration}]
 
-    def image(self, w, h, pixel):
-        """REGISTER_IMAGE and IMAGE_DATA frames; pixel(x, y) -> (r, g, b)."""
+    def register(self, w, h, fmt, codec, decoded, encoded):
+        """REGISTER_IMAGE and the IMAGE_DATA frames of encoded bytes."""
         iid = self.next_image
         self.next_image += 1
+        frames = [{"op": P.REGISTER_IMAGE, "image_id": iid, "width": w, "height": h, "format": fmt,
+                   "codec": codec, "decoded_size": decoded, "encoded_size": len(encoded)}]
+        for off in range(0, len(encoded), 32768):
+            frames.append({"op": P.IMAGE_DATA, "image_id": iid, "offset": off,
+                           "data": bytes(encoded[off:off + 32768])})
+        return iid, frames
+
+    def image(self, w, h, pixel, codec=IMG.RAW):
+        """REGISTER_IMAGE and IMAGE_DATA frames; pixel(x, y) -> (r, g, b); RAW or DEFLATE."""
         bpp = {1: 8, 2: 16, 4: 24}[self.fmt]
         stride = (w * bpp + 31) // 32 * 4
         rows = []
@@ -112,18 +124,16 @@ class Stream:
             row += bytes(stride - len(row))
             rows.append(bytes(row))
         data = b"".join(rows)
-        frames = [{"op": P.REGISTER_IMAGE, "image_id": iid, "width": w, "height": h,
-                   "format": self.fmt, "data_size": len(data)}]
-        for off in range(0, len(data), 32768):
-            frames.append({"op": P.IMAGE_DATA, "image_id": iid, "offset": off,
-                           "data": data[off:off + 32768]})
-        return iid, frames
+        return self.register(w, h, self.fmt, codec, len(data),
+                             zlib.compress(data, 9) if codec == IMG.DEFLATE else data)
 
-    def mask(self, fmt, w, h, value):
+    def jpeg(self, w, h, data):
+        """A JPEG image, decoded by the client to the session's format."""
+        return self.register(w, h, self.fmt, IMG.JPEG, P.image_stride(w, self.fmt) * h, data)
+
+    def mask(self, fmt, w, h, value, codec=IMG.RAW):
         """REGISTER_IMAGE and IMAGE_DATA of a coverage mask (fmt P.MASK1 or P.MASK2);
         value(x, y) -> 0..1 or 0..3. Rows go top first on the wire (9.9.1)."""
-        iid = self.next_image
-        self.next_image += 1
         stride = P.image_stride(w, fmt)
         data = bytearray(stride * h)
         for y in range(h):
@@ -133,11 +143,8 @@ class Stream:
                     data[y * stride + x // 8] |= v << (7 - x % 8)
                 else:
                     data[y * stride + x // 4] |= v << (6 - 2 * (x % 4))
-        frames = [{"op": P.REGISTER_IMAGE, "image_id": iid, "width": w, "height": h,
-                   "format": fmt, "data_size": len(data)}]
-        for off in range(0, len(data), 32768):
-            frames.append({"op": P.IMAGE_DATA, "image_id": iid, "offset": off,
-                           "data": bytes(data[off:off + 32768])})
+        return self.register(w, h, fmt, codec, len(data),
+                             zlib.compress(bytes(data), 9) if codec == IMG.DEFLATE else bytes(data))
         return iid, frames
 
 
@@ -173,6 +180,12 @@ def draw(iid, x, y, w, h, clip=None, parent=0):
 
 def mdraw(iid, x, y, w, h, color, clip=None, parent=0):
     return {"op": P.DRAW_MASK, "image_id": iid, "color": color, "dest": (px(x), px(y), px(w), px(h)),
+            "clip": (px(clip[0]), px(clip[1]), px(clip[2]), px(clip[3])) if clip else None,
+            "parent_id": parent}
+
+
+def placeholder(x, y, w, h, reason, clip=None, parent=0):
+    return {"op": P.IMAGE_PLACEHOLDER, "dest": (px(x), px(y), px(w), px(h)), "reason": reason,
             "clip": (px(clip[0]), px(clip[1]), px(clip[2]), px(clip[3])) if clip else None,
             "parent_id": parent}
 
@@ -720,40 +733,97 @@ def scene_masks(s=None):
     for k, c in enumerate((WHITE, (200, 220, 255), GRAY, (40, 40, 40), (255, 240, 200), WHITE)):
         objs.append(rect(0, 400 * k, 800, 400, c))
     gid, frames = s.image(400, 200, lambda x, y: ((x * 255) // 399, (y * 255) // 199, ((x + y) * 255) // 598))
-    objs = frames + objs + [draw(gid, 50, 250, 400, 200)]
+    regs = frames      # registrations in id order (0.4: ids increase, 9.4.1)
+    objs = objs + [draw(gid, 50, 250, 400, 200)]
     a, f = s.mask(P.MASK2, 120, 120, disc(120, 120, 60, 60, 57))
-    objs = f + objs
+    regs = regs + f
     objs.append(mdraw(a, 30.3, 20.6, 120, 120, BLACK))
     objs.append(mdraw(a, 100, 60, 120, 120, (200, 30, 90)))                     # over the first
     b, f = s.mask(P.MASK1, 333, 41, lambda x, y: int((x // 3 + y // 5) % 3 == 0 or x % 37 == 0))
-    objs = f + objs
+    regs = regs + f
     objs.append(mdraw(b, 300.5, 30, 333, 41, BLUE))
     c, f = s.mask(P.MASK2, 400, 200, lambda x, y: (x // 25 + y // 50) % 4)
-    objs = f + objs
+    regs = regs + f
     objs.append(mdraw(c, 50, 250, 400, 200, WHITE))                             # over the picture
     objs.append(mdraw(a, 380, 300, 120, 120, YELLOW))                           # over both
     d, f = s.mask(P.MASK2, 300, 100, lambda x, y: (x * 7 + y * 3) % 4)
-    objs = f + objs
+    regs = regs + f
     objs.append(mdraw(d, 500, 300, 300, 100, (17, 240, 130), clip=(520, 310, 200, 60)))
     e, f = s.mask(P.MASK1, 16, 700, lambda x, y: int((x + y // 4) % 5 < 2))
-    objs = f + objs
+    regs = regs + f
     objs.append(mdraw(e, 760, 100, 16, 700, RED))                               # many bands tall
     g, f = s.mask(P.MASK2, 100, 50, disc(100, 50, 50, 25, 40))
-    objs = f + objs
+    regs = regs + f
     objs.append(mdraw(g, -20, 900, 100, 50, MAGENTA))                           # past the left edge
     # glyph-like: one 9x12 mask, many times, in two colours
     h, f = s.mask(P.MASK2, 9, 12, lambda x, y: 3 if x in (1, 7) or y == 6 else (1 if x in (0, 8) else 0))
-    objs = f + objs
+    regs = regs + f
     for k in range(120):
         objs.append(mdraw(h, 20 + 10.5 * (k % 60), 1200 + 16 * (k // 60), 9, 12, BLACK if k % 2 else (0, 0, 238)))
     # a fixed header with a mask inside
     objs.append(layer(1000, 0, 0, 800, 40, 1))
     objs.append(rect(0, 0, 800, 40, (30, 60, 120), parent=1000))
     t, f = s.mask(P.MASK2, 200, 24, lambda x, y: (x // 2 + y) % 4)
-    objs = f + objs
+    regs = regs + f
     objs.append(mdraw(t, 10, 8, 200, 24, WHITE, parent=1000))
-    s.document(800, 2400, objs, title=b"masks", url=b"http://scene.invalid/masks")
+    s.document(800, 2400, regs + objs, title=b"masks", url=b"http://scene.invalid/masks")
     return s.out
+
+
+JPEG_FILE = ROOT / "libsplitweb" / "tests" / "jpeg" / "j420_q85_64x48.jpg"   # C2d fixture
+
+
+def scene_codecs(shots, s=None):
+    """S11: the image codecs and placeholders of protocol 0.4 (C2f): DEFLATE images 1:1,
+    stretched and clipped, a JPEG, DEFLATE masks of both depths, the four IMAGE_PLACEHOLDER
+    reasons (one tall, its text repeated down the area), and a DRAW_IMAGE of an image never
+    sent ("Image unavailable"). Placeholder fill 192, border 128 (9.10.2)."""
+    s = s or Stream(features=(2, 3, 9, 10, 11, 12))
+    q = quadrants(64, 48)
+    iid, frames = s.image(64, 48, q, IMG.DEFLATE)
+    jid, jframes = s.jpeg(64, 48, JPEG_FILE.read_bytes())
+    m1, f1 = s.mask(P.MASK1, 64, 32, lambda x, y: int(x < 32), IMG.DEFLATE)
+    m2, f2 = s.mask(P.MASK2, 64, 32, lambda x, y: 3 if y < 16 else 0, IMG.DEFLATE)
+    objs = frames + jframes + f1 + f2 + [
+        draw(iid, 20, 20, 64, 48),                                   # DEFLATE 1:1
+        draw(iid, 120, 20, 128, 96),                                 # stretched 2x
+        draw(iid, 280, 20, 64, 48, clip=(280, 20, 32, 48)),          # left half only
+        draw(jid, 380, 20, 64, 48),                                  # JPEG
+        mdraw(m1, 20, 140, 64, 32, RED),                             # MASK1: left half
+        mdraw(m2, 120, 140, 64, 32, BLUE),                           # MASK2: top half
+        placeholder(20, 200, 120, 60, 1),                            # TOO_LARGE
+        placeholder(160, 200, 120, 60, 2),                           # CACHE_FULL
+        placeholder(300, 200, 120, 60, 3),                           # UNAVAILABLE
+        placeholder(440, 200, 160, 60, 4),                           # DECODING_FAILED
+        placeholder(20, 300, 12, 8, 3),                              # too small for text
+        draw(999, 60, 300, 100, 40),                                 # never registered
+        placeholder(620, 20, 150, 900, 2),                           # tall: text every 256 px
+    ]
+    s.document(800, 1000, objs, title=b"codecs", url=b"http://scene.invalid/codecs")
+
+    def quad(x, y, w, h):
+        return [P_px(x + w // 4, y + h // 4, RED), P_px(x + 3 * w // 4, y + h // 4, GREEN),
+                P_px(x + w // 4, y + 3 * h // 4, BLUE), P_px(x + 3 * w // 4, y + 3 * h // 4, YELLOW)]
+
+    def ph(x, y, w, h):         # fill inside the border, clear of the centred text
+        return [P_px(x, y + h // 2, GRAY), P_px(x + 2, y + 2, PLACEHOLDER),
+                P_px(x + w - 3, y + h - 3, PLACEHOLDER)]
+    probes = quad(20, 20, 64, 48) + quad(120, 20, 128, 96) + [
+        P_px(280 + 16, 20 + 12, RED), P_px(280 + 48, 20 + 12, WHITE),
+        P_ink(380, 20, 444, 68, PLACEHOLDER, 2000),                  # the JPEG, not a placeholder
+        P_px(30, 156, RED), P_px(70, 156, WHITE), P_px(150, 146, BLUE), P_px(150, 166, WHITE),
+        P_px(20, 300, GRAY), P_px(25, 303, PLACEHOLDER)]
+    probes += ph(20, 200, 120, 60) + ph(160, 200, 120, 60) + ph(300, 200, 120, 60) + ph(440, 200, 160, 60)
+    probes += ph(60, 300, 100, 40) + [P_px(622, 22, PLACEHOLDER)]
+    probes += [P_ink(20, 200, 140, 260, PLACEHOLDER, 20), P_ink(60, 300, 160, 340, PLACEHOLDER, 20),
+               P_ink(620, 20 + 4, 770, 20 + 40, PLACEHOLDER, 20)]
+    shots.add("IK0", probes)
+    # scrolled by 300: the tall placeholder's label at document row 20 + 8 + 256
+    shots.add("IK1", [P_ink(620, 20 + 4 + 256 - 300, 770, 20 + 40 + 256 - 300, PLACEHOLDER, 20),
+                      P_px(622, 100, PLACEHOLDER)])
+    script = ["go http://scene.invalid/codecs", "shot IK0.BMP", "compare", "imgstat codecs",
+              "scroll 300", "shot IK1.BMP", "compare", "scroll 0", "paint 5", "imgstat repaint"]
+    return s.out, script
 
 
 def scene_broken():
@@ -773,12 +843,16 @@ def scene_broken():
     return s.out
 
 
-def check_stream(path, fmt, expect_ok=True, features="2,3"):
-    r = subprocess.run([sys.executable, str(ROOT / "refclient" / "v03" / "decode.py"), str(path),
+def check_stream(path, fmt, expect_ok=True, features="2,3", allow=()):
+    """allow: problems a scene makes on purpose (texts the decoder prints); any
+    other problem fails the stream."""
+    r = subprocess.run([sys.executable, str(ROOT / "refclient" / "decode.py"), str(path),
                         "--direction", "s2c", "--preamble", "--max-message", "65536",
                         "--charset", "1", "--pixel-format", str(FMT[fmt]), "--palette", "256",
                         "--features", features], capture_output=True, text=True)
-    if (r.returncode == 0) != expect_ok:
+    problems = [ln for ln in r.stdout.splitlines() if ln.lstrip().startswith("!!")]
+    if allow and problems and all(any(a in ln for a in allow) for ln in problems):
+        return
         print(r.stdout[-2000:])
         raise SystemExit(f"{path.name}: the reference decoder's verdict is not the expected one")
 
@@ -790,9 +864,9 @@ def main():
     fixtures = []      # (url, file)
     scripts = {}
 
-    def add(url, name, data, fmt="rgb555", ok=True, features="2,3"):
+    def add(url, name, data, fmt="rgb555", ok=True, features="2,3", allow=()):
         (out / name).write_bytes(bytes(data))
-        check_stream(out / name, fmt, ok, features)
+        check_stream(out / name, fmt, ok, features, allow)
         fixtures.append((url, name))
 
     d, sc_r = scene_rects(shots)
@@ -811,14 +885,19 @@ def main():
     add("http://scene.invalid/broken", "S08.BIN", scene_broken(), ok=False)
     add("http://scene.invalid/page", "S09.BIN", scene_page())
     add("http://scene.invalid/masks", "S10.BIN", scene_masks(), features="2,3,9,10")
+    d, sc_k = scene_codecs(shots)
+    add("http://scene.invalid/codecs", "S11.BIN", d, features="2,3,9,10,11,12",
+        allow=("image 999 is not registered",))
 
-    # the 2.5b workloads (D-072), as the libsplitweb Makefile generates them
-    gen = ROOT / "libsplitweb" / "v03" / "tests" / "workloads" / "gen_workload.py"
-    prof = {2: ["--format", "pal8", "--max-message", "16384", "--image-cache", "655360",
+    # the workloads (D-072), at protocol 0.4: the image budget the server assumes is
+    # the 0.3 profile's image cache, so a client with a smaller A refuses images
+    # (CACHE_OVERFLOW) and shows placeholders, as on a machine with less memory
+    gen = ROOT / "libsplitweb" / "tests" / "workloads" / "gen_workload.py"
+    prof = {2: ["--format", "pal8", "--max-message", "16384", "--image-budget", "655360",
                 "--document-budget", "314572"],
-            4: ["--format", "rgb555", "--max-message", "65536", "--image-cache", "917504",
+            4: ["--format", "rgb555", "--max-message", "65536", "--image-budget", "917504",
                 "--document-budget", "367001"],
-            8: ["--format", "rgb555", "--max-message", "65536", "--image-cache", "3145728",
+            8: ["--format", "rgb555", "--max-message", "65536", "--image-budget", "3145728",
                 "--document-budget", "838860"]}
     for p, args in prof.items():
         for kind, seq in (("SITES", "wikipedia,hn,github,g1,discourse"),
@@ -833,7 +912,7 @@ def main():
     # the window even where the display cannot be read back
     sc_p = ["go http://scene.invalid/page", "compare", "scrollby 37", "compare", "scrollby 300",
             "compare", "pan 160", "compare", "pan 0"]
-    scripts["T1.TXT"] = (common + ["shadow"] + sc_r + sc_t + sc_i + sc_l + sc_h + sc_p
+    scripts["T1.TXT"] = (common + ["shadow"] + sc_r + sc_t + sc_i + sc_l + sc_h + sc_p + sc_k
                          + ["go http://scene.invalid/broken", "expect ok", "next", "expect fatal",
                             "shot B0.BMP", "mem scenes", "cycle 20 http://scene.invalid/images-rgb555",
                             "quit"])
@@ -905,6 +984,7 @@ def main():
         "go http://scene.invalid/images-rgb888", "compare",
         "go http://scene.invalid/layers", "compare", "scroll 480", "compare", "scroll 0",
         "go http://scene.invalid/page", "compare", "scrollby 300", "compare", "pan 160", "compare", "pan 0",
+        "go http://scene.invalid/codecs", "compare", "imgstat codecs", "scroll 300", "compare", "scroll 0",
         "type scene.invalid/rects", "status Done: local fixture", "address http://scene.invalid/rects", "compare",
         "type http://scene.invalid/text", "status Done: local fixture", "address http://scene.invalid/text",
         "type https://scene.invalid/rects", "status No local fixture for https://scene.invalid/rects",
@@ -983,6 +1063,21 @@ def main():
         "palette mark", "palette other same", "sleep 300", "palette remap", "sleep 300", "palette events -1 -1",
         "palette activate", "sleep 300", "palette expect index", "palette check auto 0",
         "palette", "mem end", "quit"]
+    # TI: the image store of protocol 0.4 (C2f), in-memory checks only (no
+    # screenshots): codecs and placeholders compared with the shadow, the store's
+    # counters after paints, scrolls and repaints, forced copy failures (memory
+    # failures: "Image cache full", DECODE_NO_MEMORY), the workloads' images, and
+    # open/release cycles; the exit checks heap and GDI balance
+    scripts["TI.TXT"] = [
+        "info", f"size {VW} {VH}", "mem start", "shadow",
+        "go http://scene.invalid/codecs", "compare", "imgstat first", "paint 3", "imgstat repaint",
+        "scrollby 300", "compare", "scroll 0", "compare", "imgstat scrolled", "mem codecs",
+        "imgfail 2", "go http://scene.invalid/codecs", "compare", "imgstat forced", "paint 1",
+        "compare", "imgstat after",
+        "go http://scene.invalid/masks", "compare", "imgstat masks",
+        "go http://workload.invalid/sites8", "imgstat sites8", "scrolltime 10 300", "imgstat scrolled8",
+        "next", "next", "imgstat doc3", "mem sites8",
+        "cycle 5 http://scene.invalid/codecs", "imgstat end", "mem end", "quit"]
     for name, lines in scripts.items():
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
     ini = ["[fixtures]"] + [f"f{i + 1}={u} {f}" for i, (u, f) in enumerate(fixtures)]

@@ -81,7 +81,7 @@ import sys
 import zlib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests_v03"))   # protocol 0.3 scenes until C2g
 import gen_scenes as GS  # noqa: E402
 
 

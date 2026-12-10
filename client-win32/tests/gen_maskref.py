@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "refclient" / "v03"))
+sys.path.insert(0, str(ROOT / "refclient"))
 
 from splitweb import masks as M  # noqa: E402
 from splitweb.protocol import MASK1, MASK2, fx_round, image_stride  # noqa: E402

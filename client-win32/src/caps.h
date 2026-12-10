@@ -88,6 +88,13 @@ void caps_session_params(sw_session_params *p, const caps_profile *pf, const cap
                          const sw_limits *l, sw_u16 features, sw_u8 format, sw_u16 formats,
                          const sw_u8 *palette_rgb);
 
+/* HELLO (5.1-5.10) from the same values as the session: viewport, the one
+   pixel format, the palette when given (PAL8), Windows-1252, LIMITS, the
+   FONT list (encoded TLVs), PEER_INFO and the offered features. */
+void caps_hello(sw_writer *w, sw_u16 vw, sw_u16 vh, sw_u8 format, const sw_u8 *palette_rgb,
+                const sw_limits *l, const sw_u8 *fonts, sw_u32 fonts_len, const char *peer,
+                const char *platform, sw_u16 offer);
+
 /* The codec features (5.10) the budget's tier allows. */
 sw_u16 caps_codec_features(const caps_budget *b);
 

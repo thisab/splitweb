@@ -23,8 +23,16 @@ typedef struct im_env {
     /* optional: before each decode (wait cursor, status strip) */
     void (*decoding)(void *user, const sw_image_info *info);
     void *decoding_user;
+    /* forced failures (the imgfail script command): the next fail_next copy
+       creations fail as a heap refusal would */
+    unsigned long fail_next;
+    /* the library's charge model (granule, overhead per block), for the
+       charged totals; 0: not counted */
+    sw_u32 granule, overhead;
     /* counters (diagnostics) */
-    unsigned long blocks, copies, copies_made, guard_refusals, copy_refusals, bad_spans;
+    unsigned long blocks, copies, copies_made, guard_refusals, copy_refusals, forced, bad_spans;
+    sw_u32 block_bytes, copy_bytes;     /* requested, live */
+    sw_u32 charged;                     /* charged as the library charges them, live */
 } im_env;
 
 /* The sink and the copy operations with user = env. */

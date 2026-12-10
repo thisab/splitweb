@@ -251,6 +251,53 @@ static void committed(unsigned long *priv, unsigned long *all)
     }
 }
 
+/* The library's charged bytes by kind (D-135, C2f): the image blocks of the
+ * platform (encoded and RAW blocks, decoded copies), documents, the decoder
+ * workspace (only during a paint) and the rest, the library's metadata (image
+ * table, frame buffer, palette, fonts). Each block is counted once. */
+static void lib_breakdown(const char *label)
+{
+    const sw_session *s = G.s;
+    sw_u32 docs = 0, img = G.img.charged, rest;
+    if (!s)
+        return;
+    if (s->shown)
+        docs += s->shown->charged;
+    if (s->building && s->building != s->shown)
+        docs += s->building->charged;
+    rest = s->mem.live >= img + docs ? s->mem.live - img - docs : 0;
+    log_line("mem %s: library charged %lu = images %lu (encoded and RAW blocks %lu requested, %lu blocks; "
+             "decoded copies %lu requested, %lu copies) + documents %lu + metadata and workspace %lu; "
+             "limit %lu", label, (unsigned long)s->mem.live, (unsigned long)img,
+             (unsigned long)G.img.block_bytes, G.img.blocks, (unsigned long)G.img.copy_bytes, G.img.copies,
+             (unsigned long)docs, (unsigned long)rest, (unsigned long)s->mem.limit);
+}
+
+/* imgstat (C2F 5.6): the image budget and the store's counters. */
+static void test_imgstat(const char *label)
+{
+    const sw_session *s = G.s;
+    const sw_store_stats *t;
+    if (!s) {
+        log_line("imgstat %s: no session", label);
+        return;
+    }
+    t = &s->stats;
+    log_line("imgstat %s: A %lu R %lu U %lu L %lu, W_max %lu W peak %lu, images %u (refused %u), "
+             "copies %lu (made %lu)", label, (unsigned long)G.caps.b.budget, (unsigned long)G.caps.b.reserve,
+             (unsigned long)s->image_used.lo, (unsigned long)s->l1_used, (unsigned long)G.caps.ws_max,
+             (unsigned long)t->ws_peak, (unsigned)s->live, (unsigned)s->refused, G.img.copies,
+             G.img.copies_made);
+    log_line("imgstat %s: paints %lu hits %lu misses %lu decodes %lu evictions %lu memory failures %lu "
+             "pin-blocked %lu FAILED %lu not retried %lu; guard refusals %lu, heap refusals %lu, "
+             "forced %lu; reports queued %lu sent %lu lost %lu", label, (unsigned long)t->paints,
+             (unsigned long)t->hits, (unsigned long)t->misses, (unsigned long)t->decodes,
+             (unsigned long)t->evictions, (unsigned long)t->memfail, (unsigned long)t->pressure,
+             (unsigned long)t->failed, (unsigned long)t->skipped, G.img.guard_refusals, G.img.copy_refusals,
+             G.img.forced, G.rq.queued, G.rq.sent, G.rq.full);
+    lib_breakdown(label);
+}
+
 void test_mem(const char *label)
 {
     MEMORYSTATUS ms;
@@ -261,6 +308,7 @@ void test_mem(const char *label)
         log_line("mem %s: library charged live %lu peak %lu bytes (model: 8-byte granule + 8 per block), %lu allocations",
                  label, (unsigned long)G.s->mem.live, (unsigned long)G.s->mem.peak,
                  (unsigned long)G.s->mem.allocations);
+    lib_breakdown(label);
     log_line("mem %s: program heap requested live %lu peak %lu bytes, %lu allocations, %lu failures",
              label, G.heap_live, G.heap_peak, G.heap_count, G.heap_fail);
     if (G.net)
@@ -2301,6 +2349,14 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "mem")) {
         char *l = word(&p);
         test_mem(l ? l : "");
+    } else if (!lstrcmpA(cmd, "imgstat")) {
+        char *l = word(&p);
+        test_imgstat(l ? l : "");
+    } else if (!lstrcmpA(cmd, "imgfail")) {
+        /* the next n decoded-copy creations fail (memory failures) */
+        long n = num(&p);
+        G.img.fail_next = n > 0 ? (unsigned long)n : 0;
+        log_line("imgfail: the next %lu copy creations fail", G.img.fail_next);
     } else if (!lstrcmpA(cmd, "info")) {
         test_info();
     } else if (!lstrcmpA(cmd, "timeout")) {

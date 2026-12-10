@@ -515,11 +515,8 @@ static void send_hello(void)
     sw_writer w;
     OSVERSIONINFOA v;
     const char *plat = "windows";
-    sw_u16 cs = SW_CS_WINDOWS_1252;
-    sw_u16 features[SW_FEAT_LAST];
     const sww_caps *c = &G.caps;     /* as the session was given (doc.c) */
     sw_u16 offer = c->features;
-    int nf = 0, i;
     v.dwOSVersionInfoSize = sizeof(v);
     if (GetVersionExA(&v) && v.dwPlatformId == VER_PLATFORM_WIN32_WINDOWS)
         plat = v.dwMinorVersion >= 90 ? "windows-me" : v.dwMinorVersion >= 10 ? "windows-98" : "windows-95";
@@ -527,20 +524,8 @@ static void send_hello(void)
     hello_h = clamp16(G.vh, 48, 8192);
     G.declared_w = hello_w;
     out_begin(&w);
-    sw_w_frame_begin(&w, SW_OP_HELLO);
-    sw_tlv_viewport(&w, hello_w, hello_h);
-    sw_tlv_pixel_formats(&w, &c->format, 1);
-    if (c->pal8)
-        sw_tlv_palette(&w, c->rgb, 256);
-    sw_tlv_charsets(&w, &cs, 1);
-    sw_tlv_limits(&w, &c->lim);
-    sw_tlv_list(&w, G.hello, G.hello_len);
-    sw_tlv_peer_info(&w, "splitweb-win32 " SWW_VERSION, plat);
-    for (i = 1; i <= SW_FEAT_LAST; i++)
-        if (offer & SW_FEATURE_BIT(i))
-            features[nf++] = (sw_u16)i;
-    sw_tlv_features(&w, features, (sw_u16)nf);
-    sw_w_frame_end(&w);
+    caps_hello(&w, hello_w, hello_h, c->format, c->pal8 ? c->rgb : 0, &c->lim, G.hello, G.hello_len,
+               "splitweb-win32 " SWW_VERSION, plat, offer);
     log_line("network: protocol %u.%u; HELLO, viewport %ux%u, %s, max_message %lu, document_budget %lu, image_budget %lu, decode_reserve %lu, max_encoded %lu, max_decoded %lu, max_images %lu, %d faces, features 0x%x",
              (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR, (unsigned)hello_w, (unsigned)hello_h,
              c->pal8 ? (c->ident ? "PAL8 (identity palette)" : "PAL8 (stand-in palette)") : "RGB555",

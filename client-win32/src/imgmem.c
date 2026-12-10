@@ -23,6 +23,13 @@ static sw_u32 block_size(const sw_image_info *info)
     return info->codec == SW_CODEC_RAW ? info->decoded_size : info->encoded_size;
 }
 
+static sw_u32 charge(const im_env *e, sw_u32 n)
+{
+    if (!e->granule)
+        return 0;
+    return (n + e->granule - 1) / e->granule * e->granule + e->overhead;
+}
+
 static void *sink_create(void *user, const sw_allocator *mem, const sw_image_info *info)
 {
     im_env *e = (im_env *)user;
@@ -30,8 +37,11 @@ static void *sink_create(void *user, const sw_allocator *mem, const sw_image_inf
     if (info->codec == SW_CODEC_RAW && !layout_ok(info))
         return 0;
     b = mem->alloc(mem->user, (sw_size)block_size(info));
-    if (b)
+    if (b) {
         e->blocks++;
+        e->block_bytes += block_size(info);
+        e->charged += charge(e, block_size(info));
+    }
     return b;
 }
 
@@ -85,6 +95,8 @@ static void sink_destroy(void *user, const sw_allocator *mem, void *image, const
         return;
     mem->free(mem->user, image, (sw_size)block_size(info));
     e->blocks--;
+    e->block_bytes -= block_size(info);
+    e->charged -= charge(e, block_size(info));
 }
 
 void im_sink(im_env *env, sw_image_sink *sink)
@@ -109,11 +121,18 @@ static void *copy_create(void *user, const sw_allocator *mem, const sw_image_inf
         e->guard_refusals++;
         return 0;
     }
+    if (e->fail_next) {
+        e->fail_next--;
+        e->forced++;
+        return 0;
+    }
     b = mem->alloc(mem->user, (sw_size)info->decoded_size);
     if (!b) {
         e->copy_refusals++;
         return 0;
     }
+    e->copy_bytes += info->decoded_size;
+    e->charged += charge(e, info->decoded_size);
     e->copies++;
     e->copies_made++;
     return b;
@@ -131,6 +150,8 @@ static void copy_destroy(void *user, const sw_allocator *mem, void *copy, const 
     if (!copy)
         return;
     mem->free(mem->user, copy, (sw_size)info->decoded_size);
+    e->copy_bytes -= info->decoded_size;
+    e->charged -= charge(e, info->decoded_size);
     e->copies--;
 }
 

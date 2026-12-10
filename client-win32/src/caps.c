@@ -277,3 +277,26 @@ int caps_guard_ok(sw_u32 avail, sw_u32 size, sw_u32 headroom)
 {
     return avail >= size && avail - size >= headroom;
 }
+
+void caps_hello(sw_writer *w, sw_u16 vw, sw_u16 vh, sw_u8 format, const sw_u8 *palette_rgb,
+                const sw_limits *l, const sw_u8 *fonts, sw_u32 fonts_len, const char *peer,
+                const char *platform, sw_u16 offer)
+{
+    sw_u16 cs = SW_CS_WINDOWS_1252, features[SW_FEAT_LAST];
+    int nf = 0, i;
+    sw_w_frame_begin(w, SW_OP_HELLO);
+    sw_tlv_viewport(w, vw, vh);
+    sw_tlv_pixel_formats(w, &format, 1);
+    if (palette_rgb)
+        sw_tlv_palette(w, palette_rgb, 256);
+    sw_tlv_charsets(w, &cs, 1);
+    sw_tlv_limits(w, l);
+    if (fonts_len)
+        sw_tlv_list(w, fonts, fonts_len);
+    sw_tlv_peer_info(w, peer, platform);
+    for (i = 1; i <= SW_FEAT_LAST; i++)
+        if (offer & SW_FEATURE_BIT(i))
+            features[nf++] = (sw_u16)i;
+    sw_tlv_features(w, features, (sw_u16)nf);
+    sw_w_frame_end(w);
+}
