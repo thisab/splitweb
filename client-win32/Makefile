@@ -38,7 +38,7 @@ HOSTCC ?= cc
 # the palette host tests run with the sanitizers where the host compiler has them
 SANFL  ?= -g -fsanitize=address,undefined
 LIBFL   = -q -bt=nt -4r -fpc -ox -za -wx -we -I$(LIBDIR)/include $(CODEC)
-TPFL    = -q -bt=nt -4r -fpc -ox -za $(CODEC)
+TPFL    = -q -bt=nt -4r -fpc -ox -za -fr $(CODEC)
 APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc
 OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 
