@@ -62,6 +62,10 @@ typedef struct caps_budget {
 #define CAPS_MAX_DEC    (16UL * CAPS_MIB)
 /* small library blocks outside the categories (document headers, names) */
 #define CAPS_SLACK      (16UL * CAPS_KIB)
+/* the swap guard (IMAGES.md 4.8): copies of this size or more */
+#define CAPS_GUARD_MIN  (1UL * CAPS_MIB)
+/* the decoding status above this decoded size (C2F 5.3) */
+#define CAPS_DECODING_NOTE (256UL * CAPS_KIB)
 
 /* O of IMAGES.md 4.5: the allotment without the former cache, plus draw_cap,
  * two frames and 256 KiB. */
@@ -83,5 +87,12 @@ void caps_limits(sw_limits *l, const caps_profile *pf, const caps_budget *b);
 void caps_session_params(sw_session_params *p, const caps_profile *pf, const caps_budget *b,
                          const sw_limits *l, sw_u16 features, sw_u8 format, sw_u16 formats,
                          const sw_u8 *palette_rgb);
+
+/* The codec features (5.10) the budget's tier allows. */
+sw_u16 caps_codec_features(const caps_budget *b);
+
+/* The swap guard: whether a copy of size bytes may be allocated when avail
+   bytes of physical memory are free and headroom must remain. */
+int caps_guard_ok(sw_u32 avail, sw_u32 size, sw_u32 headroom);
 
 #endif

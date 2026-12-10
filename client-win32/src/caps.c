@@ -262,3 +262,18 @@ void caps_session_params(sw_session_params *p, const caps_profile *pf, const cap
     p->store = 1;
     p->ws_max = b->ws_max;
 }
+
+sw_u16 caps_codec_features(const caps_budget *b)
+{
+    sw_u16 f = 0;
+    if (b->budget && (b->codecs & CAPS_DEFLATE))
+        f = (sw_u16)(f | SW_FEATURE_BIT(SW_FEAT_IMAGE_DEFLATE));
+    if (b->budget && (b->codecs & CAPS_JPEG))
+        f = (sw_u16)(f | SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG));
+    return f;
+}
+
+int caps_guard_ok(sw_u32 avail, sw_u32 size, sw_u32 headroom)
+{
+    return avail >= size && avail - size >= headroom;
+}

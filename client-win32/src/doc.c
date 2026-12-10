@@ -186,6 +186,8 @@ static void caps_compute(int net)
     caps_limits(&c->lim, pf, &c->b);
     c->ws_max = c->b.ws_max;
     c->mem_limit = caps_mem_limit(pf, pf->max_message, &c->b, (sw_u32)sizeof(sw_image));
+    /* the codecs the tier allows (4.2); none when A = 0 */
+    c->features = (sw_u16)(c->features | caps_codec_features(&c->b));
     log_line("images: P %lu, V %lu, O %lu, H %lu, 0.30 P %lu: A %lu (tier %d), R %lu, max_encoded %lu, max_decoded %lu, "
              "codecs %s%s, W_max %lu, library limit %lu%s%s", (unsigned long)c->b.phys, (unsigned long)c->b.avail,
              (unsigned long)c->b.other, (unsigned long)c->b.headroom, (unsigned long)c->b.cap30,
@@ -204,6 +206,22 @@ const char *doc_images_note(void)
     return G.s && !G.caps.b.budget ? " Insufficient memory for images." : "";
 }
 
+/* The swap guard (IMAGES.md 4.8): before a copy of 1 MiB or more, the
+   available memory is read again; a copy that would leave less than H is a
+   memory failure. */
+static int img_guard(void *user, sw_u32 size)
+{
+    MEMORYSTATUS ms;
+    (void)user;
+    ms.dwLength = sizeof(ms);
+    GlobalMemoryStatus(&ms);
+    if (caps_guard_ok((sw_u32)ms.dwAvailPhys, size, G.caps.b.headroom))
+        return 1;
+    log_line("images: swap guard: a copy of %lu bytes with %lu available and H %lu is refused",
+             (unsigned long)size, (unsigned long)ms.dwAvailPhys, (unsigned long)G.caps.b.headroom);
+    return 0;
+}
+
 static int session_new(sw_u16 viewport_width)
 {
     sw_session_params p;
@@ -218,6 +236,10 @@ static int session_new(sw_u16 viewport_width)
     p.fonts_len = G.hello_len;
     memset(&G.img, 0, sizeof(G.img));
     im_sink(&G.img, &p.sink);
+    G.img.guard = img_guard;
+    G.img.guard_min = CAPS_GUARD_MIN;
+    G.img.decoding = draw_decoding;
+    im_copy_ops(&G.img, &p.copy);
     /* the report queue: a paint queues at most two reports per image, and
        none is added while it holds any (input waits), D-135 F5 */
     G.rq_cap = 2U * (unsigned)p.max_images;

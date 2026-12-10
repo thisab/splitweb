@@ -59,7 +59,7 @@ WIN95 = {
         CreateDialogIndirectParamA DefWindowProcA DestroyAcceleratorTable DestroyWindow DialogBoxIndirectParamA DispatchMessageA EnableWindow
         EndDialog GetDlgItemTextA MessageBeep SendDlgItemMessageA SetDlgItemTextA
         EndPaint GetClientRect GetDC GetDlgItem GetForegroundWindow GetLastActivePopup GetMessageA GetQueueStatus GetUpdateRect GetUpdateRgn GetScrollInfo
-        GetSystemMetrics SetRect SystemParametersInfoA GetWindowRect GetFocus GetWindowTextA GetWindowTextLengthA IntersectRect InvalidateRect IsDialogMessageA IsIconic IsWindowEnabled IsWindowVisible KillTimer
+        GetSysColor GetSystemMetrics SetRect SystemParametersInfoA GetWindowRect GetFocus GetWindowTextA GetWindowTextLengthA IntersectRect InvalidateRect IsDialogMessageA IsIconic IsWindowEnabled IsWindowVisible KillTimer
         LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
         RegisterClassA ReleaseDC ScrollDC ScrollWindowEx SendMessageA SetFocus SetCursorPos SetScrollInfo SetTimer
         SetForegroundWindow SetWindowLongA SetWindowPos SetWindowTextA ShowWindow TranslateAcceleratorA
@@ -92,6 +92,9 @@ WSOCK32_DYNAMIC = set("""
 # first needed and resolves GetSaveFileNameA, present in the COMDLG32.DLL of Windows 95
 # (OPENFILENAME given with its Windows 95 size).
 COMDLG32_DYNAMIC = {"GetSaveFileNameA"}
+
+# GetSysColor (the decoding note on the status strip, src/draw.c) was already in the
+# 16-bit USER of Windows 3.x and is in the Windows 95 USER32.
 
 # Palette functions (src/pal.c, D-108). CreatePalette, GetPaletteEntries,
 # GetSystemPaletteEntries, RealizePalette, SelectPalette, UnrealizeObject and GetBitmapBits were already

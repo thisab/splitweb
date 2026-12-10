@@ -738,8 +738,65 @@ void draw_area(const RECT *r)
  * collects its reports, which are sent from the message loop (D-135 F5). */
 static int img_open;
 
+/* Decoding feedback (C2F 5.3, D-135 F6). The decodes run inside
+ * sw_paint_prepare, so nothing a message would show appears before they end:
+ * decoding() sets the wait cursor and, for a large image, draws the status
+ * text straight onto the status strip. It dispatches no message and touches
+ * no session state. draw_end restores the cursor and lets the strip repaint
+ * its own text. The duration of each decode is logged. */
+static int dec_cursor, dec_note;
+static HCURSOR dec_prev;
+static unsigned dec_n;
+static DWORD dec_t0;
+static sw_image_info dec_info;
+
+static void decode_done(DWORD now)
+{
+    if (dec_n)
+        log_line("image %lu: decoded %ux%u (%lu bytes) in %lu ms", (unsigned long)dec_info.image_id,
+                 (unsigned)dec_info.width, (unsigned)dec_info.height,
+                 (unsigned long)dec_info.decoded_size, (unsigned long)(now - dec_t0));
+}
+
+static void status_note(const char *text)
+{
+    HDC dc;
+    RECT r;
+    HGDIOBJ old;
+    if (!G.status || !IsWindowVisible(G.status) || !(dc = GetDC(G.status)))
+        return;
+    GetClientRect(G.status, &r);
+    old = SelectObject(dc, G.ui_font);
+    SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
+    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    ExtTextOutA(dc, 0, 0, ETO_OPAQUE | ETO_CLIPPED, &r, text, lstrlenA(text), NULL);
+    SelectObject(dc, old);
+    ReleaseDC(G.status, dc);
+    dec_note = 1;
+}
+
+void draw_decoding(void *user, const sw_image_info *info)
+{
+    DWORD now = GetTickCount();
+    (void)user;
+    decode_done(now);
+    dec_info = *info;
+    dec_t0 = now;
+    dec_n++;
+    if (!dec_cursor) {
+        dec_prev = SetCursor(LoadCursorA(NULL, IDC_WAIT));
+        dec_cursor = 1;
+    }
+    if (info->decoded_size > CAPS_DECODING_NOTE) {
+        char t[64];
+        wsprintfA(t, "Decoding image %ux%u ...", (unsigned)info->width, (unsigned)info->height);
+        status_note(t);
+    }
+}
+
 void draw_begin(const RECT *rc)
 {
+    DWORD t0;
     const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
     const sw_rec *rec;
     sw_iter it;
@@ -772,7 +829,15 @@ void draw_begin(const RECT *rc)
         if (!sw_drect_empty(&r) && clip_of(rec, -G.sx, oy, &cl) && sw_drect_intersect(&r, &cl, &v))
             sw_paint_want(G.s, id);
     }
+    dec_n = 0;
+    t0 = GetTickCount();
     sw_paint_prepare(G.s);
+    if (dec_n) {
+        DWORD now = GetTickCount();
+        decode_done(now);
+        log_line("paint: %u decodes, prepare %lu ms", dec_n, (unsigned long)(now - t0));
+        dec_n = 0;
+    }
 }
 
 void draw_end(void)
@@ -782,6 +847,14 @@ void draw_end(void)
     img_open = 0;
     if (G.s)
         sw_paint_end(G.s);
+    if (dec_cursor) {
+        SetCursor(dec_prev);
+        dec_cursor = 0;
+    }
+    if (dec_note) {
+        InvalidateRect(G.status, NULL, TRUE);  /* the strip draws its own text again */
+        dec_note = 0;
+    }
     doc_paint_reports();
 }
 

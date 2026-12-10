@@ -168,12 +168,16 @@ static void test_sweep(void)
 
 /* ------------------------------------------------ sessions (I1, I3) */
 
-static unsigned long live, fails;
+static unsigned long live, fails, nalloc, fail_at, injected;
 
 static void *t_alloc(void *user, sw_size n)
 {
     void *p;
     (void)user;
+    if (fail_at && ++nalloc == fail_at) {
+        injected++;
+        return 0;
+    }
     p = malloc(n ? n : 1);
     if (p)
         live += (unsigned long)n;
@@ -305,6 +309,388 @@ static void session_case(unsigned mibp, sw_u32 phys, sw_u32 avail, const char *w
     (void)rgb;
 }
 
+/* ---------------------------------------- DEFLATE copies (C2f f3) */
+
+#define DW 256U                 /* RGB555 256 x 128: stride 512, 64 KiB decoded */
+#define DH 128U
+#define DSTRIDE 512UL
+#define DSIZE (DSTRIDE * DH)
+
+static sw_u8 raw[DSIZE], enc[DSIZE + 64];
+
+static sw_u8 pat(sw_u32 id, sw_u32 x, sw_u32 y)
+{
+    sw_u8 v = (sw_u8)((id * 37UL + y * 11UL + x * 3UL) & 0xFF);
+    return (sw_u8)((x & 1) ? (v & 0x7F) : v);      /* RGB555: bit 15 clear */
+}
+
+static sw_u32 adler(const sw_u8 *p, sw_u32 n)
+{
+    sw_u32 a = 1, b = 0, i;
+    for (i = 0; i < n; i++) {
+        a = (a + p[i]) % 65521UL;
+        b = (b + a) % 65521UL;
+    }
+    return (b << 16) | a;
+}
+
+/* zlib with stored blocks (RFC 1950/1951) */
+static sw_u32 zl_stored(sw_u8 *out, const sw_u8 *p, sw_u32 n)
+{
+    sw_u32 o = 0, ad = adler(p, n);
+    out[o++] = 0x78;
+    out[o++] = 0x01;
+    do {
+        sw_u32 k = n > 65535UL ? 65535UL : n;
+        out[o++] = (sw_u8)(k == n ? 1 : 0);
+        out[o++] = (sw_u8)(k & 0xFF);
+        out[o++] = (sw_u8)(k >> 8);
+        out[o++] = (sw_u8)(~k & 0xFF);
+        out[o++] = (sw_u8)((~k >> 8) & 0xFF);
+        memcpy(out + o, p, (size_t)k);
+        o += k;
+        p += k;
+        n -= k;
+    } while (n);
+    out[o++] = (sw_u8)(ad >> 24);
+    out[o++] = (sw_u8)(ad >> 16);
+    out[o++] = (sw_u8)(ad >> 8);
+    out[o++] = (sw_u8)ad;
+    return o;
+}
+
+static int guard_says;
+static unsigned long guard_calls;
+
+static int t_guard(void *user, sw_u32 size)
+{
+    (void)user;
+    (void)size;
+    guard_calls++;
+    return guard_says;
+}
+
+static unsigned long decodings;
+
+static void t_decoding(void *user, const sw_image_info *info)
+{
+    (void)user;
+    (void)info;
+    decodings++;
+}
+
+/* One document of n DEFLATE images, image i at y = i * 200 px, fed as it is
+   built. */
+static int deflate_doc(sw_session *ses, unsigned n, unsigned long *nomem, unsigned long *overflow)
+{
+    unsigned i;
+    sw_u32 x, y, esize, off;
+    hdr(SW_OP_BEGIN_DOCUMENT, 26);
+    le(1, 4);
+    le(640UL * 64, 4);
+    le(4000UL * 64, 4);
+    le(0xFFFFFFUL, 4);
+    le(0, 2);
+    le(32UL * n, 4);
+    le(0, 2);
+    le(0, 2);
+    for (i = 1; i <= n; i++) {
+        for (y = 0; y < DH; y++)
+            for (x = 0; x < DSTRIDE; x++)
+                raw[y * DSTRIDE + x] = pat(i, x, y);
+        esize = zl_stored(enc, raw, DSIZE);
+        hdr(SW_OP_REGISTER_IMAGE, 20);
+        le(i, 4);
+        le(DW, 2);
+        le(DH, 2);
+        le(SW_PF_RGB555, 1);
+        le(SW_CODEC_DEFLATE, 1);
+        le(0, 2);
+        le(DSIZE, 4);
+        le(esize, 4);
+        for (off = 0; off < esize; off += 30000UL) {
+            sw_u32 k = esize - off > 30000UL ? 30000UL : esize - off;
+            hdr(SW_OP_IMAGE_DATA, 8 + k);
+            le(i, 4);
+            le(off, 4);
+            memcpy(sb + sn, enc + off, (size_t)k);
+            sn += k;
+        }
+        if (feed(ses, nomem, overflow) == SW_EV_FATAL)
+            return SW_EV_FATAL;
+    }
+    for (i = 1; i <= n; i++) {
+        hdr(SW_OP_DRAW_IMAGE, 33);
+        le(i, 4);
+        le(0, 4);
+        le(i, 4);
+        le(0, 1);
+        le(i, 4);
+        le(0, 4);
+        le((unsigned long)i * 200UL * 64, 4);
+        le((unsigned long)DW * 64, 4);
+        le((unsigned long)DH * 64, 4);
+    }
+    hdr(SW_OP_END_DOCUMENT, 12);
+    le(1, 4);
+    le(n, 4);
+    le(0, 4);
+    return feed(ses, nomem, overflow);
+}
+
+typedef struct dstat {
+    unsigned long pixels, ph_full, ph_other, bad_rows, rep_nomem, rep_other, l1_over, mem_over;
+    int init, ev;
+} dstat;
+
+/* A session with the client's parameters and DEFLATE images, each painted in
+   turn (pass times), checking the decoded rows through im_row. */
+static void deflate_session(const caps_profile *pf, const caps_budget *b, unsigned n, int passes,
+                            im_env *env, dstat *st)
+{
+    sw_limits l;
+    sw_session_params p;
+    sw_session *s = (sw_session *)malloc(sizeof(sw_session));
+    unsigned long nomem = 0, overflow = 0;
+    unsigned i;
+    int pass;
+    if (!s)
+        exit(3);
+    memset(st, 0, sizeof(*st));
+    caps_limits(&l, pf, b);
+    caps_session_params(&p, pf, b, &l, (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | caps_codec_features(b)),
+                        SW_PF_RGB555, SW_FORMAT_BIT(SW_PF_RGB555), 0);
+    p.dec.preamble = 0;
+    p.dec.features = p.dec.offered;     /* no HELLO_ACK: enabled as offered */
+    memset(env, 0, sizeof(*env));
+    env->guard = t_guard;
+    env->guard_min = 1;
+    env->decoding = t_decoding;
+    im_sink(env, &p.sink);
+    im_copy_ops(env, &p.copy);
+    st->init = sw_session_init(s, &A, &p);
+    if (st->init != SW_OK) {
+        free(s);
+        return;
+    }
+    sn = 0;
+    st->ev = deflate_doc(s, n, &nomem, &overflow);
+    for (pass = 0; pass < passes; pass++)
+        for (i = 1; i <= n; i++) {
+            sw_draw dr;
+            sw_response r;
+            if (sw_paint_begin(s) != SW_OK)
+                break;
+            sw_paint_want(s, i);
+            sw_paint_prepare(s);
+            sw_paint_get(s, i, &dr);
+            if (dr.kind == SW_DRAW_PIXELS) {
+                sw_image_info info;
+                sw_u32 y;
+                memset(&info, 0, sizeof(info));
+                info.image_id = i;
+                info.width = DW;
+                info.height = DH;
+                info.format = SW_PF_RGB555;
+                info.codec = SW_CODEC_DEFLATE;
+                info.stride = DSTRIDE;
+                info.decoded_size = DSIZE;
+                info.encoded_size = dr.img->encoded_size;
+                st->pixels++;
+                for (y = 0; y < DH; y += 37) {
+                    const sw_u8 *row = im_row(dr.pixels, &info, y);
+                    if (!row || row[0] != pat(i, 0, y) || row[DSTRIDE - 1] != pat(i, DSTRIDE - 1, y))
+                        st->bad_rows++;
+                }
+            } else if (dr.placeholder == SW_PH_CACHE_FULL) {
+                st->ph_full++;
+            } else {
+                st->ph_other++;
+            }
+            if (s->l1_used > b->budget)
+                st->l1_over++;
+            if (s->mem.live > p.mem_limit)
+                st->mem_over++;
+            sw_paint_end(s);
+            while (sw_paint_report(s, &r))
+                if (r.code == SW_ERR_DECODE_NO_MEMORY)
+                    st->rep_nomem++;
+                else
+                    st->rep_other++;
+        }
+    sw_session_release(s);
+    free(s);
+}
+
+static void test_deflate(void)
+{
+    const caps_profile *pf = caps_profile_for(0, mib(31.6));
+    caps_over o;
+    caps_budget b;
+    im_env env;
+    dstat st;
+    unsigned n;
+    unsigned long k, ran;
+    caps_over_none(&o);
+    caps_budget_compute(&b, mib(31.6), mib(14), caps_other(pf, pf->draw_cap), &o);
+    CHECK(caps_codec_features(&b) == (SW_FEATURE_BIT(SW_FEAT_IMAGE_DEFLATE) | SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG)),
+          "codecs: both offered in tier 1");
+    /* encoded images fill three quarters of A - R, so the copies cannot all
+       stay: the second pass decodes evicted ones again */
+    n = (unsigned)((b.budget - b.reserve) / 4 * 3 / (DSIZE + 128));
+    CHECK(n >= 8, "deflate: enough images for evictions");
+    live = 0;
+    fail_at = 0;
+    guard_says = 1;
+    guard_calls = decodings = 0;
+    deflate_session(pf, &b, n, 2, &env, &st);
+    CHECK(st.init == SW_OK && st.ev != SW_EV_FATAL, "deflate: session and document");
+    CHECK(st.pixels == 2UL * n && st.ph_full == 0 && st.ph_other == 0, "deflate: every image drawn");
+    CHECK(st.bad_rows == 0, "deflate: rows bottom-up as decoded");
+    CHECK(st.l1_over == 0 && st.mem_over == 0, "deflate: L <= A, mem_limit never binds");
+    CHECK(st.rep_nomem == 0 && st.rep_other == 0, "deflate: no reports");
+    CHECK(env.copies_made > (unsigned long)n && decodings == env.copies_made && guard_calls == env.copies_made,
+          "deflate: evicted copies decoded again; decoding() and the guard once per decode");
+    CHECK(env.copies == 0 && env.blocks == 0 && live == 0, "deflate: everything freed");
+    /* the swap guard refuses: a memory failure, reported once per image */
+    guard_says = 0;
+    deflate_session(pf, &b, 4, 1, &env, &st);
+    CHECK(st.pixels == 0 && st.ph_full == 4 && st.rep_nomem == 4 && env.guard_refusals == 4,
+          "guard: refusal is a memory failure, DECODE_NO_MEMORY");
+    CHECK(env.copies == 0 && env.blocks == 0 && live == 0, "guard: everything freed");
+    guard_says = 1;
+    /* every allocation failing in turn: graceful, everything freed */
+    ran = 0;
+    for (k = 1; k < 4000; k++) {
+        live = 0;
+        nalloc = 0;
+        injected = 0;
+        fail_at = k;
+        deflate_session(pf, &b, 3, 1, &env, &st);
+        if (st.bad_rows || st.l1_over || st.mem_over || env.copies || env.blocks || live) {
+            CHECK(0, "allocation failures: a run left state or bad rows");
+            break;
+        }
+        ran++;
+        if (!injected)
+            break;
+    }
+    CHECK(ran > 10 && !injected, "allocation failures: every allocation failed once");
+    fail_at = 0;
+    /* A = 0 offers no codec */
+    caps_budget_compute(&b, mib(7.6), mib(1.5), caps_other(caps_profile_for(2, 0), 64UL * KIB), &o);
+    CHECK(b.budget == 0 && caps_codec_features(&b) == 0, "A = 0: no codec offered");
+    /* the guard arithmetic (IMAGES.md 4.8) */
+    CHECK(caps_guard_ok(10UL * MIB, 1UL * MIB, 2UL * MIB), "guard: room");
+    CHECK(caps_guard_ok(3UL * MIB, 1UL * MIB, 2UL * MIB), "guard: exactly H left");
+    CHECK(!caps_guard_ok(3UL * MIB - 1, 1UL * MIB, 2UL * MIB), "guard: below H");
+    CHECK(!caps_guard_ok(MIB / 2, 1UL * MIB, 0), "guard: less than the copy");
+}
+
+/* A DEFLATE MASK1 image (60 x 16: stride 8, two padding bits per row), drawn
+   by DRAW_MASK through the copy path: rows bottom-up like a RAW mask. */
+static void test_deflate_mask(void)
+{
+    const caps_profile *pf = caps_profile_for(0, mib(31.6));
+    caps_over o;
+    caps_budget b;
+    sw_limits l;
+    sw_session_params p;
+    sw_session *s = (sw_session *)malloc(sizeof(sw_session));
+    im_env env;
+    unsigned long nomem = 0, overflow = 0;
+    sw_u32 x, y, esize, bad = 0;
+    sw_draw dr;
+    int ev;
+    sw_u8 m[8 * 16];
+    if (!s)
+        exit(3);
+    caps_over_none(&o);
+    caps_budget_compute(&b, mib(31.6), mib(14), caps_other(pf, pf->draw_cap), &o);
+    caps_limits(&l, pf, &b);
+    caps_session_params(&p, pf, &b, &l, (sw_u16)(SW_FEATURE_BIT(SW_FEAT_MASKS) | caps_codec_features(&b)),
+                        SW_PF_RGB555, SW_FORMAT_BIT(SW_PF_RGB555), 0);
+    p.dec.preamble = 0;
+    p.dec.features = p.dec.offered;
+    memset(&env, 0, sizeof(env));
+    im_sink(&env, &p.sink);
+    im_copy_ops(&env, &p.copy);
+    live = 0;
+    CHECK(sw_session_init(s, &A, &p) == SW_OK, "mask: session");
+    for (y = 0; y < 16; y++)
+        for (x = 0; x < 8; x++)
+            m[y * 8 + x] = (sw_u8)(x == 7 ? ((y * 29U) & 0xFC) : ((y * 13U + x * 7U) & 0xFF));
+    esize = zl_stored(enc, m, sizeof(m));
+    sn = 0;
+    hdr(SW_OP_BEGIN_DOCUMENT, 26);
+    le(1, 4);
+    le(640UL * 64, 4);
+    le(4000UL * 64, 4);
+    le(0xFFFFFFUL, 4);
+    le(0, 2);
+    le(32, 4);
+    le(0, 2);
+    le(0, 2);
+    hdr(SW_OP_REGISTER_IMAGE, 20);
+    le(7, 4);
+    le(60, 2);
+    le(16, 2);
+    le(SW_PF_MASK1, 1);
+    le(SW_CODEC_DEFLATE, 1);
+    le(0, 2);
+    le(sizeof(m), 4);
+    le(esize, 4);
+    hdr(SW_OP_IMAGE_DATA, 8 + esize);
+    le(7, 4);
+    le(0, 4);
+    memcpy(sb + sn, enc, (size_t)esize);
+    sn += esize;
+    hdr(SW_OP_DRAW_MASK, 37);
+    le(1, 4);
+    le(0, 4);
+    le(1, 4);
+    le(0, 1);
+    le(7, 4);
+    le(0x102030UL, 4);
+    le(0, 4);
+    le(0, 4);
+    le(60UL * 64, 4);
+    le(16UL * 64, 4);
+    hdr(SW_OP_END_DOCUMENT, 12);
+    le(1, 4);
+    le(1, 4);
+    le(0, 4);
+    ev = feed(s, &nomem, &overflow);
+    CHECK(ev != SW_EV_FATAL && nomem == 0, "mask: document");
+    CHECK(sw_paint_begin(s) == SW_OK, "mask: paint");
+    sw_paint_want(s, 7);
+    sw_paint_prepare(s);
+    sw_paint_get(s, 7, &dr);
+    CHECK(dr.kind == SW_DRAW_PIXELS && env.copies == 1, "mask: decoded into a copy");
+    if (dr.kind == SW_DRAW_PIXELS) {
+        sw_image_info info;
+        memset(&info, 0, sizeof(info));
+        info.image_id = 7;
+        info.width = 60;
+        info.height = 16;
+        info.format = SW_PF_MASK1;
+        info.codec = SW_CODEC_DEFLATE;
+        info.stride = 8;
+        info.decoded_size = sizeof(m);
+        info.encoded_size = esize;
+        for (y = 0; y < 16; y++) {
+            const sw_u8 *row = im_row(dr.pixels, &info, y);
+            if (!row || memcmp(row, m + y * 8, 8) != 0)
+                bad++;
+        }
+        CHECK(bad == 0, "mask: rows bottom-up");
+    }
+    sw_paint_end(s);
+    sw_session_release(s);
+    CHECK(live == 0 && env.blocks == 0 && env.copies == 0, "mask: everything freed");
+    free(s);
+}
+
 static void test_sessions(void)
 {
     session_case(0, mib(15.6), mib(6), "session, 16 MiB");
@@ -321,6 +707,8 @@ int main(void)
     test_tiers_and_settings();
     test_sweep();
     test_sessions();
+    test_deflate();
+    test_deflate_mask();
     printf("caps: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

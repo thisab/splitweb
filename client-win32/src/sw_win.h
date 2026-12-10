@@ -323,6 +323,7 @@ void draw_area(const RECT *r);
 void draw_paint(HDC hdc, const RECT *r);
 void draw_begin(const RECT *r);
 void draw_end(void);
+void draw_decoding(void *user, const sw_image_info *info);
 const void *draw_pixels(sw_u32 image_id, const sw_image **im);
 int draw_rec_rows(const sw_rec *rec, sw_i32 *top, sw_i32 *bottom);
 void draw_session_palette(int identity);
