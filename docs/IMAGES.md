@@ -491,7 +491,10 @@ gains this as a clarification, with no wire change. C2e (the image store and L1 
 (final correction `936f0d8`: offered pixel formats checked at `HELLO_ACK`). C2f (Win32
 integration): architecture review and plan in `docs/c2/C2F-WIN32-INTEGRATION.md`; implemented
 (f1 to f6, D-135, D-136) and formally accepted 2026-12-10, host-validated only; hardware
-validation (D) and network runs (C2g) pending. C2g onwards: not started.
+validation (D) and network runs (C2g) pending. C2g (server migration to 0.4, encoding policy,
+JPEG study, removal of the frozen 0.3 copies): architecture review and plan proposed
+2026-12-10 in `docs/c2/C2G-SERVER-MIGRATION.md`, for review; not implemented. C2h onwards: not
+started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at

@@ -800,7 +800,8 @@ C2g: `refclient/v03`, `protocol/vectors-0.3`, `libsplitweb/v03` and `client-win3
 `server/tests/test_scroll.py`). The manual package remains the physically validated 0.3-B
 package (client 0.3-B, protocol 0.3); there is no public 0.4 binary release, which follows
 checkpoint E (D-118 gate). Next: C2g (server 0.4 migration, network integration, real-photograph
-JPEG study, `IMAGES.md` §11), not started. The production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
+JPEG study, `IMAGES.md` §11): architecture review and plan proposed 2026-12-10
+(`docs/c2/C2G-SERVER-MIGRATION.md`), for review; implementation not started. The production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
 historical portability evidence, not a supported target, and a DOS client would be a separate
 line of work with no commitments made now. The other components still implement 0.3 against frozen
 copies (`PROTOCOL.md`, "0.4 implementation status").
