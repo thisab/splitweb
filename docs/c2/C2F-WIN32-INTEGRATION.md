@@ -456,8 +456,11 @@ What was built, per step (host only; no hardware run was done for C2f):
 
 Implementation choices beyond the plan's text:
 
-- (a) The report queue holds 2 x `max_images` entries, because one paint can queue
-  `DECODE_FAILED` and `DECODE_NO_MEMORY` for the same image (§5.2 said `max_images`).
+- (a) The report queue holds 2 x `max_images` entries (§5.2 said `max_images`). One paint
+  queues at most one report per image, but paints continue while reports wait, so a later
+  paint of the same document revision can queue the second report for that image
+  (`DECODE_NO_MEMORY`, then `DECODE_FAILED` on a retry). Input is not fed while the queue
+  holds any report, so the bound is two per image (D-136).
 - (b) A held compressed mask whose pixels cannot be decoded in this paint draws nothing, like
   a mask that is not held (§9.9.2).
 - (c) The metadata part of `mem_limit` includes a fixed 16 KiB slack.
@@ -471,7 +474,11 @@ Implementation choices beyond the plan's text:
   check.
 - (i) A frozen copy of the 0.3 `gen_scenes.py` in `client-win32/tests_v03/` and the target
   `make fixtures-net` (`gen_net.py` moved out of `make fixtures`), until C2g.
-- Choices (a), (b), (c), (d) and (i) are recorded in D-136.
+- (j) With a connection in use, reports are sent only while the session's own connection
+  is open (handshake or ready). Without it (closed, name lookup, TCP connection) they wait
+  and are discarded with their session at its release; §5.2 said they are logged and
+  dropped. Fixture mode still logs them.
+- Choices (a), (b), (c), (d), (i) and (j) are recorded in D-136.
 
 Host validation: `make check` ok (host tests caps 109/0, prepass 30/0, imgmem 556/0, hello 8
 HELLOs decoded by refclient 0.4 with 0 failures, dlname 36/0, cfgcheck 41/0, uitext 32/0,

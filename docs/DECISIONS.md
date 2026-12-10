@@ -5043,7 +5043,8 @@ temporary code without a validation benefit before C2g.
 
 ## D-136 · 2026-12-09 · C2f implementation choices
 
-**Status.** Proposed with the C2f review.
+**Status.** Proposed with the C2f review. Revised 2026-12-10 after the report queue review:
+the rationale of (a) corrected, (j) added.
 
 **Context.** The implementation of D-135 (C2f f1-f6) left several details open in the plan
 (`docs/c2/C2F-WIN32-INTEGRATION.md`). They are recorded here.
@@ -5060,19 +5061,41 @@ temporary code without a validation benefit before C2g.
   (with a README) for `tools/synthetic/server.py`, `gen_net.py` and
   `server/tests/test_scroll.py` until C2g. `gen_net.py` moved from `make fixtures` to the
   new target `make fixtures-net`, pending C2g.
+- (j) With a connection in use, image reports are sent only while the connection of their
+  session is open (states handshake and ready). While there is no connection, or it is
+  still being made, they stay queued and are discarded, with the existing log count, when
+  their session is released (at the next connection's FD_CONNECT, or at exit). Fixture
+  mode logs them as before.
 
 **Alternatives.** (a) A queue of `max_images` entries, dropping or merging codes. (b) Drawing
 the mask partially or a placeholder in its place. (c) No slack, or a proportional one. (d)
 Treating an empty value as "use the default codecs", or reserving the workspace regardless.
 (i) Porting the 0.3 servers and scripts to 0.4 inside C2f; changing the scenes of the 0.3
-tools; a dual build.
+tools; a dual build. (j) Discarding the queue when the connection closes (a later paint of
+the still-shown document can queue new reports); clearing the output buffer at FD_CONNECT;
+a separate output path for reports.
 
 **Rationale.**
-- (a) The bound has to cover the most one paint can produce, which is two codes per image
-  (`DECODE_FAILED` and `DECODE_NO_MEMORY`), so that nothing is dropped.
+- (a) One paint queues at most one report per image: each listed image is decoded once
+  and ends in one outcome. Paints are not held back while reports wait, so a later paint of
+  the same document revision can queue a second report for the same image:
+  `DECODE_NO_MEMORY`, then `DECODE_FAILED` when evictions allow a retry that fails.
+  `DECODE_NO_MEMORY` is queued at most once per image per revision, and `DECODE_FAILED`
+  once, because a FAILED image is never decoded again. No input is fed while the queue
+  holds any report, so no new revision or image appears meanwhile, and a client (strict)
+  session holds at most `max_images` images. Two entries per image therefore bound the
+  queue, and nothing is dropped.
 - (b) Consistent with §9.9.2 and with the rule that a mask is never drawn partially.
 - (c) Covers small library allocations that are not modelled per block, so the limit never
   binds before the store's accounts do (I1).
 - (d) A setting that lists no codec leaves no codec to offer, so no workspace is needed.
 - (i) Keeps the 0.3 synthetic server, `gen_net.py` and `test_scroll.py` working until C2g
   without changing their scenes, the same pattern as `refclient/v03` and `libsplitweb/v03`.
+- (j) The old session and its document stay shown after a disconnection and can be painted,
+  which can queue reports. Writing them then reached a dead output buffer (counted as
+  sent), or, during a name lookup or TCP connection, failed on the socket and aborted the
+  attempt; a stack answering "would block" would have left a stale report ahead of the
+  preamble. The handshake state is set at FD_CONNECT immediately before the session is
+  replaced and the preamble and HELLO are written, with no message handled in between, so
+  in the handshake and ready states the queue belongs to the current connection and any
+  report follows HELLO.
