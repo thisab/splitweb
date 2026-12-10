@@ -393,7 +393,8 @@ int draw_rec_rows(const sw_rec *rec, sw_i32 *top, sw_i32 *bottom)
             return 0;
         return sw_text_rows(rec, wf->above, wf->below, top, bottom);
     }
-    if (rec->type != SW_REC_RECT && rec->type != SW_REC_IMAGE && rec->type != SW_REC_MASK)
+    if (rec->type != SW_REC_RECT && rec->type != SW_REC_IMAGE && rec->type != SW_REC_MASK
+        && rec->type != SW_REC_PLACEHOLDER)
         return 0;
     return sw_rec_rows(rec, top, bottom);
 }
@@ -456,7 +457,102 @@ static void draw_text(const sw_rec *rec, sw_i32 ox, sw_i32 oy)
     }
 }
 
-static void placeholder(const sw_drect *d, const sw_drect *v)
+/* Placeholders (PROTOCOL.md 9.10.2, C2F 5.6): the grey fill and border, and
+ * the text of the reason centred across, repeated down the area at document
+ * rows dest.y + top + k x 256 (top = 8, less for a short area), so that any
+ * visible part of a tall placeholder carries it. When the text does not fit,
+ * the fill and the border suffice. */
+static const char *const ph_text[5] = {
+    0, "Image too large", "Image cache full", "Image unavailable", "Image decoding failed"
+};
+static int ph_w[5], ph_h;
+
+static void placeholder_text(const sw_drect *d, const sw_drect *v, int reason)
+{
+    const char *t;
+    int n, k;
+    sw_i32 dw, dh, top, x, base, y;
+    HGDIOBJ oldf;
+    UINT olda;
+    int oldm;
+    COLORREF oldc;
+    RECT rc;
+    if (reason < 1 || reason > 4 || !G.ui_font)
+        return;
+    t = ph_text[reason];
+    n = lstrlenA(t);
+    oldf = SelectObject(G.memdc, G.ui_font);
+    if (!ph_w[reason]) {
+        SIZE sz;
+        if (GetTextExtentPoint32A(G.memdc, t, n, &sz) && sz.cx > 0 && sz.cy > 0) {
+            ph_w[reason] = sz.cx;
+            ph_h = sz.cy;
+        }
+    }
+    dw = sw_sat_sub(d->x1, d->x0);
+    dh = sw_sat_sub(d->y1, d->y0);
+    if (!ph_w[reason] || ph_w[reason] + 4 > dw || ph_h + 2 > dh) {
+        SelectObject(G.memdc, oldf);
+        return;
+    }
+    top = (dh - ph_h) / 2 < 8 ? (dh - ph_h) / 2 : 8;
+    x = sw_sat_add(d->x0, (dw - ph_w[reason]) / 2);
+    base = sw_sat_add(d->y0, top);
+    if (x > -30000L && x < 30000L) {
+        rc.left = v->x0;
+        rc.top = v->y0;
+        rc.right = v->x1;
+        rc.bottom = v->y1;
+        olda = SetTextAlign(G.memdc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
+        oldm = SetBkMode(G.memdc, TRANSPARENT);
+        oldc = SetTextColor(G.memdc, pal_color(0, 0, 0));
+        /* the first label that can reach the visible rows */
+        k = v->y0 > sw_sat_add(base, ph_h) ? (int)((v->y0 - base - ph_h) / 256) : 0;
+        for (;; k++) {
+            y = sw_sat_add(base, (sw_i32)k * 256);
+            if (y >= v->y1 || sw_sat_add(y, ph_h) > d->y1 - 1)
+                break;
+            ExtTextOutA(G.memdc, (int)x, (int)y, ETO_CLIPPED, &rc, t, n, NULL);
+        }
+        SetTextColor(G.memdc, oldc);
+        SetBkMode(G.memdc, oldm);
+        SetTextAlign(G.memdc, olda);
+    }
+    SelectObject(G.memdc, oldf);
+}
+
+/* Logged once per image (local) or record (server) and document. */
+#define PH_LOGGED 64
+static struct {
+    unsigned long session, doc;
+    unsigned n;
+    const void *rec[PH_LOGGED];     /* server: the record; local: NULL */
+    sw_u32 id[PH_LOGGED];           /* local: the image */
+} phl;
+
+static void placeholder_log(int server, const sw_rec *rec, sw_u32 image_id, int reason)
+{
+    const void *key = server ? (const void *)rec : 0;
+    unsigned i;
+    if (phl.session != G.session_serial || phl.doc != G.docs) {
+        phl.session = G.session_serial;
+        phl.doc = G.docs;
+        phl.n = 0;
+    }
+    for (i = 0; i < phl.n; i++)
+        if (phl.rec[i] == key && (server || phl.id[i] == image_id))
+            return;
+    if (phl.n == PH_LOGGED)
+        return;     /* the first 64 of a document */
+    phl.rec[phl.n] = key;
+    phl.id[phl.n++] = image_id;
+    if (server)
+        log_line("placeholder server:%s", reason >= 1 && reason <= 4 ? ph_text[reason] : "(reason?)");
+    else
+        log_line("placeholder local:%s (image %lu)", ph_text[reason], (unsigned long)image_id);
+}
+
+static void placeholder(const sw_drect *d, const sw_drect *v, int reason)
 {
     sw_drect s;
     fill(v, 192, 192, 192);
@@ -472,6 +568,23 @@ static void placeholder(const sw_drect *d, const sw_drect *v)
     s = *d;
     s.x0 = d->x1 - 1;
     fill_in(&s, v, 128, 128, 128);
+    placeholder_text(d, v, reason);
+}
+
+/* IMAGE_PLACEHOLDER (9.10.1): drawn with the server's reason. */
+static void draw_placeholder(const sw_rec *rec, sw_i32 ox, sw_i32 oy)
+{
+    const sw_rec_placeholder *b = (const sw_rec_placeholder *)sw_rec_body(rec);
+    sw_drect d, cl, v;
+    sw_rect_device(&b->dest, &d);
+    shift(&d, ox, oy);
+    if (sw_drect_empty(&d) || !clip_of(rec, ox, oy, &cl) || !sw_drect_intersect(&d, &cl, &v)) {
+        G.culled_records++;
+        return;
+    }
+    G.drawn_records++;
+    placeholder(&d, &v, b->reason);
+    placeholder_log(1, rec, 0, b->reason);
 }
 
 static int image_bits(sw_u8 format)
@@ -530,7 +643,10 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
     dw = sw_sat_sub(d.x1, d.x0);
     dh = sw_sat_sub(d.y1, d.y0);
     if (!im || !dr.pixels || !bits || dw <= 0 || dh <= 0 || dw == 0x7FFFFFFFL || dh == 0x7FFFFFFFL) {
-        placeholder(&d, &v);
+        /* a local reason (9.10.2): the store's, or unavailable */
+        int reason = dr.kind == SW_DRAW_PLACEHOLDER ? dr.placeholder : SW_PH_UNAVAILABLE;
+        placeholder(&d, &v, reason);
+        placeholder_log(0, rec, b->image_id, reason);
         return;
     }
     iw = im->width;
@@ -701,7 +817,7 @@ void draw_area(const RECT *r)
          rec = vis_n >= 0 ? (++i < vis_n ? vis[i] : 0) : sw_doc_next(&it)) {
         sw_i32 oy, ox = -G.sx;
         if (rec->type != SW_REC_RECT && rec->type != SW_REC_TEXT && rec->type != SW_REC_IMAGE
-            && rec->type != SW_REC_MASK)
+            && rec->type != SW_REC_MASK && rec->type != SW_REC_PLACEHOLDER)
             continue;
         oy = sw_layer_offset(d, rec->layer, G.sy);
         if (rec == G.paint_stop) {
@@ -723,6 +839,8 @@ void draw_area(const RECT *r)
             draw_rect(rec, ox, oy);
         } else if (rec->type == SW_REC_IMAGE) {
             draw_image(rec, ox, oy, r);
+        } else if (rec->type == SW_REC_PLACEHOLDER) {
+            draw_placeholder(rec, ox, oy);
         } else {
             draw_mask(rec, ox, oy, r);
         }
@@ -736,7 +854,7 @@ void draw_area(const RECT *r)
  * paint order, then prepared (pinned; decoded if they fit), and only then are
  * the bands drawn, which never decode. draw_end closes it on every path and
  * collects its reports, which are sent from the message loop (D-135 F5). */
-static int img_open;
+static pp_paint pp;
 
 /* Decoding feedback (C2F 5.3, D-135 F6). The decodes run inside
  * sw_paint_prepare, so nothing a message would show appears before they end:
@@ -796,42 +914,18 @@ void draw_decoding(void *user, const sw_image_info *info)
 
 void draw_begin(const RECT *rc)
 {
+    sw_drect a;
     DWORD t0;
-    const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
-    const sw_rec *rec;
-    sw_iter it;
-    int i;
-    if (!G.s || img_open || sw_paint_begin(G.s) != SW_OK)
+    if (!G.s || pp.open)
         return;
-    img_open = 1;
-    band.x0 = rc->left;
-    band.y0 = rc->top;
-    band.x1 = rc->right;
-    band.y1 = rc->bottom;
-    for (i = 0, rec = !d ? 0 : vis_n >= 0 ? (vis_n ? vis[0] : 0) : sw_doc_first(d, &it); rec;
-         rec = vis_n >= 0 ? (++i < vis_n ? vis[i] : 0) : sw_doc_next(&it)) {
-        sw_drect r, cl, v;
-        sw_i32 oy;
-        sw_u32 id;
-        if (rec->type == SW_REC_IMAGE) {
-            const sw_rec_image *b = (const sw_rec_image *)sw_rec_body(rec);
-            sw_rect_device(&b->dest, &r);
-            id = b->image_id;
-        } else if (rec->type == SW_REC_MASK) {
-            const sw_rec_mask *b = (const sw_rec_mask *)sw_rec_body(rec);
-            sw_rect_device(&b->dest, &r);
-            id = b->image_id;
-        } else {
-            continue;
-        }
-        oy = sw_layer_offset(d, rec->layer, G.sy);
-        shift(&r, -G.sx, oy);
-        if (!sw_drect_empty(&r) && clip_of(rec, -G.sx, oy, &cl) && sw_drect_intersect(&r, &cl, &v))
-            sw_paint_want(G.s, id);
-    }
+    a.x0 = rc->left;
+    a.y0 = rc->top;
+    a.x1 = rc->right;
+    a.y1 = rc->bottom;
     dec_n = 0;
     t0 = GetTickCount();
-    sw_paint_prepare(G.s);
+    if (!pp_begin(&pp, G.s, &a, -G.sx, G.sy, (const sw_rec *const *)vis, vis_n, 0, 0))
+        return;
     if (dec_n) {
         DWORD now = GetTickCount();
         decode_done(now);
@@ -842,11 +936,9 @@ void draw_begin(const RECT *rc)
 
 void draw_end(void)
 {
-    if (!img_open)
+    if (!pp.open)
         return;
-    img_open = 0;
-    if (G.s)
-        sw_paint_end(G.s);
+    doc_paint_end(&pp);     /* sw_paint_end, then its reports into the queue */
     if (dec_cursor) {
         SetCursor(dec_prev);
         dec_cursor = 0;
@@ -855,7 +947,6 @@ void draw_end(void)
         InvalidateRect(G.status, NULL, TRUE);  /* the strip draws its own text again */
         dec_note = 0;
     }
-    doc_paint_reports();
 }
 
 /* The pixels of an image to draw now (bottom-up), or NULL; *im the held

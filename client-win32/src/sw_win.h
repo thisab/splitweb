@@ -12,6 +12,7 @@
 #include "mask.h"
 #include "imgmem.h"
 #include "caps.h"
+#include "prepass.h"
 
 #define SWW_NAME    "Splitweb"
 #define SWW_VERSION "0.3-B"
@@ -78,13 +79,6 @@ typedef struct sww_caps {
     sw_u32 mem_limit;           /* the library's allocator limit */
 } sww_caps;
 
-/* Image reports of a paint (DECODE_FAILED, DECODE_NO_MEMORY), sent from the
- * message loop (D-135 F5). */
-typedef struct sww_report {
-    sw_u16 code;
-    sw_u32 subject;
-} sww_report;
-
 typedef struct sww_font {
     HFONT h;
     int above, below;    /* rows glyphs can reach around the baseline */
@@ -134,9 +128,7 @@ typedef struct sww_app {
     sw_session *s;
     sww_caps caps;              /* what it offers */
     im_env img;                 /* its image storage (imgmem.c) */
-    sww_report *rq;             /* report queue: rq_cap entries, a ring */
-    unsigned rq_cap, rq_head, rq_n;
-    unsigned long rq_sent, rq_full;
+    pp_queue rq;                /* image reports of the paints (D-135 F5) */
     sw_u8 hello[2048];          /* FONT TLVs this client declares */
     sw_u32 hello_len;
     int faces;                  /* faces declared */
@@ -294,7 +286,7 @@ int doc_open_net(void);
 void doc_net_input(void);
 void doc_net_closed(void);
 void doc_net_tick(void);
-void doc_paint_reports(void);
+void doc_paint_end(pp_paint *pp);
 const char *doc_images_note(void);
 int doc_reports_flush(void);
 const char *doc_face_family(sw_u16 face_id, sw_u8 *style);

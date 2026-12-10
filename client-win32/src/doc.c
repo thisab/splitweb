@@ -125,13 +125,14 @@ void doc_release(void)
         mem_free(0, G.s, sizeof(sw_session));
         G.s = 0;
     }
-    if (G.rq) {
-        if (G.rq_n)
-            log_line("session: %u image reports not sent (the session ended)", G.rq_n);
-        mem_free(0, G.rq, (sw_size)G.rq_cap * sizeof(sww_report));
-        G.rq = 0;
+    if (G.rq.q) {
+        if (G.rq.n)
+            log_line("session: %u image reports not sent (the session ended)", G.rq.n);
+        log_line("session: image reports: %lu queued, %lu sent, %lu lost", G.rq.queued, G.rq.sent,
+                 G.rq.full);
+        mem_free(0, G.rq.q, (sw_size)G.rq.cap * sizeof(pp_report));
     }
-    G.rq_cap = G.rq_head = G.rq_n = 0;
+    pp_queue_init(&G.rq, 0, 0);
     draw_fonts_release();
 }
 
@@ -242,13 +243,13 @@ static int session_new(sw_u16 viewport_width)
     im_copy_ops(&G.img, &p.copy);
     /* the report queue: a paint queues at most two reports per image, and
        none is added while it holds any (input waits), D-135 F5 */
-    G.rq_cap = 2U * (unsigned)p.max_images;
-    G.rq = (sww_report *)mem_alloc(0, (sw_size)G.rq_cap * sizeof(sww_report));
-    G.rq_head = G.rq_n = 0;
-    if (!G.rq || sw_session_init(G.s, &G.alloc, &p) != SW_OK) {
-        mem_free(0, G.rq, (sw_size)G.rq_cap * sizeof(sww_report));
-        G.rq = 0;
-        G.rq_cap = 0;
+    {
+        unsigned cap = PP_QUEUE_BOUND(p.max_images);
+        pp_queue_init(&G.rq, (pp_report *)mem_alloc(0, (sw_size)cap * sizeof(pp_report)), cap);
+    }
+    if (!G.rq.q || sw_session_init(G.s, &G.alloc, &p) != SW_OK) {
+        mem_free(0, G.rq.q, (sw_size)G.rq.cap * sizeof(pp_report));
+        pp_queue_init(&G.rq, 0, 0);
         mem_free(0, G.s, sizeof(sw_session));
         G.s = 0;
         return 0;
@@ -339,46 +340,45 @@ static void answer(sw_u16 code, sw_u32 subject)
 
 /* ------------------------------------------------------- image reports */
 
+/* A report that did not fit the queue: never, with its bound (PP_QUEUE_BOUND,
+ * no input while it holds any); logged and counted, never dropped silently. */
+static void report_lost(void *u, const sw_response *r)
+{
+    (void)u;
+    log_line("session: image report queue full: CLIENT_ERROR %u for image %lu not sent",
+             (unsigned)r->code, (unsigned long)r->subject);
+}
+
 /* After every paint (draw_end): the paint's reports go to the queue at once,
  * before another paint or feed could clear them; they are sent from the
  * message loop. */
-void doc_paint_reports(void)
+void doc_paint_end(pp_paint *pp)
 {
-    sw_response r;
-    if (!G.s)
-        return;
-    while (sw_paint_report(G.s, &r)) {
-        if (G.rq_n >= G.rq_cap) {
-            /* cannot happen (2 x max_images, no input while queued): counted */
-            G.rq_full++;
-            log_line("session: image report queue full: CLIENT_ERROR %u for image %lu not sent",
-                     (unsigned)r.code, (unsigned long)r.subject);
-            continue;
-        }
-        G.rq[(G.rq_head + G.rq_n) % G.rq_cap].code = r.code;
-        G.rq[(G.rq_head + G.rq_n) % G.rq_cap].subject = r.subject;
-        G.rq_n++;
-    }
-    if (G.rq_n)
+    pp_end(pp, G.s, &G.rq, report_lost, 0);
+    if (G.rq.n)
         PostMessageA(G.frame, WM_APP_REPORTS, 0, 0);
 }
 
 static void answer(sw_u16 code, sw_u32 subject);
+
+static int report_room(void *u)
+{
+    (void)u;
+    return !G.net || net_out_free() >= NET_OUT_RESERVE + 64;
+}
+
+static void report_send(void *u, sw_u16 code, sw_u32 subject)
+{
+    (void)u;
+    answer(code, subject);
+}
 
 /* Sends queued reports while the output buffer has room. Returns 1 when the
  * queue is empty (input may continue), 0 while reports wait (FD_WRITE
  * resumes them). */
 int doc_reports_flush(void)
 {
-    while (G.rq_n) {
-        if (G.net && net_out_free() < NET_OUT_RESERVE + 64)
-            return 0;
-        answer(G.rq[G.rq_head].code, G.rq[G.rq_head].subject);
-        G.rq_head = (G.rq_head + 1) % G.rq_cap;
-        G.rq_n--;
-        G.rq_sent++;
-    }
-    return 1;
+    return pp_flush(&G.rq, report_room, report_send, 0);
 }
 
 static void doc_url(char *u)
@@ -724,7 +724,7 @@ void doc_net_input(void)
         G.net_max_us = us;
     /* bytes left in inbuf, or a slice used up with more maybe waiting:
        continue after what the queue holds */
-    if (G.feeding && G.net_state != NET_IDLE && net_out_free() >= NET_OUT_RESERVE && !G.rq_n
+    if (G.feeding && G.net_state != NET_IDLE && net_out_free() >= NET_OUT_RESERVE && !G.rq.n
         && (in_pos < in_len || done >= NET_SLICE_BYTES))
         SetTimer(G.frame, TIMER_INPUT, 1, NULL);
 }
