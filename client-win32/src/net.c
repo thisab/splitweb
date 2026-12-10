@@ -752,7 +752,7 @@ void net_ready(sw_u32 max_message, sw_u16 ping_interval)
         ui_features(names, sizeof(names), (unsigned long)G.s->dec.features);
         log_line("network: HELLO_ACK, features enabled: %s", names);
     }
-    sww_status("Connected to %s:%u (%s).", G.server, (unsigned)G.port, G.tr->name);
+    sww_status("Connected to %s:%u (%s).%s", G.server, (unsigned)G.port, G.tr->name, doc_images_note());
     sww_title();
     sww_nav_buttons();
     if (!mask_session_ok((unsigned long)G.s->dec.features, mask_caps())) {

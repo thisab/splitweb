@@ -1,0 +1,87 @@
+/* Splitweb Win32 client: memory profiles and the image budget (C2f, D-135).
+ *
+ * Portable (no windows.h): pure functions of the machine's memory, the
+ * profile and the settings, so the host tests check them as they are. The
+ * rules are IMAGES.md 4.1-4.6; the constants are the approved ones. */
+#ifndef CAPS_H
+#define CAPS_H
+
+#include "splitweb.h"
+
+#define CAPS_KIB 1024UL
+#define CAPS_MIB (1024UL * 1024UL)
+
+/* A memory profile (IMAGES.md 4.5): the document budget, max_message,
+ * draw_cap and max_images of 2.5b. lib_kib is the library allotment without
+ * the former image cache (the O of 4.5 is built from it). */
+typedef struct caps_profile {
+    unsigned mib;
+    unsigned long max_message, doc_kib, lib_kib;
+    unsigned max_images;
+    unsigned char keep_previous;
+    unsigned long draw_cap;
+} caps_profile;
+
+/* The profile for mib (2, 4 or 8), or, when mib is 0, the one P selects:
+ * P < 12 MiB gives 2, P < 24 MiB gives 4, otherwise 8. NULL: no such profile. */
+const caps_profile *caps_profile_for(unsigned mib, sw_u32 phys);
+
+#define CAPS_UNSET 0xFFFFFFFFUL
+#define CAPS_DEFLATE 1
+#define CAPS_JPEG    2
+
+/* Settings (IMAGES.md 4.6): each only lowers the computed value. */
+typedef struct caps_over {
+    sw_u32 budget_kib, reserve_kib, max_enc_kib, max_dec_kib;   /* CAPS_UNSET: not set */
+    int codecs;               /* CAPS_DEFLATE | CAPS_JPEG allowed; -1: not set (both) */
+} caps_over;
+
+void caps_over_none(caps_over *o);
+/* The Codecs setting: CAPS_DEFLATE | CAPS_JPEG named in s. */
+int caps_parse_codecs(const char *s);
+
+typedef struct caps_budget {
+    /* inputs, as used */
+    sw_u32 phys, avail;       /* P, V */
+    sw_u32 other;             /* O */
+    sw_u32 headroom;          /* H = max(2 MiB, P/16) */
+    sw_u32 cap30;             /* 0.30 P */
+    /* results */
+    sw_u32 safe;              /* A_safe of the tier chosen */
+    int codecs;               /* CAPS_DEFLATE | CAPS_JPEG listed */
+    int tier;                 /* 1 both, 2 DEFLATE only, 3 RAW only by setting, 0 A = 0 */
+    sw_u32 ws_max;            /* W_max of the codecs listed (48 KiB when none) */
+    sw_u32 budget, reserve, max_encoded, max_decoded;   /* A, R, LIMITS */
+    int lowered;              /* a setting lowered a value */
+    int ignored;              /* a setting above the computed value was ignored */
+} caps_budget;
+
+#define CAPS_A_MIN      (128UL * CAPS_KIB)
+#define CAPS_WS_JPEG    (384UL * CAPS_KIB)
+#define CAPS_WS_DEFLATE (48UL * CAPS_KIB)
+#define CAPS_MAX_DEC    (16UL * CAPS_MIB)
+/* small library blocks outside the categories (document headers, names) */
+#define CAPS_SLACK      (16UL * CAPS_KIB)
+
+/* O of IMAGES.md 4.5: the allotment without the former cache, plus draw_cap,
+ * two frames and 256 KiB. */
+sw_u32 caps_other(const caps_profile *pf, sw_u32 draw_cap);
+
+/* IMAGES.md 4.1-4.2 and 4.6. */
+void caps_budget_compute(caps_budget *b, sw_u32 phys, sw_u32 avail, sw_u32 other, const caps_over *o);
+
+/* The library's allocator limit (D-135 F8; plan 4.3): the session metadata,
+ * the documents, A and W_max, each with its charging slack. image_entry is
+ * sizeof(sw_image). */
+sw_u32 caps_meta_bytes(sw_u32 max_images, sw_u32 max_message, sw_u32 image_entry);
+sw_u32 caps_mem_limit(const caps_profile *pf, sw_u32 max_message, const caps_budget *b,
+                      sw_u32 image_entry);
+
+void caps_limits(sw_limits *l, const caps_profile *pf, const caps_budget *b);
+/* The session parameters of the client apart from the platform's parts
+ * (sink, copy operations, fonts, viewport), from the values HELLO declares. */
+void caps_session_params(sw_session_params *p, const caps_profile *pf, const caps_budget *b,
+                         const sw_limits *l, sw_u16 features, sw_u8 format, sw_u16 formats,
+                         const sw_u8 *palette_rgb);
+
+#endif

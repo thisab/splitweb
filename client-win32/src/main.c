@@ -25,12 +25,6 @@
 
 sww_app G;
 
-static const sww_profile profiles[3] = {
-    { 2, 16384UL, 384, 640, 1048, 256, 0, 64UL * 1024 },
-    { 4, 65536UL, 448, 896, 1882, 1024, 1, 256UL * 1024 },
-    { 8, 65536UL, 1024, 3072, 5210, 1024, 1, 1024UL * 1024 },
-};
-
 static char section[8192];      /* the [fixtures] section */
 
 /* ------------------------------------------------------------- status */
@@ -597,7 +591,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     ACCEL acc[7];
     HMENU menu, sub;
     char *p = cmd, *a, *start_url = 0;
-    int log = 0, mib = 8, i, code;
+    int log = 0, mib = 0, code;
+    MEMORYSTATUS ms;
     unsigned long cap = 0;
     (void)prev;
     memset(&G, 0, sizeof(G));
@@ -619,9 +614,12 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             start_url = a;
         }
     }
-    for (i = 0; i < 3; i++)
-        if (profiles[i].mib == (unsigned)mib)
-            G.prof = &profiles[i];
+    /* the profile from the physical memory, unless -m names one (IMAGES.md 4.5) */
+    ms.dwLength = sizeof(ms);
+    GlobalMemoryStatus(&ms);
+    G.phys = ms.dwTotalPhys;
+    G.prof_auto = !mib;
+    G.prof = caps_profile_for((unsigned)mib, (sw_u32)G.phys);
     if (!G.prof)
         return 2;
     G.draw_cap = cap ? cap : G.prof->draw_cap;
@@ -633,8 +631,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     }
     if (log)
         log_open();
-    log_line("%s %s, profile %u MiB, drawing-buffer cap %lu bytes", SWW_NAME, SWW_VERSION,
-             G.prof->mib, G.draw_cap);
+    log_line("%s %s, profile %u MiB (%s; physical memory %lu KiB), drawing-buffer cap %lu bytes", SWW_NAME,
+             SWW_VERSION, G.prof->mib, G.prof_auto ? "from the physical memory" : "-m", G.phys / 1024UL,
+             G.draw_cap);
 
     G.heap = HeapCreate(0, 64UL * 1024, 0);
     if (!G.heap)

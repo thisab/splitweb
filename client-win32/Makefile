@@ -33,7 +33,7 @@ SW_SERVER ?= 127.0.0.1
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_inflate \
           sw_jpeg sw_jmem sw_store
 APPSRC  = main doc view draw test net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
-          imgmem
+          imgmem caps
 HOSTCC ?= cc
 # the palette host tests run with the sanitizers where the host compiler has them
 SANFL  ?= -g -fsanitize=address,undefined
@@ -47,7 +47,7 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 all: $(B)/SPLITWEB.EXE
 
 $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/uitext.h src/pal.h src/palcore.h \
-                   src/imgmem.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) $(LIBDIR)/include/splitweb.h
+                   src/imgmem.h src/caps.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) $(LIBDIR)/include/splitweb.h
 	mkdir -p $(B)/obj
 	for f in $(ZSRC); do \
 	    $(OWINC) wcc386 $(TPFL) -fo=$(B)/obj/$$f.obj $(TP)/zlib/$$f.c || exit 1; \
@@ -78,8 +78,24 @@ package: all fixtures
 check: all hosttest
 	$(PYTHON) tests/check_exe.py $(B)/SPLITWEB.EXE
 
-hosttest:
+# The 0.4 library and the vendored codec subsets for the host tests that run
+# sessions (the vendored files with their own warnings, as in libsplitweb).
+HOSTLIB = $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC)))
+HOSTTP  = $(addprefix $(TP)/zlib/,$(addsuffix .c,$(ZSRC))) $(addprefix $(TP)/libjpeg/,$(addsuffix .c,$(JSRC)))
+HOSTDEF = -DNO_GZIP -DZ_SOLO -Dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
+
+$(B)/host/tp.a: $(HOSTTP)
+	mkdir -p $(B)/host
+	for f in $(HOSTTP); do \
+	    $(HOSTCC) -std=c89 -O1 $(SANFL) $(HOSTDEF) -c -o $(B)/host/$$(basename $$f .c).o $$f || exit 1; \
+	done
+	ar rcs $@ $(addprefix $(B)/host/,$(addsuffix .o,$(ZSRC) $(JSRC)))
+
+hosttest: $(B)/host/tp.a
 	mkdir -p $(B)
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
+	    -o $(B)/test_caps src/caps.c src/imgmem.c $(HOSTLIB) tests/test_caps.c $(B)/host/tp.a
+	$(B)/test_caps
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include \
 	    -o $(B)/test_imgmem src/imgmem.c tests/test_imgmem.c
 	$(B)/test_imgmem

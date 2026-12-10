@@ -135,21 +135,28 @@ void doc_release(void)
     draw_fonts_release();
 }
 
-/* LIMITS document_budget as the client declares it: the cost units its
-   byte cap holds at about 1.25 bytes per unit (as in 2.5b) */
-unsigned long doc_budget_units(void)
-{
-    return G.prof->doc_kib * 1024UL / 5UL * 4UL;
-}
-
 /* What the next session offers (D-135): computed once, before the session,
  * for its parameters and for HELLO. net: a connection, else a fixture, which
  * is a recorded server stream and may use whatever this client can draw. */
+/* [images] of the INI file (IMAGES.md 4.6): each value only lowers. */
+static void read_overrides(caps_over *o)
+{
+    char t[64];
+    caps_over_none(o);
+    o->budget_kib = (sw_u32)GetPrivateProfileIntA("images", "ImageBudgetKiB", -1, G.ini);
+    o->reserve_kib = (sw_u32)GetPrivateProfileIntA("images", "DecodeReserveKiB", -1, G.ini);
+    o->max_enc_kib = (sw_u32)GetPrivateProfileIntA("images", "MaxEncodedKiB", -1, G.ini);
+    o->max_dec_kib = (sw_u32)GetPrivateProfileIntA("images", "MaxDecodedKiB", -1, G.ini);
+    GetPrivateProfileStringA("images", "Codecs", "\x01", t, sizeof(t), G.ini);
+    if (t[0] != 1)
+        o->codecs = caps_parse_codecs(t);
+}
+
 static void caps_compute(int net)
 {
     sww_caps *c = &G.caps;
     const sww_profile *pf = G.prof;
-    sw_u32 a;
+    MEMORYSTATUS ms;
     memset(c, 0, sizeof(*c));
     if (net) {
         /* one pixel format, as in 0.3 (D-086, D-135 F2) */
@@ -169,53 +176,48 @@ static void caps_compute(int net)
         c->features = net_offered_features(1);
         draw_declare_palette(c->rgb, 0);   /* fixtures are generated for the stand-in */
     }
-    /* LIMITS (5.6, 10.5) */
-    a = pf->cache_kib * 1024UL;
-    c->lim.max_message = pf->max_message;
-    c->lim.document_budget = doc_budget_units();
-    c->lim.max_images = pf->max_images;
-    c->lim.image_budget = a;
-    c->lim.decode_reserve = a / 6;
-    c->lim.max_encoded = a - a / 6;
-    c->lim.max_decoded = a / 16 * 15 < 16UL * 1024 * 1024 ? a / 16 * 15 : 16UL * 1024 * 1024;
-    c->ws_max = 48UL * 1024;
-    c->mem_limit = pf->allot_kib * 1024UL - (unsigned long)sizeof(sw_session);
+    /* the image budget (IMAGES.md 4.1-4.2): V is read once per session,
+       before any image is allocated */
+    ms.dwLength = sizeof(ms);
+    GlobalMemoryStatus(&ms);
+    read_overrides(&c->over);
+    caps_budget_compute(&c->b, (sw_u32)G.phys, (sw_u32)ms.dwAvailPhys, caps_other(pf, (sw_u32)G.draw_cap),
+                        &c->over);
+    caps_limits(&c->lim, pf, &c->b);
+    c->ws_max = c->b.ws_max;
+    c->mem_limit = caps_mem_limit(pf, pf->max_message, &c->b, (sw_u32)sizeof(sw_image));
+    log_line("images: P %lu, V %lu, O %lu, H %lu, 0.30 P %lu: A %lu (tier %d), R %lu, max_encoded %lu, max_decoded %lu, "
+             "codecs %s%s, W_max %lu, library limit %lu%s%s", (unsigned long)c->b.phys, (unsigned long)c->b.avail,
+             (unsigned long)c->b.other, (unsigned long)c->b.headroom, (unsigned long)c->b.cap30,
+             (unsigned long)c->b.budget, c->b.tier, (unsigned long)c->b.reserve, (unsigned long)c->b.max_encoded,
+             (unsigned long)c->b.max_decoded, (c->b.codecs & CAPS_DEFLATE) ? "deflate " : "",
+             (c->b.codecs & CAPS_JPEG) ? "jpeg" : c->b.codecs ? "" : "none", (unsigned long)c->ws_max,
+             (unsigned long)c->mem_limit, c->b.lowered ? "; lowered by [images]" : "",
+             c->b.ignored ? "; a value of [images] above the computed one was ignored" : "");
+    if (!c->b.budget)
+        log_line("images: insufficient memory for images: every image is a placeholder");
+}
+
+/* The status note of a session whose image budget is 0 (IMAGES.md 4.2). */
+const char *doc_images_note(void)
+{
+    return G.s && !G.caps.b.budget ? " Insufficient memory for images." : "";
 }
 
 static int session_new(sw_u16 viewport_width)
 {
     sw_session_params p;
-    const sww_profile *pf = G.prof;
     const sww_caps *c = &G.caps;
     G.s = (sw_session *)mem_alloc(0, sizeof(sw_session));
     if (!G.s)
         return 0;
-    sw_session_params_default(&p);
-    p.dec.preamble = 1;
-    p.dec.max_message = c->lim.max_message;
-    p.dec.document_budget = c->lim.document_budget;
+    caps_session_params(&p, G.prof, &c->b, &c->lim, c->features, c->format, c->formats,
+                        c->pal8 ? c->rgb : 0);
     p.dec.viewport_width = viewport_width;
-    p.dec.offered = c->features;
-    p.dec.offered_formats = c->formats;
-    p.dec.pixel_format = c->format;
-    p.dec.max_encoded = c->lim.max_encoded;
-    p.dec.max_decoded = c->lim.max_decoded;
-    p.image_budget = c->lim.image_budget;
-    p.decode_reserve = c->lim.decode_reserve;
-    p.max_images = (sw_u16)c->lim.max_images;
-    p.palette = 256;
-    p.palette_rgb = c->pal8 ? c->rgb : 0;
-    p.doc_bytes_max = pf->doc_kib * 1024UL;
-    p.keep_previous = pf->keep_previous;
-    p.mem_granule = 8;
-    p.mem_overhead = 8;
-    p.mem_limit = c->mem_limit;
     p.fonts = G.hello;
     p.fonts_len = G.hello_len;
     memset(&G.img, 0, sizeof(G.img));
     im_sink(&G.img, &p.sink);
-    p.store = 1;
-    p.ws_max = c->ws_max;
     /* the report queue: a paint queues at most two reports per image, and
        none is added while it holds any (input waits), D-135 F5 */
     G.rq_cap = 2U * (unsigned)p.max_images;
@@ -269,7 +271,7 @@ int doc_open(const char *file, const char *url)
     G.step = 1;
     sww_title();
     sww_nav_buttons();
-    sww_status("Loading local fixture %s ...", url);
+    sww_status("Loading local fixture %s ...%s", url, doc_images_note());
     if (!G.test)
         PostMessageA(G.frame, WM_APP_FEED, 0, 0);
     return 1;

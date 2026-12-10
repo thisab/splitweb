@@ -11,6 +11,7 @@
 #include "palcore.h"
 #include "mask.h"
 #include "imgmem.h"
+#include "caps.h"
 
 #define SWW_NAME    "Splitweb"
 #define SWW_VERSION "0.3-B"
@@ -58,15 +59,8 @@
 #define SWW_EDIT_MAX  4096   /* the EDIT control's limit: reaching it = too long */
 #define SWW_TEXT_PIECE 256   /* characters per ExtTextOutA call (D-079) */
 
-/* Memory profiles: the library allotments of docs/BENCHMARKS.md (2.5b) and the
- * provisional drawing-buffer caps of D-079. */
-typedef struct sww_profile {
-    unsigned mib;
-    unsigned long max_message, doc_kib, cache_kib, allot_kib;
-    unsigned max_images;
-    unsigned char keep_previous;
-    unsigned long draw_cap;
-} sww_profile;
+/* Memory profiles (caps.c; IMAGES.md 4.5). */
+typedef caps_profile sww_profile;
 
 /* What a session offers (C2f, D-135): computed once before the session and
  * used both for its parameters and for HELLO, so the two cannot differ. */
@@ -78,6 +72,8 @@ typedef struct sww_caps {
     int ident;                  /* ... and it is the realized identity palette */
     sw_u8 rgb[3 * 256];         /* the declared palette */
     sw_limits lim;              /* LIMITS */
+    caps_budget b;              /* how A was found (IMAGES.md 4.1-4.2) */
+    caps_over over;             /* the [images] settings */
     sw_u32 ws_max;              /* W_max */
     sw_u32 mem_limit;           /* the library's allocator limit */
 } sww_caps;
@@ -122,6 +118,8 @@ typedef struct sww_app {
 
     /* configuration */
     const sww_profile *prof;
+    int prof_auto;              /* chosen from P (no -m) */
+    unsigned long phys;         /* P, at the start */
     unsigned long draw_cap;
     char ini[MAX_PATH];
     char script[MAX_PATH];
@@ -297,8 +295,8 @@ void doc_net_input(void);
 void doc_net_closed(void);
 void doc_net_tick(void);
 void doc_paint_reports(void);
+const char *doc_images_note(void);
 int doc_reports_flush(void);
-unsigned long doc_budget_units(void);
 const char *doc_face_family(sw_u16 face_id, sw_u8 *style);
 void *mem_alloc(void *user, sw_size n);
 void mem_free(void *user, void *p, sw_size n);
