@@ -59,6 +59,10 @@ static void put_stored(const sw_u8 *p, sw_u32 n)
     le(ad & 0xFF, 1);
 }
 
+/* An image whose zlib checksum is wrong: complete and AVAILABLE (only the
+   header is checked at completion), FAILED when it is decoded. */
+static sw_u32 corrupt_id;
+
 /* 32 x 32: RGB555 DEFLATE (stride 64) or MASK1 RAW (stride 4) */
 static void put_image(sw_u32 id, int mask)
 {
@@ -83,6 +87,8 @@ static void put_image(sw_u32 id, int mask)
         sn += n;
     } else {
         put_stored(px, n);
+        if (id == corrupt_id)
+            sb[sn - 1] ^= 1;
     }
 }
 
@@ -242,7 +248,8 @@ static int same(const sw_u32 *a, unsigned n, const sw_u32 *b, unsigned m)
 
 /* -------------------------------------------------------------- tests */
 
-static sw_session *open_session(im_env *env)
+/* budget: 0, the profile's image budget; else this budget, no reserve */
+static sw_session *open_session_budget(im_env *env, sw_u32 budget)
 {
     const caps_profile *pf = caps_profile_for(0, 32UL * CAPS_MIB);
     caps_over o;
@@ -259,6 +266,10 @@ static sw_session *open_session(im_env *env)
                         SW_PF_RGB555, SW_FORMAT_BIT(SW_PF_RGB555), 0);
     p.dec.preamble = 0;
     p.dec.features = p.dec.offered;
+    if (budget) {
+        p.image_budget = budget;
+        p.decode_reserve = 0;
+    }
     memset(env, 0, sizeof(*env));
     env->guard = t_guard;
     env->guard_min = 1;
@@ -270,6 +281,11 @@ static sw_session *open_session(im_env *env)
         exit(3);
     }
     return s;
+}
+
+static sw_session *open_session(im_env *env)
+{
+    return open_session_budget(env, 0);
 }
 
 static void area(sw_drect *a, long x0, long y0, long x1, long y1)
@@ -422,11 +438,132 @@ static void test_reports(void)
     CHECK(live == 0 && env.blocks == 0 && env.copies == 0, "reports: everything freed");
 }
 
+/* One paint, then a flush while the output stays blocked. */
+static void paint_blocked(sw_session *s, pp_queue *q, const sw_drect *a)
+{
+    pp_paint pp;
+    memset(&pp, 0, sizeof(pp));
+    pp_begin(&pp, s, a, 0, 0, 0, -1, 0, 0);
+    pp_end(&pp, s, q, t_lost, 0);
+    room_left = 0;
+    CHECK(pp_flush(q, t_room, t_send, 0) == 0 || q->n == 0, "blocked: nothing sent");
+}
+
+/* D-136 a: the second report of one image comes from a later paint of the
+ * same revision while the queue waits. Image 4: DECODE_NO_MEMORY (the swap
+ * guard refuses its copy), then evictions in other paints release enough
+ * for a retry (IMAGES.md 4.8), which fails (bad checksum): DECODE_FAILED.
+ * Both stay queued and leave in that order. */
+static void test_second_report(void)
+{
+    im_env env;
+    sw_session *s;
+    sw_drect a;
+    sw_draw dr;
+    pp_queue q;
+    pp_report mem[PP_QUEUE_BOUND(8)];
+    sw_response r;
+    /* U = 4 x (2059 + 64) + (128 + 64) = 8684; one copy (2048 + 64) fits,
+       two do not */
+    const sw_u32 u = 8684UL, dc = 2112UL;
+    pp_queue_init(&q, mem, PP_QUEUE_BOUND(8));
+    live = 0;
+    s = open_session_budget(&env, u + dc + 1000UL);
+    corrupt_id = 4;
+    put_document();
+    corrupt_id = 0;
+    CHECK(feed(s) != SW_EV_FATAL && !s->stopped && s->image_used.lo == u && s->live == 5, "second: document held");
+    nsent = 0;
+    lost_n = 0;
+    /* paint 1: only image 4 (D at 700,10); its copy is refused */
+    guard_says = 0;
+    area(&a, 690, 0, 740, 50);
+    paint_blocked(s, &q, &a);
+    CHECK(q.n == 1 && q.q[q.head].code == SW_ERR_DECODE_NO_MEMORY && q.q[q.head].subject == 4,
+          "second: DECODE_NO_MEMORY queued, output blocked");
+    guard_says = 1;
+    /* paint 2: image 1 decoded; paint 3: image 2 evicts it (released grows) */
+    area(&a, 0, 0, 50, 50);
+    paint_blocked(s, &q, &a);
+    area(&a, 0, 590, 50, 640);
+    paint_blocked(s, &q, &a);
+    CHECK(q.n == 1 && s->stats.evictions == 1, "second: an eviction, no report");
+    /* paint 4: image 4 again, same revision: retried, fails */
+    area(&a, 690, 0, 740, 50);
+    paint_blocked(s, &q, &a);
+    CHECK(q.n == 2 && q.queued == 2 && lost_n == 0 && nsent == 0,
+          "second: one more report in a later paint, both kept");
+    CHECK(q.q[(q.head + 1) % q.cap].code == SW_ERR_DECODE_FAILED && q.q[(q.head + 1) % q.cap].subject == 4,
+          "second: DECODE_FAILED after DECODE_NO_MEMORY");
+    sw_paint_begin(s);
+    sw_paint_get(s, 4, &dr);
+    sw_paint_end(s);
+    CHECK(!sw_paint_report(s, &r) && dr.kind == SW_DRAW_PLACEHOLDER && dr.placeholder == SW_PH_DECODING_FAILED,
+          "second: image 4 FAILED");
+    /* paint 5: FAILED is permanent, NO_MEMORY was this revision's: nothing */
+    paint_blocked(s, &q, &a);
+    area(&a, 0, 0, 800, 800);
+    paint_blocked(s, &q, &a);
+    CHECK(q.n == 2 && q.queued == 2, "second: no further report in this revision");
+    /* the output has room again: both leave, in order */
+    room_left = 8;
+    CHECK(pp_flush(&q, t_room, t_send, 0) == 1 && q.n == 0 && q.sent == 2 && nsent == 2,
+          "second: both sent");
+    CHECK(sent[0].code == SW_ERR_DECODE_NO_MEMORY && sent[0].subject == 4 && sent[1].code == SW_ERR_DECODE_FAILED
+          && sent[1].subject == 4, "second: in order");
+    CHECK(s->misuse == 0 && sw_store_check(s) == 0, "second: store consistent");
+    sw_session_release(s);
+    free(s);
+    CHECK(live == 0 && env.blocks == 0 && env.copies == 0, "second: everything freed");
+}
+
+/* R1: reports go only to an open connection of their session. */
+static int conn_net, conn_open;
+static unsigned long conn_free;
+
+static int c_room(void *u)
+{
+    (void)u;
+    return pp_report_room(conn_net, conn_open, conn_free, 1024UL + 64);
+}
+
+static void test_report_room(void)
+{
+    pp_queue q;
+    pp_report mem[4];
+    CHECK(pp_report_room(0, 0, 0, 1088) == 1, "room: local fixture always");
+    CHECK(pp_report_room(1, 0, 8192, 1088) == 0, "room: no open connection, never");
+    CHECK(pp_report_room(1, 1, 8192, 1088) == 1, "room: open with room");
+    CHECK(pp_report_room(1, 1, 1088, 1088) == 1 && pp_report_room(1, 1, 1087, 1088) == 0,
+          "room: the reserve plus one report");
+    /* disconnected or connecting, with an empty output buffer: kept, none
+       counted as sent */
+    pp_queue_init(&q, mem, 4);
+    q.q[0].code = SW_ERR_DECODE_NO_MEMORY;
+    q.q[0].subject = 7;
+    q.q[1].code = SW_ERR_DECODE_FAILED;
+    q.q[1].subject = 9;
+    q.n = 2;
+    nsent = 0;
+    room_left = 100;
+    conn_net = 1;
+    conn_open = 0;
+    conn_free = 8192;
+    CHECK(pp_flush(&q, c_room, t_send, 0) == 0 && q.n == 2 && q.sent == 0 && nsent == 0,
+          "room: not sent without a connection");
+    /* open: sent in order */
+    conn_open = 1;
+    CHECK(pp_flush(&q, c_room, t_send, 0) == 1 && q.sent == 2 && nsent == 2 && sent[0].subject == 7
+          && sent[1].subject == 9, "room: sent once open, in order");
+}
+
 int main(void)
 {
     CHECK(PP_QUEUE_BOUND(1024) == 2048, "bound: two per image");
     test_want_list();
     test_reports();
+    test_second_report();
+    test_report_room();
     printf("prepass: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

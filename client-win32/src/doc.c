@@ -247,8 +247,8 @@ static int session_new(sw_u16 viewport_width)
     G.img.guard_min = CAPS_GUARD_MIN;
     G.img.decoding = draw_decoding;
     im_copy_ops(&G.img, &p.copy);
-    /* the report queue: a paint queues at most two reports per image, and
-       none is added while it holds any (input waits), D-135 F5 */
+    /* the report queue (D-135 F5, D-136 a): two per image; see
+       PP_QUEUE_BOUND for why that bounds it */
     {
         unsigned cap = PP_QUEUE_BOUND(p.max_images);
         pp_queue_init(&G.rq, (pp_report *)mem_alloc(0, (sw_size)cap * sizeof(pp_report)), cap);
@@ -346,8 +346,8 @@ static void answer(sw_u16 code, sw_u32 subject)
 
 /* ------------------------------------------------------- image reports */
 
-/* A report that did not fit the queue: never, with its bound (PP_QUEUE_BOUND,
- * no input while it holds any); logged and counted, never dropped silently. */
+/* A report that did not fit the queue: never, with its bound (PP_QUEUE_BOUND);
+ * logged and counted, never dropped silently. */
 static void report_lost(void *u, const sw_response *r)
 {
     (void)u;
@@ -367,10 +367,19 @@ void doc_paint_end(pp_paint *pp)
 
 static void answer(sw_u16 code, sw_u32 subject);
 
+/* Reports go only to the connection of their own session. HANDSHAKE is set
+ * at FD_CONNECT just before doc_open_net replaces the session (releasing the
+ * old one and its queue) and writes the preamble and HELLO, without
+ * returning to the message loop; so in HANDSHAKE and READY the queue
+ * belongs to this connection and a report follows HELLO. While there is no
+ * connection or it is still being made (the old page stays shown and may be
+ * painted), reports wait: a write would reach a dead buffer, or fail on the
+ * connecting socket and abort the attempt. */
 static int report_room(void *u)
 {
     (void)u;
-    return !G.net || net_out_free() >= NET_OUT_RESERVE + 64;
+    return pp_report_room(G.net, G.net_state == NET_HANDSHAKE || G.net_state == NET_READY,
+                          net_out_free(), NET_OUT_RESERVE + 64);
 }
 
 static void report_send(void *u, sw_u16 code, sw_u32 subject)
@@ -379,9 +388,12 @@ static void report_send(void *u, sw_u16 code, sw_u32 subject)
     answer(code, subject);
 }
 
-/* Sends queued reports while the output buffer has room. Returns 1 when the
- * queue is empty (input may continue), 0 while reports wait (FD_WRITE
- * resumes them). */
+/* Sends queued reports while the session's connection is open and the
+ * output buffer has room. Returns 1 when the queue is empty (input may
+ * continue), 0 while reports wait (FD_WRITE resumes them; without an open
+ * connection they wait until doc_release discards them with their session,
+ * which logs how many were not sent). A send that closes the connection
+ * stops the rest at the next room check. */
 int doc_reports_flush(void)
 {
     return pp_flush(&G.rq, report_room, report_send, 0);

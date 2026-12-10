@@ -9,7 +9,8 @@
  * - pp_end closes the paint on every path and moves its reports into the
  *   client queue at once, before another paint or feed could discard them.
  * - pp_flush sends the queue from the message loop while the output has
- *   room; input waits while the queue holds any report. */
+ *   room and the session's connection is open (pp_report_room); input
+ *   waits while the queue holds any report. */
 #ifndef PREPASS_H
 #define PREPASS_H
 
@@ -27,9 +28,15 @@ typedef struct pp_queue {
     unsigned long queued, sent, full;
 } pp_queue;
 
-/* The bound for one paint: at most two reports per image (DECODE_FAILED,
-   DECODE_NO_MEMORY), and none is added while the queue holds any, because
-   input (the only source of a new revision) waits. */
+/* The queue's capacity: two reports per image (D-136 a). One paint queues
+   at most one report per image (each listed image is decoded once and ends
+   in one outcome), but paints are not held back while reports wait, so a
+   later paint of the same document revision may queue the second:
+   DECODE_NO_MEMORY, then DECODE_FAILED on a retry. DECODE_NO_MEMORY is
+   queued at most once per image per revision and DECODE_FAILED once ever
+   (the image stays FAILED). No input is fed while the queue holds any
+   report, so no new revision or image appears until it is empty; a strict
+   session holds at most max_images images. */
 #define PP_QUEUE_BOUND(max_images) (2U * (unsigned)(max_images))
 
 void pp_queue_init(pp_queue *q, pp_report *mem, unsigned cap);
@@ -40,9 +47,18 @@ void pp_queue_init(pp_queue *q, pp_report *mem, unsigned cap);
 unsigned pp_drain(pp_queue *q, sw_session *s, void (*lost)(void *u, const sw_response *r), void *u);
 
 /* Sends queued reports in order while room(u) is non-zero; returns 1 when
-   the queue is empty, 0 while reports wait for room. */
+   the queue is empty, 0 while reports wait for room. A report counts as
+   sent when it is passed to send(u). */
 int pp_flush(pp_queue *q, int (*room)(void *u), void (*send)(void *u, sw_u16 code, sw_u32 subject),
              void *u);
+
+/* Whether one report may be sent now. net: a connection is in use (a local
+   fixture only logs its answers: always room). open: the connection of the
+   current session is open (handshake or ready); while it is not (no
+   connection, name lookup, TCP connection), reports wait and are released
+   with their session. out_free: free bytes of the output buffer; need:
+   what must stay free (the reserve for answers plus one report). */
+int pp_report_room(int net, int open, unsigned long out_free, unsigned long need);
 
 /* The paint. ox, oy0: the horizontal offset (-sx) and the vertical scroll sy
    of the view. list/n: the records that can reach the area in paint order

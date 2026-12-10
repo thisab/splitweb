@@ -44,6 +44,13 @@ int pp_flush(pp_queue *q, int (*room)(void *u), void (*send)(void *u, sw_u16 cod
     return 1;
 }
 
+int pp_report_room(int net, int open, unsigned long out_free, unsigned long need)
+{
+    if (!net)
+        return 1;
+    return open && out_free >= need;
+}
+
 static void shift(sw_drect *d, sw_i32 ox, sw_i32 oy)
 {
     d->x0 = sw_sat_add(d->x0, ox);
