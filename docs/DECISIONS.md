@@ -4894,7 +4894,8 @@ The UBSan exception stays open as an item for the security review milestone.
 ## D-134 · 2026-12-09 · Client image store and L1 cache (C2e)
 
 **Status.** Proposed 2026-12-09; accepted 2026-12-09 with E3 and E7 as refined below.
-Implemented in libsplitweb (C2e e1–e5), awaiting review. The plan is
+Implemented in libsplitweb (C2e e1–e5) with the corrections of the outcome below; C2e
+**formally accepted 2026-12-09**, final correction `936f0d8`. The plan is
 `docs/c2/C2E-IMAGE-STORE.md`; where the implementation differs from it, its §12 says why.
 
 **Decision.**

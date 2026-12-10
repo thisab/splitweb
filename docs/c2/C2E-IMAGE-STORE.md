@@ -1,6 +1,8 @@
 # C2e: image store and L1 cache (architecture review and implementation plan)
 
-Status: **proposed 2026-12-09, awaiting review.** Decision record: D-134 (proposed).
+Status: proposed and accepted 2026-12-09 (E3 and E7 refined); implemented in e1–e5 with the
+corrections of §12; **formally accepted 2026-12-09**, final correction `936f0d8`. Decision
+record: D-134.
 
 Inputs:
 - PROTOCOL.md §4.5 and §4.6.2, §9.1, §9.4 and §10.5–§10.6;
