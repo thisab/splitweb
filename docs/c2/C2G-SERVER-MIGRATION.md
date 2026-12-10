@@ -194,6 +194,8 @@ bounded candidate cache (§10, U7).
 ### 3.3 Order inside a document
 
 ```
+FREE_IMAGE ...              before the document: images no paintable document needs, freed to
+                            make room for images the document reuses (see below)
 BEGIN_DOCUMENT
   FREE_IMAGE ...            only as rule 7 allows, interleaved as the planner needs room
   REGISTER_IMAGE + IMAGE_DATA for each new image, in planner order
@@ -202,6 +204,15 @@ BEGIN_DOCUMENT
   SCROLL_TO (when a fragment applies)
 END_DOCUMENT
 ```
+
+**Reused images count from `BEGIN_DOCUMENT`** (found in g2, 2026-12-10). D includes every
+registered non-RAW image the document refers to, from its `BEGIN_DOCUMENT` on (PROTOCOL.md
+§10.5; the reference checker evaluates it so). A reused image that raises D therefore needs its
+room before `BEGIN_DOCUMENT`. That room can come only from images no paintable document needs,
+freed outside the document (allowed by §10.5); images of the previous document can be freed
+only after `BEGIN_DOCUMENT`, too late for a reuse. When that is not enough, the reused image
+gets CACHE_FULL. New registrations count from their `REGISTER_IMAGE`, so they may still use the
+transition frees of D-137 U1. This applies the accepted rules; it adds none.
 
 `IMAGE_PLACEHOLDER` takes the header (object id, parent, paint order, clip) and destination of
 the `DRAW_IMAGE` it replaces. Both cost 32 (§9.8), so the document-budget truncation, which runs
