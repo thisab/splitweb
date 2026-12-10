@@ -557,7 +557,8 @@ Closure summary:
   486; the 16-bit colour difference between the DIB engine and the driver (not
   observable without screen read-back).
 - Manual package: it holds the physically validated executable (client 0.3-M2,
-  SHA-256 prefix `d4fcd3af`), copied from the hardware job record. It needs a protocol
+  SHA-256 prefix `d4fcd3af`, until checkpoint B; since then client 0.3-B, SHA-256 prefix
+  `e2203550`, validated on hardware 2026-12-09), copied from the hardware job record. It needs a protocol
   0.3 server (the current browsing and synthetic servers); servers of protocol 0.2 or
   older refuse it, and it refuses them. Host check 2026-12-09: the synthetic server
   given a `HELLO` offering features 2, 3, 7, 8, 9 and 10 enabled 2, 3, 7 and 8 only, and
@@ -775,10 +776,31 @@ integration, `docs/c2/C2D-CODEC-INTEGRATION.md`, D-133) is implemented and forma
 real-photograph study. C2e's plan (`docs/c2/C2E-IMAGE-STORE.md`) and D-134 were
 accepted (2026-12-09, with E3 and E7 refined). C2e is implemented in libsplitweb (e1-e5: the
 L1 cache of decoded copies, the paint API, the retry rule and reports, the host paint
-harness) and formally accepted (2026-12-09, final correction `936f0d8`). The Win32 client
-does not use it yet: its migration is C2f, whose plan (`docs/c2/C2F-WIN32-INTEGRATION.md`)
-is proposed and awaiting review. The
-production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
+harness) and formally accepted (2026-12-09, final correction `936f0d8`). C2f, the Win32
+client integration of protocol 0.4 (image store, decoded copies, DEFLATE and JPEG decoding,
+memory profiles and image budget, paint pre-pass, report queue, placeholders, codec notices,
+client version 0.4-A; plan `docs/c2/C2F-WIN32-INTEGRATION.md`, D-135, D-136), is complete and
+formally accepted 2026-12-10 (f1 `0d80889` with fix `1fe1e88`, f2 `6edcea9`, f3 `28d5523`,
+f4 `26c2b9f`, f5 `39647b0`, f6 `c6b7296`; review corrections `d152607`, `e8f6b95`, `8f5b26d`,
+`75066fc`). Its validation is host-only (2026-12-10): `make check` and `make fixturecheck`
+pass, including the combined memory-pressure test; none of it is a Windows 98 measurement.
+Physical validation of the 0.4 client is pending (checkpoint D, separate authorization): runs
+on the Pentium MMX 233 (TI, T1, TR scripts), About box notices, decode timings against
+`ping_interval`, `HeapAlloc` of large blocks on Windows 98, the O and V values, 8-bpp palette
+coverage, and the pending measurements of private-heap retention across reconnects, real
+`HeapAlloc` per-block overhead and fragmentation, `dwAvailPhys` reporting on Windows 98 and
+GDI resource use. Windows 95 and 486 remain untested.
+
+Mixed-version state until C2g: the production server (`server/`) and the synthetic server
+(`tools/synthetic`) still speak protocol 0.3, so the 0.4 client has no network integration
+yet (network runs, `gen_net.py` / `make fixtures-net` and the server migration are C2g);
+local 0.4 fixtures work. Frozen 0.3 copies are kept until C2g and are to be removed during
+C2g: `refclient/v03`, `protocol/vectors-0.3`, `libsplitweb/v03` and `client-win32/tests_v03`
+(the 0.3 `gen_scenes.py` used by `tools/synthetic/server.py`, `gen_net.py` and
+`server/tests/test_scroll.py`). The manual package remains the physically validated 0.3-B
+package (client 0.3-B, protocol 0.3); there is no public 0.4 binary release, which follows
+checkpoint E (D-118 gate). Next: C2g (server 0.4 migration, network integration, real-photograph
+JPEG study, `IMAGES.md` §11), not started. The production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
 historical portability evidence, not a supported target, and a DOS client would be a separate
 line of work with no commitments made now. The other components still implement 0.3 against frozen
 copies (`PROTOCOL.md`, "0.4 implementation status").
@@ -971,6 +993,15 @@ Recorded for later; not scheduled in any milestone yet.
 These usability items stay deferred until the planned protocol and rendering work
 (0.x-S, 0.x-M1 and 0.x-M2 are complete; the pre-release checkpoints A to E, 0.x-M3 and
 milestone 2 phase 3 remain) is complete.
+- **C2f deferred findings** (recorded 2026-12-10, client 0.4-A; to triage before the public
+  release):
+  - when the allocation of a new document fails and the previous document is kept, the end of
+    that document frees the shown one and nothing replaces it (blank page);
+  - network robustness with a misbehaving server: session answers sent without an
+    output-room check can be dropped (log only); PING is queued every tick while output is
+    stuck; a stale loading flag remains after a send closes the connection; RESIZE is not
+    retried after a failed send; the final CLIENT_ERROR is lost when the connection closes;
+    other client messages are dropped (log only) on a full output buffer.
 - **Graphical error pages** for websites that fail to load, with the browsing server.
 - **Menu organization** as the client gains settings and commands.
 - **Download throughput** evaluation, in milestone 2.5d.

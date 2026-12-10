@@ -59,14 +59,17 @@ Useful options (`--help` lists them all; the server's docstring lists every page
 | `--ping-interval S` | keepalive interval (default 30 s) |
 | `--offer-timeout S` | unanswered download offers expire (default 300 s) |
 
-The protocol is experimental (version 0.3, D-114 to D-116): the client, the synthetic server and
+The protocol is experimental (current version 0.4; the servers in this tree still speak 0.3, D-114 to D-116): the client, the synthetic server and
 the browsing server must be built from the same commit's protocol version. A client of
 another version is refused, and its status strip names both versions; the manual
 packages must be rebuilt whenever the protocol changes.
 
 The Win32 client from checkpoint C2f speaks protocol 0.4, while the synthetic and browsing
 servers still speak 0.3 until C2g: the 0.4 client cannot connect to them (both refuse at the
-preamble). Local fixture mode works. Network runs wait for C2g.
+preamble). Local fixture mode works. Network runs wait for C2g: running the current 0.4
+client against the current servers does not work until then. The prepared manual package is
+the physically validated 0.3-B package (client 0.3-B, protocol 0.3) and works only with the
+0.3 servers; it is not replaced, and there is no 0.4 package.
 
 To see that refusal, `tools/synthetic/other_version.py` runs the same synthetic server
 as another 0.x version; it refuses every client of the current version:
@@ -144,7 +147,10 @@ setting.
 
 ## 4. Manual acceptance of the Win32 client (milestone 2.5c)
 
-Against the synthetic server; nothing here needs the internet.
+Against the synthetic server; nothing here needs the internet. This procedure needs a client
+and a server of the same protocol version: today that means the prepared 0.3-B package (step 3)
+with the 0.3 servers. A client built from the current tree speaks protocol 0.4 and cannot
+complete it until C2g.
 
 **Prepare.**
 
@@ -153,8 +159,8 @@ Against the synthetic server; nothing here needs the internet.
 2. Start the server with the server machine's LAN address:
    `python3 tools/synthetic/server.py --plaintext --host 192.0.2.10`.
 3. Build the client (`client-win32/`, `make`, OpenWatcom v2; see its Makefile), or take a
-   prepared package (client 0.3-M2, SHA-256 prefix `d4fcd3af`; it needs a protocol 0.3
-   server, such as the servers in this tree). Copy `SPLITWEB.EXE` and a `SPLITWEB.INI` with the `[network]`
+   prepared package (client 0.3-B, SHA-256 prefix `e2203550`, protocol 0.3; it needs a protocol 0.3 server, such as
+   the servers in this tree; a client built from the current tree speaks 0.4 and is refused). Copy `SPLITWEB.EXE` and a `SPLITWEB.INI` with the `[network]`
    section above to a **local** directory of the Windows machine (not a network drive).
 4. Start `SPLITWEB.EXE`. The status strip says it connects to `192.0.2.10:8091` over
    development plaintext (not encrypted), then shows the home page.

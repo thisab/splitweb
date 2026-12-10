@@ -5004,8 +5004,9 @@ interface; the decoding status drawn without reentrancy and restored afterwards;
 categories accounted separately and without double counting; budget constants and caps
 unchanged; the client on protocol 0.4 only. The plan is
 `docs/c2/C2F-WIN32-INTEGRATION.md`.
-Implemented in C2f f1-f6 (0d80889, 1fe1e88, 6edcea9, 28d5523, 26c2b9f, 39647b0 and the f6
-commit); host validation passed; hardware validation pending (D).
+Implemented in C2f f1-f6 (0d80889, 1fe1e88, 6edcea9, 28d5523, 26c2b9f, 39647b0, c6b7296);
+host validation passed; hardware validation pending (D). Accepted 2026-12-10 with the
+completion of C2f.
 
 **Context.** The Win32 client implements protocol 0.3 against the frozen copy
 `libsplitweb/v03/`. C2f moves it to the 0.4 library and applies the image budget, the store
@@ -5046,6 +5047,7 @@ temporary code without a validation benefit before C2g.
 **Status.** Proposed with the C2f review. Revised 2026-12-10 after the report queue review:
 the rationale of (a) corrected, (j) added; (a) and (j) accepted 2026-12-10. Revised again
 2026-12-10 after the memory-accounting review: the wording and rationale of (c) corrected.
+Accepted 2026-12-10 (items a, b, c, d, i, j).
 
 **Context.** The implementation of D-135 (C2f f1-f6) left several details open in the plan
 (`docs/c2/C2F-WIN32-INTEGRATION.md`). They are recorded here.

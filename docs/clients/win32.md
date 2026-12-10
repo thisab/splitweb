@@ -57,7 +57,22 @@ The client defines no platform-specific TLVs or messages.
 
 ### Images (protocol 0.4)
 
-Statements here are host-validated only; hardware validation is pending (**to verify**).
+Statements here are host-validated only (C2f, complete and accepted 2026-12-10; client
+version 0.4-A); hardware validation (checkpoint D) is pending (**to verify**). The client
+speaks protocol 0.4 only and cannot browse through the current servers, which speak 0.3,
+until C2g; local 0.4 fixtures work. Pending measurements: decode timings against
+`ping_interval`, `HeapAlloc` of large blocks on Windows 98, private-heap retention across
+reconnects, real `HeapAlloc` per-block overhead and fragmentation, `dwAvailPhys` reporting
+on Windows 98, GDI resource use, 8-bpp palette coverage; Windows 95 and 486 are untested.
+
+Known limitations recorded for triage before the public release (2026-12-10):
+- when the allocation of a new document fails and the previous document is kept, the end of
+  that document frees the shown one and nothing replaces it (blank page);
+- with a misbehaving server: session answers sent without an output-room check can be
+  dropped (log only), PING is queued every tick while output is stuck, a stale loading flag
+  remains after a send closes the connection, RESIZE is not retried after a failed send, the
+  final CLIENT_ERROR is lost when the connection closes, and other client messages are
+  dropped (log only) on a full output buffer.
 
 - Storage: images (encoded, RAW and decoded) are plain heap blocks of the client's private
   heap in bottom-up DIB layout, charged through the session's accounting allocator; decoded
@@ -537,7 +552,7 @@ every `HELLO`.
 How this client meets `PROTOCOL.md` §9.9 (features 9 and 10; D-117). It is informative;
 the normative rules are in `PROTOCOL.md`. The design follows the mask study
 (`docs/m2/MASK_STUDY.md` §13–15, D-101 to D-105), except that MASK1 is also composed in
-software at 16, 24 and 32 bits (D-117). Validated on the host and on the Pentium 233 at 24 and 16 bits and at 256 colours; checkpoint 0.x-M2 was accepted and closed on 2026-12-09. Remaining limitations: no server enables masks yet (0.x-M3), a real display-mode change during a session and end-to-end reconnection are not tested, Windows 95 and the physical 486 are not covered, and the 16-bit colour difference between the DIB engine and the driver is not observable without screen read-back.
+software at 16, 24 and 32 bits (D-117). Validated on the host and on the Pentium 233 at 24 and 16 bits and at 256 colours; checkpoint 0.x-M2 was accepted and closed on 2026-12-09. That hardware validation was done with the 0.3 client; the 0.4 client (C2f) carries the same drawing code and is host-validated only (`maskpx`, `mask` and the fixtures pass), with no new hardware run. Remaining limitations: no server enables masks yet (0.x-M3), a real display-mode change during a session and end-to-end reconnection are not tested, Windows 95 and the physical 486 are not covered, and the 16-bit colour difference between the DIB engine and the driver is not observable without screen read-back.
 
 ### Features listed in HELLO
 

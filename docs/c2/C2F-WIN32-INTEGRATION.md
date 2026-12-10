@@ -2,8 +2,9 @@
 
 Status: proposed 2026-12-09; **accepted 2026-12-09** (D-135 F1–F8, with the implementation
 requirements recorded there). Implemented in f1–f6 (`0d80889`, `1fe1e88`, `6edcea9`, `28d5523`,
-`26c2b9f`, `39647b0` and the f6 commit); host validation passed; hardware validation (D)
-pending; awaiting final review. Decision records: D-135, D-136.
+`26c2b9f`, `39647b0`, `c6b7296`; review corrections `d152607`, `e8f6b95`, `8f5b26d`,
+`75066fc`). Complete and formally accepted 2026-12-10; host validation passed; hardware
+validation (D) pending. Decision records: D-135, D-136.
 
 Inputs:
 - `docs/IMAGES.md` §2–§6, §4.5–§4.8, §8.2–§8.3 and the C2f row of §10;

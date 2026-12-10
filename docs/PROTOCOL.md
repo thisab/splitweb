@@ -47,8 +47,9 @@ client draws them and lists them where its display allows (0.x-M2, D-117; accept
 placeholders (§4.3–§4.7, §5.6, §9.4, §9.10, §10.5) are frozen as of 2026-12-09. Checkpoint C2
 implements them in phases. As of phase C2b, `protocol/vectors/`, the Python reference
 (`refclient/`) and libsplitweb implement 0.4 (libsplitweb without image decoding, which arrives
-in phase C2c). Until C2 completes, the servers, the synthetic tools, the Win32 client (built
-against the frozen copy `libsplitweb/v03/`) and its fixture generators still implement 0.3, with
+in phase C2c). Phases C2c to C2f (accepted 2026-12-10) added decoding to libsplitweb and moved
+the Win32 client to 0.4 (host-validated). Until C2g, the servers and the synthetic tools still
+implement 0.3, with
 the frozen 0.3 reference `refclient/v03/` (identical to the reference of commit `a39a560`) and
 the frozen vectors `protocol/vectors-0.3/`. All these copies are removed when C2 completes. The client and server policies that sit on top of these wire rules (memory
 budget constants, decoding schedule, encoding choice) are not part of this specification: they are in `docs/IMAGES.md`.

@@ -21,8 +21,8 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 >   LAN. This has been tested on physical Windows 98 machines (protocol 0.3).
 > - Protocol 0.4 (JPEG and DEFLATE images, a two-level image cache) is implemented and
 >   validated on the host in the portable library. The Windows client uses it since C2f
->   (host-validated only; hardware validation and network runs are pending); the servers
->   do not use it yet (C2g).
+>   (C2f complete, accepted 2026-12-10; host-validated only; hardware validation and
+>   network runs are pending); the servers do not use it yet (C2g).
 > - Connections are not encrypted or authenticated (see "Security"). Use Splitweb only
 >   on an isolated test network.
 > - No binary release exists. The public release waits for checkpoint E (protocol 0.4);
@@ -38,7 +38,7 @@ separate on purpose.
 | Category | What | Evidence |
 |---|---|---|
 | **1. Implemented and physically validated** | The Win32 client 0.3 (frozen executable; it linked `libsplitweb/v03`) and the browsing server, protocol 0.3: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator | Runs on real Windows 98 machines; see "Tested hardware" |
-| **2. Implemented and host-validated** | libsplitweb with protocol 0.4: wire decoding and session checks (C2b), vendored zlib and libjpeg decoders (C2c), codec adapters with workspace accounting (C2d), image store, L1 cache and paint API (C2e); the Win32 client on protocol 0.4 (C2f, client 0.4-A): DEFLATE and JPEG decoding, image budget from the machine's memory, placeholders, reports | Host tests only; C2b to C2e accepted, C2f awaiting review |
+| **2. Implemented and host-validated** | libsplitweb with protocol 0.4: wire decoding and session checks (C2b), vendored zlib and libjpeg decoders (C2c), codec adapters with workspace accounting (C2d), image store, L1 cache and paint API (C2e); the Win32 client on protocol 0.4 (C2f, client 0.4-A): DEFLATE and JPEG decoding, image budget from the machine's memory, placeholders, reports | Host tests only; C2b to C2f accepted (C2f on 2026-12-10) |
 | **3. Protocol 0.4, awaiting integration** | Hardware validation of the 0.4 client (D, not authorized yet) and server codec choice and encoding policy (C2g, not started) | JPEG and DEFLATE images do **not** work end to end, the 0.4 client cannot connect to the 0.3 servers, and nothing is in a binary release |
 | **4. Future directions** | JPEG fidelity study on real photographs, incremental decoding (only after measurements), MMX drawing, other legacy platforms | Not started; no commitments |
 
@@ -208,8 +208,8 @@ real-photograph study. Checkpoint C2b has its own record in
 ## 3. Protocol 0.4 awaiting Win32 and server integration
 
 - **C2f, Win32 integration:** budget computation, paint pre-pass, placeholder drawing, a
-  swap guard. Implemented and host-validated (`make check`, `make fixturecheck`); awaiting
-  review; hardware validation and network runs are pending
+  swap guard. Complete and accepted 2026-12-10, host-validated only (`make check`, `make fixturecheck`);
+  hardware validation (checkpoint D, separate authorization) and network runs (C2g) are pending
   ([`docs/c2/C2F-WIN32-INTEGRATION.md`](docs/c2/C2F-WIN32-INTEGRATION.md), D-135, D-136).
 - **C2g, server:** codec choice, JPEG quality steps, the planner that keeps encoded
   resources within the client's budget, and image placeholders. Not started.

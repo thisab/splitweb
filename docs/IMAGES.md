@@ -489,8 +489,9 @@ palette count in decoded DEFLATE data is a decoding failure in a client (FAILED,
 gains this as a clarification, with no wire change. C2e (the image store and L1 cache in libsplitweb,
 `docs/c2/C2E-IMAGE-STORE.md`, D-134) is implemented and **formally accepted 2026-12-09**
 (final correction `936f0d8`: offered pixel formats checked at `HELLO_ACK`). C2f (Win32
-integration): architecture review and plan in `docs/c2/C2F-WIN32-INTEGRATION.md`, proposed,
-awaiting review; not implemented. C2g onwards: not started.
+integration): architecture review and plan in `docs/c2/C2F-WIN32-INTEGRATION.md`; implemented
+(f1 to f6, D-135, D-136) and formally accepted 2026-12-10, host-validated only; hardware
+validation (D) and network runs (C2g) pending. C2g onwards: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at

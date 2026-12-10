@@ -3,8 +3,8 @@
 This document describes how Splitweb clients are structured. The wire protocol is defined
 in `PROTOCOL.md`, transport security in `SECURITY.md`, and the decisions behind both in
 `DECISIONS.md` (D-038 onward), all of which take precedence over this document. libsplitweb
-is implemented (milestones 2.5a and 2.5b); the Win32 backend is in progress (2.5c,
-`ROADMAP.md`).
+is implemented (milestones 2.5a and 2.5b); the Win32 backend is implemented (2.5c and the later
+client checkpoints, `ROADMAP.md`).
 
 ## 1. Components
 
@@ -120,7 +120,7 @@ in the row, and `destroy` releases it. Spans never cross a row, so a backend can
 them in any row order without a staging buffer. The default sink stores pixels exactly as
 received (top-down rows, session format). The Win32 backend supplies a sink that writes
 rows bottom-up (`docs/clients/win32.md`), with no second copy of the image.
-From protocol 0.4 (being implemented in checkpoint C2), the store holds the encoded form of
+From protocol 0.4 (libsplitweb since C2b to C2e, the Win32 client since C2f, accepted 2026-12-10; the servers follow in C2g), the store holds the encoded form of
 DEFLATE and JPEG images (L2). Their decoded copies are written through the same sink on
 demand, into a bounded least-recently-used cache (L1). RAW images keep the path above. The
 design, the memory budget and the codecs are in `docs/IMAGES.md`. Sinks
