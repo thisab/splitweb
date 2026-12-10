@@ -691,6 +691,286 @@ static void test_deflate_mask(void)
     free(s);
 }
 
+/* ------------------------------ combined memory pressure (M3, D-136 c) */
+
+/* Feeds sb in fixed pieces of 4096 bytes, as the client's input buffer
+   does, so that frames crossing a piece end go through the decoder's frame
+   buffer (IMAGE_DATA is streamed to the sink and never buffered). */
+static int feed_pieces(sw_session *s, unsigned long *nomem, unsigned long *overflow, unsigned long *other)
+{
+    unsigned long pos = 0;
+    int ev = SW_EV_NEED_INPUT, k;
+    while (pos < sn) {
+        unsigned long end = (pos / 4096UL + 1) * 4096UL, n = (end < sn ? end : sn) - pos;
+        sw_size used = 0;
+        ev = sw_session_feed(s, sb + pos, (sw_size)n, &used);
+        pos += (unsigned long)used;
+        for (k = 0; k < s->nresp; k++) {
+            if (s->resp[k].code == SW_ERR_OUT_OF_MEMORY)
+                (*nomem)++;
+            else if (s->resp[k].code == SW_ERR_CACHE_OVERFLOW)
+                (*overflow)++;
+            else
+                (*other)++;
+        }
+        if (ev == SW_EV_FATAL || (used == 0 && ev == SW_EV_NEED_INPUT))
+            break;
+    }
+    sn = 0;
+    return ev;
+}
+
+#define PW_SMALL 128U           /* PAL8 128 x 128: 16 KiB decoded */
+#define PW_BIG_W 256U           /* PAL8 256 x 255: 65280 decoded, one frame of 65299 */
+#define PW_BIG_H 255U
+
+/* One PAL8 DEFLATE image (stored blocks), its data in one IMAGE_DATA frame. */
+static void pr_image(sw_u32 id, sw_u32 w, sw_u32 h)
+{
+    sw_u32 n = w * h, i, esize;
+    for (i = 0; i < n; i++)
+        raw[i] = (sw_u8)(id * 29UL + i);
+    esize = zl_stored(enc, raw, n);
+    hdr(SW_OP_REGISTER_IMAGE, 20);
+    le(id, 4);
+    le(w, 2);
+    le(h, 2);
+    le(SW_PF_PAL8, 1);
+    le(SW_CODEC_DEFLATE, 1);
+    le(0, 2);
+    le(n, 4);
+    le(esize, 4);
+    hdr(SW_OP_IMAGE_DATA, 8 + esize);
+    le(id, 4);
+    le(0, 4);
+    memcpy(sb + sn, enc, (size_t)esize);
+    sn += esize;
+}
+
+/* n DRAW_IMAGE records (cost 32 each) of the small images 2..nimg, fed as
+   built. */
+static int pr_records(sw_session *s, unsigned long n, sw_u32 nimg, unsigned long *nomem, unsigned long *overflow,
+                      unsigned long *other)
+{
+    unsigned long k;
+    int ev = SW_EV_NEED_INPUT;
+    for (k = 1; k <= n && ev != SW_EV_FATAL; k++) {
+        hdr(SW_OP_DRAW_IMAGE, 33);
+        le(k, 4);
+        le(0, 4);
+        le(k, 4);
+        le(0, 1);
+        le(2 + (sw_u32)(k % (nimg - 1)), 4);   /* small images only (no stretch) */
+        le((k % 4) * 150UL * 64, 4);
+        le((k / 4 % 100) * 32UL * 64, 4);
+        le(PW_SMALL * 64UL, 4);
+        le(PW_SMALL * 64UL, 4);
+        if (sn > 60000UL)
+            ev = feed_pieces(s, nomem, overflow, other);
+    }
+    if (ev != SW_EV_FATAL)
+        ev = feed_pieces(s, nomem, overflow, other);
+    return ev;
+}
+
+/* BEGIN_DOCUMENT; title_len bytes of title (bstr16) make it a long frame. */
+static void pr_begin(sw_u32 rev, unsigned long records, sw_u32 title_len)
+{
+    hdr(SW_OP_BEGIN_DOCUMENT, 26 + title_len);
+    le(rev, 4);
+    le(640UL * 64, 4);
+    le(4000UL * 64, 4);
+    le(0xFFFFFFUL, 4);
+    le(0, 2);
+    le(32UL * records, 4);
+    le(0, 2);
+    le(title_len, 2);
+    memset(sb + sn, 'a', (size_t)title_len);
+    sn += title_len;
+}
+
+static void pr_end(sw_u32 rev, unsigned long records)
+{
+    hdr(SW_OP_END_DOCUMENT, 12);
+    le(rev, 4);
+    le(records, 4);
+    le(0, 4);
+}
+
+/* Every category of the library's allocator at once, with the client's
+ * parameters (profile 4, P 15.6 MiB, V 6 MiB, Codecs = deflate: A about
+ * 2.36 MiB, W_max 48 KiB) and mem_limit WITHOUT the 16 KiB slack:
+ * - metadata: the image table and the palette copy (PAL8 session);
+ * - the frame buffer: input in fixed 4 KiB pieces; the third document's
+ *   BEGIN carries a title of 65000 bytes, a frame of 65032 bytes
+ *   (max_message 65536), held by the frame buffer from then on;
+ * - two documents (keep_previous): the shown one and one being received,
+ *   the one being received filled to about 85 % of doc_bytes_max with its
+ *   object-id maps; the shown one has the same records but its maps were
+ *   freed at END, so it holds less (the count is fixed by BEGIN's cost, so
+ *   a first document measures the bytes per record);
+ * - U: images registered up to A - R (registration stops there);
+ * - L: one paint wants every image; copies are made until L reaches A - U
+ *   (the rest are pin-blocked, not memory failures);
+ * - W: each copy is decoded in its workspace (DEFLATE: window and state).
+ * The theoretical maxima cannot all coexist: U + L <= A and U <= A - R
+ * (store), W exists only during one decode, the frame buffer holds the
+ * largest frame so far, and the two documents are bounded by
+ * doc_bytes_max and the document budget in cost units. The test takes the
+ * highest practical value of each at once and checks that mem_limit
+ * without the slack never refuses, that every charged byte belongs to a
+ * category, and that everything is freed. */
+static void test_pressure(void)
+{
+    const caps_profile *pf = caps_profile_for(0, mib(15.6));
+    caps_over o;
+    caps_budget b;
+    sw_limits l;
+    sw_session_params p;
+    sw_session *s = (sw_session *)malloc(sizeof(sw_session));
+    im_env env;
+    static sw_u8 rgb[768];
+    unsigned long nomem = 0, overflow = 0, other = 0, k1 = 2000, k, k3, per_rec, nsmall, i;
+    sw_u32 limit0, meta, small_cost, big_cost, room, frame, d_shown, d_building, u_ch = 0, l_ch = 0,
+           u_cost = 0, l_cost = 0, cats, copies = 0, wanted = 0, drawn = 0, blocked = 0, j;
+    int ev;
+    if (!s)
+        exit(3);
+    for (i = 0; i < 768; i++)
+        rgb[i] = (sw_u8)(i * 7);
+    caps_over_none(&o);
+    o.codecs = CAPS_DEFLATE;
+    caps_budget_compute(&b, mib(15.6), mib(6), caps_other(pf, pf->draw_cap), &o);
+    CHECK(pf->mib == 4 && b.tier == 2 && b.ws_max == CAPS_WS_DEFLATE, "pressure: profile 4, DEFLATE tier");
+    caps_limits(&l, pf, &b);
+    caps_session_params(&p, pf, &b, &l, (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | caps_codec_features(&b)),
+                        SW_PF_PAL8, SW_FORMAT_BIT(SW_PF_PAL8), rgb);
+    p.dec.preamble = 0;
+    p.dec.features = p.dec.offered;
+    limit0 = p.mem_limit - CAPS_SLACK;   /* this test only: the categories alone */
+    p.mem_limit = limit0;
+    memset(&env, 0, sizeof(env));
+    env.granule = p.mem_granule;
+    env.overhead = p.mem_overhead;
+    im_sink(&env, &p.sink);
+    im_copy_ops(&env, &p.copy);
+    live = fails = 0;
+    fail_at = 0;
+    CHECK(sw_session_init(s, &A, &p) == SW_OK, "pressure: session");
+    meta = s->mem.live;
+    CHECK(meta == caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image)) - CAPS_SLACK
+                      - sw_mem_charge(&s->mem, pf->max_message),
+          "pressure: metadata = table + palette (frame buffer not yet allocated)");
+    /* document 1: the images, up to A - R, and k1 records */
+    big_cost = PW_BIG_W * PW_BIG_H + 11 + 64;
+    small_cost = PW_SMALL * PW_SMALL + 11 + 64;
+    room = b.budget - b.reserve;
+    nsmall = (room - big_cost) / small_cost;
+    sn = 0;
+    pr_begin(1, k1, 0);
+    ev = feed_pieces(s, &nomem, &overflow, &other);
+    pr_image(1, PW_BIG_W, PW_BIG_H);
+    ev = feed_pieces(s, &nomem, &overflow, &other);
+    for (i = 0; i < nsmall && ev != SW_EV_FATAL; i++) {
+        pr_image((sw_u32)(2 + i), PW_SMALL, PW_SMALL);
+        ev = feed_pieces(s, &nomem, &overflow, &other);
+    }
+    if (ev != SW_EV_FATAL)
+        ev = pr_records(s, k1, (sw_u32)(1 + nsmall), &nomem, &overflow, &other);
+    pr_end(1, k1);
+    ev = feed_pieces(s, &nomem, &overflow, &other);
+    CHECK(ev != SW_EV_FATAL && s->shown && s->live == 1 + nsmall && nomem == 0 && overflow == 0 && other == 0,
+          "pressure: images registered, document 1 shown");
+    CHECK(sw_wide_cmp(s->image_used, sw_wide_from(room)) <= 0
+              && sw_wide_cmp(sw_wide_add(s->image_used, small_cost), sw_wide_from(room)) > 0,
+          "pressure: U at A - R (one more small image would not fit)");
+    /* bytes per record, from document 1 (an upper estimate: whole blocks) */
+    per_rec = (s->shown->charged + k1 - 1) / k1;
+    k = (unsigned long)pf->doc_kib * 1024UL / 100UL * 85UL / (per_rec + 12);
+    if (k > l.document_budget / 32UL - 1)
+        k = l.document_budget / 32UL - 1;
+    /* document 2: shown; document 3: being received */
+    pr_begin(2, k, 0);
+    ev = pr_records(s, k, (sw_u32)(1 + nsmall), &nomem, &overflow, &other);
+    pr_end(2, k);
+    ev = feed_pieces(s, &nomem, &overflow, &other);
+    k3 = k - (65000UL + 1024UL) / (per_rec + 12);   /* its header holds the title */
+    pr_begin(3, k3, 65000UL);
+    ev = feed_pieces(s, &nomem, &overflow, &other);
+    if (ev != SW_EV_FATAL)
+        ev = pr_records(s, k3, (sw_u32)(1 + nsmall), &nomem, &overflow, &other);
+    CHECK(ev != SW_EV_FATAL && s->shown && s->building && s->shown->complete && !s->building->incomplete
+              && nomem == 0 && other == 0,
+          "pressure: two documents held, the second being received");
+    d_shown = s->shown->charged;
+    d_building = s->building->charged;
+    CHECK(d_shown <= p.doc_bytes_max && d_building <= p.doc_bytes_max && d_shown > p.doc_bytes_max / 2
+              && d_building > p.doc_bytes_max / 10 * 7,
+          "pressure: documents within doc_bytes_max: received > 70 %, shown (maps freed) > 50 %");
+    frame = sw_mem_charge(&s->mem, s->dec.buf_cap);
+    CHECK(s->dec.buf_cap >= 26 + 65000UL && s->dec.buf_cap <= pf->max_message,
+          "pressure: frame buffer holds the largest frame");
+    /* one paint of the shown document: every image wanted */
+    CHECK(sw_paint_begin(s) == SW_OK, "pressure: paint");
+    for (j = 1; j <= 1 + nsmall; j++) {
+        sw_paint_want(s, j);
+        wanted++;
+    }
+    sw_paint_prepare(s);
+    for (j = 1; j <= 1 + nsmall; j++) {
+        sw_draw dr;
+        sw_paint_get(s, j, &dr);
+        if (dr.kind == SW_DRAW_PIXELS)
+            drawn++;
+        else if (dr.placeholder == SW_PH_CACHE_FULL)
+            blocked++;
+    }
+    /* every charged byte belongs to a category */
+    for (j = 0; j < s->nslots; j++) {
+        const sw_image *im = &s->images[j];
+        if (im->state != SW_IMG_LIVE)
+            continue;
+        u_ch += sw_mem_charge(&s->mem, im->encoded_size);
+        u_cost += im->encoded_size + 64;
+        if (im->copy) {
+            copies++;
+            l_ch += sw_mem_charge(&s->mem, im->decoded_size);
+            l_cost += im->decoded_size + 64;
+        }
+    }
+    cats = meta + frame + d_shown + d_building + u_ch + l_ch;
+    CHECK(s->mem.live == cats, "pressure: live = metadata + frame + documents + U + L (no other block)");
+    CHECK(drawn == copies && drawn >= 1 && drawn + blocked == wanted && s->stats.memfail == 0,
+          "pressure: copies until A, the rest pin-blocked, no memory failure");
+    CHECK(u_cost + l_cost <= b.budget && u_cost + l_cost + PW_SMALL * PW_SMALL + 64 > b.budget,
+          "pressure: U + L at A (one more copy would not fit)");
+    CHECK(s->stats.ws_peak > 32UL * 1024 && s->stats.ws_peak <= b.ws_max, "pressure: workspace used, within W_max");
+    CHECK(s->mem.peak <= cats + s->stats.ws_peak && s->mem.peak <= limit0 && s->mem.failures == 0 && fails == 0,
+          "pressure: peak within mem_limit without the slack, no refusal");
+    printf("pressure: limit without slack %lu (slack %lu): metadata %lu, frame %lu, documents %lu + %lu "
+           "(doc_bytes_max %lu each), U %lu (%lu images, cost %lu of A - R %lu), L %lu (%lu copies, U + L cost %lu "
+           "of A %lu), W peak %lu (W_max %lu); live %lu, peak %lu, headroom %lu (+ slack %lu)\n",
+           (unsigned long)limit0, (unsigned long)CAPS_SLACK, (unsigned long)meta, (unsigned long)frame,
+           (unsigned long)d_shown, (unsigned long)d_building, (unsigned long)p.doc_bytes_max, (unsigned long)u_ch,
+           (unsigned long)s->live, (unsigned long)u_cost, (unsigned long)room, (unsigned long)l_ch,
+           (unsigned long)copies, (unsigned long)(u_cost + l_cost), (unsigned long)b.budget,
+           (unsigned long)s->stats.ws_peak, (unsigned long)b.ws_max, (unsigned long)s->mem.live,
+           (unsigned long)s->mem.peak, (unsigned long)(limit0 - s->mem.peak),
+           (unsigned long)(limit0 - s->mem.peak + CAPS_SLACK));
+    sw_paint_end(s);
+    {
+        sw_response r;
+        unsigned long reps = 0;
+        while (sw_paint_report(s, &r))
+            reps++;
+        CHECK(reps == 0, "pressure: no reports");
+    }
+    CHECK(sw_store_check(s) == 0 && s->misuse == 0, "pressure: store consistent");
+    sw_session_release(s);
+    free(s);
+    CHECK(live == 0 && env.blocks == 0 && env.copies == 0 && env.charged == 0, "pressure: everything freed");
+}
+
 static void test_sessions(void)
 {
     session_case(0, mib(15.6), mib(6), "session, 16 MiB");
@@ -709,6 +989,7 @@ int main(void)
     test_sessions();
     test_deflate();
     test_deflate_mask();
+    test_pressure();
     printf("caps: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

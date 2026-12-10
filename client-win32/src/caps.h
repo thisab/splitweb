@@ -60,7 +60,12 @@ typedef struct caps_budget {
 #define CAPS_WS_JPEG    (384UL * CAPS_KIB)
 #define CAPS_WS_DEFLATE (48UL * CAPS_KIB)
 #define CAPS_MAX_DEC    (16UL * CAPS_MIB)
-/* small library blocks outside the categories (document headers, names) */
+/* An explicit additional safety margin in the library's allocator limit
+   (D-136 c). The limit's categories (image table and refusal records,
+   palette copy, one frame buffer, the documents within doc_bytes_max, A and
+   W_max) already bound every library allocation; no current allocation
+   needs this margin. It is not a model of the Windows heap's own overhead,
+   which is unmeasured (IMAGES.md 8.3). */
 #define CAPS_SLACK      (16UL * CAPS_KIB)
 /* the swap guard (IMAGES.md 4.8): copies of this size or more */
 #define CAPS_GUARD_MIN  (1UL * CAPS_MIB)
@@ -74,8 +79,10 @@ sw_u32 caps_other(const caps_profile *pf, sw_u32 draw_cap);
 /* IMAGES.md 4.1-4.2 and 4.6. */
 void caps_budget_compute(caps_budget *b, sw_u32 phys, sw_u32 avail, sw_u32 other, const caps_over *o);
 
-/* The library's allocator limit (D-135 F8; plan 4.3): the session metadata,
- * the documents, A and W_max, each with its charging slack. image_entry is
+/* The library's allocator limit (D-135 F8; plan 4.3): the session metadata
+ * (image table, palette copy, frame buffer, as charged blocks, plus
+ * CAPS_SLACK), the documents (doc_bytes_max counts charged bytes), A (image
+ * blocks charge less than their cost) and W_max. image_entry is
  * sizeof(sw_image). */
 sw_u32 caps_meta_bytes(sw_u32 max_images, sw_u32 max_message, sw_u32 image_entry);
 sw_u32 caps_mem_limit(const caps_profile *pf, sw_u32 max_message, const caps_budget *b,
