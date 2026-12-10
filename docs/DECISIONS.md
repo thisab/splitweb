@@ -5044,7 +5044,8 @@ temporary code without a validation benefit before C2g.
 ## D-136 · 2026-12-09 · C2f implementation choices
 
 **Status.** Proposed with the C2f review. Revised 2026-12-10 after the report queue review:
-the rationale of (a) corrected, (j) added.
+the rationale of (a) corrected, (j) added; (a) and (j) accepted 2026-12-10. Revised again
+2026-12-10 after the memory-accounting review: the wording and rationale of (c) corrected.
 
 **Context.** The implementation of D-135 (C2f f1-f6) left several details open in the plan
 (`docs/c2/C2F-WIN32-INTEGRATION.md`). They are recorded here.
@@ -5054,7 +5055,8 @@ the rationale of (a) corrected, (j) added.
   `max_images`).
 - (b) A held compressed mask whose pixels cannot be decoded in the current paint draws
   nothing, like a mask that is not held (PROTOCOL.md §9.9.2).
-- (c) The metadata part of `mem_limit` includes a fixed 16 KiB slack.
+- (c) The metadata part of `mem_limit` includes a fixed 16 KiB explicit additional safety
+  margin (`CAPS_SLACK`). The current library allocation bound does not require it.
 - (d) An empty `Codecs` setting in `[images]` means the tier "RAW only": no codec is offered
   and no decoder workspace is reserved.
 - (i) A byte-identical copy of the 0.3 `gen_scenes.py` is kept in `client-win32/tests_v03/`
@@ -5086,8 +5088,16 @@ a separate output path for reports.
   session holds at most `max_images` images. Two entries per image therefore bound the
   queue, and nothing is dropped.
 - (b) Consistent with §9.9.2 and with the rule that a mask is never drawn partially.
-- (c) Covers small library allocations that are not modelled per block, so the limit never
-  binds before the store's accounts do (I1).
+- (c) Every library allocation belongs to a category the limit already bounds: the image
+  table with its refusal records, the palette copy, one decoder frame buffer (at most
+  `max_message`), the documents (each within `doc_bytes_max`, which counts charged bytes,
+  headers, titles and object-id maps included; at most two at once), the image blocks and
+  decoded copies (charged below their cost, so within A) and one decode's workspace (within
+  W_max). The margin is therefore not compensation for unaccounted allocations. It is kept
+  as an explicit reserve against future library changes. It is not a model of the Windows
+  heap's own overhead, which has not been measured. A host test with the limit computed
+  without the margin (`test_caps`, "pressure") holds every category at its highest practical
+  value at once and finds no refusal by the limit.
 - (d) A setting that lists no codec leaves no codec to offer, so no workspace is needed.
 - (i) Keeps the 0.3 synthetic server, `gen_net.py` and `test_scroll.py` working until C2g
   without changing their scenes, the same pattern as `refclient/v03` and `libsplitweb/v03`.

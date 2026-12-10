@@ -156,7 +156,7 @@ Rules:
 
 | Category | Contents | Accounted by | Bound |
 |---|---|---|---|
-| Session metadata | `sw_session` (client), image table (`max_images` + 16 entries, 80 B each on 32-bit), palette copy (≤ 768 B), font table, decoder frame buffer (≤ `max_message`), refusal records | `sw_session` by the client heap counter; the rest by the library allocator (`mem_limit`) | fixed at init: M_meta (§4.3) |
+| Session metadata | `sw_session` (client; it contains the font table), image table (`max_images` + 16 entries, 80 B each on 32-bit, the refusal records among them), palette copy (≤ 768 B), decoder frame buffer (≤ `max_message`) | `sw_session` by the client heap counter; the rest by the library allocator (`mem_limit`) | fixed at init: M_meta (§4.3) |
 | Documents | the shown document and the one being received (`keep_previous` keeps two) | library allocator | `doc_bytes_max` each |
 | Encoded and RAW images (U) | L2 blocks | store, in cost units; library allocator in bytes | U ≤ A − R at registration |
 | Decoded copies (L) | L1 blocks | store, cost units; library allocator in bytes | U + L ≤ A |
@@ -181,7 +181,13 @@ of n bytes charges less than its cost (n + 64): in allocator bytes, images never
   memory for images" once in the status strip, with the values logged.
 - R = A/6, max_encoded = A − R, max_decoded = min(15A/16, 16 MiB); overrides only lower
   them, and the §5.6 relations are re-established in the order of §4.6. `sw_limits_valid`
-  must hold before `HELLO` is sent; if it does not, the client logs it and offers A = 0.
+  must hold before `HELLO` is sent. Implementation note (C2f review): the computed values
+  satisfy it by construction (R ≤ A, max_encoded ≤ A − R and max_decoded ≤ A are restored
+  after every override; tier 0 sets all four to 0), so no fallback is implemented. If that
+  assumption ever failed, nothing would be masked: `sw_session_init` refuses R > A
+  (`SW_E_PARAM`, the session does not start and the connection is closed), and the LIMITS
+  encoder refuses the other relations (`HELLO` is not sent, a log line says so, and the
+  handshake timeout closes the connection); no image can be received in either case.
 - `ws_max` = 384 KiB with JPEG, 48 KiB with DEFLATE only. A RAW-only session sets 48 KiB
   (the store requires a value; nothing is decoded).
 - All arithmetic is in 32-bit unsigned with explicit saturation; P and V above 4 GiB cannot
@@ -194,10 +200,31 @@ of 640 KiB will not in 0.4 unless A_safe ≥ A_min.
 ### 4.3 The library's `mem_limit`
 
 `mem_limit` = M_meta + D_docs + A + W_max, where:
-- M_meta = the table ((`max_images` + 16) × `sizeof(sw_image)`), the palette, the font table,
-  the decoder frame buffer (`max_message`) and the charging slack of these blocks, computed
-  from `sizeof` and the parameters (not from host measurements);
-- D_docs = `doc_bytes_max` × (1 + `keep_previous`) plus their charging slack.
+- M_meta = the table ((`max_images` + 16) × `sizeof(sw_image)`), the palette copy and the
+  decoder frame buffer (`max_message`), each as the library charges the block (rounded up to
+  8, plus 8), computed from `sizeof` and the parameters (not from host measurements), plus the
+  explicit 16 KiB margin of D-136 (c). The font table is part of `sw_session` (client heap),
+  not a library allocation;
+- D_docs = `doc_bytes_max` × (1 + `keep_previous`). `doc_bytes_max` already counts each
+  document's charged bytes (header with URL and title, blocks, layer table, object-id maps),
+  so nothing is added per category.
+
+Implementation note (C2f memory-accounting review, 2026-12-10): the library has no
+allocation outside these categories (the only other buffer, the preamble refusal reason,
+exists only in a refused session, which stops). The 16 KiB margin is therefore not needed by
+the current bound. `test_caps` ("pressure") checks this with the limit computed without the
+margin: the client's parameters (profile 4, 15.6 MiB, 6 MiB available, `Codecs = deflate`),
+a PAL8 session, input in fixed 4 KiB pieces, a 65 032-byte frame in the frame buffer, two
+documents (the shown one, whose object-id maps were freed at its end, and one being received
+with a 65 000-byte title), U at A − R, L until U + L reaches A, and DEFLATE decodes. Every
+charged byte belongs to a category, the peak is live bytes plus the workspace peak, nothing
+is refused, and everything is freed. The theoretical maxima cannot coexist (U + L ≤ A,
+U ≤ A − R, W only during one decode, the shown document without its maps, the title inside
+the document limit, 16 KiB document blocks); on a 64-bit host the run reported a peak of
+3 255 656 bytes against a limit of 3 612 952 without the margin. That headroom (357 296
+bytes) is exactly the distance of each category from its own bound: documents 327 648,
+frame-buffer rounding 504, U + L cost versus charged bytes 19 936, W below W_max 9 208. The
+test adds evidence to the inspection-based bound; it does not replace it.
 
 Invariants:
 - **I1.** For images, the store's checks (U + L ≤ A, W ≤ W_max) bind before `mem_limit`: a
@@ -463,7 +490,8 @@ Implementation choices beyond the plan's text:
   holds any report, so the bound is two per image (D-136).
 - (b) A held compressed mask whose pixels cannot be decoded in this paint draws nothing, like
   a mask that is not held (§9.9.2).
-- (c) The metadata part of `mem_limit` includes a fixed 16 KiB slack.
+- (c) The metadata part of `mem_limit` includes a fixed 16 KiB explicit safety margin, not
+  required by the current allocation bound (§4.3).
 - (d) An empty `Codecs` setting means the tier "RAW only", with no workspace.
 - (e) The pre-pass lives in the portable module `prepass.c`, called by `draw_begin` and
   `draw_end`, instead of `img_paint_begin`/`img_paint_end`.
