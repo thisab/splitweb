@@ -5111,3 +5111,43 @@ a separate output path for reports.
   replaced and the preamble and HELLO are written, with no message handled in between, so
   in the handshake and ready states the queue belongs to the current connection and any
   report follows HELLO.
+
+## D-137 · 2026-12-10 · C2g server migration: planner rules
+
+**Status.** U1, U2, U4 and U5 accepted 2026-12-10. U3 accepted in principle 2026-12-10; its exact
+rule is in `docs/c2/C2G-SERVER-MIGRATION.md` §12. U6–U16 proposed (same document, §12), not
+accepted.
+
+**Context.** The C2g review (`docs/c2/C2G-SERVER-MIGRATION.md` §1) found that the accepted texts
+leave some server behaviour open or state it in two ways.
+
+**Decision.**
+- (U1) To make room for a new document's image, after its `BEGIN_DOCUMENT`, the server first frees
+  images that no paintable document needs, then images that only the previous document refers to,
+  least recently used first. IMAGES.md §11.5 is to say so (editorial, C2g g7).
+- (U2) Eligibility is per form: RAW when `encoded_size ≤ max_encoded`; DEFLATE and JPEG when also
+  `decoded_cost ≤ max_decoded`. TOO_LARGE means no eligible form (PROTOCOL.md §9.4.2, §9.10.1).
+  IMAGES.md §11.4 is to be aligned (editorial, g7).
+- (U3) The server never underestimates the client's encoded-image residency when it interprets
+  `CLIENT_ERROR OUT_OF_MEMORY`, whose subject is an image id or a revision. An image named by the
+  subject stays counted until the server frees it, is never referred to again, and is freed when
+  the release rules allow it; a revision named by the subject halves the document budget.
+- (U4) PROTOCOL.md §9.4.3 and IMAGES.md §3, which say that a freed id may be registered again, are
+  to be corrected to match §9.4.5 (ids are never reused). Editorial; no semantic change (g7).
+- (U5) Glyph bitmaps (D-098) are planned like other images, first in planner order, and admitted
+  only while the glyph images of the document stay within `GLYPH_SHARE` (1/8) of the room
+  A − max(R, D). A refused glyph is sent as `IMAGE_PLACEHOLDER` CACHE_FULL; `?` remains only for a
+  glyph whose bitmap cannot be made.
+
+**Alternatives.** (U1) Keeping every image of the previous document until its replacement ends,
+which sends CACHE_FULL placeholders for a page that follows an image-heavy one. (U2) The
+IMAGES.md §11.4 wording, which would refuse a RAW form the client accepts. (U3) Reading the subject
+as an image id only, which lowers the server's U when the subject was a revision and can make the
+server exceed A − max(R, D); reading it as a revision only, which leaves a refused image referred
+to. (U5) A conversion-stage glyph budget with the `?` fallback, which cannot see the session's U
+and D.
+
+**Rationale.** PROTOCOL.md takes precedence over IMAGES.md, and §10.5 already provides the bounded
+transition fallback used by U1. Under U3, overestimating U is always safe: a `FREE_IMAGE` for an
+id the client refused is ignored by the client (§9.4.5). U5 keeps glyphs ahead of other images
+as D-098 intended, while every pixel image not sent gets a placeholder (§9.10.1).

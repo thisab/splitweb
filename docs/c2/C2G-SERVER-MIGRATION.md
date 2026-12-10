@@ -1,6 +1,9 @@
 # C2g: server migration to protocol 0.4 (architecture review and implementation plan)
 
-Status: **proposed 2026-12-10**, for review. Nothing in this document is implemented. It
+Status: proposed 2026-12-10; **accepted in principle 2026-12-10**. U1, U2, U4 and U5 approved
+as recommended; U3 approved in principle (the server never underestimates the client's encoded
+residency); U6–U16 are proposed as exact rules in §12, for approval. Checkpoints g1 and g2
+authorized; g3–g7 not authorized. Original text of the proposal follows. It
 changes no protocol semantics, resource cap, codec, cache or memory-budget decision. Where it
 found a conflict or a gap in the accepted texts, it lists it in §10 for a decision instead of
 resolving it.
@@ -33,6 +36,7 @@ Contents:
 9. Frozen 0.3 components: removal sequence
 10. Decisions requiring approval
 11. Physical validation requirements
+12. Proposed rules for U6–U16
 
 ## 1. Findings of the review
 
@@ -459,6 +463,11 @@ earlier commit (to be stated in RUNNING.md in g7).
 
 ## 10. Decisions requiring approval
 
+Resolved 2026-12-10: U1, U2, U4, U5 approved as recommended; U3 approved in principle, with the
+rule that the server never underestimates the client's encoded-image residency (the exact rule
+implemented in g2 is §12, U3). U6–U16: exact proposals in §12.
+
+
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | U1 | Images that only the previous document refers to, in the planner (§1 item 10) | (a) never freed during the transition (literal IMAGES.md §11.5); (b) freed after `BEGIN_DOCUMENT`, after the images no paintable document needs, least recently used first (PROTOCOL.md §10.5 bounded fallback; the 0.3 behaviour) | (b); IMAGES.md §11.5 amended editorially to say so |
@@ -499,3 +508,192 @@ After g4, the first network runs of the 0.4 Win32 client become possible:
    against the 0.3-B repaint, decodes on the return pass of a down-and-up scroll, peak U, L, W.
 
 The manual package is replaced only after these runs are accepted.
+
+## 12. Proposed rules for U6–U16
+
+Proposed 2026-12-10, for approval. Nothing here is implemented except where a rule is marked
+"g2 (approved)". All limits are server-side constants (not wire values) and change no protocol
+semantics. Sizes: KiB = 1024 bytes, MiB = 1024 KiB, Mpx = 2^20 pixels. "Session format"
+is F; S is the decoded size of a crop in F (stride × height).
+
+### U3 (approved in principle): `OUT_OF_MEMORY` with subject s — exact rule, g2
+
+1. If s is the id of an image the server holds as SENT, the entry becomes **suspect**:
+   - it stays in U, and in D while a paintable document refers to it (an overestimate if the
+     client did refuse it);
+   - its content key is unbound: a later document that needs the content registers it under a
+     new id, and the suspect id is never referred to again;
+   - it is freed at the first point §3.2 rule 7 allows: at once when no paintable document
+     refers to it, else after the next `BEGIN_DOCUMENT`. If the client did refuse it, the
+     client ignores that `FREE_IMAGE` (§9.4.5); the server does not know of a refusal, so the
+     message is allowed.
+2. If s is the revision of a document the server sent, the planner reports it, and the session
+   halves the document budget (§9.8 SHOULD; g3).
+3. Both can apply to one report. Neither lowers U.
+
+### U6: capture limits per document (browsing server; g3)
+
+Crops are considered in planner order (glyphs first, then top to bottom, then left to right).
+
+| Rule | Limit | Images past it |
+|---|---|---|
+| C1 no room | A − R = 0 (covers A = 0 and R = A) | nothing is captured or encoded; every pixel image TOO_LARGE (B7, B8) |
+| C2 budget-relative | the distinct crops captured so far satisfy Σ S ≤ 16 × (A − R) | CACHE_FULL, not captured |
+| C3 absolute | Σ source pixels of distinct crops ≤ 8 Mpx (8 388 608 px) per document | UNAVAILABLE, not captured |
+| existing | `MAX_DIM`, `MAX_PAGE_SHARE` 0.5, `BAND_MAX_HEIGHT` 8192 (unchanged) | as today |
+
+Rationale and trade-offs:
+- The client can never hold more than A − R of encoded images. C2 stops capturing where even a
+  16:1 average reduction against F would not fit. JPEG at the q(S) steps typically gives
+  about 8:1 (q70) to 20:1 (q18) against RGB555 on photographs [estimate, to be measured by the
+  study], so C2 rarely refuses an image that could have fitted. The exception is
+  very compressible content (flat areas, where DEFLATE can exceed 50:1): past 16 × (A − R) it
+  gets CACHE_FULL although it might have fitted. For every Win32 profile with A ≥ 1 MiB, C3
+  binds before C2 in RGB555 (8 Mpx × 2 B = 16 MiB ≤ 16 × (A − R) once A − R ≥ 1 MiB), so C2
+  matters only for small budgets, where it saves server work.
+- C3 bounds server CPU and memory independently of what a client declares. 8 Mpx of crops at
+  layout size is about a 1024 × 8192 px wall of images. A client with a large A (128 MiB
+  machines: A − R ≈ 31.9 MiB) could hold more on very image-heavy pages; those images get
+  UNAVAILABLE. The alternative, 16 Mpx, doubles the worst-case server memory of U7.
+- UNAVAILABLE for C3 ("the server could not capture"), CACHE_FULL for C2 (budget). 
+
+### U7: encoding context, candidate store and server memory (g3)
+
+**Context and concurrency.**
+- Candidates are encoded in the session's existing worker thread (the one that drives Chromium
+  and runs `pack()` today), one image at a time, in planner order, right after the crop is
+  grabbed. No thread pool, no process pool, no encoding in the session's socket thread.
+- Sessions are independent: up to `--max-sessions` (default 4) workers encode concurrently.
+  Pillow's encoders and `zlib` are expected to release the GIL while compressing [to be
+  confirmed by a host measurement in g3, not assumed].
+- The session's format, palette, enabled codecs and limits are fixed at `HELLO`; the worker
+  receives them with `convert_args` before any page.
+
+**Order of work per image** (bounds the transient memory):
+J from the RGB crop; F = pack(RGB); the RGB crop dropped; L = DEFLATE(F); F dropped when L is
+kept (RAW is recovered from L by `zlib.decompress` when needed).
+
+**Candidate store.**
+- Key: (content key, F, SHA-256 of the palette entries, enabled codec set, low quality step,
+  k). Value: the sizes of RAW, L and J (always kept, for the records), and the bytes of the
+  forms that can still be chosen under the session's limits:
+  - L's bytes are dropped when J is eligible, L > k × J and J saves at least 10 % of S (then
+    the preference chooses J, the pressure rule keeps J as the smaller form, and RAW is never
+    chosen);
+  - J's bytes are dropped when J is not eligible;
+  - RAW is never stored separately (from L, or F when DEFLATE is not enabled).
+- Lifetime: the session. Owned and accessed by the worker thread only; candidates reach the
+  session attached to the `Page`, through the existing worker-to-session hand-off (no lock).
+  Cleared when the session ends. Never shared between sessions.
+- Bound: entries referenced by the two most recent pages are kept; the others form an LRU
+  bounded at 16 MiB of stored bytes per session.
+
+**Worst-case server memory per session** (pathological incompressible content at the C3 limit;
+typical pages are far below):
+
+| Item | RGB555 / RGB565 | RGB888 | PAL8 |
+|---|---|---|---|
+| transient, one image at a time: RGB (3 B/px) + F + J + L | ≤ 9 B/px of the largest crop, ≤ 72 MiB | ≤ 11 B/px, ≤ 88 MiB | ≤ 7 B/px, ≤ 56 MiB |
+| store, two pages pinned (L + J ≤ about 2 × S each) | ≤ 64 MiB | ≤ 96 MiB | ≤ 32 MiB |
+| store, LRU | 16 MiB | 16 MiB | 16 MiB |
+
+Typical photographic pages keep J only (about S/8): about 4 MiB pinned per 8 Mpx page in
+RGB555 [estimate]. The band capture (`BAND_MAX_HEIGHT`) is unchanged. The figures multiply by
+the number of live sessions (`--max-sessions`).
+
+### U8: sharing across documents (g3)
+
+- The content key is (kind, w, h, SHA-256 of the source samples: 8-bit RGB for pixel images,
+  mask bytes for masks), with no URL. Identical content on two pages of the same session is one
+  image.
+- Sharing is per session only: no cache crosses sessions, so no content of one client's pages
+  reaches another's.
+- A reused image keeps the form it was registered in (§3.2 rule 6), even when the pressure
+  rule would choose differently for the new document.
+- Trade-offs: fewer bytes on navigation within a site (logos, icons, repeated thumbnails); the
+  cost is one SHA-256 per crop (fast against capture). A collision of SHA-256 is not a practical
+  concern. The planner treats the key as opaque, so g2 does not depend on this decision.
+
+### U9: provisional JPEG selection (g3)
+
+- Feature 12 is enabled when the client offers it. The selection is exactly IMAGES.md §11:
+  baseline 4:2:0, q(S) with the low step 18, greyscale for achromatic images, k = 2 (4 in PAL8),
+  the 10 % rule, the pressure rule.
+- It is provisional: until the decision on the study's thresholds, documentation and logs call
+  JPEG fidelity provisional, and PROTOCOL.md §4.6.4 keeps the subsampled mismatch outstanding.
+- One server option, `--no-jpeg`, leaves feature 12 disabled (diagnostics and comparison).
+- Alternatives: (b) JPEG disabled until the decision: photographs then use L or RAW (typically
+  1.2:1 to 2:1 on photographs [estimate]); the 3× goal of IMAGES.md §10 cannot be measured.
+  (c) 4:4:4 until the decision: meets the §4.6.4 targets measured in C2d, at a size cost to be
+  measured, but changes an accepted policy, so it is not proposed.
+
+### U10: study corpus
+
+- **Size and classes.** 32 photographs: four in each of eight classes (faces and skin; foliage
+  and fine texture; sky and smooth gradients; saturated colour edges; low light and noise;
+  architecture and straight edges; signs and text in the scene; objects on plain backgrounds).
+- **Source.** Wikimedia Commons only, one file per entry.
+- **Licences.** Only files whose description page carries CC0 1.0 or a public-domain template
+  (for example PD-self, PD-USGov, PD-NASA), checked on each page. Excluded: CC BY and CC BY-SA
+  (attribution and share-alike obligations for derived crops), the Kodak suite (terms not
+  stated as a licence), Unsplash and Pexels (custom licences that are not FSF-free or
+  OSI-approved).
+- **Originals.** At least 4096 × 3072 px, so that a 4× area reduction still yields the
+  1024 × 768 crop; camera JPEGs at high quality are acceptable after the reduction.
+- **Derived images.** `Image.reduce(4)` (box average), then centred crops of 180 × 180,
+  360 × 360, 512 × 512, 724 × 724 and 1024 × 768. In RGB555 these are 64 800, 259 200,
+  524 288, 1 048 352 and 1 572 864 bytes, so they select q 85, 70, 50, 30 and 18.
+- **Storage.** A committed manifest (`libsplitweb/tests/jpeg_corpus/MANIFEST.tsv`: id, class,
+  title, author, file page URL, original URL, licence template, SHA-256 of the original,
+  original size, reduction, crop boxes). Originals and derived images are downloaded into
+  `libsplitweb/build/jpeg-corpus/` (ignored by git), about 32 × 3–12 MB; the fetch script
+  verifies each SHA-256 recorded at the first fetch. No image is committed.
+- **Approval steps.** (1) Compiling the candidate list means reading Commons file description
+  pages (web access, no image download): approval requested. (2) The list with URLs and
+  licences is presented. (3) The download happens only after the list is approved.
+
+### U11: SSIM
+
+numpy in the study script; no new dependency. Luma Y = 0.299 R + 0.587 G + 0.114 B (float64);
+separable Gaussian window 11 × 11, σ = 1.5; K1 = 0.01, K2 = 0.03, L = 255; valid region only (no
+padding); the mean of the SSIM map. Self-tests: SSIM(x, x) = 1; symmetry; agreement within
+1e-9 with a direct per-window implementation on small images.
+
+### U12: `THIRD_PARTY.md`
+
+Pillow 13.0.0 row: use extended to "server: encodes baseline JPEG images (protocol 0.4) through
+its bundled libjpeg-turbo"; the bundled libjpeg-turbo (3.2.0 in the installed wheel; licence:
+IJG License, BSD-3-Clause and zlib, as its `LICENSE.md` states, to be confirmed from the wheel's
+licence files) named in the row. A line for the Python standard library `zlib` module (PSF-2.0;
+links zlib, 1.3.1 on this host, zlib licence), used to produce DEFLATE images. Updated in the
+commit that first uses them in a server (g3); g1 uses them in tests only.
+
+### U13: phase boundaries
+
+As IMAGES.md §10: the encoder returns a per-image record (g1, fields of §5.4); the session
+logs it (g3). Refclient placeholder diagnostics stay in C2h, compression and repaint
+measurements in C2j.
+
+### U14: id exhaustion
+
+When `next_id` would exceed `0xFFFFFFFF`, nothing more is registered (§9.4.5 MUST) and every
+image not yet registered gets `IMAGE_PLACEHOLDER` UNAVAILABLE for the rest of the session.
+CACHE_FULL would wrongly name the budget. Unreachable in practice (4.29 × 10^9 registrations).
+Until approved, the g2 planner raises an explicit "ids exhausted" error at that point instead of
+choosing a reason.
+
+### U15: after `DECODE_FAILED`
+
+As PROTOCOL.md §9.4.3 and §9.10.1 (the accepted texts): the key joins the failed-content set
+for the session, the id is freed at the first point §3.2 rule 7 allows, and every later use of
+that content gets `IMAGE_PLACEHOLDER` DECODING_FAILED. No retry in RAW. The set grows by at most
+one key per registration. The g2 planner implements this, because it is the specified
+behaviour; the decision only confirms that the RAW-retry alternative is not adopted.
+
+### U16: synthetic server sources (g3)
+
+- Workload pages: RGB555 image bytes expanded to 8-bit RGB with e(v) = (v << 3) | (v >> 2)
+  (PROTOCOL.md §4.7), PAL8 bytes through the session palette, RGB888 bytes as BGR to RGB.
+- Scenes: pixel functions evaluated to 8-bit RGB; masks as their packed bytes.
+- Scene S11's fixed JPEG: decoded with Pillow and encoded again by the policy (D-120: no
+  pass-through).
