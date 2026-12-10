@@ -495,6 +495,9 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_APP_DLOFFER:
         dl_choose();
         return 0;
+    case WM_APP_REPORTS:
+        doc_reports_flush();    /* what does not fit waits for FD_WRITE */
+        return 0;
     case WM_APP_SOCKET:
     case WM_APP_LOOKUP:
         if (G.net)

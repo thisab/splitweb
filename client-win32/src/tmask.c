@@ -156,6 +156,7 @@ static void verify(void)
             ar.right = x0 + w;
             ar.bottom = y + n;
             memset(map, 0, (size_t)((unsigned long)G.band_w * (unsigned long)n));
+            draw_begin(&ar);       /* the area's images, as a paint has them */
             for (rec = sw_doc_first(doc, &it); rec; rec = sw_doc_next(&it)) {
                 sw_drect d, v;
                 if (rec->type != SW_REC_MASK || !draw_mask_place(rec, &ar, &d, &v))
@@ -189,13 +190,14 @@ static void verify(void)
                 }
             for (k = 0; k < nm; k++) {
                 const sw_rec_mask *mb = (const sw_rec_mask *)sw_rec_body(rec_k[k]);
-                const sw_image *im = sw_session_image(G.s, mb->image_id);
+                const sw_image *im;
+                const sw_u8 *pix = (const sw_u8 *)draw_pixels(mb->image_id, &im);
                 const mp_ink *ink = 0;
                 sw_u8 fillpx[4];
                 sw_drect d = dk[k], v = vk[k];
                 sw_u32 mst;
                 int fmt;
-                if (!im || !im->handle) {
+                if (!im || !pix) {
                     missing++;
                     continue;
                 }
@@ -220,7 +222,7 @@ static void verify(void)
                 /* the fill of this colour (rule 2), then the pixels */
                 fill_pixel(mb->r, mb->g, mb->b, fillpx);
                 for (j = (int)v.y0; j < v.y1; j++) {
-                    const sw_u8 *mrow = (const sw_u8 *)im->handle + (sw_u32)(im->height - 1 - (j - d.y0)) * mst;
+                    const sw_u8 *mrow = pix + (sw_u32)(im->height - 1 - (j - d.y0)) * mst;
                     for (i = (int)v.x0; i < v.x1; i++) {
                         unsigned long o = (unsigned long)(j - y) * bst + (unsigned long)(i - x0) * bp;
                         int val = mp_value(mrow, fmt, (mp_u32)(i - d.x0));
@@ -234,6 +236,7 @@ static void verify(void)
                     }
                 }
             }
+            draw_end();
         }
     }
     G.paint_stop = 0;
@@ -331,9 +334,9 @@ static void make_masks(sw_image *i1, sw_image *i2)
     i2->format = SW_PF_MASK2;
     i1->handle = m1bits;
     i2->handle = m2bits;
-    i1->data_size = i1->filled = s1 * SH_;
-    i2->data_size = i2->filled = s2 * SH_;
-    i1->complete = i2->complete = 1;
+    i1->decoded_size = i1->encoded_size = i1->filled = s1 * SH_;
+    i2->decoded_size = i2->encoded_size = i2->filled = s2 * SH_;
+    i1->status = i2->status = SW_IS_AVAILABLE;
     i1->state = i2->state = SW_IMG_LIVE;
 }
 
@@ -398,13 +401,13 @@ static void selftest(void)
                     draw_test_fill(0, 0, G.band_w, rows, bg[gi][0], bg[gi][1], bg[gi][2]);
                     band_raw(a, rows);
                     SetViewportOrgEx(G.memdc, 0, 0, NULL);
-                    mask_draw(&mb, m, &d, &v, fg[ci][0], fg[ci][1], fg[ci][2]);
+                    mask_draw(&mb, m, m->handle, &d, &v, fg[ci][0], fg[ci][1], fg[ci][2]);
                     band_raw(c, rows);
                     /* drawn in two parts, as two bands would */
                     draw_test_fill(0, 0, G.band_w, rows, bg[gi][0], bg[gi][1], bg[gi][2]);
                     SetViewportOrgEx(G.memdc, 0, 0, NULL);
-                    mask_draw(&mb, m, &d, &v1, fg[ci][0], fg[ci][1], fg[ci][2]);
-                    mask_draw(&mb, m, &d, &v2, fg[ci][0], fg[ci][1], fg[ci][2]);
+                    mask_draw(&mb, m, m->handle, &d, &v1, fg[ci][0], fg[ci][1], fg[ci][2]);
+                    mask_draw(&mb, m, m->handle, &d, &v2, fg[ci][0], fg[ci][1], fg[ci][2]);
                     band_raw(b, rows);
                     if (memcmp(b, c, (size_t)(bst * (unsigned long)rows)))
                         parts++;

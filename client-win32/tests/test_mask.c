@@ -103,8 +103,8 @@ static void make_images(void)
         ims[i].height = (sw_u16)it->h;
         ims[i].format = (sw_u8)it->fmt;
         ims[i].handle = imdata[i];
-        ims[i].data_size = ims[i].filled = st * (sw_u32)it->h;
-        ims[i].complete = 1;
+        ims[i].decoded_size = ims[i].encoded_size = ims[i].filled = st * (sw_u32)it->h;
+        ims[i].status = SW_IS_AVAILABLE;
         ims[i].state = SW_IMG_LIVE;
     }
 }
@@ -353,7 +353,7 @@ static void test_reference(void)
                     for (i = 0; i < REF_N; i++) {
                         sw_drect d, v;
                         if (place(i, &area, &d, &v))
-                            mask_draw(&mb, &ims[i], &d, &v, ref_items[i].r, ref_items[i].g, ref_items[i].b);
+                            mask_draw(&mb, &ims[i], ims[i].handle, &d, &v, ref_items[i].r, ref_items[i].g, ref_items[i].b);
                     }
                     for (y = 0; y < b.h; y++)
                         for (x = 0; x < b.w; x++) {
@@ -441,7 +441,7 @@ static void test_rules(void)
                 mb.stride = b.stride;
                 mb.h = b.h;
                 mb.left = mb.top = 0;
-                mask_draw(&mb, &ims[i], &d, &v, it->r, it->g, it->b);
+                mask_draw(&mb, &ims[i], ims[i].handle, &d, &v, it->r, it->g, it->b);
                 ink = mask_ink(it->r, it->g, it->b);
                 for (y = 0; y < REF_H; y++)
                     for (x = 0; x < REF_W; x++) {
@@ -505,7 +505,7 @@ static void test_palette(void)
                 for (i = 0; i < REF_N; i++) {
                     sw_drect d, v;
                     if (place(i, &area, &d, &v))
-                        mask_draw(&mb, &ims[i], &d, &v, ref_items[i].r, ref_items[i].g, ref_items[i].b);
+                        mask_draw(&mb, &ims[i], ims[i].handle, &d, &v, ref_items[i].r, ref_items[i].g, ref_items[i].b);
                 }
                 for (y = 0; y < b.h; y++)
                     for (x = 0; x < b.w; x++) {
@@ -549,12 +549,12 @@ static void test_palette(void)
             mb.left = mb.top = 0;
             SetViewportOrgEx(b.dc, 0, 0, NULL);
             place(1, &area, &d, &v);
-            mask_draw(&mb, &ims[1], &d, &v, 9, 9, 9);
+            mask_draw(&mb, &ims[1], ims[1].handle, &d, &v, 9, 9, 9);
             n0 = mask_get_stats()->brushes;
-            mask_draw(&mb, &ims[1], &d, &v, 9, 9, 9);
+            mask_draw(&mb, &ims[1], ims[1].handle, &d, &v, 9, 9, 9);
             CHECK(mask_get_stats()->brushes == n0, "brush reused for the same colour");
             serial++;
-            mask_draw(&mb, &ims[1], &d, &v, 9, 9, 9);
+            mask_draw(&mb, &ims[1], ims[1].handle, &d, &v, 9, 9, 9);
             CHECK(mask_get_stats()->brushes == n0 + 1, "brush made again after a palette change");
         }
         band_free(&b);
@@ -579,14 +579,14 @@ static void test_palette(void)
         mb.h = b.h;
         mb.left = mb.top = 0;
         place(1, &area, &d, &v);
-        mask_draw(&mb, &ims[1], &d, &v, 1, 2, 3);
+        mask_draw(&mb, &ims[1], ims[1].handle, &d, &v, 1, 2, 3);
         CHECK(mock_rop_calls == 0 && mask_get_stats()->unsupported == 1, "not drawn, counted");
         band_free(&b);
     }
     mask_free();
 }
 
-/* A mask not held, incomplete, or a non-mask resource: nothing changes. */
+/* A mask not held, without pixels to draw, or a non-mask resource: nothing changes. */
 static void test_missing(void)
 {
     band b;
@@ -612,21 +612,21 @@ static void test_missing(void)
     mb.h = b.h;
     mb.left = mb.top = 0;
     place(0, &area, &d, &v);
-    mask_draw(&mb, 0, &d, &v, 0, 0, 0);
+    mask_draw(&mb, 0, ims[0].handle, &d, &v, 0, 0, 0);
     im = ims[0];
-    im.complete = 0;
-    mask_draw(&mb, &im, &d, &v, 0, 0, 0);
+    im.status = SW_IS_FAILED;      /* a held mask with no pixels to draw (sw_paint_get) */
+    mask_draw(&mb, &im, 0, &d, &v, 0, 0, 0);
     im = ims[0];
     im.handle = 0;
-    mask_draw(&mb, &im, &d, &v, 0, 0, 0);
+    mask_draw(&mb, &im, im.handle, &d, &v, 0, 0, 0);
     im = ims[0];
     im.format = SW_PF_RGB555;
-    mask_draw(&mb, &im, &d, &v, 0, 0, 0);
+    mask_draw(&mb, &im, im.handle, &d, &v, 0, 0, 0);
     CHECK(!memcmp(copy, b.bits, (size_t)(b.stride * b.h)), "nothing drawn");
     CHECK(mask_get_stats()->missing == 4 && mask_get_stats()->drawn == 0, "counted as not held");
     /* an empty part draws nothing and counts nothing */
     v.x1 = v.x0;
-    mask_draw(&mb, &ims[0], &d, &v, 0, 0, 0);
+    mask_draw(&mb, &ims[0], ims[0].handle, &d, &v, 0, 0, 0);
     CHECK(mask_get_stats()->drawn == 0 && !memcmp(copy, b.bits, (size_t)(b.stride * b.h)), "empty part");
     free(copy);
     band_free(&b);
@@ -665,7 +665,7 @@ static void test_display_change(void)
             mb.h = b.h;
             mb.left = mb.top = 0;
             if (place(0, &area, &d, &v))
-                mask_draw(&mb, &ims[0], &d, &v, 255, 255, 255);
+                mask_draw(&mb, &ims[0], ims[0].handle, &d, &v, 255, 255, 255);
             CHECK(mask_get_stats()->drawn == 1, "drawn after the change");
         }
         band_free(&b);

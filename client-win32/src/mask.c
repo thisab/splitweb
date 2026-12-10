@@ -231,8 +231,8 @@ const mp_ink *mask_ink(int r, int g, int b)
 }
 
 /* the palette band: MASK1 rows by GDI */
-static void draw_mono(const mask_band *band, const sw_image *im, const sw_drect *d, const sw_drect *v,
-                      int r, int g, int b)
+static void draw_mono(const mask_band *band, const sw_image *im, const sw_u8 *pix, const sw_drect *d,
+                      const sw_drect *v, int r, int g, int b)
 {
     COLORREF c = pal_color(r, g, b);
     sw_u32 stride = ((sw_u32)im->width + 31) / 32 * 4;
@@ -252,19 +252,19 @@ static void draw_mono(const mask_band *band, const sw_image *im, const sw_drect 
     old = SelectObject(band->dc, brush);
     StretchDIBits(band->dc, (int)v->x0, (int)v->y0, (int)(v->x1 - v->x0), (int)(ty1 - ty0),
                   (int)(v->x0 - d->x0), 0, (int)(v->x1 - v->x0), (int)(ty1 - ty0),
-                  (const sw_u8 *)im->handle + (sw_u32)(im->height - ty1) * stride,
+                  pix + (sw_u32)(im->height - ty1) * stride,
                   (BITMAPINFO *)&mono, DIB_RGB_COLORS, ROP_DSPDXAX);
     SelectObject(band->dc, old);
 }
 
-void mask_draw(const mask_band *band, const sw_image *im, const sw_drect *d, const sw_drect *v,
-               int r, int g, int b)
+void mask_draw(const mask_band *band, const sw_image *im, const void *pix, const sw_drect *d,
+               const sw_drect *v, int r, int g, int b)
 {
     sw_u32 mstride;
     const mp_ink *ink;
     sw_i32 y;
     int bpp, n;
-    if (!im || !im->handle || !im->complete || !sw_format_is_mask(im->format)) {
+    if (!im || !pix || !sw_format_is_mask(im->format)) {
         st.missing++;
         return;
     }
@@ -276,7 +276,7 @@ void mask_draw(const mask_band *band, const sw_image *im, const sw_drect *d, con
             st.unsupported++;
             return;
         }
-        draw_mono(band, im, d, v, r, g, b);
+        draw_mono(band, im, (const sw_u8 *)pix, d, v, r, g, b);
         st.drawn++;
         st.pixels += (unsigned long)n * (unsigned long)(v->y1 - v->y0);
         return;
@@ -291,7 +291,7 @@ void mask_draw(const mask_band *band, const sw_image *im, const sw_drect *d, con
     mstride = ((sw_u32)im->width * (im->format == SW_PF_MASK1 ? 1U : 2U) + 31) / 32 * 4;
     for (y = v->y0; y < v->y1; y++) {
         sw_i32 j = y - d->y0;
-        const sw_u8 *mrow = (const sw_u8 *)im->handle + (sw_u32)(im->height - 1 - j) * mstride;
+        const sw_u8 *mrow = (const sw_u8 *)pix + (sw_u32)(im->height - 1 - j) * mstride;
         mp_u8 *dst = band->bits + (long)(band->h - 1 - (y - band->top)) * band->stride
                      + (long)(v->x0 - band->left) * bpp;
         mp_compose(ink, dst, mrow, im->format == SW_PF_MASK1 ? MP_MASK1 : MP_MASK2,

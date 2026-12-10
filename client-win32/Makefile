@@ -16,18 +16,29 @@
 #
 # The library is compiled with its own strict flags (-za); the backend needs
 # the OpenWatcom extensions of windows.h. -4r: 486 instruction set; -fpc: no
-# inline x87 (the client uses no floating point).
+# inline x87 (the client uses no floating point). The library is the active
+# protocol 0.4 one (C2f); the vendored zlib and libjpeg decoder subsets are
+# compiled unchanged with the library's codec flags (D-133).
 
-LIBDIR  = ../libsplitweb/v03
+LIBDIR  = ../libsplitweb
+TP      = ../third_party
+ZSRC    = inflate inftrees inffast adler32 zutil
+JSRC    = jdapimin jdapistd jdarith jdinput jdmarker jdmaster jdhuff jdmainct jdcoefct jdpostct \
+          jddctmgr jidctfst jidctflt jidctint jdsample jdcolor jquant1 jquant2 jdmerge jaricom \
+          jcomapi jutils jmemmgr
+CODEC   = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
 B       = build
 PYTHON ?= python3
 SW_SERVER ?= 127.0.0.1
-LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode
-APPSRC  = main doc view draw test net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask
+LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_inflate \
+          sw_jpeg sw_jmem sw_store
+APPSRC  = main doc view draw test net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
+          imgmem
 HOSTCC ?= cc
 # the palette host tests run with the sanitizers where the host compiler has them
 SANFL  ?= -g -fsanitize=address,undefined
-LIBFL   = -q -bt=nt -4r -fpc -ox -za -wx -we -I$(LIBDIR)/include
+LIBFL   = -q -bt=nt -4r -fpc -ox -za -wx -we -I$(LIBDIR)/include $(CODEC)
+TPFL    = -q -bt=nt -4r -fpc -ox -za $(CODEC)
 APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc
 OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 
@@ -36,8 +47,14 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 all: $(B)/SPLITWEB.EXE
 
 $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/uitext.h src/pal.h src/palcore.h \
-                   $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) $(LIBDIR)/include/splitweb.h
+                   src/imgmem.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) $(LIBDIR)/include/splitweb.h
 	mkdir -p $(B)/obj
+	for f in $(ZSRC); do \
+	    $(OWINC) wcc386 $(TPFL) -fo=$(B)/obj/$$f.obj $(TP)/zlib/$$f.c || exit 1; \
+	done
+	for f in $(JSRC); do \
+	    $(OWINC) wcc386 $(TPFL) -fo=$(B)/obj/$$f.obj $(TP)/libjpeg/$$f.c || exit 1; \
+	done
 	for f in $(LIBSRC); do \
 	    $(OWINC) wcc386 $(LIBFL) -fo=$(B)/obj/$$f.obj $(LIBDIR)/src/$$f.c || exit 1; \
 	done
@@ -45,7 +62,7 @@ $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/
 	    $(OWINC) wcc386 $(APPFL) -fo=$(B)/obj/$$f.obj src/$$f.c || exit 1; \
 	done
 	cd $(B)/obj && wlink option quiet system win95 option map=../splitweb.map \
-	    name ../SPLITWEB.EXE file { $(addsuffix .obj,$(LIBSRC) $(APPSRC)) }
+	    name ../SPLITWEB.EXE file { $(addsuffix .obj,$(ZSRC) $(JSRC) $(LIBSRC) $(APPSRC)) }
 
 fixtures:
 	mkdir -p $(B)/fix
@@ -63,6 +80,9 @@ check: all hosttest
 
 hosttest:
 	mkdir -p $(B)
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include \
+	    -o $(B)/test_imgmem src/imgmem.c tests/test_imgmem.c
+	$(B)/test_imgmem
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror -Isrc -o $(B)/test_dlname src/dlname.c tests/test_dlname.c
 	$(B)/test_dlname
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror -Isrc -o $(B)/test_cfgcheck src/cfgcheck.c tests/test_cfgcheck.c

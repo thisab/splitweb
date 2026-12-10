@@ -457,10 +457,11 @@ static sw_u16 clamp16(int v, int lo, int hi)
 
 /* Features this client implements and lists in HELLO (5.9, 5.10). The
    navigation controls need none; the mask features only as the renderer
-   supports them on this display now (D-117). */
-static sw_u16 offered(void)
+   supports them on this display now (D-117). all: every feature it
+   implements, whatever the display (a fixture, a recorded stream). */
+sw_u16 net_offered_features(int all)
 {
-    int caps = mask_caps();
+    int caps = all ? (MASK_CAP_1BPP | MASK_CAP_2BPP) : mask_caps();
     sw_u16 f = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH)
                         | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS) | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION));
     if (caps & MASK_CAP_1BPP)
@@ -516,11 +517,9 @@ static void send_hello(void)
     const char *plat = "windows";
     sw_u16 cs = SW_CS_WINDOWS_1252;
     sw_u16 features[SW_FEAT_LAST];
-    sw_u16 offer = offered();
-    int nf = 0;
-    sw_u8 fmt[1];
-    sw_u8 rgb[3 * 256];
-    int pal8 = G.prof->mib <= 2 || G.bpp <= 8, i, ident = 0;
+    const sww_caps *c = &G.caps;     /* as the session was given (doc.c) */
+    sw_u16 offer = c->features;
+    int nf = 0, i;
     v.dwOSVersionInfoSize = sizeof(v);
     if (GetVersionExA(&v) && v.dwPlatformId == VER_PLATFORM_WIN32_WINDOWS)
         plat = v.dwMinorVersion >= 90 ? "windows-me" : v.dwMinorVersion >= 10 ? "windows-98" : "windows-95";
@@ -530,19 +529,11 @@ static void send_hello(void)
     out_begin(&w);
     sw_w_frame_begin(&w, SW_OP_HELLO);
     sw_tlv_viewport(&w, hello_w, hello_h);
-    fmt[0] = (sw_u8)(pal8 ? SW_PF_PAL8 : SW_PF_RGB555);
-    sw_tlv_pixel_formats(&w, fmt, 1);
-    if (pal8) {
-        /* the realized identity palette on a palette display, else the
-           stand-in (D-108) */
-        ident = draw_declare_palette(rgb);
-        sw_tlv_palette(&w, rgb, 256);
-    } else {
-        draw_session_palette(0);
-    }
+    sw_tlv_pixel_formats(&w, &c->format, 1);
+    if (c->pal8)
+        sw_tlv_palette(&w, c->rgb, 256);
     sw_tlv_charsets(&w, &cs, 1);
-    sw_tlv_limits(&w, (sw_u32)G.prof->max_message, (sw_u32)(G.prof->cache_kib * 1024UL),
-                  (sw_u32)doc_budget_units());
+    sw_tlv_limits(&w, &c->lim);
     sw_tlv_list(&w, G.hello, G.hello_len);
     sw_tlv_peer_info(&w, "splitweb-win32 " SWW_VERSION, plat);
     for (i = 1; i <= SW_FEAT_LAST; i++)
@@ -550,10 +541,12 @@ static void send_hello(void)
             features[nf++] = (sw_u16)i;
     sw_tlv_features(&w, features, (sw_u16)nf);
     sw_w_frame_end(&w);
-    G.s->dec.prm.offered = offer;       /* HELLO_ACK is checked against it */
-    log_line("network: protocol %u.%u; HELLO, viewport %ux%u, %s, max_message %lu, image_cache %lu, document_budget %lu, %d faces, features 0x%x",
-             (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR, (unsigned)hello_w, (unsigned)hello_h, pal8 ? (ident ? "PAL8 (identity palette)" : "PAL8 (stand-in palette)") : "RGB555",
-             G.prof->max_message, G.prof->cache_kib * 1024UL, doc_budget_units(), G.faces, (unsigned)offer);
+    log_line("network: protocol %u.%u; HELLO, viewport %ux%u, %s, max_message %lu, document_budget %lu, image_budget %lu, decode_reserve %lu, max_encoded %lu, max_decoded %lu, max_images %lu, %d faces, features 0x%x",
+             (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR, (unsigned)hello_w, (unsigned)hello_h,
+             c->pal8 ? (c->ident ? "PAL8 (identity palette)" : "PAL8 (stand-in palette)") : "RGB555",
+             (unsigned long)c->lim.max_message, (unsigned long)c->lim.document_budget, (unsigned long)c->lim.image_budget,
+             (unsigned long)c->lim.decode_reserve, (unsigned long)c->lim.max_encoded, (unsigned long)c->lim.max_decoded,
+             (unsigned long)c->lim.max_images, G.faces, (unsigned)offer);
     {
         char names[160];
         ui_features(names, sizeof(names), (unsigned long)offer);

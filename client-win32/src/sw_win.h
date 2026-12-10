@@ -10,6 +10,7 @@
 #include "splitweb.h"
 #include "palcore.h"
 #include "mask.h"
+#include "imgmem.h"
 
 #define SWW_NAME    "Splitweb"
 #define SWW_VERSION "0.3-B"
@@ -19,6 +20,7 @@
 #define WM_APP_SOCKET (WM_APP + 3)   /* WSAAsyncSelect: a socket event */
 #define WM_APP_LOOKUP (WM_APP + 4)   /* WSAAsyncGetHostByName: the server's address */
 #define WM_APP_DLOFFER (WM_APP + 5)  /* a download offer waits for the user's choice */
+#define WM_APP_REPORTS (WM_APP + 6)  /* image reports of a paint wait to be sent */
 
 /* timers of the frame window */
 #define TIMER_WATCHDOG 1   /* test mode: the script's time limit */
@@ -66,6 +68,27 @@ typedef struct sww_profile {
     unsigned long draw_cap;
 } sww_profile;
 
+/* What a session offers (C2f, D-135): computed once before the session and
+ * used both for its parameters and for HELLO, so the two cannot differ. */
+typedef struct sww_caps {
+    sw_u16 features;            /* offered, SW_FEATURE_BIT */
+    sw_u8 format;               /* the pixel format offered (D-135 F2) ... */
+    sw_u16 formats;             /* ... as offered_formats (SW_FORMAT_BIT) */
+    int pal8;                   /* PAL8 offered: PALETTE declared ... */
+    int ident;                  /* ... and it is the realized identity palette */
+    sw_u8 rgb[3 * 256];         /* the declared palette */
+    sw_limits lim;              /* LIMITS */
+    sw_u32 ws_max;              /* W_max */
+    sw_u32 mem_limit;           /* the library's allocator limit */
+} sww_caps;
+
+/* Image reports of a paint (DECODE_FAILED, DECODE_NO_MEMORY), sent from the
+ * message loop (D-135 F5). */
+typedef struct sww_report {
+    sw_u16 code;
+    sw_u32 subject;
+} sww_report;
+
 typedef struct sww_font {
     HFONT h;
     int above, below;    /* rows glyphs can reach around the baseline */
@@ -109,8 +132,13 @@ typedef struct sww_app {
     unsigned long heap_live, heap_peak, heap_count, heap_fail;
     sw_allocator alloc;
 
-    /* the session of the current fixture */
+    /* the session of the current fixture or connection */
     sw_session *s;
+    sww_caps caps;              /* what it offers */
+    im_env img;                 /* its image storage (imgmem.c) */
+    sww_report *rq;             /* report queue: rq_cap entries, a ring */
+    unsigned rq_cap, rq_head, rq_n;
+    unsigned long rq_sent, rq_full;
     sw_u8 hello[2048];          /* FONT TLVs this client declares */
     sw_u32 hello_len;
     int faces;                  /* faces declared */
@@ -188,6 +216,7 @@ void net_forward(void);
 void net_reload(void);
 void net_stop(void);
 int net_feature(int id);
+sw_u16 net_offered_features(int all);
 int net_apply_settings(int plaintext_on, const char *server, unsigned port, const char *home);
 
 /* settings.c */
@@ -267,6 +296,8 @@ int doc_open_net(void);
 void doc_net_input(void);
 void doc_net_closed(void);
 void doc_net_tick(void);
+void doc_paint_reports(void);
+int doc_reports_flush(void);
 unsigned long doc_budget_units(void);
 const char *doc_face_family(sw_u16 face_id, sw_u8 *style);
 void *mem_alloc(void *user, sw_size n);
@@ -292,9 +323,12 @@ void draw_free(void);
 void draw_fonts_release(void);
 void draw_area(const RECT *r);
 void draw_paint(HDC hdc, const RECT *r);
+void draw_begin(const RECT *r);
+void draw_end(void);
+const void *draw_pixels(sw_u32 image_id, const sw_image **im);
 int draw_rec_rows(const sw_rec *rec, sw_i32 *top, sw_i32 *bottom);
 void draw_session_palette(int identity);
-int draw_declare_palette(sw_u8 *rgb);
+int draw_declare_palette(sw_u8 *rgb, int identity);
 int draw_pal8_table(void);
 void draw_session_colours(pc_rgb *out);
 int draw_display_changed(const char *why);

@@ -65,12 +65,13 @@ void draw_session_palette(int identity)
         memcpy(sess_pal, pal8, sizeof(pal8));
 }
 
-/* The PALETTE to declare in HELLO, 3 bytes per entry; makes it the session's
- * palette. Returns 1 for the identity palette, 0 for the stand-in. */
-int draw_declare_palette(sw_u8 *rgb)
+/* The PALETTE to declare in HELLO (or, for a fixture, the stand-in it was
+ * generated for), 3 bytes per entry; makes it the session's palette. Returns
+ * 1 for the identity palette, 0 for the stand-in. */
+int draw_declare_palette(sw_u8 *rgb, int identity)
 {
     int i;
-    draw_session_palette(1);
+    draw_session_palette(identity);
     for (i = 0; i < 256; i++) {
         rgb[3 * i] = sess_pal[i].rgbRed;
         rgb[3 * i + 1] = sess_pal[i].rgbGreen;
@@ -508,6 +509,7 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
 {
     const sw_rec_image *b = (const sw_rec_image *)sw_rec_body(rec);
     const sw_image *im;
+    sw_draw dr;
     sw_drect d, cl, v;
     sw_i32 dw, dh, iw, ih;
     sw_u32 stride;
@@ -522,19 +524,19 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
         return;
     }
     G.drawn_records++;
-    im = sw_session_image(G.s, b->image_id);
+    sw_paint_get(G.s, b->image_id, &dr);
+    im = dr.kind == SW_DRAW_PIXELS ? dr.img : 0;
     bits = im ? image_bits(im->format) : 0;
     dw = sw_sat_sub(d.x1, d.x0);
     dh = sw_sat_sub(d.y1, d.y0);
-    if (!im || !im->complete || !im->handle || !bits || dw <= 0 || dh <= 0
-        || dw == 0x7FFFFFFFL || dh == 0x7FFFFFFFL) {
+    if (!im || !dr.pixels || !bits || dw <= 0 || dh <= 0 || dw == 0x7FFFFFFFL || dh == 0x7FFFFFFFL) {
         placeholder(&d, &v);
         return;
     }
     iw = im->width;
     ih = im->height;
     stride = ((sw_u32)iw * (sw_u32)bits + 31) / 32 * 4;
-    pix = (const sw_u8 *)im->handle;
+    pix = (const sw_u8 *)dr.pixels;
     bmi.h.biWidth = iw;
     bmi.h.biBitCount = (WORD)bits;
     bmi.h.biClrUsed = bits == 8 ? 256 : 0;
@@ -583,6 +585,7 @@ static void draw_mask(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area)
 {
     const sw_rec_mask *b = (const sw_rec_mask *)sw_rec_body(rec);
     const sw_image *im;
+    const void *pix;
     sw_drect d, cl, v;
     mask_band mb;
     sw_rect_device(&b->dest, &d);
@@ -594,7 +597,7 @@ static void draw_mask(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area)
     G.drawn_records++;
     if (G.mask_off)
         return;
-    im = sw_session_image(G.s, b->image_id);
+    pix = draw_pixels(b->image_id, &im);
     if (im && (sw_sat_sub(d.x1, d.x0) != im->width || sw_sat_sub(d.y1, d.y0) != im->height))
         return;     /* the decoder refuses such a document (9.9.3) */
     mb.dc = G.memdc;
@@ -603,7 +606,7 @@ static void draw_mask(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area)
     mb.h = G.band_h;
     mb.left = area->left;
     mb.top = area->top;
-    mask_draw(&mb, im, &d, &v, b->r, b->g, b->b);
+    mask_draw(&mb, im, pix, &d, &v, b->r, b->g, b->b);
 }
 
 /* Tests (mask verify): a mask record's device rectangle d and the part v a
@@ -726,6 +729,74 @@ void draw_area(const RECT *r)
     }
 }
 
+/* ---------------------------------------------------- image pre-pass */
+
+/* Every path that draws images opens a paint of the image store first
+ * (IMAGES.md 5, D-134, C2f): the images the area can show are wanted in
+ * paint order, then prepared (pinned; decoded if they fit), and only then are
+ * the bands drawn, which never decode. draw_end closes it on every path and
+ * collects its reports, which are sent from the message loop (D-135 F5). */
+static int img_open;
+
+void draw_begin(const RECT *rc)
+{
+    const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
+    const sw_rec *rec;
+    sw_iter it;
+    int i;
+    if (!G.s || img_open || sw_paint_begin(G.s) != SW_OK)
+        return;
+    img_open = 1;
+    band.x0 = rc->left;
+    band.y0 = rc->top;
+    band.x1 = rc->right;
+    band.y1 = rc->bottom;
+    for (i = 0, rec = !d ? 0 : vis_n >= 0 ? (vis_n ? vis[0] : 0) : sw_doc_first(d, &it); rec;
+         rec = vis_n >= 0 ? (++i < vis_n ? vis[i] : 0) : sw_doc_next(&it)) {
+        sw_drect r, cl, v;
+        sw_i32 oy;
+        sw_u32 id;
+        if (rec->type == SW_REC_IMAGE) {
+            const sw_rec_image *b = (const sw_rec_image *)sw_rec_body(rec);
+            sw_rect_device(&b->dest, &r);
+            id = b->image_id;
+        } else if (rec->type == SW_REC_MASK) {
+            const sw_rec_mask *b = (const sw_rec_mask *)sw_rec_body(rec);
+            sw_rect_device(&b->dest, &r);
+            id = b->image_id;
+        } else {
+            continue;
+        }
+        oy = sw_layer_offset(d, rec->layer, G.sy);
+        shift(&r, -G.sx, oy);
+        if (!sw_drect_empty(&r) && clip_of(rec, -G.sx, oy, &cl) && sw_drect_intersect(&r, &cl, &v))
+            sw_paint_want(G.s, id);
+    }
+    sw_paint_prepare(G.s);
+}
+
+void draw_end(void)
+{
+    if (!img_open)
+        return;
+    img_open = 0;
+    if (G.s)
+        sw_paint_end(G.s);
+    doc_paint_reports();
+}
+
+/* The pixels of an image to draw now (bottom-up), or NULL; *im the held
+ * image, or NULL when not held. */
+const void *draw_pixels(sw_u32 image_id, const sw_image **im)
+{
+    sw_draw dr;
+    *im = G.s ? sw_session_image(G.s, image_id) : 0;
+    if (!*im)
+        return 0;
+    sw_paint_get(G.s, image_id, &dr);
+    return dr.kind == SW_DRAW_PIXELS ? dr.pixels : 0;
+}
+
 void draw_paint(HDC hdc, const RECT *rc)
 {
     RECT a;
@@ -733,6 +804,7 @@ void draw_paint(HDC hdc, const RECT *rc)
     if (!G.memdc || !G.band)
         return;     /* the drawing resources could not be made again */
     visible_list(rc);
+    draw_begin(rc);
     for (y = rc->top; y < rc->bottom; y += G.band_h) {
         for (x = rc->left; x < rc->right; x += G.band_w) {
             a.left = x;
@@ -748,6 +820,7 @@ void draw_paint(HDC hdc, const RECT *rc)
             G.bands++;
         }
     }
+    draw_end();
     vis_n = -1;
     if (G.shadow_dc && rc->left <= 0 && rc->top <= 0 && rc->right >= G.vw && rc->bottom >= G.vh)
         G.shadow_pal = pal_serial();

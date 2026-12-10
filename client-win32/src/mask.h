@@ -66,10 +66,11 @@ int mask_caps(void);
 int mask_session_ok(unsigned long features, int caps);
 /* The ink of a colour in the band's format (direct colour only). */
 const mp_ink *mask_ink(int r, int g, int b);
-/* Draws a mask resource: d its device rectangle and v the part to draw
- * (within d, the clip and the band), in viewport coordinates. */
-void mask_draw(const mask_band *band, const sw_image *im, const sw_drect *d, const sw_drect *v,
-               int r, int g, int b);
+/* Draws a mask resource: pix its pixels in bottom-up layout (sw_paint_get;
+ * NULL: not drawable, nothing drawn), d its device rectangle and v the part
+ * to draw (within d, the clip and the band), in viewport coordinates. */
+void mask_draw(const mask_band *band, const sw_image *im, const void *pix, const sw_drect *d,
+               const sw_drect *v, int r, int g, int b);
 
 const mask_stats *mask_get_stats(void);
 /* GdiFlush where it exists: GDI's pending drawing reaches DIB pixels. */

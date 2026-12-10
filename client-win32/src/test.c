@@ -359,7 +359,9 @@ static void fill_band(int x, int y, int w, int n, int src)
         SetViewportOrgEx(G.memdc, -a.left, -a.top, NULL);
         BitBlt(G.memdc, a.left, a.top, w, n, G.shadow_dc, a.left, a.top, SRCCOPY);
     } else {
+        draw_begin(&a);
         draw_area(&a);
+        draw_end();
     }
 }
 
@@ -1407,6 +1409,7 @@ static void palette_seams(void)
         r.right = w;
         r.top = y0;
         r.bottom = y0 + n;
+        draw_begin(&r);         /* the images of the whole area, for every part below */
         draw_area(&r);
         band_top_rows(a, n, row);
         for (i = 0; i < (int)(sizeof(ks) / sizeof(ks[0])); i++) {
@@ -1429,6 +1432,7 @@ static void palette_seams(void)
                     }
             wsprintfA(line + lstrlenA(line), " rows %d-%d split at +%d: %ld;", y0, y0 + n - 1, ks[i], d);
         }
+        draw_end();
     }
     log_line("%s", line);
     mem_free(0, a, size);

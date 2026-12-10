@@ -38,32 +38,6 @@ void mem_free(void *user, void *p, sw_size n)
     G.heap_live -= (unsigned long)n;
 }
 
-/* ------------------------------------------------------------ image sink */
-
-/* Bottom-up DIB storage (D-035, D-067): row y of the image is stored at
- * (height - 1 - y) x stride, so the block is drawn as a standard DIB with a
- * positive height. Spans are written in place; there is no second copy. */
-static void *sink_create(void *user, const sw_allocator *mem, const sw_image_info *info)
-{
-    (void)user;
-    return mem->alloc(mem->user, (sw_size)info->data_size);
-}
-
-static void sink_write(void *user, void *image, const sw_image_info *info, sw_u16 row,
-                       sw_u32 x, const sw_u8 *p, sw_u32 n)
-{
-    sw_u8 *b = (sw_u8 *)image + (sw_u32)(info->height - 1 - row) * info->stride + x;
-    (void)user;
-    memcpy(b, p, (size_t)n);
-}
-
-static void sink_destroy(void *user, const sw_allocator *mem, void *image,
-                         const sw_image_info *info)
-{
-    (void)user;
-    mem->free(mem->user, image, (sw_size)info->data_size);
-}
-
 /* ---------------------------------------------------------------- faces */
 
 /* The declared faces (D-079): SCALABLE, windows-1252, no advance tables
@@ -151,6 +125,13 @@ void doc_release(void)
         mem_free(0, G.s, sizeof(sw_session));
         G.s = 0;
     }
+    if (G.rq) {
+        if (G.rq_n)
+            log_line("session: %u image reports not sent (the session ended)", G.rq_n);
+        mem_free(0, G.rq, (sw_size)G.rq_cap * sizeof(sww_report));
+        G.rq = 0;
+    }
+    G.rq_cap = G.rq_head = G.rq_n = 0;
     draw_fonts_release();
 }
 
@@ -161,36 +142,89 @@ unsigned long doc_budget_units(void)
     return G.prof->doc_kib * 1024UL / 5UL * 4UL;
 }
 
+/* What the next session offers (D-135): computed once, before the session,
+ * for its parameters and for HELLO. net: a connection, else a fixture, which
+ * is a recorded server stream and may use whatever this client can draw. */
+static void caps_compute(int net)
+{
+    sww_caps *c = &G.caps;
+    const sww_profile *pf = G.prof;
+    sw_u32 a;
+    memset(c, 0, sizeof(*c));
+    if (net) {
+        /* one pixel format, as in 0.3 (D-086, D-135 F2) */
+        c->pal8 = pf->mib <= 2 || G.bpp <= 8;
+        c->format = (sw_u8)(c->pal8 ? SW_PF_PAL8 : SW_PF_RGB555);
+        c->formats = SW_FORMAT_BIT(c->format);
+        c->features = net_offered_features(0);
+        if (c->pal8)
+            c->ident = draw_declare_palette(c->rgb, 1);  /* the realized identity palette, or the stand-in (D-108) */
+        else
+            draw_session_palette(0);
+    } else {
+        c->pal8 = 1;
+        c->format = SW_PF_PAL8;
+        c->formats = (sw_u16)(SW_FORMAT_BIT(SW_PF_PAL8) | SW_FORMAT_BIT(SW_PF_RGB555)
+                              | SW_FORMAT_BIT(SW_PF_RGB888));
+        c->features = net_offered_features(1);
+        draw_declare_palette(c->rgb, 0);   /* fixtures are generated for the stand-in */
+    }
+    /* LIMITS (5.6, 10.5) */
+    a = pf->cache_kib * 1024UL;
+    c->lim.max_message = pf->max_message;
+    c->lim.document_budget = doc_budget_units();
+    c->lim.max_images = pf->max_images;
+    c->lim.image_budget = a;
+    c->lim.decode_reserve = a / 6;
+    c->lim.max_encoded = a - a / 6;
+    c->lim.max_decoded = a / 16 * 15 < 16UL * 1024 * 1024 ? a / 16 * 15 : 16UL * 1024 * 1024;
+    c->ws_max = 48UL * 1024;
+    c->mem_limit = pf->allot_kib * 1024UL - (unsigned long)sizeof(sw_session);
+}
+
 static int session_new(sw_u16 viewport_width)
 {
     sw_session_params p;
     const sww_profile *pf = G.prof;
+    const sww_caps *c = &G.caps;
     G.s = (sw_session *)mem_alloc(0, sizeof(sw_session));
     if (!G.s)
         return 0;
     sw_session_params_default(&p);
     p.dec.preamble = 1;
-    p.dec.max_message = pf->max_message;
-    p.dec.document_budget = doc_budget_units();
+    p.dec.max_message = c->lim.max_message;
+    p.dec.document_budget = c->lim.document_budget;
     p.dec.viewport_width = viewport_width;
-    p.image_cache = pf->cache_kib * 1024UL;
-    p.max_images = (sw_u16)pf->max_images;
+    p.dec.offered = c->features;
+    p.dec.offered_formats = c->formats;
+    p.dec.pixel_format = c->format;
+    p.dec.max_encoded = c->lim.max_encoded;
+    p.dec.max_decoded = c->lim.max_decoded;
+    p.image_budget = c->lim.image_budget;
+    p.decode_reserve = c->lim.decode_reserve;
+    p.max_images = (sw_u16)c->lim.max_images;
+    p.palette = 256;
+    p.palette_rgb = c->pal8 ? c->rgb : 0;
     p.doc_bytes_max = pf->doc_kib * 1024UL;
     p.keep_previous = pf->keep_previous;
     p.mem_granule = 8;
     p.mem_overhead = 8;
-    p.mem_limit = pf->allot_kib * 1024UL - (unsigned long)sizeof(sw_session);
+    p.mem_limit = c->mem_limit;
     p.fonts = G.hello;
     p.fonts_len = G.hello_len;
-    p.sink.create = sink_create;
-    p.sink.write = sink_write;
-    p.sink.destroy = sink_destroy;
-    p.sink.user = 0;
-    if (G.net) {
-        /* HELLO's features are set when it is sent (net.c) */
-        p.dec.offered = 0;
-    }
-    if (sw_session_init(G.s, &G.alloc, &p) != SW_OK) {
+    memset(&G.img, 0, sizeof(G.img));
+    im_sink(&G.img, &p.sink);
+    p.store = 1;
+    p.ws_max = c->ws_max;
+    /* the report queue: a paint queues at most two reports per image, and
+       none is added while it holds any (input waits), D-135 F5 */
+    G.rq_cap = 2U * (unsigned)p.max_images;
+    G.rq = (sww_report *)mem_alloc(0, (sw_size)G.rq_cap * sizeof(sww_report));
+    G.rq_head = G.rq_n = 0;
+    if (!G.rq || sw_session_init(G.s, &G.alloc, &p) != SW_OK) {
+        mem_free(0, G.rq, (sw_size)G.rq_cap * sizeof(sww_report));
+        G.rq = 0;
+        G.rq_cap = 0;
         mem_free(0, G.s, sizeof(sw_session));
         G.s = 0;
         return 0;
@@ -224,13 +258,13 @@ int doc_open(const char *file, const char *url)
         return 0;
     }
     /* a fixture's viewport is the stream's: no width check */
+    caps_compute(0);
     if (!session_new(0)) {
         close_file();
         sww_status("The session could not start.");
         return 0;
     }
     lstrcpyA(G.file_name, name);
-    draw_session_palette(0);    /* fixtures are generated for the stand-in */
     G.feeding = 1;
     G.step = 1;
     sww_title();
@@ -247,6 +281,7 @@ int doc_open_net(void)
 {
     session_reset();
     in_len = in_pos = 0;
+    caps_compute(1);
     if (!session_new(G.declared_w ? G.declared_w : (sw_u16)G.vw))
         return 0;
     G.feeding = 1;
@@ -276,6 +311,50 @@ static void answer(sw_u16 code, sw_u32 subject)
     sw_enc_client_error(&w, code, subject, 0);
     log_line("answer (not sent, local fixture): CLIENT_ERROR code %u subject %lu, %lu bytes",
              (unsigned)code, (unsigned long)subject, (unsigned long)w.len);
+}
+
+/* ------------------------------------------------------- image reports */
+
+/* After every paint (draw_end): the paint's reports go to the queue at once,
+ * before another paint or feed could clear them; they are sent from the
+ * message loop. */
+void doc_paint_reports(void)
+{
+    sw_response r;
+    if (!G.s)
+        return;
+    while (sw_paint_report(G.s, &r)) {
+        if (G.rq_n >= G.rq_cap) {
+            /* cannot happen (2 x max_images, no input while queued): counted */
+            G.rq_full++;
+            log_line("session: image report queue full: CLIENT_ERROR %u for image %lu not sent",
+                     (unsigned)r.code, (unsigned long)r.subject);
+            continue;
+        }
+        G.rq[(G.rq_head + G.rq_n) % G.rq_cap].code = r.code;
+        G.rq[(G.rq_head + G.rq_n) % G.rq_cap].subject = r.subject;
+        G.rq_n++;
+    }
+    if (G.rq_n)
+        PostMessageA(G.frame, WM_APP_REPORTS, 0, 0);
+}
+
+static void answer(sw_u16 code, sw_u32 subject);
+
+/* Sends queued reports while the output buffer has room. Returns 1 when the
+ * queue is empty (input may continue), 0 while reports wait (FD_WRITE
+ * resumes them). */
+int doc_reports_flush(void)
+{
+    while (G.rq_n) {
+        if (G.net && net_out_free() < NET_OUT_RESERVE + 64)
+            return 0;
+        answer(G.rq[G.rq_head].code, G.rq[G.rq_head].subject);
+        G.rq_head = (G.rq_head + 1) % G.rq_cap;
+        G.rq_n--;
+        G.rq_sent++;
+    }
+    return 1;
 }
 
 static void doc_url(char *u)
@@ -444,14 +523,24 @@ static void stream_stopped(void)
     }
 }
 
-/* Decodes what is in inbuf. Returns 0 if the stream stopped. */
+/* Decodes what is in inbuf. Returns 1 when it is used up or input should
+ * continue, 0 if the stream stopped, 2 if input must wait (image reports not
+ * yet sent; a paint open). */
 static int decode_input(void)
 {
     int i;
     while (in_pos < in_len && G.feeding && !G.paused) {
         sw_size used = 0;
-        int ev = sw_session_feed(G.s, inbuf + in_pos, (sw_size)(in_len - in_pos), &used);
+        int ev;
+        if (!doc_reports_flush())
+            return 2;           /* a paint's reports go first (C2e contract) */
+        ev = sw_session_feed(G.s, inbuf + in_pos, (sw_size)(in_len - in_pos), &used);
         in_pos += (DWORD)used;
+        if (ev == SW_EV_BUSY) {
+            /* no feed runs inside a paint; nothing was consumed */
+            log_line("internal error: input during a paint (SW_EV_BUSY); it is read again later");
+            return 2;
+        }
         for (i = 0; i < G.s->nresp; i++)
             answer(G.s->resp[i].code, G.s->resp[i].subject);
         if (ev == SW_EV_MESSAGE) {
@@ -552,7 +641,7 @@ void doc_feed(int whole_document)
             in_pos = 0;
             G.fed += got;
         }
-        if (!decode_input())
+        if (decode_input() != 1)
             break;
         if (!whole_document)
             break;
@@ -587,8 +676,8 @@ void doc_net_input(void)
     t0 = clock_now();
     G.net_calls++;
     while (done < NET_SLICE_BYTES && G.feeding && G.net_state != NET_IDLE) {
-        if (net_out_free() < NET_OUT_RESERVE)
-            break;
+        if (net_out_free() < NET_OUT_RESERVE || !doc_reports_flush())
+            break;              /* FD_WRITE resumes */
         if (in_pos >= in_len) {
             long n = G.tr->read(inbuf, (long)sizeof(inbuf));
             if (n == 0)
@@ -602,7 +691,7 @@ void doc_net_input(void)
             G.net_recv += (unsigned long)n;
             done += (unsigned long)n;
         }
-        if (!decode_input())
+        if (decode_input() != 1)
             break;
     }
     after_input();
@@ -611,7 +700,7 @@ void doc_net_input(void)
         G.net_max_us = us;
     /* bytes left in inbuf, or a slice used up with more maybe waiting:
        continue after what the queue holds */
-    if (G.feeding && G.net_state != NET_IDLE && net_out_free() >= NET_OUT_RESERVE
+    if (G.feeding && G.net_state != NET_IDLE && net_out_free() >= NET_OUT_RESERVE && !G.rq_n
         && (in_pos < in_len || done >= NET_SLICE_BYTES))
         SetTimer(G.frame, TIMER_INPUT, 1, NULL);
 }
