@@ -31,6 +31,7 @@ void sw_params_default(sw_params *p)
     p->pixel_format = SW_PF_PAL8;
     p->features = 0;
     p->offered = SW_OFFERED_ANY;
+    p->offered_formats = SW_OFFERED_ANY;
     p->document_budget = 0;
     p->max_encoded = 0xFFFFFFFFUL;
     p->max_decoded = 0xFFFFFFFFUL;
@@ -573,7 +574,7 @@ static void sw_check_hello_ack(sw_decoder *d)
     sw_u32 n, i;
     sw_tlv_value val, feat;
     sw_problem err;
-    int have_features = 0;
+    int have_features = 0, unoffered = 0;
 
     memset(&feat, 0, sizeof(feat));
 
@@ -613,6 +614,12 @@ static void sw_check_hello_ack(sw_decoder *d)
         FRAME_P1(d, SW_P_ACK_CHARSET, a->charset);
     if (!sw_format_bpp(a->pixel_format))
         FRAME_P1(d, SW_P_ACK_PIXEL_FORMAT, a->pixel_format);
+    else if (d->prm.offered_formats != SW_OFFERED_ANY
+             && !(d->prm.offered_formats & SW_FORMAT_BIT(a->pixel_format))) {
+        /* 6.4: the first entry of PIXEL_FORMATS that the server supports */
+        FRAME_P1(d, SW_P_ACK_FORMAT_NOT_OFFERED, a->pixel_format);
+        unoffered = 1;
+    }
     if (have_features) {
         sw_u16 listed = 0;
         for (i = 0; i < feat.u.features.count; i++) {
@@ -640,7 +647,8 @@ static void sw_check_hello_ack(sw_decoder *d)
         }
     }
     d->charset = a->charset;
-    d->pixel_format = a->pixel_format;
+    if (!unoffered)           /* never activate a format the client did not offer */
+        d->pixel_format = a->pixel_format;
     d->features = features;
 }
 

@@ -54,10 +54,12 @@ images to.
   palette starts a new session; releasing the old one frees all of its L1 copies first, so no
   copy decoded against an earlier palette can remain.
 - **Validation.** With the store enabled, `sw_session_init` returns PARAM when `palette_rgb`
-  is given with a `palette` count outside 1–256, or when the session format is PAL8 with JPEG
-  enabled and `palette_rgb` is NULL. A client that can negotiate PAL8 passes its palette. If
-  a JPEG image still reaches PAL8 decoding without one (a caller error), the decoder answers
-  PARAM and the image is FAILED (D-134 E6).
+  is given with a `palette` count outside 1–256, or when PAL8 can be the session format
+  (the initial format, or offered in `dec.offered_formats`, or that set unchecked) and JPEG
+  can be enabled, and `palette_rgb` is NULL. An RGB-only client with JPEG passes none.
+  `HELLO_ACK` cannot activate a format the client did not offer (`ACK_FORMAT_NOT_OFFERED`,
+  D-134). If a JPEG image still reaches PAL8 decoding without a palette (a caller error), the
+  decoder answers PARAM and the image is FAILED (D-134 E6).
 - **Accounting.** The copy (at most 768 bytes) is charged to the session allocator, like the
   image table. It is not in A.
 - **Protocol palette, not the realized one.** The copy is the declared protocol palette. The

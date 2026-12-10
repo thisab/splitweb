@@ -196,6 +196,7 @@ static void env_params(env *e, sw_u8 fmt, sw_u32 A, sw_u32 R, sw_u32 ws_max)
                                   | SW_FEATURE_BIT(SW_FEAT_MASKS)
                                   | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP));
     e->sp.dec.pixel_format = fmt;
+    e->sp.dec.offered_formats = SW_FORMAT_BIT(fmt);   /* as a client: its own format */
     e->sp.image_budget = A;
     e->sp.decode_reserve = R;
     e->sp.budget_check = 1;
@@ -1109,8 +1110,9 @@ static void test_pal8(void)
     e.sp.palette_rgb = pal;
     CHECK(env_start(&e) == SW_E_PARAM, "store: palette count 257");
     env_close(&e, 0, "store: palette count 257 refused");
-    /* PAL8 negotiated later (HELLO_ACK) without a palette: the decode answers
-       PARAM, a caller error, and the image is FAILED (E6) */
+    /* defensive (E6): an inconsistent state that negotiation cannot reach
+       (PAL8 active, no palette), set by hand: the decode answers PARAM, a
+       caller error, and the image is FAILED */
     env_params(&e, SW_PF_RGB888, 1000000, 0, 0);
     env_start(&e);
     e.s.dec.pixel_format = SW_PF_PAL8;
@@ -1300,8 +1302,9 @@ static void test_feed_busy(void)
 
 /* ------------------------------------------------------------ RAW-only store */
 
-/* HELLO_ACK enabling n features (PROTOCOL.md 6.4, 5.9). */
-static void put_ack(env *e, unsigned n, const sw_u16 *feat)
+/* HELLO_ACK choosing pixel format fmt and enabling n features (PROTOCOL.md
+   6.4, 5.9). */
+static void put_ack_fmt(env *e, sw_u8 fmt, unsigned n, const sw_u16 *feat)
 {
     unsigned i;
     hdr(SW_OP_HELLO_ACK, 14 + (n ? 6 + 2 + 2 * (unsigned long)n : 0));
@@ -1309,7 +1312,7 @@ static void put_ack(env *e, unsigned n, const sw_u16 *feat)
     le(65536UL, 4);
     le(30, 2);
     le(e->sp.dec.charset, 2);
-    le(e->sp.dec.pixel_format, 1);
+    le(fmt, 1);
     le(0, 1);
     if (n) {
         le(SW_TLV_FEATURES, 2);
@@ -1318,6 +1321,12 @@ static void put_ack(env *e, unsigned n, const sw_u16 *feat)
         for (i = 0; i < n; i++)
             le(feat[i], 2);
     }
+}
+
+/* HELLO_ACK keeping the session's pixel format. */
+static void put_ack(env *e, unsigned n, const sw_u16 *feat)
+{
+    put_ack_fmt(e, e->sp.dec.pixel_format, n, feat);
 }
 
 #define F_MASKS ((sw_u16)(SW_FEATURE_BIT(SW_FEAT_MASKS) | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP)))
@@ -1476,6 +1485,181 @@ static void test_raw_only_negotiation(void)
     CHECK(PIX(&r, 1) && r.decodes == 1 && e.s.l1_used == dc(&e, 1),
           "store: the negotiated codec decodes into a copy");
     env_close(&e, 0, "store: codec negotiation");
+}
+
+/* ------------------------------------------------------------ pixel formats */
+
+static unsigned long nf_count;            /* SW_P_ACK_FORMAT_NOT_OFFERED seen */
+static unsigned long nsf_count;           /* SW_P_IMAGE_NOT_SESSION_FORMAT seen */
+
+static void nf_problem(void *user, const sw_problem *p)
+{
+    (void)user;
+    if (p->code == SW_P_ACK_FORMAT_NOT_OFFERED)
+        nf_count++;
+    else if (p->code == SW_P_IMAGE_NOT_SESSION_FORMAT)
+        nsf_count++;
+}
+
+/* A store session offering the formats in fmts (SW_FORMAT_BIT), starting in
+   fmt, with JPEG offered and the palette pal of 16 entries (or none). */
+static void fmt_params(env *e, sw_u8 fmt, sw_u16 fmts, const sw_u8 *pal)
+{
+    env_params(e, fmt, 1000000, 0, 0);
+    e->sp.dec.features = 0;
+    e->sp.dec.offered = (sw_u16)(F_MASKS | F_DEFLATE | F_JPEG);
+    e->sp.dec.offered_formats = fmts;
+    e->sp.dec.on_problem = nf_problem;
+    e->sp.palette = pal ? 16 : 256;
+    e->sp.palette_rgb = pal;
+    nf_count = nsf_count = 0;
+}
+
+/* Number of bytes of the copy of id at or above 16 (outside the palette). */
+static sw_u32 over16(env *e, sw_u32 id)
+{
+    fcopy *c = (fcopy *)copy_of(e, id);
+    sw_u32 k, over = 0;
+    if (!c)
+        return 0xFFFFFFFFUL;
+    for (k = 0; k < c->size; k++)
+        over += fc_body(c)[k] >= 16;
+    return over;
+}
+
+/* E7 with negotiation (D-134): the palette is required when PAL8 and JPEG can
+   both be negotiated, judged from the offered formats; HELLO_ACK selects a
+   format the client offered, or the format is not activated. Every case goes
+   through real HELLO_ACK messages. */
+static void test_format_negotiation(void)
+{
+    env e;
+    pres r;
+    static const sw_u16 jpeg[] = { SW_FEAT_IMAGE_JPEG, SW_FEAT_IMAGE_DEFLATE };
+    static const sw_u32 ids[] = { 1, 2 };
+    const sw_u16 rgb = SW_FORMAT_BIT(SW_PF_RGB888), pal8 = SW_FORMAT_BIT(SW_PF_PAL8);
+    sw_u8 pal[16 * 3];
+    unsigned i;
+    unsigned long k;
+    int st;
+    for (i = 0; i < sizeof(pal); i++)
+        pal[i] = (sw_u8)(i * 13);
+
+    /* RGB-only JPEG: no palette needed; the ACK selects RGB888, JPEG decodes */
+    fmt_params(&e, SW_PF_RGB888, rgb, 0);
+    CHECK(env_start(&e) == SW_OK && e.s.palette_rgb == 0,
+          "formats: RGB-only JPEG session without a palette");
+    put_ack_fmt(&e, SW_PF_RGB888, 2, jpeg);
+    add_jpeg(&e, 1, "j420_q75_33x17");
+    put_doc(&e, ids, 1);
+    feed(&e);
+    CHECK((e.s.dec.features & F_JPEG) && e.s.dec.pixel_format == SW_PF_RGB888,
+          "formats: RGB888 and JPEG negotiated");
+    paint(&e, 0, YSTEP, &r);
+    CHECK(PIX(&r, 1) && r.decodes == 1 && nf_count == 0, "formats: RGB-only JPEG decodes");
+    env_close(&e, 0, "formats: RGB-only JPEG");
+
+    /* PAL8 and JPEG offered: the palette is required, and copied */
+    fmt_params(&e, SW_PF_PAL8, pal8, 0);
+    CHECK(env_start(&e) == SW_E_PARAM, "formats: PAL8 + JPEG offered without a palette");
+    env_close(&e, 0, "formats: PAL8 + JPEG without a palette: nothing allocated");
+    fmt_params(&e, SW_PF_PAL8, pal8, pal);
+    CHECK(env_start(&e) == SW_OK && e.s.palette_rgb && e.s.palette_rgb != pal
+          && memcmp(e.s.palette_rgb, pal, sizeof(pal)) == 0,
+          "formats: PAL8 + JPEG offered with a palette");
+    env_close(&e, 0, "formats: PAL8 + JPEG with a palette");
+    /* PAL8 offered besides the pre-ACK format: still required */
+    fmt_params(&e, SW_PF_RGB888, (sw_u16)(rgb | pal8), 0);
+    CHECK(env_start(&e) == SW_E_PARAM, "formats: PAL8 among several offered needs the palette");
+    env_close(&e, 0, "formats: several offered without a palette: nothing allocated");
+    /* PAL8 without JPEG: no JPEG to PAL8, no palette needed (D-133 I1 unchanged) */
+    fmt_params(&e, SW_PF_PAL8, pal8, 0);
+    e.sp.dec.offered = (sw_u16)(F_MASKS | F_DEFLATE);
+    CHECK(env_start(&e) == SW_OK, "formats: PAL8 without JPEG needs no palette");
+    env_close(&e, 0, "formats: PAL8 without JPEG");
+    /* the unchecked default (checker tools): PAL8 is possible, so required */
+    fmt_params(&e, SW_PF_RGB888, SW_OFFERED_ANY, 0);
+    CHECK(env_start(&e) == SW_E_PARAM, "formats: unchecked offered formats keep the rule");
+    env_close(&e, 0, "formats: unchecked without a palette: nothing allocated");
+
+    /* several offered: the ACK selects either; negotiated PAL8 JPEG decodes
+       with the session palette */
+    fmt_params(&e, SW_PF_RGB888, (sw_u16)(rgb | pal8), pal);
+    env_start(&e);
+    put_ack_fmt(&e, SW_PF_PAL8, 2, jpeg);
+    feed(&e);
+    CHECK(e.s.dec.pixel_format == SW_PF_PAL8 && (e.s.dec.features & F_JPEG) && nf_count == 0,
+          "formats: PAL8 selected among the offered");
+    e.sp.dec.pixel_format = SW_PF_PAL8;    /* the format the test registers in */
+    add_jpeg(&e, 1, "j420_q75_33x17");
+    add_img(&e, 2, 13, 5, SW_PF_PAL8, SW_CODEC_DEFLATE, 0, 0);
+    put_doc(&e, ids, 2);
+    feed(&e);
+    paint(&e, 0, 2 * YSTEP, &r);
+    CHECK(PIX(&r, 1) && PIX(&r, 2) && over16(&e, 1) == 0 && e.s.misuse == 0,
+          "formats: negotiated PAL8 JPEG decodes into the palette");
+    env_close(&e, 0, "formats: negotiated PAL8 JPEG");
+    fmt_params(&e, SW_PF_PAL8, (sw_u16)(rgb | pal8), pal);
+    env_start(&e);
+    put_ack_fmt(&e, SW_PF_RGB888, 2, jpeg);
+    feed(&e);
+    e.sp.dec.pixel_format = SW_PF_RGB888;
+    add_jpeg(&e, 1, "j420_q75_33x17");
+    put_doc(&e, ids, 1);
+    feed(&e);
+    paint(&e, 0, YSTEP, &r);
+    CHECK(e.s.dec.pixel_format == SW_PF_RGB888 && PIX(&r, 1) && nf_count == 0,
+          "formats: RGB888 selected among the offered, JPEG decodes");
+    env_close(&e, 0, "formats: RGB888 among several");
+
+    /* an unoffered format, strict: fatal, never activated */
+    fmt_params(&e, SW_PF_RGB888, rgb, 0);
+    env_start(&e);
+    e.allow_fatal = 1;
+    put_ack_fmt(&e, SW_PF_PAL8, 2, jpeg);
+    feed(&e);
+    CHECK(e.fatal == 1 && e.s.fatal.problem == SW_P_ACK_FORMAT_NOT_OFFERED
+          && e.s.dec.pixel_format == SW_PF_RGB888 && e.s.palette_rgb == 0,
+          "formats: strict: an unoffered format stops the session, not activated");
+    env_close(&e, 0, "formats: unoffered, strict");
+    /* non-strict: reported, the session keeps its format; an image in the
+       unoffered format is a violation, kept as non-strict mode keeps it, and
+       fails safely in the store (E6); the session stays consistent */
+    fmt_params(&e, SW_PF_RGB888, rgb, 0);
+    e.sp.dec.strict = 0;
+    env_start(&e);
+    put_ack_fmt(&e, SW_PF_PAL8, 2, jpeg);
+    feed(&e);
+    CHECK(nf_count == 1 && e.s.dec.pixel_format == SW_PF_RGB888
+          && (e.s.dec.features & F_JPEG),
+          "formats: non-strict: an unoffered format reported and not activated");
+    e.sp.dec.pixel_format = SW_PF_PAL8;
+    add_jpeg(&e, 1, "j420_q75_33x17");
+    e.sp.dec.pixel_format = SW_PF_RGB888;
+    add_jpeg(&e, 2, "j420_q75_33x17");
+    put_doc(&e, ids, 2);
+    feed(&e);
+    paint(&e, 0, 2 * YSTEP, &r);
+    CHECK(nsf_count == 1 && PIX(&r, 2) && e.s.palette_rgb == 0,
+          "formats: non-strict: a PAL8 image is not in the session format; RGB888 decodes");
+    CHECK(!PIX(&r, 1) && PH(&r, 1, SW_PH_DECODING_FAILED) && img(&e, 1)->status == SW_IS_FAILED
+          && e.s.misuse == 1,
+          "formats: non-strict: the kept PAL8 image fails safely (E6), never decoded");
+    env_close(&e, 1, "formats: unoffered, non-strict");
+
+    /* every allocation of init failing in turn, PAL8 + JPEG with the palette */
+    for (k = 1;; k++) {
+        fmt_params(&e, SW_PF_RGB888, (sw_u16)(rgb | pal8), pal);
+        e.ta.fail_at = k;
+        st = env_start(&e);
+        if (st == SW_OK) {
+            env_close(&e, 0, "formats: init after failures");
+            break;
+        }
+        CHECK(st == SW_E_NOMEM, "formats: init failure is NOMEM");
+        env_close(&e, 0, "formats: failed init leaves nothing");
+    }
+    CHECK(k > 2, "formats: init allocations tried");
 }
 
 /* ------------------------------------------------------------ e3 */
@@ -2026,6 +2210,7 @@ void test_store(codec_check_fn check)
     test_raw_only_config();
     test_raw_only_paint();
     test_raw_only_negotiation();
+    test_format_negotiation();
     test_retry();
     test_reports();
     test_transitions();

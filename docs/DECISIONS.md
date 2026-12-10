@@ -4973,6 +4973,20 @@ only where it would starve an image.
 - Closure verification (plan §13): final host validation 264 154 checks, 0 failed (GCC,
   Clang, ASan/UBSan, s390x). Image table 80 bytes per entry on 32-bit, 83 200 bytes at
   `max_images` 1024 (1 024 + 16 refusal entries; allocator granule and overhead apart).
-  Open: the E7 init rule (PAL8 with JPEG needs a palette) does not hold through `HELLO_ACK`,
-  which can choose PAL8 without the session knowing it was offered; such JPEG images fail
-  safely at decode time. Left for review; no PAL8 negotiation test exists yet.
+  It found one gap: the E7 init rule (PAL8 with JPEG needs a palette) did not hold through
+  `HELLO_ACK`, which could choose PAL8 without the session knowing whether it was offered.
+- Pixel-format negotiation correction (plan §12): the decoder parameters gain the pixel
+  formats the client offered, `offered_formats` (a bit per format, `SW_FORMAT_BIT`), beside
+  the features in `offered`. A `HELLO_ACK` choosing a format outside that set breaks
+  PROTOCOL.md §6.4 ("the first entry of PIXEL_FORMATS that the server supports"): it is the new
+  problem `ACK_FORMAT_NOT_OFFERED` (fatal in strict mode) and the format is not activated; the
+  session keeps its previous one. E7 is judged from the offered formats: a store requires
+  `palette_rgb` when PAL8 can be negotiated (the initial format, offered, or not checked) and
+  JPEG can be enabled. An RGB-only session with JPEG needs no palette; DEFLATE and RAW PAL8
+  keep their rules (D-133 I1); palette ownership, lifetime and accounting are unchanged, and a
+  JPEG reaching PAL8 decoding without a palette is still an internal error (E6). The default,
+  `SW_OFFERED_ANY`, checks nothing, as for features (checker tools, vectors, differential);
+  under it the store assumes PAL8 can be negotiated, so the permissive default makes the
+  palette rule stricter, never weaker. No wire format, protocol version or vector changes.
+  Alternative not taken: a palette required whenever JPEG can be enabled, which would burden
+  RGB-only clients.

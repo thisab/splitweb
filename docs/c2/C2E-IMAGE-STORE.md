@@ -116,7 +116,8 @@ sw_u8 report_nomem;       /* 1 (default): send DECODE_NO_MEMORY (MAY, §10.5) */
 - `store` is set and a codec is enabled, but `copy.create`, `copy.row` or `copy.destroy` is
   missing ("enabled" includes "can be enabled by `HELLO_ACK`", §12);
 - `store` is set and `ws_max` is 0;
-- the format is PAL8 with JPEG enabled and `palette_rgb` is NULL.
+- `store` is set, PAL8 can be the session format and JPEG can be enabled, and `palette_rgb`
+  is NULL ("can be" includes "can be chosen or enabled by `HELLO_ACK`", §12).
 
 ### 3.2 Paint API (new, `splitweb.h`)
 
@@ -502,10 +503,36 @@ resource cap or a vector.
   did not enable (a server violation). In a store without the operations, the pre-pass makes
   such an image FAILED (`DECODE_FAILED`, once) and counts `misuse`, as for an unsupported
   codec (E6), before any charge or allocation. `ws_max` is still required as §3.1 says.
-- **Palette at init (E7).** As §3.1, plus PARAM for a palette count outside 1–256 when
-  `palette_rgb` is given. The negotiated format can still change at `HELLO_ACK`; a JPEG image
-  that then reaches PAL8 decoding without a palette is handled at decode time as an internal
-  error (FAILED, counted in `misuse`).
+- **Palette at init (E7), through negotiation.** PARAM for a palette count outside 1–256
+  when `palette_rgb` is given. The closure verification (§13) found that `HELLO_ACK` could
+  choose PAL8 in a session that had not offered it, so the init rule did not hold through
+  negotiation. Corrected:
+  - `sw_params.offered_formats` holds the pixel formats the client offered in `HELLO`
+    (`PIXEL_FORMATS`), one bit per format (`SW_FORMAT_BIT(f)`), as `offered` holds the
+    features. A `HELLO_ACK` whose format is defined but not in the set is
+    `ACK_FORMAT_NOT_OFFERED` (PROTOCOL.md §6.4): fatal in strict mode; in non-strict mode
+    reported, and the format is **not activated** (the session keeps its previous format).
+    Images that then name the unoffered format are `IMAGE_NOT_SESSION_FORMAT` as before; one
+    a non-strict session keeps anyway fails in the store as an internal error (E6);
+  - a store requires `palette_rgb` when PAL8 can be the session format (the initial
+    `dec.pixel_format`, a bit of `offered_formats`, or `offered_formats` = `SW_OFFERED_ANY`)
+    and JPEG can be enabled (`dec.features`, `dec.offered`, or `SW_OFFERED_ANY`, as for the
+    copy operations). An RGB-only client with JPEG needs no palette; PAL8 without JPEG needs
+    none (DEFLATE and RAW PAL8 keep the D-133 I1 rule);
+  - the checker convention is kept: `SW_OFFERED_ANY` (the default) checks nothing at
+    `HELLO_ACK`, so the vectors and the differential are unchanged. For the store the
+    unchecked set counts as "PAL8 possible", so a permissive configuration makes the palette
+    rule stricter, never weaker; a production client sets `offered_formats` to what it sends;
+  - the defensive check stays: a JPEG reaching PAL8 decoding without a palette (a state
+    negotiation can no longer produce) is FAILED and counted in `misuse`.
+
+  Tests (`test_format_negotiation`) use real `HELLO_ACK` messages: RGB-only JPEG without a
+  palette; PAL8 and JPEG offered with and without a palette; several formats offered, the
+  ACK choosing either; negotiated PAL8 JPEG decoding to indices inside the palette; an
+  unoffered format in strict (fatal, not activated) and non-strict mode (reported, not
+  activated, its images failed safely); the unchecked default; init failure at every
+  allocation with a palette. Mutations of the ACK check, of the activation guard and of the
+  init rule are each detected.
 - **Feed during a paint: a new event, `SW_EV_BUSY` (9).** `sw_session_feed` returns event
   codes (`SW_EV_*`, 0–8), not status codes: `SW_E_PARAM` (1) would read as
   `SW_EV_PREAMBLE`, so the plan's "returns PARAM" cannot be expressed. A first implementation
@@ -564,14 +591,14 @@ libsplitweb warnings.
 - Real `HELLO_ACK` negotiation is covered for features (the copy-operation tests), **not for
   the PAL8 pixel format.**
 
-**Open finding (implementation gap, not changed).** `HELLO_ACK` chooses the session pixel
+**Finding (resolved after this verification, §12 "Palette at init").** `HELLO_ACK` chooses the session pixel
 format, and the decoder accepts any defined format: it has no parameter for the formats the
 client offered. `sw_session_init` sees only `dec.pixel_format`, so a store with JPEG enabled and
 no `palette_rgb`, initialized with another format, can still negotiate PAL8. Every JPEG image
 is then FAILED at decode time (`DECODE_FAILED`, `misuse` counted): safe, but the init rule of
 E7 does not hold through negotiation, unlike the copy-operation rule. A fix needs a decision
 (for example the offered pixel formats as a parameter, or a palette required whenever JPEG can
-be enabled in a store) and is left for review.
+be enabled in a store) and is left for review. The first was chosen; see §12.
 
 **Image table accounting.** `sw_image` is 80 bytes on the 32-bit target (checked at compile
 time with wcc386; 96 on x86-64). The table has `max_images` + 16 entries: at `max_images` 1024,

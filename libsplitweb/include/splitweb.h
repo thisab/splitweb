@@ -413,6 +413,9 @@ enum sw_problem_code {
     SW_P_DECODE_NOMEM,          /* v0 image id: the checker could not decode it */
     SW_P_MASK_FAILED,           /* v0 image id: DRAW_MASK of a FAILED mask, nothing
                                    drawn: informational                    */
+    /* frame scope: session state (added after the list above, C2e) */
+    SW_P_ACK_FORMAT_NOT_OFFERED,/* v0 format: HELLO_ACK chose a pixel format the
+                                   client did not offer; not activated     */
     SW_P_COUNT
 };
 
@@ -730,6 +733,10 @@ typedef struct sw_params {
     sw_u16 features;         /* enabled features: SW_FEATURE_BIT(id), ids 1-12 */
     sw_u16 offered;          /* features the client offered in HELLO, as
                                 SW_FEATURE_BIT; SW_OFFERED_ANY = not checked */
+    sw_u16 offered_formats;  /* pixel formats the client offered in HELLO
+                                (PIXEL_FORMATS), as SW_FORMAT_BIT; HELLO_ACK
+                                must choose one of them; SW_OFFERED_ANY = not
+                                checked (checker tools) */
     sw_u32 document_budget;  /* the client's LIMITS document_budget, 0 = none */
     sw_u32 max_encoded;      /* the client's LIMITS max_encoded                */
     sw_u32 max_decoded;      /* the client's LIMITS max_decoded                */
@@ -743,6 +750,8 @@ typedef struct sw_params {
 } sw_params;
 
 #define SW_OFFERED_ANY 0xFFFFU
+/* A pixel format (SW_PF_PAL8 .. SW_PF_RGB888) in offered_formats. */
+#define SW_FORMAT_BIT(f) ((sw_u16)(1U << ((f) - 1)))
 
 void sw_params_default(sw_params *p);
 
@@ -1384,8 +1393,10 @@ typedef struct sw_session_params {
        of each decode's workspace (required; 384 KiB with JPEG, 48 KiB with
        DEFLATE only, IMAGES.md 4.1). palette_rgb: the PALETTE the client
        declared in HELLO (palette x r,g,b), copied at init and fixed for the
-       session (PROTOCOL.md 6.5); required when the session can be PAL8 with
-       JPEG. It is the protocol palette, not the display's realized one.
+       session (PROTOCOL.md 6.5); required when the session can be PAL8 (the
+       initial format, in dec.offered_formats, or that set = SW_OFFERED_ANY)
+       and JPEG can be enabled. It is the protocol palette, not the
+       display's realized one.
        report_nomem: 1 (default) sends DECODE_NO_MEMORY (10.5 MAY). */
     sw_u8 store;
     sw_copy_ops copy;

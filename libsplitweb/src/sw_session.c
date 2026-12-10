@@ -200,15 +200,27 @@ void sw_session_params_default(sw_session_params *p)
     p->report_nomem = 1;
 }
 
-/* Whether a compressed codec (DEFLATE, JPEG) is enabled now or can be enabled
- * by HELLO_ACK: the server enables only what the client offered, and
+/* Whether one of the features in bits is enabled now or can be enabled by
+ * HELLO_ACK: the server enables only what the client offered, and
  * SW_OFFERED_ANY checks nothing. */
+static int store_features(const sw_session_params *p, sw_u16 bits)
+{
+    sw_u16 may = p->dec.offered == SW_OFFERED_ANY ? (sw_u16)0xFFFFU : p->dec.offered;
+    return ((p->dec.features | may) & bits) != 0;
+}
+
 static int store_codecs(const sw_session_params *p)
 {
-    sw_u16 codecs = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_IMAGE_DEFLATE)
-                             | SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG));
-    sw_u16 may = p->dec.offered == SW_OFFERED_ANY ? (sw_u16)0xFFFFU : p->dec.offered;
-    return ((p->dec.features | may) & codecs) != 0;
+    return store_features(p, (sw_u16)(SW_FEATURE_BIT(SW_FEAT_IMAGE_DEFLATE)
+                                      | SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG)));
+}
+
+/* Whether the session format is PAL8 now or can become PAL8 at HELLO_ACK,
+ * which chooses among the offered formats (SW_OFFERED_ANY: any). */
+static int store_pal8(const sw_session_params *p)
+{
+    return p->dec.pixel_format == SW_PF_PAL8 || p->dec.offered_formats == SW_OFFERED_ANY
+           || (p->dec.offered_formats & SW_FORMAT_BIT(SW_PF_PAL8)) != 0;
 }
 
 static void palette_free(sw_session *s)
@@ -245,8 +257,8 @@ int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_par
     /* the negotiated palette (E7): a valid count; required for PAL8 with JPEG */
     if (p->store && p->palette_rgb && (p->palette == 0 || p->palette > 256))
         return SW_E_PARAM;
-    if (p->store && !p->palette_rgb && p->dec.pixel_format == SW_PF_PAL8
-        && (p->dec.features & SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG)))
+    if (p->store && !p->palette_rgb && store_pal8(p)
+        && store_features(p, SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG)))
         return SW_E_PARAM;
     s->lru_head = s->lru_tail = SW_NIL;
     s->paint_head = s->paint_tail = s->report_at = SW_NIL;

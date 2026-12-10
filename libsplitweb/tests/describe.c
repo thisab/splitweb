@@ -618,6 +618,11 @@ static void ds_problem(ds *s, const sw_problem *p)
     case SW_P_ACK_CHARSET:
         ds_fmt(s, "session charset %lu is not defined", (unsigned long)v[0]);
         break;
+    case SW_P_ACK_FORMAT_NOT_OFFERED:
+        ds_puts(s, "session pixel format ");
+        ds_format_name(s, v[0]);
+        ds_puts(s, " was not offered by the client");
+        break;
     case SW_P_ACK_PIXEL_FORMAT:
         ds_puts(s, "session pixel format ");
         ds_format_name(s, v[0]);
