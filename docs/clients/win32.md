@@ -56,13 +56,17 @@ missed, for example, `pmaddwd` and the MMX extensions):
   use as opcode, a byte that is not printable (0x0F, 0xD8–0xDF, or a VEX/EVEX prefix followed by
   a byte of 0xC0 or more), and a table is left out only where code indexes it and every dword
   is a code address. Other data is decoded; where it decodes to 486 instructions a Win32
-  program does not execute (I/O, system, BCD, breakpoints) it is listed as "ambiguous". Today
-  that happens only in the OpenWatcom run-time library.
-- **Limits.** Decoding is objdump's linear sweep, which is trusted; data that is neither a
-  table nor text can absorb the first bytes of the code after it. The check is static: it
-  says nothing about instructions generated at run time (none are) or about the run-time
-  library's own CPU probing. MMX regions, CPU dispatch and `EMMS` checks belong to D4
-  (`docs/d/D-READINESS.md` §4). A run on a real 486 remains the only proof for the 486.
+  program does not execute (I/O, system, BCD, breakpoints) it is listed as "ambiguous" rather
+  than failing. In current builds that reports 57 ambiguous sites, all in the OpenWatcom
+  run-time library.
+- **Limits.** Decoding is `objdump`'s linear sweep, which is trusted; data that is neither a
+  table nor text can absorb the first bytes of the code after it, and the 57 ambiguous sites in
+  the OpenWatcom run-time library are not disproved as misaligned code or non-table data. The
+  check therefore shows that `objdump`'s linear sweep decoded no disallowed post-486 mnemonics
+  outside those limits, not that every byte of the run-time library is verified 486 code. The
+  check is static: it says nothing about instructions generated at run time (none are) or about
+  the run-time library's own CPU probing. MMX regions, CPU dispatch and `EMMS` checks belong to
+  D4 (`docs/d/D-READINESS.md` §4). A run on a real 486 remains the only proof for the 486.
 
 ## Capabilities sent in HELLO
 

@@ -2265,7 +2265,7 @@ establishes 486, Windows 95, 16-bit display or low-memory behaviour.
 | Peak L1 cache | 676,064 bytes |
 | Peak library memory | 946,128 bytes |
 | Peak decoder workspace | 85,992 bytes |
-| Clock reading (`QueryPerformanceCounter`) | 7.2 µs; instrumentation overhead about 0.05% of a 20.3 s run |
+| Clock reading (`QueryPerformanceCounter`) | 7.2 µs; estimated clock-reading overhead alone ~0.05% of a 20.3 s run (excludes counter updates, logging and CRC-32) |
 
 The decoded buffers were compared by CRC with host decodes of the same streams (8 of 8 equal in
 the final job); that checks the decoded data, not the rendering on screen.

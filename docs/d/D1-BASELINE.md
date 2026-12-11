@@ -55,11 +55,13 @@ includes preemption by other programs.
 - Code: about 2.3 KiB (`perf.obj` in the map). [host]
 - Total: well under the 16 KiB target.
 
-**Overhead.** One clock reading costs 7.2 µs on the P233 [hw]. Each run reports its
-readings and their measured cost:
-- D1 run: about 1,470 readings, about 10.6 ms over 20.3 s, or 0.05% [hw][calc].
-- A dispatched message costs two readings, about 14.5 µs [calc].
-- The CRC is extra work when switched on and is not included in decode times.
+**Overhead.** One `QueryPerformanceCounter` reading costs 7.2 µs on the P233 [hw]. Each run
+reports its reading count and the estimated cost of those readings alone:
+- D1 run: about 1,470 readings, about 10.6 ms over 20.3 s, or about 0.05% [hw][calc]. This
+  measures **clock-reading overhead only**, not total instrumentation overhead (it excludes
+  hook dispatch, counter and peak updates, log formatting, and CRC-32 calculation when enabled).
+- A dispatched message costs two clock readings, about 14.5 µs [calc], plus counter updates.
+- The CRC-32 is extra work when switched on and is not included in decode times.
 
 ## 2. Production-server workload
 
@@ -204,13 +206,16 @@ collected one log.
    left out of the document, with no placeholder. The same image was sent with a 640x900
    viewport, and when placed fully below the first screen. The fixture now places it below
    the first screen. The behaviour is recorded for review.
-6. **Pre-existing log wording.** For a forced copy failure the log says "image N: decoded
-   ... in 0 ms", although no decode ran. The perf counters record such a decode as one that
-   produced no copy.
+6. **Pre-existing log wording (corrected after D1).** During the D1 runs, a forced copy failure
+   logged "image N: decoded ... in 0 ms" although no decode ran (the perf counters already
+   recorded it as a decode without a copy). `draw.c` now logs "decode failed or copy not
+   allocated" when no copy exists at completion.
 7. **Host regression [host], after `bcbb389`.** All suites pass:
    - refclient: 95 tests.
    - vecasm: `--check` passes.
    - libsplitweb: test, clang and sanitize, 264,255 checks each; differential, 12,663 of
      12,663 equal in both passes.
    - server: 146 tests.
-   - client-win32 `make check`: all host tests pass, and the ISA allow-list check passes.
+   - client-win32 `make check`: all host tests pass; the static ISA allow-list check passes
+     with 0 disallowed instructions and 57 ambiguous instructions in the OpenWatcom run-time
+     library (linear-sweep static check; see `docs/clients/win32.md`, "Instruction-set check").

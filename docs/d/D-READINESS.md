@@ -138,13 +138,14 @@ applied to the persistent table), so no decoded pixel changes.
 
 ## 4. ISA verification strategy (D4; proposal, not implemented)
 
-**Today.** `client-win32/tests/check_exe.py` disassembles the whole executable with `objdump` and
-rejects mnemonics matching a deny-list. It cannot attribute an instruction to a function or
-object (the linker map is written but not read). The deny-list has gaps: by inspection of the
-pattern, `pmaddwd` (MMX), `pshufw`, `psadbw`, `pavgb`, `pmaxsw`, `pminub`, `pextrw`, `pinsrw`,
-`movntq`, `maskmovq` (MMX extensions) and SSE conversions such as `cvtps2pi` and `cvttss2si` are
-not matched. The current executable is built by OpenWatcom with `-4r` and does not contain them,
-so no violation exists; the gap is in the check.
+**Today.** `client-win32/tests/check_exe.py` with `tests/isa486.py` implements items 1 and 2
+below (done in D1): it reads the CODE segments from the linker map (`splitweb.map`), disassembles
+them with `objdump`, checks every decoded instruction against a 486/387 allow-list, and reports
+any disallowed instruction with its address and symbol. Indexed jump tables and NUL-ended text
+after unconditional transfers are skipped; other embedded data decoded as non-Win32 486
+instructions is reported as "ambiguous" (57 sites in the OpenWatcom run-time library, not
+disproved as misaligned code or non-table data). The check is a linear-sweep static check, not a
+proof on a real 486 (`docs/clients/win32.md`, "Instruction-set check"). Items 3–7 remain for D4.
 
 **Proposal.**
 1. **Allow-list for the baseline.** Replace the deny-list with an allow-list of the 486 integer

@@ -872,10 +872,17 @@ static sw_image_info dec_info;
 
 static void decode_done(DWORD now)
 {
-    if (dec_n)
-        log_line("image %lu: decoded %ux%u (%lu bytes) in %lu ms", (unsigned long)dec_info.image_id,
-                 (unsigned)dec_info.width, (unsigned)dec_info.height,
-                 (unsigned long)dec_info.decoded_size, (unsigned long)(now - dec_t0));
+    if (!dec_n)
+        return;
+    if (!G.img.last)
+        log_line("image %lu: decode failed or copy not allocated (%ux%u, %lu bytes)",
+                 (unsigned long)dec_info.image_id, (unsigned)dec_info.width,
+                 (unsigned)dec_info.height, (unsigned long)dec_info.decoded_size);
+    else
+        log_line("image %lu: decoded %ux%u (%lu bytes) in %lu ms",
+                 (unsigned long)dec_info.image_id, (unsigned)dec_info.width,
+                 (unsigned)dec_info.height, (unsigned long)dec_info.decoded_size,
+                 (unsigned long)(now - dec_t0));
 }
 
 static void status_note(const char *text)
