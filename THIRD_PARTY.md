@@ -31,13 +31,13 @@ component. "OSI" is the `isOsiApproved` flag of the SPDX license list
 
 Vendored unchanged under `third_party/`, apart from Splitweb's MIT code; each directory
 keeps its notices, a `PROVENANCE` file (source URL, SHA-256, files kept and excluded, local
-changes) and an `UPSTREAM.sha256` manifest (D-129, D-132, `docs/IMAGES.md` §8). Not linked
-into any program yet (C2d).
+changes) and an `UPSTREAM.sha256` manifest (D-129, D-132, `docs/IMAGES.md` §8).
 
 | Component | Version | License | Use | Category |
 |---|---|---|---|---|
 | zlib, inflate subset (`third_party/zlib/`) | 1.3.2 | Zlib | DEFLATE decoding in libsplitweb (linked into libsplitweb and its tests since C2d and into the Win32 client since C2f; the client's Help, About carries the zlib notice) | Incorporated code |
 | IJG libjpeg, decompressor subset (`third_party/libjpeg/`) | 9f | IJG | JPEG decoding in libsplitweb (linked into libsplitweb and its tests since C2d and into the Win32 client since C2f; the client's Help, About carries the IJG acknowledgement) | Incorporated code |
+| libjpeg-turbo, scalar libjpeg API decoder subset (`third_party/libjpeg-turbo/`) | 3.2.1 | IJG. Upstream `LICENSE.md` also carries BSD-3-Clause and Zlib terms for the separately licensed components. | Build-time alternative to IJG 9f. Scalar decoder code only, with upstream notices retained. | Incorporated code |
 
 ## External dependencies (server)
 

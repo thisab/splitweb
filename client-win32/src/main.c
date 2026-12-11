@@ -274,6 +274,9 @@ static const char about_notice[] =
 
 static const char codec_notice[] =
     "This software is based in part on the work of the Independent JPEG Group.\n\n"
+#ifdef SW_JPEG_TURBO
+    "Scalar JPEG backend: libjpeg-turbo 3.2.1.\n\n"
+#endif
     "zlib 1.3.2 (inflate): Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler, "
     "under the zlib License.";
 

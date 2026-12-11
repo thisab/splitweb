@@ -1,5 +1,4 @@
-/* JPEG adapter (PROTOCOL.md 4.6, 4.7; D-133): IJG libjpeg 9f, baseline
- * decompression only.
+/* JPEG adapter (PROTOCOL.md 4.6, 4.7): baseline through the libjpeg API.
  * - All libjpeg memory comes from the decode workspace (sw_jmem.c); there is
  *   no backing store.
  * - The error manager is the adapter's own (jerror.c is not built): errors
@@ -168,6 +167,11 @@ static int header_ok(const jctx *c)
         return 0;
     if (ci->data_precision != 8 || ci->progressive_mode || ci->arith_code)
         return 0;
+    /* Require the single baseline DCT scan before starting the backend.
+       In particular, a lossless scan uses different predictor parameters. */
+    if (ci->comps_in_scan != ci->num_components || ci->Ss != 0 || ci->Se != 63
+        || ci->Ah != 0 || ci->Al != 0)
+        return 0;
     if (ci->num_components == 1)
         return ci->comp_info[0].h_samp_factor == 1 && ci->comp_info[0].v_samp_factor == 1;
     if (ci->num_components != 3)
@@ -206,7 +210,9 @@ static void decode_all(jctx *c)
         return;
     }
     ci->jpeg_color_space = ci->num_components == 3 ? JCS_YCbCr : JCS_GRAYSCALE;
+#ifndef LIBJPEG_TURBO_VERSION_NUMBER
     ci->color_transform = JCT_NONE;
+#endif
     ci->out_color_space = JCS_RGB;
     ci->dct_method = JDCT_ISLOW;
     ci->quantize_colors = FALSE;

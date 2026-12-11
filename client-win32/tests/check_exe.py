@@ -1,6 +1,6 @@
 """Static checks of the Win32 client executable (milestone 2.5c).
 
-Usage: python3 check_exe.py SPLITWEB.EXE [--map SPLITWEB.MAP]
+Usage: python3 check_exe.py SPLITWEB.EXE [--map SPLITWEB.MAP] [--jpeg ijg|turbo]
 
 1. Imports: every DLL is one of a clean Windows 95 installation's that this phase
    allows, and every imported function is on the list below of functions present in
@@ -278,6 +278,12 @@ def main():
     with open(path, "rb") as f:
         data = f.read()
     missing = [k for k, v in NOTICES.items() if v not in data]
+    if "--jpeg" in sys.argv:
+        jpeg = sys.argv[sys.argv.index("--jpeg") + 1]
+        turbo_notice = b"Scalar JPEG backend: libjpeg-turbo 3.2.1."
+        if jpeg not in ("ijg", "turbo") or (turbo_notice in data) != (jpeg == "turbo"):
+            print(f"FAIL: decoder notice does not match {jpeg}")
+            ok = False
     if missing:
         print("FAIL: notices missing:", ", ".join(missing))
         ok = False

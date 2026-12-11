@@ -248,6 +248,16 @@ def jpeg_cases():
     out.append(("no_eoi", 33, 17, base[:-40], -1, "FAILED", "ANY"))
     out.append(("progressive", 33, 17, jpeg_file(PROGRESSIVE[0]), -1,
                 "FAILED", "GEOMETRY"))
+    extended = bytearray(base)
+    sof = next(a for marker, a, _ in segments(base) if marker == 0xC0)
+    extended[sof + 1], extended[sof + 4] = 0xC1, 12
+    out.append(("12bit_extended", 33, 17, bytes(extended), -1, "FAILED", "GEOMETRY"))
+    grey = jpeg_file("jgrey_q75_33x17")
+    lossless = bytearray(grey)
+    sof = next(a for marker, a, _ in segments(grey) if marker == 0xC0)
+    _, _, scan = segments(grey)[-1]
+    lossless[sof + 1], lossless[scan - 3:scan] = 0xC3, b"\x01\x00\x00"
+    out.append(("lossless_sof3", 33, 17, bytes(lossless), -1, "FAILED", "HEADER"))
     return out, refs
 
 
@@ -289,9 +299,10 @@ def main():
     entries = []
     for i, (name, w, h, data, ri, st, rs) in enumerate(jc):
         out.append(arr("jd_%d" % i, data))
+        reason = {"ANY": "-1", "HEADER": "-2"}.get(rs, "SW_DR_" + rs)
         entries.append('    { "%s", %d, %d, jd_%d, %dUL, %d, %d, SW_DEC_%s, %s }'
                        % (name, w, h, i, len(data), ri, subsampled(data), st,
-                          "-1" if rs == "ANY" else "SW_DR_" + rs))
+                          reason))
     out.append("const jpeg_case jpeg_cases[] = {\n%s\n};" % ",\n".join(entries))
     out.append("const unsigned jpeg_ncases = %d;" % len(entries))
     with open(sys.argv[1], "w", encoding="ascii") as f:

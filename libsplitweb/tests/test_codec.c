@@ -497,12 +497,14 @@ static void rgb_hash(const dest *d, unsigned w, unsigned h, char *hex)
         sprintf(hex + 2 * y, "%02x", dg[y]);
 }
 
-/* libjpeg 9f (islow, library-default upsampling) output of each fixture
- * that decodes, recorded at C2d with the fixture's own SHA-256: a
- * regression check, the same on every host and byte order. The fixtures are
+/* Outputs of each decoder configuration (islow, library-default upsampling)
+ * and the fixture's own SHA-256. IJG references were recorded at C2d. The fixtures are
  * committed files (tests/jpeg/) or byte edits of them, so they do not depend
  * on the installed Pillow; a fixture whose bytes differ fails. */
 static const char *const jpeg_hashes[][3] = {
+#ifdef SW_JPEG_TURBO
+#include "jpeg_turbo_hashes.h"
+#else
     { "adobe_transform_0",
       "b273d8726dd97f414483278fa91245730a5230177e417200b6c10fd154990ef8",
       "42908c225e287b053dd4c39a6e723a1794d49c4eb72edd180a4236ac55a2d664" },
@@ -557,6 +559,7 @@ static const char *const jpeg_hashes[][3] = {
     { "jgrey_q75_33x17",
       "57843c2ce689d4fb9115dab71ed62861d02779a4db915696f0e62d43992065c1",
       "e5f218c7baedf05d24edfa7f21c59a728005e35ef707913c6627f207e858fe7e" },
+#endif
     { 0, 0, 0 }
 };
 
@@ -666,8 +669,11 @@ static void test_jpeg_cases(unsigned *emax_all, sw_u32 *wpeak)
         for (mode = RD_WHOLE; mode <= RD_RANDOM; mode++) {
             jrun r;
             int st = jrun_case(&r, c, SW_PF_RGB888, mode, 0, 0, 0, 0, c->width, c->height);
-            int reason_ok = c->reason >= 0 ? r.res.reason == c->reason
-                          : (r.res.reason == SW_DR_JPEG_ERROR || r.res.reason == SW_DR_JPEG_WARNING);
+            int reason_ok = r.res.reason == c->reason;
+            if (c->reason == -1)
+                reason_ok = r.res.reason == SW_DR_JPEG_ERROR || r.res.reason == SW_DR_JPEG_WARNING;
+            if (c->reason == -2) /* IJG rejects lossless SOF3; turbo reaches the adapter's scan check. */
+                reason_ok = r.res.reason == SW_DR_JPEG_ERROR || r.res.reason == SW_DR_GEOMETRY;
             CHECK(st == c->status && reason_ok, c->name);
             if (st != c->status || !reason_ok)
                 printf("  %s mode %d: status %d reason %d detail %d\n", c->name, mode, st,
@@ -681,7 +687,7 @@ static void test_jpeg_cases(unsigned *emax_all, sw_u32 *wpeak)
                 const char *want = expected_hash(c, &listed);
                 rgb_hash(&r.d, c->width, c->height, hex);
                 CHECK(listed == 1, "JPEG fixture: recorded, with its recorded bytes");
-                CHECK(want && strcmp(want, hex) == 0, "JPEG output hash (libjpeg 9f, C2d)");
+                CHECK(want && strcmp(want, hex) == 0, "JPEG output hash for this decoder configuration");
                 if (c->ref >= 0) {
                     emeas e;
                     measure(&r.d, c, &e);
@@ -692,8 +698,10 @@ static void test_jpeg_cases(unsigned *emax_all, sw_u32 *wpeak)
                      * (libjpeg 9f, islow), not a protocol bound (D-145):
                      * no upsampling, E_p999 <= 8 and E_mean <= 1.0 hold.
                      * Subsampled chroma: measured and reported. */
+#ifndef SW_JPEG_TURBO
                     if (!c->subsampled)
                         CHECK(targets_met(&e), "JPEG within E_p999 <= 8, E_mean <= 1.0");
+#endif
                     if (e.max > *emax_all)
                         *emax_all = e.max;
                 }

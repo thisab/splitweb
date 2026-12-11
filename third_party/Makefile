@@ -44,6 +44,8 @@ check: verify
 verify:
 	cd zlib && sha256sum -c --quiet UPSTREAM.sha256
 	cd libjpeg && sha256sum -c --quiet UPSTREAM.sha256
+	cd libjpeg && sha256sum -c --quiet CONFIG.sha256
+	cd libjpeg-turbo && sha256sum -c --quiet UPSTREAM.sha256 CONFIG.sha256
 
 clean:
 	rm -f $(B)/*.o $(B)/*.obj $(B)/*.err

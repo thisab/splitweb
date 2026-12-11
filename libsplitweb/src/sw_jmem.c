@@ -7,9 +7,9 @@
 
 #include "sw_codec.h"
 
-#define JPEG_INTERNALS
 #include "jinclude.h"
 #include "jpeglib.h"
+#include "jerror.h"
 #include "jmemsys.h"
 
 static sw_ws *ws_of(j_common_ptr cinfo)
@@ -41,18 +41,29 @@ jpeg_free_small(j_common_ptr cinfo, void *object, size_t sizeofobject)
     sw_ws_free(ws_of(cinfo), object, (sw_u32)sizeofobject);
 }
 
-GLOBAL(void FAR *)
+GLOBAL(void *)
 jpeg_get_large(j_common_ptr cinfo, size_t sizeofobject)
 {
-    return (void FAR *)get(cinfo, sizeofobject);
+    return get(cinfo, sizeofobject);
 }
 
 GLOBAL(void)
-jpeg_free_large(j_common_ptr cinfo, void FAR *object, size_t sizeofobject)
+jpeg_free_large(j_common_ptr cinfo, void *object, size_t sizeofobject)
 {
-    sw_ws_free(ws_of(cinfo), (void *)object, (sw_u32)sizeofobject);
+    sw_ws_free(ws_of(cinfo), object, (sw_u32)sizeofobject);
 }
 
+#ifdef LIBJPEG_TURBO_VERSION_NUMBER
+GLOBAL(size_t)
+jpeg_mem_available(j_common_ptr cinfo, size_t min_bytes_needed,
+                   size_t max_bytes_needed, size_t already_allocated)
+{
+    size_t left = (size_t)sw_ws_left(ws_of(cinfo));
+    (void)min_bytes_needed;
+    (void)already_allocated;
+    return max_bytes_needed < left ? max_bytes_needed : left;
+}
+#else
 GLOBAL(long)
 jpeg_mem_available(j_common_ptr cinfo, long min_bytes_needed,
                    long max_bytes_needed, long already_allocated)
@@ -66,6 +77,7 @@ jpeg_mem_available(j_common_ptr cinfo, long min_bytes_needed,
         return max_bytes_needed;
     return left > 0x7FFFFFFFUL ? 0x7FFFFFFFL : (long)left;
 }
+#endif
 
 /* No backing store (IMAGES.md 8.2): a request is a memory failure. */
 GLOBAL(void)

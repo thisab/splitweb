@@ -35,13 +35,13 @@
 # compiled unchanged with the library's codec flags (D-133).
 
 LIBDIR  = ../libsplitweb
-TP      = ../third_party
-ZSRC    = inflate inftrees inffast adler32 zutil
-JSRC    = jdapimin jdapistd jdarith jdinput jdmarker jdmaster jdhuff jdmainct jdcoefct jdpostct \
-          jddctmgr jidctfst jidctflt jidctint jdsample jdcolor jquant1 jquant2 jdmerge jaricom \
-          jcomapi jutils jmemmgr
-CODEC   = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
-B       = build
+include ../third_party/codecs.mk
+B      ?= build
+ifeq ($(JPEG),turbo)
+override B := $(B)/turbo
+endif
+TPOBJ   = $(notdir $(CODECSRC:.c=.obj))
+CODEC   = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib $(JPEG_INC) $(JPEG_DEF)
 PYTHON ?= python3
 SW_SERVER ?= 127.0.0.1
 SW_REPLAY_PORT ?= 8096
@@ -54,7 +54,7 @@ HOSTCC ?= cc
 SANFL  ?= -g -fsanitize=address,undefined
 LIBFL   = -q -bt=nt -4r -fpc -ox -za -wx -we -I$(LIBDIR)/include $(CODEC)
 TPFL    = -q -bt=nt -4r -fpc -ox -za -fr $(CODEC)
-APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc
+APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc $(JPEG_DEF)
 OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 
 .PHONY: all fixtures fixtures-net netcheck fixturecheck package check hosttest clean
@@ -62,13 +62,11 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 all: $(B)/SPLITWEB.EXE
 
 $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/uitext.h src/pal.h src/palcore.h \
-                   src/imgmem.h src/caps.h src/prepass.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) $(LIBDIR)/include/splitweb.h Makefile
+                   src/imgmem.h src/caps.h src/prepass.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
+                   $(LIBDIR)/include/splitweb.h $(LIBDIR)/src/sw_codec.h $(CODEC_INPUTS) Makefile
 	mkdir -p $(B)/obj
-	for f in $(ZSRC); do \
-	    $(OWINC) wcc386 $(TPFL) -fo=$(B)/obj/$$f.obj $(TP)/zlib/$$f.c || exit 1; \
-	done
-	for f in $(JSRC); do \
-	    $(OWINC) wcc386 $(TPFL) -fo=$(B)/obj/$$f.obj $(TP)/libjpeg/$$f.c || exit 1; \
+	for f in $(CODECSRC); do \
+	    $(OWINC) wcc386 $(TPFL) -fo=$(B)/obj/$$(basename $$f .c).obj $$f || exit 1; \
 	done
 	for f in $(LIBSRC); do \
 	    $(OWINC) wcc386 $(LIBFL) -fo=$(B)/obj/$$f.obj $(LIBDIR)/src/$$f.c || exit 1; \
@@ -77,7 +75,7 @@ $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/
 	    $(OWINC) wcc386 $(APPFL) -fo=$(B)/obj/$$f.obj src/$$f.c || exit 1; \
 	done
 	cd $(B)/obj && wlink option quiet system win95 option verbose option map=../splitweb.map \
-	    name ../SPLITWEB.EXE file { $(addsuffix .obj,$(ZSRC) $(JSRC) $(LIBSRC) $(APPSRC)) }
+	    name ../SPLITWEB.EXE file { $(TPOBJ) $(addsuffix .obj,$(LIBSRC) $(APPSRC)) }
 
 fixtures:
 	mkdir -p $(B)/fix
@@ -102,24 +100,27 @@ package: all fixtures
 	rm -rf $(B)/pkg
 	mkdir -p $(B)/pkg
 	cp $(B)/SPLITWEB.EXE $(B)/fix/* $(B)/pkg/
+	$(call jpeg_notices,$(B)/pkg)
 	cd $(B)/pkg && sha256sum * > ../SHA256.TXT
 
 check: all hosttest
 	$(PYTHON) tests/test_isa486.py
-	$(PYTHON) tests/check_exe.py $(B)/SPLITWEB.EXE --map $(B)/splitweb.map
+	$(PYTHON) tests/check_exe.py $(B)/SPLITWEB.EXE --map $(B)/splitweb.map --jpeg $(JPEG)
 
 # The 0.4 library and the vendored codec subsets for the host tests that run
 # sessions (the vendored files with their own warnings, as in libsplitweb).
 HOSTLIB = $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC)))
-HOSTTP  = $(addprefix $(TP)/zlib/,$(addsuffix .c,$(ZSRC))) $(addprefix $(TP)/libjpeg/,$(addsuffix .c,$(JSRC)))
-HOSTDEF = -DNO_GZIP -DZ_SOLO -Dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
+HOSTDEF = -DNO_GZIP -DZ_SOLO -Dz_off_t=long -I$(TP)/zlib $(JPEG_INC) $(JPEG_DEF)
+HOST_TP_SANFL ?= $(SANFL)
 
-$(B)/host/tp.a: $(HOSTTP)
+$(B)/host/tp.a: $(CODEC_INPUTS) Makefile
 	mkdir -p $(B)/host
-	for f in $(HOSTTP); do \
-	    $(HOSTCC) -std=c89 -O1 $(SANFL) $(HOSTDEF) -c -o $(B)/host/$$(basename $$f .c).o $$f || exit 1; \
+	for f in $(CODECSRC); do \
+	    $(HOSTCC) -std=c89 -O1 $(HOST_TP_SANFL) $(HOSTDEF) -c -o $(B)/host/$$(basename $$f .c).o $$f || exit 1; \
 	done
-	ar rcs $@ $(addprefix $(B)/host/,$(addsuffix .o,$(ZSRC) $(JSRC)))
+	rm -f $@.tmp
+	ar rcs $@.tmp $(addprefix $(B)/host/,$(TPOBJ:.obj=.o))
+	mv $@.tmp $@
 
 hosttest: $(B)/host/tp.a
 	mkdir -p $(B)

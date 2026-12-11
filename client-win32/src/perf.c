@@ -305,7 +305,8 @@ void perf_report(const char *label)
 {
     unsigned long wall, cal, k;
     LONGLONG t;
-    const char *const codec[4] = { "raw", "deflate", "jpeg", "other" };
+    /* Inline strings keep Watcom from emitting a pointer table in CODE. */
+    static const char codec[4][8] = { "raw", "deflate", "jpeg", "other" };
     if (!P.on)
         return;
     wall = since(P.t0) / 1000;
