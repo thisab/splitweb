@@ -5242,3 +5242,12 @@ reason other than UNAVAILABLE describes the state; it is unreachable in practice
   planner chooses among the forms a candidate has, and the policy makes only enabled forms, so
   this holds by construction; the assertion turns a violation into an internal error instead
   of a protocol violation on the wire.
+- (g4) The host replay of the Win32 network scripts (`make netcheck`) checks what reaches the
+  server and the stream it returns, through `tools/synthetic/check.py` and the refclient 0.4
+  checker; it does not run the client. A replay passes only when no problem occurs other than
+  those of the page a session requested on purpose (`test.invalid/corrupt`,
+  `test.invalid/drop`), no session ends early and the server logs no session end other than
+  the client closing or the drop page. A download the script cancels from the download window
+  is replayed with credit held after 1 000 000 bytes and an explicit DOWNLOAD_CANCEL (reason
+  USER), so that the outcome does not depend on loopback speed. Results and mutation checks:
+  `docs/c2/C2G-SERVER-MIGRATION.md` §14.

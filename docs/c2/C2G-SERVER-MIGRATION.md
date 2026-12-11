@@ -3,8 +3,8 @@
 Status: proposed 2026-12-10; **accepted in principle 2026-12-10**. U1, U2, U4 and U5 approved
 as recommended; U3 approved in principle (the server never underestimates the client's encoded
 residency); U6–U16 accepted 2026-12-10 as proposed in §12 (D-137). g1 and g2 accepted
-(`204a5cf`, `ffc747e`); g3 accepted (`c629091`, §13). g4 INCOMPLETE and not accepted (§14: a WIP
-commit; the NP replay times out and the regression suites have not been run). The g6 corpus list is in preparation (the corpus is not downloaded); its originals
+(`204a5cf`, `ffc747e`); g3 accepted (`c629091`, §13). g4 implemented and host-validated 2026-12-11
+(WIP `027caf0` completed; §14), pending review; no Win32 client run. The g6 corpus list is in preparation (the corpus is not downloaded); its originals
 may be as small as 2048 × 1536, with a crop skipped when the reduced image is smaller (user
 decision 2026-12-10; U10 otherwise unchanged). g5–g7 not authorized. Original text of
 the proposal follows. It
@@ -767,15 +767,13 @@ RGB555/RGB565, 200 MiB in RGB888, 104 MiB in PAL8) is a calculated estimate, sep
 Chromium's and the rest of the server's memory, and is recorded in `docs/BENCHMARKS.md` for the
 future concurrency and scalability benchmarks. Not measured.
 
-## 14. g4 record (host only, 2026-12-10): INCOMPLETE, NOT ACCEPTED
+## 14. g4 record (host only; WIP 2026-12-10, completed 2026-12-11): PENDING REVIEW
 
-Status: work in progress, committed as WIP. Open items:
-- the replay of NP (download window) times out: overlapping downloads in
-  `replay_net.py`;
-- the full server, refclient, libsplitweb and client regression suites have not been run on
-  this tree;
-- the implementation is to be reviewed and completed in the next session.
-The lists below describe what the tree contains and the partial results so far.
+Status: implemented and host-validated; not accepted (acceptance is the user's). The WIP commit
+`027caf0` left the NP replay timing out and the regression suites unrun; the completion
+(2026-12-11) fixed the replay, tightened what a replay accepts, reviewed the WIP changes and ran
+every suite (results below). Host replay is not execution of the Win32 client: no client
+program ran, on this host or on hardware.
 
 **What changed.**
 - `client-win32/tests/gen_net.py` imports the 0.4 scene generator (`tests/gen_scenes.py`);
@@ -809,10 +807,58 @@ The lists below describe what the tree contains and the partial results so far.
   session. This holds by construction (the policy makes only enabled forms); the corrupt test
   page, which bypasses the policy, showed that the planner itself does not check it.
 
-**Host replay so far (partial; no Win32 client run).** The commands of all 19 scripts pass the
-check. The server side passes for N1, NS, NW, NC, ND, NF, NH and NH2, and NI under nine profiles (the Win32
-HELLO at 8, 16, 32 and 64 MiB, 8 and 16 bits, and the four INI profiles); NP times out.
-Exercised there:
+**Completion (2026-12-11).**
+- NP timeout. The script cancels its 30 MB downloads from the download window (`dlwin press`
+  while it runs, `dlwin close yes`); the replay did not translate those cancels, so a download
+  either completed on loopback during the next document (and `dlend` then waited for a second
+  end) or ran on. Now `check.py` has `dlcancel` (DOWNLOAD_CANCEL, reason USER, then the
+  download's end, which must be CANCELLED or a completion that crossed the cancel) and a
+  `hold@N` mode (credit stops after N bytes and the download stays open, as when the client's
+  writes lag); `dlend` returns at once when no download is open. The replay starts a download
+  that the script later cancels in hold mode (1 000 000 bytes), so the next document is
+  requested and served while the download waits for credit, and the cancel always meets an
+  open download. NP passes: both cancelled downloads end CANCELLED with total = bytes received.
+- Stricter replay acceptance. Before, a DEFLATE decoding failure or a truncated stream was
+  accepted in any session, and a session the server ended early (an exception, a protocol
+  error it detected) or a 30 s silence passed unnoticed (`check.py` does not count them as
+  problems). Now each expected problem is accepted only in a session that requested its page
+  (`test.invalid/corrupt`, `test.invalid/drop`); an early end seen by `check.py` fails the
+  replay, except the drop page's close; and any session end the server logs other than the
+  client closing or the drop page fails it.
+- `check.py` corrections from the review of the WIP diff: a click's hit test rounds region
+  edges to device pixels as libsplitweb does (`sw_rect_device`, half-open); the images drawn
+  are cleared at `BEGIN_DOCUMENT` (a document cut before its end no longer leaves `drawnN`
+  subjects for the next one); a `drawn` subject without a number is an error. Still an
+  approximation, now stated in its usage text: the hit test takes the last region containing
+  the point and applies neither the paint order of layers nor opaque records (PROTOCOL.md
+  §9.6); the synthetic pages clicked have their regions in one layer.
+- Review of the WIP diff (repo-inspector): `hello_dump` derives the NI profiles' HELLOs with
+  the client's functions in the client's order (`doc.c`, `caps.c`); it models a 32 MiB
+  machine with 14 MiB available and offers MASKS and MASKS_2BPP regardless of the display
+  (the client's offer depends on `mask_caps()`). The session's codec assertion is reachable by
+  no legitimate path. `gen_net.py` has no 0.3 leftover; the stale 0.3 sentence in
+  `tests/gen_scenes.py` was corrected.
+- Frozen copies: no code outside the four frozen 0.3 copies uses them any longer (two
+  comments mention them), which is g5's precondition.
+
+**Mutation checks of the replay (2026-12-11, on an exported copy of the tree; the repository
+was not changed).** Each mutation of the server was replayed and had to fail:
+- the server ends a user-cancelled download as FAILED: NP fails (2 failures);
+- the server omits the in-document `FREE_IMAGE` frames: NI fails under NIT (30 failures,
+  image budget exceeded at `END_DOCUMENT`); the other NI profiles do not reach that pressure;
+- a session ends with an exception (a missing JPEG fixture): NS fails (the early close in
+  both profiles and the server's two `connection lost` lines). Before the stricter acceptance
+  this case passed with 0 failures.
+- The frees sent before `BEGIN_DOCUMENT` (`pre_actions`) are not exercised by these scripts:
+  omitting them changed no result. They are covered by `test_imgplan.py` and
+  `test_session_images.py`, not by the replay.
+
+**Host replay (final, 2026-12-11; no Win32 client run).** `make netcheck`: the commands of all
+19 scripts pass the check (58 known commands); the INI profiles match their HELLOs; the
+replays of NI under nine profiles (the Win32 HELLO at 8, 16, 32 and 64 MiB, 8 and 16 bits,
+and the four INI profiles), N1 and NS (two profiles each), NW (two), NC, ND, NF, NH, NH2 and
+NP pass: 0 failures. `make fixtures-net` generates the 17 fixtures, 11 local scripts and the
+network files (16 probed shots). Exercised there:
 - RAW, DEFLATE and JPEG, and compressed masks;
 - PAL8 and RGB555 sessions and every codec set;
 - reuse and release ordering, and the encoded and decoded limits;
@@ -835,6 +881,18 @@ failure or an `imgfail`.
     reports during HANDSHAKE/READY on a real link;
   - PING against a 0.4 server during long decodes;
   - heap, GDI and decode-latency measurements (C2f §11).
+
+**Regression suites on the final tree (2026-12-11, host).**
+- Server: `unittest discover`, 141 tests OK (Chromium, sandbox on). The test page server
+  prints `BrokenPipeError` tracebacks when Chromium aborts a request (in `test_scroll` and
+  `test_session_images` browsing tests); no test fails. The ResourceWarnings of g3 remain.
+- refclient 77 tests OK; `vecasm.py --check` exit 0 (it prints nothing on success).
+- libsplitweb `test`, `clang`, `sanitize`: 264206 passed, 0 failed (no sanitizer report);
+  `differential` 12663/12663 equal for the decoder and the session; `watcom` 0 errors (five
+  W136 warnings in upstream libjpeg).
+- Client: `make` (nothing to rebuild; executable unchanged, 331 776 bytes, sha256
+  0ecf2ddf…341ff3), `make check` RESULT ok (486/387, notices), `fixturecheck` 412637 checks,
+  0 failures; `third_party verify` ok.
 
 **Not changed.**
 - The frozen 0.3 copies (g5), RUNNING.md, `docs/clients/win32.md` and README: they still say
