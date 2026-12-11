@@ -805,7 +805,10 @@ checkpoint E (D-118 gate). Next: C2g (server 0.4 migration, network integration,
 JPEG study, `IMAGES.md` §11): plan accepted 2026-12-10 (`docs/c2/C2G-SERVER-MIGRATION.md`);
 g1–g5 accepted; g6 (JPEG fidelity study on photographs, `docs/c2/C2G-JPEG-STUDY.md`) run on the
 host 2026-12-11, accepted (criteria provisional); g7 (documentation and status, including the
-editorial id-reuse correction U4) done 2026-12-11, pending review. The production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
+editorial id-reuse correction U4) done 2026-12-11; C2g is complete and accepted. C2h (placeholder
+diagnostics and tests, D-143, D-144) done 2026-12-11, awaiting review. A separate "JPEG fidelity
+normative review" checkpoint follows C2h, before any release decision (not started; `PROTOCOL.md`
+§4.6.4 and the g6 criteria stay provisional until then). The production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
 historical portability evidence, not a supported target, and a DOS client would be a separate
 line of work with no commitments made now. All components implement 0.4 (`PROTOCOL.md`, "0.4
 implementation status").

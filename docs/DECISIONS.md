@@ -5452,3 +5452,25 @@ valid case.
 **Alternatives.** Accept only `UNSUPPORTED_CAPABILITY` (rejected: §7.1 makes the violation codes
 equally valid before `HELLO_ACK`); amend §6.4 to list them (an editorial clarification, proposed
 separately, not needed for the checkers).
+
+## D-144 · 2026-12-11 · C2h scope: diagnostics, placeholder coverage, JPEG fidelity review
+
+**Status.** Decided by the user 2026-12-11 (C2h U1, U2, U4); implemented in C2h h3 and h4.
+
+**Decision.**
+- Diagnostics stay separate from canonical descriptions and snapshots: an optional,
+  deterministic, machine-readable output (`decode.py --diag`, JSON Lines, schema 1), with its own
+  snapshots. The canonical vector descriptions and the C describer are preserved unless a change
+  is shown necessary and approved separately.
+- C2h covers every defined placeholder reason with host tests; reasons reachable only through
+  faults are tested by fault injection in the tests, never by changing production behaviour.
+  Undefined reasons and empty destinations are tested as violations, never as reasons.
+- JPEG fidelity is resolved in a separate normative review, a checkpoint after C2h and before a
+  release decision. The g6 criteria do not become universal normative requirements by default;
+  `PROTOCOL.md` §4.6.4 and the current regression tests stay as they are until that review.
+
+**Alternatives.** Diagnostics inside the canonical description (rejected: it would change every
+expected `.txt` and the C describer); placeholder coverage by production switches (rejected:
+production code changed only to manufacture coverage); deciding fidelity inside C2h (rejected:
+a normative question, outside a test phase).
+

@@ -1,9 +1,10 @@
 # C2h: readiness assessment and proposed stages (planning, 2026-12-11)
 
-Status: **C2h authorized 2026-12-11 for h1 and h2; h1 and h2 done (§7, §8); h3 to h5 await
-review of the design in §7.4 and the matrix in §7.2.** Inputs: the C2 phase table
-(`docs/IMAGES.md` §10), the C2g plan and records (`docs/c2/C2G-SERVER-MIGRATION.md`), D-137, the g6
-study, the revised direction D-139 to D-142, and read-only inspections of 2026-12-11.
+Status: **C2h h1 to h5 done 2026-12-11; awaiting review.** h1 gap inventory (§7), h2
+pre-`HELLO_ACK` termination (§8), h3 placeholder diagnostics (§9), h4 placeholder coverage (§10),
+h5 closure (§11). Not a release authorization. Inputs: the C2 phase table (`docs/IMAGES.md` §10),
+the C2g plan and records (`docs/c2/C2G-SERVER-MIGRATION.md`), D-137, the g6 study, the revised
+direction D-139 to D-142, and read-only inspections of 2026-12-11.
 
 Labels: **[R]** existing requirement; **[U]** unresolved decision; **[N]** new investigation
 (belongs to D or later, not to C2h).
@@ -154,3 +155,54 @@ vector or expected `.txt` changed.
 Open: `SERVER_BUSY` (6) is both a preamble status (§6.3) and an `ERROR` code; the checker accepts
 any fatal `ERROR` first. Whether §6.4 should list the §7.1 codes explicitly is an editorial
 question for a later protocol review.
+
+## 9. h3: placeholder diagnostics (2026-12-11)
+
+`refclient/decode.py --diag` writes JSON Lines to standard output instead of the canonical
+description (`refclient/splitweb/diag.py`); the default output, the expected `.txt` files and the
+C describer are unchanged. Schema version 1, documented in `protocol/README.md` ("Placeholder
+diagnostics"): a `stream` line, then per frame a `placeholder` event (frame, offset, object and
+parent ids, document revision, destination in fx, reason and name, `valid`) and one `problem`
+event per checker problem, then stream-level problems, then a `summary` (valid placeholders per
+reason name, invalid placeholders, frames, problems). An undefined reason is a problem and is
+never counted as a reason. Keys sorted, ASCII, no timestamps, paths or host data.
+
+Snapshots: `refclient/tests/diag/` (vectors 73 and 80, and `S11_codecs.bin`, a recorded stream
+of synthetic scene S11, kept as bytes so that the snapshot does not depend on the host's zlib).
+`refclient/tests/test_diag.py` compares them and tests ordering, determinism, validity and the
+command line; only `refclient/tests/gen_diag.py --write` (or `--record-s11`) rewrites them.
+
+## 10. h4: placeholder coverage (2026-12-11)
+
+| Reason | Reachable | Tests after C2h |
+|---|---|---|
+| 1 TOO_LARGE | production | unchanged: vectors 73, 80; `test_imgplan`, `test_imgsrc`, `test_session_images`; S11; diagnostics snapshots; `test_placeholders` (matrix) |
+| 2 CACHE_FULL | production | unchanged: vector 80; `test_store.c`; server tests; S11; diagnostics snapshots; `test_placeholders` (matrix) |
+| 3 UNAVAILABLE | capture failure (fault), unregistered image (defensive fallback), id exhaustion, no stretch | **new** `test_placeholders`: a capture failure injected through `browsing.bitmaps` with a fake pixel source, followed to the wire; the fallback for a `DRAW_IMAGE` without an image (a `DRAW_MASK` without one is dropped, §9.9.2). Unchanged: id exhaustion, no stretch, `test_store.c`, S11 |
+| 4 DECODING_FAILED | after a client `DECODE_FAILED` | **new** `test_placeholders` (scripted report, checked with the diagnostics); unchanged: `test_session_images`, `check.py`, `test_store.c`, `test_prepass.c` |
+| 0, 5 and above | never valid | **new**: refclient (`test_diag`: 0, 5, 255 are problems, `valid` false, not counted); libsplitweb (`test_placeholder_negatives`: reported; strict mode stops before the record is delivered) |
+| empty destination | never valid | **new**: refclient (`test_diag`); libsplitweb (`test_placeholder_negatives`) |
+
+All four reasons appear valid in one session (`test_placeholders`, every reason, 0 problems).
+Correction to §7.2: the session fallback was already exercised by the S11 test of
+`test_session_images` (its `DRAW_IMAGE` of image 999); h4 adds a targeted test. No production
+code changed.
+
+**Remaining limitations.**
+- The Win32 client's guard in `draw.c` (no text for a reason outside 1 to 4) has no host test: the
+  function draws through GDI and has no host harness. It is defence in depth: in strict mode,
+  which the client uses, libsplitweb stops the stream on such a frame before the record exists
+  (tested), and client-local placeholders take their reason from a fixed set.
+- Capture failure is injected with a fake source; a real Chromium capture failure is not
+  reproduced.
+- Placeholder drawing on real hardware belongs to checkpoint D.
+- Diagnostics cover server-to-client placeholders and checker problems; client reports
+  (`CLIENT_ERROR`) are visible as frames in the canonical description only.
+
+## 11. h5: closure (2026-12-11)
+
+C2h is complete pending review. Status documents updated (`docs/IMAGES.md` §10, ROADMAP,
+README). **JPEG fidelity normative review** (U2, D-141, D-144) is a separate checkpoint after C2h
+and before any release decision; it is not started, and `PROTOCOL.md` §4.6.4 and its regression
+tests stay as they are until then. C2h closure is not a release authorization.
+
