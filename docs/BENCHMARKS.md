@@ -2336,3 +2336,65 @@ produced no legacy hardware timing.
 |---|---|---|
 | IJG 9f | `04bae65650a76295f476cad1e97e064e10d64bc284b1847f52619f2d32625a9b` | `libsplitweb/tests/bench/cases.tsv` |
 | libjpeg-turbo 3.2.1 scalar | `adb1782b284fa4a66ae8de61b2fff318490f6422e29f4177a627c1bc51ece493` | `libsplitweb/tests/bench/cases-turbo.tsv` |
+
+## D3 physical validation on Pentium MMX 233 (2026-12-11)
+
+Measured on the Pentium MMX 233 reference machine (64 MB RAM, `phys_kib=65020`, Windows 98
+Lite 4.10.2222 A, 1024×768 at 8 bpp palette device, no screen read-back, QPC 1,193,180 Hz).
+Three sequential lightweight W9xRunner jobs ran within the §1.1 limits (all exit 0, zero
+retries, zero screenshots). Full report: `docs/d/D3-LIBJPEG-TURBO.md`.
+
+### Paired AB/BA scalar decoder benchmark (`D3_PAIR.EXE` + `D3BENCH.DAT`) [hw]
+
+Payload per job (951,750 B): `D3_PAIR.EXE` (33,792 B), `D3_IJG.EXE` (245,248 B),
+`D3_TURBO.EXE` (440,832 B), and `D3BENCH.DAT` (231,878 B; 12 JPEGs plus a 360×360 PAL8
+DEFLATE control).
+- **Job 1 (AB: IJG → Turbo):** `20261211-205051-9d33101f`, exit 0, exec 36,779 ms,
+  `D3_AB.TXT` 5,597 B, `mismatches=0 failures=0`.
+- **Job 2 (BA: Turbo → IJG):** `20261211-205222-546adc1d`, exit 0, exec 36,772 ms,
+  `D3_BA.TXT` 5,596 B, `mismatches=0 failures=0`.
+- **DEFLATE control (360×360 PAL8):** IJG binary 41.64 ms (AB 41.43, BA 41.86) vs turbo binary
+  41.88 ms (AB 41.47, BA 42.29), `W` peak 39,904 B, exact hash match.
+- **Cross-backend output check:** 100% of per-backend SHA-256 checks passed; 4:4:4 and
+  greyscale outputs are bit-identical between backends, while 4:2:0 and 4:2:2 differ as
+  allowed under D-145.
+
+Mean of AB and BA runs on P233 (RGB555 and static-LUT PAL8; JPEG decoder time separated from
+D2 PAL8 mapping):
+
+| Stream | RGB555 IJG (ms) | RGB555 Turbo (ms) | RGB555 ratio | PAL8 static IJG (ms) | PAL8 static Turbo (ms) | PAL8 static ratio | `W` peak IJG / Turbo (B) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `s_180_420` | 41.40 | 32.67 | 1.27× | 41.04 | 31.84 | 1.29× | 27,888 / 26,736 |
+| `s_180_422` | 36.98 | 33.86 | 1.09× | 36.68 | 33.44 | 1.10× | 23,344 / 23,664 |
+| `s_180_444` | 36.28 | 36.98 | 0.98× | 35.63 | 36.60 | 0.97× | 23,216 / 24,752 |
+| `s_180_grey` | 18.92 | 20.49 | 0.92× | 17.54 | 19.28 | 0.91× | 20,048 / 21,448 |
+| `m_360_420` | 151.33 | 114.17 | 1.33× | 148.36 | 112.08 | 1.32× | 36,872 / 33,416 |
+| `m_360_422` | 132.40 | 116.12 | 1.14× | 130.87 | 114.54 | 1.14× | 28,104 / 27,496 |
+| `m_360_444` | 120.80 | 121.32 | 1.00× | 117.26 | 120.13 | 0.98× | 27,976 / 29,512 |
+| `m_360_grey` | 62.46 | 67.23 | 0.93× | 58.13 | 60.85 | 0.96× | 21,992 / 23,392 |
+| `l_640_420` | 332.37 | 247.32 | 1.34× | 326.87 | 243.08 | 1.34× | 50,896 / 43,344 |
+| `l_640_422` | 294.40 | 247.54 | 1.19× | 292.21 | 246.14 | 1.19× | 35,536 / 33,104 |
+| `l_640_444` | 255.87 | 262.80 | 0.97× | 253.29 | 257.55 | 0.98× | 35,536 / 36,880 |
+| `l_640_grey` | 138.92 | 147.60 | 0.94× | 129.33 | 137.73 | 0.94× | 25,072 / 26,408 |
+
+**Separate D2 PAL8 colour-mapping results:**
+- Static stand-in LUT init: 36–38 µs, 0 B persistent heap, 33,536 B static executable data.
+- Dynamic lazy isolated (`persist_ch=36,872 B`, `eq=1`, mean of AB and BA):
+  - `s_180_420`: IJG cold 78.27 ms / warm 43.89 ms (fill 34.38 ms) vs Turbo cold 68.26 ms / warm 34.90 ms (fill 33.36 ms), warm 1.26×
+  - `m_360_420`: IJG cold 223.27 ms / warm 159.47 ms (fill 63.80 ms) vs Turbo cold 182.77 ms / warm 123.52 ms (fill 59.25 ms), warm 1.29×
+  - `l_640_420`: IJG cold 430.24 ms / warm 354.95 ms (fill 75.29 ms) vs Turbo cold 345.80 ms / warm 272.74 ms (fill 73.05 ms), warm 1.30×
+  - `l_640_grey`: IJG cold 159.19 ms / warm 155.74 ms (fill 3.46 ms) vs Turbo cold 167.72 ms / warm 165.97 ms (fill 1.75 ms), warm 0.94×
+- 4-image cumulative dynamic lazy session: IJG 797.08 ms vs Turbo 677.95 ms (1.18×, −14.9%), `W` peak 50,896 B vs 43,344 B.
+
+### Production browsing-server smoke test and D-146 physical verification (`SPLITWEB.EXE` turbo) [hw]
+
+- **Job 3:** `20261211-205429-62d6e443`, `SPLITWEB.EXE` (turbo, 565,760 B vs IJG 370,176 B, +195,584 B static linked executable size; SHA-256 `dbb2914a31973ce05300bd3b9be02b55519d3c6bcb88971267b98e7142ca0319`), payload 566,568 B, exec 13,912 ms, `SPLITWEB.LOG` 13,875 B, exit 0, `RESULT: ok (0 errors, 0 checks skipped)`.
+- **Browsing server & verification:** Real Chromium (sandboxed) serving isolated test pages `d1a.html`, `d1b.html`, Back, and `image-at-fold.html` on the 8-bpp Win98 halftone identity palette. `d1_verify.py` against `libsplitweb/build/turbo/sw_jpegdec`: 5/5 decoded-buffer CRCs equal, 0 not (checks decoded buffers, not screen read-back).
+- **Timings and memory:**
+  - DEFLATE 320×200: 29–36 ms.
+  - JPEG 600×450: cold `image 5` 1,307 ms (`perf` 1,291.9 ms; still includes both D2 first-use lazy fill and the separate unexplained ~920 ms client-context excess), second `image 6` 406 ms, warm Back `image 5` 321 ms; cached repaints 24.1–27.7 ms.
+  - `W` peak: 42,136 B (`W_max` 393,216 B); peak library memory 661,520 B; heap live 0 B and GDI objects live 0 at exit.
+  - `VirtualQuery` committed private: 2,236 → 2,940 KiB (does not measure Win98 demand-paged image residency or page faults, which remain unmeasured).
+- **D-146 physical verification:** `image-at-fold.html` logged `placeholder server:Image unavailable` with `perf: placeholders drawn, local/server by reason 1-4: 0/0 0/0 0/4 0/0`.
+
+**Scope limits:** Static `make check` verification (486/387 instructions and Windows 95 imports) is distinct from physical execution. These P233/Win98 Lite measurements do not establish 486DX, Windows 95, 16-bit display, AMD K6-family, Pentium III or low-memory (16/32 MiB) behaviour, and P233 ratios must not be extrapolated to other processor families. Both first-decode PAL8 lazy-fill cost and the unexplained ~920 ms client-context excess remain tracked as separate issues.
