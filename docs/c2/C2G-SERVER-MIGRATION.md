@@ -5,7 +5,8 @@ as recommended; U3 approved in principle (the server never underestimates the cl
 residency); U6–U16 accepted 2026-12-10 as proposed in §12 (D-137). g1 and g2 accepted
 (`204a5cf`, `ffc747e`); g3 accepted (`c629091`, §13). g4 accepted 2026-12-11 (`21c7fc3`, §14). First physical smoke
 test of the 0.4 client 2026-12-11 (§15): accepted for the RAW path; `Codecs` correction (D-138)
-accepted; physical recheck with DEFLATE and JPEG 2026-12-11 (§16), pending review. The g6 corpus list is in preparation (the corpus is not downloaded); its originals
+accepted; physical recheck with DEFLATE and JPEG 2026-12-11 (§16), accepted for RGB555 at 24 bpp;
+PAL8 run at 8 bpp 2026-12-11 (§17), pending review. The g6 corpus list is in preparation (the corpus is not downloaded); its originals
 may be as small as 2048 × 1536, with a crop skipped when the reduced image is smaller (user
 decision 2026-12-10; U10 otherwise unchanged). g5–g7 not authorized. Original text of
 the proposal follows. It
@@ -1005,5 +1006,69 @@ machine, display (1024 × 768, 24 bpp, unchanged), server, script and INI file a
   0x3c6 and 0xfc6); the logs of §15 and §16 keep the old names. Comparison of the two runs and
   the prepared PAL8 run: `docs/d/D-PLANNING-NOTES.md`.
 - Not covered: the 8-bit palette path, the masks scene and workloads, decoding failures,
+  memory failures, reconnection and the report queue, downloads, Windows 95 and a 486.
+
+## 17. Physical PAL8 run (8 bpp) with DEFLATE and JPEG (2026-12-11)
+
+One W9xRunner job, separately authorized; script NQ8 (`docs/d/D-PLANNING-NOTES.md` §2). Same
+machine and server as §15–§16; the display was set to 8 bpp by its operator for this run.
+
+- Program: `SPLITWEB.EXE` 0.4-A, 331 776 bytes, SHA-256
+  `618d2429cf7339b89ea7504939040427a1f0811583e23fc341db904cc8a5b6df` (checked before the run).
+- Outcome: exit 0 in 12.2 s; RESULT ok, 0 errors, 2 checks skipped (both `compare`, below).
+- Display and palette: 1024 × 768, 8 bpp, palette device with 256 entries, no screen read-back.
+  Identity palette from the halftone palette (`CreateHalftonePalette`), realized in the
+  foreground and verified: 256 system entries equal, 256 indices show their colour, 256 on their
+  own entry.
+- Negotiated: protocol 0.4, PAL8 with the identity palette; features 0xdc6 offered and
+  enabled: STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION, MASKS, IMAGE_DEFLATE,
+  IMAGE_JPEG (no MASKS_2BPP: the renderer supports 1-bit masks only at 8 bpp, so the codecs
+  scene's 2-bit mask was not sent). "Codecs not set: automatic"; tier 1; A 14 293 248, R 2 382 208,
+  max_encoded 11 911 040, max_decoded 13 399 920, W_max 393 216.
+- Codec selection (server record): 13 DEFLATE (every photograph of the baseline pages, the
+  codecs scene's images and its 1-bit mask) and 1 JPEG: `test.invalid/photo-large`, 560 × 480,
+  JPEG q 50 4:2:0, 31 227 bytes (DEFLATE would have been 143 374: L/J 4.59 with the client's real
+  palette).
+- Decoding (the client's millisecond clock): 12 decodes, 0 failures, 0 memory failures, 0
+  evictions, 0 refusals; the two off-view photographs were not decoded.
+
+  | Codec | Size | Encoded bytes | ms | µs per pixel |
+  |---|---|---|---|---|
+  | JPEG q50 → PAL8 | 560 × 480 | 31 227 | 1 339 | 4.98 |
+  | DEFLATE | 400 × 300 | 63 499 | 59 | 0.49 |
+  | DEFLATE | 400 × 260 | 54 803 | 55 | 0.53 |
+  | DEFLATE | 320 × 200 | 34 977 | 35 | 0.55 |
+  | DEFLATE | 300 × 220 | 35 130 | 33 | 0.50 |
+  | DEFLATE | 240 × 180 | 22 855 | 26 | 0.60 |
+  | DEFLATE | 220 × 160 | 18 651 | 24 | 0.68 |
+  | DEFLATE | 180 × 180 | 17 155 | 20 | 0.62 |
+  | DEFLATE | 200 × 150 | 16 243 | 20 | 0.67 |
+  | DEFLATE | 64 × 48 | 45 / 2 029 | 2 / 0 | — |
+  | DEFLATE (1-bit mask) | 64 × 32 | 18 | 0 | — |
+
+- JPEG to PAL8: photo-large decoded to its palette indices without error; its paint took
+  1 372 ms in all (1 339 ms decoding). The window was not compared (below), so the decoded
+  indices are not verified on the machine.
+- Paints: decoding paints 160 ms (five DEFLATE photographs), 112 ms (three), 2 ms (codecs
+  scene), 1 339 ms (photo-large). Cached full repaints: 33.6 ms (photographs after Back), 30.7 ms
+  (codecs scene), 29.7 ms (photo-large, three repaints); at 24 bpp they were about 90–110 ms.
+- Occupancy: U at most 396 873 bytes; L at most 770 768 bytes (12 copies); decoder workspace
+  peak 83 696 bytes (photo-large; 39 904 before it); library charge peak 1 350 488 bytes, limit
+  16 949 528; program heap peak 1 369 443 bytes, no allocation failure; 398 594 bytes received.
+- Responsiveness: longest message-loop gap 75 ms over 141 probes, longest input call 21.5 ms.
+  The probes did not capture the 1.37 s decoding paint (as in §16; instrumentation deferred to
+  checkpoint D).
+- Pixel comparison: both `compare` steps were skipped: at 8 bpp this display cannot be read
+  back and the client keeps no shadow copy. This run therefore verifies decoding without
+  errors, accounting and cleanup, not the pixels shown.
+- Cleanup: at exit the program's heap was 0 bytes live and GDI objects 0 live (peak 6); no image
+  report pending or lost.
+- Comparison with §16 (RGB555): the photographs of the baseline pages were JPEG there and DEFLATE
+  here: a codec-selection difference (PAL8 factor k = 4), not a decoder difference. The PAL8
+  JPEG (4.98 µs per pixel, q 50, 560 × 480) and the RGB555 JPEGs (1.28–1.57 µs per pixel, q 70
+  and q 85, at most 400 × 300) differ in quality, size and output format, so the ratio is not a
+  measurement of the palette-conversion cost; isolating it is a checkpoint D benchmark
+  (`docs/d/D-PLANNING-NOTES.md` §4).
+- Not covered: pixel verification at 8 bpp, 2-bit masks at 8 bpp, workloads, decoding failures,
   memory failures, reconnection and the report queue, downloads, Windows 95 and a 486.
 

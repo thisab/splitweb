@@ -876,6 +876,8 @@ compressed, and what they establish; the prepared PAL8 run; responsiveness instr
 deferred to D because the sampled message-loop probe missed a 405 ms decoding paint). Deferred
 investigation for D and the later image policy: adaptive image resolution, server side and
 with the existing protocol (`docs/IMAGES.md` §13).
+Benchmark planned for D: identical JPEG input decoded to RGB555 and to PAL8 on the Pentium 233,
+to isolate the cost of decoding to the palette (`docs/d/D-PLANNING-NOTES.md` §4).
 
 ### E: physical validation, documentation, package and release preparation
 
