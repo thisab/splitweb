@@ -5629,8 +5629,12 @@ binary size and practical memory use to be evaluated on hardware before choosing
 
 ## D-149 · 2026-12-11 · Run-time original-MMX libjpeg-turbo build alternative (D4)
 
-**Status.** Host integration and validation completed on 2026-12-11; physical validation on
-the Pentium MMX 233 in `docs/d/D4-MMX.md`. Awaiting review. IJG 9f remains the default until
+**Status.** Implementation, host validation and the isolated P233 benchmark accepted on
+2026-12-11; awaiting final acceptance. MMX decoding inside the production client on hardware is
+not shown: both smoke jobs (the second an authorised repeat) found too little available memory
+for an image budget (`docs/d/D4-MMX.md`). Each MMX wrapper counts its calls
+(`sw_decode_result.simd_calls`, store statistics, the client's `crc:` lines), so a run with images
+shows whether MMX code executed, not only whether it was selected. IJG 9f remains the default until
 D5; D5 has not started.
 
 **Decision.** Add a third build selection, `JPEG=turbo-mmx`: the D3 libjpeg-turbo 3.2.1 decoder

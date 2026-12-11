@@ -2403,8 +2403,8 @@ D2 PAL8 mapping):
 
 `JPEG=turbo-mmx` (libjpeg-turbo 3.2.1 original-MMX routines, D-149) on the Pentium MMX 233
 reference machine (`phys_kib=65020`, Windows 98 Lite 4.10.2222 A, 1024×768 at 8 bpp palette
-device, QPC 1,193,180 Hz). Two W9xRunner jobs (exit 0, no retries, no screenshots). Status:
-implemented, awaiting review. Full report: `docs/d/D4-MMX.md`.
+device, QPC 1,193,180 Hz). Three W9xRunner jobs (exit 0, no screenshots; the third was a
+user-authorised repeat of the smoke test). Status: implementation, host validation and isolated P233 benchmark accepted; awaiting final acceptance. Full report: `docs/d/D4-MMX.md`.
 
 ### Paired MMX / forced-scalar benchmark (`D4_MMX.EXE`, job `20261211-221718-afd6c5af`) [hw]
 
@@ -2438,7 +2438,13 @@ job `20261211-205051-9d33101f` (an earlier job: indicative only).
   `RESULT: ok`, heap and GDI live 0) and logged that it detected and selected MMX. It decoded no
   image: available physical memory (7.45 MB) left a negative image budget, so the client chose
   tier 0 and showed server placeholders, as designed. MMX decoding in the production client on
-  hardware is therefore not shown; this is an open item for review.
+  hardware is therefore not shown.
+- Authorised repeat, job `20261211-231122-ffd22b7c` (client with MMX call counting, `c340855`):
+  available physical memory 7,303,168 B (7,324 KiB at start, 6,960 KiB at end), image budget
+  again negative (tier 0, `W_max` 49,152), 0 decodes, `perf: JPEG MMX routines ran in 0 of 0
+  decodes`; exit 0, `RESULT: ok`, heap and GDI live 0, committed private 2,188 → 2,384 KiB, exec
+  5.0 s. Stopped as instructed; no further retry. MMX decoding inside the production client on
+  hardware remains unshown; the isolated benchmark ran the same decoder code.
 
 ### Host and emulated checks (not hardware)
 

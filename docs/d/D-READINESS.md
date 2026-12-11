@@ -1,6 +1,6 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-**D0 is closed (D-145). D1, D-146 and D2 are accepted. D3 (scalar host integration and P233 physical validation, D-148) is accepted; D-146 placeholder rendering was physically verified in D3 Job 3. D4 (original-MMX integration, D-149, `docs/d/D4-MMX.md`) is implemented and awaiting review. D5–D8 are pending.**
+**D0 is closed (D-145). D1, D-146 and D2 are accepted. D3 (scalar host integration and P233 physical validation, D-148) is accepted; D-146 placeholder rendering was physically verified in D3 Job 3. D4 (original-MMX integration, D-149, `docs/d/D4-MMX.md`): implementation, host validation and isolated P233 benchmark accepted; awaiting final acceptance; MMX decoding inside the production client on hardware remains unshown (two smoke jobs found too little available memory for images). D5–D8 are pending.**
 
 **Remaining / next tasks:**
 1. Review of D4 (`docs/d/D4-MMX.md`), then explicit authorization before starting D5.
@@ -37,7 +37,7 @@ Physical jobs follow the policy in "Physical jobs" (§1.1).
 | **D1** | Baseline of the current implementation: functional validation of the production browsing server with the 0.4 client (navigation, images, placeholders, reports and reconnect, PAL8 presentation by decoded-buffer hashes), and minimal useful instrumentation (decode time and maximum synchronous decode per paint, receive bytes and time, a probe that captures decoding paints; buffered, log-only) | no | — (accepted; editorial corrections done) |
 | **D2** | Eliminate redundant PAL8 colour mapping (§2) | no (exact) | D1 baseline (accepted 2026-12-11; `docs/d/D2-PAL8-MAPPING.md`) |
 | **D3** | libjpeg-turbo 3.2.1, direct and scalar, as a build-time alternative to IJG 9f (§3) | yes (new configuration) | D0–D2 (accepted, including P233 physical validation) |
-| **D4** | libjpeg-turbo MMX: CPU detection and dispatch, ISA verification (§4), compatibility validation | yes (new configuration `JPEG=turbo-mmx`) | D3 (implemented, awaiting review; D-149) |
+| **D4** | libjpeg-turbo MMX: CPU detection and dispatch, ISA verification (§4), compatibility validation | yes (new configuration `JPEG=turbo-mmx`) | D3 (implementation, host validation and isolated P233 benchmark accepted; awaiting final acceptance; D-149) |
 | **D5** | Compare decoder configurations: library, IDCT, upsampling, output format; fidelity, speed, memory | yes | D3, D4 |
 | **D6** | Server-side greyscale selection (exact achromatic detection) and adaptive resizing | resizing yes | D5 (decoder chosen); kept out of decoder benchmarks |
 | **D7** | Network and receive-side CPU measurements; codec selection; decode-cost-aware cache management | no | D5, D6 |
@@ -170,7 +170,7 @@ Selected strategy (`SW_PAL8_MAP_AUTO`):
   (Win98 image-page residency unmeasured). IJG 9f remains the default until D5 compares all
   configurations.
 
-## 4. Original-MMX integration and ISA verification (D4, implemented, awaiting review)
+## 4. Original-MMX integration and ISA verification (D4, implementation, host validation and isolated P233 benchmark accepted; awaiting final acceptance)
 
 **D4 status (2026-12-11, D-149, `docs/d/D4-MMX.md`).** Items 1–6 are implemented: dispatched
 regions in `check_exe.py` (`--jpeg turbo-mmx`: the six MMX objects' `.text`, original MMX only;
@@ -260,7 +260,7 @@ static evidence. Running on a real 486 remains a separate compatibility check
    1.09–1.19× on 4:2:2, 0.97–1.00× on 4:4:4, 0.91–0.96× on greyscale; 5/5 browsing-server
    smoke CRCs equal). D4 adds the original-MMX routines (`docs/d/D4-MMX.md`: 2.14–2.46× over
    forced scalar on colour, 1.61–1.63× on greyscale on the P233, exact output). Win98 image-page
-   residency/faults, MMX decoding in the production client on hardware (the D4 smoke job had no
+   residency/faults, MMX decoding in the production client on hardware (both D4 smoke jobs had no
    image budget) and full cross-configuration comparison (D5) remain open; do not extrapolate
    P233 timings to other processor families.
 3. ISA: item 1 (allow-list) and the address attribution of item 2 are done (2026-12-11,

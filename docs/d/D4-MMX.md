@@ -5,7 +5,10 @@ with its original-MMX i386 routines, chosen at run time when the processor repor
 scalar code otherwise (D-149). `JPEG=ijg` (IJG 9f, the default until D5) and `JPEG=turbo` (D3
 scalar) are unchanged; each build links exactly one JPEG decoder. Host integration and
 validation were completed on 2026-12-11; physical validation on the Pentium MMX 233 is
-recorded below, with one gap (the production smoke test decoded no image). Awaiting review.
+recorded below. Implementation, host validation and the isolated P233 benchmark were accepted
+on 2026-12-11; awaiting final acceptance. One gap remains: MMX decoding inside the production
+client on hardware is not shown, because both smoke jobs found too little available memory for
+any image budget.
 
 ## Selected routines
 
@@ -199,6 +202,10 @@ All on 2026-12-11, with the D4 changes applied to `c8050cb`:
 - JPEG regression: `turbo-mmx` uses the `turbo` hashes, exact in both modes; E_max 0 against
   them. Allocation failure injected at every point: 29 points against 28 for scalar turbo (one
   more allocation from the larger alignment), every one recovered with nothing left allocated.
+- After the call counting (`c340855`): `make test` ijg 264,447, turbo 264,473, turbo-mmx 264,951
+  passed, 0 failed; turbo-mmx `sanitize` 264,951 / 0 and `differential` 12,663 equal; `owlinux`
+  264,834 / 0 (MMX calls counted); `owlinux-trace` (`486`, `pentium`) ok; `watcom` builds; client
+  `check` for turbo and turbo-mmx ok (57/57), `fixturecheck` 412,637 / 0; the client stays 519,680 B.
 - Reproducibility: two clean builds of the `turbo-mmx` client are byte-identical once the PE
   time stamp is zeroed (519,680 bytes).
 - `make d4-bench-owl` (the benchmark below, natively on the development host with MMX): all 12
@@ -210,12 +217,14 @@ Target: the primary performance reference, Pentium MMX 233 (family 5 model 4), 6
 Windows 98 Lite 4.10.2222 A, 1024x768 at 8 bits per pixel (palette device), performance counter
 1,193,180 Hz. Identity from the runner instance and the client's `info` output; the client and
 the benchmark both reported "CPU MMX yes". W9xRunner CLI only, one job at a time, 120 s timeout,
-no screenshot, no retry. Two of the three authorised jobs used so far:
+no screenshot. All three authorised jobs used; the third was a user-authorised repeat of the
+smoke test, not an automatic retry:
 
 | Job | Content | Payload | Exec | Result |
 |---|---|---|---|---|
 | `20261211-221614-27b1bb32` | `turbo-mmx` client, browsing-server smoke (D3 script) | 520,488 B | 5.4 s | exit 0, `RESULT: ok`, heap and GDI live 0; **no image decoded** (below) |
 | `20261211-221718-afd6c5af` | `D3_TURBO.EXE` (D3 scalar build) then `D4_MMX.EXE` | 1,099,718 B | 44.6 s | exit 0; `mismatches=0 failures=0` in both |
+| `20261211-231122-ffd22b7c` | the smoke test repeated, client with MMX call counting (`c340855`) | 520,488 B | 5.0 s | exit 0, `RESULT: ok`, heap and GDI live 0; **no image decoded** again (below) |
 
 ### Paired benchmark (job `20261211-221718-afd6c5af`)
 
@@ -270,6 +279,32 @@ for images") and every image became a server placeholder, as designed. The MMX d
 therefore not exercised in the production client on hardware; its decoder code is the one the
 benchmark ran. The available memory is the machine's state, not changed by the agent.
 
+**Authorised repeat (job `20261211-231122-ffd22b7c`).** After the instrumentation below, the same
+script ran once more, as authorised for an operator-restored memory state, with the image budgets,
+guards and `W_max` unchanged. The machine reported 7,303,168 bytes available (7,324 KiB at start,
+6,960 KiB at end): `A` 0 (tier 0), `W_max` 49,152, 0 decodes, and the new summary line read
+`perf: JPEG MMX routines ran in 0 of 0 decodes, 0 calls`. The client started, detected and
+selected MMX, browsed, went Back and exited cleanly (heap and GDI objects live 0; committed
+private 2,188 → 2,384 KiB). As instructed, the work stopped there; no further retry is
+authorised. Not shown on hardware therefore: MMX execution inside the production client,
+decoded-buffer CRCs against the scalar turbo reference, image rendering and cached repaint with
+MMX-decoded copies, and client-side decoder timings and workspace. The prepared check for a later
+run is `tests/d1_verify.py` with the scalar `libsplitweb/build/turbo/sw_jpegdec` on the relay
+recordings, plus the `mmx N` field of each `crc:` line.
+
+### Evidence that MMX code ran (instrumentation, `c340855`)
+
+Selection alone (`sw_decode_result.simd`) shows that the MMX routines were enabled. Each MMX wrapper
+in `sw_jsimd.c` now also counts its call for the decode in progress; the decode reports the count in
+`sw_decode_result.simd_calls`, the image store adds `simd_decodes`, `simd_calls` and
+`last_simd_calls` to its statistics, and in `JPEG=turbo-mmx` builds the client appends `mmx N` to
+each decoded copy's `crc:` line and logs `perf: JPEG MMX routines ran in N of M decodes, C calls`.
+The codec tests require calls exactly when MMX is enabled. Under QEMU the probe reported 168, 15 and
+62 calls for the 64x48 4:2:0, 33x17 greyscale (15 IDCT blocks) and 33x17 4:4:4 (45 IDCT blocks and
+17 colour rows) fixtures with the `pentium` model, and 0 with `486`. The cost is one call and an
+increment per IDCT block or row (about 7,200 blocks for a 640x480 4:2:0 image); the benchmark
+above was measured before this change.
+
 ## Deferred (not implemented in D4)
 
 Tracked separately, each with its own evidence before any change:
@@ -280,6 +315,8 @@ Tracked separately, each with its own evidence before any change:
 - a faster integer IDCT, and merged or non-fancy upsampling (MMX routines linked, not selected);
 - adaptive server-side image resizing;
 - exact nearest-colour search optimisations and static LUTs for common palettes;
-- memory residency and binary footprint, including the 64 KiB `jpeg_nbits_table` of the scalar
-  turbo build;
+- memory residency and binary footprint. A future footprint optimisation for the scalar
+  `JPEG=turbo` build: it links `jpeg_nbits.c` and its 64 KiB `jpeg_nbits_table` (CONST2
+  0x10000), an encoder table the decoder never reads; leaving it out would remove about 64 KiB
+  from that build, as `JPEG=turbo-mmx` already shows (−65,236 B of CONST2);
 - no project RGB555 or PAL8 SIMD conversion: `sw_conv_row` stays scalar C.

@@ -61,7 +61,7 @@ below are kept separate on purpose.
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
 | **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has run with the 0.4 client on hardware only with local test pages (D1–D3), not with real websites |
-| **3. Pending review or implementation** | C2i and later phases. D0–D2 and D-146 are accepted (D-146 placeholder rendering physically verified on P233/Win98 Lite). D3 (scalar libjpeg-turbo 3.2.1 build-time alternative, D-148) is accepted, including P233/Win98 Lite physical validation (IJG 9f remains default). D4 (original-MMX libjpeg-turbo, `JPEG=turbo-mmx`, D-149) is implemented and awaiting review. D5–D8 are pending. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
+| **3. Pending review or implementation** | C2i and later phases. D0–D2 and D-146 are accepted (D-146 placeholder rendering physically verified on P233/Win98 Lite). D3 (scalar libjpeg-turbo 3.2.1 build-time alternative, D-148) is accepted, including P233/Win98 Lite physical validation (IJG 9f remains default). D4 (original-MMX libjpeg-turbo, `JPEG=turbo-mmx`, D-149): implementation, host validation and isolated P233 benchmark accepted; awaiting final acceptance. D5–D8 are pending. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
 | **4. Future directions** | Incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
@@ -242,14 +242,16 @@ these P233 results do not extrapolate to other processors (486, K6, Pentium III)
 (Windows 95), and first-decode PAL8 lazy-fill cost (~73–75 ms at 640×480 4:2:0) plus the
 unexplained ~920 ms client-context excess remain separate open issues.
 
-D4 (`JPEG=turbo-mmx`, [`docs/d/D4-MMX.md`](docs/d/D4-MMX.md), D-149; implemented, awaiting review)
+D4 (`JPEG=turbo-mmx`, [`docs/d/D4-MMX.md`](docs/d/D4-MMX.md), D-149; implementation, host validation and isolated P233 benchmark accepted; awaiting final acceptance)
 adds libjpeg-turbo's original-MMX decoder routines, chosen per decode after a CPUID MMX check, with
 scalar fallback (`[images] JpegMmx = 0` forces scalar). Output equals the scalar build exactly on
 all fixtures and benchmark streams. On the Pentium MMX 233 (2026-12-11) MMX decoding was 2.14–2.46×
 faster than forced scalar on colour and 1.61–1.63× on greyscale (2.16× over 12 streams; 640×480
 4:2:0 RGB555 244.8 → 99.6 ms against 331.9 ms for IJG 9f), with `W` peaks at most 1,200 B higher.
-`SPLITWEB.EXE` is 519,680 B (−47,104 B against `turbo`). The production-client smoke job ran with
-MMX selected but decoded no image (insufficient available memory, tier 0); processors without MMX,
+`SPLITWEB.EXE` is 519,680 B (−47,104 B against `turbo`; the scalar `turbo` build links an unused
+64 KiB encoder table, a future footprint optimisation). Two production-client smoke jobs ran with
+MMX selected but decoded no image (insufficient available memory, tier 0, both times), so MMX
+decoding inside the production client on hardware is not shown; processors without MMX,
 Windows 95 and the early-486 no-CPUID path have not been run. IJG 9f stays default until D5.
 
 **Performance (historical, protocol 0.3).** Measured figures are from single runs and are in
@@ -442,7 +444,7 @@ compiler emitted; it is not a test on a 486.
 | [`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md) | accepted Pentium MMX 233 decoder benchmark |
 | [`docs/d/D2-PAL8-MAPPING.md`](docs/d/D2-PAL8-MAPPING.md) | D2 PAL8 JPEG colour-mapping optimization (accepted 2026-12-11) |
 | [`docs/d/D3-LIBJPEG-TURBO.md`](docs/d/D3-LIBJPEG-TURBO.md) | D3 scalar JPEG build options, workspace measurements and validation |
-| [`docs/d/D4-MMX.md`](docs/d/D4-MMX.md) | D4 original-MMX JPEG build option (`JPEG=turbo-mmx`), ISA verification and P233 results (awaiting review) |
+| [`docs/d/D4-MMX.md`](docs/d/D4-MMX.md) | D4 original-MMX JPEG build option (`JPEG=turbo-mmx`), ISA verification and P233 results (awaiting final acceptance) |
 | [`docs/d/D-UPSTREAM-REUSE.md`](docs/d/D-UPSTREAM-REUSE.md) | open-source reuse research (libjpeg-turbo), floating-point audit |
 | [`docs/c2/C2H-PLAN.md`](docs/c2/C2H-PLAN.md) | plan and record of C2h (complete, accepted 2026-12-11) |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | measurements and physical test results |
