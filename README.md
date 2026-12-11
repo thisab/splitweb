@@ -187,7 +187,7 @@ RAW, DEFLATE or JPEG per image (policy in `docs/IMAGES.md` §11).
 **Tested hardware.** Physical tests run on real machines and are listed in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). The 0.4 client was physically tested on
 2026-12-11 on the Pentium MMX 233 only, through the synthetic server on an isolated LAN
-(plaintext enabled at both ends for development testing): the RAW image path at 24 bits
+(plaintext enabled at both ends): the RAW image path at 24 bits
 (C2g report §15); DEFLATE and JPEG decoding to RGB555 at 24 bits, 0 decode failures (§16);
 DEFLATE and JPEG decoding to PAL8 on an 8-bit palette display (§17), where the PAL8 pixels on
 screen were **not verified** (no screen read-back on that display); and the controlled decoder
@@ -305,19 +305,19 @@ in [`docs/d/D-PLANNING-NOTES.md`](docs/d/D-PLANNING-NOTES.md) §6.5):
 
 ## Deployment and security
 
-Decisions: D-140 (deployment model); see also the note at the top of
+Decisions: D-140 (deployment model), D-142 (normative transport text); see also the note at the top of
 [`docs/SECURITY.md`](docs/SECURITY.md).
 - **Trusted LAN.** The primary deployment is a trusted LAN isolated by its operator.
-- **No transport protection today.** The client-server connection is plaintext, a development
-  transport enabled explicitly at both ends (`--plaintext`). It is **not encrypted or
+- **No transport protection today.** The client-server connection is plaintext TCP,
+  enabled explicitly at both ends (`--plaintext`). It is **not encrypted or
   authenticated**. On a trusted LAN this is acceptable and not by itself a release blocker
   (D-140). Transport protection (TLS, Noise, PSK) is a deferred investigation; no
   cryptography is implemented.
 - Do not expose the server or client to untrusted networks, and avoid sensitive
   credentials.
 - Transport encryption would not make an unpatched legacy operating system safe.
-- [`docs/PROTOCOL.md`](docs/PROTOCOL.md) §6.1 still contains the earlier secure-channel
-  requirement, pending a separate protocol decision.
+- [`docs/PROTOCOL.md`](docs/PROTOCOL.md) §6.1 defines plaintext on a trusted network as the
+  channel of this version (D-142).
 - The server fetches websites over HTTPS through Chromium, which always runs sandboxed, with a
   temporary profile per session. The legacy machine never talks to the internet directly.
 - The server binds to `127.0.0.1` unless `--host` is given.

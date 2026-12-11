@@ -6,8 +6,8 @@ retained display tree and handles scrolling and input locally. It is platform-ne
 nothing here depends on a particular operating system, graphics API or font technology.
 How a given platform implements the client is described in a client profile under
 `docs/clients/`. A practical guide is in `docs/IMPLEMENTING_A_CLIENT.md`. The protocol is
-carried by a secure channel whose boundary is defined in §6.1. The channel itself is
-planned in `docs/SECURITY.md`.
+carried by a channel defined in §6.1: in this version, plaintext TCP on a trusted network
+(D-140); a future secure channel is described in `docs/SECURITY.md`.
 
 Every protocol change starts in this document and in `protocol/vectors/`, and only then
 goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward; D-114 for the
@@ -571,7 +571,7 @@ stream in each direction, carried by a **channel** over one TCP connection:
 
 ```
 application protocol    preambles and frames (this document)
-channel                 secure channel, or development plaintext
+channel                 plaintext (this version); a secure channel in a later version
 TCP
 ```
 
@@ -579,41 +579,39 @@ The application protocol is independent of the channel. No message, field or rul
 document depends on which channel carries it, and implementing this document needs no
 cryptographic code.
 
-**Secure channel.** Every production connection MUST use a secure channel that provides:
+**Deployment requirement (D-140, D-142).** This version defines one channel, the plaintext
+channel below, and it is the normal channel of a deployment on a **trusted network**: a LAN
+isolated by its operator, on which every connected host is trusted. Network isolation is the
+operator's responsibility. A cryptographic channel is not a prerequisite of this version or of
+a release; one may be defined by a later version.
 
-1. authenticated encryption (confidentiality and integrity) of every application byte in
-   both directions, starting with the first byte of the client preamble;
-2. mutual authentication: each peer proves possession of a credential the other accepts,
-   before any application byte is sent;
-3. per-client credentials that can be revoked one at a time without affecting other
-   clients;
-4. delivery of exactly the byte stream that was sent, in order, without replay; any
-   deviation fails the channel.
+**Plaintext channel.** Application bytes are sent directly over TCP.
 
-The following rules apply to every secure channel:
-
-- A peer MUST NOT send application bytes before the channel handshake has completed with
-  both peers authenticated. A peer MUST NOT accept application data sent before that point
-  (no early data, also known as 0-RTT).
-- A receiver MUST NOT pass any byte to the protocol decoder before the channel has
-  authenticated it.
-- If establishing or using the secure channel fails, the connection ends. Peers MUST NOT
-  fall back to another channel, and in particular not to plaintext. Channel failures are
-  reported by the channel, never with `ERROR` or `CLIENT_ERROR`.
-
-The concrete secure channel is chosen by a security evaluation (`docs/SECURITY.md`). The
-candidates are TLS 1.3 with an external pre-shared key and the cipher suite
-`TLS_CHACHA20_POLY1305_SHA256`, and a Noise protocol pattern with a pre-shared key
-(D-055). Until the evaluation is complete, this version defines no secure channel profile,
-and only the development channel exists.
-
-**Development plaintext channel.** Application bytes are sent directly over TCP. This
-channel provides none of the properties above.
-
-- It MUST only be used for isolated development testing.
+- It provides **no confidentiality**: anyone able to observe the network can read everything
+  the session carries, including page text, images, addresses typed by the user and anything
+  typed into pages.
+- It provides **no authentication**: neither peer can tell that the other is the intended
+  client or server; any host that can reach the server's port can open a session, and a host
+  on the path can impersonate either peer.
+- It provides **no integrity** beyond TCP's own checksums: a host on the path can modify,
+  inject, drop or replay application bytes undetected.
+- It MUST only be used on a trusted network. It MUST NOT be exposed to untrusted networks
+  (for example the internet or a shared public network).
 - It MUST be enabled by explicit configuration at both ends, and MUST NOT be selected
   automatically.
-- Its default port is **8091**, distinct from the secure default **8090**.
+- Its default port is **8091**.
+- These limitations do not relax any rule of this document: every received byte is still
+  validated as §6.3 to §11 require, and a malformed or hostile stream is handled as those
+  sections say, whatever the channel.
+
+**Secure channel (not defined in this version).** The requirements of a future secure channel
+are kept as the reference for that work (`docs/SECURITY.md`; D-055 candidates: TLS 1.3 with an
+external pre-shared key, or a Noise pattern with a pre-shared key). Such a channel would provide
+authenticated encryption of every application byte from the first byte of the preamble, mutual
+authentication, per-client revocable credentials and in-order delivery without replay; no
+application byte would be sent or passed to the decoder before the channel authenticated it; no
+early data; and a failing secure channel would end the connection without falling back to
+plaintext. The default secure port **8090** stays reserved for it.
 
 **TCP.**
 

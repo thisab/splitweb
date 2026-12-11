@@ -929,8 +929,8 @@ constrained indefinitely around hardware those environments would serve better.
 
 **Status (D-140, 2026-12-11): deferred investigation, not a mandatory milestone.** The primary
 deployment is a trusted LAN where plaintext transport is acceptable and not by itself a release
-blocker. The plan below is kept for a later evaluation; the normative text of `PROTOCOL.md` §6.1
-is unchanged until a separate protocol decision.
+blocker. The plan below is kept for a later evaluation. `PROTOCOL.md` §6.1 defines plaintext on a
+trusted network as the channel of this version (D-142, 2026-12-11).
 
 Decides the production secure channel (`SECURITY.md` §6, D-043, D-055). No cryptographic
 dependency is added before this milestone.
@@ -980,8 +980,9 @@ reference (see 2.5d, "MMX").
 `PROTOCOL.md` §6.1 names the channel profile; the dependencies chosen are listed in
 `THIRD_PARTY.md` in the commit that adds them.
 
-No client may be used outside an isolated test network until this milestone is complete
-and the chosen channel is implemented.
+*Superseded by D-140 and D-142 (2026-12-11):* the rule that no client may be used outside an
+isolated test network until this milestone is complete no longer applies. Plaintext is used on a
+trusted network isolated by its operator, never exposed to untrusted networks.
 
 ## Milestone 3: reference client (Python)
 

@@ -68,8 +68,10 @@ assets next to it.
 Include a Licenses section (MIT for Splitweb's code; the runtime under the OWPL 1.0; the source
 location; the provenance level; with the codecs linked, zlib under the Zlib licence and the IJG
 acknowledgement). Check `make -C third_party verify` before building. While a release has no encrypted transport, the notes state
-that its plaintext connection is for isolated development networks only, never the Internet,
-credentials or sensitive browsing; such a public preview needs explicit approval (D-132).
+that its plaintext connection has no confidentiality, authentication or integrity, is for a trusted
+network isolated by the operator, must never be exposed to the Internet or other untrusted
+networks, and is not for credentials or sensitive browsing (D-140, D-142). A public preview
+still needs explicit approval (D-132).
 
 ## 6. Documentation
 

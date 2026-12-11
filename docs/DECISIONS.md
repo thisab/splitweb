@@ -1094,6 +1094,8 @@ after the security evaluation (D-043).
 
 ## D-042 · 2026-12-05 · Development plaintext channel
 
+**Superseded in part by D-140 and D-142 (2026-12-11).** The restriction of plaintext to isolated development no longer applies; PROTOCOL.md §6.1 defines plaintext on a trusted network as the channel of this version.
+
 **Decision.**
 - The only channel that exists until the evaluation is complete is the development
   plaintext channel.
@@ -1117,6 +1119,8 @@ production use unlikely, and visible when it happens.
 address is reserved for isolated test networks.
 
 ## D-043 · 2026-12-05 · Security evaluation milestone
+
+**Superseded in part by D-140 and D-142 (2026-12-11).** The rule that no client is used outside an isolated network until the secure channel exists, and the security milestone as a release prerequisite, no longer apply.
 
 **Decision.** A milestone 2.6, after milestone 2.5 and before milestone 4, decides the
 production secure channel. It covers library portability (OpenWatcom, C level, 16-bit
@@ -4744,6 +4748,8 @@ byte-identical to the toolchain archive with SHA-256
 - **Plaintext.** A public preview without encrypted transport needs explicit approval and is
   restricted to isolated development networks; it is never presented as suitable for
   Internet-facing use, credentials or sensitive browsing.
+  *Superseded in part by D-140 and D-142 (2026-12-11): release notes describe plaintext on a
+  trusted network isolated by the operator; the Internet and sensitive credentials remain excluded.*
 
 **Unresolved.**
 - Whether a notice reachable from Help, About is "prominent" under §2.2(d); the licence does not
@@ -5368,6 +5374,7 @@ separate approval. Until then the conflict below is open.
   ("no client outside an isolated network until the channel is implemented"); `docs/RELEASING.md`
   plaintext release notes (D-132). Whether to relax the normative MUST, keep plaintext explicit at
   both ends, and how release notes describe the model are decisions for a protocol/release change.
+Resolved by D-142 (2026-12-11) for PROTOCOL.md §6.1 and the tracked documents; the local agent rules are the user's.
 
 **Alternatives.** Keep transport encryption mandatory before any release (rejected as a
 blocker: the endpoints are unpatched systems on a trusted LAN, and the cost on the client is
@@ -5393,3 +5400,29 @@ normative requirement changes without separate approval.
 JPEG tolerance of `PROTOCOL.md` §4.6.4 belong: (a) normative protocol text, (b) implementation-
 specific regression tests, or (c) non-normative guidance. Recorded for decision; §4.6.4 is
 unchanged.
+
+## D-142 · 2026-12-11 · Normative transport text aligned with D-140
+
+**Status.** Accepted 2026-12-11 (user authorization of normative deployment-requirement changes;
+no wire-format or implementation change).
+
+**Decision.**
+- `PROTOCOL.md` §6.1 no longer requires a secure channel for production connections. This version
+  defines one channel, plaintext TCP, for deployment on a trusted network isolated by its
+  operator. Its lack of confidentiality, authentication and integrity is stated normatively; it
+  MUST NOT be exposed to untrusted networks; it stays enabled by explicit configuration at both
+  ends and never selected automatically; default port 8091.
+- The secure-channel requirements are kept as the non-normative reference for a possible later
+  version (port 8090 reserved). The no-fallback and no-early-data rules apply to that channel if
+  it is defined.
+- Structural validation, bounds checking, memory safety, resource accounting and server-side
+  protections are unchanged; the channel relaxes no rule of §6.3–§11.
+- Superseded in part: D-042 (plaintext "only for isolated development"), D-043 (no client
+  outside an isolated network until a secure channel exists; the security milestone as a
+  release prerequisite). Their entries are kept and marked. D-040, D-041, D-051 and D-055 remain
+  the design record for a future secure channel.
+
+**Alternatives.** Keep the MUST and describe deployments as non-conforming (rejected: the
+normative text would contradict the accepted deployment model); remove the explicit opt-in at
+both ends (rejected: it is implemented, cheap and prevents accidental exposure; also a behaviour
+change not authorized here).

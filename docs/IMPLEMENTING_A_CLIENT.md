@@ -16,19 +16,21 @@ The server lays out the page and sends a flat list of objects. The client:
 It never lays out text and never runs page scripts.
 
 A native client is best structured as `docs/ARCHITECTURE.md` describes: the portable
-protocol library (`libsplitweb`), a secure transport layer, and a platform backend. This
+protocol library (`libsplitweb`), a transport layer, and a platform backend. This
 guide describes what the protocol part must do.
 
-A minimal client needs: a TCP socket, the secure channel (§6.1), a way to fill rectangles, draw text at given
+A minimal client needs: a TCP socket, the plaintext channel (§6.1), a way to fill rectangles, draw text at given
 character positions, and draw a pixel array, and enough memory for one document plus an
 image cache.
 
 ## 2. Connection and handshake (§6)
 
-1. Connect over TCP and establish the channel (§6.1). Production clients use the secure
-   channel (default port 8090). The development plaintext channel (default port 8091)
-   is for isolated testing and must be enabled explicitly. Never pass a byte to your
-   decoder before the channel has authenticated it, and never fall back to plaintext.
+1. Connect over TCP and establish the channel (§6.1). This version defines one channel, plaintext TCP
+   (default port 8091), for a trusted network isolated by its operator. It has no
+   confidentiality, authentication or integrity beyond TCP checksums; it must never be
+   exposed to untrusted networks, and it must be enabled explicitly, never selected
+   automatically. Port 8090 is reserved for a possible later secure channel. Validate every
+   received byte structurally before use.
    Let the user set the server's address and port (the defaults are only defaults, and
    several servers may run on different ports); this is the Splitweb server's endpoint,
    not a website's. Report connection failures with the endpoint and the reason

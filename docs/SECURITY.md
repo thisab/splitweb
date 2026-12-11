@@ -1,22 +1,23 @@
 # Transport security
 
-This document plans how Splitweb connections are protected. `PROTOCOL.md` §6.1 defines the
-boundary between the application protocol and the secure transport. Decisions are recorded
-in `DECISIONS.md` (D-040 to D-043, D-051, D-055). **Nothing here is implemented.** The cryptographic
-library and the final channel profile are chosen in the security evaluation milestone
-(`ROADMAP.md`). Until then, every build speaks the development plaintext transport only
-(§5) and must not be used outside an isolated test network.
+This document records the transport protection of Splitweb connections. `PROTOCOL.md` §6.1
+defines the channel of this version: plaintext TCP on a trusted network isolated by its
+operator (D-140, D-142). Decisions are recorded in `DECISIONS.md` (D-040 to D-043, D-051,
+D-055, D-140, D-142). **No secure channel is implemented**; §1 to §4 and §6 are the requirements
+and the plan for a possible later secure channel, kept as reference. Every build speaks the
+plaintext transport only (§5): it has no confidentiality, no authentication and no integrity
+beyond TCP checksums, and it must not be exposed to untrusted networks.
 
 **Deployment model (D-140, 2026-12-11).** The primary deployment environment is a trusted LAN,
 isolated by its operator. On such a network plaintext transport is acceptable and is not, by
 itself, a release blocker; the transport protection planned below (§3–§6) is a deferred
-investigation, not a mandatory commitment. Transport encryption cannot compensate for a
+investigation, not a mandatory commitment (D-043's release prerequisite is superseded). Transport encryption cannot compensate for a
 compromised legacy operating system: the client machine is an unpatched endpoint whatever the
 transport. Direct exposure to untrusted networks and the use of sensitive credentials through
 Splitweb are discouraged. Structural validation, bounds checking, memory safety, resource
-accounting and the server's protections are unchanged. The normative text of `PROTOCOL.md`
-§6.1 and the explicit plaintext opt-in at both ends (§5) are also unchanged until a separate
-protocol decision; the requirements below are kept as the reference for that investigation.
+accounting and the server's protections are unchanged. `PROTOCOL.md` §6.1 reflects this model
+since D-142 (2026-12-11); the explicit plaintext opt-in at both ends (§5) is unchanged. The
+requirements below are the reference for a possible later secure channel.
 
 ## 1. What must be protected
 
@@ -35,7 +36,9 @@ The server holds the user's browser profile, with cookies and logged-in sessions
 | unauthorized client | drives the server's browser with the user's cookies: full access to the user's accounts |
 | impersonated server | the client displays attacker content and sends the user's input to the attacker |
 
-## 2. Requirements
+## 2. Requirements of a future secure channel
+
+These are not requirements of current deployments, which use the plaintext transport (§5).
 
 1. **Authenticated encryption** of all application traffic in both directions, from the
    first byte of the preamble on.
@@ -148,10 +151,15 @@ checked against the official test vectors (§6.1).
 - **Rotation**: a new key can be added before the old one is revoked, so a client can be
   switched without downtime.
 
-## 5. Development plaintext transport
+## 5. Plaintext transport
 
-- Permitted only for **explicit, isolated development testing**: emulators with
-  user-mode networking, a test VLAN, loopback.
+- The channel of this version (`PROTOCOL.md` §6.1, D-142), for a **trusted network isolated by
+  its operator** (a private LAN, an emulator's user-mode network, a test VLAN, loopback). It has
+  no confidentiality, no authentication and no integrity beyond TCP checksums: anyone on the
+  path can read, alter or inject traffic, and any host that can reach the server can drive it.
+  It must never be exposed to untrusted networks, and sensitive credentials should not be
+  entered through it. The wording "development plaintext" in older text and in some program
+  output is historical.
 - It must be **enabled explicitly at both ends**:
   - on the server, by a command-line option that names the risk; it is not available
     from a configuration file default;
@@ -162,13 +170,15 @@ checked against the official test vectors (§6.1).
 - A server in plaintext mode binds to loopback unless an address is given explicitly, logs
   a warning at start and on every connection, and does not load a user browser profile
   with real accounts (a fresh profile per session).
-- Milestone 2.5 uses this mode only, on an isolated test network: an emulator's private
-  network, or the LAN segment of the physical test machine while it is isolated.
+- History: milestone 2.5 used this mode on an isolated test network (an emulator's private
+  network, or the LAN segment of the physical test machine while it was isolated), when it
+  was still restricted to development (D-042, superseded in part by D-140 and D-142).
 
 ## 6. Security evaluation milestone
 
-A dedicated milestone (`ROADMAP.md`, 2.6) decides the production transport before any
-client is used outside a test network. **It begins with a library and protocol survey**
+A dedicated milestone (`ROADMAP.md`, 2.6) was planned to decide the production transport before any
+client is used outside a test network (D-043). Under D-140 and D-142 it is a deferred
+investigation, not a release prerequisite. **It would begin with a library and protocol survey**
 (§6.1), and only then builds and measures the shortlisted candidates (§6.2). This
 document is a plan: no cryptographic code or library is integrated, and no security
 benchmark is run, before that milestone.

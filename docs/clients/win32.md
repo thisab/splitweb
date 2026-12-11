@@ -27,12 +27,13 @@ work with the fallback alone.
   decoding, the display tree and resource accounting are in `libsplitweb`. Encryption is
   in the secure transport layer, between Winsock and the library. The client never
   passes bytes to the library that the transport has not authenticated.
-- Transport: until the security evaluation is complete, only the development plaintext
-  channel exists (PROTOCOL.md §6.1, port 8091), behind the transport interface of D-086.
+- Transport: only the plaintext channel exists (PROTOCOL.md §6.1, D-142, port 8091), behind the transport interface of D-086.
   It is enabled by `transport=plaintext` in the INI file or in Settings, Connection (and
   by `--plaintext` on the server); there is no build option, and the window always says that the
-  channel is not encrypted. It is for an isolated development network only. The key
-  file and its handling are specified with the secure channel (`docs/SECURITY.md` §4).
+  channel is not encrypted. It has no confidentiality, authentication or integrity beyond TCP
+  checksums: use it on a trusted network isolated by its operator, never exposed to untrusted
+  networks, and avoid sensitive credentials. The key file and its handling are specified for a
+  possible later secure channel (`docs/SECURITY.md` §4).
 - No DLLs beyond those of a clean Windows 95 install. The OpenWatcom runtime is linked
   statically. The notice required by its license is in Help, About (from client 0.3-B; the
   0.3-M2 executable has none; since client 0.4-A it also carries the IJG acknowledgement
@@ -376,8 +377,8 @@ own HTTP and HTTPS ports, which the client never uses.
 
 | Transport | Default port | In this version |
 |---|---|---|
-| Secure channel (PROTOCOL.md §6.1, `docs/SECURITY.md`) | TCP **8090** (reserved) | not available; cannot be selected |
-| Development plaintext, **not encrypted** | TCP **8091** | available, selected explicitly |
+| Secure channel (not defined in this version; `docs/SECURITY.md`) | TCP **8090** (reserved) | not available; cannot be selected |
+| Plaintext, **not encrypted** | TCP **8091** | available, selected explicitly |
 
 The defaults are only defaults: client and server can each be given any port from 1 to
 65535, and **the client's port must be the one the server listens on**.
@@ -425,7 +426,7 @@ it is hidden.
 otherwise. Loopback is reachable from the same machine only: for a client on another
 machine, give `--host` an address of the server that the client can reach (a LAN
 address, never `0.0.0.0` on an untrusted network), and set the same address and port
-in the client. Use it on an isolated network only: nothing is encrypted. If the host's
+in the client. Use it on a trusted network isolated by its operator only: nothing is encrypted or authenticated. If the host's
 firewall blocks the port, allow that TCP port from the test machine's address only.
 Several servers can run at once on different ports; each client chooses one with its
 port. Client and server must speak the same protocol version (§6.2).

@@ -198,7 +198,9 @@ splits, and how the library's share is enforced, are in `docs/BENCHMARKS.md` and
 **Deployment model (D-140).** The primary deployment is a trusted LAN isolated by its operator,
 where plaintext transport is acceptable and not by itself a release blocker; the secure layer
 below is a deferred investigation, not a commitment. Structural validation, bounds checking and
-resource accounting of every received byte are unchanged whatever the transport.
+resource accounting of every received byte are unchanged whatever the transport. Since D-142
+(2026-12-11), `PROTOCOL.md` §6.1 defines plaintext TCP on such a network as the channel of this
+version, without confidentiality, authentication or integrity beyond TCP checksums.
 
 Defined in `SECURITY.md`. From the architecture's point of view it is a byte-stream filter
 with this interface:
@@ -209,7 +211,7 @@ with this interface:
 - plaintext is released only after its record has been authenticated, and only after the
   handshake has completed with mutual authentication;
 - implementations: the secure profile chosen by the security evaluation milestone, and a
-  **development plaintext** filter that passes bytes through, compiled in only on request
+  **plaintext** filter (the channel of this version) that passes bytes through, compiled in only on request
   and enabled only by explicit configuration (`SECURITY.md` §5).
 
 The transport may live in its own directory (`libsplitweb-transport/` or a vendored

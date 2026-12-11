@@ -12,7 +12,7 @@ documentation examples (`192.0.2.10` stands for the server machine's LAN address
 | What it serves | built-in test pages, workloads and downloads (`*.invalid` addresses); no internet access, no HTML, CSS or JavaScript | real websites over HTTP and HTTPS, rendered by Chromium |
 | Program | `tools/synthetic/server.py` | `server/browse.py` |
 | Dependencies | Python 3.11 or later, standard library only; run from a checkout of this repository (it imports `refclient/` and the workload generators) | Python 3.11 or later, the packages of `server/requirements.txt`, Playwright's Chromium headless shell, the Liberation fonts; on some Linux distributions a one-time AppArmor profile (section 5.2) |
-| Transport | development plaintext, **not encrypted**, enabled with `--plaintext` | the same, until the secure transport exists (milestone 2.6) |
+| Transport | plaintext TCP, **not encrypted or authenticated**, for a trusted network isolated by its operator; enabled with `--plaintext` | the same |
 | Default address and port | `127.0.0.1:8091` | `127.0.0.1:8091` |
 | Used for | milestone 2.5c development, automated tests and its manual acceptance | browsing real sites, from milestone 2 on |
 
@@ -20,8 +20,9 @@ Both servers share the protocol and session code (`server/swcore/`) and accept t
 common options. Run one of them per port. The scripts in `spikes/` (for example
 `spikes/extract.py`) are offline experiments, not servers.
 
-Port 8091 is the development plaintext transport's default; 8090 is reserved for the
-secure transport, which does not exist yet. Either side can use another port, and
+Port 8091 is the plaintext transport's default; 8090 is reserved for a possible later
+secure channel, which is not defined in this version (D-142). The servers' start-up lines
+still say "development plaintext channel (not encrypted)"; the wording is historical. Either side can use another port, and
 **the client's port must be the server's**. The Splitweb port has nothing to do with the
 ports of the websites the server visits.
 
@@ -44,8 +45,9 @@ Ctrl+C.
 python3 tools/synthetic/server.py --plaintext --host 192.0.2.10
 ```
 
-On Linux, `ip -4 addr` shows the machine's addresses. Use an isolated network only:
-nothing is encrypted or authenticated. If a firewall blocks the port, allow TCP 8091 from
+On Linux, `ip -4 addr` shows the machine's addresses. Use a trusted network isolated by
+its operator only: nothing is encrypted or authenticated, and there is no integrity beyond TCP
+checksums. If a firewall blocks the port, allow TCP 8091 from
 the client machine's address only. To check that it listens: `ss -ltn | grep 8091`.
 
 Useful options (`--help` lists them all; the server's docstring lists every page):
@@ -206,9 +208,10 @@ gen_net.py` scripts N1, NC, ND, NK, NP and others, described there).
 
 `server/browse.py` loads the address typed in the client in Chromium on the server
 machine, converts the page to the protocol's display objects and sends them to the
-client. It is a development service for an isolated network: nothing is encrypted or
-authenticated yet. Do not expose it to the internet, and do not use it for accounts,
-passwords or any sensitive data until the secure transport exists (milestone 2.6).
+client. It is meant for a trusted network isolated by its operator: nothing is encrypted or
+authenticated, and there is no integrity beyond TCP checksums (`PROTOCOL.md` §6.1, D-142).
+Never expose it to the internet or any untrusted network, and avoid accounts, passwords and
+other sensitive data.
 
 The steps are kept apart: 5.1 is done once per checkout, 5.2 once per machine by its
 administrator (and again after some upgrades), 5.3 and 5.4 every time, without

@@ -28,7 +28,9 @@
 #
 # The library is compiled with its own strict flags (-za); the backend needs
 # the OpenWatcom extensions of windows.h. -4r: 486 instruction set; -fpc: no
-# inline x87 (the client uses no floating point). The library is the active
+# inline x87: any floating point becomes OpenWatcom run-time calls. Project-owned code uses
+# none; the vendored libjpeg float IDCT is linked but not selected
+# (docs/d/D-UPSTREAM-REUSE.md section 5). The library is the active
 # protocol 0.4 one (C2f); the vendored zlib and libjpeg decoder subsets are
 # compiled unchanged with the library's codec flags (D-133).
 

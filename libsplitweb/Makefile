@@ -176,8 +176,9 @@ s390x-run: s390x
 	qemu-s390x $(B)/sw_test_s390x -q
 
 # OpenWatcom v2. -bt=nt: Win32; -4r: 486 instruction set and register calling
-# convention; -fpc: floating point (none in the library) through library calls,
-# never inline x87; -za: strict ANSI C; -wx -we: all warnings, as errors.
+# convention; -fpc: any floating point (none in project-owned code; the vendored
+# libjpeg float IDCT is linked but not selected, docs/d/D-UPSTREAM-REUSE.md
+# section 5) becomes OpenWatcom run-time calls, never inline x87; -za: strict ANSI C; -wx -we: all warnings, as errors.
 # Codec objects use the same flags without -wx -we. The 16-bit compiles are
 # historical portability evidence (D-133) and are built without codecs.
 OWCODEC = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
