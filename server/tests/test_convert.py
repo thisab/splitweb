@@ -72,14 +72,15 @@ class ConvertTest(unittest.TestCase):
         cls.alive = cls.browser.close()
         cls.srv.shutdown()
 
-    def convert(self, name, fmt=4, budget=None, cap=None):
+    def convert(self, name, fmt=4, limits=None, cap=None):
         from browsing.convert import Converter, capture
         from render import CLIENT_FACES
+        from swcore import imgenc as E
         b = self.browser
         if cap is None:
             b.page.goto(f"http://127.0.0.1:{self.port}/{name}", wait_until="load")
             cap, _ = capture(b.page, b.cdp)
-        conv = Converter(self.fonts, CLIENT_FACES, fmt, [], image_budget=budget)
+        conv = Converter(self.fonts, CLIENT_FACES, E.Policy(fmt, deflate=True, jpeg=True), limits)
         conv.prepare(cap, page=b.page, cdp=b.cdp)
         page, st = conv.to_page(cap, cap["url"])
         self.cap = cap
@@ -200,8 +201,9 @@ class ConvertTest(unittest.TestCase):
     def test_bitmaps(self):
         """Selective bitmap fallback (D-096) on the fidelity fixture: inline SVG drawn as
         a bitmap at its box, its text not converted, identical bitmaps shared, the
-        image budget applied from the top, never a page-sized bitmap."""
+        capture limits applied from the top (D-137 U6), never a page-sized bitmap."""
         from swcore.session import P
+        from swcore import imgenc as E, imgplan as G, imgsrc as S
         page, st, _ = self.convert("fidelity.html", fmt=2)
         kinds = st["bitmap_kinds"]
         self.assertGreaterEqual(kinds.get("svg", 0), 4, kinds)     # circle, diagram, the same icon twice
@@ -228,18 +230,34 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(a, b)                  # one image, drawn twice
         area = page.w * page.h
         self.assertTrue(all(o["dest"][2] * o["dest"][3] <= area / 2 for o in draws))
-        # a budget for a few bitmaps: the top ones are kept, the rest left out, counted
-        budget = 3000
-        page2, st2, _ = self.convert(None, fmt=2, budget=budget, cap=self.cap)
-        self.assertGreater(st2["bitmap_over_budget"], 0)
-        cost = sum(P.image_cost(w, h, 2) for w, h, _ in page2.images.values())
-        self.assertLessEqual(cost, budget)
-        # taken from the top; one that does not fit is skipped, smaller ones below may fit
-        kept = [o["dest"][1] for o in page2.objects if o["op"] == P.DRAW_IMAGE]
-        fits = [o["dest"][1] for o in draws
-                if P.image_cost(o["dest"][2] // 64, o["dest"][3] // 64, 2) <= budget]
-        self.assertTrue(kept)
-        self.assertEqual(min(kept), min(fits))
+        # every DRAW_IMAGE names an image of the page: a candidate (RAW size = S) or a reason
+        for o in draws:
+            im = page.images[o["image_id"]]
+            self.assertIsNotNone(im.candidate, o)
+            c = im.candidate
+            self.assertEqual((c.width * 64, c.height * 64), tuple(o["dest"][2:]))
+            self.assertEqual(c.size(E.RAW), E.decoded_size(c.width, c.height, E.RGB555))
+        # C2 (D-137 U6): with room for a few crops (16 x (A - R)), the top ones are captured
+        # in planner order, the others are CACHE_FULL without capture
+        room = 1200
+        lim = G.Limits(64, room + 100, 100, room, room + 100)
+        page2, st2, _ = self.convert(None, fmt=2, limits=lim, cap=self.cap)
+        made = [im for im in page2.images.values() if im.candidate is not None]
+        refused = [im for im in page2.images.values() if im.candidate is None]
+        self.assertTrue(made and refused)
+        self.assertEqual({im.reason for im in refused} - {G.TOO_LARGE}, {G.CACHE_FULL})
+        self.assertGreater(st2["not_captured"]["CACHE_FULL"], 0)
+        self.assertLessEqual(sum(c.s for c in (im.candidate for im in made)), S.C2_FACTOR * room)
+        self.assertLess(len(made), sum(1 for im in page.images.values() if im.candidate is not None))
+        # the CACHE_FULL ones still have their DRAW_IMAGE (a placeholder at send time)
+        keys = {o["image_id"] for o in page2.objects if o["op"] == P.DRAW_IMAGE}
+        self.assertTrue(all(im.key in keys for im in refused))
+        # C1: no room at all: nothing captured, every image TOO_LARGE
+        page3, st3, _ = self.convert(None, fmt=2, limits=G.Limits(1, 0, 0, 0, 0), cap=self.cap)
+        self.assertTrue(page3.images)
+        self.assertTrue(all(im.candidate is None and im.reason == G.TOO_LARGE
+                            for im in page3.images.values()))
+        self.assertEqual(st3.get("captures", 0), 0)
 
     def drift(self, page, chars):
         """Largest distance between a TEXT character's origin and Chromium's box of the
@@ -354,7 +372,8 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(2, [b[1] for r in rects for b in r["borders"]])  # dashed
         self.assertIn(3, [b[1] for r in rects for b in r["borders"]])  # dotted
         imgs = [o for o in page.objects if o["op"] == 0x0303]
-        sizes = sorted((page.images[o["image_id"]][0], page.images[o["image_id"]][1]) for o in imgs)
+        sizes = sorted((page.images[o["image_id"]].candidate.width,
+                        page.images[o["image_id"]].candidate.height) for o in imgs)
         self.assertEqual(sizes, [(20, 20), (24, 16), (48, 32)])     # masked icon, two <img>
         self.assertGreater(page.h, 1500 * 64)
         orders = [o["paint_order"] for o in page.objects]

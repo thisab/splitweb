@@ -2,13 +2,16 @@
 
 Usage:
   python3 tools/synthetic/check.py [--host 127.0.0.1] [--port 8091] [--format rgb555]
-         [--max-message N] [--image-cache N] [--document-budget N] [--viewport WxH]
-         [--no-sticky] [--no-stretch] [--faces 1,2,...]
+         [--max-message N] [--image-budget N] [--decode-reserve N] [--max-encoded N]
+         [--max-decoded N] [--max-images N] [--document-budget N] [--viewport WxH]
+         [--no-sticky] [--no-stretch] [--no-deflate] [--no-jpeg] [--no-masks] [--faces 1,2,...]
          [--no-downloads] [--no-scroll] [--credit N] [--max-size N] ACTION...
 
 Actions: go:URL, back, resize:WxH, click:X,Y[,LAYER] (document coordinates, pixels),
 ping:TOKEN, forward, reload, stop, wait:SECONDS (read what arrives
-meanwhile), and dl:URL[,MODE] which navigates to a download address and answers the offer:
+meanwhile), report:CODE,SUBJECT (a non-fatal CLIENT_ERROR; SUBJECT a number, "last" for
+the highest image id registered so far or "rev" for the last revision; it waits for nothing),
+and dl:URL[,MODE] which navigates to a download address and answers the offer:
 MODE accept (default; credit after every frame, as for data written), reject, ignore
 (leave the offer unanswered), cancel@N
 (cancel after N bytes), or stall@N (stop granting credit after N bytes, then cancel).
@@ -21,12 +24,15 @@ written with a leading "_" (_forward, for a message the server must ignore: foll
 ping or wait to see that nothing arrives). _dl starts a download without waiting for its
 end, so that documents can be requested while it runs; dlend then waits for that end.
 
-The client sends its preamble (protocol 0.3) and HELLO at once, without waiting for the
+The client sends its preamble (protocol 0.4) and HELLO at once, without waiting for the
 server's preamble (PROTOCOL.md 6.4). A refusal (status 1 or 2) is printed with its reason
 and ends the check with exit status 2.
 
 The server-to-client stream is checked as it arrives by the reference decoder against the
-declared capabilities (refclient/splitweb/protocol.py, StreamDecoder). Download data is
+declared capabilities (refclient/splitweb/protocol.py, StreamDecoder), including the image
+rules of PROTOCOL.md 9.4, 9.10 and 10.5 (U <= A - max(R, D), checked at each END_DOCUMENT).
+After each document a line "images:" lists what it registered, freed and drew as
+placeholders. Download data is
 also checked here (offsets, credit, totals, and the synthetic content byte for byte), its
 CRC-32 computed, and then discarded: memory does not depend on the length of a download.
 The first 30 problems are printed, and the exit status is 1 if there is any.
@@ -40,8 +46,9 @@ from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "refclient" / "v03"))
+sys.path.insert(0, str(ROOT / "refclient"))
 from splitweb import protocol as P  # noqa: E402
+from splitweb import images as IMG  # noqa: E402
 from splitweb.palette import standin_palette  # noqa: E402
 
 FMT = {"pal8": 1, "rgb555": 2, "rgb565": 3, "rgb888": 4}
@@ -74,7 +81,14 @@ def main():
     ap.add_argument("--port", type=int, default=8091)
     ap.add_argument("--format", choices=FMT, default="rgb555")
     ap.add_argument("--max-message", type=int, default=65536)
-    ap.add_argument("--image-cache", type=int, default=3 << 20)
+    ap.add_argument("--image-budget", type=int, default=3 << 20)
+    ap.add_argument("--decode-reserve", type=int, default=1 << 20)
+    ap.add_argument("--max-encoded", type=int, help="default: image budget - decode reserve")
+    ap.add_argument("--max-decoded", type=int, help="default: image budget")
+    ap.add_argument("--max-images", type=int, default=1024)
+    ap.add_argument("--no-deflate", action="store_true", help="do not offer IMAGE_DEFLATE")
+    ap.add_argument("--no-jpeg", action="store_true", help="do not offer IMAGE_JPEG")
+    ap.add_argument("--no-masks", action="store_true", help="do not offer MASKS and MASKS_2BPP")
     ap.add_argument("--document-budget", type=int, default=0)
     ap.add_argument("--viewport", default="640x400")
     ap.add_argument("--no-sticky", action="store_true")
@@ -90,12 +104,21 @@ def main():
     fmt = FMT[a.format]
     faces = [int(x) for x in a.faces.split(",") if x]
     feats = [f for f, off in ((P.F_STICKY, a.no_sticky), (P.F_STRETCH, a.no_stretch),
-                              (P.F_DOWNLOADS, a.no_downloads), (P.F_SCROLL, a.no_scroll)) if not off]
+                              (P.F_DOWNLOADS, a.no_downloads), (P.F_SCROLL, a.no_scroll),
+                              (P.F_MASKS, a.no_masks), (P.F_MASKS_2BPP, a.no_masks),
+                              (P.F_DEFLATE, a.no_deflate), (P.F_JPEG, a.no_jpeg)) if not off]
+    if a.max_encoded is None:
+        a.max_encoded = max(0, a.image_budget - a.decode_reserve)
+    if a.max_decoded is None:
+        a.max_decoded = a.image_budget
+    lim = {"max_message": a.max_message, "document_budget": a.document_budget,
+           "max_images": a.max_images, "image_budget": a.image_budget,
+           "decode_reserve": a.decode_reserve, "max_encoded": a.max_encoded,
+           "max_decoded": a.max_decoded}
     tl = [P.encode_tlv(P.T_VIEWPORT, {"width": vw, "height": vh}),
           P.encode_tlv(P.T_PIXEL_FORMATS, {"formats": [fmt]}),
           P.encode_tlv(P.T_CHARSETS, {"charsets": [1]}),
-          P.encode_tlv(P.T_LIMITS, {"max_message": a.max_message, "image_cache": a.image_cache,
-                                    "document_budget": a.document_budget})]
+          P.encode_tlv(P.T_LIMITS, lim)]
     if fmt == 1:
         tl.append(P.encode_tlv(P.T_PALETTE, {"colors": standin_palette()}))
     for f in faces:
@@ -135,7 +158,9 @@ def main():
     # Everything the server sends is decoded and checked as it arrives by the reference
     # (StreamDecoder); each frame is dropped once handled, so memory does not grow with the
     # length of the session or of a download.
-    sess = P.Session("s2c", preamble=True, max_message=a.max_message, image_cache=a.image_cache,
+    sess = P.Session("s2c", preamble=True, max_message=a.max_message, image_budget=a.image_budget,
+                     decode_reserve=a.decode_reserve, max_encoded=a.max_encoded,
+                     max_decoded=a.max_decoded, max_images=a.max_images,
                      document_budget=a.document_budget, palette=256,
                      faces={f: (True, {}) for f in faces}, viewport=(vw, vh), offered=feats)
     dec = P.StreamDecoder(sess)
@@ -143,6 +168,7 @@ def main():
     count = {"bytes": len(pre), "frames": 0, "problems": 0}
     shown = []
     revision = 0
+    images = {"registered": [], "freed": [], "placeholders": [], "highest": 0}
 
     def problem(text):
         count["problems"] += 1
@@ -245,7 +271,18 @@ def main():
                 continue
             if op == P.PING:
                 s.sendall(P.encode_frame({"op": P.PONG, "token": msg["token"]}))
+            if op == P.REGISTER_IMAGE:
+                images["registered"].append(f"{msg['image_id']}:{IMG.CODECS.get(msg['codec'], msg['codec'])}")
+                images["highest"] = max(images["highest"], msg["image_id"])
+            if op == P.FREE_IMAGE:
+                images["freed"].append(str(msg["image_id"]))
+            if op == P.IMAGE_PLACEHOLDER:
+                images["placeholders"].append(P.PLACEHOLDER_REASONS.get(msg["reason"], ("?",))[0])
             if op == P.BEGIN_DOCUMENT:
+                if images["registered"] or images["freed"]:
+                    print(f"  images: before the document: registered {' '.join(images['registered']) or '-'}; "
+                          f"freed {' '.join(images['freed']) or '-'}")
+                    images["registered"], images["freed"] = [], []
                 revision = msg["revision"]
                 print(f"  document {revision}: {msg['url'].decode()} {msg['width'] / 64:.0f}x"
                       f"{msg['height'] / 64:.0f} flags {msg['flags']} cost {msg['cost']}")
@@ -262,6 +299,13 @@ def main():
                     if P.SCROLL_TO in stop:
                         return op
             if op == P.END_DOCUMENT:
+                ph = {}
+                for r in images["placeholders"]:
+                    ph[r] = ph.get(r, 0) + 1
+                print(f"  images: registered {' '.join(images['registered']) or '-'}; freed "
+                      f"{' '.join(images['freed']) or '-'}; placeholders "
+                      f"{' '.join(f'{k}x{v}' for k, v in sorted(ph.items())) or '-'}")
+                images["registered"], images["freed"], images["placeholders"] = [], [], []
                 print(f"  position {dec.checker.position}")
             if op in (P.DOWNLOAD_OFFER, P.DOWNLOAD_DATA, P.DOWNLOAD_END):
                 on_download(op, msg)
@@ -320,6 +364,12 @@ def main():
                 continue
             elif kind == "dlend":
                 frames_until({P.DOWNLOAD_END, P.ERROR})
+                continue
+            elif kind == "report":
+                code, _, subj = arg.partition(",")
+                subj = images["highest"] if subj == "last" else revision if subj == "rev" else int(subj, 0)
+                s.sendall(P.encode_frame({"op": P.CLIENT_ERROR, "code": int(code), "fatal": 0,
+                                          "subject": subj, "message": b"scripted report"}))
                 continue
             elif kind == "ping":
                 s.sendall(P.encode_frame({"op": P.PING, "token": int(arg)}))

@@ -48,10 +48,13 @@ def overheads():
     from types import SimpleNamespace
     from swcore.session import P, Page
     from compare import protocol_bytes
-    a = SimpleNamespace(image_cache=3 << 20, format=2, width=640)
+    from PIL import Image
+    from swcore import imgenc as E, imgplan as G
+    a = SimpleNamespace(image_budget=3 << 20, decode_reserve=1 << 20, format=2, width=640)
+    raw = E.pixel_candidate(Image.new("RGB", (8, 8)), E.Policy(2))     # RAW only
 
     def page(n_img, n_draw):
-        imgs = {("i", k): (8, 8, bytes(stride(8, 16) * 8)) for k in range(n_img)}
+        imgs = {("i", k): G.ImageIn(("i", k), raw) for k in range(n_img)}
         objs = [{"op": P.DRAW_IMAGE, "image_id": ("i", k % max(n_img, 1)), "dest": (0, 0, 512, 512),
                  "clip": None, "header_flags": 0, "parent_id": 0, "object_id": k + 1, "paint_order": k}
                 for k in range(n_draw)]
@@ -153,7 +156,8 @@ def study(cap, meta, draw_bytes, draw_cost):
     from browsing.fonts import Fonts
     from render import CLIENT_FACES
     from swcore.session import P
-    conv = Converter(Fonts(), CLIENT_FACES, 4, [])          # RGB888: the original pixels
+    from swcore import imgenc as E
+    conv = Converter(Fonts(), CLIENT_FACES, E.Policy(4))    # RGB888: the original pixels
     conv.prepare(dict(cap))
     page, st = conv.to_page(dict(cap), cap["url"])
     draws = {}
@@ -162,7 +166,10 @@ def study(cap, meta, draw_bytes, draw_cost):
             draws[o["image_id"]] = draws.get(o["image_id"], 0) + 1
     res = {"url": cap["url"], "page_px": page.w // 64 * page.h // 64, "kinds": {}}
     glyphs = {}             # piece hash -> (w, h) for 2-bpp masks held once
-    for lid, (w, h, data) in conv.images.items():
+    for lid, im in conv.images.items():
+        if im.candidate is None:
+            continue
+        w, h, data = im.candidate.width, im.candidate.height, im.candidate.data(E.RAW)
         kind = conv.image_kinds.get(lid, "?")
         k = res["kinds"].setdefault(kind, {"images": 0, "draws": 0, "px": 0, "rgb555": 0, "rgb555_z": 0,
                                            "rgb555_err": 0.0, "two_tone": 0, "two_tone_px": 0,

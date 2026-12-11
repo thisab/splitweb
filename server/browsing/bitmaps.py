@@ -6,18 +6,24 @@ Chromium's screenshot of the page, at the element's box: same position and size,
 ancestors' clip applied, in the element's paint order. Everything else stays native.
 
 During conversion the converter only *asks* for bitmaps (request()); resolve() then
-chooses which ones are made:
+captures the ones that may be captured and turns them into images of the session
+(protocol 0.4, C2g g3):
 - the protocol has no transparency: a crop holds what Chromium painted in that box,
   background included, so it is exact where it is placed;
-- identical crops (same size and pixels, in the client's pixel format) are one image,
-  drawn as many times as needed, and charged once;
-- the client's image cache (LIMITS image_cache, PROTOCOL.md 10.5) bounds the total:
-  requests are taken from the top of the page down, so what the reader sees first is
-  kept, and the rest is left out and counted (the session's own cache accounting,
-  swcore build(), still applies when sending);
-- a single image larger than the whole budget is left out.
-- glyphs (characters without a windows-1252 form, checkpoint 3.3) are taken first,
-  within GLYPH_SHARE of the budget: they are small and part of the text.
+- requests are taken in planner order (IMAGES.md §11.5): glyphs first (characters without
+  a windows-1252 form, D-098), then from the top of the page down, then left to right;
+- the capture limits of D-137 U6 (swcore.imgsrc.CaptureLimits) decide which boxes are
+  captured at all: none when the client has no room (C1, TOO_LARGE), none past 16 times
+  its room (C2, CACHE_FULL) or past 8 Mpx per document (C3, UNAVAILABLE); a box no form of
+  which could be eligible is TOO_LARGE without capture;
+- each crop is keyed by its content (D-137 U8: size and SHA-256 of its 8-bit RGB pixels):
+  identical crops are one image, drawn as many times as needed;
+- its candidate forms (RAW, DEFLATE, JPEG; swcore.imgenc) are encoded once per content in
+  the session's candidate store (D-137 U7), in this (worker) thread, one crop at a time;
+- every request gets its DRAW_IMAGE, whose image_id is the image's key in Page.images (an
+  imgplan.ImageIn): the session's planner decides at send time what is registered and what
+  becomes IMAGE_PLACEHOLDER (glyphs within GLYPH_SHARE, D-137 U5). A box that could not be
+  captured is UNAVAILABLE; for a glyph the converter writes "?" instead.
 
 Never the whole page: requests are element boxes, and a request covering most of a
 large page area is refused (MAX_PAGE_SHARE).
@@ -28,9 +34,11 @@ The pixels come from a source, asked once for all the boxes in resolve():
   merged when they are close (checkpoint 3.2): the page area without bitmaps is never
   captured.
 """
-import hashlib
 import io
 import time
+
+from swcore import imgplan as G
+from swcore.imgsrc import CaptureLimits, pixel_key
 
 MAX_DIM = 65535             # protocol limit of an image side
 MAX_PAGE_SHARE = 0.5        # a bitmap never covers more than half the page's area
@@ -40,9 +48,9 @@ MAX_PAGE_SHARE = 0.5        # a bitmap never covers more than half the page's ar
 # them is smaller than that, measured in pixels at the band's width.
 BAND_MERGE_PX = 1_000_000
 # Glyphs (checkpoint 3.3, D-098): characters inside text, small, and part of what the
-# text says ("P \u2260 NP"): they are chosen before the other bitmaps, within this share
-# of the budget, so that a page full of images further up does not turn them into "?".
-GLYPH_SHARE = 0.125
+# text says ("P \u2260 NP"): they are planned before the other bitmaps, within
+# imgplan.GLYPH_SHARE (1/8) of the room, so that a page full of images further up does not
+# turn them into placeholders (D-137 U5).
 BAND_MAX_HEIGHT = 8192      # px: bounds one capture's decoded size (8192 x 640 x 3 = 15 MB)
 
 
@@ -119,18 +127,19 @@ class BandSource:
 
 
 class Bitmaps:
-    def __init__(self, source, fmt, palette, budget=None, page_area=None):
-        self.source, self.fmt, self.palette = source, fmt, palette
-        self.budget, self.page_area = budget, page_area
-        self.requests = []          # (top, seq, kind, box, target)
-        self.images = {}            # id -> (w, h, data)
-        self.kinds = {}             # id -> kind of the first request that made it
-        self.stats = {"bitmaps": 0, "bitmap_kinds": {}, "bitmap_reused": 0,
-                      "bitmap_over_budget": 0, "bitmap_refused": 0, "bitmap_bytes": 0}
+    def __init__(self, source, policy, limits, store, page_area=None):
+        self.source, self.policy, self.limits, self.store = source, policy, limits, store
+        self.page_area = page_area
+        self.requests = []          # (top, left, seq, kind, box, target)
+        self.images = {}            # key -> imgplan.ImageIn, in planner order
+        self.kinds = {}             # key -> kind of the first request that made it
+        self.stats = {"bitmaps": 0, "bitmap_kinds": {}, "bitmap_reused": 0, "bitmap_refused": 0,
+                      "bitmap_bytes": 0, "not_captured": {}, "capture_failed": 0}
 
     def request(self, kind, x, y, w, h, clip, target):
-        """Asks for the page's pixels of box (x, y, w, h) px, cut by clip. target
-        receives the DRAW_IMAGE object, or None, at resolve()."""
+        """Asks for the page's pixels of box (x, y, w, h) px, cut by clip. target receives
+        the DRAW_IMAGE object at resolve(), or None for a glyph that could not be captured.
+        False: no image is made for it (no source, an empty box, MAX_PAGE_SHARE)."""
         if self.source is None:
             return False
         box = self.pixel_box(x, y, w, h, clip)
@@ -140,7 +149,7 @@ class Bitmaps:
         if self.page_area and (x1 - x0) * (y1 - y0) > MAX_PAGE_SHARE * self.page_area:
             self.stats["bitmap_refused"] += 1
             return False
-        self.requests.append((y0, len(self.requests), kind, box, target))
+        self.requests.append((y0, x0, len(self.requests), kind, box, target))
         return True
 
     def pixel_box(self, x, y, w, h, clip):
@@ -156,42 +165,61 @@ class Bitmaps:
         return x0, y0, x1, y1
 
     def resolve(self):
-        """Makes the bitmaps, top of the page first, within the budget; calls each
-        request's target with its DRAW_IMAGE object or None."""
-        from .convert import P, pack
-        used = glyph_used = 0
+        """Captures and encodes the admitted boxes in planner order and calls each request's
+        target; returns {key: imgplan.ImageIn} in planner order."""
+        from .convert import P
         st = self.stats
-        reqs = sorted(self.requests, key=lambda r: (r[2] != "glyph", r[0], r[1]))
-        pixels = self.source.grab({r[3] for r in reqs}) if reqs else {}
-        for _, _, kind, box, target in reqs:
-            x0, y0, x1, y1 = box
-            w, h = x1 - x0, y1 - y0
-            if box not in pixels:
-                target(None)
+        reqs = sorted(self.requests, key=lambda r: (r[3] != "glyph", r[0], r[1], r[2]))
+        limits = CaptureLimits(self.limits, self.policy.fmt)
+        reason, order = {}, []
+        for _, _, _, kind, box, _ in reqs:
+            if box not in reason:
+                reason[box] = limits.admit(box, box[2] - box[0], box[3] - box[1])
+                order.append(box)
+        boxes = [b for b in order if reason[b] is None]
+        pixels = self.source.grab(set(boxes)) if boxes else {}
+        made = {}                   # box -> content key
+        for b in boxes:             # one crop at a time, in planner order (D-137 U7)
+            img = pixels.pop(b, None)
+            if img is None:
                 continue
-            data = pack(pixels[box], self.fmt, self.palette)
-            # The id names the content: the session's image cache, keyed by page and id,
-            # then reuses an image the client already holds (a resize or a reload of the
-            # same page) instead of sending it again.
-            lid = (w, h, hashlib.sha1(data).hexdigest()[:20])
-            if lid in self.images:
-                st["bitmap_reused"] += 1
+            key = pixel_key(img)
+            made[b] = key
+            if key not in self.images:
+                c = self.store.pixel(key, img)
+                self.images[key] = G.ImageIn(key, c)
+                st["bitmap_bytes"] += c.stored_bytes
+            del img
+        for _, _, _, kind, box, target in reqs:
+            x0, y0, x1, y1 = box
+            glyph = kind == "glyph"
+            key = made.get(box)
+            if key is None:
+                why = reason[box]
+                if why is None:                     # captured nothing: the source failed
+                    st["capture_failed"] += 1
+                    if glyph:
+                        target(None)                # "?" in the text (D-137 U5)
+                        continue
+                    why = G.UNAVAILABLE
+                name = G.REASONS[why]
+                st["not_captured"][name] = st["not_captured"].get(name, 0) + 1
+                key = ("box", why) + box
+                if key not in self.images:
+                    self.images[key] = G.ImageIn(key, None, glyph, why)
             else:
-                cost = P().image_cost(w, h, self.fmt)       # PROTOCOL.md 4.3
-                glyph = kind == "glyph"
-                if self.budget is not None and (used + cost > self.budget or glyph and
-                                                glyph_used + cost > GLYPH_SHARE * self.budget):
-                    st["bitmap_over_budget"] += 1
-                    target(None)
-                    continue
-                used += cost
-                glyph_used += cost if glyph else 0
-                self.images[lid] = (w, h, data)
-                self.kinds[lid] = kind
-                st["bitmap_bytes"] += len(data)
-            st["bitmaps"] += 1
-            st["bitmap_kinds"][kind] = st["bitmap_kinds"].get(kind, 0) + 1
-            target({"op": P().DRAW_IMAGE, "image_id": lid, "dest": (x0 * 64, y0 * 64, w * 64, h * 64)})
-        st["images"] = len(self.images)
+                im = self.images[key]
+                if self.kinds.get(key) is None:
+                    self.kinds[key] = kind
+                else:
+                    st["bitmap_reused"] += 1
+                if glyph:
+                    im.glyph = True
+                st["bitmaps"] += 1
+                st["bitmap_kinds"][kind] = st["bitmap_kinds"].get(kind, 0) + 1
+            target({"op": P().DRAW_IMAGE, "image_id": key, "dest": (x0 * 64, y0 * 64, (x1 - x0) * 64,
+                                                                    (y1 - y0) * 64)})
+        st["images"] = sum(1 for im in self.images.values() if im.candidate is not None)
+        st["capture_limits"] = limits.stats
         st.update(self.source.stats if self.source else {})
         return self.images

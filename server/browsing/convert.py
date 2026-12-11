@@ -14,7 +14,7 @@ Objects produced:
   advances from the Liberation font files under the fxpos model (M2 text validation);
 - DRAW_IMAGE for <img>, <svg>, <canvas> and <video> boxes, and for small masked icons
   and single lines of text in fonts the mapping left alone (icon fonts), cropped from the screenshot by the selective bitmap fallback
-  (browsing/bitmaps.py, D-096), within the client's image cache. The descendants of a
+  (browsing/bitmaps.py, D-096), within the capture limits of D-137 U6. The descendants of a
   replaced element (the shapes and <text> of an inline SVG) are not converted.
 Overflow clipping of ancestors becomes the object's clip rectangle; elements made
 invisible by visibility or opacity 0 are skipped. Partially transparent colors are
@@ -372,11 +372,14 @@ def fragment_targets(names, attrs, strings, layout_of, bounds):
 
 
 class Converter:
-    def __init__(self, fonts, face_info, fmt, palette, image_budget=None):
-        """image_budget: bytes of image cost (PROTOCOL.md 4.3) the bitmaps of one page may
-        use, normally the client's image cache; None: no limit."""
-        self.fonts, self.face_info, self.fmt, self.palette = fonts, face_info, fmt, palette
-        self.image_budget = image_budget
+    def __init__(self, fonts, face_info, policy, limits=None, store=None):
+        """policy: the session's imgenc.Policy (format, palette, enabled codecs); limits: its
+        imgplan.Limits, which decide the capture limits (D-137 U6), None for none (tools);
+        store: the session's imgsrc.CandidateStore (D-137 U7), a private one when None."""
+        from swcore.imgsrc import CandidateStore
+        self.fonts, self.face_info, self.policy, self.limits = fonts, face_info, policy, limits
+        self.fmt, self.palette = policy.fmt, policy.palette
+        self.store = store if store is not None else CandidateStore(policy, limits)
 
     def to_page(self, cap, announced):
         """(Page, statistics) for a capture."""
@@ -448,7 +451,7 @@ class Converter:
         self.memo = {}
         doc_w, doc_h = doc.get("contentWidth", 0), doc.get("contentHeight", 0)
         from .bitmaps import Bitmaps
-        bm = Bitmaps(self.source, self.fmt, self.palette, self.image_budget,
+        bm = Bitmaps(self.source, self.policy, self.limits, self.store,
                      page_area=max(1.0, doc_w * doc_h))
         replaced_memo = {}          # node -> the node or one of its ancestors is replaced
 

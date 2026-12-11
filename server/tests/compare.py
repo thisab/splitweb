@@ -117,28 +117,41 @@ def shot(page, crop):
 
 def emulated_session(a):
     """A session state as for a fresh Win32 client (swcore build(): document budget,
-    image cache, fonts), to measure what documents cost on the wire. Its cache persists
-    between documents, as in a real session."""
-    from collections import OrderedDict
+    image limits and planner, fonts), to measure what documents cost on the wire. Its image
+    table persists between documents, as in a real session."""
+    from types import SimpleNamespace
     from swcore.session import P, Session
+    from swcore import imgplan as G
     s = Session.__new__(Session)
-    s.features, s.faces = [P.F_STICKY], set(range(1, 13))
-    s.budget, s.image_cache, s.fmt = 838860, a.image_cache, a.format
-    s.cache, s.used, s.next_image, s.fonts, s.revision = OrderedDict(), 0, 1, {}, 0
-    s.cmax, s.vw = 65536, a.width
+    s.features, s.faces = [P.F_STICKY, P.F_DEFLATE, P.F_JPEG], set(range(1, 13))
+    s.budget, s.fmt = 838860, a.format
+    s.limits = limits_of(a)
+    s.planner, s.fonts, s.revision = G.Planner(s.limits), {}, 0
+    s.cmax, s.vw, s.a = 65536, a.width, SimpleNamespace(log_images=False)
     return s
+
+
+def limits_of(a):
+    from swcore import imgplan as G
+    return G.Limits(1024, a.image_budget, a.decode_reserve, a.image_budget - a.decode_reserve,
+                    a.image_budget)
+
+
+def policy_of(a):
+    from swcore import imgenc as E
+    return E.Policy(a.format, deflate=True, jpeg=True)
 
 
 def protocol_bytes(page, a, s=None):
     """Bytes and counts of page sent in session state s (a fresh one by default)."""
     from swcore.session import P, Session
     s = s or emulated_session(a)
-    reused = sum(1 for k in {(page.url, o["image_id"]) for o in page.objects if o["op"] == P.DRAW_IMAGE}
-                 if k in s.cache)
+    reused = sum(1 for k in {o["image_id"] for o in page.objects if o["op"] == P.DRAW_IMAGE}
+                 if k in s.planner.bound)
     frames, objs, st = Session.build(s, page, page.url)
     images = sum(len(f) for f in frames if int.from_bytes(f[4:6], "little") in (P.REGISTER_IMAGE, P.IMAGE_DATA))
     return {"bytes": sum(len(f) for f in frames), "image_bytes": images, "objects": len(objs),
-            "document_cost": sum(P.document_cost(o) for o in objs), "image_cache_used": s.used,
+            "document_cost": sum(P.document_cost(o) for o in objs), "image_budget_used": s.planner.used(),
             "images_already_held": reused, **st}
 
 
@@ -174,7 +187,7 @@ def extract(b, a, fonts, mode):
     t0 = time.monotonic()
     cap, tm = capture(b.page, b.cdp, full_shot=(mode == "full"))
     t1 = time.monotonic()
-    conv = Converter(fonts, CLIENT_FACES, a.format, [], image_budget=a.image_cache)
+    conv = Converter(fonts, CLIENT_FACES, policy_of(a), limits_of(a))
     # the page also serves the character measurements (D-098); the pixels come from
     # the full screenshot in "full" mode
     conv.prepare(cap, page=b.page, cdp=b.cdp)
@@ -231,8 +244,10 @@ def main():
     ap.add_argument("--resize", default=None, metavar="WxH")
     ap.add_argument("--format", type=int, default=2,
                     help="pixel format of the bitmaps (PROTOCOL.md 4.1; default 2, RGB555, the Win32 client's)")
-    ap.add_argument("--image-cache", type=int, default=3 * 1024 * 1024,
-                    help="the client's image cache in bytes, the bitmap budget (default 3 MiB, the Win32 client's)")
+    ap.add_argument("--image-budget", type=int, default=3 * 1024 * 1024,
+                    help="the client's image budget A in bytes (default 3 MiB)")
+    ap.add_argument("--decode-reserve", type=int, default=1024 * 1024,
+                    help="the client's decode reserve R in bytes (default 1 MiB)")
     ap.add_argument("--save-capture", action="store_true",
                     help="also write NN-capture.pkl (with mode full: for converting it again offline)")
     ap.add_argument("--modes", default="bands",
@@ -286,7 +301,7 @@ def main():
                 cap, page, st, tm = extract(b, a, fonts, mode)
                 runs[mode] = (cap, page)
                 rec[mode] = {"timing": tm, "bitmaps": st["bitmaps"], "kinds": st["bitmap_kinds"],
-                             "reused": st["bitmap_reused"], "over_budget": st["bitmap_over_budget"],
+                             "reused": st["bitmap_reused"], "not_captured": st["not_captured"],
                              "protocol": protocol_bytes(page, a)}
             if len(runs) > 1:
                 pages = [p for _, p in runs.values()]

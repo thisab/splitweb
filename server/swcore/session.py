@@ -6,8 +6,15 @@ A server subclasses Session and provides pages: resolve() maps an address the cl
 typed to a history entry, page() builds the Page of an entry, and the download hooks
 provide files. Everything on the wire (handshake, keepalive, history, BACK, FORWARD,
 RELOAD, STOP, CLICK hit-testing, downloads with credit, and the adaptation of a Page to
-the client's faces, pixel format, palette, image cache, max_message and
+the client's faces, pixel format, palette, image limits, max_message and
 document_budget) is here, once. No Chromium import: the synthetic server runs without it.
+
+Protocol 0.4 (C2g g3). Images: a Page carries its images as `imgplan.ImageIn` (content key,
+candidate forms from `imgenc`, glyph flag, or the placeholder reason of an image that was not
+captured); build() hands them to the session's `imgplan.Planner` in planner order and emits its
+decisions in the order of docs/c2/C2G-SERVER-MIGRATION.md §3.3: frees allowed before the
+document, BEGIN_DOCUMENT, frees and registrations, fonts, records (IMAGE_PLACEHOLDER in place of
+each pixel image not sent), SCROLL_TO, END_DOCUMENT, then the frees its end allows.
 """
 import select
 import socket
@@ -18,23 +25,28 @@ import threading
 import time
 import traceback
 import zlib
-from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit, urlunsplit
 
+from . import imgenc as E
+from . import imgplan as G
+from .ref04 import P
+
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "refclient" / "v03"))
-from splitweb import protocol as P  # noqa: E402
 
 SERVER_MAX_MESSAGE = 65536
 CHARSET = 1                                  # windows-1252
 FORMATS = {P.PAL8: "pal8", P.RGB555: "rgb555", P.RGB565: "rgb565", P.RGB888: "rgb888"}
-# The features this server implements and enables when offered (5.9, 5.10). The navigation
-# controls need no feature; the masks are specified, not implemented.
-FEATURES = {P.F_STICKY, P.F_STRETCH, P.F_DOWNLOADS, P.F_SCROLL}
+# The features a server implements and enables when offered (5.9, 5.10): the navigation
+# controls need no feature; the image codecs (11, 12) are always implemented (JPEG can be
+# disabled with --no-jpeg, D-137 U9); masks (9, 10) only where a server makes them (the
+# synthetic server; Session.FEATURES).
+FEATURES = {P.F_STICKY, P.F_STRETCH, P.F_DOWNLOADS, P.F_SCROLL, P.F_DEFLATE, P.F_JPEG}
 DL_CHUNK = 8192
 U32_MAX = 0xFFFFFFFF
-DOC_OPS = {P.RECT, P.TEXT, P.DRAW_IMAGE, P.INTERACTIVE_REGION, P.LAYER}
+DOC_OPS = {P.RECT, P.TEXT, P.DRAW_IMAGE, P.INTERACTIVE_REGION, P.LAYER, P.DRAW_MASK,
+           P.IMAGE_PLACEHOLDER}
+REPORT_LOG_MAX = 256        # distinct (code, subject) CLIENT_ERRORs logged per session
 log_lock = threading.Lock()
 
 
@@ -51,7 +63,7 @@ class Page:
     def __init__(self, url, title, w, h, bg, fonts, images, objects, anchors=None):
         self.url, self.title, self.w, self.h, self.bg = url, title, w, h, bg
         self.fonts = fonts      # local id -> (face, size fx, strike, decoration)
-        self.images = images    # local id -> (width, height, data in the page's format)
+        self.images = images    # image key (DRAW_IMAGE/DRAW_MASK image_id) -> imgplan.ImageIn
         self.objects = objects  # object dicts in paint order, local ids
         self.anchors = anchors or {}    # fragment name -> (x, y) fx of its target (D-115)
 
@@ -128,6 +140,7 @@ class Session:
     """One client connection. Subclasses provide the pages (the hooks below)."""
 
     PEER_NAME = b"splitweb-server"
+    FEATURES = FEATURES
 
     # ----------------------------------------------------------- hooks
     def resolve(self, typed):
@@ -176,9 +189,9 @@ class Session:
         self.last_recv = self.last_send = time.monotonic()
         self.revision = 0
         self.fonts = {}                 # (face, size, strike, decoration) -> session font id
-        self.cache = OrderedDict()      # (page url, local image id) -> (session id, cost)
-        self.used = 0
-        self.next_image = 1
+        self.planner = None             # imgplan.Planner, from HELLO
+        self.reported = set()           # (code, subject) of the CLIENT_ERRORs logged
+        self.reports_quiet = 0
         self.history, self.at = [], -1
         self.sent = None                # (revision, objects sent) of the last document
         self.shown = -1                 # history entry of the last document sent
@@ -305,8 +318,10 @@ class Session:
         # TLV, capability-value and feature rules (5.1, 5.9, 5.10), as the reference checks them
         problems = []
         P.StreamChecker(P.Session("c2s")).on_hello(None, msg, problems)
-        # a missing capability is UNSUPPORTED_CAPABILITY (6.4), reported below
-        problems = [x for x in problems if not x.startswith("required TLV")
+        # a missing capability, and LIMITS values that break the relations of 5.6, are
+        # UNSUPPORTED_CAPABILITY (6.4), reported below
+        unsupported = [x for x in problems if x.endswith("the server answers UNSUPPORTED_CAPABILITY")]
+        problems = [x for x in problems if not x.startswith("required TLV") and x not in unsupported
                     and x != "PIXEL_FORMATS lists PAL8 but PALETTE is missing"]
         if problems:
             self.error(1, 1, P.HELLO, "; ".join(problems))
@@ -328,20 +343,36 @@ class Session:
         if self.fmt == P.PAL8 and not self.palette:
             self.error(3, 1, 0, "PAL8 without PALETTE")
         lim = caps[P.T_LIMITS][0]
-        self.cmax, self.image_cache, self.budget = lim["max_message"], lim["image_cache"], lim["document_budget"]
+        if unsupported:
+            self.error(3, 1, 0, "; ".join(unsupported))
+        try:
+            self.limits = G.Limits(lim["max_images"], lim["image_budget"], lim["decode_reserve"],
+                                   lim["max_encoded"], lim["max_decoded"])
+        except G.InvalidLimits as e:
+            self.error(3, 1, 0, f"LIMITS: {e}")
+        self.cmax, self.budget = lim["max_message"], lim["document_budget"]
         vp = caps[P.T_VIEWPORT][0]
         self.vw, self.vh = vp["width"], vp["height"]
         self.faces = {f["face_id"] for f in caps.get(P.T_FONT, []) if f["charset"] == CHARSET}
         self.face_info = {f["face_id"]: (f["family"].decode("ascii", "replace"), f["style"])
                           for f in caps.get(P.T_FONT, []) if f["charset"] == CHARSET}
         offered = set(caps[P.T_FEATURES][0]["features"]) if P.T_FEATURES in caps else set()
-        self.features = sorted(offered & FEATURES)      # 5.10: only implemented features
+        implemented = set(self.FEATURES) - ({P.F_JPEG} if getattr(self.a, "no_jpeg", False) else set())
+        self.features = sorted(offered & implemented)    # 5.10: only implemented features
+        # the encoding policy (IMAGES.md §11) and the image table (§10.5) of the session
+        self.policy = E.Policy(self.fmt, tuple(self.palette) if self.fmt == P.PAL8 else (),
+                               deflate=P.F_DEFLATE in self.features, jpeg=P.F_JPEG in self.features)
+        self.planner = G.Planner(self.limits, start_id=getattr(self.a, "first_image_id", 1))
         self.ping = self.a.ping_interval
         peer = caps.get(P.T_PEER_INFO, [{"name": b"?", "platform": b"?"}])[0]
         log(self.sid, f"protocol {P.VERSION[0]}.{P.VERSION[1]}; HELLO from {peer['name'].decode('ascii', 'replace')} "
                       f"({peer['platform'].decode('ascii', 'replace')}): viewport {self.vw}x{self.vh}, "
-                      f"format {FORMATS[self.fmt]}, max_message {self.cmax}, image_cache {self.image_cache}, "
-                      f"document_budget {self.budget}, faces {sorted(self.faces)}, features {self.features}")
+                      f"format {FORMATS[self.fmt]}, max_message {self.cmax}, image_budget "
+                      f"{self.limits.image_budget}, decode_reserve {self.limits.decode_reserve}, max_encoded "
+                      f"{self.limits.max_encoded}, max_decoded {self.limits.max_decoded}, max_images "
+                      f"{self.limits.max_images}, document_budget {self.budget}, faces {sorted(self.faces)}, "
+                      f"features {self.features}"
+                      + (" (JPEG provisional, D-137 U9)" if P.F_JPEG in self.features else ""))
         tl = [P.encode_tlv(P.T_FEATURES, {"features": self.features}),
               P.encode_tlv(P.T_PEER_INFO, {"name": self.PEER_NAME, "platform": b"python"})]
         self.send(self.frame({"op": P.HELLO_ACK, "session_id": self.sid, "max_message": SERVER_MAX_MESSAGE,
@@ -356,15 +387,32 @@ class Session:
         pass
 
     def on_client_error(self, msg):
+        """Client reports (C2g plan §3.4; D-137 U3, U15). Each (code, subject) is logged once,
+        at most REPORT_LOG_MAX of them per session."""
         code, subj = msg["code"], msg["subject"]
-        log(self.sid, f"CLIENT_ERROR {code} subject {subj}: {msg['message'].decode('ascii', 'replace')}")
-        if code in (8, 11):     # the image is not registered on the client
-            for k, (iid, c) in list(self.cache.items()):
-                if iid == subj:
-                    del self.cache[k]
-                    self.used -= c
-        if code == 11 and self.budget:
-            self.budget //= 2       # 9.8: half the budget for the rest of the session
+        if (code, subj) not in self.reported and len(self.reported) < REPORT_LOG_MAX:
+            self.reported.add((code, subj))
+            log(self.sid, f"CLIENT_ERROR {code} {P.ERROR_CODES.get(code, ('?',))[0]} subject {subj}: "
+                          f"{msg['message'].decode('ascii', 'replace')[:200]}")
+        else:
+            self.reports_quiet += 1
+        pl = self.planner
+        frees = []
+        if code == 8:               # CACHE_OVERFLOW: the registration was refused
+            if pl.cache_overflow(subj):
+                log(self.sid, f"warning: image {subj} refused by the client (CACHE_OVERFLOW); "
+                              f"U is now {pl.used()}")
+        elif code == 11:            # OUT_OF_MEMORY: an image id or a revision (U3)
+            image, revision, frees = pl.out_of_memory(subj)
+            if revision and self.budget:
+                self.budget = max(1, self.budget // 2)  # 9.8: half the budget from now on
+                log(self.sid, f"document_budget halved to {self.budget}")
+        elif code == 12:            # DECODE_FAILED (9.4.3, U15)
+            frees = pl.decode_failed(subj)
+        elif code == 13:            # DECODE_NO_MEMORY: counted only
+            pl.decode_no_memory(subj)
+        for a in frees:
+            self.send(self.frame({"op": P.FREE_IMAGE, "image_id": a[1]}))
         if P.ERROR_CODES.get(code, ("", "", False))[2]:
             raise Closed("fatal CLIENT_ERROR")
 
@@ -623,7 +671,8 @@ class Session:
                       f"{st}, {int((time.monotonic() - t0) * 1000)} ms")
 
     def build(self, page, announced):
-        st = {"registered": 0, "freed": 0, "omitted": 0, "dropped": 0, "truncated": False}
+        st = {"registered": 0, "reused": 0, "freed": 0, "placeholders": {}, "encoded": {},
+              "masks_dropped": 0, "dropped": 0, "truncated": False}
         objs = [dict(o) for o in page.objects]
         # features and faces
         sticky = {o["object_id"] for o in objs if o["op"] == P.LAYER and o["mode"] == 2}
@@ -634,17 +683,23 @@ class Session:
                     o["parent_id"] = 0
         keep = []
         for o in objs:
-            if o["op"] == P.TEXT and page.fonts[o["font_id"]][0] not in self.faces:
+            op = o["op"]
+            if op == P.TEXT and page.fonts[o["font_id"]][0] not in self.faces:
                 st["dropped"] += 1
                 continue
-            if o["op"] == P.DRAW_IMAGE and P.F_STRETCH not in self.features:
-                w, h, _ = page.images[o["image_id"]]
-                if o["dest"][2] != w * 64 or o["dest"][3] != h * 64:
-                    st["dropped"] += 1
-                    continue
+            im = page.images.get(o["image_id"]) if op in (P.DRAW_IMAGE, P.DRAW_MASK) else None
+            c = im.candidate if im is not None else None
+            if op == P.DRAW_MASK and (c is None or P.MASK_FEATURE.get(c.fmt) not in self.features):
+                st["masks_dropped"] += 1     # 9.9.2: a mask not sent is not drawn
+                continue
+            if op == P.DRAW_IMAGE and P.F_STRETCH not in self.features and c is not None \
+                    and (o["dest"][2] != c.width * 64 or o["dest"][3] != c.height * 64):
+                # the client cannot scale it: never omitted silently (9.10.1)
+                o = placeholder(o, G.UNAVAILABLE)
             keep.append(o)
         objs = keep
-        # document budget (9.8): drop from the bottom
+        # document budget (9.8): drop from the bottom. An IMAGE_PLACEHOLDER costs what the
+        # DRAW_IMAGE it replaces costs, so this runs before the image decisions.
         height = page.h
         cost = sum(P.document_cost(o) for o in objs)
         if self.budget and cost > self.budget:
@@ -661,53 +716,52 @@ class Session:
             gone = {o["object_id"] for o in objs if top(o) >= cut}
             objs = [o for o in objs if o["object_id"] not in gone and o["parent_id"] not in gone]
             height, st["truncated"] = max(64, cut), True
-            cost = sum(P.document_cost(o) for o in objs)
-        # images: the cache the server manages for the client (10.5)
-        frames, fonts_new, need = [], [], []
-        for o in objs:
-            if o["op"] == P.DRAW_IMAGE and (page.url, o["image_id"]) not in need:
-                need.append((page.url, o["image_id"]))
-        ids = {}
-        for key in need:
-            if key in self.cache:
-                self.cache.move_to_end(key)
-                ids[key] = self.cache[key][0]
+        # images (10.5): the document's images in planner order (IMAGES.md §11.5: glyphs
+        # first, then top to bottom, then left to right), planned by the session's planner
+        first = {}
+        for i, o in enumerate(objs):
+            if o["op"] in (P.DRAW_IMAGE, P.DRAW_MASK):
+                im = page.images.get(o["image_id"])
+                pos = (not (im is not None and im.glyph), o["dest"][1], o["dest"][0], i)
+                if o["image_id"] not in first or pos < first[o["image_id"]]:
+                    first[o["image_id"]] = pos
+        ins = [page.images.get(k) or G.ImageIn(k, None, False, G.UNAVAILABLE)
+               for k in sorted(first, key=first.get)]
+        self.revision += 1
+        plan = self.planner.document(self.revision, ins)
+        objs = G.substitute(objs, plan.decisions, P.DRAW_IMAGE, P.DRAW_MASK, P.IMAGE_PLACEHOLDER)
+        for what in plan.decisions.values():
+            if what[0] == "placeholder":
+                name = G.REASONS[what[1]]
+                st["placeholders"][name] = st["placeholders"].get(name, 0) + 1
+        st["reused"] = sum(1 for r in plan.records if r.get("reason") == "reused")
+        pre = [self.frame({"op": P.FREE_IMAGE, "image_id": a[1]}) for a in plan.pre_actions]
+        frames = []
+        chunk = min(32768, self.cmax - P.HEADER_SIZE - 8)
+        for a in plan.actions:
+            if a[0] == "free":
+                frames.append(self.frame({"op": P.FREE_IMAGE, "image_id": a[1]}))
                 continue
-            w, h, data = page.images[key[1]]
-            c = P.image_cost(w, h, self.fmt)
-            for old in list(self.cache):
-                if self.used + c <= self.image_cache:
-                    break
-                if old in need:
-                    continue
-                oid, oc = self.cache.pop(old)
-                self.used -= oc
-                frames.append(self.frame({"op": P.FREE_IMAGE, "image_id": oid}))
-                st["freed"] += 1
-            if self.used + c > self.image_cache:
-                st["omitted"] += 1
-                continue
-            iid = self.next_image
-            self.next_image += 1
-            self.cache[key] = (iid, c)
-            self.used += c
-            ids[key] = iid
-            frames.append(self.frame({"op": P.REGISTER_IMAGE, "image_id": iid, "width": w, "height": h,
-                                      "format": self.fmt, "data_size": len(data)}))
-            chunk = min(32768, self.cmax - P.HEADER_SIZE - 8)
+            _, iid, im, codec = a
+            c = im.candidate
+            data = c.data(codec)
+            if len(data) != c.size(codec):
+                raise AssertionError(f"image {iid}: {len(data)} bytes, candidate says {c.size(codec)}")
+            frames.append(self.frame({"op": P.REGISTER_IMAGE, "image_id": iid, "width": c.width,
+                                      "height": c.height, "format": c.fmt, "codec": codec,
+                                      "decoded_size": c.s, "encoded_size": len(data)}))
             for off in range(0, len(data), chunk):
                 frames.append(self.frame({"op": P.IMAGE_DATA, "image_id": iid, "offset": off,
                                           "data": data[off:off + chunk]}))
+            del data
             st["registered"] += 1
+            name = E.IMG.CODECS[codec]
+            st["encoded"][name] = st["encoded"].get(name, 0) + c.size(codec)
+        st["freed"] = len(plan.pre_actions) + sum(1 for a in plan.actions if a[0] == "free")
         # fonts (8.2): session ids, never redefined, at most 64
-        out = []
+        fonts_new, out = [], []
         for o in objs:
-            if o["op"] == P.DRAW_IMAGE:
-                key = (page.url, o["image_id"])
-                if key not in ids:
-                    continue
-                o["image_id"] = ids[key]
-            elif o["op"] == P.TEXT:
+            if o["op"] == P.TEXT:
                 fk = page.fonts[o["font_id"]]
                 if fk not in self.fonts:
                     if len(self.fonts) >= P.MAX_FONT_IDS:
@@ -720,6 +774,10 @@ class Session:
                 o["font_id"] = self.fonts[fk]
             enc = self.frame_or_none(o)
             if enc is None:
+                if o["op"] in (P.DRAW_IMAGE, P.DRAW_MASK, P.IMAGE_PLACEHOLDER):
+                    # never: these frames are far below the smallest max_message (5.6); the
+                    # planner's decisions are sent as planned
+                    raise AssertionError(f"image record {o['object_id']} over max_message")
                 st["dropped"] += 1
                 continue
             out.append((o, enc))
@@ -730,7 +788,6 @@ class Session:
             width, flags = self.vw * 64, 1
         if st["truncated"]:
             flags |= 2
-        self.revision += 1
         begin = self.frame({"op": P.BEGIN_DOCUMENT, "revision": self.revision, "width": width,
                             "height": height, "background": page.bg, "flags": flags, "cost": cost,
                             "url": announced.encode("ascii", "replace"), "title": page.title})
@@ -742,11 +799,39 @@ class Session:
             initial = [self.frame({"op": P.SCROLL_TO, "revision": self.revision, "x": t[0], "y": t[1],
                                    "reason": 0, "flags": 0, "url": b""})]
             st["initial"] = f"{t[0] / 64:.0f},{t[1] / 64:.0f}"
-        return [begin] + frames + fonts_new + [e for _, e in out] + initial + [end], objs, st
+        post = [self.frame({"op": P.FREE_IMAGE, "image_id": a[1]}) for a in self.planner.end_document()]
+        st["freed"] += len(post)
+        st["U"] = f"{self.planner.used()}/{self.limits.image_budget - self.limits.decode_reserve}"
+        if plan.pressure:
+            st["pressure"] = True
+        self.log_images(plan)
+        return pre + [begin] + frames + fonts_new + [e for _, e in out] + initial + [end] + post, objs, st
+
+    def log_images(self, plan):
+        """The per-image records (D-137 U13), with --log-images."""
+        if not getattr(self.a, "log_images", False):
+            return
+        for r in plan.records:
+            if r.get("kind") is None:
+                log(self.sid, f"image {r['key']!r}: {r['placeholder']} (not captured)")
+                continue
+            log(self.sid, f"image {r['image_id'] or '-'} {r['kind']} {r['w']}x{r['h']} S {r['s']}: "
+                          f"L {r['l']} J {r['j']} q {r['q']} {r['sampling']} {r['j_note']}; preferred "
+                          f"{r['preferred']}, chosen {r['chosen']}, {r['reason']}"
+                          + (f", {r['placeholder']}" if r["placeholder"] else "")
+                          + (" glyph" if r["glyph"] else "") + f", {r['encode_ms']} ms")
 
     def frame_or_none(self, o):
         b = P.encode_frame(o)
         return b if len(b) <= self.cmax else None
+
+
+def placeholder(o, reason):
+    """The IMAGE_PLACEHOLDER that replaces a DRAW_IMAGE record (9.10.1): same header and
+    destination."""
+    p = {k: o[k] for k in G.HEADER_FIELDS if k in o}
+    p.update(op=P.IMAGE_PLACEHOLDER, dest=o["dest"], reason=reason)
+    return p
 
 
 def refuse_close(sock, limit=1 << 20, seconds=2.0):
@@ -826,6 +911,10 @@ def add_common_args(ap):
     ap.add_argument("--max-sessions", type=int, default=4)
     ap.add_argument("--offer-timeout", type=int, default=300,
                     help="seconds an unanswered download offer stays open (default 300)")
+    ap.add_argument("--no-jpeg", action="store_true",
+                    help="never enable IMAGE_JPEG (feature 12): no JPEG image is negotiated or sent")
+    ap.add_argument("--log-images", action="store_true",
+                    help="log the record of every image of every document (forms, sizes, choice)")
 
 
 def serve(a, session_class, banner):

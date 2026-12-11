@@ -25,7 +25,10 @@ class WorkerResizeTest(unittest.TestCase):
         port = web.server_address[1]
         size = [640, 400]
         args = SimpleNamespace(policy=Policy([("127.0.0.1", port)]), load_timeout=30)
-        w = Worker(1, args, lambda: tuple(size), (Fonts(), CLIENT_FACES, 2, [], 3 << 20),
+        from swcore import imgenc as E, imgplan as G
+        conv_args = (Fonts(), CLIENT_FACES, E.Policy(2, deflate=True, jpeg=True),
+                     G.Limits(1024, 3 << 20, 1 << 20, 2 << 20, 3 << 20))
+        w = Worker(1, args, lambda: tuple(size), conv_args,
                    lambda: 1, lambda s: None)
         real, calls = convert.capture, []
 

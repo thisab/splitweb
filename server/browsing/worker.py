@@ -86,6 +86,7 @@ class Worker(threading.Thread):
         self.nav = None             # the main document's HTTP answer: status, chain (P4)
         self.closing = threading.Event()
         self.browser_pid = None
+        self.store = None           # the session's candidate store (D-137 U7): this thread only
 
     # ------------------------------------------------ session thread
     def submit(self, job):
@@ -285,15 +286,19 @@ class Worker(threading.Thread):
                 cap, tm = capture(b.page, b.cdp)
             t2 = time.monotonic()
             with self.stage(job, "convert"):
-                fonts, face_info, fmt, palette, image_cache = self.convert_args
-                conv = Converter(fonts, face_info, fmt, palette, image_budget=image_cache)
+                fonts, face_info, policy, limits = self.convert_args
+                if self.store is None:
+                    from swcore.imgsrc import CandidateStore
+                    self.store = CandidateStore(policy, limits)
+                conv = Converter(fonts, face_info, policy, limits, self.store)
                 conv.prepare(cap, page=b.page, cdp=b.cdp)
                 page, st = conv.to_page(cap, cap["url"])
+                self.store.page_done()
             t3 = time.monotonic()
             self.check(job)
             # The bitmaps were cut from the live page after the snapshot: if the layout
             # they depend on moved in between, they may not match it (P3).
-            if st["bitmaps"] or st["bitmap_over_budget"]:
+            if st["bitmaps"]:
                 with self.stage(job, "layout check"):
                     now = b.page.evaluate(LAYOUT_JS)
                 if now != cap["layout"]:
@@ -323,8 +328,11 @@ class Worker(threading.Thread):
                  f"{st['fallback_glyphs']} fallback glyphs, {st['icon_runs']} icon-font runs omitted, "
                  f"{st['clipped_out']} clipped out, {st['frames_skipped']} frames not shown, "
                  f"{st['bitmaps']} bitmaps {st['bitmap_kinds']} ({st['bitmap_reused']} reused, "
-                 f"{st['bitmap_over_budget']} over budget, {st['bitmap_bytes']} bytes; "
-                 f"{st.get('captures', 0)} captures of {st.get('captured_px', 0)} px in {st.get('capture_ms', 0)} ms), "
+                 f"not captured {st['not_captured'] or 0}, {st['capture_failed']} capture failures, "
+                 f"{st['bitmap_bytes']} bytes stored; "
+                 f"{st.get('captures', 0)} captures of {st.get('captured_px', 0)} px in {st.get('capture_ms', 0)} ms; "
+                 f"store {len(self.store.entries)} images, {self.store.stored_bytes()} bytes, "
+                 f"{self.store.stats['encoded']} encoded in {self.store.stats['encode_ms']:.0f} ms), "
                  f"{st['links']} links in {st['regions']} regions ({st['regions_covered']} covered), "
                  f"{st.get('anchors', 0)} fragment targets; "
                  f"{st['unknown_colors']} unknown colours, {st['transparent_text']} transparent text runs, "

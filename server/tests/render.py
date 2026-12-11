@@ -73,9 +73,11 @@ def render(page, fonts, fmt=4, palette=(), height=None):
             if deco & 1:
                 d.line([o["x"] / 64, base + 1, x, base + 1], fill=o["color"])
         elif o["op"] == 0x0303:
-            iw, ih, data = page.images[o["image_id"]]
+            c = page.images[o["image_id"]].candidate
+            if c is None:           # not captured (D-137 U6): drawn as a placeholder by a client
+                continue
             x, y = o["dest"][0] // 64, o["dest"][1] // 64
-            layer.paste(unpack(iw, ih, data, fmt, palette), (x, y))
+            layer.paste(unpack(c.width, c.height, c.data(0), c.fmt, palette), (x, y))
         if layer is not img:
             img.paste(layer.crop((round(clx), round(cly), round(clx + clw), round(cly + clh))), (round(clx), round(cly)))
     return img

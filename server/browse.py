@@ -59,7 +59,9 @@ class BrowseSession(Session):
     # ----------------------------------------------------------- hooks
     def after_hello(self):
         from browsing.worker import Worker
-        args = (self.fonts_db(), self.face_info, self.fmt, self.palette, self.image_cache)
+        # the encoding policy and image limits fixed at HELLO (D-137 U7): candidates are
+        # encoded in the worker thread, into the worker's candidate store
+        args = (self.fonts_db(), self.face_info, self.policy, self.limits)
         self.worker = Worker(self.sid, self.a, lambda: (self.vw, self.vh), args,
                              lambda: self.gen, lambda s: log(self.sid, s))
         self.worker.start()

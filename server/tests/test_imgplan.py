@@ -416,8 +416,14 @@ class Ids(unittest.TestCase):
         plan = pl.document(1, [img("a", fake(10)), img("b", fake(10))])
         self.assertEqual(plan.decisions, {"a": ("image", G.ID_MAX - 1), "b": ("image", G.ID_MAX)})
         pl.end_document()
-        with self.assertRaises(G.IdsExhausted):
-            pl.document(2, [img("c", fake(10))])
+        # D-137 U14: UNAVAILABLE for every new image; reuse still works; nothing wraps
+        plan = pl.document(2, [img("c", fake(10)), img("a", fake(10)), img("d", fake(10))])
+        self.assertEqual(plan.decisions, {"c": ("placeholder", G.UNAVAILABLE),
+                                          "a": ("image", G.ID_MAX - 1),
+                                          "d": ("placeholder", G.UNAVAILABLE)})
+        self.assertFalse([a for a in plan.actions if a[0] == "register"])
+        self.assertEqual(pl.next_id, G.ID_MAX + 1)
+        self.assertEqual(pl.stats["ids_exhausted"], 2)
 
     def test_never_reused(self):
         pl = G.Planner(lim(1000, max_images=1))
@@ -529,6 +535,7 @@ class Randomized(unittest.TestCase):
                              kind=rnd.choice(("pixel", "pixel", "mask")))
                     if c.kind == "mask":
                         c.forms.pop(E.JPEG, None)
+                        c.sizes.pop(E.JPEG, None)
                     ims.append(G.ImageIn(k, c, glyph=rnd.random() < 0.2))
                 plan = pl.document(rev, ims)
                 m.prev = m.document(plan)
@@ -578,7 +585,7 @@ class StreamBuilder:
                 continue
             _, iid, im, codec = a
             c = im.candidate
-            data = c.forms[codec]
+            data = c.data(codec)
             self.frame({"op": P.REGISTER_IMAGE, "image_id": iid, "width": c.width,
                         "height": c.height, "format": c.fmt, "codec": codec,
                         "decoded_size": c.s, "encoded_size": len(data)})

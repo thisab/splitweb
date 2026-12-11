@@ -33,11 +33,6 @@ class InvalidLimits(Exception):
     """LIMITS values that break §5.6: the session answers with a fatal UNSUPPORTED_CAPABILITY."""
 
 
-class IdsExhausted(Exception):
-    """The next id would exceed 0xFFFFFFFF (§9.4.5): nothing more may be registered. The
-    placeholder reason for the images that follow is decision U14, not yet approved."""
-
-
 class PlannerBug(AssertionError):
     """An action would break an invariant of §4 of the C2g plan."""
 
@@ -133,7 +128,8 @@ class Planner:
         self.failed_keys = set()    # content reported DECODE_FAILED (§9.4.3)
         self.pending = set()        # ids to free at the first point the release rules allow
         self.tick = 0
-        self.stats = {"decode_no_memory": 0, "cache_overflow": 0, "ignored_reports": 0}
+        self.stats = {"decode_no_memory": 0, "cache_overflow": 0, "ignored_reports": 0,
+                      "ids_exhausted": 0}
         self.trace = []             # (action, U, D, count) after each action: for tests
 
     # ------------------------------------------------------------ accounts
@@ -316,14 +312,17 @@ class Planner:
             cost = 64 + c.size(form)
             dc = c.decoded_cost if form != E.RAW else 0
             why = "pressure" if plan.pressure else "preference"
+            if self.next_id > ID_MAX:
+                # D-137 U14: no id is left (§9.4.5: ids never wrap and are never reused)
+                self.stats["ids_exhausted"] += 1
+                decide(im, ("placeholder", UNAVAILABLE), "ids exhausted")
+                continue
             if im.glyph and not glyph_ok(cost, dc):
                 decide(im, ("placeholder", CACHE_FULL), "glyph share")
                 continue
             if not self._make_room(cost, dc, 1, out):
                 decide(im, ("placeholder", CACHE_FULL), "does not fit")
                 continue
-            if self.next_id > ID_MAX:
-                raise IdsExhausted("image id 0xFFFFFFFF reached (decision U14 pending)")
             iid = self.next_id
             self.next_id += 1
             self.entries[iid] = Entry(iid, im.key, form, c.size(form), c.decoded_cost, im.glyph,

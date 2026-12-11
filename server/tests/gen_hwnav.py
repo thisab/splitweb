@@ -38,7 +38,8 @@ def regions(browser, url, w, h):
     except Exception:
         pass
     cap, _ = capture(browser.page, browser.cdp)
-    conv = Converter(Fonts(), CLIENT_FACES, 2, [])
+    from swcore import imgenc as E
+    conv = Converter(Fonts(), CLIENT_FACES, E.Policy(2))
     conv.prepare(cap, page=browser.page, cdp=browser.cdp)
     page, _ = conv.to_page(cap, cap["url"])
     return [([v / 64 for v in o["bounds"]], page.links[o["target_node"]])

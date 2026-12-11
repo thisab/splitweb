@@ -18,6 +18,11 @@ Forms (PROTOCOL.md §4.4-§4.6):
   (feature 12; pixel images only; width <= 4096; height <= 65 500, D-133 I2); checked with the
   §4.6.1 walker and dropped if it fails;
 - M: for masks, one zlib stream at level 9 (feature 11). Masks are never JPEG.
+
+Stored forms (D-137 U7): when L (or M) is made, the RAW bytes are not kept: RAW is recovered from
+it with zlib.decompress when chosen. `Candidate.sizes` always lists every form made, so the
+preference and the records do not depend on which bytes are still stored; `prune()` drops the
+bytes of forms that cannot be chosen under the session's limits.
 """
 import io
 import time
@@ -107,32 +112,52 @@ class Candidate:
     height: int
     fmt: int
     s: int
-    forms: dict
+    forms: dict                     # codec -> bytes still stored
     k: int = K_DEFAULT
     q: int = 0                      # J's quality, 0 when no J was attempted
     grey: bool = False              # J is greyscale (Nf = 1)
     j_note: str = ""                # why there is no J ("" when there is one or none was due)
     encode_ms: float = 0.0
     record: dict = field(default_factory=dict)
+    sizes: dict = None              # codec -> encoded size of every form made (default: forms)
+
+    def __post_init__(self):
+        if self.sizes is None:
+            self.sizes = {codec: len(data) for codec, data in self.forms.items()}
 
     @property
     def decoded_cost(self):
         return 64 + self.s
 
+    @property
+    def stored_bytes(self):
+        return sum(len(d) for d in self.forms.values())
+
     def size(self, codec):
-        return len(self.forms[codec])
+        return self.sizes[codec]
+
+    def data(self, codec):
+        """The bytes of a form: stored, or RAW recovered from L (or M)."""
+        if codec in self.forms:
+            return self.forms[codec]
+        if codec == RAW and RAW in self.sizes and DEFLATE in self.forms:
+            raw = zlib.decompress(self.forms[DEFLATE])
+            if len(raw) != self.s:
+                raise EncodeError(f"RAW recovered with {len(raw)} bytes, expected {self.s}")
+            return raw
+        raise EncodeError(f"form {codec} not stored (sizes {self.sizes}, stored {sorted(self.forms)})")
 
     def eligible(self, limits):
         """{codec: encoded_size} of the forms the client accepts (D-137 U2; PROTOCOL.md
         §9.4.2): every form within max_encoded; DEFLATE and JPEG also need decoded_cost <=
         max_decoded."""
         out = {}
-        for codec, data in self.forms.items():
-            if len(data) > limits.max_encoded:
+        for codec, size in self.sizes.items():
+            if size > limits.max_encoded:
                 continue
             if codec != RAW and self.decoded_cost > limits.max_decoded:
                 continue
-            out[codec] = len(data)
+            out[codec] = size
         return out
 
     def preferred(self, limits):
@@ -239,8 +264,19 @@ def jpeg_problems(data, width, height):
     return problems
 
 
-def pixel_candidate(img, policy):
-    """The candidate forms of a pixel image for the session (IMAGES.md §11.2)."""
+def hopeless(width, height, fmt, limits):
+    """True when no form of an image of this size can be eligible (D-137 U2): RAW needs
+    S <= max_encoded, every codec needs decoded_cost <= max_decoded. Such an image is TOO_LARGE
+    whatever its pixels, so it is neither captured nor encoded."""
+    s = decoded_size(width, height, fmt)
+    return s > limits.max_encoded and 64 + s > limits.max_decoded
+
+
+def pixel_candidate(img, policy, limits=None):
+    """The candidate forms of a pixel image for the session (IMAGES.md §11.2), made in the
+    order of D-137 U7: J from the RGB source, then F (the session-format bytes), then L from F;
+    F is not kept when L is. With `limits`, codec forms are not made when decoded_cost exceeds
+    max_decoded (they could not be eligible)."""
     t0 = time.perf_counter()
     if img.mode != "RGB":
         raise EncodeError(f"pixel source must be mode RGB, not {img.mode}")
@@ -248,14 +284,13 @@ def pixel_candidate(img, policy):
     if w < 1 or h < 1:
         raise EncodeError("empty image")
     fmt = policy.fmt
-    raw = pack(img, fmt, policy.palette)
-    s = len(raw)
-    assert s == decoded_size(w, h, fmt)
-    forms = {RAW: raw}
-    if policy.deflate:
-        forms[DEFLATE] = zlib.compress(raw, L_LEVEL)
+    s = decoded_size(w, h, fmt)
+    codecs = limits is None or 64 + s <= limits.max_decoded
+    forms, sizes = {}, {}
     q, grey, note = 0, False, ""
-    if policy.jpeg:
+    if policy.jpeg and not codecs:
+        note = "decoded_cost above max_decoded"
+    elif policy.jpeg:
         if w > JPEG_MAX_WIDTH:
             note = f"width {w} above {JPEG_MAX_WIDTH}"
         elif h > JPEG_MAX_HEIGHT:
@@ -270,14 +305,25 @@ def pixel_candidate(img, policy):
                 note = f"J dropped: {len(j)} bytes below {IMG.JPEG_MIN_SIZE}"
             else:
                 forms[JPEG] = j
-    c = Candidate("pixel", w, h, fmt, s, forms, k=policy.k, q=q, grey=grey, j_note=note)
+            del j
+    raw = pack(img, fmt, policy.palette)
+    assert len(raw) == s
+    sizes[RAW] = s
+    if policy.deflate and codecs:
+        forms[DEFLATE] = zlib.compress(raw, L_LEVEL)
+    else:
+        forms[RAW] = raw
+    del raw
+    sizes.update((codec, len(data)) for codec, data in forms.items())
+    c = Candidate("pixel", w, h, fmt, s, forms, k=policy.k, q=q, grey=grey, j_note=note,
+                  sizes=sizes)
     c.encode_ms = (time.perf_counter() - t0) * 1000
     return c
 
 
-def mask_candidate(width, height, fmt, data, policy):
+def mask_candidate(width, height, fmt, data, policy, limits=None):
     """The candidate forms of a coverage mask (IMAGES.md §11.1): RAW, and M (DEFLATE level 9)
-    when DEFLATE is enabled. Never JPEG."""
+    when DEFLATE is enabled (then RAW is recovered from M). Never JPEG."""
     t0 = time.perf_counter()
     if fmt not in MASK_FORMATS:
         raise EncodeError(f"format {fmt} is not a mask format")
@@ -286,19 +332,37 @@ def mask_candidate(width, height, fmt, data, policy):
     data = bytes(data)
     if len(data) != decoded_size(width, height, fmt):
         raise EncodeError(f"mask of {len(data)} bytes, expected {decoded_size(width, height, fmt)}")
-    forms = {RAW: data}
-    if policy.deflate:
-        forms[DEFLATE] = zlib.compress(data, M_LEVEL)
-    c = Candidate("mask", width, height, fmt, len(data), forms)
+    s = len(data)
+    if policy.deflate and (limits is None or 64 + s <= limits.max_decoded):
+        forms = {DEFLATE: zlib.compress(data, M_LEVEL)}
+    else:
+        forms = {RAW: data}
+    sizes = {RAW: s}
+    sizes.update((codec, len(d)) for codec, d in forms.items())
+    c = Candidate("mask", width, height, fmt, s, forms, sizes=sizes)
     c.encode_ms = (time.perf_counter() - t0) * 1000
     return c
 
 
+def prune(c, limits):
+    """Drops the stored bytes of forms the session can never choose (D-137 U7): J's when J is
+    not eligible; L's when J is eligible, L > k x J and J saves at least 10 % of S (the
+    preference and the pressure rule then always choose J). Sizes are kept. Returns the bytes
+    dropped."""
+    before = c.stored_bytes
+    el = c.eligible(limits)
+    if JPEG in c.forms and JPEG not in el:
+        del c.forms[JPEG]
+    if (DEFLATE in c.forms and JPEG in el and c.kind == "pixel"
+            and c.sizes[DEFLATE] > c.k * el[JPEG] and saves(el[JPEG], c.s)):
+        del c.forms[DEFLATE]
+    return before - c.stored_bytes
+
+
 def record(c, limits, chosen=None, reason=""):
-    """The per-image record (C2g plan §5.4; logged by the session in g3)."""
+    """The per-image record (C2g plan §5.4; logged by the session)."""
     return {"kind": c.kind, "w": c.width, "h": c.height, "fmt": c.fmt, "s": c.s,
-            "raw": c.s, "l": len(c.forms[DEFLATE]) if DEFLATE in c.forms else None,
-            "j": len(c.forms[JPEG]) if JPEG in c.forms else None,
-            "q": c.q, "sampling": ("grey" if c.grey else "4:2:0") if JPEG in c.forms else "",
+            "raw": c.s, "l": c.sizes.get(DEFLATE), "j": c.sizes.get(JPEG),
+            "q": c.q, "sampling": ("grey" if c.grey else "4:2:0") if JPEG in c.sizes else "",
             "j_note": c.j_note, "preferred": c.preferred(limits), "chosen": chosen,
             "reason": reason, "encode_ms": round(c.encode_ms, 3)}

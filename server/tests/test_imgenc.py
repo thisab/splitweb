@@ -190,7 +190,10 @@ class Forms(unittest.TestCase):
                                     (False, True, {E.RAW, E.JPEG}),
                                     (True, True, {E.RAW, E.DEFLATE, E.JPEG})):
             c = E.pixel_candidate(img, E.Policy(E.RGB555, deflate=deflate, jpeg=jpeg))
-            self.assertEqual(set(c.forms), want)
+            self.assertEqual(set(c.sizes), want)
+            # D-137 U7: RAW is not stored when L is; it is recovered from L
+            self.assertEqual(E.RAW in c.forms, not deflate)
+            self.assertEqual(c.data(E.RAW), E.pack(img, E.RGB555))
         c = E.pixel_candidate(img, E.Policy(E.RGB555))
         self.assertEqual(c.preferred(BIG), E.RAW)
 
@@ -199,7 +202,8 @@ class Forms(unittest.TestCase):
             c = E.pixel_candidate(photo(33, 21), E.Policy(fmt, PAL, deflate=True))
             data = c.forms[E.DEFLATE]
             self.assertEqual(IMG.deflate_header_problems(data), [])
-            self.assertEqual(zlib.decompress(data), c.forms[E.RAW])
+            self.assertEqual(zlib.decompress(data), E.pack(photo(33, 21), fmt, PAL))
+            self.assertEqual(c.data(E.RAW), zlib.decompress(data))
             self.assertEqual(data[1] >> 6, 2)          # FLEVEL 2: level 6
 
     def test_masks_lossless_never_jpeg(self):
@@ -208,8 +212,10 @@ class Forms(unittest.TestCase):
             n = E.decoded_size(w, 20, fmt)
             data = bytes((i * 7) & 0xFF if i % 9 == 0 else 0 for i in range(n))
             c = E.mask_candidate(w, 20, fmt, data, pol)
-            self.assertEqual(set(c.forms), {E.RAW, E.DEFLATE})
+            self.assertEqual(set(c.sizes), {E.RAW, E.DEFLATE})
+            self.assertEqual(set(c.forms), {E.DEFLATE})
             self.assertEqual(zlib.decompress(c.forms[E.DEFLATE]), data)
+            self.assertEqual(c.data(E.RAW), data)
             self.assertEqual(c.forms[E.DEFLATE][1] >> 6, 3)    # FLEVEL 3: level 9
             self.assertEqual(c.preferred(BIG), E.DEFLATE)
             self.assertEqual(c.pressure_form(BIG), E.DEFLATE)

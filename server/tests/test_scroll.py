@@ -13,8 +13,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(ROOT, "client-win32", "tests_v03"))   # protocol 0.3 scenes until C2g
-sys.path.insert(0, os.path.join(ROOT, "refclient", "v03"))
+sys.path.insert(0, os.path.join(ROOT, "client-win32", "tests"))      # the 0.4 scenes
+sys.path.insert(0, os.path.join(ROOT, "refclient"))
 CHECK = os.path.join(ROOT, "tools", "synthetic", "check.py")
 
 

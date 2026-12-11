@@ -1,6 +1,7 @@
-"""Protocol 0.3 handshake through the shared server core (D-114), with the synthetic server:
-exact version match with a readable refusal, HELLO right after the preamble, only
-implemented features enabled, and the HELLO rules of PROTOCOL.md 5.1, 5.9 and 5.10.
+"""Protocol 0.4 handshake through the shared server core (D-114), with the synthetic server:
+exact version match with a readable refusal (a 0.3 client is its 8-byte preamble), HELLO
+right after the preamble, only implemented features enabled, the HELLO rules of PROTOCOL.md
+5.1, 5.9 and 5.10, and the LIMITS relations of 5.6 (fatal UNSUPPORTED_CAPABILITY).
 No Chromium. Run from server/."""
 import os
 import socket
@@ -11,14 +12,23 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, "refclient", "v03"))
+sys.path.insert(0, os.path.join(ROOT, "refclient"))
 
 from splitweb import protocol as P  # noqa: E402
 
 BASIC = [P.encode_tlv(P.T_VIEWPORT, {"width": 640, "height": 400}),
          P.encode_tlv(P.T_PIXEL_FORMATS, {"formats": [P.RGB555]}),
          P.encode_tlv(P.T_CHARSETS, {"charsets": [1]}),
-         P.encode_tlv(P.T_LIMITS, {"max_message": 65536, "image_cache": 1 << 20, "document_budget": 0})]
+         P.encode_tlv(P.T_LIMITS, {"max_message": 65536, "document_budget": 0, "max_images": 64,
+                                   "image_budget": 1 << 20, "decode_reserve": 1 << 18,
+                                   "max_encoded": 3 << 18, "max_decoded": 1 << 20})]
+
+
+def limits(**kw):
+    v = {"max_message": 65536, "document_budget": 0, "max_images": 64, "image_budget": 1 << 20,
+         "decode_reserve": 1 << 18, "max_encoded": 3 << 18, "max_decoded": 1 << 20}
+    v.update(kw)
+    return P.encode_tlv(P.T_LIMITS, v)
 
 
 def free_port():
@@ -78,24 +88,55 @@ class VersionTest(unittest.TestCase):
         return d.pre, frames
 
     def test_other_versions_refused_with_reason(self):
-        for major, minor in ((1, 1), (1, 0), (0, 1), (0, 2), (0, 4), (0, 0), (2, 1)):
+        for major, minor in ((1, 1), (1, 0), (0, 1), (0, 2), (0, 3), (0, 5), (0, 0), (2, 1)):
             with self.subTest(version=(major, minor)):
+                # a client of another version: its preamble (a 0.3 client is emulated by its
+                # 8-byte preamble, D-114), then whatever it sends; never parsed by the server
                 got = self.exchange(P.client_preamble(major, minor) + self.hello(features=[6, 7]))
-                self.assertEqual(got[:8], P.server_preamble(1)[:8])     # 0.3, VERSION_UNSUPPORTED
+                self.assertEqual(got[:8], P.server_preamble(1)[:8])     # 0.4, VERSION_UNSUPPORTED
                 n = struct.unpack_from("<H", got, 8)[0]
                 self.assertEqual(got[10:10 + n].decode(),
-                                 f"client {major}.{minor} not supported; server speaks 0.3")
+                                 f"client {major}.{minor} not supported; server speaks 0.4")
                 self.assertEqual(len(got), 10 + n)                       # nothing more
 
     def test_hello_with_the_preamble_enables_implemented_features_only(self):
-        offered = [2, 3, 7, 8, 9, 10, 0x8003]
+        offered = [1, 2, 3, 7, 8, 9, 10, 11, 12, 0x8003]
         got = self.exchange(P.client_preamble() + self.hello(features=offered))
         pre, frames = self.frames(got, offered)
-        self.assertEqual((pre["major"], pre["minor"], pre["status"]), (0, 3, 0))
+        self.assertEqual((pre["major"], pre["minor"], pre["status"]), (0, 4, 0))
         ack = frames[0]
         self.assertEqual((ack.op, ack.problems), (P.HELLO_ACK, []))
         feats = [e for e in ack.msg["tlvs"] if e["type"] == P.T_FEATURES][0]
-        self.assertEqual(P.parse_tlv(P.T_FEATURES, feats["raw"])[0]["features"], [2, 3, 7, 8])
+        # the synthetic server implements masks (9, 10) and both codecs (11, 12); not 1
+        self.assertEqual(P.parse_tlv(P.T_FEATURES, feats["raw"])[0]["features"],
+                         [2, 3, 7, 8, 9, 10, 11, 12])
+
+    def test_limits_relations_are_unsupported_capability(self):
+        """PROTOCOL.md 5.6: values that break a relation get a fatal UNSUPPORTED_CAPABILITY,
+        before HELLO_ACK; A = 0 and R = A are valid."""
+        cases = [
+            (limits(max_images=0), "max_images is 0"),
+            (limits(image_budget=1000, decode_reserve=1001, max_encoded=0, max_decoded=1000),
+             "decode_reserve 1001 above image_budget 1000"),
+            (limits(image_budget=1000, decode_reserve=100, max_encoded=901, max_decoded=1000),
+             "max_encoded 901 above image_budget - decode_reserve 900"),
+            (limits(image_budget=1000, decode_reserve=100, max_encoded=900, max_decoded=1001),
+             "max_decoded 1001 above image_budget 1000"),
+        ]
+        for lim, why in cases:
+            with self.subTest(why=why):
+                got = self.exchange(P.client_preamble() + P.encode_frame(
+                    {"op": P.HELLO, "tlvs": BASIC[:3] + [lim]}))
+                _, frames = self.frames(got)
+                self.assertEqual([f.op for f in frames], [P.ERROR])
+                err = frames[0].msg
+                self.assertEqual((err["code"], err["fatal"]), (3, 1))
+                self.assertIn(why, err["message"].decode())
+        for lim in (limits(image_budget=0, decode_reserve=0, max_encoded=0, max_decoded=0),
+                    limits(image_budget=5000, decode_reserve=5000, max_encoded=0, max_decoded=5000)):
+            got = self.exchange(P.client_preamble() + P.encode_frame({"op": P.HELLO, "tlvs": BASIC[:3] + [lim]}))
+            _, frames = self.frames(got)
+            self.assertEqual([f.op for f in frames], [P.HELLO_ACK])
 
     def test_hello_rules_are_violations(self):
         feats = lambda *ids: P.encode_tlv(P.T_FEATURES, {"features": list(ids)})
