@@ -1,18 +1,20 @@
 """Static checks of the Win32 client executable (milestone 2.5c).
 
-Usage: python3 check_exe.py SPLITWEB.EXE
+Usage: python3 check_exe.py SPLITWEB.EXE [--map SPLITWEB.MAP]
 
 1. Imports: every DLL is one of a clean Windows 95 installation's that this phase
    allows, and every imported function is on the list below of functions present in
    the original Windows 95. The list is this project's record of what was checked,
    not a general reference: a new import fails the check until it is reviewed and added.
-2. Instructions: objdump's disassembly contains nothing beyond the 486 integer set and
-   the 387 floating-point set (D-064). OpenWatcom merges code and data into one
-   section, so data is disassembled too; a match there is a false alarm to examine,
-   never a pass. One kind of data is recognised: a switch's jump table, the target of
-   an indexed "jmp *TABLE(,%reg,4)" whose dwords all point into the code. Tables are
-   left out and the code between them is disassembled again in separate pieces, so
-   that the instructions after a table are decoded from their real start.
+2. Instructions (tests/isa486.py): an allow-list of the 486 integer and 387 sets (D-064).
+   Only the CODE segments of the linker map are decoded (SPLITWEB.MAP next to the
+   executable, or --map); jump tables and NUL-ended text inside them are left out by
+   structural rules that cannot hide a later instruction (see isa486.py). Every other
+   decoded instruction must be on the list, with 486/387 registers only; later
+   instructions, unknown mnemonics, undecodable bytes and stray prefixes fail and are
+   reported with their address and symbol. Limits: MMX regions, CPU dispatch and EMMS are
+   not handled (checkpoint D4); objdump's decoding is trusted; data in code that is neither
+   a recognised jump table nor text is decoded and reported if it leaves the list.
 
 3. Notices (D-018): the executable contains the Open Watcom runtime's own copyright
    string and Splitweb's OWPL source-availability notice with the pinned source URL,
@@ -20,10 +22,12 @@ Usage: python3 check_exe.py SPLITWEB.EXE
 
 Exit status 0 if every check passes, 1 otherwise.
 """
+import os
 import re
 import struct
-import subprocess
 import sys
+
+import isa486
 
 NOTICES = {
     "runtime copyright": b"Open Watcom C/C++32 Run-Time system. Copyright (c) Open Watcom "
@@ -120,21 +124,26 @@ GDI32_DYNAMIC = {"CreateHalftonePalette", "GdiFlush"}
 # not failed. Windows 95: not verified on hardware.
 RUNTIME_STUBS_9X = {"KERNEL32.DLL": {"GetCommandLineW", "GetModuleFileNameW"}}
 
-# Beyond the 486 and 387: Pentium and later integer and x87 additions, MMX, SSE.
-# SSE's packed and scalar suffixes (ps, pd, ss, sd) are not matched on mnemonics starting
-# with "f": those are x87 forms with an AT&T size suffix (fcomps, ficomps), part of the
-# 387 set; the x87 additions beyond it are listed by name.
-FORBIDDEN = re.compile(
-    r"^(cpuid|rdtsc|rdmsr|wrmsr|rdpmc|cmpxchg8b|cmov\w+|fcmov\w+|fcomip?|fucomip?|fisttp\w*|"
-    r"sysenter|sysexit|syscall|sysret|ud2|emms|femms|movd|movq|pmov\w*|padd\w*|psub\w*|"
-    r"pmul\w*|pand\w*|por|pxor|punpck\w*|pack\w*|pcmp\w*|psll\w*|psrl\w*|psra\w*|"
-    r"(?!f)\w+ps|(?!f)\w+pd|(?!f)\w+ss|(?!f)\w+sd|ldmxcsr|stmxcsr|fxsave|fxrstor|prefetch\w*|lfence|sfence|"
-    r"mfence|clflush|pause|popcnt|lzcnt|tzcnt|movbe|crc32)$")
-# names that the pattern above would catch but are 486 instructions
-NOT_FORBIDDEN = {"cmpsd", "movsd", "insd", "outsd", "lodsd", "stosd", "scasd", "cmps", "movs",
-                 "lods", "stos", "scas", "ins", "outs", "addr16", "data16", "les", "lds", "lss",
-                 "lfs", "lgs", "bts", "btr", "btc", "bt", "bsf", "bsr", "jps", "jnps", "rep",
-                 "repz", "repnz", "fs", "gs", "ds", "es", "ss", "cs"}
+def pe_image(path):
+    """image(address, n): the bytes of the PE image at a virtual address."""
+    data = open(path, "rb").read()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    base = struct.unpack_from("<I", data, pe + 24 + 28)[0]
+    nsec = struct.unpack_from("<H", data, pe + 6)[0]
+    optsize = struct.unpack_from("<H", data, pe + 20)[0]
+    secs = []
+    for i in range(nsec):
+        o = pe + 24 + optsize + 40 * i
+        vsize, va, raw_size, raw = struct.unpack_from("<IIII", data, o + 8)
+        secs.append((base + va, min(vsize, raw_size), raw))
+
+    def image(a, n):
+        for va, size, raw in secs:
+            if va <= a < va + size:
+                n = min(n, va + size - a)
+                return data[raw + a - va:raw + a - va + n]
+        return b""
+    return image
 
 
 def imports(path):
@@ -214,26 +223,39 @@ def main():
         ok = False
     else:
         print(f"GDI32.DLL (resolved at run time): {' '.join(sorted(GDI32_DYNAMIC))}")
-    lines = disassemble(path)
-    tables = jump_tables(lines)
-    if tables:
-        lines = []
-        pieces = [(None, tables[0][0])] + [(tables[i][1], tables[i + 1][0] if i + 1 < len(tables) else None)
-                                           for i in range(len(tables))]
-        for start, stop in pieces:
-            if start is None or stop is None or start < stop:
-                lines += disassemble(path, start, stop)
-    found = {}
-    for _, _, m in lines:
-        if m and FORBIDDEN.match(m) and m not in NOT_FORBIDDEN:
-            found[m] = found.get(m, 0) + 1
-    note = (f" ({len(tables)} switch jump tables, {sum(b - a for a, b in tables)} bytes, left out)"
-            if tables else "")
-    if found:
-        print("FAIL: instructions beyond the 486/387:", found, note)
+    map_path = sys.argv[sys.argv.index("--map") + 1] if "--map" in sys.argv else \
+        os.path.join(os.path.dirname(path), "splitweb.map")
+    if not os.path.exists(map_path):
+        print(f"FAIL: linker map {map_path} not found: the code segments are unknown")
         ok = False
     else:
-        print("instructions: nothing beyond the 486 and 387 sets" + note)
+        ranges, syms = isa486.map_code(map_path)
+        r = isa486.check(path, ranges, pe_image(path))
+        n = sum(r["counts"].values())
+        tables = [d for d in r["data"] if "jump" in d[2]]
+        texts = [d for d in r["data"] if "text" in d[2]]
+        print(f"instructions: {n} decoded in {len(ranges)} code segments "
+              f"({sum(e - s for s, e in ranges)} bytes); left out: {len(tables)} jump tables "
+              f"({sum(b - a for a, b, _ in tables)} bytes), {len(texts)} text runs "
+              f"({sum(b - a for a, b, _ in texts)} bytes)")
+        if r["problems"]:
+            ok = False
+            print(f"FAIL: {len(r['problems'])} instructions outside the 486/387 allow-list:")
+            for addr, kind, mn, text in r["problems"][:40]:
+                print(f"  {addr:#010x} {kind:8} {text}    [{isa486.symbol_at(syms, addr)}]")
+        else:
+            print("instructions: all on the 486/387 allow-list")
+        if r["ambiguous"]:
+            by = {}
+            for addr, mn in r["ambiguous"]:
+                k = isa486.symbol_at(syms, addr).split("+")[0] + " " + \
+                    isa486.symbol_at(syms, addr).rsplit("(", 1)[-1].rstrip(")")
+                by.setdefault(k, {}).setdefault(mn, 0)
+                by[k][mn] += 1
+            print(f"ambiguous (486 instructions a Win32 program does not execute; most likely "
+                  f"data in code, not a failure): {len(r['ambiguous'])}")
+            for k in sorted(by):
+                print(f"  {k}: " + " ".join(f"{m} x{n}" for m, n in sorted(by[k].items())))
     with open(path, "rb") as f:
         data = f.read()
     missing = [k for k, v in NOTICES.items() if v not in data]
@@ -245,63 +267,6 @@ def main():
     print("RESULT:", "ok" if ok else "FAILED")
     return 0 if ok else 1
 
-
-
-def disassemble(path, start=None, stop=None):
-    """(address, bytes, mnemonic or None) for each line of objdump's disassembly."""
-    cmd = ["objdump", "-d"]
-    if start is not None:
-        cmd.append(f"--start-address={start:#x}")
-    if stop is not None:
-        cmd.append(f"--stop-address={stop:#x}")
-    dis = subprocess.run(cmd + [path], capture_output=True, text=True,
-                         env={"LC_ALL": "C"}).stdout
-    out = []
-    for line in dis.splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2 or not parts[0].strip().endswith(":"):
-            continue
-        try:
-            addr = int(parts[0].strip()[:-1], 16)
-            raw = bytes.fromhex(parts[1].replace(" ", ""))
-        except ValueError:
-            continue
-        m = parts[2].split()[0] if len(parts) >= 3 and parts[2].strip() else None
-        out.append((addr, raw, m))
-    return out
-
-
-def jump_tables(lines):
-    """[(start, end)] of the switch jump tables: targets of an indexed jmp, as long as
-    their dwords point into the disassembled code."""
-    mem = {}
-    for addr, raw, _ in lines:
-        for i, b in enumerate(raw):
-            mem[addr + i] = b
-    if not mem:
-        return []
-    lo, hi = min(mem), max(mem)
-    starts = set()
-    for addr, raw, m in lines:
-        if m == "jmp" and len(raw) == 7 and raw[:2] == b"\xff\x24" and raw[2] & 0xC7 == 0x85:
-            starts.add(int.from_bytes(raw[3:7], "little"))
-    tables = []
-    for t in sorted(starts):
-        end = t
-        while all(end + i in mem for i in range(4)):
-            v = int.from_bytes(bytes(mem[end + i] for i in range(4)), "little")
-            if not lo <= v <= hi:
-                break
-            end += 4
-        if end > t:
-            tables.append((t, end))
-    merged = []
-    for a, b in tables:
-        if merged and a <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
-        else:
-            merged.append((a, b))
-    return merged
 
 
 if __name__ == "__main__":

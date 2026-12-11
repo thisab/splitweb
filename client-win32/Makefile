@@ -105,7 +105,8 @@ package: all fixtures
 	cd $(B)/pkg && sha256sum * > ../SHA256.TXT
 
 check: all hosttest
-	$(PYTHON) tests/check_exe.py $(B)/SPLITWEB.EXE
+	$(PYTHON) tests/test_isa486.py
+	$(PYTHON) tests/check_exe.py $(B)/SPLITWEB.EXE --map $(B)/splitweb.map
 
 # The 0.4 library and the vendored codec subsets for the host tests that run
 # sessions (the vendored files with their own warnings, as in libsplitweb).

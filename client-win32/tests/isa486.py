@@ -1,0 +1,263 @@
+"""Instruction-set check of 32-bit x86 code against the 486 integer and 387 sets (D-064).
+
+An allow-list: every decoded instruction must be on the 486/387 list below, with operands that
+name only 486/387 registers. Anything else fails: instructions of later processors, unknown
+mnemonics, undecodable bytes ("(bad)") and prefix bytes with no instruction.
+
+Code and data. The checker decodes only the code ranges it is given (for the client, the CODE
+segments of the linker map). Data embedded in code is left out only in two forms whose
+recognition is structural:
+- jump tables: a run of dwords that all point into the code ranges, starting at an address
+  that an instruction uses as the base of a scaled index ("[reg*4+TABLE]");
+- text: a run of at least MIN_TEXT printable ASCII bytes (0x20-0x7E, tab, CR, LF) ended by
+  NUL bytes, where execution cannot fall into it: it follows an unconditional transfer (ret,
+  jmp) of the first decoding, possibly after padding (0x00, 0x90, 0xCC), the start of a code
+  range, or another data region. (A printable immediate operand inside code is therefore not
+  taken for text.)
+Why leaving text out cannot hide a later instruction: in 32-bit code every instruction beyond
+the 486/387 sets begins with, or contains as its opcode byte, 0x0F (the two-byte escape: MMX,
+SSE, CMOV, CPUID, RDTSC, CMPXCHG8B, UD2, ...), an x87 escape 0xD8-0xDF (FCOMI, FCMOV, FISTTP),
+or a VEX/EVEX prefix (0xC4, 0xC5, 0x62) followed by a byte of 0xC0 or more. None of these bytes
+is printable ASCII, so a text run never contains such an instruction, and decoding restarts at
+the first byte after it. Jump tables are recognised only where an instruction indexes them and
+every dword is a code address. Any other data in code is decoded as instructions and, if it
+decodes to something outside the list, is reported for review (never passed silently).
+
+Limits. Decoding is a linear sweep by objdump, which is trusted. Data that is neither a
+recognised jump table nor text is decoded as code; it can absorb the first bytes of the code
+that follows it (for example a stray "push imm32" byte), so an instruction right after such data
+may be decoded wrongly. Such data appears only in the OpenWatcom run-time library today and is
+reported as "ambiguous" where it decodes to instructions a Win32 program does not execute.
+
+Requires GNU objdump (Intel syntax).
+"""
+import re
+import subprocess
+
+MIN_TEXT = 6
+
+PREFIXES = {"lock", "rep", "repz", "repnz", "repe", "repne", "cs", "ds", "es", "fs", "gs", "ss",
+            "data16", "addr16", "data32", "addr32"}
+
+# 8086 to 486 integer instructions, as GNU objdump names them in Intel syntax
+I486 = set("""
+aaa aad aam aas adc add and arpl bound bsf bsr bswap bt btc btr bts call cbw cwde cwd cdq clc
+cld cli clts cmc cmp cmps cmpsb cmpsw cmpsd cmpxchg daa das dec div enter hlt idiv imul in inc
+ins insb insw insd int int3 into invd invlpg iret iretd iretw ja jae jb jbe jc jcxz jecxz je jg
+jge jl jle jna jnae jnb jnbe jnc jne jng jnge jnl jnle jno jnp jns jnz jo jp jpe jpo js jz jmp
+lahf lar lds lea leave les lfs lgdt lgs lidt lldt lmsw lods lodsb lodsw lodsd loop loope loopne
+loopz loopnz lsl lss ltr mov movs movsb movsw movsd movsx movzx mul neg nop not or out outs
+outsb outsw outsd pop popa popad popaw popf popfd popfw push pusha pushad pushaw pushf pushfd
+pushfw rcl rcr ret retf retd retw lret rol ror sahf sal sar sbb scas scasb scasw scasd seta
+setae setb setbe setc sete setg setge setl setle setna setnae setnb setnbe setnc setne setng
+setnge setnl setnle setno setnp setns setnz seto setp setpe setpo sets setz sgdt shl shld shr
+shrd sidt sldt smsw stc std sti stos stosb stosw stosd str sub test verr verw wait wbinvd xadd
+xchg xlat xlatb xor jmpf callf ljmp lcall
+""".split())
+
+# the 387 set (with the no-wait forms objdump prints)
+X387 = set("""
+f2xm1 fabs fadd faddp fbld fbstp fchs fclex fnclex fcom fcomp fcompp fcos fdecstp fdiv fdivp
+fdivr fdivrp ffree fiadd ficom ficomp fidiv fidivr fild fimul fincstp finit fninit fist fistp
+fisub fisubr fld fld1 fldcw fldenv fldl2e fldl2t fldlg2 fldln2 fldpi fldz fmul fmulp fnop
+fpatan fprem fprem1 fptan frndint frstor fnrstor fsave fnsave fscale fsin fsincos fsqrt fst
+fstcw fnstcw fstenv fnstenv fstp fstsw fnstsw fsub fsubp fsubr fsubrp ftst fucom fucomp
+fucompp fwait fxam fxch fxtract fyl2x fyl2xp1
+""".split())
+
+ALLOWED = I486 | X387
+
+# on the list, but not executed by a Win32 application (I/O, system, segment loads, BCD,
+# breakpoints): reported as "ambiguous" (most likely data decoded as code), not a failure
+UNUSUAL = set("""
+arpl in out ins insb insw insd outs outsb outsw outsd bound into hlt cli sti lgdt lidt lldt ltr
+lmsw clts invd invlpg wbinvd sgdt sidt sldt smsw str verr verw lar lsl iret iretd iretw aaa aas
+daa das aam aad lds les lfs lgs lss int int3
+""".split())
+
+# registers and operand sizes that do not exist on a 486/387
+BAD_OPERAND = re.compile(r"\b(mm[0-7]|[xyz]mm\d+|k[0-7]|bnd[0-3]|cr(?:[4-9]|1[0-5])|"
+                         r"[xyz]mmword|r(?:[89]|1[0-5])[dwb]?|r[a-ds][xip]|r[sd]i)\b", re.I)
+
+LINE = re.compile(r"^\s*([0-9a-f]+):\t([0-9a-f ]+)\t?(.*)$")
+
+
+def objdump(path, start=None, stop=None, binary=False):
+    """[(address, bytes, text)] of objdump's Intel-syntax disassembly."""
+    cmd = ["objdump", "-d", "-M", "intel", "-w"]
+    if binary:
+        cmd = ["objdump", "-D", "-b", "binary", "-m", "i386", "-M", "intel", "-w"]
+    if start is not None:
+        cmd.append(f"--start-address={start:#x}")
+    if stop is not None:
+        cmd.append(f"--stop-address={stop:#x}")
+    r = subprocess.run(cmd + [path], capture_output=True, text=True, env={"LC_ALL": "C"})
+    if r.returncode != 0:
+        raise SystemExit(f"objdump failed: {r.stderr.strip()}")
+    out = []
+    for ln in r.stdout.splitlines():
+        m = LINE.match(ln)
+        if not m:
+            continue
+        try:
+            raw = bytes.fromhex(m.group(2).replace(" ", ""))
+        except ValueError:
+            continue
+        out.append((int(m.group(1), 16), raw, m.group(3).strip()))
+    return out
+
+
+def classify(text):
+    """(kind, mnemonic): kind is 'ok', 'beyond' (decoded, not on the list), 'unknown'
+    ('(bad)' or nothing but prefixes)."""
+    if not text or text.startswith("(bad)"):
+        return "unknown", "(bad)"
+    if text.startswith(".byte") or text.startswith(".word"):
+        return "unknown", "undecoded bytes"
+    toks = text.replace(",", " ").split()
+    i = 0
+    while i < len(toks) and toks[i] in PREFIXES:
+        i += 1
+    if i == len(toks):
+        return "unknown", "prefix only: " + " ".join(toks)
+    mn = toks[i]
+    if mn not in ALLOWED:
+        return "beyond", mn
+    if BAD_OPERAND.search(" ".join(toks[i + 1:])):
+        return "beyond", mn + " (operand)"
+    return "ok", mn
+
+
+def _in(ranges, a):
+    return any(s <= a < e for s, e in ranges)
+
+
+def data_regions(image, ranges, lines):
+    """[(start, end, kind)] of jump tables and text inside the code ranges. image(a, n) returns
+    the n bytes at address a (or fewer at the end of a range)."""
+    found = []
+    refs = set()
+    for _, _, text in lines:
+        for m in re.finditer(r"\[[a-z]{2,3}\*4\+0x([0-9a-f]+)\]", text):
+            refs.add(int(m.group(1), 16))
+    for t in sorted(refs):
+        if not _in(ranges, t):
+            continue
+        end = t
+        while True:
+            b = image(end, 4)
+            if len(b) < 4 or not _in(ranges, int.from_bytes(b, "little")):
+                break
+            end += 4
+        if end > t:
+            found.append((t, end, "jump table"))
+    # text: only where execution cannot fall into it: right after an unconditional transfer
+    # (ret, jmp, ...) of the first decoding, after padding (0x00, 0x90, 0xCC) following one,
+    # at the start of a code range, or after another data region
+    stops = {a + len(raw) for a, raw, t in lines
+             if t.split()[:1] and t.split()[0] in ("ret", "retf", "retd", "retw", "lret", "jmp",
+                                                    "ljmp", "jmpf", "iret", "iretd", "iretw")}
+    printable = set(range(0x20, 0x7F)) | {9, 10, 13}
+    for s, e in ranges:
+        data = image(s, e - s)
+        ends = {b for _, b, _ in found}
+        i = 0
+        while i < len(data):
+            if data[i] in printable:
+                j = i
+                while j < len(data) and data[j] in printable:
+                    j += 1
+                if j - i >= MIN_TEXT and j < len(data) and data[j] == 0:
+                    p = i
+                    while p > 0 and data[p - 1] in (0x00, 0x90, 0xCC) and s + p not in stops \
+                            and s + p not in ends:
+                        p -= 1
+                    if p == 0 or s + p in stops or s + p in ends:
+                        k = j
+                        while k < len(data) and data[k] == 0:
+                            k += 1
+                        found.append((s + p, s + k, "text"))
+                        ends.add(s + k)
+                        i = k
+                        continue
+                i = j
+            else:
+                i += 1
+    found.sort()
+    merged = []
+    for a, b, kind in found:
+        if merged and a <= merged[-1][1]:
+            pa, pb, pk = merged[-1]
+            merged[-1] = (pa, max(pb, b), pk if pk == kind else pk + "+" + kind)
+        else:
+            merged.append((a, b, kind))
+    return merged
+
+
+def check(path, ranges, image, binary=False):
+    """Decodes the code ranges, leaves out the data regions and classifies every instruction.
+    Returns {"counts": {mnemonic: n}, "problems": [(address, kind, mnemonic, text)],
+    "ambiguous": [(address, mnemonic)], "data": [(start, end, kind)]}."""
+    first = []
+    for s, e in ranges:
+        first += objdump(path, s, e, binary)
+    data = data_regions(image, ranges, first)
+    pieces = []
+    for s, e in ranges:
+        cur = s
+        for a, b, _ in data:
+            if b <= s or a >= e:
+                continue
+            if cur < a:
+                pieces.append((cur, a))
+            cur = max(cur, b)
+        if cur < e:
+            pieces.append((cur, e))
+    counts, problems, ambiguous = {}, [], []
+    for s, e in pieces:
+        for addr, raw, text in objdump(path, s, e, binary):
+            kind, mn = classify(text)
+            if kind == "ok":
+                counts[mn] = counts.get(mn, 0) + 1
+                if mn in UNUSUAL:
+                    ambiguous.append((addr, mn))
+            else:
+                problems.append((addr, kind, mn, text))
+    return {"counts": counts, "problems": problems, "ambiguous": ambiguous, "data": data}
+
+
+def map_code(map_path):
+    """CODE segment ranges and the symbol table [(address, name, module)] of an OpenWatcom
+    linker map."""
+    ranges, syms, module = [], [], None
+    seg = re.compile(r"^(\S(?:.*\S)?)\s+CODE\s+\S+\s+([0-9a-f]{8})\s+([0-9a-f]{8})\s*$")
+    for ln in open(map_path, encoding="latin-1"):
+        m = seg.match(ln.rstrip("\n"))
+        if m:
+            a, n = int(m.group(2), 16), int(m.group(3), 16)
+            if n:
+                ranges.append((a, a + n))
+            continue
+        m = re.match(r"Module: (\S+)", ln)
+        if m:
+            module = m.group(1).split("(")[-1].rstrip(")")
+            continue
+        m = re.match(r"([0-9a-f]{8})[*+ ]\s+(\S+)\s*$", ln)
+        if m and module:
+            syms.append((int(m.group(1), 16), m.group(2), module))
+    syms.sort()
+    return sorted(ranges), syms
+
+
+def symbol_at(syms, a):
+    lo, hi = 0, len(syms)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if syms[mid][0] <= a:
+            lo = mid + 1
+        else:
+            hi = mid
+    if lo == 0:
+        return "?"
+    s = syms[lo - 1]
+    return f"{s[1]}+{a - s[0]:#x} ({s[2]})"

@@ -41,6 +41,29 @@ work with the fallback alone.
   1.3.2 (inflate) notice) and, in binary releases, in `NOTICE.TXT` and `OWPL.TXT`
   (D-018, D-132).
 
+### Instruction-set check (`make check`)
+
+`tests/check_exe.py` with `tests/isa486.py` (allow-list since 2026-12-11; the earlier deny-list
+missed, for example, `pmaddwd` and the MMX extensions):
+
+- **What it guarantees.** Every instruction decoded in the CODE segments of the linker map is
+  on a list of the 486 integer and 387 instructions, with 486/387 registers only. Later
+  instructions (MMX, MMX extensions, SSE, CMOV, CPUID, RDTSC, P6 x87 forms, VEX), unknown
+  mnemonics, undecodable bytes and stray prefixes fail, each reported with its address and
+  symbol. `tests/test_isa486.py` holds positive and negative cases.
+- **Data in code.** Indexed jump tables and NUL-ended text that follows an unconditional
+  transfer are left out. Neither can contain a later instruction: those all begin with, or
+  use as opcode, a byte that is not printable (0x0F, 0xD8–0xDF, or a VEX/EVEX prefix followed by
+  a byte of 0xC0 or more), and a table is left out only where code indexes it and every dword
+  is a code address. Other data is decoded; where it decodes to 486 instructions a Win32
+  program does not execute (I/O, system, BCD, breakpoints) it is listed as "ambiguous". Today
+  that happens only in the OpenWatcom run-time library.
+- **Limits.** Decoding is objdump's linear sweep, which is trusted; data that is neither a
+  table nor text can absorb the first bytes of the code after it. The check is static: it
+  says nothing about instructions generated at run time (none are) or about the run-time
+  library's own CPU probing. MMX regions, CPU dispatch and `EMMS` checks belong to D4
+  (`docs/d/D-READINESS.md` §4). A run on a real 486 remains the only proof for the 486.
+
 ## Capabilities sent in HELLO
 
 | TLV | Value |
