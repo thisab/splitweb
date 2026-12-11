@@ -6,9 +6,12 @@ residency); U6–U16 accepted 2026-12-10 as proposed in §12 (D-137). g1 and g2 
 (`204a5cf`, `ffc747e`); g3 accepted (`c629091`, §13). g4 accepted 2026-12-11 (`21c7fc3`, §14). First physical smoke
 test of the 0.4 client 2026-12-11 (§15): accepted for the RAW path; `Codecs` correction (D-138)
 accepted; physical recheck with DEFLATE and JPEG 2026-12-11 (§16), accepted for RGB555 at 24 bpp;
-PAL8 run at 8 bpp 2026-12-11 (§17), pending review. The g6 corpus list is in preparation (the corpus is not downloaded); its originals
-may be as small as 2048 × 1536, with a crop skipped when the reduced image is smaller (user
-decision 2026-12-10; U10 otherwise unchanged). g5–g7 not authorized. Original text of
+PAL8 run at 8 bpp 2026-12-11 (§17), accepted. g5 (removal of the frozen 0.3 copies) accepted
+2026-12-11. g6: corpus revision 3 accepted conditionally 2026-12-11; corpus downloaded, nine
+images substituted after visual inspection, study run on the host (§18, report
+`C2G-JPEG-STUDY.md`), pending review. Originals may be as small as 2048 × 1536, with a crop
+skipped when the reduced image is smaller (user decision 2026-12-10; U10 otherwise unchanged).
+g7 not authorized. Original text of
 the proposal follows. It
 changes no protocol semantics, resource cap, codec, cache or memory-budget decision. Where it
 found a conflict or a gap in the accepted texts, it lists it in §10 for a decision instead of
@@ -1071,4 +1074,29 @@ machine and server as §15–§16; the display was set to 8 bpp by its operator 
   (`docs/d/D-PLANNING-NOTES.md` §4).
 - Not covered: pixel verification at 8 bpp, 2-bit masks at 8 bpp, workloads, decoding failures,
   memory failures, reconnection and the report queue, downloads, Windows 95 and a 486.
+
+## 18. g6 record: JPEG fidelity study on photographs (host only, 2026-12-11): PENDING REVIEW
+
+- Corpus: 32 Wikimedia Commons photographs, eight U10 classes × 4, CC0 or `PD-` templates read
+  from each file page; at most two per source within a class; 24 of 32 meet 4096 × 3072, all the
+  minimum; none upscaled. #30 replaced by a CC0 photograph before download; nine more replaced
+  after inspection of the centred crop regions (report §2, with reasons). Originals in
+  `libsplitweb/build/jpeg-corpus/` (ignored), unchanged, SHA-256 in `MANIFEST.tsv`.
+- Code (tests only): `libsplitweb/tests/jpeg_corpus/` (`corpus.tsv`, `fetch.py`, `study.py`,
+  `summarize.py`, `MANIFEST.tsv`, `results/`); `tests/sw_jpegdec.c` writes RGB555 and PAL8 rows
+  and reads a palette file; Makefile targets `jpeg-corpus-fetch`, `jpeg-corpus-study`. The corpus
+  mode is a separate script beside `jpeg_study.py`, which keeps its synthetic C2d study.
+- Method as §8 and U10/U11: reduce(4), centred crops, prepared lossless reference at the same
+  size; stages kept apart (JPEG encoding, chroma subsampling, decoders, RGB555 floor, PAL8 floor,
+  end to end). 149 crops (180² 32, 360² 32, 512² 31, 724² 30, 1024 × 768 24; 11 skipped),
+  4172 rows; §4.7 consistency 0 differing pixels.
+- Findings (report §4): at the policy setting, median JPEG PSNR 33.3 dB / SSIM 0.943 against an
+  RGB555 floor of 38.3 dB; PAL8 dominated by the palette floor (26.7 dB); 4:2:0 costs a median
+  0.6–1.6 dB (red/blue up to 7.5 dB) for ≈ 20 % fewer bytes, invisible to luma SSIM; decoders
+  identical in greyscale, within 1 in 4:4:4; subsampled mismatch outstanding (E_p999 > 8 in 59 % of
+  4:2:0 rows), adapter within 0.45 dB of the reference decoder against the reference.
+- Proposals for review (report §7): a decoder criterion against the reference (δ_P 0.5 dB,
+  δ_S 0.002), §4.6.4 bounds kept normative for 4:4:4 and greyscale, candidate fidelity envelope.
+  No threshold, policy, cap, decoder or protocol text changed. CPU, throughput, selection,
+  resolution, cache and responsiveness stay in checkpoint D.
 
