@@ -1,6 +1,6 @@
-"""Network-mode test files for the Win32 client (2.5c phase B, D-086).
+"""Network-mode test files for the Win32 client (2.5c phase B, D-086; protocol 0.4, C2g g4).
 
-Usage: python3 gen_net.py OUTDIR [--server ADDRESS] [--port 8091]
+Usage: python3 gen_net.py OUTDIR [--server ADDRESS] [--port 8091] [--old-version 0.5]
 
 Writes, next to the fixtures of gen_scenes.py:
 - NET.INI   [network] transport=plaintext, the server's address and port;
@@ -11,7 +11,22 @@ Writes, next to the fixtures of gen_scenes.py:
             BACK, RESIZE, a server ERROR, keepalive, a connection closed inside a
             document, disconnection and reconnection, resource release;
 - NS.TXT    the rendering scenes over the network: shots with the probes of
-            NPROBES.JSN, and compares;
+            NPROBES.JSN, and compares; with the coverage masks (S10) and the image
+            codecs and placeholders (S11) of protocol 0.4;
+- NI.TXT    images over protocol 0.4 (C2g g4), one script for several image budgets:
+            run with NET.INI (the automatic profile; also with -m 2, 4 or 8) and with
+            NIR.INI (RAW only), NID.INI (DEFLATE only), NIZ.INI (no image budget) and
+            NIT.INI (a small budget: cache pressure, CACHE_FULL and TOO_LARGE). Photograph
+            pages (JPEG candidates) and a page sharing one of their images (reuse across
+            documents, frees before BEGIN_DOCUMENT), Back to the first (the previous
+            document's images), 40 small images (pressure), an image wider than JPEG
+            allows, the codecs and masks scenes, a workload, an image the client cannot
+            decode (its DECODE_FAILED report, then the server's DECODING_FAILED
+            placeholder), forced memory failures (imgfail: DECODE_NO_MEMORY reports),
+            reports queued while disconnected and a reconnection (D-136 R1: the log says
+            "image reports not sent"), and disconnection and reconnection cycles; imgstat
+            after each step. tests/replay_net.py replays the same navigation against
+            the synthetic server with each profile's HELLO, on the host;
 - NW.TXT    the 2.5b workloads, with memory and timing (run with -m 2, 4 or 8);
 - NE.TXT    no server: run with -i NETR.INI;
 - NX.TXT    no transport: run with -i NETX.INI (nothing is sent, no fallback);
@@ -26,7 +41,8 @@ Writes, next to the fixtures of gen_scenes.py:
 - NL.TXT    one 100 000 000-byte download, with memory before and after; the file is
             checked, then deleted;
 - N01.TXT   the protocol version on hardware (D-114), one short run with NETV.INI: a server of
-            another 0.x version (--old-port, tools/synthetic/other_version.py) refuses
+            another 0.x version (--old-port, tools/synthetic/other_version.py
+            --old-version, default 0.5) refuses
             the client twice with its reason; a build of the 1.x series (--legacy-port)
             is tried once, its outcome logged, not asserted (it closes without draining);
             the Settings move the client to the server of this version (--port), which
@@ -81,7 +97,7 @@ import sys
 import zlib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests_v03"))   # protocol 0.3 scenes until C2g
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_scenes as GS  # noqa: E402
 
 
@@ -117,14 +133,64 @@ def wait_after_go(script, sec=30):
     return out
 
 
+# [images] of the NI profiles (IMAGES.md 4.6; each value only lowers the computed one). The
+# same overrides are dumped by tests/hello_dump.c (H32_16<tag>.BIN) for tests/replay_net.py.
+NI_INI = {
+    "NIR.INI": ["Codecs="],
+    "NID.INI": ["Codecs=deflate"],
+    "NIZ.INI": ["ImageBudgetKiB=0"],
+    "NIT.INI": ["ImageBudgetKiB=160", "DecodeReserveKiB=40", "MaxEncodedKiB=48", "MaxDecodedKiB=128"],
+}
+
+
+def ni_script(vw, vh):
+    """NI.TXT: images over protocol 0.4 (see the module docstring). Only what holds for every
+    profile is asserted; the placeholders, codecs and reports are in the log (imgstat,
+    "placeholder server:", "report") and, for the server's side, checked on the host by
+    replay_net.py."""
+    t = "http://test.invalid"
+    ni = ["info", f"size {vw} {vh}", "mem start", "netstate idle", "imgstat start",
+          # photographs, then a page sharing one of them, then Back
+          "type test.invalid/photos", "wait 60", "netstate ready", f"address {t}/photos", "paint 3",
+          "imgstat photos", "scrollby 400", "paint 1", "imgstat photos-scrolled", "scroll 0",
+          f"go {t}/photos2", "wait 60", f"address {t}/photos2", "paint 1", "imgstat photos2",
+          "back", "wait 60", f"address {t}/photos", "paint 1", "imgstat back",
+          # pressure: 40 small images; an image wider than JPEG allows
+          f"go {t}/many", "wait 60", f"address {t}/many", "paint 1", "imgstat many",
+          f"go {t}/wide", "wait 60", f"address {t}/wide", "paint 1", "imgstat wide",
+          # the codecs and placeholders scene, the masks scene, a workload
+          "go http://scene.invalid/codecs", "wait 60", "paint 1", "compare", "imgstat codecs",
+          "go http://scene.invalid/masks", "wait 60", "paint 1", "compare", "imgstat masks",
+          "go http://workload.invalid/wikipedia", "wait 120", "paint 1", "scrolltime 5 300", "scroll 0",
+          "imgstat workload",
+          # a decoding failure: reported, not fatal; the server then sends DECODING_FAILED
+          f"go {t}/corrupt", "wait 60", f"address {t}/corrupt", "paint 1", "expect ok", "imgstat corrupt",
+          "reload", "wait 60", "paint 1", "expect ok", "imgstat corrupt-reload",
+          # forced memory failures: DECODE_NO_MEMORY reports, once per image and revision
+          "imgfail 2", f"go {t}/photos", "wait 60", "paint 1", "imgstat nomem",
+          "reload", "wait 60", "paint 1", "imgstat nomem-reload",
+          # reports queued without a connection, then a new session (D-136 R1)
+          "disconnect", "netstate idle", "imgfail 3", "scrollby 400", "paint 1", "imgstat queued",
+          f"go {t}/photos2", "wait 60", "netstate ready", f"address {t}/photos2", "paint 1",
+          "imgstat reconnected",
+          # session lifecycle: disconnection and reconnection, memory back where it was
+          "mem before-cycles"]
+    for _ in range(3):
+        ni += ["disconnect", "netstate idle", f"go {t}/photos", "wait 60", "netstate ready", "paint 1"]
+    ni += ["mem after-cycles", "imgstat end", "netstats", "disconnect", "netstate idle", "mem end", "quit"]
+    return ni
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--server", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8091)
     ap.add_argument("--old-port", type=int, default=8095,
-                    help="a server of another 0.x protocol version (other_version.py 0.4), for "
+                    help="a server of another 0.x protocol version (other_version.py), for "
                          "N01.TXT (NETV.INI)")
+    ap.add_argument("--old-version", default="0.5",
+                    help="the version that server speaks (other_version.py's argument)")
     ap.add_argument("--legacy-port", type=int, default=8096,
                     help="a server of the 1.x series, for N01.TXT")
     ap.add_argument("--pages", default="127.0.0.1:8097",
@@ -140,6 +206,10 @@ def main():
     ini("NETR.INI", "plaintext", 8099)
     ini("NETX.INI", "tls", a.port)
     ini("NETV.INI", "plaintext", a.old_port)
+    for name, lines in NI_INI.items():
+        ini(name, "plaintext", a.port)
+        with open(out / name, "a", newline="") as f:
+            f.write("\r\n".join(["[images]"] + lines + [""]))
 
     shots = GS.Shots()
     _, sc_r = GS.scene_rects(shots)
@@ -147,6 +217,7 @@ def main():
     _, sc_i = GS.scene_images(shots, "rgb555", "A")
     _, sc_l = GS.scene_layers(shots)
     _, sc_h = GS.scene_tall(shots)
+    _, sc_k = GS.scene_codecs(shots)
     GS.scene_page()
     VW, VH = GS.VW, GS.VH
 
@@ -189,7 +260,9 @@ def main():
 
     ns = (["info", f"size {VW} {VH}", "mem start", "shadow"]
           + wait_after_go(sc_r) + wait_after_go(sc_t) + wait_after_go(sc_i)
-          + wait_after_go(sc_l) + wait_after_go(sc_h)
+          + wait_after_go(sc_l) + wait_after_go(sc_h) + wait_after_go(sc_k)
+          + ["go http://scene.invalid/masks", "wait 30", "mask mark", "paint 1", "mask expect drawn",
+             "compare", "mask verify", "scrollby 300", "compare", "mask verify", "scroll 0"]
           + ["go http://scene.invalid/page", "wait 30", "compare", "scrollby 37", "compare",
              "scrollby 300", "compare", "mem scenes", "netstats", "quit"])
     names = {l.split()[1][:-4] for l in ns if l.startswith("shot ")}
@@ -396,9 +469,10 @@ def main():
     n01 = ["info", f"size {VW} {VH}", "mem start", "netstate idle", f"endpoint {a.server} {a.old_port}",
            # another protocol version: refused with the server's reason, twice
            "type scene.invalid/page", "wait 30", "netstate idle", "status incompatible protocol",
-           f"status version {GS.P.VERSION[0]}.{GS.P.VERSION[1]}", "status server speaks 0.4", "mem refused1",
+           f"status version {GS.P.VERSION[0]}.{GS.P.VERSION[1]}", f"status server speaks {a.old_version}",
+           "mem refused1",
            "type scene.invalid/page", "wait 30", "netstate idle", "status incompatible protocol",
-           "status server speaks 0.4", "mem refused2",
+           f"status server speaks {a.old_version}", "mem refused2",
            # a 1.x build: refused; how it closes is logged only
            f"settings ok plaintext {a.server} {a.legacy_port} scene.invalid/page", "wait 30",
            "netstate idle", "mem refused3",
@@ -474,7 +548,7 @@ def main():
           "mem end", "netstats", "disconnect", "netstate idle", ind,
           "settings ok none - - -", "indicator none", "notitle PLAINTEXT", "mem closed", "quit"]
 
-    for name, lines in (("N01.TXT", n01), ("NT.TXT", nt), ("NF.TXT", nf), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
+    for name, lines in (("NI.TXT", ni_script(VW, VH)), ("N01.TXT", n01), ("NT.TXT", nt), ("NF.TXT", nf), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
                         ("NB.TXT", nb), ("NC.TXT", nc), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_), ("NH.TXT", nh),
                         ("NH2.TXT", nh[:1] + ["linkcursor builtin"] + nh[1:])):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")

@@ -3,8 +3,10 @@
 Status: proposed 2026-12-10; **accepted in principle 2026-12-10**. U1, U2, U4 and U5 approved
 as recommended; U3 approved in principle (the server never underestimates the client's encoded
 residency); U6–U16 accepted 2026-12-10 as proposed in §12 (D-137). g1 and g2 accepted
-(`204a5cf`, `ffc747e`). g3 implemented, host validated, awaiting review (§13); preparation of
-the g6 corpus list authorized, the corpus not downloaded. g4–g7 not authorized. Original text of
+(`204a5cf`, `ffc747e`); g3 accepted (`c629091`, §13). g4 INCOMPLETE and not accepted (§14: a WIP
+commit; the NP replay times out and the regression suites have not been run). The g6 corpus list is in preparation (the corpus is not downloaded); its originals
+may be as small as 2048 × 1536, with a crop skipped when the reduced image is smaller (user
+decision 2026-12-10; U10 otherwise unchanged). g5–g7 not authorized. Original text of
 the proposal follows. It
 changes no protocol semantics, resource cap, codec, cache or memory-budget decision. Where it
 found a conflict or a gap in the accepted texts, it lists it in §10 for a decision instead of
@@ -764,3 +766,78 @@ unknown or stretched image) happens before the plan is fixed.
 RGB555/RGB565, 200 MiB in RGB888, 104 MiB in PAL8) is a calculated estimate, separate from
 Chromium's and the rest of the server's memory, and is recorded in `docs/BENCHMARKS.md` for the
 future concurrency and scalability benchmarks. Not measured.
+
+## 14. g4 record (host only, 2026-12-10): INCOMPLETE, NOT ACCEPTED
+
+Status: work in progress, committed as WIP. Open items:
+- the replay of NP (download window) times out: overlapping downloads in
+  `replay_net.py`;
+- the full server, refclient, libsplitweb and client regression suites have not been run on
+  this tree;
+- the implementation is to be reviewed and completed in the next session.
+The lists below describe what the tree contains and the partial results so far.
+
+**What changed.**
+- `client-win32/tests/gen_net.py` imports the 0.4 scene generator (`tests/gen_scenes.py`);
+  `make fixtures-net` works again. NS adds the masks (S10) and codecs (S11) scenes; N01's
+  other-version server is 0.5 by default (`--old-version`).
+- New script NI.TXT (images over 0.4), run with NET.INI and four `[images]` profiles: NIR.INI
+  (RAW only), NID.INI (DEFLATE only), NIZ.INI (no image budget), NIT.INI (160 KiB budget:
+  cache pressure, CACHE_FULL, TOO_LARGE). It covers photograph pages and a page sharing one
+  of their images (reuse, frees before `BEGIN_DOCUMENT`), Back (the previous document's
+  images), 40 small images, an image wider than JPEG allows, the codecs and masks scenes, a
+  workload, a decoding failure, forced memory failures (`imgfail`), reports queued while
+  disconnected followed by a reconnection (D-136 R1), and reconnection cycles.
+- Synthetic server: the test page `http://test.invalid/corrupt`. Its first image is sent as
+  a DEFLATE stream that inflates to half its decoded size, so it is valid at registration and
+  fails to decode (the client's `DECODE_FAILED`). It needs DEFLATE: without it the image is
+  TOO_LARGE.
+- `tools/synthetic/check.py`:
+  - the report subject `drawnN`;
+  - a click without a layer takes the layer of the region under the point, as a client's
+    hit test does;
+  - a click on no region is not sent (before, it waited for an answer that never came).
+- `client-win32/tests/hello_dump.c` also writes the HELLO of the four NI profiles
+  (`H32_16{R,D,Z,T}.BIN`; `check_hello.py` decodes all 12).
+- New `client-win32/tests/replay_net.py` and `make netcheck`:
+  - checks that every script line starts with a command the client's interpreter knows;
+  - replays each server-facing script's navigation through `check.py` against the synthetic
+    server, using each profile's HELLO. The refclient 0.4 decoder checks every stream,
+    including the rules of PROTOCOL.md §9.4, §9.10 and §10.5;
+  - compares the NI INI files with the HELLOs made for them.
+- `swcore/session.py` asserts that every registration uses a codec negotiated in the
+  session. This holds by construction (the policy makes only enabled forms); the corrupt test
+  page, which bypasses the policy, showed that the planner itself does not check it.
+
+**Host replay so far (partial; no Win32 client run).** The commands of all 19 scripts pass the
+check. The server side passes for N1, NS, NW, NC, ND, NF, NH and NH2, and NI under nine profiles (the Win32
+HELLO at 8, 16, 32 and 64 MiB, 8 and 16 bits, and the four INI profiles); NP times out.
+Exercised there:
+- RAW, DEFLATE and JPEG, and compressed masks;
+- PAL8 and RGB555 sessions and every codec set;
+- reuse and release ordering, and the encoded and decoded limits;
+- zero budget, cache pressure and placeholders;
+- the server's handling of `DECODE_FAILED` and `DECODE_NO_MEMORY`;
+- reconnection as new sessions, navigation, scrolling (fragments) and downloads.
+
+What the client does by itself is approximated in the replay: its reports after a decoding
+failure or an `imgfail`.
+
+**Requires the Win32 client (on Windows; separate authorization, phase D):**
+- everything the scripts assert about the window, the log, the files and the screenshots
+  (NPROBES.JSN);
+- NE, NX, NB, NK, NK2, N01, NR, NT and NL, which need no server, another server or several
+  servers, the browsing server and the internet, or one 100 MB download;
+- the pending C2f items, unchanged:
+  - report-queue backpressure: `report_room` wired to `net_state`, the `WM_APP_REPORTS` /
+    `FD_WRITE` resume, the reconnection with reports queued ("image reports not sent");
+  - Winsock connection-state behaviour on Windows 98: `FD_READ`/`FD_WRITE` re-enabling,
+    reports during HANDSHAKE/READY on a real link;
+  - PING against a 0.4 server during long decodes;
+  - heap, GDI and decode-latency measurements (C2f §11).
+
+**Not changed.**
+- The frozen 0.3 copies (g5), RUNNING.md, `docs/clients/win32.md` and README: they still say
+  that `fixtures-net` waits for C2g and that the servers speak 0.3, and are updated in g7.
+- The manual package (0.3-B): it no longer has a matching server in this tree since g3.
+- The refclient checker's report on a refusal before `HELLO_ACK` stays for C2h.

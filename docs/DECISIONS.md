@@ -5176,6 +5176,9 @@ leave some server behaviour open or state it in two ways.
   committed manifest (`libsplitweb/tests/jpeg_corpus/MANIFEST.tsv`); originals and derived
   images downloaded into the git-ignored `libsplitweb/build/jpeg-corpus/` only after the list is
   approved; no image committed.
+  Amended 2026-12-10: originals are preferably at least 4096 × 3072 and at least 2048 × 1536;
+  nothing is upscaled; a crop is left out for an image whose reduced size is smaller, and the
+  sample count of each crop size is reported.
 - (U11) SSIM computed with numpy in the study script: luma BT.601 in float64, separable Gaussian
   window 11 × 11 with σ 1.5, K1 0.01, K2 0.03, L 255, valid region only, mean of the map.
 - (U12) `THIRD_PARTY.md`: Pillow's row gains JPEG encoding through its bundled libjpeg-turbo;
@@ -5235,3 +5238,7 @@ reason other than UNAVAILABLE describes the state; it is unreachable in practice
 - The refclient stream checker reports "first frame must be HELLO_ACK" for a session the server
   ends with `ERROR UNSUPPORTED_CAPABILITY` before `HELLO_ACK` (PROTOCOL.md §6.4 allows it); this
   is a limitation of the checker, to be addressed with its diagnostics in C2h.
+- (g4) The session asserts that each registration uses a codec negotiated in the session. The
+  planner chooses among the forms a candidate has, and the policy makes only enabled forms, so
+  this holds by construction; the assertion turns a violation into an internal error instead
+  of a protocol violation on the wire.

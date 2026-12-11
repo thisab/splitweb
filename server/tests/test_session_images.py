@@ -600,6 +600,29 @@ class SyntheticImages(unittest.TestCase):
         self.assertEqual(d3["registered"], [])
         c.check(self)
 
+    def test_corrupt_test_image(self):
+        """The synthetic test page of the network scripts (NI, C2g g4): its first image is sent
+        DEFLATE-only and does not decode (the reference decoder says so; a client answers
+        DECODE_FAILED), its neighbour normally; after the report the content is
+        DECODING_FAILED. Without DEFLATE the image has no eligible form (TOO_LARGE)."""
+        c = self.client()
+        d1 = c.go("http://test.invalid/corrupt")
+        bad = d1["draws"][0]
+        self.assertEqual([r[1] for r in d1["registered"] if r[0] == bad], [IMG.DEFLATE])
+        self.assertTrue(any("DEFLATE decoding fails" in p for p in c.problems), c.problems)
+        c.problems = [p for p in c.problems if "DEFLATE decoding fails" not in p]
+        self.assertEqual(c.report(12, bad), [])
+        d2 = c.reload()
+        self.assertEqual(d2["placeholders"], ["DECODING_FAILED"])
+        self.assertIn(bad, d2["freed"])
+        self.assertEqual(len(d2["draws"]), 1)
+        c.check(self)
+        c = self.client(features=[2, 3, 7, 8, 9, 10])
+        d = c.go("http://test.invalid/corrupt")
+        self.assertEqual(d["placeholders"], ["TOO_LARGE"])
+        self.assertEqual([r[1] for r in d["registered"]], [IMG.RAW])
+        c.check(self)
+
     def test_hostile_reports(self):
         """Subjects never sent, 0, far above the highest id, repeated: no frames, no change in
         the next document."""

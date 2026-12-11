@@ -747,6 +747,8 @@ class Session:
             data = c.data(codec)
             if len(data) != c.size(codec):
                 raise AssertionError(f"image {iid}: {len(data)} bytes, candidate says {c.size(codec)}")
+            if (codec == E.DEFLATE and not self.policy.deflate) or (codec == E.JPEG and not self.policy.jpeg):
+                raise AssertionError(f"image {iid}: codec {codec} not negotiated in this session")
             frames.append(self.frame({"op": P.REGISTER_IMAGE, "image_id": iid, "width": c.width,
                                       "height": c.height, "format": c.fmt, "codec": codec,
                                       "decoded_size": c.s, "encoded_size": len(data)}))

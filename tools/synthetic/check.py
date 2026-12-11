@@ -7,10 +7,14 @@ Usage:
          [--no-sticky] [--no-stretch] [--no-deflate] [--no-jpeg] [--no-masks] [--faces 1,2,...]
          [--no-downloads] [--no-scroll] [--credit N] [--max-size N] ACTION...
 
-Actions: go:URL, back, resize:WxH, click:X,Y[,LAYER] (document coordinates, pixels),
+Actions: go:URL, back, resize:WxH, click:X,Y[,LAYER] (document coordinates, pixels;
+without LAYER, the layer of the last interactive region of the document shown that
+contains the point, as a client hit-tests; a point in no region is not sent),
 ping:TOKEN, forward, reload, stop, wait:SECONDS (read what arrives
 meanwhile), report:CODE,SUBJECT (a non-fatal CLIENT_ERROR; SUBJECT a number, "last" for
-the highest image id registered so far or "rev" for the last revision; it waits for nothing),
+the highest image id registered so far, "drawnN" for the image of the Nth DRAW_IMAGE of
+the last document (from 1; not sent if there is none), or "rev" for the last revision; it
+waits for nothing),
 and dl:URL[,MODE] which navigates to a download address and answers the offer:
 MODE accept (default; credit after every frame, as for data written), reject, ignore
 (leave the offer unanswered), cancel@N
@@ -168,7 +172,8 @@ def main():
     count = {"bytes": len(pre), "frames": 0, "problems": 0}
     shown = []
     revision = 0
-    images = {"registered": [], "freed": [], "placeholders": [], "highest": 0}
+    images = {"registered": [], "freed": [], "placeholders": [], "highest": 0, "drawn": [], "shown": []}
+    regions = []        # (bounds, parent) of the INTERACTIVE_REGIONs of the document received
 
     def problem(text):
         count["problems"] += 1
@@ -276,6 +281,12 @@ def main():
                 images["highest"] = max(images["highest"], msg["image_id"])
             if op == P.FREE_IMAGE:
                 images["freed"].append(str(msg["image_id"]))
+            if op == P.DRAW_IMAGE:
+                images["drawn"].append(msg["image_id"])
+            if op == P.BEGIN_DOCUMENT:
+                regions.clear()
+            if op == P.INTERACTIVE_REGION:
+                regions.append((msg["bounds"], msg["parent_id"]))
             if op == P.IMAGE_PLACEHOLDER:
                 images["placeholders"].append(P.PLACEHOLDER_REASONS.get(msg["reason"], ("?",))[0])
             if op == P.BEGIN_DOCUMENT:
@@ -306,6 +317,7 @@ def main():
                       f"{' '.join(images['freed']) or '-'}; placeholders "
                       f"{' '.join(f'{k}x{v}' for k, v in sorted(ph.items())) or '-'}")
                 images["registered"], images["freed"], images["placeholders"] = [], [], []
+                images["shown"], images["drawn"] = images["drawn"], []
                 print(f"  position {dec.checker.position}")
             if op in (P.DOWNLOAD_OFFER, P.DOWNLOAD_DATA, P.DOWNLOAD_END):
                 on_download(op, msg)
@@ -331,8 +343,16 @@ def main():
                 sess.viewport = (w, h)
             elif kind == "click":
                 v = [float(x) for x in arg.split(",")]
+                if len(v) < 3:
+                    px_, py_ = v[0] * 64, v[1] * 64
+                    hits = [par for (bx, by, bw, bh), par in regions
+                            if bx <= px_ < bx + bw and by <= py_ < by + bh]
+                    if not hits:
+                        print("  no link there: not sent")
+                        continue
+                    v.append(hits[-1])
                 s.sendall(P.encode_frame({"op": P.CLICK, "revision": revision,
-                                          "layer_id": int(v[2]) if len(v) > 2 else 0,
+                                          "layer_id": int(v[2]),
                                           "x": int(v[0] * 64), "y": int(v[1] * 64), "button": 0}))
             elif kind in ("forward", "reload"):
                 s.sendall(P.encode_frame({"op": P.FORWARD if kind == "forward" else P.RELOAD}))
@@ -367,7 +387,14 @@ def main():
                 continue
             elif kind == "report":
                 code, _, subj = arg.partition(",")
-                subj = images["highest"] if subj == "last" else revision if subj == "rev" else int(subj, 0)
+                if subj.startswith("drawn"):
+                    k = int(subj[5:])
+                    if not 1 <= k <= len(images["shown"]):
+                        print(f"  not sent: the last document drew {len(images['shown'])} images")
+                        continue
+                    subj = images["shown"][k - 1]
+                else:
+                    subj = images["highest"] if subj == "last" else revision if subj == "rev" else int(subj, 0)
                 s.sendall(P.encode_frame({"op": P.CLIENT_ERROR, "code": int(code), "fatal": 0,
                                           "subject": subj, "message": b"scripted report"}))
                 continue

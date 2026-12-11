@@ -7,6 +7,11 @@
  * for tests/check_hello.py, which decodes it with refclient 0.4:
  *   NAME format=N features=a,b,... max_message=N document_budget=N
  *   image_budget=N decode_reserve=N max_encoded=N max_decoded=N max_images=N
+ * Also, at 32 MiB and 16 bits, the [images] overrides of the network
+ * scripts' INI files (tests/gen_net.py, NI*.INI; IMAGES.md 4.6), as
+ * read_overrides in doc.c reads them: H32_16<tag>.BIN, tag R (Codecs= empty:
+ * RAW only), D (Codecs=deflate), Z (ImageBudgetKiB=0) and T (ImageBudgetKiB=160,
+ * DecodeReserveKiB=40, MaxEncodedKiB=48, MaxDecodedKiB=128).
  * Usage: hello_dump OUTDIR */
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,15 +27,70 @@ static const struct { sw_u16 id; const char *family; sw_u8 style; } faces[12] = 
     { 11, "Courier New", 2 }, { 12, "Courier New", 3 }
 };
 
+static sw_u8 fonts[2048 + SW_HEADER_SIZE];
+static sw_u32 fonts_len;
+static sw_u8 rgb[768];
+
+/* One HELLO: a machine of mib MiB with avail MiB available, a display of bpp
+   bits, the overrides o; written to dir/name and described on stdout. */
+static int dump(const char *dir, const char *name, unsigned mib, unsigned avail, unsigned bpp,
+                const caps_over *o)
+{
+    static sw_u8 out[8192];
+    const caps_profile *pf = caps_profile_for(0, mib * CAPS_MIB);
+    caps_budget b;
+    sw_limits l;
+    sw_writer w;
+    sw_u16 offer;
+    int pal8 = pf->mib <= 2 || bpp <= 8, i, n;
+    sw_u8 format = (sw_u8)(pal8 ? SW_PF_PAL8 : SW_PF_RGB555);
+    char path[1024];
+    FILE *f;
+    caps_budget_compute(&b, mib * CAPS_MIB, avail * CAPS_MIB, caps_other(pf, pf->draw_cap), o);
+    caps_limits(&l, pf, &b);
+    offer = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH)
+                     | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS) | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION)
+                     | SW_FEATURE_BIT(SW_FEAT_MASKS) | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP)
+                     | caps_codec_features(&b));
+    sw_w_init(&w, out, sizeof(out), l.max_message);
+    sw_enc_preamble(&w, SW_VERSION_MAJOR, SW_VERSION_MINOR);
+    caps_hello(&w, 640, 400, format, pal8 ? rgb : 0, &l, fonts + SW_HEADER_SIZE, fonts_len,
+               "splitweb-win32 test", "windows-98", offer);
+    if (sw_w_status(&w) != SW_OK) {
+        fprintf(stderr, "HELLO not encoded (%d)\n", sw_w_status(&w));
+        return 3;
+    }
+    if (strlen(dir) + strlen(name) + 2 > sizeof(path))
+        return 3;
+    sprintf(path, "%s/%s", dir, name);
+    f = fopen(path, "wb");
+    if (!f || fwrite(out, 1, w.len, f) != w.len) {
+        fprintf(stderr, "cannot write %s\n", path);
+        if (f)
+            fclose(f);
+        return 3;
+    }
+    fclose(f);
+    printf("%s format=%u features=", name, (unsigned)format);
+    for (i = 1, n = 0; i <= SW_FEAT_LAST; i++)
+        if (offer & SW_FEATURE_BIT(i))
+            printf(n++ ? ",%d" : "%d", i);
+    printf(" max_message=%lu document_budget=%lu image_budget=%lu decode_reserve=%lu "
+           "max_encoded=%lu max_decoded=%lu max_images=%lu\n", (unsigned long)l.max_message,
+           (unsigned long)l.document_budget, (unsigned long)l.image_budget,
+           (unsigned long)l.decode_reserve, (unsigned long)l.max_encoded,
+           (unsigned long)l.max_decoded, (unsigned long)l.max_images);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static const unsigned mibs[4] = { 8, 16, 32, 64 }, avail[4] = { 2, 6, 14, 21 }, bpps[2] = { 8, 16 };
-    static sw_u8 fonts[2048 + SW_HEADER_SIZE], out[8192];
-    sw_u8 rgb[768];
     pc_rgb pal[PC_N];
     sw_writer w;
-    sw_u32 fonts_len;
-    int i, m, k;
+    caps_over o;
+    char name[64];
+    int i, m, k, r;
     if (argc != 2) {
         fprintf(stderr, "usage: hello_dump OUTDIR\n");
         return 2;
@@ -54,47 +114,29 @@ int main(int argc, char **argv)
     }
     for (m = 0; m < 4; m++)
         for (k = 0; k < 2; k++) {
-            const caps_profile *pf = caps_profile_for(0, mibs[m] * CAPS_MIB);
-            caps_over o;
-            caps_budget b;
-            sw_limits l;
-            sw_u16 offer;
-            int pal8 = pf->mib <= 2 || bpps[k] <= 8;
-            sw_u8 format = (sw_u8)(pal8 ? SW_PF_PAL8 : SW_PF_RGB555);
-            char name[64], path[1024];
-            FILE *f;
             caps_over_none(&o);
-            caps_budget_compute(&b, mibs[m] * CAPS_MIB, avail[m] * CAPS_MIB, caps_other(pf, pf->draw_cap), &o);
-            caps_limits(&l, pf, &b);
-            offer = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH)
-                             | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS) | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION)
-                             | SW_FEATURE_BIT(SW_FEAT_MASKS) | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP)
-                             | caps_codec_features(&b));
-            sw_w_init(&w, out, sizeof(out), l.max_message);
-            sw_enc_preamble(&w, SW_VERSION_MAJOR, SW_VERSION_MINOR);
-            caps_hello(&w, 640, 400, format, pal8 ? rgb : 0, &l, fonts + SW_HEADER_SIZE, fonts_len,
-                       "splitweb-win32 test", "windows-98", offer);
-            if (sw_w_status(&w) != SW_OK) {
-                fprintf(stderr, "HELLO not encoded (%d)\n", sw_w_status(&w));
-                return 3;
-            }
             sprintf(name, "H%u_%u.BIN", mibs[m], bpps[k]);
-            sprintf(path, "%s/%s", argv[1], name);
-            f = fopen(path, "wb");
-            if (!f || fwrite(out, 1, w.len, f) != w.len) {
-                fprintf(stderr, "cannot write %s\n", path);
-                return 3;
-            }
-            fclose(f);
-            printf("%s format=%u features=", name, (unsigned)format);
-            for (i = 1, o.codecs = 0; i <= SW_FEAT_LAST; i++)
-                if (offer & SW_FEATURE_BIT(i))
-                    printf(o.codecs++ ? ",%d" : "%d", i);
-            printf(" max_message=%lu document_budget=%lu image_budget=%lu decode_reserve=%lu "
-                   "max_encoded=%lu max_decoded=%lu max_images=%lu\n", (unsigned long)l.max_message,
-                   (unsigned long)l.document_budget, (unsigned long)l.image_budget,
-                   (unsigned long)l.decode_reserve, (unsigned long)l.max_encoded,
-                   (unsigned long)l.max_decoded, (unsigned long)l.max_images);
+            if ((r = dump(argv[1], name, mibs[m], avail[m], bpps[k], &o)) != 0)
+                return r;
         }
+    /* the INI overrides of the network scripts, at 32 MiB and 16 bits */
+    for (k = 0; k < 4; k++) {
+        caps_over_none(&o);
+        if (k == 0)
+            o.codecs = caps_parse_codecs("");
+        else if (k == 1)
+            o.codecs = caps_parse_codecs("deflate");
+        else if (k == 2)
+            o.budget_kib = 0;
+        else {
+            o.budget_kib = 160;
+            o.reserve_kib = 40;
+            o.max_enc_kib = 48;
+            o.max_dec_kib = 128;
+        }
+        sprintf(name, "H32_16%c.BIN", "RDZT"[k]);
+        if ((r = dump(argv[1], name, 32, 14, 16, &o)) != 0)
+            return r;
+    }
     return 0;
 }

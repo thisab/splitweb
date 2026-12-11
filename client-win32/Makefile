@@ -7,9 +7,12 @@
 #   make fixtures-net
 #                   the network-mode files for the server at SW_SERVER
 #                   (default 127.0.0.1; given on the command line, never
-#                   stored). Pending C2g: gen_net.py and the servers it
-#                   targets are still at protocol 0.3, which the 0.4 client
-#                   refuses at the preamble (C2f plan 6)
+#                   stored); protocol 0.4 (C2g g4)
+#   make netcheck   host replay of the network scripts (tests/replay_net.py):
+#                   their commands, and their navigation against the
+#                   synthetic server on 127.0.0.1:SW_REPLAY_PORT (default
+#                   8096) with each client profile's HELLO; the client
+#                   itself is not run
 #   make fixturecheck
 #                   the fixtures through libsplitweb with the client's
 #                   fixture-mode parameters for 8, 16 and 64 MiB machines
@@ -39,6 +42,7 @@ CODEC   = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
 B       = build
 PYTHON ?= python3
 SW_SERVER ?= 127.0.0.1
+SW_REPLAY_PORT ?= 8096
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_inflate \
           sw_jpeg sw_jmem sw_store
 APPSRC  = main doc view draw test net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
@@ -51,7 +55,7 @@ TPFL    = -q -bt=nt -4r -fpc -ox -za -fr $(CODEC)
 APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc
 OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 
-.PHONY: all fixtures fixtures-net fixturecheck package check hosttest clean
+.PHONY: all fixtures fixtures-net netcheck fixturecheck package check hosttest clean
 
 all: $(B)/SPLITWEB.EXE
 
@@ -79,6 +83,11 @@ fixtures:
 
 fixtures-net: fixtures
 	$(PYTHON) tests/gen_net.py $(B)/fix --server $(SW_SERVER)
+
+netcheck: hosttest
+	mkdir -p $(B)/netcheck
+	$(PYTHON) tests/gen_net.py $(B)/netcheck --server 127.0.0.1 --port $(SW_REPLAY_PORT)
+	$(PYTHON) tests/replay_net.py $(B)/netcheck $(B)/hello_dump --port $(SW_REPLAY_PORT)
 
 fixturecheck: $(B)/host/tp.a fixtures
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \

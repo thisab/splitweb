@@ -30,7 +30,9 @@ Pages (one document each):
                                        then the connection is closed
   http://test.invalid/photos, photos2  for tests: photograph-like images (JPEG candidates),
                                        the two pages sharing one image; wide: an image
-                                       wider than JPEG allows (4096); many: 40 small images
+                                       wider than JPEG allows (4096); many: 40 small images;
+                                       corrupt: an image the client cannot decode (its
+                                       DECODE_FAILED report), next to a good one
 
 Addresses without a scheme are looked up with https://, then http:// (D-085); a query
 or fragment that names no page of its own is kept in the announced URL. With
@@ -83,6 +85,7 @@ import argparse
 import sys
 import threading
 import time
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote
@@ -119,10 +122,13 @@ WORKLOADS = ("wikipedia", "hn", "github", "g1", "discourse")
 
 class Source:
     """An image of a synthetic page, independent of any session (D-137 U16): an 8-bit RGB
-    Pillow image, or a mask's packed bytes."""
+    Pillow image, or a mask's packed bytes. A corrupt source (test pages only) is sent as a
+    DEFLATE form that inflates to half its decoded size: valid at registration, a decoding
+    failure in the client (PROTOCOL.md 9.4.3)."""
 
-    def __init__(self, key, img=None, mask=None):
+    def __init__(self, key, img=None, mask=None, corrupt=False):
         self.key, self.img, self.mask = key, img, mask      # mask: (format, w, h, bytes)
+        self.corrupt = corrupt
 
 
 class Recorder:
@@ -267,6 +273,9 @@ def session_page(src, store, limits):
             fmt, w, h, _ = so.mask
         if S.E.hopeless(w, h, fmt, limits.per_image):
             images[key] = G.ImageIn(key, None, False, G.TOO_LARGE)
+        elif so.corrupt:
+            images[key] = (G.ImageIn(key, corrupt_candidate(w, h, fmt)) if store.policy.deflate
+                           else G.ImageIn(key, None, False, G.TOO_LARGE))
         elif so.img is not None:
             images[key] = G.ImageIn(key, store.pixel(key, so.img))
         else:
@@ -277,6 +286,17 @@ def session_page(src, store, limits):
 
 
 DROP_URL = "http://test.invalid/drop"
+CORRUPT_URL = "http://test.invalid/corrupt"
+
+
+def corrupt_candidate(w, h, fmt):
+    """A DEFLATE-only candidate whose stream is well formed but holds half the image: the
+    client accepts its registration and fails to decode it (DECODE_FAILED). Never cached: the
+    session's planner remembers the failure by content (D-137 U15). Without DEFLATE in the
+    session the image has no eligible form: session_page makes it TOO_LARGE."""
+    s = P.image_stride(w, fmt) * h
+    data = zlib.compress(bytes(s // 2), 9)
+    return S.E.Candidate("pixel", w, h, fmt, s, {S.E.DEFLATE: data})
 
 
 def photo(w, h, seed):
@@ -298,15 +318,17 @@ TEST_PAGES = {
                                     (2, 200, 150, 420, 250), (14, 380, 260, 10, 540)],
     "http://test.invalid/wide": [(21, 4200, 24, 0, 10), (22, 64, 48, 10, 60)],
     "http://test.invalid/many": [(100 + k, 24, 24, 10 + 30 * (k % 20), 10 + 30 * (k // 20)) for k in range(40)],
+    # seed < 0: a corrupt image (Source.corrupt), next to a good one
+    CORRUPT_URL: [(-31, 120, 90, 10, 10), (32, 120, 90, 150, 10)],
 }
 
 
 def test_page(url):
     sources, objs = {}, []
     for seed, w, h, x, y in TEST_PAGES[url]:
-        img = photo(w, h, seed)
+        img = photo(w, h, abs(seed))
         key = S.pixel_key(img)
-        sources.setdefault(key, Source(key, img=img))
+        sources.setdefault(key, Source(key, img=img, corrupt=seed < 0))
         objs.append({"op": P.DRAW_IMAGE, "image_id": key, "dest": (x * 64, y * 64, w * 64, h * 64)})
     width = max(800, max(x + w for _, w, _, x, _ in TEST_PAGES[url]))
     height = max(y + h for _, _, h, _, y in TEST_PAGES[url]) + 20
