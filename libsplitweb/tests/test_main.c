@@ -701,6 +701,108 @@ static int hs_strict_reason(const unsigned char *b, unsigned long n)
     return reason;
 }
 
+/* Placeholder negatives (C2h h4): an undefined reason or an empty destination
+   is a violation; strict mode stops on that frame, so the record never reaches
+   the display tree (the client's draw guard for reasons outside 1..4 is defence
+   in depth behind this stop). */
+static unsigned long ph_stream(unsigned char *b, int reason, long w, long h)
+{
+    unsigned long n = 0;
+    /* BEGIN_DOCUMENT: revision 1, 640x400 fx, white, flags 0, cost 32, "" "" */
+    put32(b, 26); b[4] = 0x02; b[5] = 0x02; n = 6;
+    put32(b + n, 1); put32(b + n + 4, 640); put32(b + n + 8, 400);
+    b[n + 12] = 255; b[n + 13] = 255; b[n + 14] = 255; b[n + 15] = 0;
+    b[n + 16] = 0; b[n + 17] = 0; put32(b + n + 18, 32);
+    b[n + 22] = 0; b[n + 23] = 0; b[n + 24] = 0; b[n + 25] = 0; n += 26;
+    /* IMAGE_PLACEHOLDER: object 1, parent 0, order 1, no clip, dest 0 0 w h */
+    put32(b + n, 31); b[n + 4] = 0x07; b[n + 5] = 0x03; n += 6;
+    put32(b + n, 1); put32(b + n + 4, 0); put32(b + n + 8, 1); b[n + 12] = 0;
+    put32(b + n + 13, 0); put32(b + n + 17, 0);
+    put32(b + n + 21, (unsigned long)w); put32(b + n + 25, (unsigned long)h);
+    b[n + 29] = (unsigned char)reason; b[n + 30] = 0; n += 31;
+    return n;
+}
+
+typedef struct ph_result {
+    int stop;                   /* d.fatal.reason, or -1 without a stop */
+    int delivered;              /* IMAGE_PLACEHOLDER messages delivered */
+    unsigned long reason_p, empty_p;
+} ph_result;
+
+static void ph_problem(void *user, const sw_problem *p)
+{
+    ph_result *r = (ph_result *)user;
+    if (p->code == SW_P_PLACEHOLDER_REASON)
+        r->reason_p++;
+    if (p->code == SW_P_PLACEHOLDER_EMPTY)
+        r->empty_p++;
+}
+
+static ph_result ph_run(const unsigned char *b, unsigned long n, int strict)
+{
+    sw_params p;
+    sw_allocator a;
+    sw_testalloc ta;
+    sw_decoder d;
+    size_t off = 0, used;
+    int ev;
+    ph_result r;
+    memset(&r, 0, sizeof(r));
+    r.stop = -1;
+    sw_meta_parse("direction=s2c preamble=no max_message=65536 features=2", &p);
+    p.strict = strict;
+    p.on_problem = ph_problem;
+    p.problem_user = &r;
+    sw_testalloc_init(&ta, &a);
+    if (sw_init(&d, &a, &p) != SW_OK) {
+        r.stop = -2;
+        return r;
+    }
+    do {
+        ev = sw_feed(&d, b + off, (sw_size)(n - off), &used);
+        off += used;
+        if (ev == SW_EV_MESSAGE && d.msg.op == SW_OP_IMAGE_PLACEHOLDER)
+            r.delivered++;
+    } while (ev != SW_EV_NEED_INPUT && ev != SW_EV_FATAL);
+    if (ev == SW_EV_FATAL)
+        r.stop = d.fatal.reason;
+    sw_release(&d);
+    CHECK(ta.live == 0 && ta.errors == 0, "placeholder negatives: no leak");
+    return r;
+}
+
+static void test_placeholder_negatives(void)
+{
+    static const int bad_reasons[] = { 0, 5, 255 };
+    static const long empty[][2] = { { 0, 640 }, { 640, 0 }, { 0, 0 } };
+    unsigned char b[80];        /* 32 + 37 bytes */
+    unsigned long n;
+    ph_result r;
+    int i;
+    for (i = 1; i <= 4; i++) {          /* defined reasons: delivered, no problem */
+        n = ph_stream(b, i, 640, 640);
+        r = ph_run(b, n, 1);
+        CHECK(r.stop == -1 && r.delivered == 1 && r.reason_p == 0 && r.empty_p == 0,
+              "placeholder: a defined reason is delivered");
+    }
+    for (i = 0; i < 3; i++) {
+        n = ph_stream(b, bad_reasons[i], 640, 640);
+        r = ph_run(b, n, 0);
+        CHECK(r.reason_p == 1 && r.empty_p == 0, "placeholder: undefined reason reported");
+        r = ph_run(b, n, 1);
+        CHECK(r.stop == SW_STOP_PROTOCOL && r.delivered == 0,
+              "placeholder: undefined reason stops strict mode before delivery");
+    }
+    for (i = 0; i < 3; i++) {
+        n = ph_stream(b, 1, empty[i][0], empty[i][1]);
+        r = ph_run(b, n, 0);
+        CHECK(r.empty_p == 1 && r.reason_p == 0, "placeholder: empty dest reported");
+        r = ph_run(b, n, 1);
+        CHECK(r.stop == SW_STOP_PROTOCOL && r.delivered == 0,
+              "placeholder: empty dest stops strict mode before delivery");
+    }
+}
+
 static void test_handshake_end(void)
 {
     static const int codes[4] = { 3, 1, 2, 9 };
@@ -2795,6 +2897,7 @@ int main(int argc, char **argv)
     session_mode = 0;
     test_strict();
     test_handshake_end();
+    test_placeholder_negatives();
     printf("strict mode: checked\n");
     test_malformed(&cases);
     printf("malformed input: %lu synthetic streams, 3 feeding patterns each\n", cases);
