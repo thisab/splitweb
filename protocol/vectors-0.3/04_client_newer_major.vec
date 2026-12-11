@@ -1,5 +1,0 @@
-#! direction=c2s preamble=yes max_message=65536
-# The server's view of a client that speaks major 2. Nothing after the preamble is
-# decoded: the server answers VERSION_UNSUPPORTED (see 03) and closes.
-raw "SPWB"  u8 2 1  u16 0
-hex 00 00 00 00 01 01

@@ -1,9 +1,0 @@
-#! direction=c2s preamble=no max_message=65536 charset=1
-# Requests from the client after the handshake.
-frame 0x0102 { bstr16 "example.org/caf\xe9" }          # NAVIGATE, no scheme, windows-1252
-frame 0x0103 { u32 3 0  fx 120.5 2040.25  u8 0 0 }     # CLICK in the document
-frame 0x0103 { u32 3 1  fx 30 15  u8 0 0 }             # CLICK in layer 1
-frame 0x0104 { u16 1024 768 }                          # RESIZE
-frame 0x0105 { }                                       # BACK
-frame 0x0001 { u32 1 }                                 # PING
-frame 0x0002 { u32 0x99 }                              # PONG

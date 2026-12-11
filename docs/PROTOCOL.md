@@ -48,10 +48,10 @@ placeholders (§4.3–§4.7, §5.6, §9.4, §9.10, §10.5) are frozen as of 2026
 implements them in phases. As of phase C2b, `protocol/vectors/`, the Python reference
 (`refclient/`) and libsplitweb implement 0.4 (libsplitweb without image decoding, which arrives
 in phase C2c). Phases C2c to C2f (accepted 2026-12-10) added decoding to libsplitweb and moved
-the Win32 client to 0.4 (host-validated). Until C2g, the servers and the synthetic tools still
-implement 0.3, with
-the frozen 0.3 reference `refclient/v03/` (identical to the reference of commit `a39a560`) and
-the frozen vectors `protocol/vectors-0.3/`. All these copies are removed when C2 completes. The client and server policies that sit on top of these wire rules (memory
+the Win32 client to 0.4 (host-validated). In C2g the servers and the synthetic tools moved to
+0.4, and the frozen 0.3 copies used during the migration were removed (phase g5); the
+repository implements 0.4 only. The 0.3 reference remains available in Git history (commit
+`a39a560`). The client and server policies that sit on top of these wire rules (memory
 budget constants, decoding schedule, encoding choice) are not part of this specification: they are in `docs/IMAGES.md`.
 
 ## 0. Conventions

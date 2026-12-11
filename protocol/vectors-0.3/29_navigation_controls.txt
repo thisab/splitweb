@@ -1,8 +1,0 @@
-stream c2s, 49 bytes
-#1 NAVIGATE op=0x0102 len=19
-  url: "http://a.example/"
-#2 BACK op=0x0105 len=0
-#3 FORWARD op=0x0107 len=0
-#4 RELOAD op=0x0108 len=0
-#5 STOP op=0x0109 len=0
--- 5 frames, 0 problems

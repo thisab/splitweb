@@ -31,8 +31,8 @@ flags, named by the document being received and named by the last document. A `F
 that breaks the rule is reported as `SW_P_FREE_REFERENCED` at severity `SW_SEV_SERVER_ERROR`,
 which never stops a strict session and sends no response; the image is released as usual.
 
-The Win32 client still implements 0.3 and builds against the frozen copy `libsplitweb/v03/`
-(with its `tests/workloads`), which is removed when C2 completes.
+The Win32 client implements 0.4 and builds against this library; the frozen 0.3 copy used
+during the migration was removed in C2g g5.
 
 **Milestone 2.5a (the decoder).** The library contains the decoder for the client's direction
 (server to client): preamble, framing, field-by-field decoding of every message and

@@ -1,4 +1,0 @@
-#! direction=s2c preamble=no max_message=65536
-# The stream ends in the middle of a frame.
-frame 0x0001 { u32 1 }
-u32 20  u16 0x0301  hex 00 00 00 00 00 00 00 00 00 00   # announces 20 bytes, has 10

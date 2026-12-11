@@ -1,4 +1,0 @@
-#! direction=s2c preamble=no max_message=8192
-# A frame larger than the receiver's max_message. Only its header is needed.
-frame 0x0001 { u32 1 }
-u32 9000  u16 0x0302

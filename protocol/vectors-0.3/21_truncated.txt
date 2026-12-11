@@ -1,5 +1,0 @@
-stream s2c, 26 bytes
-#1 PING op=0x0001 len=4
-  token: 1
-!! truncated frame at offset 10: 20 bytes announced, 10 present
--- 1 frames, 1 problems

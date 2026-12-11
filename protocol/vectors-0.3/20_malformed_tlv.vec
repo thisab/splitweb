@@ -1,8 +1,0 @@
-#! direction=c2s preamble=yes max_message=65536
-# A TLV entry whose length runs past the end of HELLO. The server fails the connection.
-raw "SPWB"  u8 0 3  u16 0
-frame 0x0101 {
-  u16 1  u32 4   u16 800 600
-  u16 2  u32 50  u8 1 1 0                              # claims 50 bytes, has 3
-}
-frame 0x0102 { bstr16 "x" }                            # not processed

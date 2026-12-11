@@ -18,8 +18,7 @@ Writes into OUTDIR (flat, 8.3 names, for the test runner):
 
 Scene functions take an optional stream object `s` with the methods of Stream
 (document, font, image). The synthetic server (tools/synthetic) and gen_net.py use these
-scenes at protocol 0.4 (C2g g3, g4); the frozen 0.3 copy in client-win32/tests_v03 is no
-longer used by them and stays until its removal (C2g g5).
+scenes at protocol 0.4 (C2g g3, g4).
 
 Scenes are synthetic: they test drawing rules (rounding, borders, clipping, text pieces,
 image formats and orientation, layers, scrolling, large coordinates); only S09 imitates a page.

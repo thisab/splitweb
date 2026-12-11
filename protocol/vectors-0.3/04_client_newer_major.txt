@@ -1,4 +1,0 @@
-stream c2s, 14 bytes
-PREAMBLE magic="SPWB" version=2.1
-!! version 2.1 not supported: the server answers VERSION_UNSUPPORTED
--- 0 frames, 1 problems

@@ -791,13 +791,10 @@ coverage, and the pending measurements of private-heap retention across reconnec
 `HeapAlloc` per-block overhead and fragmentation, `dwAvailPhys` reporting on Windows 98 and
 GDI resource use. Windows 95 and 486 remain untested.
 
-Mixed-version state until C2g: the production server (`server/`) and the synthetic server
-(`tools/synthetic`) still speak protocol 0.3, so the 0.4 client has no network integration
-yet (network runs, `gen_net.py` / `make fixtures-net` and the server migration are C2g);
-local 0.4 fixtures work. Frozen 0.3 copies are kept until C2g and are to be removed during
-C2g: `refclient/v03`, `protocol/vectors-0.3`, `libsplitweb/v03` and `client-win32/tests_v03`
-(the 0.3 `gen_scenes.py` used by `tools/synthetic/server.py`, `gen_net.py` and
-`server/tests/test_scroll.py`). The manual package remains the physically validated 0.3-B
+Version state: since C2g g3/g4 the production server, the synthetic server and the network
+scripts speak protocol 0.4; the frozen 0.3 copies (`refclient/v03`, `protocol/vectors-0.3`,
+`libsplitweb/v03`, `client-win32/tests_v03`) were removed in C2g g5. The repository
+implements 0.4 only. The manual package remains the physically validated 0.3-B
 package (client 0.3-B, protocol 0.3); there is no public 0.4 binary release, which follows
 checkpoint E (D-118 gate). Next: C2g (server 0.4 migration, network integration, real-photograph
 JPEG study, `IMAGES.md` §11): architecture review and plan proposed 2026-12-10

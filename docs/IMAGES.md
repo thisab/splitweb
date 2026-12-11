@@ -470,9 +470,8 @@ vectors (59–81); the refclient matches every expected `.txt`. C2b implemented 
 host-validated: libsplitweb decodes the 0.4 wire format and checks the session rules
 (structural validation of DEFLATE and JPEG images, accounting of the encoded cost, placeholders,
 refusals); C2d added decoding (below). Until
-C2 completes, components not yet migrated implement 0.3 against the frozen copies
-`libsplitweb/v03/`, `protocol/vectors-0.3/` and `refclient/v03/` (`PROTOCOL.md`, "0.4
-implementation status"). C2b was accepted with corrections (D-131); the corrections (reference tracking for frees of
+C2g, components not yet migrated implemented 0.3 against frozen copies, removed in C2g g5;
+every component now implements 0.4 only (`PROTOCOL.md`, "0.4 implementation status"). C2b was accepted with corrections (D-131); the corrections (reference tracking for frees of
 referenced images, filter and refusal-record changes, `docs/c2/C2B-REFERENCE-TRACKING.md`)
 are implemented and accepted. C2c accepted (`b999517`, `7c27270`): the zlib 1.3.2 and libjpeg
 9f subsets are vendored unchanged in `third_party/` with PROVENANCE files, hash manifests and a

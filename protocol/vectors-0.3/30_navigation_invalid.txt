@@ -1,8 +1,0 @@
-stream c2s, 39 bytes
-#1 FORWARD op=0x0107 len=0
-#2 RELOAD op=0x0108 len=1
-  !! 1 trailing bytes in payload
-#3 STOP op=0x0109 len=0
-#4 HELLO_ACK op=0x0201 len=14
-  !! HELLO_ACK is not valid in direction c2s: PROTOCOL_VIOLATION, connection closed
--- 4 frames, 2 problems

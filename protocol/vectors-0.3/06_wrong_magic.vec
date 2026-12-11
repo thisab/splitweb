@@ -1,3 +1,0 @@
-#! direction=c2s preamble=yes max_message=65536
-# Something that is not a Splitweb client connects. The server closes without answering.
-raw "GET / HTTP/1.0\r\n\r\n"

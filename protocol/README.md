@@ -7,7 +7,6 @@ explains how to use the vectors and does not restate protocol rules.
 ```
 protocol/
   vectors/        current vectors (NN_name.vec, .bin, .txt)
-  vectors-0.3/    frozen 0.3 copy, temporary (see "Protocol version migration")
   tools/vecasm.py assembler: .vec -> .bin
 ```
 
@@ -168,10 +167,10 @@ The project rule: every protocol change starts in PROTOCOL.md and the vectors, a
 then goes into code. On a version change all vectors are regenerated at the new version
 and their `.txt` diffs reviewed.
 
-During checkpoint C2 (0.3 to 0.4) the repository is temporarily mixed: `protocol/vectors-0.3/`,
-`refclient/v03/` and `libsplitweb/v03/` are frozen 0.3 copies used only by components not
-yet migrated. They are a migration artifact, not permanent multi-version support, and are
-removed when C2 completes. See the "0.4 implementation status" paragraph of
+During checkpoint C2 (0.3 to 0.4) the repository was temporarily mixed, with frozen 0.3
+copies of the vectors, the reference and libsplitweb used by components not yet migrated.
+They were a migration artifact, not multi-version support, and were removed in C2g g5; the
+0.3 vectors remain in Git history. See the "0.4 implementation status" paragraph of
 [`../docs/PROTOCOL.md`](../docs/PROTOCOL.md) and §10 of
 [`../docs/IMAGES.md`](../docs/IMAGES.md).
 
