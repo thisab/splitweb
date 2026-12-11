@@ -5626,3 +5626,37 @@ controllers increase executable size. Keeping them avoids maintaining private er
 patching the decoder's shared controller and preserves upstream error handling. A downgrade
 would require a separate security and maintenance comparison. The two build selections allow
 binary size and practical memory use to be evaluated on hardware before choosing a default.
+
+## D-149 · 2026-12-11 · Run-time original-MMX libjpeg-turbo build alternative (D4)
+
+**Status.** Host integration and validation completed on 2026-12-11; physical validation on
+the Pentium MMX 233 in `docs/d/D4-MMX.md`. Awaiting review. IJG 9f remains the default until
+D5; D5 has not started.
+
+**Decision.** Add a third build selection, `JPEG=turbo-mmx`: the D3 libjpeg-turbo 3.2.1 decoder
+subset with its original-MMX i386 decompression routines, vendored unchanged and assembled by a
+pinned NASM 3.02 to COFF. Each build still links exactly one JPEG decoder. Replace upstream's
+dispatcher and CPU detection with a project dispatcher (`sw_jsimd.c`) that can answer only MMX
+or scalar, and a CPU check (`sw_cpu.c`) that tests the EFLAGS ID bit, then `CPUID` leaf 0 and
+the MMX bit of leaf 1. Choose per decode, because libsplitweb keeps no static mutable state;
+`SW_SIMD_OFF` in the decode request or session parameters forces scalar for tests and
+benchmarks, and the client's `[images] JpegMmx = 0` sets it. Declare the MMX objects and the
+CPU check as dispatched regions in the executable check: original MMX plus 486 integer
+instructions in the former, `CPUID` only in the latter, `EMMS` before every return after MMX
+code, and the 486/387 list unchanged everywhere else. Require exact output equality between
+the MMX and scalar paths of the same configuration.
+
+**Alternatives.** Upstream's `simd/jsimd.c` and `jsimdcpu.asm`: they select SSE, SSE2, AVX2 and
+3DNow! code and execute `XGETBV`, so they would add instruction sets the targets do not need and
+the checker would have to allow. A patched upstream dispatcher: a local modification to
+maintain. A process-wide cached CPU result: static mutable state, which the library excludes;
+the measured cost of detection per decode is two `CPUID` executions. OMF objects: they round the
+routines' 32-byte alignment up to 256 bytes. Project-written MMX code, or SIMD for the RGB555 and
+PAL8 conversion: not needed to evaluate upstream's routines and left for later evidence.
+
+**Rationale.** The upstream routines are maintained, gave output identical to the scalar code
+on every fixture and benchmark stream tested (islow IDCT, fancy upsampling, colour conversion),
+and use only the original MMX set, which the audit confirms instruction by instruction. Keeping them unchanged and confining the project
+part to a small C dispatcher and a 68-byte detection routine keeps maintenance low, keeps the
+generic code at the 486DX/x87 baseline, and makes the MMX code unreachable unless `CPUID`
+reports MMX. Exact equality lets the existing turbo regression hashes cover both paths.

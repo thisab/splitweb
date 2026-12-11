@@ -65,8 +65,18 @@ missed, for example, `pmaddwd` and the MMX extensions):
   check therefore shows that `objdump`'s linear sweep decoded no disallowed post-486 mnemonics
   outside those limits, not that every byte of the run-time library is verified 486 code. The
   check is static: it says nothing about instructions generated at run time (none are) or about
-  the run-time library's own CPU probing. MMX regions, CPU dispatch and `EMMS` checks belong to
-  D4 (`docs/d/D-READINESS.md` §4). A run on a real 486 remains the only proof for the 486.
+  the run-time library's own CPU probing. A run on a real 486 remains the only proof for the 486.
+- **Dispatched regions (`JPEG=turbo-mmx`, D4, D-149).** `--jpeg turbo-mmx` declares the `.text`
+  contributions of the six libjpeg-turbo MMX objects (486 integer plus original MMX only; every
+  `RET` after MMX code follows `EMMS`) and the `_TEXT` contribution of `sw_cpu.obj` (the only
+  place `CPUID` may appear) from the verbose map. The rest of the executable stays on the 486/387
+  list, and the MMX objects fail the check in any other build. The objects are also audited before
+  the link (`tests/audit_mmx.py`). That the regions run only after `CPUID` reports MMX rests on the
+  library's dispatch and its tests (`docs/d/D4-MMX.md`), not on this static check. The P6
+  multi-byte `NOP` is reported as beyond the 486 set in every build.
+- **JPEG SIMD setting.** In a `JPEG=turbo-mmx` build, `[images] JpegMmx = 0` forces the scalar
+  JPEG code; otherwise the MMX routines are used when the processor reports MMX. The log records
+  the capability and the choice at each session (`images: JPEG MMX routines built in; ...`).
 
 ## Capabilities sent in HELLO
 

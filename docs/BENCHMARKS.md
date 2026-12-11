@@ -2398,3 +2398,60 @@ D2 PAL8 mapping):
 - **D-146 physical verification:** `image-at-fold.html` logged `placeholder server:Image unavailable` with `perf: placeholders drawn, local/server by reason 1-4: 0/0 0/0 0/4 0/0`.
 
 **Scope limits:** Static `make check` verification (486/387 instructions and Windows 95 imports) is distinct from physical execution. These P233/Win98 Lite measurements do not establish 486DX, Windows 95, 16-bit display, AMD K6-family, Pentium III or low-memory (16/32 MiB) behaviour, and P233 ratios must not be extrapolated to other processor families. Both first-decode PAL8 lazy-fill cost and the unexplained ~920 ms client-context excess remain tracked as separate issues.
+
+## D4 original-MMX decoder on Pentium MMX 233 (2026-12-11)
+
+`JPEG=turbo-mmx` (libjpeg-turbo 3.2.1 original-MMX routines, D-149) on the Pentium MMX 233
+reference machine (`phys_kib=65020`, Windows 98 Lite 4.10.2222 A, 1024×768 at 8 bpp palette
+device, QPC 1,193,180 Hz). Two W9xRunner jobs (exit 0, no retries, no screenshots). Status:
+implemented, awaiting review. Full report: `docs/d/D4-MMX.md`.
+
+### Paired MMX / forced-scalar benchmark (`D4_MMX.EXE`, job `20261211-221718-afd6c5af`) [hw]
+
+Payload 1,099,718 B, exec 44.6 s (benchmark 26.9 s); `D3_TURBO.EXE` then `D4_MMX.EXE`, both
+`mismatches=0 failures=0`. The 12 D3 streams decode with MMX forced off and in automatic mode,
+interleaved; every verified decode matched the scalar libjpeg-turbo hash (64 of 64) and reported
+MMX only in the automatic mode. RGB555, median of 4 per mode (ms); IJG 9f figures are from the D3
+job `20261211-205051-9d33101f` (an earlier job: indicative only).
+
+- MMX vs forced scalar: 2.14–2.46× on colour, 1.61–1.63× on greyscale; sum of the 12 streams
+  1,452.3 → 671.9 ms (2.16×).
+- `l_640_420`: IJG 9f 331.9, forced scalar 244.8, MMX 99.6 (3.33× over IJG 9f). `s_180_420`:
+  41.3 / 32.8 / 14.7. `m_360_420`: 151.6 / 115.8 / 47.5.
+- Greyscale (only the IDCT in MMX): the D3 scalar regression against IJG 9f becomes a
+  1.52–1.57× gain.
+- PAL8 static stand-in LUT (minimum of 2): 2.30× over the 12 streams (1,420.9 → 618.6 ms);
+  `l_640_420` 239.9 → 91.3 ms.
+- PAL8 dynamic lazy map, `l_640_420`: cold 341.2 → 189.9 ms, warm 269.3 → 118.7 ms. The lazy
+  fill (~71–72 ms) is unchanged and is now about 37% of a first decode of that image.
+- Forced scalar in the MMX build is within −2.4% to +3.2% of the D3 scalar build (no consistent
+  direction).
+- `W` peak: equal in both modes and 0–1,200 B above the D3 scalar build; at most 43,904 B
+  against `W_max` 393,216 B.
+
+### Client size and production smoke test (job `20261211-221614-27b1bb32`) [hw]
+
+- `SPLITWEB.EXE`: `turbo` 566,784 B, `turbo-mmx` 519,680 B (−47,104 B): the unused 64 KiB encoder
+  table `jpeg_nbits_table` is not linked in the MMX build; the MMX code and constants add about
+  17.5 KiB. Residency and Win98 page faults are not measured by file size.
+- The `turbo-mmx` client ran the browsing-server script (payload 520,488 B, exec 5.4 s, exit 0,
+  `RESULT: ok`, heap and GDI live 0) and logged that it detected and selected MMX. It decoded no
+  image: available physical memory (7.45 MB) left a negative image budget, so the client chose
+  tier 0 and showed server placeholders, as designed. MMX decoding in the production client on
+  hardware is therefore not shown; this is an open item for review.
+
+### Host and emulated checks (not hardware)
+
+- `check_exe.py`: dispatched regions of six MMX objects, original MMX only, EMMS before every
+  RET after MMX code: 5,073 instructions, 2,906 MMX, 29 functions, 15,104 bytes; 57 of 57 reviewed
+  OpenWatcom ambiguities. Output equals the scalar build exactly on all fixtures and all 12
+  benchmark streams (RGB555, PAL8 static, PAL8 lazy).
+- QEMU user-mode traces (emulation only): the `486` model translated no MMX; the MMX models
+  used MMX with EMMS.
+
+**Scope limits:** no processor without MMX (486, Pentium without MMX), Windows 95 or early-486
+no-CPUID branch (inspection only) has run this build, and Win98 page residency is unmeasured. P233
+ratios must not be extrapolated to other processor families. Deferred (not in D4): first-use PAL8
+cost, the ~920 ms client-context excess, faster IDCT and merged upsampling, adaptive server-side
+resizing, nearest-colour search optimisations, static common-palette LUTs, memory residency and
+binary footprint, project RGB555/PAL8 SIMD.

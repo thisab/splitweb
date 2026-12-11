@@ -870,10 +870,14 @@ measurements, codec selection and decode-cost-aware cache; D8 final integrated p
 D0 is closed (D-145), D1 (`docs/d/D1-BASELINE.md`, editorial corrections done) and D-146 (placeholder
 rendering physically verified on Pentium MMX 233 / Windows 98 Lite during D3 smoke validation) are
 accepted; D2 (`docs/d/D2-PAL8-MAPPING.md`) was accepted on 2026-12-11 after P233 measurements.
-D3 scalar integration (`docs/d/D3-LIBJPEG-TURBO.md`, D-148): host validation accepted (`6b19bee`) and
-P233 physical validation completed on 2026-12-11 (`docs/BENCHMARKS.md`), awaiting final D3 acceptance
-(IJG 9f remains the default until D5).
-D4–D8 are pending. See `docs/d/D-READINESS.md`.
+D3 scalar integration (`docs/d/D3-LIBJPEG-TURBO.md`, D-148) is accepted, including its P233 physical
+validation of 2026-12-11 (`docs/BENCHMARKS.md`).
+D4 (`docs/d/D4-MMX.md`, D-149) is implemented and awaiting review: `JPEG=turbo-mmx` selects
+libjpeg-turbo's original-MMX decoder routines at run time (CPUID-gated, scalar fallback). On the
+Pentium MMX 233 it decodes 2.16x faster than its forced-scalar mode over the 12 benchmark streams
+(RGB555); MMX decoding in the production client on hardware is not yet shown (the smoke job had no
+image budget). No non-MMX processor has run it. D5 has not started; IJG 9f remains the default
+until D5. D5–D8 are pending. See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:

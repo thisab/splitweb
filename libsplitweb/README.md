@@ -105,6 +105,9 @@ Makefile             build and test targets (GNU make)
   `limits.h`, `string.h` (`memcpy`, `memset`). No OS call, I/O, global or static mutable
   state, floating point or recursion. This describes the library's own code (`src`,
   `include`). The vendored libjpeg subset linked with it is not covered; see "Floating point".
+  One exception to portable C: `src/sw_cpu.c` holds OpenWatcom inline assembly (the EFLAGS ID
+  test and `CPUID`) for the `JPEG=turbo-mmx` build only; elsewhere it compiles to a function
+  that returns 0. The MMX choice is made per decode, so no state is kept between calls.
 - Fixed-width types (`sw_u8`, `sw_u16`, `sw_u32`, `sw_i32`) are chosen from `limits.h`
   with compile-time checks. Nothing assumes the size of `int`, `long`, `size_t` or a
   pointer. 64-bit quantities (stream offsets, cost sums, image sizes) use `sw_wide`, a
@@ -260,9 +263,12 @@ object that crosses the total needs the 2.5b display tree.
 
 `JPEG=ijg` selects the default IJG 9f decoder. `JPEG=turbo` selects the scalar
 libjpeg-turbo 3.2.1 decoder and puts outputs under `build/turbo` (or `B/turbo` when `B`
-is supplied). Run the same host and OpenWatcom targets for each configuration, for example
-`make JPEG=turbo test sanitize differential`. `make test` also verifies the generated PAL8 LUT.
-The decoder settings, validation and requirements are in `docs/d/D3-LIBJPEG-TURBO.md`.
+is supplied). `JPEG=turbo-mmx` adds libjpeg-turbo's original-MMX routines, chosen at run time
+(`build/turbo-mmx`; NASM 3.02 on `PATH`). Run the same host and OpenWatcom targets for each
+configuration, for example `make JPEG=turbo test sanitize differential`. `make test` also
+verifies the generated PAL8 LUT. The decoder settings, validation and requirements are in
+`docs/d/D3-LIBJPEG-TURBO.md` and `docs/d/D4-MMX.md`. Host compilers build `JPEG=turbo-mmx`
+without the assembly (every decode is scalar); the MMX routines run in the OpenWatcom builds.
 
 | Target | What runs |
 |---|---|
@@ -274,6 +280,8 @@ The decoder settings, validation and requirements are in `docs/d/D3-LIBJPEG-TURB
 | `make s390x`, `make s390x-run` | static big-endian build of `sw_test`, run under `qemu-s390x` |
 | `make w98` | packages the OpenWatcom test executable and `tests/run98.bat` for a manual Windows 98 run (below) |
 | `make watcom` | OpenWatcom v2: `build/ow/sw_test.exe` (Win32 console, 486, no inline x87) and a 16-bit compile of the library in the small, compact and large models |
+| `make owlinux` | OpenWatcom v2 build of `sw_test` and `jsimd_probe` for Linux with the Win32 compiler flags (and, in `JPEG=turbo-mmx`, the MMX objects), run on the development host |
+| `make owlinux-qemu`, `make owlinux-trace` | the `owlinux` tests under `qemu-i386` for each CPU model of `QEMU_CPUS`; `owlinux-trace` classifies every translated instruction of `jsimd_probe` (`tests/qemu_trace_isa.py`): no MMX for a model without MMX, MMX with `EMMS` for one with it. Emulation only |
 
 `sw_test.exe` embeds the vectors (`tests/gen_vectors.py`), so it needs no files on the
 test machine. Its exit code is 0 only if every test passed, 1 if any failed and 2 for a
@@ -304,7 +312,9 @@ W9xRunner.
   instead of inline x87. `wlink system nt` produces a PE32 console program with subsystem 4.0,
   which Windows 95 accepts.
 - Checked on the build: the library's own objects disassemble (`wdis`) to integer instructions
-  of the 386 set only, with nothing newer than the 486. Linked programs (the tests and the
+  of the 386 set only, with nothing newer than the 486, except `CPUID` in `sw_cpu.obj` of the
+  `JPEG=turbo-mmx` build, behind the EFLAGS ID test. The MMX objects of that build are upstream
+  libjpeg-turbo code, audited separately (`docs/d/D4-MMX.md`). Linked programs (the tests and the
   client) do contain real x87 instructions, in the OpenWatcom C run-time library (floating-point
   helpers and the FPU probe and initialization). The executable imports only from `KERNEL32.DLL`
   and `USER32.DLL` (the C runtime's needs: console, file, heap, code page and

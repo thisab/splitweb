@@ -1,10 +1,9 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-**D0 is closed (D-145). D1, D-146 and D2 are accepted. D3 scalar host integration is accepted and P233 physical validation is complete awaiting final D3 acceptance (D-148); D-146 placeholder rendering was physically verified in D3 Job 3. D4–D8 are pending.**
+**D0 is closed (D-145). D1, D-146 and D2 are accepted. D3 (scalar host integration and P233 physical validation, D-148) is accepted; D-146 placeholder rendering was physically verified in D3 Job 3. D4 (original-MMX integration, D-149, `docs/d/D4-MMX.md`) is implemented and awaiting review. D5–D8 are pending.**
 
 **Remaining / next tasks:**
-1. Final user acceptance of D3 (`docs/d/D3-LIBJPEG-TURBO.md`), then explicit authorization
-   before starting D4 (original-MMX integration and ISA verification).
+1. Review of D4 (`docs/d/D4-MMX.md`), then explicit authorization before starting D5.
 
 Objectives (D-139, D-145): client responsiveness, computational speed and low memory use first;
 additional visual fidelity is secondary while meaningful visual information stays usable.
@@ -37,8 +36,8 @@ Physical jobs follow the policy in "Physical jobs" (§1.1).
 | **D0** | Normative JPEG review closed: D-145, `PROTOCOL.md` §4.6.4 | no | — (done) |
 | **D1** | Baseline of the current implementation: functional validation of the production browsing server with the 0.4 client (navigation, images, placeholders, reports and reconnect, PAL8 presentation by decoded-buffer hashes), and minimal useful instrumentation (decode time and maximum synchronous decode per paint, receive bytes and time, a probe that captures decoding paints; buffered, log-only) | no | — (accepted; editorial corrections done) |
 | **D2** | Eliminate redundant PAL8 colour mapping (§2) | no (exact) | D1 baseline (accepted 2026-12-11; `docs/d/D2-PAL8-MAPPING.md`) |
-| **D3** | libjpeg-turbo 3.2.1, direct and scalar, as a build-time alternative to IJG 9f (§3) | yes (new configuration) | D0–D2 (host accepted; P233 physical validation complete, awaiting final acceptance) |
-| **D4** | libjpeg-turbo MMX: CPU detection and dispatch, ISA verification (§4), compatibility validation | possibly | D3 |
+| **D3** | libjpeg-turbo 3.2.1, direct and scalar, as a build-time alternative to IJG 9f (§3) | yes (new configuration) | D0–D2 (accepted, including P233 physical validation) |
+| **D4** | libjpeg-turbo MMX: CPU detection and dispatch, ISA verification (§4), compatibility validation | yes (new configuration `JPEG=turbo-mmx`) | D3 (implemented, awaiting review; D-149) |
 | **D5** | Compare decoder configurations: library, IDCT, upsampling, output format; fidelity, speed, memory | yes | D3, D4 |
 | **D6** | Server-side greyscale selection (exact achromatic detection) and adaptive resizing | resizing yes | D5 (decoder chosen); kept out of decoder benchmarks |
 | **D7** | Network and receive-side CPU measurements; codec selection; decode-cost-aware cache management | no | D5, D6 |
@@ -171,7 +170,19 @@ Selected strategy (`SW_PAL8_MAP_AUTO`):
   (Win98 image-page residency unmeasured). IJG 9f remains the default until D5 compares all
   configurations.
 
-## 4. Original-MMX integration and ISA verification (D4, pending)
+## 4. Original-MMX integration and ISA verification (D4, implemented, awaiting review)
+
+**D4 status (2026-12-11, D-149, `docs/d/D4-MMX.md`).** Items 1–6 are implemented: dispatched
+regions in `check_exe.py` (`--jpeg turbo-mmx`: the six MMX objects' `.text`, original MMX only;
+`CPUID` only in `sw_cpu.obj`; `EMMS` before every `RET` after MMX code), the object audit
+`audit_mmx.py`, a project dispatcher choosing MMX per decode after the ID-bit test, `CPUID` leaf 0
+and the leaf 1 MMX bit, and a forced scalar mode (`SW_SIMD_OFF`, client `[images] JpegMmx = 0`).
+Item 5's reachability is covered by exact scalar/MMX equality in both modes, OpenWatcom Linux runs
+on the host and QEMU traces of the `486`, `pentium`, `pentium2` and `pentium3` models (emulation:
+the `486` model translated no MMX instruction); the client's test mode was not given a separate
+forced-486 path, because the forced scalar setting reaches the same code. Item 7: P233 results
+are in `docs/d/D4-MMX.md`; no non-MMX processor has run the build. The text below is the plan as
+written before D4.
 
 **Today.** `client-win32/tests/check_exe.py` with `tests/isa486.py` implements items 1 and 2
 below (done in D1): it reads the CODE segments from the linker map (`splitweb.map`), disassembles
@@ -181,7 +192,7 @@ after unconditional transfers are skipped. D3 requires ambiguous instructions to
 reviewed OpenWatcom archive member, segment-relative offset, mnemonic and bytes. The list has
 57 sites, including runtime instructions and artifacts of the linear sweep. This check provides
 static evidence. Running on a real 486 remains a separate compatibility check
-(`docs/clients/win32.md`, "Instruction-set check"). Items 3–7 remain for D4.
+(`docs/clients/win32.md`, "Instruction-set check"). Items 3–7 were addressed in D4 (status above).
 
 **Proposal.**
 1. **Allow-list for the baseline.** Replace the deny-list with an allow-list of the 486 integer
@@ -247,11 +258,13 @@ static evidence. Running on a real 486 remains a separate compatibility check
 2. libjpeg-turbo: D3 pins 3.2.1, verifies the OpenWatcom scalar build on host, and completes
    paired P233 physical validation (`docs/d/D3-LIBJPEG-TURBO.md`: 1.27–1.34× on 4:2:0,
    1.09–1.19× on 4:2:2, 0.97–1.00× on 4:4:4, 0.91–0.96× on greyscale; 5/5 browsing-server
-   smoke CRCs equal). Win98 image-page residency/faults, MMX acceleration (D4) and full
-   cross-configuration comparison (D5) remain open; do not extrapolate P233 timings to other
-   processor families.
+   smoke CRCs equal). D4 adds the original-MMX routines (`docs/d/D4-MMX.md`: 2.14–2.46× over
+   forced scalar on colour, 1.61–1.63× on greyscale on the P233, exact output). Win98 image-page
+   residency/faults, MMX decoding in the production client on hardware (the D4 smoke job had no
+   image budget) and full cross-configuration comparison (D5) remain open; do not extrapolate
+   P233 timings to other processor families.
 3. ISA: item 1 (allow-list) and the address attribution of item 2 are done (2026-12-11,
-   `docs/clients/win32.md`, "Instruction-set check"); items 3–7 remain for D4.
+   `docs/clients/win32.md`, "Instruction-set check"); items 3–7 were addressed in D4 (§4).
 4. D1 instrumentation scope: resolved (`docs/d/D1-BASELINE.md` §1). Active only with the log open;
    about 0.4 KiB of counters and a 1 KiB CRC table; a summary of about 3.8 KB per run; at most
    200 CRC lines.
@@ -310,7 +323,8 @@ optimization manual; **[H]** = engineering hypothesis, unverified until measured
   [AMD Code Optimization, #21924D/0, printed pp. 13–16](https://www.ardent-tool.com/CPU/docs/AMD/K6/21924d.pdf#page=23).
 - **Engineering hypotheses and evaluation guidance [H]:**
   - Pentium MMX is expected to benefit substantially from suitable packed-integer operations
-    (strong engineering hypothesis; unmeasured until D4).
+    (measured in D4 for libjpeg-turbo's routines: 2.14–2.46× on colour JPEG decoding,
+    1.61–1.63× on greyscale, on the P233; `docs/d/D4-MMX.md`).
   - AMD K6-family scalar integer performance may be relatively stronger for some workloads,
     potentially reducing the relative benefit of MMX compared with Pentium MMX (experimental
     question; unmeasured).
