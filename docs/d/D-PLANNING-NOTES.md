@@ -155,7 +155,8 @@ where offered), at several sizes and the quality steps of IMAGES.md §11.2, repe
 high-resolution counter rather than the millisecond clock, decoding only (no paint), reporting
 µs per pixel per format and the difference. It needs a separately authorized physical job and
 keeps the storage restrictions (data in the job's files, results in memory, one summary file).
-Not run; no decoder change is implied.
+Not run; no decoder change is implied. Prepared as part of the controlled decoder benchmark of §8
+(identical JPEG streams decoded to RGB555 and PAL8).
 
 ## 5. Physical performance findings (Pentium MMX 233, 2026-12-11)
 
@@ -279,3 +280,83 @@ limits or implementation.
 - The CPU, latency and residency measurements of §6.3, RGB555 and PAL8 separately.
 - A responsiveness probe that captures decoding paints (§5).
 - Adaptive-resolution measurements (`docs/IMAGES.md` §13.4).
+- The controlled decoder benchmark of §8 (prepared, host-validated; physical run not authorized).
+
+## 8. Controlled decoder benchmark for the Pentium MMX 233 (prepared 2026-12-11; NOT RUN)
+
+Purpose: physical decoder performance to complement the g6 fidelity results
+(`docs/c2/C2G-JPEG-STUDY.md`, accepted; its criteria remain provisional). A controlled benchmark:
+the encoded representations are chosen explicitly, which the production policy never does; the
+policy is unchanged.
+
+**Tool.** `libsplitweb/tests/sw_bench.c` (test tool, C89; the library's own decoder,
+`sw_image_decode`, with the Win32 client's charge rule: granule 8, overhead 8), built for Win32 by
+`make -C libsplitweb bench-w32` (OpenWatcom; 486/387 instruction check passed). Inputs:
+`tests/bench/gen_bench.py` makes `BENCH.DAT` from the g6 corpus originals already fetched (no
+download) with the g6 preparation (reduce(4), centred crops); `tests/bench/cases.tsv` lists every
+case with its expected SHA-256.
+
+**Selection.** Five corpus images: #02 (face, photograph), #07 (fern, fine texture), #16 (macaw,
+saturated colour edges), #27 (sign with lettering), #23 (greyscale interior, achromatic). Sizes
+180 × 180, 360 × 360 and 640 × 480 (centred crops). Per image and size:
+
+- RAW and DEFLATE in RGB555 and in PAL8 (the server's exact bytes: `imgenc.pack`, zlib level
+  `L_LEVEL`). RAW is timed as the row copy into a stride-padded buffer, the client's minimum work
+  for RAW; the library has no RAW decode step.
+- JPEG from the server's encoder, each stream decoded to RGB555 **and** to PAL8 from the identical
+  bytes (the PAL8 case references the RGB555 case's stream), isolating the cost of the PAL8
+  conversion. Colour images: 4:4:4, 4:2:2 and 4:2:0 at the **equal quality** q(S) of the RGB555
+  size (q 85, 70, 30), and 4:4:4 and 4:2:2 at the quality whose size is **nearest the 4:2:0
+  stream** (similar encoded size; e.g. #07 640 × 480: 4:2:0 q 30 30 759 B, 4:4:4 q 22 30 915 B,
+  4:2:2 q 27 31 104 B). Achromatic image: greyscale and 4:2:0 at q(S).
+- PAL8 palette: the stand-in layout (as g6).
+
+192 cases: 4 colour images × 3 sizes × 14 and 1 greyscale image × 3 sizes × 8.
+
+**Decode operations.** Per case one verifying decode (counted allocator, hash) and 5 timed decodes:
+1152 decode operations (RAW: row copies). Pixels per pass: JPEG 10.32 Mpx per output format,
+DEFLATE and RAW 2.35 Mpx per format.
+
+**Measurements (per case, one line).** Encoded and decoded bytes; status and reason; SHA-256 of the
+unpadded decoded rows compared with the host reference (first 4 bytes printed, ok/BAD); charged
+workspace peak W; allocations, frees, bytes live after the decode and allocator errors (cleanup);
+minimum, median and maximum of the 5 timed decodes (µs); µs per pixel (median). Header: Windows
+version, physical and available memory (identity check), timer and its frequency. Derived offline:
+estimated cycles per pixel = µs per pixel × 233 (nominal clock; the 486 instruction baseline
+excludes RDTSC, so cycles are not counted).
+
+**Separation.** Decoding only: the input is in memory before timing; no file access, network
+transfer, GDI rendering or cached repaint is inside a timed interval. The per-decode workspace
+allocation and release (as in the client) is included.
+
+**Estimated workload** (from the P233 rates of §5 and an allowance for 4:4:4 and RGB555 DEFLATE,
+not measured): 67–86 s per pass, 6 passes, plus about 20–25 s of SHA-256 over 45 MB of decoded
+rows in the verifying pass: about 7–9.5 minutes. Host: 1.8 s for the whole run.
+
+**Memory and storage.** Input `BENCH.DAT` 3 964 249 bytes (SHA-256 04bae656…5a9b), read once into
+memory; executable `SW_BENCH.EXE` 218 112 bytes. Peak memory about 5.5 MB (input 4.0 MB, two image
+buffers of at most 614 400 bytes, workspace at most 94 616 bytes charged on the host, a 96 KiB
+result buffer). Output: one file of about 20 KB written once at the end; nothing else is written.
+No bitmap, screenshot or per-case file.
+
+**Proposed W9xRunner job** (one job, after separate authorization; identity and display checks as
+usual; display settings untouched): files `SW_BENCH.EXE`, `BENCH.DAT`; command
+`SW_BENCH.EXE -n 5 -o BENCH.TXT BENCH.DAT`; collect `BENCH.TXT`; timeout 1200 s. A failure stops
+the run; no retry. Optional reduction if preferred: `-n 3` (about 5 minutes).
+
+**Host validation (2026-12-11).** All 192 cases decode and match their host hashes, nothing live,
+no allocator errors; generator deterministic (identical `BENCH.DAT`); negative tests: a corrupted
+expected hash gives exit 1 with one BAD line, corrupted JPEG data gives exit 1 with a decoder error
+(no crash), truncated input gives exit 2; AddressSanitizer and UBSan clean (the input-error path
+leaked its buffers in the first build; fixed); format filter `-f` times only the selected format;
+`make test` unchanged (264 206 passed).
+
+**Limitations.** One run per case set, 5 repetitions (median reported; variability from the
+min–max range); warm caches (each stream is decoded 6 times in a row), so small images favour cache
+residency; the timer resolution is about 0.84 µs at 1.193182 MHz (to be read from the header); the
+PAL8 conversion table is filled lazily per decode, so its cost depends on the colours of the image,
+as in the client; Windows 98 background activity is not controlled; cycles are an estimate at the
+nominal clock. The run says nothing about Windows 95, a 486 or low-memory behaviour. Two console
+functions imported by the OpenWatcom runtime (`ReadConsoleInputA`, `SetConsoleMode`) are not on the
+project's checked Windows 95 list; the target is Windows 98.
+

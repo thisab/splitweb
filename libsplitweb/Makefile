@@ -43,7 +43,7 @@ TESTSRC  = $(TESTSUP) tests/test_main.c tests/test_codec.c tests/test_store.c $(
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
-.PHONY: all test tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
+.PHONY: all test tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study bench bench-w32 clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
 
 all: test
 
@@ -81,6 +81,26 @@ jpeg-study: $(B)/sw_jpegdec
 # The originals stay in $(B)/jpeg-corpus (ignored); the fetch verifies every recorded SHA-256.
 jpeg-corpus-fetch:
 	$(PYTHON) tests/jpeg_corpus/fetch.py $(B)/jpeg-corpus
+
+# Controlled decoder benchmark (checkpoint D preparation): inputs from the fetched g6 corpus,
+# host run (hash check; host times are not results), and the Win32 package.
+$(B)/sw_bench: $(LIB) tests/sw_bench.c tests/testalloc.c tests/sha256.c include/splitweb.h src/sw_codec.h $(B)/tp/gcc/stamp | $(B)
+	$(CC) $(WARN) $(INC) -O2 -g -o $@ $(LIB) tests/sw_bench.c tests/testalloc.c tests/sha256.c $(B)/tp/gcc/*.o
+
+bench: $(B)/sw_bench $(B)/sw_jpegdec
+	$(PYTHON) tests/bench/gen_bench.py $(B)/sw_jpegdec $(B)/jpeg-corpus $(B)/bench
+	$(B)/sw_bench -n 5 -o $(B)/bench/host.txt $(B)/bench/BENCH.DAT
+
+# sw_bench.c includes windows.h (QueryPerformanceCounter): compiled without -za.
+OWBENCH = -q -bt=nt -4r -fpc -ox -wx -we -Iinclude -Itests -Isrc
+bench-w32: watcom bench
+	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWBENCH) -fo=$(B)/ow/sw_bench.obj tests/sw_bench.c
+	cd $(B)/ow && wlink option quiet system nt option map=sw_bench.map name sw_bench.exe \
+	    file { $(addsuffix .obj,$(OWLIB)) testalloc.obj sha256.obj sw_bench.obj $(OWTPOBJ) }
+	mkdir -p $(B)/w98bench
+	cp $(B)/ow/sw_bench.exe $(B)/w98bench/SW_BENCH.EXE
+	cp $(B)/bench/BENCH.DAT $(B)/w98bench/BENCH.DAT
+	cd $(B)/w98bench && sha256sum SW_BENCH.EXE BENCH.DAT > SHA256.TXT
 
 jpeg-corpus-study: $(B)/sw_jpegdec
 	$(PYTHON) tests/jpeg_corpus/study.py $(B)/sw_jpegdec $(B)/jpeg-corpus $(B)/jpeg-study
