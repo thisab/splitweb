@@ -5513,3 +5513,24 @@ SHOULD (rejected by the user: no method preference in the protocol); keep coarse
 bounds (rejected: a bound against one reference decoder does not protect text and diagrams,
 which the server controls); put legibility guidance in the protocol (rejected: codec choice is
 server policy, `docs/IMAGES.md`).
+
+## D-146 · 2026-12-11 · Placeholder for an image refused by the half-page capture guard
+
+**Status.** Accepted by the user on 2026-12-11 after host validation of the browsing-server
+observation in `docs/d/D1-BASELINE.md` §4, item 5. Physical Win32 rendering of the correction
+remains unverified.
+
+**Context.** `MAX_PAGE_SHARE` (D-096, D-137 U6) discarded an `<img>` request before the
+placeholder planner saw it. A 600 × 450 image at y=360 covers 270,000 pixels. In a
+640 × 810 document that exceeds half the page area (259,200 pixels). A 640 × 900 viewport
+increases the document area enough for the same box to pass the guard.
+
+**Decision.** Keep the `<img>` request and its clipped, pixel-rounded destination in paint
+order. The half-page guard still prevents capture and encoding. The existing planner emits
+`IMAGE_PLACEHOLDER` with reason `UNAVAILABLE` under PROTOCOL.md §9.10.1. C1 still gives
+`TOO_LARGE` when the client has no image room. The correction is scoped to `<img>` requests
+rejected by this guard.
+
+**Alternatives and rationale.** Raising the half-page threshold or capturing only the
+visible portion would alter the capture policy. The existing placeholder represents this
+refusal with the full destination, including the part revealed by local scrolling.

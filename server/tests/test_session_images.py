@@ -754,6 +754,35 @@ class BrowseImages(unittest.TestCase):
     checker (tools/synthetic/check.py: the reference decoder on every byte), for several image
     profiles."""
 
+    def test_image_at_fold(self):
+        """A 600x450 image at y=360 exceeds half of a 640x810 document at a
+        640x400 viewport. Keep its destination on the wire even when capture is refused."""
+        import pagesrv
+        web = pagesrv.start()
+        self.addCleanup(web.server_close)
+        self.addCleanup(web.shutdown)
+        origin = f"127.0.0.1:{web.server_address[1]}"
+        srv = Server("--allow-test-origin", origin, script=os.path.join(ROOT, "server", "browse.py"))
+        self.addCleanup(srv.stop)
+        dest = (0, 360 * 64, 600 * 64, 450 * 64)
+
+        for height, reasons, limits in ((400, ["UNAVAILABLE"], {}),
+                                        (900, [], {}),
+                                        (400, ["TOO_LARGE"], {"A": 0, "R": 0})):
+            with self.subTest(height=height, reasons=reasons):
+                c = Client(srv.port, viewport=(640, height), **limits)
+                self.addCleanup(c.s.close)
+                doc = c.go(f"http://{origin}/image-at-fold.html")
+                c.check(self)
+                self.assertEqual(doc["placeholders"], reasons)
+                self.assertEqual([geo[-1] for geo in doc["geometry"]], [dest])
+                if reasons:
+                    self.assertEqual((doc["registered"], doc["draws"]), ([], []))
+                else:
+                    [(image_id, _, w, h)] = doc["registered"]
+                    self.assertEqual((w, h), (600, 450))
+                    self.assertEqual(doc["draws"], [image_id])
+
     def test_profiles(self):
         import pagesrv
         web = pagesrv.start()

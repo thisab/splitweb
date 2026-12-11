@@ -25,8 +25,9 @@ captures the ones that may be captured and turns them into images of the session
   becomes IMAGE_PLACEHOLDER (glyphs within GLYPH_SHARE, D-137 U5). A box that could not be
   captured is UNAVAILABLE; for a glyph the converter writes "?" instead.
 
-Never the whole page: requests are element boxes, and a request covering most of a
-large page area is refused (MAX_PAGE_SHARE).
+Never the whole page: requests are element boxes, and MAX_PAGE_SHARE prevents capturing
+a box that covers more than half the page area. For an <img>, that refusal becomes a
+placeholder.
 
 The pixels come from a source, asked once for all the boxes in resolve():
 - ShotSource: a full-page screenshot already taken (tests, stored captures);
@@ -130,7 +131,7 @@ class Bitmaps:
     def __init__(self, source, policy, limits, store, page_area=None):
         self.source, self.policy, self.limits, self.store = source, policy, limits, store
         self.page_area = page_area
-        self.requests = []          # (top, left, seq, kind, box, target)
+        self.requests = []          # (top, left, seq, kind, box, over_page_share, target)
         self.images = {}            # key -> imgplan.ImageIn, in planner order
         self.kinds = {}             # key -> kind of the first request that made it
         self.stats = {"bitmaps": 0, "bitmap_kinds": {}, "bitmap_reused": 0, "bitmap_refused": 0,
@@ -139,17 +140,20 @@ class Bitmaps:
     def request(self, kind, x, y, w, h, clip, target):
         """Asks for the page's pixels of box (x, y, w, h) px, cut by clip. target receives
         the DRAW_IMAGE object at resolve(), or None for a glyph that could not be captured.
-        False: no image is made for it (no source, an empty box, MAX_PAGE_SHARE)."""
+        False: no image is made for it (no source, an invalid box, or MAX_PAGE_SHARE
+        for a fallback other than <img>)."""
         if self.source is None:
             return False
         box = self.pixel_box(x, y, w, h, clip)
         if box is None:
             return False
         x0, y0, x1, y1 = box
-        if self.page_area and (x1 - x0) * (y1 - y0) > MAX_PAGE_SHARE * self.page_area:
+        over_page_share = bool(self.page_area and (x1 - x0) * (y1 - y0) > MAX_PAGE_SHARE * self.page_area)
+        if over_page_share:
             self.stats["bitmap_refused"] += 1
-            return False
-        self.requests.append((y0, x0, len(self.requests), kind, box, target))
+            if kind != "img":
+                return False
+        self.requests.append((y0, x0, len(self.requests), kind, box, over_page_share, target))
         return True
 
     def pixel_box(self, x, y, w, h, clip):
@@ -172,9 +176,12 @@ class Bitmaps:
         reqs = sorted(self.requests, key=lambda r: (r[3] != "glyph", r[0], r[1], r[2]))
         limits = CaptureLimits(self.limits, self.policy.fmt)
         reason, order = {}, []
-        for _, _, _, kind, box, _ in reqs:
+        for _, _, _, _, box, over_page_share, _ in reqs:
             if box not in reason:
-                reason[box] = limits.admit(box, box[2] - box[0], box[3] - box[1])
+                if over_page_share and limits.room != 0:
+                    reason[box] = G.UNAVAILABLE
+                else:  # C1 takes precedence when the client has no image room.
+                    reason[box] = limits.admit(box, box[2] - box[0], box[3] - box[1])
                 order.append(box)
         boxes = [b for b in order if reason[b] is None]
         pixels = self.source.grab(set(boxes)) if boxes else {}
@@ -190,7 +197,7 @@ class Bitmaps:
                 self.images[key] = G.ImageIn(key, c)
                 st["bitmap_bytes"] += c.stored_bytes
             del img
-        for _, _, _, kind, box, target in reqs:
+        for _, _, _, kind, box, _, target in reqs:
             x0, y0, x1, y1 = box
             glyph = kind == "glyph"
             key = made.get(box)
