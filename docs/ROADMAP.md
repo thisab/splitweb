@@ -867,9 +867,12 @@ functional validation and minimal instrumentation; D2 elimination of redundant P
 scalar as a build-time alternative to IJG 9f; D4 libjpeg-turbo MMX with CPU detection and ISA verification;
 D5 decoder configuration comparison; D6 server greyscale selection and adaptive resizing; D7 network
 measurements, codec selection and decode-cost-aware cache; D8 final integrated physical validation.
-D0 is closed (D-145), D1 (`docs/d/D1-BASELINE.md`, editorial corrections done) and D-146 are accepted,
-D2 (`docs/d/D2-PAL8-MAPPING.md`) was accepted on 2026-12-11 after P233 measurements.
-D3 scalar integration is implemented for review (`docs/d/D3-LIBJPEG-TURBO.md`, D-148).
+D0 is closed (D-145), D1 (`docs/d/D1-BASELINE.md`, editorial corrections done) and D-146 (placeholder
+rendering physically verified on Pentium MMX 233 / Windows 98 Lite during D3 smoke validation) are
+accepted; D2 (`docs/d/D2-PAL8-MAPPING.md`) was accepted on 2026-12-11 after P233 measurements.
+D3 scalar integration (`docs/d/D3-LIBJPEG-TURBO.md`, D-148): host validation accepted (`6b19bee`) and
+P233 physical validation completed on 2026-12-11 (`docs/BENCHMARKS.md`), awaiting final D3 acceptance
+(IJG 9f remains the default until D5).
 D4–D8 are pending. See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 

@@ -5517,8 +5517,10 @@ server policy, `docs/IMAGES.md`).
 ## D-146 · 2026-12-11 · Placeholder for an image refused by the half-page capture guard
 
 **Status.** Accepted by the user on 2026-12-11 after host validation of the browsing-server
-observation in `docs/d/D1-BASELINE.md` §4, item 5. Physical Win32 rendering of the correction
-remains unverified.
+observation in `docs/d/D1-BASELINE.md` §4, item 5. Physical Win32 placeholder rendering was
+verified on the P233 (Windows 98 Lite) in D3 Job 3 (`20261211-205429-62d6e443`,
+`image-at-fold.html`: `placeholder server:Image unavailable`, `perf` server reason 3 = 4,
+0 errors).
 
 **Context.** `MAX_PAGE_SHARE` (D-096, D-137 U6) discarded an `<img>` request before the
 placeholder planner saw it. A 600 × 450 image at y=360 covers 270,000 pixels. In a
@@ -5597,7 +5599,10 @@ each distinct colour search costs ~59.5 µs, dominating PAL8 JPEG decode time (~
 
 ## D-148 · 2026-12-11 · Scalar libjpeg-turbo build alternative (D3)
 
-**Status.** Implemented for review. IJG 9f remains the default. D4 and D5 remain pending.
+**Status.** Host integration and validation accepted (`6b19bee`); paired P233 physical
+validation and production-server smoke test completed on 2026-12-11 (`docs/d/D3-LIBJPEG-TURBO.md`,
+`docs/BENCHMARKS.md`), awaiting final D3 acceptance. IJG 9f remains the default until D5.
+D4 and D5 remain pending.
 
 **Decision.** Link exactly one JPEG decoder from the shared source lists. The alternative is
 the signed libjpeg-turbo 3.2.1 scalar decoder subset. Use independent build directories and

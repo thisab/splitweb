@@ -24,10 +24,11 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 >   implement 0.4 only: the protocol document, vectors, reference client, libsplitweb, the
 >   Win32 client (since C2f) and the browsing and synthetic servers (since C2g, step g3).
 > - Validation limits: only one machine has physically tested 0.4 (Pentium MMX 233 with
->   Windows 98). Those runs used the synthetic server only; the browsing server with real
->   websites is host-tested only with 0.4. PAL8 on-screen fidelity was not independently
->   verified. Windows 95 and 486-class hardware are not physically validated. The
->   manual-net 0.3-B package is incompatible with the current servers.
+>   Windows 98). Those runs used the synthetic server and local test pages on the browsing
+>   server (D1–D3); browsing real websites with 0.4 is host-tested only. PAL8 on-screen
+>   fidelity was not independently verified. Windows 95 and 486-class hardware are not
+>   physically validated. The manual-net 0.3-B package is incompatible with the current
+>   servers.
 > - Connections are not encrypted or authenticated (see "Deployment and security").
 > - No binary release exists. The public release waits for checkpoint E (protocol 0.4);
 >   see [`docs/RELEASING.md`](docs/RELEASING.md).
@@ -59,8 +60,8 @@ below are kept separate on purpose.
 | Category | What | Evidence |
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
-| **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has run with the 0.4 client on hardware only with local test pages (D1), not with real websites |
-| **3. Pending review or implementation** | C2i and later phases. D0–D2 and D-146 are accepted. D3 adds scalar libjpeg-turbo 3.2.1 as a build-time alternative and is ready for review. D4–D8 are pending. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
+| **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has run with the 0.4 client on hardware only with local test pages (D1–D3), not with real websites |
+| **3. Pending review or implementation** | C2i and later phases. D0–D2 and D-146 are accepted (D-146 placeholder rendering physically verified on P233/Win98 Lite). D3 (scalar libjpeg-turbo 3.2.1 build-time alternative, D-148) has host validation accepted and P233/Win98 Lite physical validation complete awaiting final acceptance (IJG 9f remains default). D4–D8 are pending. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
 | **4. Future directions** | Incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
@@ -228,6 +229,19 @@ All eight CRCs matched. [D2 report](docs/d/D2-PAL8-MAPPING.md)
 A greyscale JPEG of a greyscale image decodes in about 39 to 48% of the colour 4:2:0 time
 in the decoder test tool.
 
+D3 physical validation on the Pentium MMX 233 (2026-12-11, [`docs/d/D3-LIBJPEG-TURBO.md`](docs/d/D3-LIBJPEG-TURBO.md),
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)) compared scalar libjpeg-turbo 3.2.1 against IJG 9f
+in paired AB/BA runs: turbo is 1.27–1.34× faster on 4:2:0, 1.09–1.19× on 4:2:2, 0.97–1.00×
+on 4:4:4, and 0.91–0.96× on greyscale, with peak decoder workspace `W` reduced to 43,344 B
+at 640×480 4:2:0 (from 50,896 B). Static `SPLITWEB.EXE` size grows by +195,584 B (565,760 B
+turbo vs 370,176 B IJG); Win98 demand-paged image residency and page faults remain unmeasured
+(`VirtualQuery` committed private 2,236 → 2,940 KiB does not measure them). In the
+browsing-server smoke run on P233/Win98 Lite against local test pages, 5/5 decoded-buffer CRCs
+matched and D-146 placeholder rendering was physically verified. IJG 9f stays default until D5;
+these P233 results do not extrapolate to other processors (486, K6, Pentium III) or OSes
+(Windows 95), and first-decode PAL8 lazy-fill cost (~73–75 ms at 640×480 4:2:0) plus the
+unexplained ~920 ms client-context excess remain separate open issues.
+
 **Performance (historical, protocol 0.3).** Measured figures are from single runs and are in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) with their methods. The following 0.3 measurements
 have not been repeated with 0.4: on the Pentium III a full repaint of a long Wikipedia article
@@ -279,8 +293,9 @@ real-photograph study. Checkpoint C2b has its own record in
 
 A client built from the current tree speaks the same protocol as the current servers. On the
 host, the network scripts are checked against the synthetic server, and the browsing server is
-tested with Chromium against local test pages; local fixture mode works. The 0.4 client and the browsing server
-have not been run together on hardware. Protocol 0.3
+tested with Chromium against local test pages; local fixture mode works. On hardware (Pentium
+MMX 233 / Windows 98 Lite), the 0.4 client and the browsing server have run together only
+against local test pages (D1–D3), not real websites. Protocol 0.3
 and 0.4 peers refuse each other at the preamble, so an older 0.3 client or package does not
 work with the current servers. No released binary exists.
 

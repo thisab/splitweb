@@ -1,11 +1,10 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-**D0 is closed (D-145). D1, D-146 and D2 are accepted. D3 scalar integration is implemented for review (D-148). D4–D8 are pending.**
+**D0 is closed (D-145). D1, D-146 and D2 are accepted. D3 scalar host integration is accepted and P233 physical validation is complete awaiting final D3 acceptance (D-148); D-146 placeholder rendering was physically verified in D3 Job 3. D4–D8 are pending.**
 
 **Remaining / next tasks:**
-1. Review the D3 scalar integration and validation (`D3-LIBJPEG-TURBO.md`).
-2. Physical Win32 rendering verification of the D-146 half-page capture guard placeholder fix
-   (host-validated and accepted in `851e262`) when practical.
+1. Final user acceptance of D3 (`docs/d/D3-LIBJPEG-TURBO.md`), then explicit authorization
+   before starting D4 (original-MMX integration and ISA verification).
 
 Objectives (D-139, D-145): client responsiveness, computational speed and low memory use first;
 additional visual fidelity is secondary while meaningful visual information stays usable.
@@ -38,7 +37,7 @@ Physical jobs follow the policy in "Physical jobs" (§1.1).
 | **D0** | Normative JPEG review closed: D-145, `PROTOCOL.md` §4.6.4 | no | — (done) |
 | **D1** | Baseline of the current implementation: functional validation of the production browsing server with the 0.4 client (navigation, images, placeholders, reports and reconnect, PAL8 presentation by decoded-buffer hashes), and minimal useful instrumentation (decode time and maximum synchronous decode per paint, receive bytes and time, a probe that captures decoding paints; buffered, log-only) | no | — (accepted; editorial corrections done) |
 | **D2** | Eliminate redundant PAL8 colour mapping (§2) | no (exact) | D1 baseline (accepted 2026-12-11; `docs/d/D2-PAL8-MAPPING.md`) |
-| **D3** | libjpeg-turbo 3.2.1, direct and scalar, as a build-time alternative to IJG 9f (§3) | yes (new configuration) | D0–D2 (implemented for review) |
+| **D3** | libjpeg-turbo 3.2.1, direct and scalar, as a build-time alternative to IJG 9f (§3) | yes (new configuration) | D0–D2 (host accepted; P233 physical validation complete, awaiting final acceptance) |
 | **D4** | libjpeg-turbo MMX: CPU detection and dispatch, ISA verification (§4), compatibility validation | possibly | D3 |
 | **D5** | Compare decoder configurations: library, IDCT, upsampling, output format; fidelity, speed, memory | yes | D3, D4 |
 | **D6** | Server-side greyscale selection (exact achromatic detection) and adaptive resizing | resizing yes | D5 (decoder chosen); kept out of decoder benchmarks |
@@ -163,9 +162,14 @@ Selected strategy (`SW_PAL8_MAP_AUTO`):
   (vectors, negative fixtures, failure rules); practical visual fidelity (D-145 measures,
   legibility fixtures); Windows 9x and Pentium MMX compatibility.
 - Replacing 9f is decided from these results, not before.
-- **Implementation and evidence.** `D3-LIBJPEG-TURBO.md` records the selection of 3.2.1,
-  compile and link feasibility, workspace measurements, and validation limits. IJG remains
-  the default until a replacement is reviewed.
+- **Implementation and evidence.** `docs/d/D3-LIBJPEG-TURBO.md` records the selection of 3.2.1,
+  the bounded 8-point integration review, host validation, and P233 physical validation (paired
+  AB/BA scalar benchmark + production browsing-server smoke test + D-146 physical check). On
+  the P233, scalar turbo 3.2.1 was 1.27–1.34× faster on 4:2:0, 1.09–1.19× faster on 4:2:2,
+  near parity on 4:4:4 (0.97–1.00×), and 4.7–9.9% slower on greyscale (0.91–0.96×), with lower
+  peak workspace `W` on 4:2:0 (−7.6 KiB at 640×480) and +195,584 B linked executable size
+  (Win98 image-page residency unmeasured). IJG 9f remains the default until D5 compares all
+  configurations.
 
 ## 4. Original-MMX integration and ISA verification (D4, pending)
 
@@ -220,6 +224,12 @@ static evidence. Running on a real 486 remains a separate compatibility check
 - For equivalent decoder configurations, compare exact scalar and MMX output including
   RGB555 and PAL8 conversion and padding. Independent IDCT or upsampling choices retain
   their own fidelity and regression references.
+- Carry forward D3 physical observations into D4/D5 evaluation: include greyscale and 4:4:4
+  streams explicitly (scalar turbo was 4.7–9.9% slower than IJG 9f on P233 greyscale and near
+  parity on 4:4:4), evaluate linked executable size (+195,584 B) and unmeasured Win98
+  image-page residency/paging before choosing a default, and keep first-decode PAL8 lazy-fill
+  cost and the unexplained ~920 ms client-context excess tracked separately from decoder
+  performance.
 
 ## 5. Open questions
 
@@ -234,23 +244,30 @@ static evidence. Running on a real 486 remains a separate compatibility check
    byte-for-byte identity checks, pruned nearest-colour searches, or incremental idle-time
    filling in a later approved checkpoint. Preserve the lowest-index tie-break, palette
    lifetime, memory accounting and input/paint responsiveness. See the D2 report §2.
-2. libjpeg-turbo: D3 pins 3.2.1 and verifies the OpenWatcom scalar build. Physical execution,
-   working set and decoder performance are open measurements.
+2. libjpeg-turbo: D3 pins 3.2.1, verifies the OpenWatcom scalar build on host, and completes
+   paired P233 physical validation (`docs/d/D3-LIBJPEG-TURBO.md`: 1.27–1.34× on 4:2:0,
+   1.09–1.19× on 4:2:2, 0.97–1.00× on 4:4:4, 0.91–0.96× on greyscale; 5/5 browsing-server
+   smoke CRCs equal). Win98 image-page residency/faults, MMX acceleration (D4) and full
+   cross-configuration comparison (D5) remain open; do not extrapolate P233 timings to other
+   processor families.
 3. ISA: item 1 (allow-list) and the address attribution of item 2 are done (2026-12-11,
    `docs/clients/win32.md`, "Instruction-set check"); items 3–7 remain for D4.
 4. D1 instrumentation scope: resolved (`docs/d/D1-BASELINE.md` §1). Active only with the log open;
    about 0.4 KiB of counters and a 1 KiB CRC table; a summary of about 3.8 KB per run; at most
    200 CRC lines.
 5. Open points from `docs/d/D1-BASELINE.md` §4:
-   - Updated in D2 (`docs/d/D2-PAL8-MAPPING.md` §4): in isolated `PAL8_D2.EXE` on the P233,
-     `d1_seed5` decoded in 1,313–1,318 ms (±3 ms, fresh or +640 KiB heap) with no 2.27 s anomaly;
-     in end-to-end `D1.TXT`, `d1b` `image 6` dropped from 2,277 ms to 1,386 ms (−891 ms) and
-     longest paint from 2,307 ms to 1,417 ms under persistent lazy mapping. The ~920–935 ms
-     excess in session 1 was **observed** as an approximately constant additive offset independent
-     of the PAL8 reduction; its root cause remains unexplained (left outside D2 scope).
-   - Resolved on host in D-146 (`851e262`, accepted 2026-12-11): the half-page capture guard now
-     preserves `<img>` requests as `UNAVAILABLE` (or `TOO_LARGE` when no room) placeholders;
-     physical Win32 rendering verification remains pending for a future appropriate hardware job.
+   - Updated in D2 and D3 (`docs/d/D2-PAL8-MAPPING.md` §4, `docs/d/D3-LIBJPEG-TURBO.md`): in
+     isolated `PAL8_D2.EXE` on the P233, `d1_seed5` decoded in 1,313–1,318 ms (±3 ms, fresh or
+     +640 KiB heap) with no 2.27 s anomaly; in end-to-end `D1.TXT` (IJG 9f), `d1b` `image 6`
+     dropped from 2,277 ms to 1,386 ms (−891 ms) and longest paint from 2,307 ms to 1,417 ms
+     under persistent lazy mapping. The ~920–935 ms excess in session 1 was **observed** as an
+     approximately constant additive offset independent of the PAL8 reduction and was also
+     observed on `image 5` cold first decode (1,307 ms vs 321 ms warm on Back) in the D3 turbo
+     smoke run, confirming it is not IJG-specific; its root cause remains unexplained (tracked
+     separately outside D2/D3 scope).
+   - Resolved on host in D-146 (`851e262`, accepted 2026-12-11) and **physically verified on
+     P233/Win98 Lite** in D3 Job 3 (`20261211-205429-62d6e443`): `image-at-fold.html` logged
+     `placeholder server:Image unavailable` (`perf` server reason 3 = 4, 0 errors).
 
 ## 6. Consolidated processor, MMX, performance and benchmarking strategy
 
