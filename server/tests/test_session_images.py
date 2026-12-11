@@ -453,6 +453,19 @@ class SyntheticImages(unittest.TestCase):
             c.check(self)
         # nothing encoded: ServerOptions.test_zero_budget_encodes_nothing (the store's log)
 
+    def test_pal8_smoke_codecs(self):
+        """The physical smoke script NQ8 (docs/d/D-PLANNING-NOTES.md §2) relies on the unchanged
+        policy giving both codecs in PAL8: with the limits the Pentium 233 declared (C2g plan
+        §16) and the stand-in palette, the photographs of test.invalid/photos are DEFLATE
+        (L <= 4 J) and the 560 x 480 photograph of test.invalid/photo-large is JPEG (q 50)."""
+        c = self.client(fmt=P.PAL8, A=15186176, R=2531029, max_encoded=12655147, max_decoded=14237040)
+        d = c.go("http://test.invalid/photos")
+        self.assertEqual({r[1] for r in d["registered"]}, {IMG.DEFLATE})
+        d = c.go("http://test.invalid/photo-large")
+        self.assertEqual([r[1] for r in d["registered"]], [IMG.JPEG])
+        self.assertEqual(d["placeholders"], [])
+        c.check(self)
+
     def test_codec_sets_and_formats(self):
         """RAW-only, DEFLATE-only, JPEG-only and all codecs, in each pixel format: only the
         enabled codecs; RAW and DEFLATE images decode to exactly the server's packing of the

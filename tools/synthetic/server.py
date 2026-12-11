@@ -31,6 +31,9 @@ Pages (one document each):
   http://test.invalid/photos, photos2  for tests: photograph-like images (JPEG candidates),
                                        the two pages sharing one image; wide: an image
                                        wider than JPEG allows (4096); many: 40 small images;
+                                       photo-large: one 560 x 480 photograph (its PAL8
+                                       size, above 256 KiB, gets JPEG q50, where JPEG is
+                                       chosen; the smaller ones are DEFLATE in PAL8);
                                        corrupt: an image the client cannot decode (its
                                        DECODE_FAILED report), next to a good one
 
@@ -318,6 +321,9 @@ TEST_PAGES = {
                                     (2, 200, 150, 420, 250), (14, 380, 260, 10, 540)],
     "http://test.invalid/wide": [(21, 4200, 24, 0, 10), (22, 64, 48, 10, 60)],
     "http://test.invalid/many": [(100 + k, 24, 24, 10 + 30 * (k % 20), 10 + 30 * (k // 20)) for k in range(40)],
+    # the smallest photograph size with q 50 in PAL8 (S > 256 KiB, IMAGES.md 11.2): L > 4 J there,
+    # so a PAL8 session gets JPEG by the unchanged preference (11.3); the next unused seed
+    "http://test.invalid/photo-large": [(41, 560, 480, 10, 10)],
     # seed < 0: a corrupt image (Source.corrupt), next to a good one
     CORRUPT_URL: [(-31, 120, 90, 10, 10), (32, 120, 90, 150, 10)],
 }

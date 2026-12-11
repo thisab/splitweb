@@ -54,6 +54,8 @@ FORMATS = {1: "pal8", 2: "rgb555", 3: "rgb565", 4: "rgb888"}
 # script -> the profiles it is replayed with (hello_dump names without .BIN)
 PLAN = {
     "NI": ["H8_8", "H16_8", "H16_16", "H32_16", "H64_8", "H32_16R", "H32_16D", "H32_16Z", "H32_16T"],
+    "NQ": ["H64_8", "H16_16"],
+    "NQ8": ["H64_8", "H16_16"],
     "N1": ["H64_8", "H16_16"],
     "NS": ["H64_8", "H32_16"],
     "NW": ["H64_8", "H16_8"],

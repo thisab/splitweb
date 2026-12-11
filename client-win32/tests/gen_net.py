@@ -181,6 +181,22 @@ def ni_script(vw, vh):
     return ni
 
 
+def nq_script(vw, vh, large=False):
+    """The bounded physical smoke test (C2g plan §15, §16): one session, the photograph pages,
+    reuse and Back, the codecs scene with compare, image and memory statistics, a normal end.
+    large: NQ8, which adds test.invalid/photo-large, whose photograph a PAL8 session receives
+    as JPEG (the others are DEFLATE there), for the 8-bpp run (docs/d/D-PLANNING-NOTES.md §2)."""
+    s = ["info", f"size {vw} {vh}", "mem start", "netstate idle", "imgstat start",
+         "type test.invalid/photos", "wait 60", "netstate ready", "address http://test.invalid/photos",
+         "paint 3", "imgstat photos", "go http://test.invalid/photos2", "wait 60", "paint 1", "imgstat photos2",
+         "back", "wait 60", "address http://test.invalid/photos", "paint 1", "imgstat back",
+         "go http://scene.invalid/codecs", "wait 60", "paint 1", "compare", "imgstat codecs"]
+    if large:
+        s += ["go http://test.invalid/photo-large", "wait 60", "address http://test.invalid/photo-large",
+              "paint 1", "compare", "paint 3", "imgstat photo-large"]
+    return s + ["imgstat end", "netstats", "disconnect", "netstate idle", "mem end", "quit"]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
@@ -548,7 +564,7 @@ def main():
           "mem end", "netstats", "disconnect", "netstate idle", ind,
           "settings ok none - - -", "indicator none", "notitle PLAINTEXT", "mem closed", "quit"]
 
-    for name, lines in (("NI.TXT", ni_script(VW, VH)), ("N01.TXT", n01), ("NT.TXT", nt), ("NF.TXT", nf), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
+    for name, lines in (("NI.TXT", ni_script(VW, VH)), ("NQ.TXT", nq_script(VW, VH)), ("NQ8.TXT", nq_script(VW, VH, True)), ("N01.TXT", n01), ("NT.TXT", nt), ("NF.TXT", nf), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
                         ("NB.TXT", nb), ("NC.TXT", nc), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_), ("NH.TXT", nh),
                         ("NH2.TXT", nh[:1] + ["linkcursor builtin"] + nh[1:])):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
