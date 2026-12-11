@@ -12,8 +12,9 @@ from the IDCT; the workspace of each decode (requested and charged,
 sw_jpegdec); and host decode times, for reference only.
 
 The corpus is written to OUTDIR and not kept in the repository. The
-initial targets (E_p999 <= 8, E_mean <= 1.0) are checked and a miss is
-reported; they are never relaxed here (PROTOCOL.md 4.6.4).
+reference values E_p999 <= 8 and E_mean <= 1.0 are checked and a miss is
+reported. They are engineering references for this decoder configuration, not
+protocol bounds (PROTOCOL.md 4.6.4, D-145).
 """
 import io
 import os

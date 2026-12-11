@@ -1,11 +1,10 @@
 # JPEG fidelity: normative review (proposal, 2026-12-11)
 
-Status: **proposal for review. Nothing here changes `PROTOCOL.md`, a test, a decoder setting or a
-policy.** It is the checkpoint recorded by D-144 (C2h U2), after C2h and before any release
-decision. Guidance: D-139 (priorities), D-141 (fidelity philosophy). Inputs: a read-only
-inventory of 2026-12-11 (requirements, tests and decoder configuration, §1–§3), the C2d codec
-measurements, the g6 study (`docs/c2/C2G-JPEG-STUDY.md`) and the P233 decoder benchmark
-(`docs/d/D-DECODER-BENCHMARK.md`).
+Status: **closed by D-145 (2026-12-11).** The classes of §4 were adopted with adjustments: no
+islow or interpolated-chroma SHOULD, no normative numerical bound, and the legibility guidance in
+`docs/IMAGES.md` §11 instead of the protocol. The applied text is in `PROTOCOL.md` §4.6.4; the
+draft of §5 below is kept as the proposal record. Original status: proposal for review, which
+changed nothing.
 
 ## 1. Existing requirements
 

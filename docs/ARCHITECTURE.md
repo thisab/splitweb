@@ -154,7 +154,9 @@ interactive controls and meaningful visual information come first; lower photogr
 decorative fidelity is acceptable where it materially improves usability, CPU time or memory.
 
 **Arithmetic.** The portable library's own code is integer-only (its arithmetic is fixed point
-by protocol, and its results must be identical on every platform). Computationally intensive
+by protocol; for one build configuration, including the JPEG decoder configuration, its
+results are identical on every platform; lossless decoding and the §4.7 conversion are
+identical in every configuration). Computationally intensive
 paths prefer integer and fixed-point arithmetic, which also suits MMX. The vendored libjpeg is
 configured for its integer paths (islow IDCT, fixed-point colour conversion); its unused float
 IDCT is still linked, through OpenWatcom's `-fpc` helper calls, and the OpenWatcom run-time

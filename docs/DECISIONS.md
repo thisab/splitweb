@@ -4570,6 +4570,8 @@ Refined on acceptance:
 - **Libraries.** zlib (inflate only) and IJG libjpeg 9f (decompressor only). Both are compiled
   by the project's OpenWatcom makefiles, with workspace from a capped libsplitweb allocator.
 - **libjpeg configuration.** Integer IDCT; warnings treated as failures; no fake EOI.
+  *Since D-145 (2026-12-11): the integer "islow" IDCT is the current implementation
+  configuration, not a protocol requirement.*
 - **Server side.** Pillow and Python zlib, already used.
 
 **Alternatives.**
@@ -5474,3 +5476,40 @@ expected `.txt` and the C describer); placeholder coverage by production switche
 production code changed only to manufacture coverage); deciding fidelity inside C2h (rejected:
 a normative question, outside a test phase).
 
+
+## D-145 · 2026-12-11 · JPEG accuracy: functional requirements normative, fidelity evaluated (D0)
+
+**Status.** Decided by the user 2026-12-11 (closure of the JPEG fidelity normative review of
+D-144; proposal `docs/d/D-JPEG-FIDELITY-REVIEW.md`, adopted with adjustments). Normative text
+changed in `PROTOCOL.md` §4.6.4 and the conformance list; no wire change, no decoder behaviour
+change.
+
+**Decision.**
+- Primary objectives of the client: responsiveness, computational speed and low memory use.
+  Additional visual fidelity is secondary, provided meaningful visual information stays usable.
+- Normative (unchanged): JPEG structure and profile (§4.6.1), failure handling (§4.6.2), colour
+  semantics (§4.6.3), output geometry (exactly `width` × `height`, 8-bit R, G, B samples), the
+  negotiated formats and the conversion of §4.7, resource limits (§10.5), and exact decoding of
+  lossless forms (RAW, DEFLATE).
+- Removed: the requirement that a receiver's IDCT be at least as accurate as IJG "islow"; the
+  provisional numerical bounds (E_p999, E_mean, E_max) and the rule against relaxing them. No
+  IDCT method, upsampling method or numerical fidelity bound is normative, not even as SHOULD.
+  Different valid IDCT, upsampling and rounding algorithms are allowed.
+- E-measures, PSNR and SSIM are non-normative engineering tools. The g6 study is a documented
+  experimental reference, not a conformance requirement. Fidelity is evaluated jointly with
+  speed, memory use and practical usability.
+- Server-side legibility and content-aware codec guidance live in `docs/IMAGES.md`, not in the
+  protocol.
+- Each implementation documents its decoder configuration. Deterministic regression is kept per
+  decoder configuration (fixed inputs, recorded outputs); a new configuration gets explicitly
+  generated and reviewed references; the current configuration's tests are kept.
+- D-129's libjpeg 9f with the integer "islow" IDCT is the current implementation configuration,
+  not a protocol requirement. The ARCHITECTURE statement on identical results is scoped to one
+  build configuration.
+
+**Alternatives.** Keep the islow floor as MUST (rejected: excludes fast integer and
+reduced-precision SIMD IDCTs that D-139 and D-141 call for); make islow and interpolated chroma
+SHOULD (rejected by the user: no method preference in the protocol); keep coarse numerical
+bounds (rejected: a bound against one reference decoder does not protect text and diagrams,
+which the server controls); put legibility guidance in the protocol (rejected: codec choice is
+server policy, `docs/IMAGES.md`).

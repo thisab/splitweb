@@ -807,9 +807,8 @@ g1–g5 accepted; g6 (JPEG fidelity study on photographs, `docs/c2/C2G-JPEG-STUD
 host 2026-12-11, accepted (criteria provisional); g7 (documentation and status, including the
 editorial id-reuse correction U4) done 2026-12-11; C2g is complete and accepted. C2h (placeholder
 diagnostics and tests, D-143, D-144) complete and accepted 2026-12-11. A separate "JPEG fidelity
-normative review" checkpoint follows C2h, before any release decision (in progress: a proposal
-in `docs/d/D-JPEG-FIDELITY-REVIEW.md` awaits decision; `PROTOCOL.md`
-§4.6.4 and the g6 criteria stay provisional until then). The production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
+normative review" checkpoint follows C2h, before any release decision (closed by D-145,
+2026-12-11: `PROTOCOL.md` §4.6.4 sets no numerical bounds; the g6 criteria are an experimental reference). The production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
 historical portability evidence, not a supported target, and a DOS client would be a separate
 line of work with no commitments made now. All components implement 0.4 (`PROTOCOL.md`, "0.4
 implementation status").

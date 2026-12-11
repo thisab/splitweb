@@ -410,6 +410,9 @@ failure that blocks a C2g check is reported, not fixed in C2g.
 
 ## 8. JPEG fidelity study
 
+*Since D-145 (2026-12-11): `PROTOCOL.md` §4.6.4 has no numerical bound and no IDCT floor; the
+questions below about keeping the bounds normative are closed.*
+
 Bounded; host only. It answers IMAGES.md §11.2 (D-133) and ends with proposed thresholds for a
 recorded decision. PROTOCOL.md §4.6.4 stays unchanged until that decision, and the subsampled
 mismatch stays documented as outstanding; the study never reports it as met.
@@ -1076,6 +1079,8 @@ machine and server as §15–§16; the display was set to 8 bpp by its operator 
   memory failures, reconnection and the report queue, downloads, Windows 95 and a 486.
 
 ## 18. g6 record: JPEG fidelity study on photographs (host only, 2026-12-11): ACCEPTED 2026-12-11
+
+D-145 (2026-12-11): the g6 criteria are a documented experimental reference, not a conformance requirement.
 
 - Corpus: 32 Wikimedia Commons photographs, eight U10 classes × 4, CC0 or `PD-` templates read
   from each file page; at most two per source within a class; 24 of 32 meet 4096 × 3072, all the

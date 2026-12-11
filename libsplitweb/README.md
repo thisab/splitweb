@@ -306,6 +306,15 @@ W9xRunner.
 - Running on Windows 98 shows the program works on that machine. It does not show 486
   compatibility. That rests on the compiler target and the instruction checks above.
 
+### JPEG decoder configuration
+
+- IJG libjpeg 9f subset; `JDCT_ISLOW`; library-default fancy upsampling (for 4:2:0 and 4:2:2
+  libjpeg 9f produces chroma through its scaled IDCT); scale 1:1 (default); no quantization or
+  dithering. Colour conversion to the session format is done by libsplitweb (PROTOCOL.md §4.7).
+- Regression: `make test` checks the recorded SHA-256 of 18 JPEG fixtures for this
+  configuration and, for non-subsampled fixtures, E_p999 ≤ 8 and E_mean ≤ 1.0 against Pillow,
+  as a regression guard of this configuration (not a protocol bound, D-145).
+
 ### Floating point
 
 Audit: [`docs/d/D-UPSTREAM-REUSE.md`](../docs/d/D-UPSTREAM-REUSE.md) §5.

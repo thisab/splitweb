@@ -688,8 +688,10 @@ static void test_jpeg_cases(unsigned *emax_all, sw_u32 *wpeak)
                     printf("  JPEG %-18s E_max %3u  E_p999 %3u  E_mean %5.3f%s\n", c->name, e.max,
                            e.p999, (double)e.sum / (double)e.n,
                            targets_met(&e) ? "" : "  (targets missed)");
-                    /* No upsampling: the 4.6.4 targets hold. Subsampled
-                     * chroma: measured and reported (C2d plan 6.3). */
+                    /* Regression guard of this decoder configuration
+                     * (libjpeg 9f, islow), not a protocol bound (D-145):
+                     * no upsampling, E_p999 <= 8 and E_mean <= 1.0 hold.
+                     * Subsampled chroma: measured and reported. */
                     if (!c->subsampled)
                         CHECK(targets_met(&e), "JPEG within E_p999 <= 8, E_mean <= 1.0");
                     if (e.max > *emax_all)

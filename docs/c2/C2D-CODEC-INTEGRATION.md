@@ -206,7 +206,8 @@ The protocol consequences depend on `status` alone.
    - `color_transform = JCT_NONE`;
    - `out_color_space = JCS_RGB`, `dct_method = JDCT_ISLOW`;
    - `quantize_colors = FALSE`, `buffered_image = FALSE`;
-   - `scale_num = scale_denom = 1`.
+   - `scale_num` and `scale_denom` are not set: the library default 1:1 applies (editorial
+     correction, 2026-12-11).
 
    Fancy upsampling keeps the library default. Its effect on accuracy is measured (§6.3).
 7. After `jpeg_start_decompress`, the adapter requires `output_width = width`,
@@ -689,6 +690,9 @@ Findings:
   only.
 
 #### 11.3.2 Proposal (not implemented; PROTOCOL.md §4.6.4 and IMAGES.md §11 unchanged)
+
+*Superseded by D-145 (2026-12-11): `PROTOCOL.md` §4.6.4 sets no numerical bound; the §4.6.4
+measures in this document are engineering measurements of the libjpeg 9f configuration.*
 
 Validation:
 1. Non-subsampled JPEG (4:4:4, greyscale): keep the inter-decoder targets of §4.6.4 against

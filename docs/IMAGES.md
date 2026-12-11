@@ -377,9 +377,9 @@ C2d results (host only; `docs/c2/C2D-CODEC-INTEGRATION.md` §11):
   (4:2:0 E_p999 58, E_mean 2.6). 4:4:4 and greyscale meet them.
   - Measured against the original images, neither decoder is closer everywhere (plan
     §11.3.1).
-  - **Outstanding.** The §4.6.4 targets are unchanged and are not met for subsampled JPEG.
-    Fidelity against the original image is the accepted direction. The thresholds follow the
-    C2g real-photograph study (§11, D-133).
+  - **Resolved by D-145 (2026-12-11).** §4.6.4 sets no numerical conformance bound; the
+    inter-decoder measures are engineering diagnostics. The figures above are kept as
+    measured facts.
 - Item 7 is linked but not executed on Windows.
 
 1. Both subsets build with OpenWatcom v2 in C89 mode with configuration headers only, and
@@ -390,8 +390,8 @@ C2d results (host only; `docs/c2/C2D-CODEC-INTEGRATION.md` §11):
    with the PAL8 table 36 KiB and the row buffer; inflate about 40 KiB. W_max is fixed from these
    measurements.
 4. libjpeg 7 and later upsample chroma by DCT scaling, so their output differs from
-   libjpeg-turbo's, which Pillow uses as the reference. The tolerance T (PROTOCOL.md §4.6.4) is
-   set from measurement.
+   libjpeg-turbo's, which Pillow uses as the reference. Resolved by D-145: no numerical bound
+   (PROTOCOL.md §4.6.4); the difference is an engineering measure.
 5. Pillow output at qualities 15–85 fits §4.6.1. The server validates its own output with the
    same walker and falls back to DEFLATE or RAW (§11).
 6. Win98 `HeapAlloc` succeeds for single blocks up to 16 MiB when memory is available.
@@ -495,8 +495,8 @@ plan accepted 2026-12-10 (`docs/c2/C2G-SERVER-MIGRATION.md`); g1 (encoder candid
 steps, greyscale detection), g2 (planner), g3 (wire switch of the browsing and synthetic
 servers to 0.4), g4 (network test scripts), g5 (removal of the frozen copies) and g6 (the
 photograph JPEG study, `docs/c2/C2G-JPEG-STUDY.md`, 32 CC0 or public-domain photographs) are
-accepted. The g6 fidelity criteria are **provisional**: no normative thresholds have been
-adopted, and the study changes no policy of §11 and not `PROTOCOL.md` §4.6.4. g7 (documentation
+accepted. The g6 fidelity criteria are an experimental reference (D-145, 2026-12-11): no
+normative thresholds have been adopted, and the study changes no policy of §11. g7 (documentation
 and status) is done: C2g is complete and accepted. The servers choose RAW, DEFLATE or JPEG per
 image under §11, with JPEG through Pillow's bundled libjpeg-turbo and DEFLATE through zlib.
 Physical validation of the 0.4 client on 2026-12-11 (one Pentium MMX 233, Windows 98, 64 MB,
@@ -507,10 +507,10 @@ and the controlled decoder benchmark (192 cases, outputs identical to the host r
 `docs/d/D-DECODER-BENCHMARK.md`). Not validated physically: the 0.4 browsing server with
 real websites (host-tested only), Windows 95, any 486, low-memory machines, the Pentium III
 with 0.4, and the items of checkpoint D. C2h (stages h1 to h5; D-143, D-144) is complete and
-accepted (2026-12-11); it is host-only, with no hardware run. The JPEG fidelity normative review is a
-separate checkpoint after C2h and before any release decision: in progress (proposal in
-`docs/d/D-JPEG-FIDELITY-REVIEW.md` awaiting decision); `PROTOCOL.md`
-§4.6.4 (unchanged) and the g6 criteria stay provisional until then. C2i onwards and checkpoint D: not started.
+accepted (2026-12-11); it is host-only, with no hardware run. The JPEG fidelity normative review is
+closed by D-145 (2026-12-11; proposal in `docs/d/D-JPEG-FIDELITY-REVIEW.md`): `PROTOCOL.md`
+§4.6.4 no longer sets numerical bounds or an IDCT floor, and the g6 criteria are an
+experimental reference. C2i onwards and checkpoint D: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at
@@ -554,8 +554,8 @@ For each crop in the session format F, with decoded size S:
      - DEFLATE as a compression baseline.
      - Pixel-level inter-decoder errors (§4.6.4 measures) are kept as diagnostics.
      - The study ends with proposed, justified acceptance thresholds for a recorded
-       decision. Until then PROTOCOL.md §4.6.4 is unchanged, and the subsampled mismatch
-       stays documented as outstanding.
+       decision. D-145 (2026-12-11) adopted no numerical threshold: the g6 criteria are an
+       experimental reference, and PROTOCOL.md §4.6.4 sets no bound.
 3. **Preference.** L if L ≤ k × J, else J, with k = 2, or 4 in PAL8 sessions **[D]**. RAW if
    the preferred form does not save at least 10 % on S **[D]**, or if no codec is enabled.
 4. **Pressure rule** (per document, deterministic, no optimization).
@@ -580,6 +580,17 @@ For each crop in the session format F, with decoded size S:
 **Formats.** RGB555 stays the Win32 session format. PAL8 sessions map on the server for RAW and
 DEFLATE (nearest entry, unchanged) and on the client for JPEG (PROTOCOL.md §4.7). Masks are
 never JPEG.
+
+### Legibility and content-aware codec choice (guidance)
+
+- Text is sent as text.
+- Images whose information is in edges or small detail (text in images, diagrams, line art,
+  informational graphics) are preferably sent in a lossless form when one fits the client's
+  limits. JPEG is mainly for photographic and decorative content.
+- Lower photographic fidelity is acceptable where it materially improves client
+  responsiveness, CPU time or memory (D-139, D-141, D-145).
+- This guidance does not change the current selection rules of this section (codec policy
+  unchanged).
 
 ## 12. Resolved decisions (2026-12-09)
 

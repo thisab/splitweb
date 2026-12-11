@@ -118,6 +118,12 @@ SEMANTIC_TEXT is optional and only sent if you enable the feature. The download 
   abstract: measure what a unit costs in your client, and declare the budget with margin. The server will
   truncate pages to fit. If a document still does not fit, send `DOCUMENT_OVERFLOW` or
   `OUT_OF_MEMORY` and show what you could store.
+- **JPEG decoding:** the IDCT, chroma upsampling and rounding are your choice (PROTOCOL.md
+  §4.6.4, D-145); keep the structure and failure rules, exact `width` × `height` output and
+  the §4.7 conversion. Document your decoder configuration. Test by deterministic
+  regression per configuration (fixed inputs, recorded output hashes); a new configuration
+  gets explicitly generated and reviewed references. Measure fidelity (§4.6.4 measures,
+  PSNR, SSIM) as an engineering evaluation together with speed and memory.
 - Images use the session pixel format (§4): rows top-down, each padded to a multiple of 4
   bytes. Convert to your platform's layout while receiving if needed.
 

@@ -36,8 +36,9 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 
 Decisions [D-139](docs/DECISIONS.md) (priorities, performance target) and D-141 (fidelity
 philosophy); details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §2.5 and §3.
-- Correctness, stability, responsiveness and practical usability come before extra visual
-  fidelity and bandwidth savings.
+- Correctness, stability, responsiveness, speed and low memory use come before extra visual
+  fidelity and bandwidth savings, provided meaningful visual information stays usable.
+  JPEG decoders may trade fidelity for speed (D-145: no numerical bound in the protocol).
 - Memory limits are hard.
 - Expensive work moves to the server. Client computation is removed before it is
   accelerated.
@@ -59,8 +60,8 @@ below are kept separate on purpose.
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
 | **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has not been run with the 0.4 client on hardware |
-| **3. Not yet done** | C2i and later phases; the JPEG fidelity normative review (in progress: proposal awaiting decision, `docs/d/D-JPEG-FIDELITY-REVIEW.md`; separate checkpoint before any release decision); checkpoint D (report queue under backpressure, reconnection, PING during long decodes, heap and GDI measurements, responsiveness); Windows 95, 486 and low-memory validation | Not started; nothing is in a binary release |
-| **4. Future directions** | Normative JPEG fidelity criteria (the g6 criteria are provisional), incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
+| **3. Not yet done** | C2i and later phases; checkpoint D (report queue under backpressure, reconnection, PING during long decodes, heap and GDI measurements, responsiveness); Windows 95, 486 and low-memory validation | Not started; nothing is in a binary release |
+| **4. Future directions** | Incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
 [`docs/ROADMAP.md`](docs/ROADMAP.md).
@@ -253,15 +254,15 @@ real-photograph study. Checkpoint C2b has its own record in
   of the browsing and synthetic servers to 0.4; g4 the network test scripts; g5 removal of
   the frozen 0.3 copies; g6 the JPEG fidelity study on real photographs
   ([`docs/c2/C2G-JPEG-STUDY.md`](docs/c2/C2G-JPEG-STUDY.md), 32 CC0 or public-domain photographs):
-  all accepted. Its fidelity criteria are **provisional**; no normative thresholds have been
+  all accepted. Its fidelity criteria are an experimental reference (D-145); no normative thresholds have been
   adopted. g7 (documentation and status) is done: C2g is complete and accepted. The servers use JPEG through
   Pillow's bundled libjpeg-turbo and DEFLATE through zlib. See
   [`docs/c2/C2G-SERVER-MIGRATION.md`](docs/c2/C2G-SERVER-MIGRATION.md).
 - C2h ([`docs/c2/C2H-PLAN.md`](docs/c2/C2H-PLAN.md)), placeholder diagnostics and tests of
-  every placeholder reason, is complete and accepted (2026-12-11, host-only). In progress:
-  the JPEG fidelity normative review (proposal awaiting decision,
-  [`docs/d/D-JPEG-FIDELITY-REVIEW.md`](docs/d/D-JPEG-FIDELITY-REVIEW.md); `PROTOCOL.md` §4.6.4
-  unchanged). Not started:
+  every placeholder reason, is complete and accepted (2026-12-11, host-only). The JPEG
+  fidelity normative review is closed by D-145 (2026-12-11,
+  [`docs/d/D-JPEG-FIDELITY-REVIEW.md`](docs/d/D-JPEG-FIDELITY-REVIEW.md)): `PROTOCOL.md` §4.6.4
+  sets no numerical bound. Not started:
   further differential tests and fuzzing (C2i), integration regression (C2j), a final security review (C2k), then
   checkpoints D (integration and physical test preparation) and E (physical validation,
   package and release).
@@ -283,7 +284,6 @@ in [`docs/d/D-PLANNING-NOTES.md`](docs/d/D-PLANNING-NOTES.md) §6.5):
   ([`docs/d/D-UPSTREAM-REUSE.md`](docs/d/D-UPSTREAM-REUSE.md));
 - removing redundant work: a persistent PAL8 colour table, greyscale JPEG for achromatic
   images, server-side resizing;
-- normative JPEG fidelity criteria, if adopted (those of the g6 study are provisional);
 - asynchronous or incremental decoding, proposed only after measurements;
 - server-side mask extraction (0.x-M3);
 - other legacy platforms: dedicated Windows 3.11 clients (386/486-class) and DOS clients for

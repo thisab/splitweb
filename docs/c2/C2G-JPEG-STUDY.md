@@ -1,5 +1,7 @@
 # C2g g6: JPEG fidelity study on photographs
 
+D-145 (2026-12-11): this study is a documented experimental reference, not a conformance requirement.
+
 Status: study run 2026-12-11 (host only), **accepted 2026-12-11** (`7f925e2`, `b59f441`). It
 characterizes fidelity; it changes no codec policy, threshold, resource cap, decoder or protocol
 text. The criteria in §7 **remain provisional proposals**: none is normative, and the questions in

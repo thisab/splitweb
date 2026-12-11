@@ -43,6 +43,9 @@ client draws them and lists them where its display allows (0.x-M2, D-117; accept
 2026-12-09 after host and physical validation); the servers do not enable them yet, since they produce no masks (§5.9;
 `docs/ROADMAP.md`, checkpoint 0.x-M3).
 
+**0.4 clarifications.** §4.6.4 (D-145, 2026-12-11): the islow IDCT floor and the provisional
+numerical bounds are removed; fidelity measures are informative. No wire change.
+
 **0.4 implementation status (informative).** Image codecs, the image budget and image
 placeholders (§4.3–§4.7, §5.6, §9.4, §9.10, §10.5) are frozen as of 2026-12-09. Checkpoint C2
 implements them in phases. As of phase C2b, `protocol/vectors/`, the Python reference
@@ -265,7 +268,7 @@ codec.
 |---|---|---|---|---|
 | 0 | RAW | the decoded form itself; `encoded_size = decoded_size` | identity | always |
 | 1 | DEFLATE | a zlib stream whose output is the decoded form (§4.5) | exact | feature 11 IMAGE_DEFLATE |
-| 2 | JPEG | a baseline JPEG stream in the profile of §4.6 | lossy, within §4.6.4 | feature 12 IMAGE_JPEG |
+| 2 | JPEG | a baseline JPEG stream in the profile of §4.6 | lossy (§4.6.4) | feature 12 IMAGE_JPEG |
 | 3–0x6F | reserved | | | |
 | 0x70–0x7F | platform-specific | | | |
 | 0x80–0xFE | experimental | | | |
@@ -355,27 +358,27 @@ coding), held to this profile:
 
 #### 4.6.4 Accuracy
 
-- JPEG decoding is not bit-exact across decoders.
-- A receiver's IDCT MUST be at least as accurate as the IJG integer method ("islow").
-- Chroma upsampling may differ between decoders.
-- Conformance is judged before the conversion of §4.7, on the 8-bit R, G and B samples,
-  against the reference decoder of the codec test corpus. Let `e = |c − c_ref|` for every
-  sample of every channel of every pixel. Three measures are used:
+- JPEG decoding is not bit-exact across decoders. A receiver may use any IDCT, chroma
+  upsampling and intermediate rounding that decodes the image of §4.6.1 with the colour
+  semantics of §4.6.3. It is not required to reproduce the output of a particular decoder,
+  and this specification sets no numerical bound on the difference.
+- Every receiver keeps the structure rules (§4.6.1), the failure rules (§4.6.2), the colour
+  semantics (§4.6.3), an output of exactly `width` × `height` pixels of 8-bit R, G and B
+  samples, the conversion of §4.7 applied to those samples, and the resource limits of §10.5.
+- An implementation documents its decoder configuration (library, IDCT method, chroma
+  upsampling).
+- Fidelity is evaluated, not bounded. The measures below compare a decoder's 8-bit R, G and B
+  samples, before §4.7, with those of a reference decoder for the same stream, with
+  `e = |c − c_ref|` for every sample of every channel of every pixel. Together with PSNR and
+  SSIM against the source image (`docs/IMAGES.md`), they are engineering measurements used to
+  evaluate decoder configurations jointly with speed, memory use and usability. They are
+  informative.
 
-| Measure | Definition | Bound |
-|---|---|---|
-| maximum error | the largest `e` | `E_max` |
-| percentile error | the 99.9th percentile of `e` | `E_p999` |
-| mean absolute error | the mean of `e` | `E_mean` |
-
-- **Status: provisional.** The bounds are fixed by the measurements of checkpoint C2 (codec
-  validation) and then recorded in this section.
-- **Initial targets**, used until then:
-  - `E_p999 ≤ 8`;
-  - `E_mean ≤ 1.0`;
-  - `E_max` has no target: it is measured and reported, then bounded.
-- **No relaxing to fit an implementation.** A bound MAY be relaxed only by a recorded
-  decision that cites the measurement, never because one implementation fails it.
+| Measure (informative) | Definition |
+|---|---|
+| maximum error `E_max` | the largest `e` |
+| percentile error `E_p999` | the 99.9th percentile of `e` |
+| mean absolute error `E_mean` | the mean of `e` |
 
 ### 4.7 Conversion of JPEG output
 
@@ -1888,7 +1891,9 @@ An implementation of 0.4 meets the following:
   states of §9.4.1. Vectors give, for DEFLATE images, the SHA-256 of the decoded form, since
   decoding is exact. For JPEG they test structure only.
 - **a client** decodes within §4.5 and §4.6.2–§4.6.4, converts by §4.7, keeps §10.5, and
-  draws placeholders by §9.10.2. JPEG pixels are tested by a codec test corpus, against the
-  tolerance of §4.6.4.
+  draws placeholders by §9.10.2. JPEG decoding is tested for structure, failure behaviour and
+  output geometry; its pixels are tested by deterministic regression of each decoder
+  configuration (fixed inputs, recorded outputs) and evaluated against a reference decoder as
+  an engineering measurement (§4.6.4).
 - **a server** sends only the combinations of §4.4, keeps §10.5, and never omits a pixel
   image without an `IMAGE_PLACEHOLDER`.
