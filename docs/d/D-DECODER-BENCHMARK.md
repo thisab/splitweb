@@ -1,6 +1,7 @@
 # Controlled decoder benchmark on the Pentium MMX 233 (2026-12-11)
 
-Status: **run once, results pending review.** This report proposes nothing normative. The codec
+Status: **accepted 2026-12-11** (independent review confirmed the 192 cases and the main
+findings; corrections of the same day applied). This report proposes nothing normative. The codec
 selection policy, the JPEG defaults, the resource limits and the protocol are unchanged. The
 criteria of the g6 study (`docs/c2/C2G-JPEG-STUDY.md`) remain provisional.
 
@@ -12,13 +13,18 @@ Material:
 - Raw result: `libsplitweb/tests/bench/results/p233-20261211/BENCH.TXT`.
 - Analysis: `tests/bench/analyze.py` produces the TSV tables in the same directory.
   `tests/bench/colours.py` counts the distinct RGB555 colours of each JPEG stream (`colours.tsv`).
+  `tests/bench/pal8_model.py` fits the PAL8 cost model of §7 from the full-precision times.
 
 To reproduce the analysis, run these from `libsplitweb`:
 
 ```
 python3 tests/bench/analyze.py tests/bench/results/p233-20261211/BENCH.TXT OUT
 python3 tests/bench/colours.py build/sw_jpegdec BENCH.DAT OUT/colours.tsv
+python3 tests/bench/pal8_model.py tests/bench/results/p233-20261211/BENCH.TXT OUT/colours.tsv
 ```
+
+The TSV tables print times with 4 significant figures. Figures quoted here to more digits, and
+the model of §7, come from the full-precision values in `BENCH.TXT`.
 
 Both scripts use only the Python standard library. The second also needs `BENCH.DAT` (from
 `gen_bench.py`) and the host decoder (`make build/sw_jpegdec`).
@@ -29,6 +35,19 @@ Labels used below:
 - **[E]**: estimate derived from a measurement, such as cycles at the nominal clock or a fitted
   model.
 - **[H]**: hypothesis, not tested in isolation.
+
+**Ratios: grouped and individual.** A ratio in a table "per size" or "per group" is the median
+over the images of that group. Individual streams spread around it. Where the individual range
+matters it is given separately.
+
+**Comparison bases for JPEG.** Three are distinct and are not interchangeable:
+
+- *equal quality parameter*: the same IJG quality number (q(S)) for each subsampling;
+- *similar encoded size*: the quality chosen so that the stream size is nearest the 4:2:0 stream;
+- *equivalent visual fidelity*: not established by this benchmark. Neither equal q nor equal size
+  gives equal perceptual quality (the g6 study measures fidelity; its criteria are provisional).
+
+The benchmark establishes computational differences only.
 
 Nothing here applies to a 486, to Windows 95, or to low-memory machines. The P233 numbers are not
 scaled to the 486 baseline.
@@ -153,10 +172,13 @@ q 17–24.
 | 4:4:4, similar size | 0.78–0.82 | 0.87–0.88 | 1.00 |
 | 4:2:2, similar size | 0.88–0.89 | 0.92–0.94 | 0.99–1.02 |
 
-- **Measured.** With this decoder on this machine, 4:2:0 is the **slowest** of the three
-  subsamplings: on every image and size, in both formats, at both equal quality and similar size.
-  - Single-case ratios range from 0.72 to 1.02. The only group whose maximum exceeds 1 is PAL8
-    4:4:4 at equal quality, 180 × 180 (1.015).
+- **Measured.** With this decoder on this machine, 4:2:0 was slower than the compared
+  4:4:4 or 4:2:2 stream in 95 of the 96 individual comparisons (4 colour images × 3 sizes × 2 formats ×
+  4 comparisons), and in every grouped median.
+  - **Exception:** #07 (fern), 180 × 180, PAL8, equal quality: 4:4:4 took 99.566 ms against
+    98.139 ms for 4:2:0 (ratio 1.015). The PAL8 time depends on the number of distinct colours
+    (§7), and here the 4:4:4 stream decodes to more of them (950 against 888).
+  - Individual ratios range from 0.72 to 1.015; the table above gives group medians.
   - 4:4:4 at a similar size decodes about 20 % faster than 4:2:0 in RGB555.
   - The workspace is also smaller with 4:4:4: 35 536 against 50 896 bytes at 640 × 480 (§8).
 - **Hypothesis [H].** The decoder sets only the DCT method (`JDCT_ISLOW`) and keeps IJG libjpeg
@@ -164,7 +186,8 @@ q 17–24.
   chroma blocks that 4:2:0 saves. This was not isolated: there is no profile and no build with a
   different upsampling.
 - **Not measured here.** Fidelity at these settings is the g6 study's subject. 4:4:4 at a similar
-  size uses a much lower quality, so its artefacts differ.
+  size uses a much lower quality parameter, so its artefacts differ: a faster stream of similar
+  size is not a stream of equal visual quality.
 
 ## 6. Greyscale against colour JPEG, achromatic source (#23) [M]
 
@@ -184,6 +207,14 @@ For an achromatic image, the greyscale stream:
 - adds almost nothing in PAL8: 4.9–14 % over RGB555, because it has only 32 distinct colours
   (§7).
 
+**Identical output [M].** For this achromatic source, the greyscale stream and the colour 4:2:0
+stream decode to byte-identical images: the full SHA-256 of the decoded rows is the same for both,
+at all three sizes and in both formats (`cases.tsv` of `tests/bench`; first bytes a73afe6f,
+663db86c, 05c45607 in RGB555 and 337d8991, 76fb7f34, 608f3842 in PAL8). The colour stream's chroma
+carries nothing that survives decoding here; it costs 2.1–2.6 times the decode time and 5 % more
+bytes. This holds for the tested source and encoder settings; it is not a general property of
+achromatic content (a source with slight chroma, or another encoder, may differ).
+
 ## 7. RGB555 against PAL8 on identical JPEG streams [M], [E]
 
 `formats.tsv` and `colours.tsv`.
@@ -193,7 +224,9 @@ Each PAL8 case decodes the very same bytes as its RGB555 case. The difference th
 conversion-table allocation, and the lazy filling of that table. It is not a measurement of the
 PAL8 quantization alone.
 
-- **Ratio [M].** PAL8 over RGB555, median per size and subsampling:
+- **Ratio [M].** Individual streams: PAL8/RGB555 time ratios range from 1.025 (#23 colour 4:2:0,
+  640 × 480) to 2.902 (#27 4:2:2 similar size, 180 × 180) over the 66 paired streams. Group
+  medians, per size and subsampling:
 
   | size | ratio |
   |---|---|
@@ -212,25 +245,36 @@ PAL8 quantization alone.
   - The number of searches in a decode equals the number of distinct RGB555 values in the decoded
     image. `colours.py` counts that number on the host, using the host build of the same decoder,
     which §2 shows to be byte-identical. The count ranges from 32 (greyscale) to 5 624.
-  - Least-squares fit over the 66 streams, for the extra time of PAL8 over RGB555 **[E]**:
+- **Model [E]** (`pal8_model.py`; ordinary least squares over the 66 streams, full-precision
+  medians):
 
-    | term | fitted value |
-    |---|---|
-    | per distinct colour | 59.5 µs (≈ 13 900 cycles at the nominal clock, ≈ 54 cycles per palette entry examined) |
-    | per pixel | 0.044 µs (≈ 10 cycles) |
-    | rms residual | 2.5 ms |
+  delta_us = −1380 + 59.46 × distinct_rgb555_colours + 0.0443 × pixels
 
-    A fit on the distinct colours alone has r = 0.999.
-- **Conclusion [E].** On this machine, the extra cost of the PAL8 path for JPEG is driven by the
-  number of distinct colours, not by the pixel count. Small, colourful images pay the most per
-  pixel. Examples:
+  | variable | meaning | unit | measured range |
+  |---|---|---|---|
+  | delta_us | median PAL8 time − median RGB555 time, same stream | µs | 2 798 – 341 098 |
+  | distinct_rgb555_colours | distinct RGB555 values of the decoded image | count | 32 – 5 624 |
+  | pixels | width × height | count | 32 400 – 307 200 |
+
+  R² 0.9992; rms residual 2.5 ms; largest residual 7.5 ms. The simple correlation between the
+  distinct colours and delta_us is r = 0.99856 (pixels alone: 0.65; colours and pixels are
+  themselves correlated, r = 0.62). At the nominal clock the colour term is about 13 900 cycles
+  per colour, about 54 per palette entry examined, and the pixel term about 10 cycles **[E]**.
+  - *Interpretation.* The structure of the code predicts a per-colour cost (one full search of
+    the palette per new colour) and a per-pixel cost (the table lookup and row write). The fit is
+    consistent with that, but a correlation over 66 streams is not independent proof of the cause.
+    The intercept is negative and has no physical meaning; it is an artefact of the fit.
+  - *Limits.* Valid only inside the measured ranges, on this P233, with the 256-entry stand-in
+    palette, IJG libjpeg 9f as configured, warm caches and one run. Not to be extrapolated to
+    larger images, more colours, other palettes or sizes, or other processors.
+- **Observation [M].** Small, colourful images pay the most per pixel. Examples:
   - 180 × 180 #27 4:2:0 has 1 438 distinct colours and a PAL8 cost of 4.09 µs/px, against
     1.44 µs/px in RGB555.
   - 640 × 480 #16 4:2:0 has 3 706 distinct colours and an extra 235 ms.
 
   The table is rebuilt for every decode, so the cost recurs with each image.
 - **Hypothesis [H].** A table that persisted across decodes would turn most of this cost into a
-  one-time cost per palette. The idea is recorded only; it is not proposed here.
+  one-time cost per palette. Recorded as an investigation candidate (D notes §6.4), not proposed.
 
 ## 8. Encoded size, decoded size, workspace and computation [M]
 
@@ -244,23 +288,35 @@ At 640 × 480 RGB555 the decoded image is 614 400 bytes; in PAL8 it is 307 200 b
 | JPEG 4:4:4 similar size | 13 850 – 45 170 | 35 536 / 72 416 | 239–299 ms (341–632 ms) |
 | JPEG greyscale (#23) | 27 744 | 25 072 / 61 952 | 138 ms (144 ms) |
 
-- **Workspace [M].** W is the decoder's charged workspace peak and excludes the destination image.
+- **Workspace [M].** W is the peak of the decoder's transient workspace, as charged by the client's
+  rule (granule 8, overhead 8). It excludes the destination image and is released at the end of
+  each decode. It is not the process's total memory: that also holds the encoded copies (L2), the
+  decoded copies (L1), the document, the program, the runtime heap and GDI objects (in this tool:
+  the 4 MB input and two image buffers).
   - DEFLATE: a constant 39 904 bytes (the inflate window and state).
   - JPEG: grows with the image width and the subsampling, 23–51 KB in RGB555; PAL8 adds
     36 880 bytes.
-  - The largest W in the run is 87 776 bytes.
+  - The largest W in the run is 87 776 bytes (about 85.7 KiB): JPEG 4:2:0 to PAL8 at 640 × 480.
 - **Trade-off [M].** Each step down in encoded size costs CPU time:
   - RAW → DEFLATE: 10–22 times the time. The encoded size falls to 29–55 % for the colour
     images and to 22 % for the greyscale image (RGB555).
   - DEFLATE → JPEG 4:2:0: about 2 times the time in RGB555 and 6–9 times in PAL8, with the
     encoded size reduced roughly by another factor of 5–13.
   - The decoded size is the same whatever the codec.
-- **Cache residency [E].** An L1 entry keeps the encoded and the decoded copy. The decoded copy
-  dominates for DEFLATE and JPEG: 614 400 bytes against 14–337 KB encoded. Evicting only the
-  decoded copy keeps the entry at the encoded size. Rebuilding it then costs the times above:
-  - 14 ms for RAW, but RAW keeps the full 614 KB;
-  - 0.07–0.2 s for DEFLATE;
-  - 0.24–0.71 s for JPEG, depending on format and colours.
+- **Residency [E].** Three kinds of memory are distinct (`docs/IMAGES.md`):
+  - *encoded residency* (L2): the image as received, kept while the image is registered. For RAW
+    this is the pixels themselves (L2 cost = decoded size).
+  - *decoded residency* (L1): for DEFLATE and JPEG only, the decoded copy made for painting,
+    evictable under the LRU policy. RAW has no separate L1 copy.
+  - *transient decoder workspace* (W): only during a decode.
+
+  A DEFLATE or JPEG image with its L1 copy resident holds both: at 640 × 480 RGB555,
+  614 400 bytes decoded plus 14–337 KB encoded, that is 628–951 KB, **more than the RAW
+  representation** (614 400 bytes). Compression saves memory only while the L1 copy is absent.
+  After L1 eviction the image costs its encoded size, and painting it again costs a decode:
+  0.07–0.2 s for DEFLATE, 0.24–0.71 s for JPEG (this run, by format and colours). RAW has no
+  eviction to undergo; its 14 ms row copy is the cost of producing a padded copy in this tool, not
+  an L1 reconstruction penalty.
 
 ## 9. Variability, outliers and methodological limits
 
@@ -303,34 +359,32 @@ At 640 × 480 RGB555 the decoded image is 614 400 bytes; in PAL8 it is 307 200 b
 These are inputs to the deferred investigation (`D-PLANNING-NOTES.md` §6.2–§6.3), under the
 principle that client CPU and responsiveness come before bandwidth.
 
-1. **[M] RAW is the CPU floor**, at 5–11 cycles/px [E]. A 640 × 480 RGB555 image costs 14 ms. On a
-   LAN it remains the cheapest form whenever memory allows it.
+1. **[M] RAW is the CPU floor**, at 5–11 cycles/px [E] for the row copy. RAW needs no decode and no
+   L1 copy. On a LAN it remains the cheapest form whenever memory allows it.
 2. **[M] DEFLATE costs 0.07–0.2 s for 640 × 480.** It is the cheapest lossless reduction of resident
    size and the only one tested. **[H]** It suits entries that must stay lossless, where memory
    pressure makes RAW's size unacceptable.
 3. **[M] JPEG costs about twice DEFLATE in RGB555 and 6–9 times in PAL8**, up to 0.71 s for one
    640 × 480 image. **[H]** On this machine JPEG suits residency under memory pressure (the
    smallest encoded copy) rather than first display, especially in PAL8.
-4. **[M] Among the subsamplings, 4:2:0 is the slowest to decode, and 4:4:4 at a similar size is
-   about 20 % faster in RGB555.** **[H]** If the server ever prefers client CPU over the g6
+4. **[M] Among the subsamplings, 4:2:0 was the slowest to decode in 95 of 96 comparisons, and
+   4:4:4 at a similar size was about 20 % faster in RGB555 (group medians).** **[H]** If the server ever prefers client CPU over the g6
    fidelity balance, 4:4:4 or 4:2:2 at the 4:2:0 size is a candidate. It needs the g6 fidelity
    evidence at those qualities, and possibly a decoder upsampling option; both are open.
 5. **[M] A greyscale stream for an achromatic image** cuts JPEG decode time by more than half and
-   the workspace by half. **[H]** Detecting achromatic content on the server and sending greyscale
+   the workspace by half, with byte-identical output for the tested source. **[H]** Detecting achromatic content on the server and sending greyscale
    JPEG would be a low-risk CPU saving; it is not proposed here.
 6. **[M], [E] PAL8 JPEG cost follows the number of distinct colours**, at about 60 µs each,
    recurring with every decode. **[H]** This bears on cache management:
    - re-decoding a PAL8 JPEG after its decoded copy has been evicted is expensive;
-   - a conversion table kept across decodes, about 32 KB for one palette, is a candidate
-     optimization. It is a client implementation question, not a protocol one.
-7. **[M] The workspace is small next to the decoded images**: at most 88 KB, against 307–614 KB
-   for the decoded image. **[E]** In residency decisions the decoded copy dominates, and the decoder
-   workspace is secondary.
+   - a conversion table kept across decodes, about 32 KiB plus a 4 KiB validity bitmap for one
+     palette, is an investigation candidate (D notes §6.4). It is a client implementation
+     question, not a protocol one.
+7. **[M] The workspace is small next to the decoded images**: at most 87 776 bytes (85.7 KiB),
+   against 307 200–614 400 bytes for the decoded image. **[E]** In residency decisions the encoded
+   and decoded copies dominate; the transient workspace is secondary but must still fit at the
+   moment of decoding.
 
-Further measurements needed before any decision:
-
-- 486-class hardware;
-- the latency observed in the real client (decode plus paint, responsiveness);
-- a decoder profile or build with a different upsampling;
-- a cross-decode conversion table;
-- PAL8 physical fidelity (§7 of the planning notes).
+Further measurements needed before any decision: 486-class hardware; the latency observed in
+the real client (decode plus paint, responsiveness); PAL8 physical fidelity (§7 of the planning
+notes); and the investigation candidates of D notes §6.4.

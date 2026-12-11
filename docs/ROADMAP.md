@@ -884,7 +884,7 @@ within memory limits; bandwidth secondary on the LAN) and the codec-role investi
 §6.3 of the same notes.
 Controlled decoder benchmark for the Pentium 233 (RAW, DEFLATE and JPEG by subsampling, RGB555 and
 PAL8 from identical streams): §8 of the same notes; run on the P233 on 2026-12-11, results
-pending review in `docs/d/D-DECODER-BENCHMARK.md`.
+accepted in `docs/d/D-DECODER-BENCHMARK.md`; investigation candidates in §6.4 of the notes.
 
 ### E: physical validation, documentation, package and release preparation
 

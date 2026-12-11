@@ -272,6 +272,35 @@ are estimates and need measurement.
 authorize changes to the current codec policy, new protocol fields, codec thresholds, resource
 limits or implementation.
 
+### 6.4 Investigation candidates from the P233 decoder benchmark (not decisions)
+
+Source: `docs/d/D-DECODER-BENCHMARK.md` (accepted 2026-12-11). Each item below is a candidate for
+investigation in checkpoint D or later. None is an accepted implementation decision, and none
+changes the current decoders, codec selection, cache policy, JPEG defaults, resource limits or
+protocol.
+
+1. **Persistent lazy RGB555-to-PAL8 mapping cache.** Keep the 32 KiB index table and its 4 KiB
+   validity bitmap across decodes instead of rebuilding them per decode (the benchmark's PAL8
+   extra cost follows the distinct colours, about 59 µs each on the P233). To settle before any
+   implementation: palette identity (what identifies "the same palette"), invalidation on a
+   palette change or session end, ownership (session, image store or platform), memory accounting
+   (a persistent 36 KiB charge against the budget instead of transient workspace), and exact
+   output equivalence with the per-decode table (same indices, ties to the lowest index).
+2. **Fully precomputed mapping table.** Compare the lazy cache with a table filled completely in
+   advance (32 768 searches once), including preparation on the server or at build time for fixed
+   palettes, and the cost of transferring or storing it.
+3. **Controlled JPEG fancy-upsampling experiments.** Measure 4:2:0 and 4:2:2 decoding with the
+   IJG upsampling options varied, recording both performance and fidelity (g6 metrics), since an
+   upsampling change alters the decoded pixels.
+4. **Exact achromatic-image detection and greyscale JPEG selection.** Detect on the server, exactly,
+   images with R = G = B at every pixel, and evaluate sending them as greyscale JPEG (in the benchmark: 39–48 % of the 4:2:0 decode time, byte-identical
+   output for the tested source).
+5. **Effective network throughput and receive-side CPU consumption**, measured on the client,
+   followed by a joint RAW/DEFLATE/JPEG cost model (transfer, receive CPU, decode, residency;
+   §6.2–§6.3).
+6. **Decode-cost-aware L1 eviction.** A future candidate in which the eviction order weighs the
+   cost of decoding an image again. The current LRU policy is unchanged.
+
 ## 7. Outstanding validation
 
 - PAL8 physical pixel fidelity (§5).
@@ -282,12 +311,12 @@ limits or implementation.
 - A responsiveness probe that captures decoding paints (§5).
 - Adaptive-resolution measurements (`docs/IMAGES.md` §13.4).
 - The controlled decoder benchmark of §8: run 2026-12-11, report `docs/d/D-DECODER-BENCHMARK.md`
-  (pending review).
+  (accepted); follow-up candidates in §6.4.
 
 ## 8. Controlled decoder benchmark for the Pentium MMX 233 (prepared and run 2026-12-11)
 
-Run once on 2026-12-11 (192/192 cases valid); results and analysis, pending review:
-`docs/d/D-DECODER-BENCHMARK.md`. The run took 208 s, against the estimate below; the estimate
+Run once on 2026-12-11 (192/192 cases valid); results and analysis accepted on 2026-12-11:
+`docs/d/D-DECODER-BENCHMARK.md` (investigation candidates in §6.4). The run took 208 s, against the estimate below; the estimate
 was pessimistic.
 
 Purpose: physical decoder performance to complement the g6 fidelity results
