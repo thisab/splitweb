@@ -5556,8 +5556,10 @@ each distinct colour search costs ~59.5 µs, dominating PAL8 JPEG decode time (~
      `libsplitweb/tools/gen_pal8_lut.py`) for the fixed stand-in palette (`pc_standin(out, NULL)`),
      selected **only** after verifying exact palette identity (`palette_n == 256` and 768-byte
      `memcmp` against `sw_pal8_standin_rgb`). A stand-in palette incorporating machine-specific
-     static entries fails this match and falls back to the dynamic per-session table. Cost: 0 B
-     heap, 0 B workspace, 0.034 ms init [hw].
+     static entries fails this match and falls back to the dynamic per-session table. Cost:
+     33,536 B static read-only executable data (linked into `SPLITWEB.EXE` even when a dynamic
+     palette is used; 32 KiB LUT pages remain untouched on demand-paged Win9x when dynamic lazy
+     is active), 0 B persistent heap, 0 B workspace, 0.034 ms init [hw].
   2. **Persistent lazy mapping** for machine-dependent palettes (e.g. the Windows 98 system
      halftone identity palette): allocated lazily on the first PAL8 JPEG decode of the session
      as a single 36,864-byte block (32 KiB table + 4 KiB bitset; 36,872 B charged under
@@ -5566,23 +5568,28 @@ each distinct colour search costs ~59.5 µs, dominating PAL8 JPEG decode time (~
 - **No duplicate resident tables:** when `sw_pal8_map` is provided, `sw_conv_open` allocates
   0 B in `W` (dropping `W` peak by 36,872–36,880 B).
 - **Explicit memory accounting:** `caps_meta_bytes` (`client-win32/src/caps.c`) adds the
-  charged 36 KiB persistent map term only for PAL8 sessions with JPEG enabled; `W_max` remains
-  unchanged at 384 KiB until later stages justify revision.
+  charged 36 KiB persistent map term only for PAL8 sessions with JPEG enabled (verified across
+  2, 4 and 8 MiB / 16–64 MiB profiles); `W_max` remains unchanged at 384 KiB until later stages
+  justify revision.
 - **Allocation-failure handling:** if allocating the persistent map fails, the decode fails
   cleanly with `mem_failed`, leaving `s->pal8_map` uninitialized (0 B leaked) and the image
   `AVAILABLE` for later retry.
 
 **Alternatives and rationale.**
 - *Complete per-session table construction* (32 KiB, no bitset, all 32,768 entries filled on
-  first use): rejected as default based on P233 hardware measurements (`PAL8_D2.EXE`, job
-  `20261211-183718-680927b6`). Filling all 32,768 entries costs **1,854 ms** upfront before
-  decoding the first pixel (raising first-decode latency to 2,168 ms for 600 × 450 and
-  1,927 ms for 320 × 200, worse than baseline). Persistent lazy has 0.34 ms init, cuts the
-  second 600 × 450 image from 1,373 ms to 439 ms (3.1×) and warm repeats to 345 ms (3.8×),
-  and is 613 ms faster cumulatively over the 6-decode session (2,644 ms vs 3,256 ms) for 4 KiB
-  of additional persistent RAM.
+  first use): rejected as default based on paired P233 hardware measurements (`PAL8_D2.EXE`, job
+  `20261211-183718-680927b6`, identical streams and halftone palette). Filling all 32,768
+  entries costs **1,854 ms** upfront before decoding the first pixel (raising first-decode
+  latency to 2,168 ms for 600 × 450 and 1,927 ms for 320 × 200, worse than baseline). Persistent
+  lazy has 0.34 ms init, cuts the second 600 × 450 image from 1,373 ms to 439 ms (3.13×) and
+  warm repeats to 345 ms (3.82×), and is 613 ms faster cumulatively over the 6-decode session
+  (2,644 ms vs 3,256 ms; 2.49× vs 2.02× paired against baseline) for 4 KiB of additional
+  persistent heap RAM.
 - *Unconditional static LUT assumption for stand-in palettes*: rejected because `pc_standin`
   can incorporate machine-specific static entries; exact 768-byte identity verification ensures
-  bit-exact equivalence.
+  bit-exact equivalence. On the paired stand-in palette, the static LUT is 4.24× faster than
+  cold step 0 of persistent lazy (312 ms vs 1,321 ms) and 1.90× faster over the 6-decode
+  sequence (1,393 ms vs 2,641 ms), with 0 B persistent heap.
 - *Keeping per-decode workspace tables*: rejected due to repeated nearest-colour searches
-  (4.7× slower than static LUT and 2.5× slower than persistent lazy on the 6-decode benchmark).
+  (2.49× slower than persistent lazy on the paired halftone benchmark; 4.24× slower on cold
+  step 0 vs the static LUT on the paired stand-in palette).

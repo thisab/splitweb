@@ -26,14 +26,31 @@ D2 introduces a session-owned `sw_pal8_map` (`libsplitweb/include/splitweb.h`,
    selected **only** after verifying exact palette identity (`palette_n == 256` and
    768-byte `memcmp` against `sw_pal8_standin_rgb`). A stand-in palette incorporating
    machine-specific static entries (`pc_standin(out, statics)`) fails this match and falls
-   back to the dynamic per-session table. Cost: **0 B heap**, **0 B workspace**, **0.034 ms**
-   init [hw], single array lookup per pixel (no bitset check).
+   back to the dynamic per-session table. Cost: **33,536 B** of static read-only executable
+   data (32,768 B LUT + 768 B palette), **0 B** persistent heap, **0 B** decoder workspace,
+   **0.034 ms** init [hw], single array lookup per pixel (no bitset check).
 2. **Persistent lazy mapping for machine-dependent palettes** (such as the Windows 98
    system halftone identity palette): allocated lazily on the **first PAL8 JPEG decode** of
    the session as a single 36,864-byte block (32 KiB table + 4 KiB bitset; 36,872 B charged
    under the 8-byte granule + 8-byte overhead model) charged to `s->mem` (never `W`).
    Reused across all subsequent PAL8 JPEG decodes in the session (session palettes are fixed
    per `PROTOCOL.md` §6.5); freed deterministically in `sw_session_release`.
+
+### Memory categories (explicit separation)
+
+| Category | Stand-in palette (`SW_PAL8_KIND_STATIC`) | Machine-dependent palette (`SW_PAL8_KIND_LAZY`) | Pre-D2 baseline |
+|---|---|---|---|
+| **Static executable data (`.const`, linked into `SPLITWEB.EXE`)** | 33,536 B (32,768 B LUT + 768 B RGB; binary grew 335,872 B → 370,176 B, +34,304 B) | **33,536 B still linked in executable** (occupies disk and virtual address space) | 0 B |
+| **Potentially resident image-backed pages** | Up to 33,536 B clean, discardable OS image pages faulted in on lookup | Only the 768 B `sw_pal8_standin_rgb` is read during `memcmp`; the 32 KiB LUT pages are never touched (0 B faulted on demand-paged Win9x; on a non-demand-paged loader all 33,536 B would be resident alongside the heap table) | 0 B |
+| **Persistent private heap (`s->mem` metadata, charged)** | **0 B** | **0 B** before first PAL8 JPEG decode; **36,872 B** (36,864 B requested) after first PAL8 JPEG decode until `sw_session_release` | 0 B |
+| **Transient decoder workspace `W` peak (600×450 JPEG, charged)** | **49,112 B** (−36,872 B vs baseline) | **49,112 B** (−36,872 to −36,880 B vs baseline; no duplicate table) | 85,984–85,992 B |
+
+`caps_meta_bytes` (`client-win32/src/caps.c`) adds the 36,872 B persistent heap charge only
+for PAL8 sessions with JPEG enabled (tested across 2 MiB, 4 MiB and 8 MiB / 16–64 MiB profiles;
+`W_max` remains unchanged at 384 KiB). For dynamic palettes on demand-paged Win9x, peak active
+RAM for the LUT + workspace stays at 36,872 + 49,112 = 85,984 B (matching pre-D2's workspace
+peak), while the 32 KiB static LUT remains an explicit 32 KiB disk/VA cost (and potential
+resident cost on loaders without demand paging).
 
 **Why persistent lazy beats complete per-session construction for machine-dependent palettes:**
 - On the P233 [hw], building the complete 32,768-entry table up front costs **1,854 ms**
@@ -65,13 +82,27 @@ Sequence: 6 decodes of deterministic baseline 4:2:0 q50 JPEGs (`d1_seed3` 600×4
 `d1_seed5` 600×450, `d1_seed1` 320×200, `d1_seed2` 320×200, then `d1_seed3` and
 `d1_seed5` repeated).
 
-| Strategy | Init | Cold 1 (`seed3` 600×450) | Cold 2 (`seed5` 600×450) | Small (`seed1`/`seed2` 320×200) | Warm repeat (600×450) | 6-decode total | Persistent (charged) | `W` peak (charged) |
+| Strategy (palette) | Init | Cold 1 (`seed3` 600×450) | Cold 2 (`seed5` 600×450) | Small (`seed1`/`seed2` 320×200) | Warm repeat (600×450) | 6-decode total | Persistent heap (charged) | `W` peak (charged) |
 |---|---|---|---|---|---|---|---|---|
-| Baseline (per-decode `W`) | 0 ms | 1,339 ms | 1,373 ms | 609 / 625 ms | 1,320 / 1,318 ms | **6,584 ms** | 0 B | 85,984 B |
-| Build-time static LUT (`standin`) | 0.034 ms | **312 ms** (4.3×) | **311 ms** (4.4×) | **73 / 72 ms** (8.5×) | **311 / 315 ms** (4.2×) | **1,393 ms** (**4.7×**) | **0 B** | **49,112 B** |
-| Persistent lazy (`standin`) | 0.341 ms | 1,321 ms | 438 ms | 95 / 94 ms | 347 / 345 ms | 2,641 ms (2.5×) | 36,872 B | 49,112 B |
-| Persistent lazy (`halftone`) | 0.338 ms | 1,327 ms | **439 ms** (3.1×) | **95 / 90 ms** (6.6×) | **347 / 345 ms** (3.8×) | **2,644 ms** (**2.5×**) | 36,872 B | **49,112 B** |
-| Complete per-session (`halftone`) | **1,854 ms** | 313 ms (2,168 ms incl. init) | 313 ms | 72 / 72 ms | 318 / 313 ms | 3,256 ms (2.0×) | 32,776 B | 49,112 B |
+| Baseline, per-decode `W` (`halftone`) | 0 ms | 1,339 ms | 1,373 ms | 609 / 625 ms | 1,320 / 1,318 ms | **6,584 ms** | 0 B | 85,984 B |
+| Persistent lazy (`halftone`) | 0.338 ms | 1,327 ms | **439 ms** (3.13×) | **95 / 90 ms** (6.6×) | **347 / 345 ms** (3.82×) | **2,644 ms** (**2.49×** paired) | 36,872 B | **49,112 B** |
+| Complete per-session (`halftone`) | **1,854 ms** | 313 ms (2,168 ms incl. init) | 313 ms | 72 / 72 ms | 318 / 313 ms | 3,256 ms (**2.02×** paired) | 32,776 B | 49,112 B |
+| Persistent lazy (`standin`) | 0.341 ms | 1,321 ms | 438 ms | 95 / 94 ms | 347 / 345 ms | 2,641 ms | 36,872 B | 49,112 B |
+| Build-time static LUT (`standin`) | 0.034 ms | **312 ms** (**4.24×** vs paired `lazy_standin` step 0) | **311 ms** | **73 / 72 ms** | **311 / 315 ms** | **1,393 ms** (**1.90×** vs paired `lazy_standin`) | **0 B** (+33,536 B static exe data) | **49,112 B** |
+
+**Paired-baseline qualification:**
+- **Halftone palette (strictly paired — identical 6 JPEG streams and identical halftone palette):**
+  baseline 6,584 ms → persistent lazy 2,644 ms (**2.49×**), complete per-session 3,256 ms (**2.02×**).
+- **Stand-in palette (strictly paired — identical 6 JPEG streams and identical stand-in palette):**
+  Job 1 did not run a separate per-decode `baseline_standin` mode (standalone `sw_conv_open`
+  selects the static LUT automatically for the stand-in palette). On the identical stand-in
+  palette, `static_standin` (1,393 ms) is **1.90× faster** than `lazy_standin` (2,641 ms) over
+  the 6-decode sequence, and **4.24× faster** on step 0 cold decode (`d1_seed3`: 312 ms vs
+  1,321 ms, where step 0 of `lazy_standin` performs the same full per-image colour search as a
+  per-decode baseline). Comparing `static_standin` (1,393 ms) to `baseline_halftone` (6,584 ms,
+  4.73×) is a **cross-palette** comparison; both 256-entry palettes perform the same unconditional
+  256-entry scan (`lazy_standin` 2,641 ms vs `lazy_halftone` 2,644 ms, 0.09% apart), but a
+  dedicated per-decode `baseline_standin` run was not executed on hardware.
 
 Every decoded buffer CRC-32 matched both across all strategies sharing a palette and
 against the host dry run (0 mismatches).
@@ -115,11 +146,12 @@ colours; 1,486 new colours after `d1_seed3` in session 1):
   - Session 2 `image 2` (same 18,915-byte stream, same CRC `3484b929`): **1,350 ms** (D1)
     and **1,365 ms** (D2) — no +930 ms excess.
 
-**Conclusion:** the ~920–935 ms excess on `image 6` in `D1.TXT` session 1 is **additive
-and independent of PAL8 colour mapping**, and does not occur in standalone decode even
-with +640 KiB resident heap. It is specific to the Win32 client / Windows 98 runtime
-context during `d1b` in session 1 (for example OS scheduling or Win98 private-heap/GDI
-state) and is left out of D2 scope.
+**Observation (not a proven root cause):** the ~920–935 ms excess on `image 6` in `D1.TXT`
+session 1 was **observed** to behave as an approximately constant additive offset independent of
+the PAL8 colour-mapping reduction (+915 ms in D1 baseline and +935 ms in D2 persistent lazy),
+and did not reproduce in standalone `PAL8_D2.EXE` (with fresh or +640 KiB heap) or in session 2
+of `D1.TXT`. The underlying cause inside the Win32 client / Windows 98 runtime context remains
+**unexplained** and is left outside D2 scope.
 
 ## 5. Host regression [host]
 
@@ -128,6 +160,10 @@ state) and is left out of D2 scope.
   each; `differential`: **12,663/12,663 equal** in both passes; `watcom`: 32-bit and 16-bit
   (`-ms`, `-mc`, `-ml`) 0 errors.
 - `refclient`: **95 tests OK**; `vecasm --check`: **81/81 OK**.
-- `client-win32`: `make check` all host suites pass (`caps`: 158/0, `test_isa486`: 10/10,
-  `check_exe.py`: `RESULT: ok`, 82,690 instructions decoded, 57 ambiguous in clib);
-  `fixturecheck`: **412,637 checks, 0 failures**.
+- `server`: **147 tests OK** (with Chromium's own sandbox active, run directly by the lead).
+- `client-win32`: `make check` all host suites pass (including `test_caps` low-memory 2/4/8 MiB
+  profile accounting, `pc_standin` identity agreement, and 2 MiB `pal8_map` allocation-failure
+  and retry coverage; `test_isa486`: 10/10; `check_exe.py`: `RESULT: ok`, 82,690 instructions
+  decoded, 57 ambiguous in clib); `fixturecheck`: **412,637 checks, 0 failures**.
+- Physical Win32 rendering of the D-146 half-page capture guard placeholder fix remains pending
+  for a future appropriate hardware job (all three D2 jobs were used).

@@ -10,6 +10,7 @@
 #include <string.h>
 #include "caps.h"
 #include "imgmem.h"
+#include "palcore.h"
 
 static int checks, failures;
 #define CHECK(c, what) do { checks++; if (!(c)) { failures++; printf("FAIL: %s (line %d)\n", what, __LINE__); } } while (0)
@@ -1102,26 +1103,214 @@ static void test_sessions(void)
 
 static void test_d2_pal8_accounting(void)
 {
-    const caps_profile *pf = caps_profile_for(0, mib(63.5));
-    caps_over o;
-    caps_budget b;
-    sw_u32 m0, m1, l_rgb, l_pal;
-    caps_over_none(&o);
-    caps_budget_compute(&b, mib(63.5), 21768UL * KIB, caps_other(pf, pf->draw_cap), &o);
-    m0 = caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image), 0);
-    m1 = caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image), 1);
-    CHECK(m1 - m0 == SW_PAL8_MAP_BYTES_LAZY + 8UL,
-          "D2: PAL8+JPEG adds charged 36 KiB persistent map to caps_meta_bytes");
-    l_rgb = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 0);
-    l_pal = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 1);
-    CHECK(l_pal - l_rgb == SW_PAL8_MAP_BYTES_LAZY + 8UL && b.ws_max == CAPS_WS_JPEG,
-          "D2: PAL8+JPEG limit includes persistent map, W_max unchanged");
-    /* DEFLATE-only tier: PAL8 adds 0 bytes */
-    o.codecs = CAPS_DEFLATE;
-    caps_budget_compute(&b, mib(63.5), 21768UL * KIB, caps_other(pf, pf->draw_cap), &o);
-    l_rgb = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 0);
-    l_pal = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 1);
-    CHECK(l_pal == l_rgb, "D2: PAL8 without JPEG adds 0 bytes to caps_mem_limit");
+    static const sw_u8 jpg8x8[] = {
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+        0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x08, 0x06, 0x06, 0x07, 0x06, 0x05, 0x08,
+        0x07, 0x07, 0x07, 0x09, 0x09, 0x08, 0x0a, 0x0c, 0x14, 0x0d, 0x0c, 0x0b, 0x0b, 0x0c, 0x19, 0x12,
+        0x13, 0x0f, 0x14, 0x1d, 0x1a, 0x1f, 0x1e, 0x1d, 0x1a, 0x1c, 0x1c, 0x20, 0x24, 0x2e, 0x27, 0x20,
+        0x22, 0x2c, 0x23, 0x1c, 0x1c, 0x28, 0x37, 0x29, 0x2c, 0x30, 0x31, 0x34, 0x34, 0x34, 0x1f, 0x27,
+        0x39, 0x3d, 0x38, 0x32, 0x3c, 0x2e, 0x33, 0x34, 0x32, 0xff, 0xdb, 0x00, 0x43, 0x01, 0x09, 0x09,
+        0x09, 0x0c, 0x0b, 0x0c, 0x18, 0x0d, 0x0d, 0x18, 0x32, 0x21, 0x1c, 0x21, 0x32, 0x32, 0x32, 0x32,
+        0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32,
+        0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32,
+        0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0x32, 0xff, 0xc0,
+        0x00, 0x11, 0x08, 0x00, 0x08, 0x00, 0x08, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11,
+        0x01, 0xff, 0xc4, 0x00, 0x1f, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09,
+        0x0a, 0x0b, 0xff, 0xc4, 0x00, 0xb5, 0x10, 0x00, 0x02, 0x01, 0x03, 0x03, 0x02, 0x04, 0x03, 0x05,
+        0x05, 0x04, 0x04, 0x00, 0x00, 0x01, 0x7d, 0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21,
+        0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23,
+        0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17,
+        0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a,
+        0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a,
+        0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a,
+        0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99,
+        0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7,
+        0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5,
+        0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1,
+        0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xff, 0xc4, 0x00, 0x1f, 0x01, 0x00, 0x03,
+        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0xff, 0xc4, 0x00, 0xb5, 0x11, 0x00,
+        0x02, 0x01, 0x02, 0x04, 0x04, 0x03, 0x04, 0x07, 0x05, 0x04, 0x04, 0x00, 0x01, 0x02, 0x77, 0x00,
+        0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13,
+        0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33, 0x52, 0xf0, 0x15,
+        0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26, 0x27,
+        0x28, 0x29, 0x2a, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
+        0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
+        0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
+        0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6,
+        0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4,
+        0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe2,
+        0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9,
+        0xfa, 0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00, 0xe4,
+        0xb5, 0x2d, 0x10, 0xb1, 0x60, 0x14, 0x00, 0x06, 0x49, 0x3d, 0xa8, 0xa2, 0x8a, 0xfb, 0x1a, 0x19,
+        0x2e, 0x0f, 0x97, 0xe1, 0x38, 0xb8, 0x9f, 0x15, 0x57, 0xfb, 0x42, 0x5a, 0x9f, 0xff, 0xd9
+    };
+    static const struct { unsigned mib; double phys; double avail; int expect_tier; } profs[5] = {
+        { 2, 10.0, 4.0, 1 },     /* low-memory 2 MiB profile, tier 1 (PAL8 + JPEG) */
+        { 2,  7.6, 1.5, 0 },     /* low-memory 8 MiB machine, tier 0 (A = 0) */
+        { 4, 15.6, 6.0, 1 },     /* 16 MiB machine (4 MiB profile), tier 1 */
+        { 8, 31.6, 14.0, 1 },    /* 32 MiB machine (8 MiB profile), tier 1 */
+        { 8, 63.5, 21.2, 1 }     /* 64 MiB machine (8 MiB profile), tier 1 */
+    };
+    pc_rgb pc[PC_N], st[PC_STATIC];
+    sw_u8 standin[768], mod_pal[768];
+    unsigned i;
+
+    /* Exact identity agreement between palcore.c pc_standin and libsplitweb */
+    pc_standin(pc, 0);
+    for (i = 0; i < PC_N; i++) {
+        standin[3 * i] = pc[i].r;
+        standin[3 * i + 1] = pc[i].g;
+        standin[3 * i + 2] = pc[i].b;
+    }
+    CHECK(sw_pal8_is_standin(standin, 256) == 1,
+          "D2: pc_standin(NULL) matches libsplitweb stand-in palette byte-for-byte");
+    for (i = 0; i < PC_STATIC; i++) {
+        st[i] = i < 10 ? pc[i] : pc[246 + (i - 10)];
+    }
+    st[8].r ^= 1;   /* machine-specific static entry */
+    pc_standin(pc, st);
+    for (i = 0; i < PC_N; i++) {
+        mod_pal[3 * i] = pc[i].r;
+        mod_pal[3 * i + 1] = pc[i].g;
+        mod_pal[3 * i + 2] = pc[i].b;
+    }
+    CHECK(sw_pal8_is_standin(mod_pal, 256) == 0,
+          "D2: pc_standin with machine-specific static entry does NOT select static LUT");
+
+    /* Accounting across low-memory (2 MiB), 16 MiB, 32 MiB and 64 MiB profiles */
+    for (i = 0; i < 5; i++) {
+        const caps_profile *pf = caps_profile_for(profs[i].mib, mib(profs[i].phys));
+        caps_over o;
+        caps_budget b;
+        sw_u32 m0, m1, l_rgb, l_pal;
+        caps_over_none(&o);
+        caps_budget_compute(&b, mib(profs[i].phys), mib(profs[i].avail),
+                            caps_other(pf, pf->draw_cap), &o);
+        CHECK(b.tier == profs[i].expect_tier, "D2 profile: expected tier");
+        m0 = caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image), 0);
+        m1 = caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image), 1);
+        CHECK(m1 - m0 == SW_PAL8_MAP_BYTES_LAZY + 8UL,
+              "D2 profile: caps_meta_bytes adds charged 36 KiB for PAL8+JPEG");
+        l_rgb = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 0);
+        l_pal = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 1);
+        if (b.codecs & CAPS_JPEG)
+            CHECK(l_pal - l_rgb == SW_PAL8_MAP_BYTES_LAZY + 8UL && b.ws_max == CAPS_WS_JPEG,
+                  "D2 profile: PAL8+JPEG limit includes persistent map, W_max unchanged");
+        else
+            CHECK(l_pal == l_rgb && b.ws_max == CAPS_WS_DEFLATE,
+                  "D2 profile: tier without JPEG adds 0 B for PAL8 map");
+        /* DEFLATE-only override adds 0 B */
+        o.codecs = CAPS_DEFLATE;
+        caps_budget_compute(&b, mib(profs[i].phys), mib(profs[i].avail),
+                            caps_other(pf, pf->draw_cap), &o);
+        l_rgb = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 0);
+        l_pal = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 1);
+        CHECK(l_pal == l_rgb, "D2 profile: DEFLATE-only PAL8 adds 0 B");
+    }
+
+    /* Low-memory 2 MiB profile live PAL8+JPEG session: stand-in static, modified lazy,
+       and allocation-failure + retry behaviour under caps_mem_limit */
+    {
+        const caps_profile *pf = caps_profile_for(2, mib(10.0));
+        caps_over o;
+        caps_budget b;
+        sw_limits lim;
+        int mode;
+        caps_over_none(&o);
+        caps_budget_compute(&b, mib(10.0), mib(4.0), caps_other(pf, pf->draw_cap), &o);
+        caps_limits(&lim, pf, &b);
+        for (mode = 0; mode < 3; mode++) {
+            sw_session *s = (sw_session *)malloc(sizeof(*s));
+            sw_session_params p;
+            im_env env;
+            sw_draw dr;
+            sw_response rep;
+            unsigned long nomem = 0, overflow = 0, other = 0;
+            int ev;
+            const sw_u8 *pal = (mode == 0) ? standin : mod_pal;
+            caps_session_params(&p, pf, &b, &lim,
+                                (sw_u16)(SW_FEATURE_BIT(SW_FEAT_IMAGE_DEFLATE)
+                                         | SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG)),
+                                SW_PF_PAL8, SW_FORMAT_BIT(SW_PF_PAL8), pal);
+            p.dec.preamble = 0;
+            p.dec.features = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_IMAGE_DEFLATE)
+                                      | SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG));
+            memset(&env, 0, sizeof(env));
+            env.granule = p.mem_granule;
+            env.overhead = p.mem_overhead;
+            im_sink(&env, &p.sink);
+            im_copy_ops(&env, &p.copy);
+            live = fails = nalloc = injected = fail_at = 0;
+            CHECK(sw_session_init(s, &A, &p) == SW_OK, "D2 2 MiB session init");
+            /* BEGIN_DOCUMENT, REGISTER_IMAGE (20 B), IMAGE_DATA, END_DOCUMENT */
+            sn = 0;
+            hdr(SW_OP_BEGIN_DOCUMENT, 26);
+            le(1, 4); le(640UL * 64, 4); le(400UL * 64, 4); le(0xFFFFFFUL, 4);
+            le(0, 2); le(0, 4); le(0, 2); le(0, 2);
+            hdr(SW_OP_REGISTER_IMAGE, 20);
+            le(1, 4); le(8, 2); le(8, 2);
+            le(SW_PF_PAL8, 1); le(SW_CODEC_JPEG, 1); le(0, 2);
+            le(64, 4); le((sw_u32)sizeof(jpg8x8), 4);
+            hdr(SW_OP_IMAGE_DATA, 8 + (sw_u32)sizeof(jpg8x8));
+            le(1, 4); le(0, 4);
+            memcpy(sb + sn, jpg8x8, sizeof(jpg8x8));
+            sn += sizeof(jpg8x8);
+            hdr(SW_OP_END_DOCUMENT, 12);
+            le(1, 4); le(0, 4); le(0, 4);
+            ev = feed_pieces(s, &nomem, &overflow, &other);
+            CHECK(ev != SW_EV_FATAL && !nomem && !overflow && !other, "D2 2 MiB feed");
+            if (mode == 2) {
+                /* Fail the allocation right after copy_create (which is 1 allocation) */
+                fail_at = nalloc + 2;
+            }
+            CHECK(sw_paint_begin(s) == SW_OK, "D2 2 MiB paint begin");
+            sw_paint_want(s, 1);
+            sw_paint_prepare(s);
+            sw_paint_get(s, 1, &dr);
+            if (mode == 0) {
+                CHECK(dr.kind == SW_DRAW_PIXELS && s->pal8_map.kind == SW_PAL8_KIND_STATIC
+                      && s->pal8_map.owned == 0 && s->mem.live <= s->mem.limit,
+                      "D2 2 MiB stand-in: static LUT, 0 B heap");
+            } else if (mode == 1) {
+                CHECK(dr.kind == SW_DRAW_PIXELS && s->pal8_map.kind == SW_PAL8_KIND_LAZY
+                      && s->pal8_map.owned_bytes == SW_PAL8_MAP_BYTES_LAZY
+                      && s->mem.live <= s->mem.limit && s->stats.ws_peak < 45000UL,
+                      "D2 2 MiB dynamic: persistent lazy within limit, no duplicate W table");
+            } else {
+                int reps = 0;
+                CHECK(dr.kind == SW_DRAW_PLACEHOLDER && dr.placeholder == SW_PH_CACHE_FULL
+                      && s->pal8_map.kind == SW_PAL8_KIND_NONE && s->pal8_map.owned == 0,
+                      "D2 2 MiB map alloc failure: placeholder, map uninit, no leak");
+                sw_paint_end(s);
+                while (sw_paint_report(s, &rep))
+                    reps += (rep.code == SW_ERR_DECODE_NO_MEMORY && rep.subject == 1);
+                CHECK(reps == 1, "D2 2 MiB map alloc failure emits DECODE_NO_MEMORY");
+                /* Retry in a new document once memory is available */
+                fail_at = 0;
+                sn = 0;
+                hdr(SW_OP_BEGIN_DOCUMENT, 26);
+                le(2, 4); le(640UL * 64, 4); le(400UL * 64, 4); le(0xFFFFFFUL, 4);
+                le(0, 2); le(0, 4); le(0, 2); le(0, 2);
+                hdr(SW_OP_END_DOCUMENT, 12);
+                le(2, 4); le(0, 4); le(0, 4);
+                feed_pieces(s, &nomem, &overflow, &other);
+                CHECK(sw_paint_begin(s) == SW_OK, "D2 2 MiB retry paint begin");
+                sw_paint_want(s, 1);
+                sw_paint_prepare(s);
+                sw_paint_get(s, 1, &dr);
+                CHECK(dr.kind == SW_DRAW_PIXELS && s->pal8_map.kind == SW_PAL8_KIND_LAZY,
+                      "D2 2 MiB retry succeeds after map alloc failure");
+            }
+            sw_paint_end(s);
+            CHECK(sw_store_check(s) == 0 && s->misuse == 0, "D2 2 MiB store consistent");
+            sw_session_release(s);
+            free(s);
+            CHECK(live == 0 && env.blocks == 0 && env.copies == 0 && env.charged == 0,
+                  "D2 2 MiB session freed cleanly");
+        }
+    }
 }
 
 int main(void)

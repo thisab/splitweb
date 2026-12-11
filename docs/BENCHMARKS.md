@@ -2281,12 +2281,22 @@ W9xRunner jobs (one at a time, all exit 0, 0 errors).
 Four deterministic 4:2:0 q50 JPEGs (`d1_seed3`/`d1_seed5` 600×450, `d1_seed1`/`d1_seed2`
 320×200) plus repeats of both 600×450 images; 0 CRC mismatches against baseline and host.
 
-| Strategy | Init | Cold 1 (600×450) | Cold 2 (600×450) | Warm repeat (600×450) | 6-decode total | Persistent (charged) | `W` peak (charged) |
+| Strategy (palette) | Init | Cold 1 (600×450) | Cold 2 (600×450) | Warm repeat (600×450) | 6-decode total | Persistent heap (charged) | `W` peak (charged) |
 |---|---|---|---|---|---|---|---|
-| Baseline (per-decode `W`) | 0 ms | 1,339 ms | 1,373 ms | 1,318–1,320 ms | 6,584 ms | 0 B | 85,984 B |
-| Build-time static LUT (`standin`) | 0.034 ms | 312 ms | 311 ms | 311–315 ms | 1,393 ms (4.7×) | 0 B | 49,112 B |
-| Persistent lazy (`halftone`) | 0.338 ms | 1,327 ms | 439 ms | 345–347 ms | 2,644 ms (2.5×) | 36,872 B | 49,112 B |
-| Complete per-session (`halftone`) | 1,854 ms | 313 ms (2,168 ms incl. init) | 313 ms | 313–318 ms | 3,256 ms (2.0×) | 32,776 B | 49,112 B |
+| Baseline, per-decode `W` (`halftone`) | 0 ms | 1,339 ms | 1,373 ms | 1,318–1,320 ms | 6,584 ms | 0 B | 85,984 B |
+| Persistent lazy (`halftone`) | 0.338 ms | 1,327 ms | 439 ms | 345–347 ms | 2,644 ms (2.49× paired) | 36,872 B | 49,112 B |
+| Complete per-session (`halftone`) | 1,854 ms | 313 ms (2,168 ms incl. init) | 313 ms | 313–318 ms | 3,256 ms (2.02× paired) | 32,776 B | 49,112 B |
+| Persistent lazy (`standin`) | 0.341 ms | 1,321 ms | 438 ms | 345–347 ms | 2,641 ms | 36,872 B | 49,112 B |
+| Build-time static LUT (`standin`) | 0.034 ms | 312 ms (4.24× vs paired lazy step 0) | 311 ms | 311–315 ms | 1,393 ms (1.90× vs paired lazy) | 0 B (+33,536 B static exe data) | 49,112 B |
+
+Note on pairing and memory categories: halftone comparisons are strictly paired (identical
+streams and palette); stand-in comparisons are strictly paired between `static_standin` and
+`lazy_standin` (4.24× on cold step 0, 1.90× over 6 decodes), whereas `static_standin` vs
+`baseline_halftone` (4.73×) is cross-palette (`lazy_standin` and `lazy_halftone` were within
+0.09% of each other). The 33,536 B static stand-in data (32 KiB LUT + 768 B palette) is linked
+into `SPLITWEB.EXE` (+34,304 B on disk/VA space) even when a dynamic palette is active; on
+demand-paged Win9x its 32 KiB LUT pages stay untouched when dynamic lazy (36,872 B private heap)
+is active.
 
 Selected production default (`SW_PAL8_MAP_AUTO`): build-time 32 KiB static LUT when the session
 palette matches the fixed stand-in palette byte-for-byte, else persistent lazy (36 KiB) allocated
@@ -2294,12 +2304,12 @@ on first PAL8 JPEG decode and freed on `sw_session_release`.
 
 ### End-to-end `D1.TXT` / `D1T.TXT` with D2 client (`SPLITWEB.EXE`, 370,176 B) [hw]
 
-- `D1.TXT` (job `20261211-184131-0370039e`, 19.2 s, 8/8 CRCs equal): total JPEG time 4,944 ms →
-  4,070 ms; `d1b` `image 6` 2,277 ms → 1,386 ms (−891 ms); longest paint 2,307 ms → 1,417 ms;
-  workspace `W` peak 85,992 B → 49,112 B (−36,880 B); persistent metadata +36,872 B; heap/GDI
-  live 0 at exit.
+- `D1.TXT` (job `20261211-184131-0370039e`, 19.2 s, 8/8 CRCs equal, paired 8-bpp Win98 halftone
+  identity palette): total JPEG time 4,944 ms → 4,070 ms; `d1b` `image 6` 2,277 ms → 1,386 ms
+  (−891 ms); longest paint 2,307 ms → 1,417 ms; workspace `W` peak 85,992 B → 49,112 B
+  (−36,880 B); persistent metadata +36,872 B; heap/GDI live 0 at exit.
 - `D1T.TXT` (job `20261211-184432-219761ad`, 7.6 s, exit 0): verified `"decode failed or copy not
   allocated"` on forced copy failure; 0 B PAL8 map allocated when no JPEG is decoded.
 - 1.35 s vs 2.27 s difference: did not reproduce in isolated `PAL8_D2.EXE` (1,313–1,318 ms ±3 ms
-  with fresh or +640 KiB heap) and appeared as a constant additive ~920–935 ms on `d1b` session 1
-  in both D1 and D2 (independent of PAL8 colour mapping).
+  with fresh or +640 KiB heap) and was observed as an approximately constant additive ~920–935 ms
+  excess on `d1b` session 1 in both D1 and D2 (unexplained; not a proven root cause).

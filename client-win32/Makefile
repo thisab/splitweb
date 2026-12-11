@@ -124,7 +124,7 @@ $(B)/host/tp.a: $(HOSTTP)
 hosttest: $(B)/host/tp.a
 	mkdir -p $(B)
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
-	    -o $(B)/test_caps src/caps.c src/imgmem.c $(HOSTLIB) tests/test_caps.c $(B)/host/tp.a
+	    -o $(B)/test_caps src/caps.c src/imgmem.c src/palcore.c $(HOSTLIB) tests/test_caps.c $(B)/host/tp.a
 	$(B)/test_caps
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
 	    -o $(B)/test_prepass src/prepass.c src/caps.c src/imgmem.c $(HOSTLIB) tests/test_prepass.c $(B)/host/tp.a
