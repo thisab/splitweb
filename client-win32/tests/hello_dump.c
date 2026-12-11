@@ -115,6 +115,8 @@ int main(int argc, char **argv)
     for (m = 0; m < 4; m++)
         for (k = 0; k < 2; k++) {
             caps_over_none(&o);
+            /* no Codecs key: the two reads give back their defaults (D-138) */
+            o.codecs = caps_codecs_setting(CAPS_CODECS_DEFAULT_A, CAPS_CODECS_DEFAULT_B);
             sprintf(name, "H%u_%u.BIN", mibs[m], bpps[k]);
             if ((r = dump(argv[1], name, mibs[m], avail[m], bpps[k], &o)) != 0)
                 return r;
@@ -122,10 +124,11 @@ int main(int argc, char **argv)
     /* the INI overrides of the network scripts, at 32 MiB and 16 bits */
     for (k = 0; k < 4; k++) {
         caps_over_none(&o);
+        o.codecs = caps_codecs_setting(CAPS_CODECS_DEFAULT_A, CAPS_CODECS_DEFAULT_B);
         if (k == 0)
-            o.codecs = caps_parse_codecs("");
+            o.codecs = caps_codecs_setting("", "");             /* Codecs= */
         else if (k == 1)
-            o.codecs = caps_parse_codecs("deflate");
+            o.codecs = caps_codecs_setting("deflate", "deflate");
         else if (k == 2)
             o.budget_kib = 0;
         else {

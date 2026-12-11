@@ -39,6 +39,15 @@ typedef struct caps_over {
 void caps_over_none(caps_over *o);
 /* The Codecs setting: CAPS_DEFLATE | CAPS_JPEG named in s. */
 int caps_parse_codecs(const char *s);
+/* The Codecs setting from two reads of the key that differ only in their
+   default, CAPS_CODECS_DEFAULT_A and _B: a missing key (or section) gives
+   back each default, so the reads differ, and the setting is not set (-1:
+   the automatic choice); a key that is present gives its value twice, which
+   caps_parse_codecs reads (an empty value: RAW only). Nothing depends on
+   how a default made of control characters is returned. */
+#define CAPS_CODECS_DEFAULT_A "a"
+#define CAPS_CODECS_DEFAULT_B "b"
+int caps_codecs_setting(const char *read_a, const char *read_b);
 
 typedef struct caps_budget {
     /* inputs, as used */

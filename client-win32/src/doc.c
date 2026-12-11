@@ -139,18 +139,32 @@ void doc_release(void)
 /* What the next session offers (D-135): computed once, before the session,
  * for its parameters and for HELLO. net: a connection, else a fixture, which
  * is a recorded server stream and may use whatever this client can draw. */
-/* [images] of the INI file (IMAGES.md 4.6): each value only lowers. */
+/* [images] of the INI file (IMAGES.md 4.6): each value only lowers.
+ * Codecs: a missing section or key keeps the automatic choice, an empty value
+ * asks for RAW only; the key is read twice with two printable defaults
+ * (caps_codecs_setting), not with a control-character sentinel default, which
+ * the client no longer relies on (D-138: on Windows 98, without the key, the
+ * former reading asked for RAW only; the profile API's part is not measured). */
 static void read_overrides(caps_over *o)
 {
-    char t[64];
+    char t[64], u[64];
     caps_over_none(o);
     o->budget_kib = (sw_u32)GetPrivateProfileIntA("images", "ImageBudgetKiB", -1, G.ini);
     o->reserve_kib = (sw_u32)GetPrivateProfileIntA("images", "DecodeReserveKiB", -1, G.ini);
     o->max_enc_kib = (sw_u32)GetPrivateProfileIntA("images", "MaxEncodedKiB", -1, G.ini);
     o->max_dec_kib = (sw_u32)GetPrivateProfileIntA("images", "MaxDecodedKiB", -1, G.ini);
-    GetPrivateProfileStringA("images", "Codecs", "\x01", t, sizeof(t), G.ini);
-    if (t[0] != 1)
-        o->codecs = caps_parse_codecs(t);
+    GetPrivateProfileStringA("images", "Codecs", CAPS_CODECS_DEFAULT_A, t, sizeof(t), G.ini);
+    GetPrivateProfileStringA("images", "Codecs", CAPS_CODECS_DEFAULT_B, u, sizeof(u), G.ini);
+    o->codecs = caps_codecs_setting(t, u);
+    if (o->codecs < 0) {
+        /* measurement for D-138: what the former sentinel default returns
+           for this missing key on this system (one read, log only) */
+        GetPrivateProfileStringA("images", "Codecs", "\x01", u, sizeof(u), G.ini);
+        log_line("images: [images] Codecs not set: automatic (probe: a default of byte 0x01 came back as "
+                 "%d byte(s), first byte 0x%02x)", lstrlenA(u), (unsigned)(unsigned char)u[0]);
+    } else
+        log_line("images: [images] Codecs = \"%s\": %s%s%s", t, o->codecs & CAPS_DEFLATE ? "deflate " : "",
+                 o->codecs & CAPS_JPEG ? "jpeg" : "", o->codecs ? "" : "RAW only");
 }
 
 static void caps_compute(int net)

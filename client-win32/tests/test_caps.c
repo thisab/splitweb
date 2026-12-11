@@ -140,6 +140,125 @@ static void test_tiers_and_settings(void)
           "Codecs parsing");
 }
 
+/* The Codecs setting as read from an INI file (D-138). These tests check the
+ * client's interpretation of the two reads (caps_codecs_setting) against a
+ * stand-in for GetPrivateProfileStringA on an INI text held in memory; they
+ * are not a test of the Windows profile API. The stand-in has two ways of
+ * returning a default: unchanged, and with every byte below 0x21 removed (a
+ * model of a profile API that trims a control-character default; the
+ * behaviour of Windows 98 itself is not established here). */
+static void ini_read(const char *ini, const char *sec, const char *key, const char *def, int trim_def,
+                     char *out, unsigned n)
+{
+    const char *p = ini;
+    int in_sec = 0;
+    unsigned k;
+    while (*p) {
+        const char *e = p, *v;
+        while (*e && *e != '\n')
+            e++;
+        if (*p == '[') {
+            unsigned l = (unsigned)strlen(sec);
+            in_sec = !strncmp(p + 1, sec, l) && p[1 + l] == ']';
+        } else if (in_sec && !strncmp(p, key, strlen(key))
+                   && p[strlen(key) + strspn(p + strlen(key), " ")] == '=') {
+            v = p + strlen(key) + strspn(p + strlen(key), " ") + 1;
+            while (v < e && *v == ' ')
+                v++;
+            for (k = 0; v < e && k + 1 < n; k++)
+                out[k] = *v++;
+            while (k && out[k - 1] == ' ')
+                k--;
+            out[k] = 0;
+            return;
+        }
+        p = *e ? e + 1 : e;
+    }
+    for (k = 0; *def && k + 1 < n; def++)
+        if (!trim_def || (unsigned char)*def > ' ')
+            out[k++] = *def;
+    out[k] = 0;
+}
+
+static int read_codecs(const char *ini, int trim_def)
+{
+    char a[64], b[64];
+    ini_read(ini, "images", "Codecs", CAPS_CODECS_DEFAULT_A, trim_def, a, sizeof(a));
+    ini_read(ini, "images", "Codecs", CAPS_CODECS_DEFAULT_B, trim_def, b, sizeof(b));
+    return caps_codecs_setting(a, b);
+}
+
+/* the former reading: one read with the default "\x01" */
+static int read_codecs_v1(const char *ini, int trim_def)
+{
+    char t[64];
+    ini_read(ini, "images", "Codecs", "\x01", trim_def, t, sizeof(t));
+    return t[0] != 1 ? caps_parse_codecs(t) : -1;
+}
+
+static void test_codecs_setting(void)
+{
+    static const char *no_section = "[network]\nserver=127.0.0.1\nport=8094\n";
+    static const char *no_key = "[network]\nport=8094\n[images]\nImageBudgetKiB=4096\n";
+    static const char *key_other_section = "[network]\nCodecs=deflate\n[images]\nMaxEncodedKiB=64\n";
+    static const char *empty = "[images]\nCodecs=\n";
+    static const char *blank = "[images]\nCodecs=   \n";
+    static const char *deflate = "[images]\nCodecs=deflate\n";
+    static const char *both = "[images]\nCodecs=JPEG, deflate\n";
+    static const char *jpeg = "[images]\nCodecs = jpeg\n";
+    static const char *unknown = "[images]\nCodecs=png\n";
+    static const char *like_a = "[images]\nCodecs=a\n";
+    static const char *like_b = "[images]\nCodecs=b\n";
+    int trim;
+    caps_over o;
+    caps_budget b;
+    sw_u32 other = caps_other(caps_profile_for(8, 0), MIB);
+
+    for (trim = 0; trim < 2; trim++) {
+        const char *how = trim ? " (defaults trimmed)" : " (defaults as given)";
+        char what[96];
+#define CC(ini, want, name) do { sprintf(what, "Codecs: %s%s", name, how); \
+                                 CHECK(read_codecs(ini, trim) == (want), what); } while (0)
+        CC(no_section, -1, "no [images] section: not set");
+        CC(no_key, -1, "no Codecs key: not set");
+        CC(key_other_section, -1, "Codecs in another section: not set");
+        CC(empty, 0, "empty value: RAW only");
+        CC(blank, 0, "blank value: RAW only");
+        CC(deflate, CAPS_DEFLATE, "deflate");
+        CC(jpeg, CAPS_JPEG, "jpeg");
+        CC(both, CAPS_DEFLATE | CAPS_JPEG, "both, any case and order");
+        CC(unknown, 0, "unknown name only: RAW only");
+        CC(like_a, 0, "a value equal to one default: present, RAW only");
+        CC(like_b, 0, "a value equal to the other default: present, RAW only");
+#undef CC
+    }
+    /* the former sentinel reading: right while the default comes back as given,
+       RAW only for a missing key when it is trimmed (the smoke-test symptom) */
+    CHECK(read_codecs_v1(no_section, 0) == -1 && read_codecs_v1(empty, 0) == 0, "former reading, defaults as given");
+    CHECK(read_codecs_v1(no_section, 1) == 0 && read_codecs_v1(no_key, 1) == 0,
+          "former reading, defaults trimmed: a missing key reads as RAW only");
+    CHECK(caps_codecs_setting("", "") == 0 && caps_codecs_setting("deflate", "deflate") == CAPS_DEFLATE
+          && caps_codecs_setting("a", "b") == -1 && caps_codecs_setting("", "b") == -1
+          && caps_codecs_setting("ab", "a") == -1, "caps_codecs_setting directly");
+
+    /* the interpretation feeds the unchanged policy: not set = automatic
+       (both codecs at 64 MiB), empty = RAW only (tier 3), explicit = still
+       bounded by memory (no codec without room for its W) */
+    caps_over_none(&o);
+    o.codecs = read_codecs(no_section, 1);
+    caps_budget_compute(&b, mib(63.5), mib(40), other, &o);
+    CHECK(b.tier == 1 && b.codecs == (CAPS_DEFLATE | CAPS_JPEG), "not set: automatic, both codecs at 64 MiB");
+    o.codecs = read_codecs(empty, 1);
+    caps_budget_compute(&b, mib(63.5), mib(40), other, &o);
+    CHECK(b.tier == 3 && b.codecs == 0 && b.budget > 0, "empty: RAW only");
+    o.codecs = read_codecs(both, 1);
+    caps_budget_compute(&b, mib(7.6), mib(1.5), caps_other(caps_profile_for(2, 0), 64UL * KIB), &o);
+    CHECK(b.budget == 0 && b.codecs == 0 && b.tier == 0, "explicit codecs at 8 MiB: still no image budget");
+    o.codecs = read_codecs(jpeg, 1);
+    caps_budget_compute(&b, mib(63.5), mib(40), other, &o);
+    CHECK(b.codecs == CAPS_JPEG && caps_codec_features(&b) == SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG), "explicit jpeg: JPEG offered only");
+}
+
 /* every P and V on a grid: the relations hold, nothing overflows */
 static void test_sweep(void)
 {
@@ -985,6 +1104,7 @@ int main(void)
     test_profiles();
     test_worked();
     test_tiers_and_settings();
+    test_codecs_setting();
     test_sweep();
     test_sessions();
     test_deflate();

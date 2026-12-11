@@ -220,6 +220,18 @@ int caps_parse_codecs(const char *s)
     return m;
 }
 
+int caps_codecs_setting(const char *read_a, const char *read_b)
+{
+    const char *s = read_a, *t = read_b;
+    while (*s && *s == *t) {
+        s++;
+        t++;
+    }
+    if (*s != *t)
+        return -1;          /* the defaults came back: not set */
+    return caps_parse_codecs(read_a);
+}
+
 /* LIMITS (5.6, 10.5) of a session with this profile and budget. The document
    budget is in cost units: what the profile's byte cap holds at about 1.25
    bytes per unit (as in 2.5b). */
