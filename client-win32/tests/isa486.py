@@ -29,6 +29,14 @@ that follows it (for example a stray "push imm32" byte), so an instruction right
 may be decoded wrongly. The Win32 check requires each ambiguous decoding to match a reviewed
 OpenWatcom archive member, segment offset, mnemonic and bytes.
 
+Dispatched regions (D4). check() accepts regions where one more instruction class is allowed:
+- "mmx": the original MMX set (Pentium MMX, 47 mnemonics, MM0-MM7 operands) in addition to the
+  486 integer set, and no x87 at all (MMX registers alias the x87 stack). No MMX extension
+  (pshufw, pmulhuw, pavgb, ...), SSE register (XMM) or 3DNow! instruction is on the list.
+- "cpuid": the 486/387 sets and CPUID, for the one CPU-detection routine.
+Outside every region the 486/387 list applies unchanged. emms_problems() checks, by a linear
+scan of each MMX function, that no RET is reached after an MMX instruction without an EMMS.
+
 Requires GNU objdump (Intel syntax).
 """
 import re
@@ -67,6 +75,18 @@ fucompp fwait fxam fxch fxtract fyl2x fyl2xp1
 
 ALLOWED = I486 | X387
 
+# the original MMX set (Intel Pentium with MMX technology): 57 opcodes, 47 mnemonics as objdump
+# names them; nothing from the later integer extensions (SSE), SSE2 or 3DNow!
+MMX = set("""
+emms movd movq packssdw packsswb packuswb paddb paddw paddd paddsb paddsw paddusb paddusw pand
+pandn pcmpeqb pcmpeqw pcmpeqd pcmpgtb pcmpgtw pcmpgtd pmaddwd pmulhw pmullw por psllw pslld psllq
+psraw psrad psrlw psrld psrlq psubb psubw psubd psubsb psubsw psubusb psubusw punpckhbw punpckhwd
+punpckhdq punpcklbw punpcklwd punpckldq pxor
+""".split())
+
+# what each kind of dispatched region allows
+REGION_ALLOWED = {"mmx": I486 | MMX, "cpuid": ALLOWED | {"cpuid"}}
+
 # On the list, but warrant review in a Win32 application. The runtime uses some of these
 # (e.g. VERR in longjmp), and the linear sweep also decodes data as some of them.
 UNUSUAL = set("""
@@ -75,9 +95,11 @@ lmsw clts invd invlpg wbinvd sgdt sidt sldt smsw str verr verw lar lsl iret iret
 daa das aam aad lds les lfs lgs lss int int3
 """.split())
 
-# registers and operand sizes that do not exist on a 486/387
-BAD_OPERAND = re.compile(r"\b(mm[0-7]|[xyz]mm\d+|k[0-7]|bnd[0-3]|cr(?:[4-9]|1[0-5])|"
-                         r"[xyz]mmword|r(?:[89]|1[0-5])[dwb]?|r[a-ds][xip]|r[sd]i)\b", re.I)
+# registers and operand sizes that do not exist on a 486/387 (and in MMX regions, all but MM0-7)
+_BAD = (r"[xyz]mm\d+|k[0-7]|bnd[0-3]|cr(?:[4-9]|1[0-5])|"
+        r"[xyz]mmword|r(?:[89]|1[0-5])[dwb]?|r[a-ds][xip]|r[sd]i")
+BAD_OPERAND = re.compile(r"\b(mm[0-7]|" + _BAD + r")\b", re.I)
+BAD_OPERAND_MMX = re.compile(r"\b(" + _BAD + r")\b", re.I)
 
 LINE = re.compile(r"^\s*([0-9a-f]+):\t([0-9a-f ]+)\t?(.*)$")
 
@@ -107,9 +129,9 @@ def objdump(path, start=None, stop=None, binary=False):
     return out
 
 
-def classify(text):
+def classify(text, region=None):
     """(kind, mnemonic): kind is 'ok', 'beyond' (decoded, not on the list), 'unknown'
-    ('(bad)' or nothing but prefixes)."""
+    ('(bad)' or nothing but prefixes). region: None (486/387), "mmx" or "cpuid"."""
     if not text or text.startswith("(bad)"):
         return "unknown", "(bad)"
     if text.startswith(".byte") or text.startswith(".word"):
@@ -121,11 +143,21 @@ def classify(text):
     if i == len(toks):
         return "unknown", "prefix only: " + " ".join(toks)
     mn = toks[i]
-    if mn not in ALLOWED:
+    if mn not in (REGION_ALLOWED[region] if region else ALLOWED):
         return "beyond", mn
-    if BAD_OPERAND.search(" ".join(toks[i + 1:])):
+    if mn == "nop" and len(toks) > i + 1:
+        return "beyond", "nop (multi-byte form, P6)"
+    if (BAD_OPERAND_MMX if region == "mmx" else BAD_OPERAND).search(" ".join(toks[i + 1:])):
         return "beyond", mn + " (operand)"
     return "ok", mn
+
+
+def region_of(regions, a):
+    """The kind of the dispatched region holding address a, or None."""
+    for s, e, kind in regions or ():
+        if s <= a < e:
+            return kind
+    return None
 
 
 def _in(ranges, a):
@@ -194,10 +226,12 @@ def data_regions(image, ranges, lines):
     return merged
 
 
-def check(path, ranges, image, binary=False):
+def check(path, ranges, image, binary=False, regions=None):
     """Decodes the code ranges, leaves out the data regions and classifies every instruction.
+    regions: [(start, end, "mmx" | "cpuid")], dispatched regions (see above).
     Returns {"counts": {mnemonic: n}, "problems": [(address, kind, mnemonic, text)],
-    "ambiguous": [(address, mnemonic, bytes)], "data": [(start, end, kind)]}."""
+    "ambiguous": [(address, mnemonic, bytes)], "data": [(start, end, kind)],
+    "lines": [(address, bytes, text)] of the final decoding}."""
     first = []
     for s, e in ranges:
         first += objdump(path, s, e, binary)
@@ -213,17 +247,40 @@ def check(path, ranges, image, binary=False):
             cur = max(cur, b)
         if cur < e:
             pieces.append((cur, e))
-    counts, problems, ambiguous = {}, [], []
+    counts, problems, ambiguous, decoded = {}, [], [], []
     for s, e in pieces:
         for addr, raw, text in objdump(path, s, e, binary):
-            kind, mn = classify(text)
+            decoded.append((addr, raw, text))
+            kind, mn = classify(text, region_of(regions, addr))
             if kind == "ok":
                 counts[mn] = counts.get(mn, 0) + 1
                 if mn in UNUSUAL:
                     ambiguous.append((addr, mn, raw))
             else:
                 problems.append((addr, kind, mn, text))
-    return {"counts": counts, "problems": problems, "ambiguous": ambiguous, "data": data}
+    return {"counts": counts, "problems": problems, "ambiguous": ambiguous, "data": data,
+            "lines": decoded}
+
+
+def emms_problems(lines, starts):
+    """[(address, text)] of the RETs reached, in a linear scan, after an MMX instruction with no
+    EMMS since. lines: the decoding of the MMX regions; starts: their function entry addresses
+    (the state is clean at each). A structural check, not a control-flow proof: the run-time
+    tests execute x87 code after every MMX routine."""
+    bad, dirty = [], False
+    starts = set(starts)
+    for addr, _, text in lines:
+        if addr in starts:
+            dirty = False
+        toks = text.replace(",", " ").split()
+        mn = next((t for t in toks if t not in PREFIXES), "")
+        if mn == "emms":
+            dirty = False
+        elif mn in MMX:
+            dirty = True
+        elif mn in ("ret", "retd", "retw", "lret", "retf") and dirty:
+            bad.append((addr, text))
+    return bad
 
 
 def map_code(map_path):
@@ -238,6 +295,8 @@ def map_code(map_path):
             verbose, module = True, None
         if verbose:
             m = re.fullmatch(r"\s*([0-9a-f]{8})\s+!\s+([0-9a-f]{8})\s*", ln[53:])
+            if not m and re.fullmatch(r"\S+\.obj", ln.strip()) and not ln[0].isspace():
+                module = ln.strip()      # a long name, on a line of its own before its rows
             if m:
                 module = ln[:16].strip() or module
                 start, size = (int(v, 16) for v in m.groups())

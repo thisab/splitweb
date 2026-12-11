@@ -11,19 +11,19 @@ import isa486  # noqa: E402
 RET = b"\xc3"
 
 
-def run(code, extra_ranges=None):
+def run(code, extra_ranges=None, regions=None):
     with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
         f.write(code)
         path = f.name
     try:
         ranges = extra_ranges or [(0, len(code))]
-        return isa486.check(path, ranges, lambda a, n: code[a:a + n], binary=True)
+        return isa486.check(path, ranges, lambda a, n: code[a:a + n], binary=True, regions=regions)
     finally:
         os.unlink(path)
 
 
-def problems(code):
-    return [(k, m) for _, k, m, _ in run(code)["problems"]]
+def problems(code, regions=None):
+    return [(k, m) for _, k, m, _ in run(code, regions=regions)["problems"]]
 
 
 # instructions beyond the 486/387, including those the old deny-list missed
@@ -55,6 +55,36 @@ BEYOND = {
     "fisttp (SSE3 x87)": b"\xdb\x0e",
     "popcnt": b"\xf3\x0f\xb8\xc1",
     "sysenter": b"\x0f\x34",
+    "nop dword [eax] (P6 multi-byte NOP)": b"\x0f\x1f\x00",
+}
+
+# original MMX: allowed only inside an "mmx" region
+ORIGINAL_MMX = {
+    "emms": b"\x0f\x77",
+    "movd mm0,eax; movq mm1,[esi]": b"\x0f\x6e\xc0\x0f\x6f\x0e",
+    "pmaddwd, pmulhw, pmullw": b"\x0f\xf5\xc1\x0f\xe5\xc1\x0f\xd5\xc1",
+    "packuswb, punpcklbw, psraw imm": b"\x0f\x67\xc1\x0f\x60\xc1\x0f\x71\xe0\x02",
+    "paddusb, psubsw, pcmpgtd, pandn, pxor": b"\x0f\xdc\xc1\x0f\xe9\xc1\x0f\x66\xc1\x0f\xdf\xc1\x0f\xef\xc1",
+}
+
+# beyond original MMX: never allowed, not even inside an "mmx" region
+NOT_ORIGINAL_MMX = {
+    "pshufw (SSE integer)": b"\x0f\x70\xc1\x00",
+    "pmulhuw (SSE integer)": b"\x0f\xe4\xc1",
+    "pavgb (SSE integer)": b"\x0f\xe0\xc1",
+    "pmovmskb (SSE integer)": b"\x0f\xd7\xc1",
+    "psadbw (SSE integer)": b"\x0f\xf6\xc1",
+    "pminub (SSE integer)": b"\x0f\xda\xc1",
+    "movntq (SSE integer)": b"\x0f\xe7\x01",
+    "paddq mm (SSE2)": b"\x0f\xd4\xc1",
+    "movq xmm0,xmm1 (SSE2)": b"\xf3\x0f\x7e\xc1",
+    "paddw xmm (SSE2)": b"\x66\x0f\xfd\xc1",
+    "pfadd (3DNow!)": b"\x0f\x0f\xc1\x9e",
+    "femms (3DNow!)": b"\x0f\x0e",
+    "prefetch (3DNow!)": b"\x0f\x0d\x00",
+    "fld1 (x87 inside MMX code)": b"\xd9\xe8",
+    "cpuid": b"\x0f\xa2",
+    "cmove (P6)": b"\x0f\x44\xc1",
 }
 
 # 486 integer and 387 instructions, including 0F-escaped 386/486 ones
@@ -105,6 +135,56 @@ class AllowList(unittest.TestCase):
         r = run(b"\xe4\x60" + RET)              # in al,0x60
         self.assertEqual(r["problems"], [])
         self.assertEqual(r["ambiguous"], [(0, "in", b"\xe4\x60")])
+
+
+class DispatchedRegions(unittest.TestCase):
+    def test_original_mmx_only_in_mmx_region(self):
+        for name, code in ORIGINAL_MMX.items():
+            with self.subTest(name):
+                full = code + RET
+                self.assertEqual(problems(full, [(0, len(full), "mmx")]), [])
+                self.assertTrue(problems(full))                          # outside: fails
+                self.assertTrue(problems(full, [(0, len(full), "cpuid")]))
+
+    def test_beyond_original_mmx_fails_in_mmx_region(self):
+        for name, code in NOT_ORIGINAL_MMX.items():
+            with self.subTest(name):
+                full = code + RET
+                p = problems(full, [(0, len(full), "mmx")])
+                self.assertTrue(p, f"{name} passed in an MMX region")
+
+    def test_region_bounds(self):
+        # two pmaddwd: the first inside the region, the second just after it
+        code = b"\x0f\xf5\xc1" + b"\x0f\xf5\xc1" + RET
+        r = run(code, regions=[(0, 3, "mmx")])
+        self.assertEqual([a for a, _, _, _ in r["problems"]], [3])
+
+    def test_cpuid_only_in_cpuid_region(self):
+        code = b"\x31\xc0\x0f\xa2" + RET                  # xor eax,eax; cpuid
+        self.assertEqual(problems(code, [(0, len(code), "cpuid")]), [])
+        self.assertTrue(problems(code))
+        self.assertTrue(problems(code, [(0, len(code), "mmx")]))
+        # the CPU-detection region allows nothing else beyond the 486/387
+        self.assertTrue(problems(b"\x0f\x6e\xc0" + RET, [(0, 4, "cpuid")]))
+
+    def test_mmx_operands(self):
+        self.assertEqual(isa486.classify("movq mm0,QWORD PTR [esi]", "mmx")[0], "ok")
+        self.assertEqual(isa486.classify("movq xmm0,QWORD PTR [esi]", "mmx")[0], "beyond")
+        self.assertEqual(isa486.classify("movd mm0,eax")[0], "beyond")
+        self.assertEqual(isa486.classify("nop")[0], "ok")
+        self.assertEqual(isa486.classify("nop DWORD PTR [eax]")[0], "beyond")
+
+    def test_emms_before_ret(self):
+        good = b"\x0f\xf5\xc1\x0f\x77\x5b" + RET          # pmaddwd; emms; pop; ret
+        bad = b"\x0f\xf5\xc1\x5b" + RET                     # pmaddwd; pop; ret
+        late = b"\x0f\x77" + RET + b"\x0f\xf5\xc1" + RET     # second function lacks EMMS
+        for code, starts, n in ((good, [0], 0), (bad, [0], 1), (late, [0], 1), (late, [0, 3], 1)):
+            lines = run(code, regions=[(0, len(code), "mmx")])["lines"]
+            self.assertEqual(len(isa486.emms_problems(lines, starts)), n, code.hex())
+        # a new function start clears the state: here the second function has no MMX
+        code = b"\x0f\xf5\xc1\x0f\x77" + RET + b"\x31\xc0" + RET
+        lines = run(code, regions=[(0, len(code), "mmx")])["lines"]
+        self.assertEqual(isa486.emms_problems(lines, [0, 6]), [])
 
 
 class DataInCode(unittest.TestCase):

@@ -1,6 +1,6 @@
 """Static checks of the Win32 client executable (milestone 2.5c).
 
-Usage: python3 check_exe.py SPLITWEB.EXE [--map SPLITWEB.MAP] [--jpeg ijg|turbo]
+Usage: python3 check_exe.py SPLITWEB.EXE [--map SPLITWEB.MAP] [--jpeg ijg|turbo|turbo-mmx]
 
 1. Imports: every DLL is one of a clean Windows 95 installation's that this phase
    allows, and every imported function is on the list below of functions present in
@@ -13,9 +13,17 @@ Usage: python3 check_exe.py SPLITWEB.EXE [--map SPLITWEB.MAP] [--jpeg ijg|turbo]
    decoded instruction must be on the list, with 486/387 registers only; later
    instructions, unknown mnemonics, undecodable bytes and stray prefixes fail and are
    reported with their address and symbol. Ambiguous 486 instructions must independently
-   match a reviewed OpenWatcom archive member, offset and byte sequence. MMX regions, CPU dispatch and EMMS are
-   not handled (checkpoint D4); objdump's decoding is trusted; data in code that is neither
-   a recognised jump table nor text is decoded and reported if it leaves the list.
+   match a reviewed OpenWatcom archive member, offset and byte sequence. objdump's decoding is
+   trusted; data in code that is neither a recognised jump table nor text is decoded and
+   reported if it leaves the list.
+   Dispatched regions (D4), with --jpeg turbo-mmx only: the .text contributions of the six
+   libjpeg-turbo MMX objects (MMX_MODULES) are checked against 486 integer + original MMX, and
+   every RET in them must follow an EMMS once MMX state is dirty (a linear scan from each map
+   symbol, isa486.emms_problems); the _TEXT contribution of sw_cpu.obj may also hold CPUID. The
+   MMX objects must be present exactly when --jpeg turbo-mmx is given, and every other byte
+   of code is held to the 486/387 list, so MMX or CPUID anywhere else fails. That the regions
+   are reached only after CPUID reports MMX is the library's dispatch (src/sw_jsimd.c,
+   src/sw_cpu.c), tested on the host and under emulation, not by this static check.
 
 3. Notices (D-018): the executable contains the Open Watcom runtime's own copyright
    string and Splitweb's OWPL source-availability notice with the pinned source URL,
@@ -51,6 +59,17 @@ NOTICES = {
     # the image codecs linked since C2f (src/main.c, Help, About)
     "IJG acknowledgement": b"This software is based in part on the work of the Independent JPEG Group.",
     "zlib notice": b"zlib 1.3.2 (inflate): Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler",
+}
+
+# the libjpeg-turbo MMX objects of JPEG=turbo-mmx (third_party/codecs.mk) and the CPU check
+MMX_MODULES = {"jdcolor-mmx.obj", "jdsample-mmx.obj", "jdmerge-mmx.obj", "jidctint-mmx.obj",
+               "jidctfst-mmx.obj", "jidctred-mmx.obj"}
+CPUID_MODULE = "sw_cpu.obj"
+
+# the decoder notice of each JPEG configuration (src/main.c); IJG has none of its own
+DECODER_NOTICES = {
+    "turbo": b"Scalar JPEG backend: libjpeg-turbo 3.2.1.",
+    "turbo-mmx": b"JPEG backend: libjpeg-turbo 3.2.1 with run-time MMX (scalar fallback).",
 }
 
 ALLOWED_DLLS = {"KERNEL32.DLL", "USER32.DLL", "GDI32.DLL"}
@@ -207,6 +226,9 @@ def imports(path):
 def main():
     path = sys.argv[1]
     ok = True
+    jpeg = sys.argv[sys.argv.index("--jpeg") + 1] if "--jpeg" in sys.argv else "ijg"
+    if jpeg not in ("ijg", "turbo", "turbo-mmx"):
+        raise SystemExit(f"FAIL: unknown --jpeg {jpeg}")
     for dll, funcs in sorted(imports(path).items()):
         if dll not in ALLOWED_DLLS:
             print(f"FAIL: {dll} is not an allowed DLL")
@@ -246,7 +268,19 @@ def main():
             ranges, syms, contributions = isa486.map_code(map_path)
         except ValueError as exc:
             raise SystemExit(f"FAIL: {exc}") from exc
-        r = isa486.check(path, ranges, pe_image(path))
+        mmx_build = jpeg == "turbo-mmx"
+        regions = []
+        present = {c[3] for c in contributions if c[3] in MMX_MODULES}
+        if present != (MMX_MODULES if mmx_build else set()):
+            print(f"FAIL: MMX objects linked: {sorted(present) or 'none'}; expected "
+                  f"{'all six' if mmx_build else 'none'}")
+            ok = False
+        if mmx_build:
+            regions = [(a, b, "mmx") for a, b, _, mod, seg in contributions
+                       if mod in MMX_MODULES and seg == ".text"]
+            regions += [(a, b, "cpuid") for a, b, _, mod, seg in contributions
+                        if mod == CPUID_MODULE and seg == "_TEXT"]
+        r = isa486.check(path, ranges, pe_image(path), regions=regions)
         n = sum(r["counts"].values())
         if n == 0:
             raise SystemExit("FAIL: the map selected no instructions in this executable")
@@ -262,7 +296,8 @@ def main():
             for addr, kind, mn, text in r["problems"][:40]:
                 print(f"  {addr:#010x} {kind:8} {text}    [{isa486.symbol_at(syms, addr)}]")
         else:
-            print("instructions: all on the 486/387 allow-list")
+            print("instructions: all on the 486/387 allow-list"
+                  + (" (the dispatched regions: on their own lists)" if regions else ""))
         if r["ambiguous"]:
             reviewed = reviewed_ambiguities()
             matched = 0
@@ -275,15 +310,29 @@ def main():
                     print(f"FAIL: unreviewed ambiguous instruction {addr:#010x} {mnemonic} {raw.hex()} "
                           f"[{isa486.symbol_at(syms, addr)}; {site}]")
             print(f"ambiguous: {matched} of {len(r['ambiguous'])} match reviewed OpenWatcom locations")
+        if mmx_build:
+            mmx_r = [(a, b) for a, b, k in regions if k == "mmx"]
+            in_mmx = [ln for ln in r["lines"] if any(a <= ln[0] < b for a, b in mmx_r)]
+            starts = [a for a, _, mod in syms if mod in MMX_MODULES]
+            n_mmx = sum(1 for _, _, t in in_mmx if isa486.classify(t)[0] != "ok")
+            n_cpuid = sum(1 for _, _, t in r["lines"] if isa486.classify(t, "cpuid")[1] == "cpuid")
+            print(f"MMX regions: {len(mmx_r)} contributions ({sum(b - a for a, b in mmx_r)} bytes), "
+                  f"{len(in_mmx)} instructions, {n_mmx} of them MMX, {len(starts)} functions; "
+                  f"CPUID: {n_cpuid} in {CPUID_MODULE}")
+            bad = isa486.emms_problems(in_mmx, starts)
+            if bad or not starts or not n_mmx or not n_cpuid:
+                ok = False
+                print(f"FAIL: MMX regions: {len(bad)} RETs with MMX state and no EMMS"
+                      + "".join(f"\n  {a:#010x} {t}" for a, t in bad[:20]))
+            else:
+                print("MMX regions: original MMX only; EMMS before every RET after MMX")
     with open(path, "rb") as f:
         data = f.read()
     missing = [k for k, v in NOTICES.items() if v not in data]
-    if "--jpeg" in sys.argv:
-        jpeg = sys.argv[sys.argv.index("--jpeg") + 1]
-        turbo_notice = b"Scalar JPEG backend: libjpeg-turbo 3.2.1."
-        if jpeg not in ("ijg", "turbo") or (turbo_notice in data) != (jpeg == "turbo"):
-            print(f"FAIL: decoder notice does not match {jpeg}")
-            ok = False
+    found = {k for k, v in DECODER_NOTICES.items() if v in data}
+    if found != ({jpeg} if jpeg in DECODER_NOTICES else set()):
+        print(f"FAIL: decoder notice does not match {jpeg}: found {sorted(found) or 'none'}")
+        ok = False
     if missing:
         print("FAIL: notices missing:", ", ".join(missing))
         ok = False
