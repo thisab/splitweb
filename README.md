@@ -19,19 +19,33 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 > **Status: experimental prototype, no binary release.**
 > - The browsing server loads real websites, and the Windows client browses them over a
 >   LAN. Browsing was tested on physical Windows 98 machines with protocol 0.3 (history).
-> - Protocol 0.4 (JPEG and DEFLATE images, a two-level image cache) is the current version.
->   All components in the tree implement 0.4 only: the protocol document, vectors,
->   reference client, libsplitweb, the Win32 client (since C2f), and the browsing and
->   synthetic servers (since C2g, step g3). No compatibility between versions is
->   guaranteed.
-> - Physically validated with 0.4 (2026-12-11, one Pentium MMX 233 with Windows 98, against
->   the synthetic server): RAW images, and DEFLATE and JPEG decoding to RGB555 and PAL8.
->   The 0.4 browsing server with real websites is host-tested only; Windows 95, 486-class
->   and low-memory machines are untested.
-> - Connections are not encrypted or authenticated (see "Security"). Use Splitweb only
->   on an isolated test network.
+> - **Protocol 0.4 is experimental** (JPEG and DEFLATE images, a two-level image cache). It is
+>   the current version and carries no compatibility guarantee. All components in the tree
+>   implement 0.4 only: the protocol document, vectors, reference client, libsplitweb, the
+>   Win32 client (since C2f) and the browsing and synthetic servers (since C2g, step g3).
+> - Validation limits: only one machine has physically tested 0.4 (Pentium MMX 233 with
+>   Windows 98). Those runs used the synthetic server only; the browsing server with real
+>   websites is host-tested only with 0.4. PAL8 on-screen fidelity was not independently
+>   verified. Windows 95 and 486-class hardware are not physically validated. The
+>   manual-net 0.3-B package is incompatible with the current servers.
+> - Connections are not encrypted or authenticated (see "Deployment and security").
 > - No binary release exists. The public release waits for checkpoint E (protocol 0.4);
 >   see [`docs/RELEASING.md`](docs/RELEASING.md).
+
+## Priorities and targets
+
+Decisions [D-139](docs/DECISIONS.md) (priorities, performance target) and D-141 (fidelity
+philosophy); details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §2.5 and §3.
+- Correctness, stability, responsiveness and practical usability come before extra visual
+  fidelity and bandwidth savings.
+- Memory limits are hard.
+- Expensive work moves to the server. Client computation is removed before it is
+  accelerated.
+- **Compatibility baseline (unchanged):** 486DX with x87, and the Windows 95/98 API set
+  (D-064).
+- **Performance target (future):** Pentium MMX and later. MMX is a strategic optimization
+  target under investigation; it is **not implemented**. Requiring MMX would be a
+  separate decision.
 
 ## Project status at a glance
 
@@ -44,9 +58,9 @@ below are kept separate on purpose.
 | Category | What | Evidence |
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
-| **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g6 accepted; the browsing server has not been run with the 0.4 client on hardware |
-| **3. Not yet done** | Review of documentation step g7; C2h onwards; checkpoint D (report queue under backpressure, reconnection, PING during long decodes, heap and GDI measurements, responsiveness); Windows 95, 486 and low-memory validation | Not started; nothing is in a binary release |
-| **4. Future directions** | Normative JPEG fidelity criteria (the g6 criteria are provisional), incremental decoding (only after measurements), MMX drawing, other legacy platforms | Not started; no commitments |
+| **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; the browsing server has not been run with the 0.4 client on hardware |
+| **3. Not yet done** | C2h (planned, not authorized: [`docs/c2/C2H-PLAN.md`](docs/c2/C2H-PLAN.md)) and later phases; checkpoint D (report queue under backpressure, reconnection, PING during long decodes, heap and GDI measurements, responsiveness); Windows 95, 486 and low-memory validation | Not started; nothing is in a binary release |
+| **4. Future directions** | Normative JPEG fidelity criteria (the g6 criteria are provisional), incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
 [`docs/ROADMAP.md`](docs/ROADMAP.md).
@@ -178,10 +192,8 @@ RAW, DEFLATE or JPEG per image (policy in `docs/IMAGES.md` §11).
 DEFLATE and JPEG decoding to PAL8 on an 8-bit palette display (§17), where the PAL8 pixels on
 screen were **not verified** (no screen read-back on that display); and the controlled decoder
 benchmark, 192 cases with all outputs identical to the host reference
-([`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md)). For example, a 640x480
-JPEG at 4:2:0 decodes in about 0.33 to 0.37 s to RGB555 and up to 0.71 s to PAL8 on that
-machine; in one client run a large JPEG to PAL8 took about 1.3 s, during which painting
-waits. Responsiveness measurements belong to checkpoint D. The Pentium III has not run
+([`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md)). In one client run a large JPEG
+to PAL8 took about 1.3 s, during which painting waits. Responsiveness measurements belong to checkpoint D. The Pentium III has not run
 protocol 0.4.
 
 | Machine | Operating system | Role |
@@ -196,11 +208,20 @@ protocol 0.4.
   `client-win32`). That is not a test on the real system.
 - Windows 98 Lite is not counted as Windows 95 verification.
 
-**Performance.** Measured figures are from single runs and are in
-[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) with their methods. As an indication, on the
-Pentium III a full repaint of a long Wikipedia article takes a few milliseconds, the
-client uses about 1.7 to 3.2 MB while browsing, and each session's Chromium on the server
-uses about 300 to 600 MB.
+**Decoder benchmark (accepted).** One Pentium MMX 233 (64 MB, Windows 98), 192 cases, all
+outputs identical to the host reference, no allocator errors
+([`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md)). At 640x480: RAW row copy
+about 14 ms (RGB555); DEFLATE 0.07 to 0.2 s; JPEG 4:2:0 about 0.33 to 0.37 s to RGB555 and up
+to 0.71 s to PAL8. Decoding to the 8-bit palette costs about 59 us per distinct colour, because
+the colour table is rebuilt for each decode. A greyscale JPEG of a greyscale image decodes in
+about 39 to 48 % of the colour 4:2:0 time. These are decoder timings in a test tool, not
+end-to-end browser performance: no network, paint or message loop is included.
+
+**Performance (historical, protocol 0.3).** Measured figures are from single runs and are in
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) with their methods. The following 0.3 measurements
+have not been repeated with 0.4: on the Pentium III a full repaint of a long Wikipedia article
+takes a few milliseconds, the client uses about 1.7 to 3.2 MB while browsing, and each
+session's Chromium on the server uses about 300 to 600 MB.
 
 ## 2. Implemented and host-validated (libsplitweb and servers, protocol 0.4)
 
@@ -233,10 +254,11 @@ real-photograph study. Checkpoint C2b has its own record in
   the frozen 0.3 copies; g6 the JPEG fidelity study on real photographs
   ([`docs/c2/C2G-JPEG-STUDY.md`](docs/c2/C2G-JPEG-STUDY.md), 32 CC0 or public-domain photographs):
   all accepted. Its fidelity criteria are **provisional**; no normative thresholds have been
-  adopted. g7 (documentation and status) is done and awaits review. The servers use JPEG through
+  adopted. g7 (documentation and status) is done: C2g is complete and accepted. The servers use JPEG through
   Pillow's bundled libjpeg-turbo and DEFLATE through zlib. See
   [`docs/c2/C2G-SERVER-MIGRATION.md`](docs/c2/C2G-SERVER-MIGRATION.md).
-- Not started: placeholders in the reference client (C2h), further differential tests and
+- Planned, not authorized: C2h ([`docs/c2/C2H-PLAN.md`](docs/c2/C2H-PLAN.md)), placeholders in
+  the reference client. Not started: further differential tests and
   fuzzing (C2i), integration regression (C2j), a final security review (C2k), then
   checkpoints D (integration and physical test preparation) and E (physical validation,
   package and release).
@@ -250,14 +272,20 @@ work with the current servers. No released binary exists.
 
 ## 4. Future research directions
 
-Nothing here is scheduled or promised ([`docs/ROADMAP.md`](docs/ROADMAP.md), "Deferred"):
-- normative JPEG fidelity criteria, if adopted (the criteria of the g6 study on real photographs are provisional);
+Investigations only; none is implemented, scheduled or promised
+([`docs/ROADMAP.md`](docs/ROADMAP.md), "Deferred"; the investigation list for checkpoint D is
+in [`docs/d/D-PLANNING-NOTES.md`](docs/d/D-PLANNING-NOTES.md) §6.5):
+- MMX acceleration with run-time dispatch and scalar reference paths;
+- open-source reuse first, with libjpeg-turbo as the primary candidate
+  ([`docs/d/D-UPSTREAM-REUSE.md`](docs/d/D-UPSTREAM-REUSE.md));
+- removing redundant work: a persistent PAL8 colour table, greyscale JPEG for achromatic
+  images, server-side resizing;
+- normative JPEG fidelity criteria, if adopted (those of the g6 study are provisional);
 - asynchronous or incremental decoding, proposed only after measurements;
-- MMX acceleration of drawing, as an optional run-time path with the 486 path as
-  baseline;
 - server-side mask extraction (0.x-M3);
-- other legacy platforms (DOS, Windows 3.1): the protocol and libsplitweb are designed to
-  allow them, but they are not being implemented.
+- other legacy platforms: dedicated Windows 3.11 clients (386/486-class) and DOS clients for
+  earlier hardware, possibly over serial, are possible research directions, not commitments.
+  The protocol and libsplitweb are designed to allow them.
 
 ## Limitations
 
@@ -275,22 +303,26 @@ Nothing here is scheduled or promised ([`docs/ROADMAP.md`](docs/ROADMAP.md), "De
   restores the exact ones when activated. Manual browsing acceptance is pending
   ([`docs/RUNNING.md`](docs/RUNNING.md) §6).
 
-## Security
+## Deployment and security
 
-- **Development plaintext only.** The only channel today has **no encryption and no
-  authentication**, and must be enabled at both ends (`--plaintext`).
-  - Use it only on an isolated test network.
-  - Never use it for accounts, passwords or sensitive data.
-- Production connections are designed to use an authenticated, encrypted channel with
-  mutual authentication and a separate, revocable pre-shared key per client
-  ([`docs/SECURITY.md`](docs/SECURITY.md)). No cryptography is implemented before the
-  security evaluation milestone.
+Decisions: D-140 (deployment model); see also the note at the top of
+[`docs/SECURITY.md`](docs/SECURITY.md).
+- **Trusted LAN.** The primary deployment is a trusted LAN isolated by its operator.
+- **No transport protection today.** The client-server connection is plaintext, a development
+  transport enabled explicitly at both ends (`--plaintext`). It is **not encrypted or
+  authenticated**. On a trusted LAN this is acceptable and not by itself a release blocker
+  (D-140). Transport protection (TLS, Noise, PSK) is a deferred investigation; no
+  cryptography is implemented.
+- Do not expose the server or client to untrusted networks, and avoid sensitive
+  credentials.
+- Transport encryption would not make an unpatched legacy operating system safe.
+- [`docs/PROTOCOL.md`](docs/PROTOCOL.md) §6.1 still contains the earlier secure-channel
+  requirement, pending a separate protocol decision.
+- The server fetches websites over HTTPS through Chromium, which always runs sandboxed, with a
+  temporary profile per session. The legacy machine never talks to the internet directly.
 - The server binds to `127.0.0.1` unless `--host` is given.
-- Chromium always runs sandboxed, with a temporary profile per session.
-- A network guard refuses pages and requests to loopback, private and other
-  non-public addresses.
-- The legacy machine never talks to the internet directly. All TLS happens on the
-  server.
+- A network guard refuses pages and requests to loopback, private and other non-public
+  addresses.
 
 ## Building and running
 
@@ -366,7 +398,10 @@ compiler emitted; it is not a test on a 486.
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | the normative protocol (0.4) |
 | [`docs/IMAGES.md`](docs/IMAGES.md) | two-level cache, memory budget, codecs and encoding policy |
 | [`docs/c2/`](docs/c2/) | checkpoint C2 plans: [reference tracking](docs/c2/C2B-REFERENCE-TRACKING.md), [codec integration](docs/c2/C2D-CODEC-INTEGRATION.md), [image store](docs/c2/C2E-IMAGE-STORE.md), [Win32 integration](docs/c2/C2F-WIN32-INTEGRATION.md) (accepted) |
-| [`docs/SECURITY.md`](docs/SECURITY.md) | transport security |
+| [`docs/SECURITY.md`](docs/SECURITY.md) | deployment model and transport security |
+| [`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md) | accepted Pentium MMX 233 decoder benchmark |
+| [`docs/d/D-UPSTREAM-REUSE.md`](docs/d/D-UPSTREAM-REUSE.md) | open-source reuse research (libjpeg-turbo), floating-point audit |
+| [`docs/c2/C2H-PLAN.md`](docs/c2/C2H-PLAN.md) | next phase plan (planned, not authorized) |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | measurements and physical test results |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | milestones, status and what comes next |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | design decisions and their rationale |

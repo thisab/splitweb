@@ -103,7 +103,8 @@ Makefile             build and test targets (GNU make)
 
 - C89 (`-std=c89 -pedantic`, OpenWatcom `-za`). Standard headers used: `stddef.h`,
   `limits.h`, `string.h` (`memcpy`, `memset`). No OS call, I/O, global or static mutable
-  state, floating point or recursion.
+  state, floating point or recursion. This describes the library's own code (`src`,
+  `include`). The vendored libjpeg subset linked with it is not covered; see "Floating point".
 - Fixed-width types (`sw_u8`, `sw_u16`, `sw_u32`, `sw_i32`) are chosen from `limits.h`
   with compile-time checks. Nothing assumes the size of `int`, `long`, `size_t` or a
   pointer. 64-bit quantities (stream offsets, cost sums, image sizes) use `sw_wide`, a
@@ -273,7 +274,9 @@ test machine. Its exit code is 0 only if every test passed, 1 if any failed and 
 usage error. `-o FILE` and `-e FILE` send standard output and standard error to files,
 because the Windows 98 command interpreter cannot redirect standard error. The output
 starts with a `platform:` line (type sizes and byte order) and ends with the run time
-measured by `clock()`, computed without floating point.
+measured by `clock()`, which `test_main.c` prints using integer arithmetic only. Other test
+tools (`sw_bench.c`, `sw_jpegdec.c`, `test_codec.c`, the last compiled into `sw_test.exe`) do
+use floating point.
 
 ### Manual run on Windows 98
 
@@ -291,17 +294,30 @@ W9xRunner.
 ## Toolchain settings (OpenWatcom)
 
 - `wcc386 -bt=nt -4r -fpc -ox -za -wx -we`. `-4r` targets the 486 instruction set with
-  register calling. `-fpc` sends any floating point through library calls instead of
-  inline x87 (the library has none). `wlink system nt` produces a PE32 console program
-  with subsystem 4.0, which Windows 95 accepts.
-- Checked on the build: the library objects disassemble (`wdis`) to integer instructions
-  of the 386 set only, with no x87 and nothing newer than the 486. The x87-looking
-  bytes in a linear disassembly of the whole executable are jump tables in code
-  segments, not instructions. The executable imports only from `KERNEL32.DLL` and
-  `USER32.DLL` (the C runtime's needs: console, file, heap, code page and
+  register calling. `-fpc` compiles floating point to calls to run-time helper routines
+  instead of inline x87. `wlink system nt` produces a PE32 console program with subsystem 4.0,
+  which Windows 95 accepts.
+- Checked on the build: the library's own objects disassemble (`wdis`) to integer instructions
+  of the 386 set only, with nothing newer than the 486. Linked programs (the tests and the
+  client) do contain real x87 instructions, in the OpenWatcom C run-time library (floating-point
+  helpers and the FPU probe and initialization). The executable imports only from `KERNEL32.DLL`
+  and `USER32.DLL` (the C runtime's needs: console, file, heap, code page and
   exception-handler functions, plus `CharUpperA`).
 - Running on Windows 98 shows the program works on that machine. It does not show 486
-  compatibility. That rests on the compiler target and the disassembly check above.
+  compatibility. That rests on the compiler target and the instruction checks above.
+
+### Floating point
+
+Audit: [`docs/d/D-UPSTREAM-REUSE.md`](../docs/d/D-UPSTREAM-REUSE.md) §5.
+- The library's own code (`src`, `include`) uses no floating point.
+- The vendored libjpeg 9f subset linked with it does contain floating-point code: the float
+  IDCT (`jidctflt.c`) and the `JDCT_FLOAT` table setup in `jddctmgr.c`. The library configures
+  `dct_method` as `JDCT_ISLOW`, which does not select it (from reading the source, not traced).
+  The configured decode path is integer: the islow IDCT, the 16-point scaled chroma IDCT for
+  subsampled chroma (libjpeg 9f fancy upsampling) and fixed-point YCbCr to RGB conversion.
+- Because of `-fpc`, the vendored floating-point code appears in OpenWatcom builds as calls
+  to helper routines, not as inline x87 instructions.
+- Running without an FPU is not established. The baseline assumes an x87 (D-064).
 
 ## Limitations
 

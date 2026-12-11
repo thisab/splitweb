@@ -184,7 +184,11 @@ q 17–24.
 - **Hypothesis [H].** The decoder sets only the DCT method (`JDCT_ISLOW`) and keeps IJG libjpeg
   9f's default fancy upsampling. Reconstructing 4:2:0 chroma through it may cost more than the
   chroma blocks that 4:2:0 saves. This was not isolated: there is no profile and no build with a
-  different upsampling.
+  different upsampling. Mechanism, from the source (audit of 2026-12-11,
+  `docs/d/D-UPSTREAM-REUSE.md` §1): with fancy upsampling, libjpeg 9f doubles the DCT size of
+  subsampled chroma, so 4:2:0 chroma blocks go through the 16 × 16 scaled integer IDCT
+  (`jpeg_idct_16x16`) and 4:2:2 through 16 × 8, instead of an 8 × 8 IDCT followed by a separate
+  upsampler. The conclusion applies to this decoder only (D notes §6.5).
 - **Not measured here.** Fidelity at these settings is the g6 study's subject. 4:4:4 at a similar
   size uses a much lower quality parameter, so its artefacts differ: a faster stream of similar
   size is not a stream of equal visual quality.
