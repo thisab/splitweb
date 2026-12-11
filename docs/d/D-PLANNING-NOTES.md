@@ -328,10 +328,14 @@ Candidates (each needs its own authorization; none is approved for implementatio
    chroma upsampling (separate fancy or plain upsampling instead of the scaled chroma IDCT), and
    approximate colour conversion where D-141 allows; each with performance and fidelity measured
    (g6 metrics as engineering measurements).
-3. *Open-source JPEG acceleration*, libjpeg-turbo first (D-UPSTREAM-REUSE §2–§3): full
-   replacement, historical version, or selective MMX modules, compared on effort, licence,
-   maintenance and measured gain.
-4. *MMX-oriented integer processing* in project code (pixel-format conversion, mask expansion,
+3. *Open-source JPEG acceleration*, libjpeg-turbo first, following the integration order of
+   D-UPSTREAM-REUSE §0: direct use of the library behind the existing decoder interface first
+   (statically linked, version-pinned, hash-verified, minimal build adaptations), selected MMX
+   modules only if direct use fails, forks and custom code last; compared on effort, licence
+   obligations, maintenance and measured gain (§2–§4a).
+4. *MMX-oriented integer processing* — existing libraries first (Pixman for conversion,
+   composition and masks, subject to plain-MMX verification, D-UPSTREAM-REUSE §4), project code
+   only where reuse does not fit (pixel-format conversion, mask expansion,
    composition) where reuse does not cover it.
 5. *CPU detection, dispatch and scalar references.* EFLAGS ID test before CPUID; one executable
    with the generic 486 path and run-time selected MMX paths; scalar paths as correctness

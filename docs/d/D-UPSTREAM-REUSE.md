@@ -1,6 +1,6 @@
 # Open-source reuse before custom MMX work (research, 2026-12-11)
 
-Status: **bounded desk research for review.** Nothing is vendored, built, integrated or replaced.
+Status: **bounded desk research; strategy accepted 2026-12-11 (§0).** Nothing is vendored, built, integrated or replaced.
 No dependency, decoder, compiler setting or minimum CPU changes. Direction: D-139 (Pentium MMX
 as primary performance target, 486DX/x87 baseline unchanged, reuse before custom code), D-141
 (fidelity philosophy).
@@ -17,6 +17,33 @@ downloaded or built):
   `LICENSE.md`, `simd/jsimd.c` (partly), `simd/i386/` (listing), `simd/i386/jsimdcpu.asm`,
   `simd/i386/jidctint-mmx.asm`, `simd/nasm/jsimdext.inc`, and the `2.1.x` listing of `simd/i386/`
 - https://github.com/ebiggers/libdeflate (README)
+
+## 0. Integration strategy (accepted direction, 2026-12-11)
+
+Objective: minimize custom code and long-term maintenance, not the number of dependencies.
+Preferred order, for every candidate below:
+
+1. **Direct use of an existing library**, preferably linked statically, through its public API.
+2. **Minimal build and portability adaptations** (a build description for OpenWatcom, a
+   configuration header, a small maintained patch series kept separate from upstream files).
+3. **Selective reuse of existing optimized modules** (for example individual assembly files),
+   only where direct use does not fit.
+4. **Substantial forks** only when justified and recorded as a decision.
+5. **Custom implementations** as a last resort.
+
+Supply rules:
+- Prefer externally obtained, **version-pinned** sources with **recorded hashes** (the existing
+  `third_party/*/PROVENANCE` and `UPSTREAM.sha256` pattern), reproducible builds, and small
+  patches applied at build time, over importing or porting whole source trees. Copying source
+  into the repository stays subject to D-037 (an accepted licence is not by itself permission to
+  incorporate code).
+- **Build portability** (can the project's toolchain compile and link it for Win32 on Windows
+  95/98: C dialect, build system, assembler, object format, calling convention, run-time
+  library, Win32 API use) is assessed separately from **algorithm portability** (does the code
+  path run on the target CPU: instruction sets, CPU detection, MMX/x87 state, alignment,
+  memory use). A candidate can pass one and fail the other.
+- Project-owned code stays MIT-licensed; third-party code keeps its own licence and notices,
+  listed in `THIRD_PARTY.md` in the same commit that adds it.
 
 ## 1. The current decoder (this repository) [V]
 
@@ -103,6 +130,11 @@ downloaded or built):
 
 ## 3. Options for JPEG acceleration (comparison, no decision)
 
+Under §0, **direct integration of libjpeg-turbo as a library behind the existing decoder
+interface** (`sw_jpeg.c`: classic API, own source manager, error manager and memory back end) is
+evaluated first; extracting individual MMX routines (option C) is considered only if direct use
+fails on build portability, algorithm portability, memory accounting or licence grounds.
+
 | Option | Gains | Costs and risks |
 |---|---|---|
 | A. Replace libjpeg 9f with a current libjpeg-turbo (C and i386 SIMD) | MMX IDCT, colour conversion, upsampling in one maintained package; upstream fixes | CMake/NASM build alongside OpenWatcom; C dialect; Windows 9x unknown; API v6b vs our v9 use (small surface, §1); new output hashes; larger vendored tree; re-validation of bounded memory and error recovery |
@@ -128,9 +160,38 @@ IMAGES.md §13) — and measure again.
   bits and its default includes dithering, so its output differs from §4.7's [I]; its memory is a
   65 536-cell histogram [I]. Simplest candidates remain the persistent or precomputed 32 KiB table
   (D notes §6.4, items 1–2), which keep the output identical.
-- **Integer pixel conversion and composition.** No maintained Win9x-capable library was examined.
-  pixman (MIT) has MMX paths [I, not read]; it targets a different pipeline. Project-owned
-  scalar code stays the reference.
+- **Pixman** (pixel conversion, composition, blending, mask processing). [V, pixman.org]: MIT
+  licence; runs on Linux, BSDs, macOS and Windows. Not verified: its source could not be read
+  (the project's GitLab host answered automated requests with a bot challenge, which is not
+  bypassed; the mirror paths tried did not exist). Therefore unverified [?]: whether its x86 MMX
+  implementation runs on an **original Pentium MMX** — [I] from general knowledge, pixman enables
+  its MMX code only when the "MMX extensions" (the integer SSE subset, also AMD's MMXEXT: for
+  example `pshufw`, `pmulhuw`) are present, which the Pentium MMX lacks; if so, a Pentium MMX would
+  get only pixman's generic C paths. Also unverified: the build system (meson [I]), C dialect,
+  OpenWatcom, Windows 9x, and its indexed 8-bit formats (which [I] use a caller-supplied table
+  from 15-bit colour to index, close to our PAL8 table). To be checked from a pinned release
+  archive in a later authorized step; plain-MMX compatibility must be verified separately from
+  MMXEXT, SSE and later paths.
+- Project-owned scalar code stays the reference for conversion and composition.
+
+## 4a. Candidate matrix and redistribution obligations
+
+Build portability (B) and algorithm portability on a Pentium MMX (A) are judged separately.
+"?" = not verified.
+
+| Candidate | Role | Integration order (§0) | B: OpenWatcom/Win9x | A: Pentium MMX | Licence and obligations |
+|---|---|---|---|---|---|
+| IJG libjpeg 9f (current) | JPEG decode | in use: vendored unchanged subset, pinned hash | [V] builds, runs on Win98 | [V] scalar, runs (P233) | IJG: keep README/notice unaltered in source distributions; document changes; binary distribution: documentation states "based in part on the work of the Independent JPEG Group" (already in Help, About and release notes) |
+| libjpeg-turbo | JPEG decode with MMX | 1: library behind `sw_jpeg.c`; 3: selected MMX modules only if 1 fails | ? (CMake 3.15+, NASM 2.13+, documented compilers MSVC/GCC/Clang; NASM `-fobj` OMF and `-fwin32` COFF outputs exist) | [V] MMX-only routines with `emms`, CPUID gated by EFLAGS ID, no CMOV test; [?] on real hardware | IJG licence for the libjpeg API library (same obligations as above: README unaltered in source distributions, changes documented, IJG acknowledgement in binary documentation); Modified BSD-3 for TurboJPEG API and build system (keep notice; no endorsement); zlib licence for the SIMD sources (keep notice in source; mark altered versions). Static linking: no additional obligation beyond the notices [I] |
+| zlib 1.3.2 (current) | DEFLATE | in use: vendored unchanged subset, pinned hash | [V] | [V] scalar | zlib licence: do not misrepresent origin; mark altered source versions; keep the notice in source distributions; acknowledgement in binaries appreciated, not required [V, LICENSE] |
+| libdeflate | DEFLATE, whole buffer | 1 if adopted | ? (C11-oriented: GCC 4.9+, Clang 3.9+, recent MSVC) | ? (run-time dispatch; generic path assumed [I]) | MIT: include the copyright and permission notice in all copies or substantial portions (source and binary documentation) [V, COPYING] |
+| Pixman | conversion, composition, masks | 1 if adopted | ? | ? (plain MMX vs MMXEXT unverified, see §4) | MIT [V, pixman.org]; per-file notices unverified (COPYING not read) |
+| libjpeg `jquant2.c` (in tree) | palette mapping | already linked, unused | [V] | [V] scalar | IJG, as libjpeg 9f |
+
+All candidates' licences are compatible with the project's policy and with keeping
+project-owned code MIT. Binary release notes and Help, About must carry every required notice;
+`THIRD_PARTY.md` records version, licence, use and category per component (AGENTS.md,
+"Licensing").
 
 ## 5. Floating point in the current client (audit 2026-12-11) [V unless marked]
 
