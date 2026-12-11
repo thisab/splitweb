@@ -867,9 +867,23 @@ functional validation and minimal instrumentation; D2 elimination of redundant P
 scalar as a build-time alternative to IJG 9f; D4 libjpeg-turbo MMX with CPU detection and ISA verification;
 D5 decoder configuration comparison; D6 server greyscale selection and adaptive resizing; D7 network
 measurements, codec selection and decode-cost-aware cache; D8 final integrated physical validation.
-D1 is done, awaiting review (`docs/d/D1-BASELINE.md`); D2-D8 are a plan for review, not started; details:
-`docs/d/D-READINESS.md`.
+D0 is closed (D-145), D1 (`docs/d/D1-BASELINE.md`, editorial corrections done) and D-146 are accepted,
+D2 (`docs/d/D2-PAL8-MAPPING.md`) is implemented and measured on the P233 (awaiting review), and
+D3–D8 are not started; details: `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
+
+Engineering priorities (recorded in `docs/d/D-READINESS.md` and `docs/d/D-PLANNING-NOTES.md`):
+- Prioritize responsiveness, computational speed and low memory consumption.
+- Target Pentium, Pentium MMX, Pentium II, Celeron, K6, K6-2 and K6-III (including Plus variants),
+  while preserving the current 486DX/x87 compatibility baseline.
+- Prefer integer algorithms benefiting both scalar and future MMX paths.
+- Prefer visual approximations whenever they meaningfully improve performance or memory consumption
+  while preserving legibility and functional correctness.
+- P1 (Pentium MMX 233 MHz) should provide good usability, with approximately fourfold slower
+  machines remaining reasonably usable.
+- Performance targets are flexible engineering references, not rigid acceptance gates.
+- Prefer direct integration of existing open-source libraries over custom implementations in future
+  stages.
 
 Integration across the specification, libsplitweb, the Python reference, the synthetic and
 browsing servers, the Win32 client, the vectors, and the differential and diagnostic tools.

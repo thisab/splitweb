@@ -1,16 +1,11 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-Status: **plan for review. D0 is closed (D-145); D1 is done and accepted (2026-12-11; instrumentation and
-production-server validation, `docs/d/D1-BASELINE.md`); D2 to D8 are not started.**
+Status: **D0 closed (D-145); D1 accepted (`docs/d/D1-BASELINE.md`; editorial corrections done, `"decode failed or copy not allocated"` log fix verified); D-146 accepted; D2 implemented and measured on the P233, awaiting review (`docs/d/D2-PAL8-MAPPING.md`); D3–D8 not started.**
 
-**Next tasks (recorded 2026-12-11):**
-1. Investigate and fix the browsing server's omission of an image partly visible at the
-   viewport's bottom edge (`D1-BASELINE.md` §4 item 5).
-2. Correct the client log line "decoded ... in 0 ms" after a copy-allocation failure; qualify the
-   ISA-check and instrumentation-overhead claims (guarantees and limits as measured).
-3. D2: PAL8 mapping optimization (§2): precomputed vs persistent lazy table, exact output
-   equivalence, explicit memory accounting; W_max unchanged.
-4. During D2 measurements, investigate the JPEG decode-time variation (1.35 s vs 2.27 s, same image).
+**Remaining / next tasks:**
+1. Review D2 (`docs/d/D2-PAL8-MAPPING.md`); next stage is D3 (libjpeg-turbo scalar, not started).
+2. Physical Win32 rendering verification of the D-146 half-page capture guard placeholder fix
+   (host-validated and accepted in `851e262`) when practical.
 
 D3 dependency integration stays deferred. The D1-D8 plan and the physical-jobs policy (§1.1)
 stand.
@@ -27,11 +22,25 @@ build, ISA checker), cited by file below.
 Each stage is independently reviewable and ends with host tests passing and a local commit.
 Physical jobs follow the policy in "Physical jobs" (§1.1).
 
+### 1.0 Engineering priorities
+
+- Prioritize responsiveness, computational speed and low memory consumption.
+- Target Pentium, Pentium MMX, Pentium II, Celeron, K6, K6-2 and K6-III (including Plus variants),
+  while preserving the current 486DX/x87 compatibility baseline.
+- Prefer integer algorithms benefiting both scalar and future MMX paths.
+- Prefer visual approximations whenever they meaningfully improve performance or memory consumption
+  while preserving legibility and functional correctness.
+- P1 (Pentium MMX 233 MHz) should provide good usability, with approximately fourfold slower
+  machines remaining reasonably usable.
+- Performance targets are flexible engineering references, not rigid acceptance gates.
+- Prefer direct integration of existing open-source libraries over custom implementations in future
+  stages.
+
 | Stage | Content | Changes pixels? | Depends on |
 |---|---|---|---|
 | **D0** | Normative JPEG review closed: D-145, `PROTOCOL.md` §4.6.4 | no | — (done) |
-| **D1** | Baseline of the current implementation: functional validation of the production browsing server with the 0.4 client (navigation, images, placeholders, reports and reconnect, PAL8 presentation by decoded-buffer hashes), and minimal useful instrumentation (decode time and maximum synchronous decode per paint, receive bytes and time, a probe that captures decoding paints; buffered, log-only) | no | — |
-| **D2** | Eliminate redundant PAL8 colour mapping (§2) | no (exact) | D1 baseline |
+| **D1** | Baseline of the current implementation: functional validation of the production browsing server with the 0.4 client (navigation, images, placeholders, reports and reconnect, PAL8 presentation by decoded-buffer hashes), and minimal useful instrumentation (decode time and maximum synchronous decode per paint, receive bytes and time, a probe that captures decoding paints; buffered, log-only) | no | — (accepted; editorial corrections done) |
+| **D2** | Eliminate redundant PAL8 colour mapping (§2) | no (exact) | D1 baseline (implemented & measured on P233, awaiting review; `docs/d/D2-PAL8-MAPPING.md`) |
 | **D3** | libjpeg-turbo, direct and scalar, as a build-time alternative to IJG 9f (§3) | yes (new configuration) | D0, D1; dependency approval |
 | **D4** | libjpeg-turbo MMX: CPU detection and dispatch, ISA verification (§4), compatibility validation | possibly | D3 |
 | **D5** | Compare decoder configurations: library, IDCT, upsampling, output format; fidelity, speed, memory | yes | D3, D4 |
@@ -109,6 +118,26 @@ applied to the persistent table), so no decoded pixel changes.
 - Pixel output stays exact.
 - W_max stays unchanged until measurements justify a revision.
 
+**Status (implemented and measured on P233, awaiting review; `docs/d/D2-PAL8-MAPPING.md`).**
+Selected strategy (`SW_PAL8_MAP_AUTO`):
+- **Build-time precomputed 32 KiB LUT** for the fixed stand-in palette, selected only on an exact
+  768-byte match (0 B heap, 0 B workspace, 0.034 ms init [hw]).
+- **Persistent lazy 36 KiB table** (32 KiB table + 4 KiB bitset) for machine-dependent palettes
+  (e.g. Windows 98 system halftone palette): allocated on first PAL8 JPEG decode, freed at
+  `sw_session_release`, with 36,872 B explicitly charged in `caps_meta_bytes` only for PAL8+JPEG
+  sessions (never in `W`). Complete per-session construction was rejected as default because its
+  1,854 ms upfront init on the P233 degrades first-decode responsiveness.
+- **Measured P233 [hw] results** (exact pixel output and tie-breaking preserved, 0 CRC mismatches;
+  `W_max` unchanged at 384 KiB):
+  - Controlled 6-decode session (`PAL8_D2.EXE`): baseline 6,584 ms → build-time static LUT 1,393 ms
+    (4.7× faster; 600×450 1,339 ms → 312 ms), persistent lazy (halftone) 2,644 ms (2.5× faster; cold
+    2nd image 1,373 ms → 439 ms, warm repeat 1,318 ms → 345 ms), complete per-session (halftone)
+    3,256 ms (1,854 ms init). Workspace `W` peak dropped 85,984 B → 49,112 B (−36,872 B).
+  - End-to-end `D1.TXT` (real 8 bpp halftone identity palette): total JPEG 4,944 ms → 4,070 ms;
+    `d1b` `image 6` 2,277 ms → 1,386 ms (−891 ms); longest paint 2,307 ms → 1,417 ms; `W` peak
+    85,992 B → 49,112 B; 8/8 CRCs equal. `D1T.TXT`: exit 0, verified
+    `"decode failed or copy not allocated"` log fix.
+
 ## 3. libjpeg-turbo integration (D3) and evaluation
 
 - **Build-time alternative.** IJG 9f and libjpeg-turbo stay separate configurations behind
@@ -173,8 +202,10 @@ proof on a real 486 (`docs/clients/win32.md`, "Instruction-set check"). Items 3�
 
 ## 5. Open questions
 
-1. PAL8: complete or lazy table (from the measured full-fill cost); stand-in table at build time;
-   W_max adjustment.
+1. PAL8: **resolved in D2** (`docs/d/D2-PAL8-MAPPING.md`). Selected `SW_PAL8_MAP_AUTO`:
+   build-time 32 KiB LUT on exact 768-byte stand-in match, else persistent lazy 36 KiB table
+   (36,872 B in `caps_meta_bytes` for PAL8+JPEG sessions); complete per-session rejected as default
+   (1,854 ms upfront init on P233); `W_max` unchanged at 384 KiB.
 2. libjpeg-turbo: version to pin and the build route under OpenWatcom (its CMake build is not
    usable as is; a hand-written source list as for 9f); handling of `color_transform`.
 3. ISA: item 1 (allow-list) and the address attribution of item 2 are done (2026-12-11,
@@ -183,7 +214,11 @@ proof on a real 486 (`docs/clients/win32.md`, "Instruction-set check"). Items 3�
    about 0.4 KiB of counters and a 1 KiB CRC table; a summary of about 3.8 KB per run; at most
    200 CRC lines.
 5. Open points from `docs/d/D1-BASELINE.md` §4:
-   - Input for D2/D3: the same 600x450 JPEG decoded in 1.35 s or 2.27 s (item 1), repeatable and
-     not explained; to be measured before conclusions are drawn from single decode times.
-   - For review: the browsing server left out an image straddling the bottom edge of the viewport
-     in an earlier layout of a test page (item 5); not investigated.
+   - Updated in D2 (`docs/d/D2-PAL8-MAPPING.md` §4): in isolated `PAL8_D2.EXE` on the P233,
+     `d1_seed5` decoded in 1,313–1,318 ms (±3 ms, fresh or +640 KiB heap) with no 2.27 s anomaly;
+     in end-to-end `D1.TXT`, `d1b` `image 6` dropped from 2,277 ms to 1,386 ms (−891 ms) and
+     longest paint from 2,307 ms to 1,417 ms under persistent lazy mapping, showing the ~920–935 ms
+     excess in session 1 is additive and independent of PAL8 colour mapping.
+   - Resolved on host in D-146 (`851e262`, accepted 2026-12-11): the half-page capture guard now
+     preserves `<img>` requests as `UNAVAILABLE` (or `TOO_LARGE` when no room) placeholders;
+     physical Win32 rendering of that correction remains unverified.
