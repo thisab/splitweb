@@ -58,8 +58,8 @@ below are kept separate on purpose.
 | Category | What | Evidence |
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
-| **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) done, awaiting review; the browsing server has not been run with the 0.4 client on hardware |
-| **3. Not yet done** | C2i and later phases; the JPEG fidelity normative review (separate checkpoint after C2h, before any release decision); checkpoint D (report queue under backpressure, reconnection, PING during long decodes, heap and GDI measurements, responsiveness); Windows 95, 486 and low-memory validation | Not started; nothing is in a binary release |
+| **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has not been run with the 0.4 client on hardware |
+| **3. Not yet done** | C2i and later phases; the JPEG fidelity normative review (in progress: proposal awaiting decision, `docs/d/D-JPEG-FIDELITY-REVIEW.md`; separate checkpoint before any release decision); checkpoint D (report queue under backpressure, reconnection, PING during long decodes, heap and GDI measurements, responsiveness); Windows 95, 486 and low-memory validation | Not started; nothing is in a binary release |
 | **4. Future directions** | Normative JPEG fidelity criteria (the g6 criteria are provisional), incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
@@ -258,8 +258,10 @@ real-photograph study. Checkpoint C2b has its own record in
   Pillow's bundled libjpeg-turbo and DEFLATE through zlib. See
   [`docs/c2/C2G-SERVER-MIGRATION.md`](docs/c2/C2G-SERVER-MIGRATION.md).
 - C2h ([`docs/c2/C2H-PLAN.md`](docs/c2/C2H-PLAN.md)), placeholder diagnostics and tests of
-  every placeholder reason, is done (2026-12-11, host-only) and awaits review. Not started:
-  the JPEG fidelity normative review (separate checkpoint before any release decision),
+  every placeholder reason, is complete and accepted (2026-12-11, host-only). In progress:
+  the JPEG fidelity normative review (proposal awaiting decision,
+  [`docs/d/D-JPEG-FIDELITY-REVIEW.md`](docs/d/D-JPEG-FIDELITY-REVIEW.md); `PROTOCOL.md` §4.6.4
+  unchanged). Not started:
   further differential tests and fuzzing (C2i), integration regression (C2j), a final security review (C2k), then
   checkpoints D (integration and physical test preparation) and E (physical validation,
   package and release).
@@ -402,7 +404,7 @@ compiler emitted; it is not a test on a 486.
 | [`docs/SECURITY.md`](docs/SECURITY.md) | deployment model and transport security |
 | [`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md) | accepted Pentium MMX 233 decoder benchmark |
 | [`docs/d/D-UPSTREAM-REUSE.md`](docs/d/D-UPSTREAM-REUSE.md) | open-source reuse research (libjpeg-turbo), floating-point audit |
-| [`docs/c2/C2H-PLAN.md`](docs/c2/C2H-PLAN.md) | next phase plan (planned, not authorized) |
+| [`docs/c2/C2H-PLAN.md`](docs/c2/C2H-PLAN.md) | plan and record of C2h (complete, accepted 2026-12-11) |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | measurements and physical test results |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | milestones, status and what comes next |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | design decisions and their rationale |

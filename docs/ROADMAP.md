@@ -806,8 +806,9 @@ JPEG study, `IMAGES.md` §11): plan accepted 2026-12-10 (`docs/c2/C2G-SERVER-MIG
 g1–g5 accepted; g6 (JPEG fidelity study on photographs, `docs/c2/C2G-JPEG-STUDY.md`) run on the
 host 2026-12-11, accepted (criteria provisional); g7 (documentation and status, including the
 editorial id-reuse correction U4) done 2026-12-11; C2g is complete and accepted. C2h (placeholder
-diagnostics and tests, D-143, D-144) done 2026-12-11, awaiting review. A separate "JPEG fidelity
-normative review" checkpoint follows C2h, before any release decision (not started; `PROTOCOL.md`
+diagnostics and tests, D-143, D-144) complete and accepted 2026-12-11. A separate "JPEG fidelity
+normative review" checkpoint follows C2h, before any release decision (in progress: a proposal
+in `docs/d/D-JPEG-FIDELITY-REVIEW.md` awaits decision; `PROTOCOL.md`
 §4.6.4 and the g6 criteria stay provisional until then). The production client target is Win32 (Windows 95/98, 32-bit flat, 486/387); 16-bit builds are
 historical portability evidence, not a supported target, and a DOS client would be a separate
 line of work with no commitments made now. All components implement 0.4 (`PROTOCOL.md`, "0.4
@@ -859,6 +860,9 @@ Principles in D-120 and D-121; the wire format is specified at this checkpoint, 
   tolerances are documented.
 
 ### D: integration, host validation and preparation of physical tests
+
+Readiness and a proposed staged order (proposal; D is not authorized): `docs/d/D-READINESS.md`.
+JPEG fidelity review proposal: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 Integration across the specification, libsplitweb, the Python reference, the synthetic and
 browsing servers, the Win32 client, the vectors, and the differential and diagnostic tools.

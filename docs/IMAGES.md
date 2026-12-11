@@ -460,7 +460,7 @@ finds a real conflict stops and reports it, and does not redesign.
 | C2e | Image store: L2 blocks, the L1 least-recently-used cache with pins, the released-bytes retry rule, sticky FAILED, U/L/W accounting, the transition steps of §4.4; a host paint harness | no double decode per paint; deterministic selection; eviction order; failure injected at every allocation; all accounts back to 0; no pins outside a paint | Medium |
 | C2f | Win32: budget computation (§4.1–§4.2), automatic profile, overrides, pre-pass and release path, placeholder text and repetition, swap guard, the "Insufficient memory" status, counters and test commands (`imgstat`, forced failures) | `make check`; scripted fixture runs | Medium (placeholder drawing Low) |
 | C2g | Server: codec choice and pressure rule (§11), quality steps, top-down planner under U ≤ A − max(R, D) including transitions, IMAGE_PLACEHOLDER, DECODE_FAILED memory, per-image records; synthetic server | server unit tests; synthetic checker | Medium |
-| C2h | Placeholders in refclient and diagnostics: done 2026-12-11 (h1 to h5), awaits review (`docs/c2/C2H-PLAN.md`) | diagnostics snapshots; session-level tests of every placeholder reason; violation tests | Low |
+| C2h | Placeholders in refclient and diagnostics: complete and accepted 2026-12-11 (h1 to h5) (`docs/c2/C2H-PLAN.md`) | diagnostics snapshots; session-level tests of every placeholder reason; violation tests | Low |
 | C2i | Differential tests (refclient against libsplitweb on vectors and generated streams); fuzzing of the REGISTER and completion paths and both adapters under sanitizers (clang libFuzzer), with a fixed recorded budget | no crash, leak or accounting drift | Medium |
 | C2j | Host integration and regression on existing workloads (navigation, scroll, downloads, masks, palette); the measurements below; BENCHMARKS entry | the criteria below | Medium; documentation Low |
 | C2k | Final independent review of protocol parsing, decompression, resource lifetimes and memory safety | review notes, fixes as separate commits | **High** |
@@ -506,10 +506,11 @@ JPEG decoding to PAL8 at 8 bpp (§17, PAL8 pixels on screen **not verified**: no
 and the controlled decoder benchmark (192 cases, outputs identical to the host reference;
 `docs/d/D-DECODER-BENCHMARK.md`). Not validated physically: the 0.4 browsing server with
 real websites (host-tested only), Windows 95, any 486, low-memory machines, the Pentium III
-with 0.4, and the items of checkpoint D. C2h (stages h1 to h5; D-143, D-144) is done (2026-12-11) and
-awaits review; it is host-only, with no hardware run. The JPEG fidelity normative review is a
-separate checkpoint after C2h and before any release decision: not started; `PROTOCOL.md`
-§4.6.4 and the g6 criteria stay provisional until then. C2i onwards and checkpoint D: not started.
+with 0.4, and the items of checkpoint D. C2h (stages h1 to h5; D-143, D-144) is complete and
+accepted (2026-12-11); it is host-only, with no hardware run. The JPEG fidelity normative review is a
+separate checkpoint after C2h and before any release decision: in progress (proposal in
+`docs/d/D-JPEG-FIDELITY-REVIEW.md` awaiting decision); `PROTOCOL.md`
+§4.6.4 (unchanged) and the g6 criteria stay provisional until then. C2i onwards and checkpoint D: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at

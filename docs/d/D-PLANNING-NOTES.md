@@ -347,6 +347,9 @@ Candidates (each needs its own authorization; none is approved for implementatio
    DOS for earlier hardware, possibly over a serial transport. They would reuse libsplitweb
    (already C89 and portable) and the protocol; no commitment (D-139).
 
+Proposed order of checkpoint D (proposal, not authorized): `docs/d/D-READINESS.md`. JPEG fidelity
+review proposal: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
+
 ## 7. Outstanding validation
 
 - PAL8 physical pixel fidelity (§5).

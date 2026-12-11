@@ -1,6 +1,6 @@
 # C2h: readiness assessment and proposed stages (planning, 2026-12-11)
 
-Status: **C2h h1 to h5 done 2026-12-11; awaiting review.** h1 gap inventory (§7), h2
+Status: **C2h h1 to h5 done and accepted 2026-12-11; C2h complete.** h1 gap inventory (§7), h2
 pre-`HELLO_ACK` termination (§8), h3 placeholder diagnostics (§9), h4 placeholder coverage (§10),
 h5 closure (§11). Not a release authorization. Inputs: the C2 phase table (`docs/IMAGES.md` §10),
 the C2g plan and records (`docs/c2/C2G-SERVER-MIGRATION.md`), D-137, the g6 study, the revised
@@ -201,8 +201,8 @@ code changed.
 
 ## 11. h5: closure (2026-12-11)
 
-C2h is complete pending review. Status documents updated (`docs/IMAGES.md` §10, ROADMAP,
+C2h is complete (accepted 2026-12-11). Status documents updated (`docs/IMAGES.md` §10, ROADMAP,
 README). **JPEG fidelity normative review** (U2, D-141, D-144) is a separate checkpoint after C2h
-and before any release decision; it is not started, and `PROTOCOL.md` §4.6.4 and its regression
+and before any release decision (proposal: `docs/d/D-JPEG-FIDELITY-REVIEW.md`), and `PROTOCOL.md` §4.6.4 and its regression
 tests stay as they are until then. C2h closure is not a release authorization.
 
