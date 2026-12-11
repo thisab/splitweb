@@ -1,6 +1,7 @@
 /* Host test of uitext.c: make hosttest (any C89 compiler). */
 #include <stdio.h>
 #include <string.h>
+#include "splitweb.h"       /* SW_FEATURE_BIT, SW_FEAT_* */
 #include "uitext.h"
 
 static int fails, runs;
@@ -82,14 +83,27 @@ int main(void)
     check(!strcmp(ui_indicator(1), "Unencrypted connection"), "indicator in plaintext network mode");
     check(!strcmp(ui_indicator(0), ""), "no indicator otherwise");
 
-    /* P9: feature lists */
+    /* P9: feature lists. The masks are the library's (SW_FEATURE_BIT: feature
+       N at bit N - 1); each feature alone, then the combinations logged on
+       the P233 (0x3c6 RAW only, 0xfc6 with both codecs; D-138) */
+    {
+        static const char *const want[] = {
+            0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT",
+            "6", "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP", "IMAGE_DEFLATE", "IMAGE_JPEG"
+        };
+        unsigned id;
+        for (id = 1; id <= SW_FEAT_LAST; id++)
+            features_are(160, SW_FEATURE_BIT(id), want[id]);
+    }
+    check(SW_FEATURE_BIT(SW_FEAT_SEMANTIC_TEXT) == 0x1 && SW_FEATURE_BIT(SW_FEAT_MASKS) == 0x100
+          && SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG) == 0x800, "feature N is bit N - 1");
     features_are(160, 0, "none");
-    features_are(160, (1UL << 2) | (1UL << 3) | (1UL << 7) | (1UL << 8),
-                 "STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION");
-    features_are(160, (1UL << 9) | (1UL << 10), "MASKS, MASKS_2BPP");
-    features_are(160, (1UL << 6) | (1UL << 11) | (1UL << 31), "6, 11, 31");
-    features_are(24, (1UL << 2) | (1UL << 3), "STICKY_LAYERS, ...");
-    features_are(16, 1UL << 4, "...");
+    features_are(160, 0x3c6, "STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION, MASKS, MASKS_2BPP");
+    features_are(160, 0xfc6, "STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION, MASKS, MASKS_2BPP, "
+                             "IMAGE_DEFLATE, IMAGE_JPEG");
+    features_are(160, (1UL << 12) | (1UL << 15) | (1UL << 31), "13, 16, 32");
+    features_are(24, 0x6, "STICKY_LAYERS, ...");
+    features_are(16, SW_FEATURE_BIT(SW_FEAT_IMPLICIT_ADVANCES), "...");
 
     printf("uitext: %d checks, %d failures\n", runs, fails);
     return fails != 0;

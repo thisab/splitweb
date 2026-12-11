@@ -30,9 +30,10 @@ void ui_title(char *out, int mode, const char *name, const char *app, const char
    in network mode with the development plaintext transport. */
 const char *ui_indicator(int net_plaintext);
 
-/* The names of the feature ids set in BITS (bit N = feature N), separated by
-   ", ", or "none"; unknown ids as numbers. OUT holds CAP bytes (>= 16);
-   a list that does not fit ends in "...". */
+/* The names of the features set in BITS, a feature mask as the library keeps
+   it (SW_FEATURE_BIT: bit N - 1 = feature N), separated by ", ", or "none";
+   reserved and unknown feature numbers as numbers. OUT holds CAP bytes
+   (>= 16); a list that does not fit ends in "...". */
 void ui_features(char *out, unsigned cap, unsigned long bits);
 
 #endif

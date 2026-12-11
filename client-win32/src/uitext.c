@@ -58,9 +58,10 @@ const char *ui_indicator(int net_plaintext)
     return net_plaintext ? "Unencrypted connection" : "";
 }
 
+/* by feature number (PROTOCOL.md 5.4; 6 is reserved) */
 static const char *const feat_name[] = {
     0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT",
-    0, "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP"
+    0, "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP", "IMAGE_DEFLATE", "IMAGE_JPEG"
 };
 
 void ui_features(char *out, unsigned cap, unsigned long bits)
@@ -70,15 +71,15 @@ void ui_features(char *out, unsigned cap, unsigned long bits)
     out[0] = 0;
     for (i = 0; i < 32; i++) {
         const char *n;
-        unsigned need;
+        unsigned need, id = i + 1;     /* bit i is feature i + 1 (SW_FEATURE_BIT) */
         if (!(bits & (1UL << i)))
             continue;
-        n = i < sizeof(feat_name) / sizeof(feat_name[0]) ? feat_name[i] : 0;
+        n = id < sizeof(feat_name) / sizeof(feat_name[0]) ? feat_name[id] : 0;
         if (!n) {
-            num[0] = (char)('0' + i / 10);
-            num[1] = (char)('0' + i % 10);
+            num[0] = (char)('0' + id / 10);
+            num[1] = (char)('0' + id % 10);
             num[2] = 0;
-            n = i < 10 ? num + 1 : num;
+            n = id < 10 ? num + 1 : num;
         }
         need = (at ? 2u : 0u) + (unsigned)strlen(n);
         if (at + need + 4 >= cap) {     /* room for "..." */

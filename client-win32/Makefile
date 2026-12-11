@@ -136,7 +136,7 @@ hosttest: $(B)/host/tp.a
 	$(B)/test_dlname
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror -Isrc -o $(B)/test_cfgcheck src/cfgcheck.c tests/test_cfgcheck.c
 	$(B)/test_cfgcheck
-	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -o $(B)/test_uitext src/uitext.c tests/test_uitext.c
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -o $(B)/test_uitext src/uitext.c tests/test_uitext.c
 	$(B)/test_uitext
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -o $(B)/test_palcore src/palcore.c tests/test_palcore.c
 	$(B)/test_palcore
