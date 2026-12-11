@@ -26,8 +26,8 @@ decodes to something outside the list, is reported for review (never passed sile
 Limits. Decoding is a linear sweep by objdump, which is trusted. Data that is neither a
 recognised jump table nor text is decoded as code; it can absorb the first bytes of the code
 that follows it (for example a stray "push imm32" byte), so an instruction right after such data
-may be decoded wrongly. Such data appears only in the OpenWatcom run-time library today and is
-reported as "ambiguous" where it decodes to instructions a Win32 program does not execute.
+may be decoded wrongly. The Win32 check requires each ambiguous decoding to match a reviewed
+OpenWatcom archive member, segment offset, mnemonic and bytes.
 
 Requires GNU objdump (Intel syntax).
 """
@@ -67,8 +67,8 @@ fucompp fwait fxam fxch fxtract fyl2x fyl2xp1
 
 ALLOWED = I486 | X387
 
-# on the list, but not executed by a Win32 application (I/O, system, segment loads, BCD,
-# breakpoints): reported as "ambiguous" (most likely data decoded as code), not a failure
+# On the list, but warrant review in a Win32 application. The runtime uses some of these
+# (e.g. VERR in longjmp), and the linear sweep also decodes data as some of them.
 UNUSUAL = set("""
 arpl in out ins insb insw insd outs outsb outsw outsd bound into hlt cli sti lgdt lidt lldt ltr
 lmsw clts invd invlpg wbinvd sgdt sidt sldt smsw str verr verw lar lsl iret iretd iretw aaa aas
@@ -197,7 +197,7 @@ def data_regions(image, ranges, lines):
 def check(path, ranges, image, binary=False):
     """Decodes the code ranges, leaves out the data regions and classifies every instruction.
     Returns {"counts": {mnemonic: n}, "problems": [(address, kind, mnemonic, text)],
-    "ambiguous": [(address, mnemonic)], "data": [(start, end, kind)]}."""
+    "ambiguous": [(address, mnemonic, bytes)], "data": [(start, end, kind)]}."""
     first = []
     for s, e in ranges:
         first += objdump(path, s, e, binary)
@@ -220,33 +220,57 @@ def check(path, ranges, image, binary=False):
             if kind == "ok":
                 counts[mn] = counts.get(mn, 0) + 1
                 if mn in UNUSUAL:
-                    ambiguous.append((addr, mn))
+                    ambiguous.append((addr, mn, raw))
             else:
                 problems.append((addr, kind, mn, text))
     return {"counts": counts, "problems": problems, "ambiguous": ambiguous, "data": data}
 
 
 def map_code(map_path):
-    """CODE segment ranges and the symbol table [(address, name, module)] of an OpenWatcom
-    linker map."""
-    ranges, syms, module = [], [], None
+    """CODE ranges, code symbols and member contributions from a verbose OpenWatcom map."""
+    ranges, syms, contributions = [], [], []
+    owners, module, verbose = {}, None, False
     seg = re.compile(r"^(\S(?:.*\S)?)\s+CODE\s+\S+\s+([0-9a-f]{8})\s+([0-9a-f]{8})\s*$")
-    for ln in open(map_path, encoding="latin-1"):
-        m = seg.match(ln.rstrip("\n"))
+    with open(map_path, encoding="latin-1") as f:
+        lines = f.read().splitlines()
+    for ln in lines:
+        if "|   Module Segments   |" in ln:
+            verbose, module = True, None
+        if verbose:
+            m = re.fullmatch(r"\s*([0-9a-f]{8})\s+!\s+([0-9a-f]{8})\s*", ln[53:])
+            if m:
+                module = ln[:16].strip() or module
+                start, size = (int(v, 16) for v in m.groups())
+                if size and ln[38:53].strip() == "CODE":
+                    candidates = owners.get(module, ())
+                    archive = next(iter(candidates)) if len(candidates) == 1 else None
+                    contributions.append((start, start + size, archive, module, ln[16:38].strip()))
+            continue
+        m = seg.fullmatch(ln)
         if m:
             a, n = int(m.group(2), 16), int(m.group(3), 16)
             if n:
                 ranges.append((a, a + n))
             continue
-        m = re.match(r"Module: (\S+)", ln)
+        m = re.fullmatch(r"Module: (.+)\(([^()]+)\)", ln)
         if m:
-            module = m.group(1).split("(")[-1].rstrip(")")
+            file, module = m.groups()
+            archive = file.replace("\\", "/").rsplit("/", 1)[-1]
+            owners.setdefault(module, set()).add(archive)
             continue
         m = re.match(r"([0-9a-f]{8})[*+ ]\s+(\S+)\s*$", ln)
         if m and module:
             syms.append((int(m.group(1), 16), m.group(2), module))
-    syms.sort()
-    return sorted(ranges), syms
+    if not ranges or not contributions:
+        raise ValueError("a verbose OpenWatcom map with CODE segments is required")
+    return sorted(ranges), sorted(s for s in syms if _in(ranges, s[0])), contributions
+
+
+def ambiguity_site(addr, mnemonic, raw, contributions):
+    matches = [(archive, module, segment, addr - start, mnemonic, raw.hex())
+               for start, end, archive, module, segment in contributions
+               if start <= addr and addr + len(raw) <= end]
+    return matches[0] if len(matches) == 1 else None
 
 
 def symbol_at(syms, a):

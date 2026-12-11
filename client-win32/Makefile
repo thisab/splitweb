@@ -62,7 +62,7 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 all: $(B)/SPLITWEB.EXE
 
 $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/uitext.h src/pal.h src/palcore.h \
-                   src/imgmem.h src/caps.h src/prepass.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) $(LIBDIR)/include/splitweb.h
+                   src/imgmem.h src/caps.h src/prepass.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) $(LIBDIR)/include/splitweb.h Makefile
 	mkdir -p $(B)/obj
 	for f in $(ZSRC); do \
 	    $(OWINC) wcc386 $(TPFL) -fo=$(B)/obj/$$f.obj $(TP)/zlib/$$f.c || exit 1; \
@@ -76,7 +76,7 @@ $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/
 	for f in $(APPSRC); do \
 	    $(OWINC) wcc386 $(APPFL) -fo=$(B)/obj/$$f.obj src/$$f.c || exit 1; \
 	done
-	cd $(B)/obj && wlink option quiet system win95 option map=../splitweb.map \
+	cd $(B)/obj && wlink option quiet system win95 option verbose option map=../splitweb.map \
 	    name ../SPLITWEB.EXE file { $(addsuffix .obj,$(ZSRC) $(JSRC) $(LIBSRC) $(APPSRC)) }
 
 fixtures:

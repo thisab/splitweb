@@ -104,7 +104,7 @@ class AllowList(unittest.TestCase):
     def test_unusual_reported_as_ambiguous(self):
         r = run(b"\xe4\x60" + RET)              # in al,0x60
         self.assertEqual(r["problems"], [])
-        self.assertEqual([m for _, m in r["ambiguous"]], ["in"])
+        self.assertEqual(r["ambiguous"], [(0, "in", b"\xe4\x60")])
 
 
 class DataInCode(unittest.TestCase):
@@ -144,6 +144,21 @@ class DataInCode(unittest.TestCase):
         r = run(code)
         self.assertEqual([d for d in r["data"] if d[2] == "jump table"], [])
         self.assertTrue(r["problems"])
+
+
+class RuntimeLocations(unittest.TestCase):
+    def test_ambiguous_site_requires_exact_location_and_bytes(self):
+        reviewed = {("clib3r.lib", "setjmp", "_TEXT", 2, "verr", "0f00e2")}
+        for start in (0x1000, 0x3000):
+            segments = [(start, start + 16, "clib3r.lib", "setjmp", "_TEXT"),
+                        (start + 16, start + 32, "caller.obj", "caller.obj", "_TEXT")]
+            verr = bytes.fromhex("0f00e2")
+            self.assertIn(isa486.ambiguity_site(start + 2, "verr", verr, segments), reviewed)
+            self.assertNotIn(isa486.ambiguity_site(start + 3, "verr", verr, segments), reviewed)
+            self.assertNotIn(isa486.ambiguity_site(start + 18, "verr", verr, segments), reviewed)
+            self.assertNotIn(isa486.ambiguity_site(start + 2, "verr", bytes.fromhex("0f00e3"),
+                                                 segments), reviewed)
+            self.assertIsNone(isa486.ambiguity_site(start + 14, "verr", verr, segments))
 
 
 if __name__ == "__main__":

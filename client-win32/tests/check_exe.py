@@ -12,7 +12,8 @@ Usage: python3 check_exe.py SPLITWEB.EXE [--map SPLITWEB.MAP]
    structural rules that cannot hide a later instruction (see isa486.py). Every other
    decoded instruction must be on the list, with 486/387 registers only; later
    instructions, unknown mnemonics, undecodable bytes and stray prefixes fail and are
-   reported with their address and symbol. Limits: MMX regions, CPU dispatch and EMMS are
+   reported with their address and symbol. Ambiguous 486 instructions must independently
+   match a reviewed OpenWatcom archive member, offset and byte sequence. MMX regions, CPU dispatch and EMMS are
    not handled (checkpoint D4); objdump's decoding is trusted; data in code that is neither
    a recognised jump table nor text is decoded and reported if it leaves the list.
 
@@ -28,6 +29,18 @@ import struct
 import sys
 
 import isa486
+
+
+def reviewed_ambiguities():
+    """Reviewed sites from the pinned OpenWatcom runtime (D-132)."""
+    reviewed = set()
+    with open(os.path.join(os.path.dirname(__file__), "watcom_isa_ambiguities.txt"), encoding="ascii") as f:
+        for line in f:
+            entry = line.split("#", 1)[0].split()
+            if entry:
+                archive, member, segment, offset, mnemonic, raw = entry
+                reviewed.add((archive, member, segment, int(offset, 16), mnemonic, raw))
+    return reviewed
 
 NOTICES = {
     "runtime copyright": b"Open Watcom C/C++32 Run-Time system. Copyright (c) Open Watcom "
@@ -229,9 +242,14 @@ def main():
         print(f"FAIL: linker map {map_path} not found: the code segments are unknown")
         ok = False
     else:
-        ranges, syms = isa486.map_code(map_path)
+        try:
+            ranges, syms, contributions = isa486.map_code(map_path)
+        except ValueError as exc:
+            raise SystemExit(f"FAIL: {exc}") from exc
         r = isa486.check(path, ranges, pe_image(path))
         n = sum(r["counts"].values())
+        if n == 0:
+            raise SystemExit("FAIL: the map selected no instructions in this executable")
         tables = [d for d in r["data"] if "jump" in d[2]]
         texts = [d for d in r["data"] if "text" in d[2]]
         print(f"instructions: {n} decoded in {len(ranges)} code segments "
@@ -246,16 +264,17 @@ def main():
         else:
             print("instructions: all on the 486/387 allow-list")
         if r["ambiguous"]:
-            by = {}
-            for addr, mn in r["ambiguous"]:
-                k = isa486.symbol_at(syms, addr).split("+")[0] + " " + \
-                    isa486.symbol_at(syms, addr).rsplit("(", 1)[-1].rstrip(")")
-                by.setdefault(k, {}).setdefault(mn, 0)
-                by[k][mn] += 1
-            print(f"ambiguous (486 instructions a Win32 program does not execute; most likely "
-                  f"data in code, not a failure): {len(r['ambiguous'])}")
-            for k in sorted(by):
-                print(f"  {k}: " + " ".join(f"{m} x{n}" for m, n in sorted(by[k].items())))
+            reviewed = reviewed_ambiguities()
+            matched = 0
+            for addr, mnemonic, raw in r["ambiguous"]:
+                site = isa486.ambiguity_site(addr, mnemonic, raw, contributions)
+                if site in reviewed:
+                    matched += 1
+                else:
+                    ok = False
+                    print(f"FAIL: unreviewed ambiguous instruction {addr:#010x} {mnemonic} {raw.hex()} "
+                          f"[{isa486.symbol_at(syms, addr)}; {site}]")
+            print(f"ambiguous: {matched} of {len(r['ambiguous'])} match reviewed OpenWatcom locations")
     with open(path, "rb") as f:
         data = f.read()
     missing = [k for k, v in NOTICES.items() if v not in data]
