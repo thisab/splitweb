@@ -9,7 +9,10 @@ Usage:
 
 Actions: go:URL, back, resize:WxH, click:X,Y[,LAYER] (document coordinates, pixels;
 without LAYER, the layer of the last interactive region of the document shown that
-contains the point, as a client hit-tests; a point in no region is not sent),
+contains the point, edges rounded to device pixels as libsplitweb does; a point in no
+region is not sent. This is the client's hit test only for documents whose regions are
+in one layer: it does not apply the paint order of layers or the opaque records that hide
+lower regions (PROTOCOL.md 9.6; sw_hit_test)),
 ping:TOKEN, forward, reload, stop, wait:SECONDS (read what arrives
 meanwhile), report:CODE,SUBJECT (a non-fatal CLIENT_ERROR; SUBJECT a number, "last" for
 the highest image id registered so far, "drawnN" for the image of the Nth DRAW_IMAGE of
@@ -18,7 +21,9 @@ waits for nothing),
 and dl:URL[,MODE] which navigates to a download address and answers the offer:
 MODE accept (default; credit after every frame, as for data written), reject, ignore
 (leave the offer unanswered), cancel@N
-(cancel after N bytes), or stall@N (stop granting credit after N bytes, then cancel).
+(cancel after N bytes), stall@N (stop granting credit after N bytes, then cancel), or
+hold@N (stop granting credit after N bytes and keep the download open, as a client whose
+writes lag; dlcancel ends it).
 After go, back, forward, reload, resize and click the client waits for END_DOCUMENT,
 ERROR or a SCROLL_TO FRAGMENT (the answer to a fragment of the document shown, when
 SCROLL_POSITION is enabled; --no-scroll does not offer it); after dl for DOWNLOAD_END or
@@ -26,7 +31,9 @@ ERROR. Each SCROLL_TO is printed with what the reference says about it and the p
 a client of the declared viewport scrolls to (clamped, device pixels). stop waits for nothing, and so does any action
 written with a leading "_" (_forward, for a message the server must ignore: follow it with
 ping or wait to see that nothing arrives). _dl starts a download without waiting for its
-end, so that documents can be requested while it runs; dlend then waits for that end.
+end, so that documents can be requested while it runs; dlend then waits for that end
+(at once if it has already ended), and dlcancel cancels it as the user does (reason USER)
+and waits for its end (nothing is sent if no download is running; _dlcancel does not wait).
 
 The client sends its preamble (protocol 0.4) and HELLO at once, without waiting for the
 server's preamble (PROTOCOL.md 6.4). A refusal (status 1 or 2) is printed with its reason
@@ -228,7 +235,7 @@ def main():
                                               "reserved": 0}))
                     dl["state"] = "cancelling"
                     return
-                if dl["mode"] == "stall":
+                if dl["mode"] in ("stall", "hold"):
                     return                   # no more credit: the server must stop
             grant(i, n)                      # as a client does once the bytes are written
             s.sendall(P.encode_frame({"op": P.DOWNLOAD_CREDIT, "download_id": i, "credit": n}))
@@ -240,6 +247,8 @@ def main():
               f"CRC-32 {dl['crc']:08x}, {t:.1f} s{rate}" + (f": {m['message'].decode()}" if m["message"] else ""))
         if m["total"] != dl["received"]:
             problem(f"download {i}: total {m['total']}, {dl['received']} bytes received")
+        if dl.get("user_cancel") and m["status"] not in (0, 1):   # complete: crossed the cancel
+            problem(f"download {i}: cancelled by the user, ended with status {st}")
         if m["status"] == 0 and dl["size"] is not None and m["total"] != dl["size"]:
             problem(f"download {i}: complete at {m['total']} bytes, {dl['size']} announced")
         dl.clear()
@@ -285,6 +294,7 @@ def main():
                 images["drawn"].append(msg["image_id"])
             if op == P.BEGIN_DOCUMENT:
                 regions.clear()
+                images["drawn"] = []     # a document cut before its END leaves none behind
             if op == P.INTERACTIVE_REGION:
                 regions.append((msg["bounds"], msg["parent_id"]))
             if op == P.IMAGE_PLACEHOLDER:
@@ -344,9 +354,12 @@ def main():
             elif kind == "click":
                 v = [float(x) for x in arg.split(",")]
                 if len(v) < 3:
-                    px_, py_ = v[0] * 64, v[1] * 64
+                    px_, py_ = int(v[0]), int(v[1])     # the device pixel clicked
+                    # region edges rounded to device pixels as libsplitweb does
+                    # (sw_rect_device: floor((v + 32) / 64)), half-open
                     hits = [par for (bx, by, bw, bh), par in regions
-                            if bx <= px_ < bx + bw and by <= py_ < by + bh]
+                            if (bx + 32) >> 6 <= px_ < (bx + bw + 32) >> 6
+                            and (by + 32) >> 6 <= py_ < (by + bh + 32) >> 6]
                     if not hits:
                         print("  no link there: not sent")
                         continue
@@ -383,11 +396,28 @@ def main():
                     frames_until({P.DOWNLOAD_END, P.ERROR})
                 continue
             elif kind == "dlend":
-                frames_until({P.DOWNLOAD_END, P.ERROR})
+                if dl:
+                    frames_until({P.DOWNLOAD_END, P.ERROR})
+                else:
+                    print("  no download running")
+                continue
+            elif kind == "dlcancel":
+                if dl.get("state") != "active":
+                    print("  no download running: not sent")
+                    continue
+                print(f"  cancelling download {dl['id']} at {dl['received']} bytes")
+                s.sendall(P.encode_frame({"op": P.DOWNLOAD_CANCEL, "download_id": dl["id"],
+                                          "reason": 2, "reserved": 0}))
+                dl["state"] = "cancelling"
+                dl["user_cancel"] = True
+                if not nowait:
+                    frames_until({P.DOWNLOAD_END, P.ERROR})
                 continue
             elif kind == "report":
                 code, _, subj = arg.partition(",")
                 if subj.startswith("drawn"):
+                    if not subj[5:].isdigit():
+                        raise SystemExit(f"report subject {subj!r}: drawnN needs N >= 1")
                     k = int(subj[5:])
                     if not 1 <= k <= len(images["shown"]):
                         print(f"  not sent: the last document drew {len(images['shown'])} images")

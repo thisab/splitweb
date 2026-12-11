@@ -15,12 +15,21 @@ Two checks:
    pixel format and features of that profile's HELLO. check.py decodes the server's stream
    with refclient 0.4 and checks it, including the image rules of PROTOCOL.md 9.4, 9.10
    and 10.5. A replay passes when check.py reports no problem other than the expected ones
-   (the corrupt test image's DEFLATE failure; a document cut by test.invalid/drop) and
-   the server logs no internal error.
+   (the corrupt test image's DEFLATE failure; a document cut by test.invalid/drop), each
+   accepted only in a session that requested that page; no session ends early (the server
+   closing it, except for test.invalid/drop, or a 30 s silence); and the server logs no
+   session end other than the client closing or the drop page (no protocol error it
+   detected, no lost connection, no internal error).
 
 The translation keeps what reaches the server: addresses typed or followed, Back, Forward,
 Reload, Stop, resizes, clicks (window coordinates plus the scroll position the script set),
-downloads and their answers, waits, disconnections (each starts a new session). What the
+downloads and their answers, waits, disconnections (each starts a new session). A download
+the script leaves running (no wait after it) and later cancels from the download window
+(dlwin press while it runs, or dlwin close yes) is replayed in check.py's hold mode: credit
+stops after HOLD bytes, as when the client's writes lag, so the download is still open when
+the script's next documents are requested and when the cancel (DOWNLOAD_CANCEL, reason USER)
+is sent; check.py then requires its DOWNLOAD_END. Without this the outcome depended on
+whether the loopback transfer finished first. What the
 client does by itself is approximated: after a document of test.invalid/corrupt, a client
 that can hold a DEFLATE image reports DECODE_FAILED for it; after "imgfail N", the next
 document's first N drawn images are reported with DECODE_NO_MEMORY. Assertions about the
@@ -56,9 +65,16 @@ PLAN = {
     "NP": ["H64_8"],
 }
 NOT_REPLAYED = {"NE", "NX", "NB", "NK", "NK2", "N01", "NR", "NT", "NL"}
-EXPECTED = [re.compile(r"DEFLATE decoding fails"),
-            re.compile(r"truncated frame|stream ends inside a document")]
+# problems a session may report only when it requested the page that causes them
+EXPECTED = {"test.invalid/corrupt": re.compile(r"DEFLATE decoding fails"),
+            "test.invalid/drop": re.compile(r"truncated frame|stream ends inside a document|"
+                                            r"connection closed by the server")}
+# how check.py reports that the session ended early (not counted in its problems)
+ENDED = re.compile(r"^  (connection closed by the server|nothing received for 30 s)$")
+# the server's session ends that a replay may cause (session.py logs every end)
+SERVER_ENDS_OK = re.compile(r"closed: (connection closed by the client|test page: connection closed inside a document)$")
 NAV = {"back", "forward", "reload"}
+HOLD = 1000000
 
 
 def commands(test_c):
@@ -136,6 +152,19 @@ def segments(lines, deflate_room):
 
     words = [l.split() for l in lines if l.strip()]
     dl_mode = None
+
+    def user_cancel(w):
+        return w[0] == "dlwin" and w[1:] in (["press"], ["close", "yes"])
+
+    def cancelled_later(i):
+        """Whether the script cancels the download started at line i before another starts."""
+        for w in words[i + 1:]:
+            if user_cancel(w):
+                return True
+            if w[0] in ("disconnect", "quit") or (w[0] in ("type", "go") and "download.invalid" in w[1]):
+                return False
+        return False
+
     for i, w in enumerate(words):
         cmd, args = w[0], w[1:]
         nxt = words[i + 1][0] if i + 1 < len(words) else ""
@@ -153,6 +182,8 @@ def segments(lines, deflate_room):
                     acts.append("dlend")
                     dl_open = False
                 mode = dl_mode or "accept"
+                if not waits and mode == "accept" and cancelled_later(i):
+                    mode = f"hold@{HOLD}"
                 acts.append(f"{'' if waits else '_'}dl:{url},{mode}")
                 dl_open = dl_open or not waits
                 dl_mode = None
@@ -175,6 +206,9 @@ def segments(lines, deflate_room):
             if waits and failing:
                 acts += ["wait:1"] + [f"report:13,drawn{k}" for k in range(1, failing + 1)]
                 failing = 0
+        elif user_cancel(w) and dl_open:
+            acts.append("dlcancel")
+            dl_open = False
         elif cmd == "stop":
             acts.append("stop")
         elif cmd == "click" and len(args) >= 2:
@@ -216,8 +250,9 @@ def run_check(port, vp, opts, acts, log):
         return -1, [f"check.py timed out after 300 s; last line {out.strip().splitlines()[-1:]}"], {}, {}, 0
     log.write(r.stdout + r.stderr)
     m = re.search(r"(\d+) bytes, (\d+) frames, (\d+) problems", r.stdout)
-    probs = [l.strip() for l in r.stdout.splitlines() if l.startswith("   ")]
-    unexpected = [p for p in probs if not any(e.search(p) for e in EXPECTED)]
+    probs = [l.strip() for l in r.stdout.splitlines() if l.startswith("   ") or ENDED.match(l)]
+    allowed = [e for page, e in EXPECTED.items() if any(page in act for act in acts)]
+    unexpected = [p for p in probs if not any(e.search(p) for e in allowed)]
     if m is None:
         unexpected.append(f"check.py ended without a summary (exit {r.returncode}): "
                           f"{(r.stdout + r.stderr).strip().splitlines()[-1:]}")
@@ -291,6 +326,8 @@ def main():
     text = (keep / "server.log").read_text()
     for line in text.splitlines():
         if "Traceback" in line or "internal error" in line or "AssertionError" in line:
+            bad.append(f"server: {line.strip()}")
+        elif re.search(r"\] (closed: |connection lost: )", line) and not SERVER_ENDS_OK.search(line):
             bad.append(f"server: {line.strip()}")
     for b in bad[:40]:
         print("FAIL:", b)
