@@ -161,17 +161,21 @@ IMAGES.md §13) — and measure again.
   65 536-cell histogram [I]. Simplest candidates remain the persistent or precomputed 32 KiB table
   (D notes §6.4, items 1–2), which keep the output identical.
 - **Pixman** (pixel conversion, composition, blending, mask processing). [V, pixman.org]: MIT
-  licence; runs on Linux, BSDs, macOS and Windows. Not verified: its source could not be read
-  (the project's GitLab host answered automated requests with a bot challenge, which is not
-  bypassed; the mirror paths tried did not exist). Therefore unverified [?]: whether its x86 MMX
-  implementation runs on an **original Pentium MMX** — [I] from general knowledge, pixman enables
-  its MMX code only when the "MMX extensions" (the integer SSE subset, also AMD's MMXEXT: for
-  example `pshufw`, `pmulhuw`) are present, which the Pentium MMX lacks; if so, a Pentium MMX would
-  get only pixman's generic C paths. Also unverified: the build system (meson [I]), C dialect,
-  OpenWatcom, Windows 9x, and its indexed 8-bit formats (which [I] use a caller-supplied table
-  from 15-bit colour to index, close to our PAL8 table). To be checked from a pinned release
-  archive in a later authorized step; plain-MMX compatibility must be verified separately from
-  MMXEXT, SSE and later paths.
+  licence; runs on Linux, BSDs, macOS and Windows. The project's GitLab host answered automated
+  requests with a bot challenge, which is not bypassed.
+  **[V, source] (2026-12-11):** the `pixman/pixman-mmx.c` examined (the Fuchsia mirror of
+  upstream master, `fuchsia.googlesource.com/third_party/pixman`, branch `upstream/master`) uses
+  `PMULHUW`, `PSHUFW` and `PMOVMSKB`, which belong to the MMX extensions (the integer SSE subset,
+  also AMD's MMXEXT) and are not available on the original Pentium MMX. That MMX implementation
+  therefore requires extensions beyond original MMX; on a Pentium MMX only Pixman's generic C
+  paths would run. The finding applies to the source examined; it is not generalised to every
+  historical Pixman version.
+  Still unverified: the build system (meson [I]), C dialect, OpenWatcom, Windows 9x, and the
+  indexed 8-bit formats (which [I] use a caller-supplied table from 15-bit colour to index,
+  close to our PAL8 table).
+  **Priority:** lower than libjpeg-turbo for P1. Kept as a future candidate where measured
+  pixel-processing bottlenecks justify an investigation; no further upstream research is
+  authorized now.
 - Project-owned scalar code stays the reference for conversion and composition.
 
 ## 4a. Candidate matrix and redistribution obligations
@@ -185,7 +189,7 @@ Build portability (B) and algorithm portability on a Pentium MMX (A) are judged 
 | libjpeg-turbo | JPEG decode with MMX | 1: library behind `sw_jpeg.c`; 3: selected MMX modules only if 1 fails | ? (CMake 3.15+, NASM 2.13+, documented compilers MSVC/GCC/Clang; NASM `-fobj` OMF and `-fwin32` COFF outputs exist) | [V] MMX-only routines with `emms`, CPUID gated by EFLAGS ID, no CMOV test; [?] on real hardware | IJG licence for the libjpeg API library (same obligations as above: README unaltered in source distributions, changes documented, IJG acknowledgement in binary documentation); Modified BSD-3 for TurboJPEG API and build system (keep notice; no endorsement); zlib licence for the SIMD sources (keep notice in source; mark altered versions). Static linking: no additional obligation beyond the notices [I] |
 | zlib 1.3.2 (current) | DEFLATE | in use: vendored unchanged subset, pinned hash | [V] | [V] scalar | zlib licence: do not misrepresent origin; mark altered source versions; keep the notice in source distributions; acknowledgement in binaries appreciated, not required [V, LICENSE] |
 | libdeflate | DEFLATE, whole buffer | 1 if adopted | ? (C11-oriented: GCC 4.9+, Clang 3.9+, recent MSVC) | ? (run-time dispatch; generic path assumed [I]) | MIT: include the copyright and permission notice in all copies or substantial portions (source and binary documentation) [V, COPYING] |
-| Pixman | conversion, composition, masks | 1 if adopted | ? | ? (plain MMX vs MMXEXT unverified, see §4) | MIT [V, pixman.org]; per-file notices unverified (COPYING not read) |
+| Pixman | conversion, composition, masks | 1 if adopted; P1 priority below libjpeg-turbo | ? | [V, source] the examined MMX code needs MMX extensions (`PMULHUW`, `PSHUFW`, `PMOVMSKB`): generic C paths only (§4) | MIT [V, pixman.org]; per-file notices unverified (COPYING not read) |
 | libjpeg `jquant2.c` (in tree) | palette mapping | already linked, unused | [V] | [V] scalar | IJG, as libjpeg 9f |
 
 All candidates' licences are compatible with the project's policy and with keeping

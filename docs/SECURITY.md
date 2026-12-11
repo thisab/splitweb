@@ -163,13 +163,17 @@ checked against the official test vectors (§6.1).
 - It must be **enabled explicitly at both ends**:
   - on the server, by a command-line option that names the risk; it is not available
     from a configuration file default;
-  - on the client, by a build option plus a configuration setting.
+  - on the client, by the `transport=plaintext` setting in the `[network]` section of the INI
+    file or in Settings, Connection; there is no build option.
 
   Neither side ever falls back to it automatically. A secure client never connects to a
   plaintext server, and the reverse.
-- A server in plaintext mode binds to loopback unless an address is given explicitly, logs
-  a warning at start and on every connection, and does not load a user browser profile
-  with real accounts (a fresh profile per session).
+- A server in plaintext mode binds to loopback unless an address is given explicitly; its
+  start banner names the unencrypted channel, it warns when listening on all interfaces, and
+  it logs every connection with the peer address. It does not load a user browser profile: each
+  client session gets its own Chromium instance with a new temporary profile (Playwright
+  `launch` without a user data directory), closed when the session ends. Within one session
+  cookies and other site state persist across navigations.
 - History: milestone 2.5 used this mode on an isolated test network (an emulator's private
   network, or the LAN segment of the physical test machine while it was isolated), when it
   was still restricted to development (D-042, superseded in part by D-140 and D-142).

@@ -20,7 +20,7 @@ Labels: **[R]** existing requirement; **[U]** unresolved decision; **[N]** new i
   2. Refclient placeholder diagnostics (C2G plan U13, §10; C2F plan §0).
 - **What already exists.** Since C2a the refclient decodes `IMAGE_PLACEHOLDER`, checks its reason
   and destination, and notes the text a client draws (`refclient/splitweb/protocol.py`,
-  `obj_image_placeholder`); vectors 61, 73 and 80 contain placeholders. The phase row therefore
+  `obj_image_placeholder`); vectors 73 and 80 contain placeholders (vector 61, listed earlier, contains none: §7.2). The phase row therefore
   names work that is partly done; what "diagnostics" and "snapshot checks" must add is not
   written down. **[U1]**
 
@@ -64,7 +64,7 @@ Labels: **[R]** existing requirement; **[U]** unresolved decision; **[N]** new i
 
 | Stage | Content | Acceptance | Artifacts | Tests | Model / effort |
 |---|---|---|---|---|---|
-| h1 | Gap inventory, read-only: §9.10 rules, §6.4 refusal flow and the placeholder requirements of IMAGES.md against the refclient checker, `decode.py` output and vectors 61, 73, 80; list of missing checks and proposed diagnostics output; answers U1 and U4 as proposals | the user decides the C2h content list | a section added to this document | none (read-only) | Haiku repo-inspector for the inventory; Opus review, Low |
+| h1 | Gap inventory, read-only: §9.10 rules, §6.4 refusal flow and the placeholder requirements of IMAGES.md against the refclient checker, `decode.py` output and vectors 73, 80; list of missing checks and proposed diagnostics output; answers U1 and U4 as proposals | the user decides the C2h content list | a section added to this document | none (read-only) | Haiku repo-inspector for the inventory; Opus review, Low |
 | h2 | Refclient checker: accept a session that the server ends with `ERROR` before `HELLO_ACK` (§6.4) without the "first frame" report; a vector or refclient unit test for it | the case is described correctly; every existing `.txt` unchanged or changed only as h1 approved | refclient change; test; vector only if approved (PROTOCOL/vectors first, per the working rules) | refclient tests, `vecasm --check`, libsplitweb `test` and `differential` | Opus Medium (protocol-adjacent), or Sonnet with Opus review |
 | h3 | Placeholder diagnostics as h1 defines them, preferably as an optional `decode.py` summary that leaves the canonical description unchanged (for example placeholders per reason per document) | snapshot tests of the summary on the placeholder vectors and on recorded synthetic-server streams | refclient change; snapshot files under `refclient/tests` | refclient tests; synthetic checker; server unit tests | Sonnet Low–Medium; Opus review |
 | h4 | Only if U4 assigns it to C2h: a test that produces every placeholder reason of §9.10.1 (TOO_LARGE, CACHE_FULL, UNAVAILABLE, DECODING_FAILED) through the server planner or the synthetic server, checked with the h3 diagnostics | each reason appears at least once in a host test | test additions | server unit tests, synthetic checker | Sonnet Low; Opus review |

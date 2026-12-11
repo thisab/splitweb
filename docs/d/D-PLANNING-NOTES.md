@@ -333,10 +333,11 @@ Candidates (each needs its own authorization; none is approved for implementatio
    (statically linked, version-pinned, hash-verified, minimal build adaptations), selected MMX
    modules only if direct use fails, forks and custom code last; compared on effort, licence
    obligations, maintenance and measured gain (§2–§4a).
-4. *MMX-oriented integer processing* — existing libraries first (Pixman for conversion,
-   composition and masks, subject to plain-MMX verification, D-UPSTREAM-REUSE §4), project code
-   only where reuse does not fit (pixel-format conversion, mask expansion,
-   composition) where reuse does not cover it.
+4. *MMX-oriented integer processing* — existing libraries first, project code only where reuse
+   does not cover it (pixel-format conversion, mask expansion, composition). Pixman's examined
+   MMX code needs MMX extensions beyond the Pentium MMX (D-UPSTREAM-REUSE §4): lower priority
+   than libjpeg-turbo for P1, kept as a candidate where measured pixel-processing bottlenecks
+   justify it.
 5. *CPU detection, dispatch and scalar references.* EFLAGS ID test before CPUID; one executable
    with the generic 486 path and run-time selected MMX paths; scalar paths as correctness
    references; `check_exe.py` extended to accept MMX only behind dispatch (a separate decision).
