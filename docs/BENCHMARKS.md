@@ -2223,3 +2223,26 @@ is derived from it.
 - Differential: 12 663/12 663 in both modes.
 - OpenWatcom 32-bit builds with no libsplitweb warnings; `check_exe.py` instruction check
   reports 486/387 only.
+
+## C2g: server image-processing memory per session, calculated estimate, 2026-12-10
+
+A calculated estimate, not a measurement (D-137 U7; `docs/c2/C2G-SERVER-MIGRATION.md` §12 U7).
+It covers only the server's image capture, encoding and candidate store for one session, at the
+capture limit C3 (8 Mpx of distinct crops per document) with incompressible content. Chromium's
+memory, the page screenshot bands and the rest of the server process are not included.
+
+| Session pixel format | Transient (one crop at a time) | Two pinned pages | LRU | Total |
+|---|---|---|---|---|
+| RGB555 / RGB565 | 72 MiB | 64 MiB | 16 MiB | about 152 MiB |
+| RGB888 | 88 MiB | 96 MiB | 16 MiB | about 200 MiB |
+| PAL8 | 56 MiB | 32 MiB | 16 MiB | about 104 MiB |
+
+The total multiplies by the number of live sessions (`--max-sessions`, default 4); there is no
+global resource manager. Typical photographic pages keep only the JPEG form, about 4 MiB pinned
+per 8 Mpx page in RGB555 (estimate). Kept as the reference for the future concurrency and
+scalability benchmarks, which are to measure it.
+
+Host measurement (development host, Python 3.14, Pillow 13.0.0 with libjpeg-turbo 3.2.0, zlib
+1.3.1): with two threads, `zlib.compress` ran in 0.51 of the serial time (it releases the GIL);
+Pillow's JPEG encoder ran in 1.07 of it (it does not), so JPEG encoding of concurrent sessions is
+serialized.

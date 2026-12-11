@@ -2,8 +2,10 @@
 
 Status: proposed 2026-12-10; **accepted in principle 2026-12-10**. U1, U2, U4 and U5 approved
 as recommended; U3 approved in principle (the server never underestimates the client's encoded
-residency); U6–U16 are proposed as exact rules in §12, for approval. Checkpoints g1 and g2
-authorized; g3–g7 not authorized. Original text of the proposal follows. It
+residency); U6–U16 accepted 2026-12-10 as proposed in §12 (D-137). g1 and g2 accepted
+(`204a5cf`, `ffc747e`). g3 implemented, host validated, awaiting review (§13); preparation of
+the g6 corpus list authorized, the corpus not downloaded. g4–g7 not authorized. Original text of
+the proposal follows. It
 changes no protocol semantics, resource cap, codec, cache or memory-budget decision. Where it
 found a conflict or a gap in the accepted texts, it lists it in §10 for a decision instead of
 resolving it.
@@ -476,7 +478,7 @@ earlier commit (to be stated in RUNNING.md in g7).
 
 Resolved 2026-12-10: U1, U2, U4, U5 approved as recommended; U3 approved in principle, with the
 rule that the server never underestimates the client's encoded-image residency (the exact rule
-implemented in g2 is §12, U3). U6–U16: exact proposals in §12.
+implemented in g2 is §12, U3). U6–U16 accepted 2026-12-10 as proposed in §12; recorded in D-137.
 
 
 | # | Question | Options | Recommendation |
@@ -522,8 +524,8 @@ The manual package is replaced only after these runs are accepted.
 
 ## 12. Proposed rules for U6–U16
 
-Proposed 2026-12-10, for approval. Nothing here is implemented except where a rule is marked
-"g2 (approved)". All limits are server-side constants (not wire values) and change no protocol
+Proposed 2026-12-10; accepted 2026-12-10 (D-137). Implemented in g2 (U3) and g3 (U6–U9,
+U12–U16); U10 and U11 belong to g6. Implementation details are in §13. All limits are server-side constants (not wire values) and change no protocol
 semantics. Sizes: KiB = 1024 bytes, MiB = 1024 KiB, Mpx = 2^20 pixels. "Session format"
 is F; S is the decoded size of a crop in F (stride × height).
 
@@ -575,8 +577,9 @@ Rationale and trade-offs:
   and runs `pack()` today), one image at a time, in planner order, right after the crop is
   grabbed. No thread pool, no process pool, no encoding in the session's socket thread.
 - Sessions are independent: up to `--max-sessions` (default 4) workers encode concurrently.
-  Pillow's encoders and `zlib` are expected to release the GIL while compressing [to be
-  confirmed by a host measurement in g3, not assumed].
+  Measured in g3 on the development host: `zlib.compress` releases the GIL (two threads in
+  0.51 of the serial time); Pillow 13.0.0's JPEG encoder does not (1.07). JPEG encoding of
+  concurrent sessions is serialized by the interpreter; no limit is added in C2g.
 - The session's format, palette, enabled codecs and limits are fixed at `HELLO`; the worker
   receives them with `convert_args` before any page.
 
@@ -708,3 +711,56 @@ behaviour; the decision only confirms that the RAW-retry alternative is not adop
 - Scenes: pixel functions evaluated to 8-bit RGB; masks as their packed bytes.
 - Scene S11's fixed JPEG: decoded with Pillow and encoded again by the policy (D-120: no
   pass-through).
+
+## 13. g3 record (host only, 2026-12-10)
+
+**What changed.** The browsing server and the synthetic server speak 0.4 through the shared core
+(`server/swcore/`): `session.py` (HELLO with `LIMITS`, features 11 and 12, `--no-jpeg`,
+`--log-images`, the planner, placeholders, client reports), `imgenc.py` (U7 encoding order,
+stored forms and sizes, pruning), `imgplan.py` (U14), and the new `imgsrc.py` (content keys,
+sources, the capture limits of U6 and the per-session candidate store of U7). The browsing
+pipeline (`browsing/bitmaps.py`, `convert.py`, `worker.py`) applies the capture limits before
+grabbing and encodes one crop at a time in the worker. The synthetic server, its checker and
+`other_version.py` follow; the server tools (`compare.py`, `maskstudy.py`, `gen_hwnav.py`,
+`render.py`) use the 0.4 limits. The frozen 0.3 components are not removed (g5).
+
+**Implementation details within the accepted rules** (also in D-137, implementation notes):
+C2 counts distinct boxes before their content is known; a crop that could satisfy no form gets
+TOO_LARGE before capture; glyphs under C1 get TOO_LARGE; a stretch to a client without
+`STRETCH` becomes UNAVAILABLE; the document budget halves to a floor of 1 (0 means "not
+declared"); client reports are logged once per (code, subject), at most 256; a `NAVIGATE` to
+the URL already shown is answered with `SCROLL_TO`, as before.
+
+**Wire order of a document**, as emitted and checked: the frees of the first release group
+(§3.3), `BEGIN_DOCUMENT`, the planner's actions in order (frees, then `REGISTER_IMAGE` and its
+`IMAGE_DATA` chunks), `DEFINE_FONT`s, records, `SCROLL_TO`, `END_DOCUMENT`, then the frees the
+planner leaves for after the document. The session emits the planner's actions as returned: it
+does not reorder, drop or add image actions, and every substitution (placeholder for a refused,
+unknown or stretched image) happens before the plan is fixed.
+
+**Host validation** (development host; no hardware run):
+- `server/tests/test_session_images.py` drives the synthetic server and, with Chromium (sandbox
+  on), the browsing server through sockets, decodes every stream with refclient 0.4, and checks
+  it against an independent model of PROTOCOL.md §10.5 (U ≤ A − max(R, D) after each frame, a
+  reused image counted in D from `BEGIN_DOCUMENT`, frees before `BEGIN` only of images the new
+  document does not use, release ordering, previous-document images): document transitions,
+  reuse, memory pressure, zero budget, R = A, RAW-only and DEFLATE-only and JPEG clients in
+  every pixel format, `CACHE_OVERFLOW`, `OUT_OF_MEMORY` (image and revision subjects),
+  `DECODE_FAILED`, `DECODE_NO_MEMORY`, hostile reports, placeholder geometry and reasons, id
+  exhaustion, `--no-jpeg`.
+- `server/tests/test_imgsrc.py`: sources, keys, capture limits, the store's pruning, pinning
+  and LRU, the capture stage with a fake source.
+- The synthetic checker on every scene, the test pages and the workloads, with back, forward,
+  reload and resize, for 17 client profiles (the Win32 client's HELLO at 8, 16, 32 and 64 MiB in
+  8 and 16 bits, zero budget, R = A, RAW-only, DEFLATE-only, JPEG, two tight budgets, RGB565,
+  RGB888, no masks): no problems reported.
+- The full host suites on the final tree: server 140 tests OK (with Chromium, sandbox on);
+  refclient 77 OK; `vecasm.py --check` clean; libsplitweb `make test`, `clang` and `sanitize`
+  264 206 checks, 0 failed; differential 12 663/12 663 in both modes; client-win32 `make check`
+  (instruction check: 486 and 387 only) and `fixturecheck` (412 637 checks, 0 failures);
+  `third_party` verify. libsplitweb and the client are unchanged by g3.
+
+**Memory.** The worst-case image-processing memory per session of §12 U7 (about 152 MiB in
+RGB555/RGB565, 200 MiB in RGB888, 104 MiB in PAL8) is a calculated estimate, separate from
+Chromium's and the rest of the server's memory, and is recorded in `docs/BENCHMARKS.md` for the
+future concurrency and scalability benchmarks. Not measured.
