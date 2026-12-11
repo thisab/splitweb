@@ -47,7 +47,7 @@ TESTHEAD = tests/jpeg_turbo_hashes.h
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
-.PHONY: all test check-pal8-lut tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study bench bench-w32 clang memory sanitize fuzz s390x s390x-run watcom owlinux owlinux-qemu w98 measure differential clean
+.PHONY: all test check-pal8-lut tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study bench bench-w32 clang memory sanitize fuzz s390x s390x-run watcom owlinux owlinux-qemu owlinux-trace d4-bench-w32 d4-bench-owl w98 measure differential clean
 
 all: test
 
@@ -113,6 +113,23 @@ d3-bench-w32: watcom
 	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWBENCH) $(JPEG_DEF) -fo=$(B)/ow/sw_d3_bench.obj tests/sw_d3_bench.c
 	cd $(B)/ow && wlink option quiet system nt option map=sw_d3_bench.map name d3_$(JPEG).exe \
 	    file { $(addsuffix .obj,$(OWLIB)) testalloc.obj sha256.obj sw_d3_bench.obj $(OWTPOBJ) }
+
+# D4 (JPEG=turbo-mmx only): one executable that decodes the D3 streams with the MMX routines
+# forced off and in the automatic mode, interleaved (tests/sw_d4_bench.c); d4-bench-owl builds
+# the same program for Linux with OpenWatcom and runs it on this host (functional check: hashes
+# and dispatch; host times are not P233 evidence).
+d4-bench-w32: watcom
+	test "$(JPEG)" = turbo-mmx
+	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWBENCH) $(JPEG_DEF) -fo=$(B)/ow/sw_d4_bench.obj tests/sw_d4_bench.c
+	cd $(B)/ow && wlink option quiet system nt option map=sw_d4_bench.map name d4_mmx.exe \
+	    file { $(addsuffix .obj,$(OWLIB)) testalloc.obj sha256.obj sw_d4_bench.obj $(OWTPOBJ) }
+
+d4-bench-owl: owlinux
+	test "$(JPEG)" = turbo-mmx
+	test -n "$(D3BENCH)"
+	INCLUDE=$(WATCOM)/lh wcc386 $(OWLX) $(JPEG_DEF) -fo=$(B)/owl/sw_d4_bench.obj tests/sw_d4_bench.c
+	cd $(B)/owl && wlink option quiet system linux name sw_d4_bench file { $(addsuffix .obj,$(OWLIB) testalloc sha256 sw_d4_bench) $(OWTPOBJ) }
+	$(B)/owl/sw_d4_bench $(D3BENCH) $(B)/owl/d4bench.txt
 
 d3-pair-w32:
 	mkdir -p $(B)/ow
@@ -255,7 +272,7 @@ QEMU_CPUS ?= 486 pentium pentium2
 
 owlinux: $(B)/vectors_data.c $(B)/codec_data.c
 	mkdir -p $(B)/owl/tp
-	for f in $(LIB) $(TESTSUP) tests/test_main.c tests/test_codec.c tests/test_store.c $(B)/vectors_data.c $(B)/codec_data.c; do \
+	for f in $(LIB) $(TESTSUP) tests/test_main.c tests/test_codec.c tests/test_store.c tests/jsimd_probe.c $(B)/vectors_data.c $(B)/codec_data.c; do \
 	    INCLUDE=$(WATCOM)/lh wcc386 $(OWLX) -fo=$(B)/owl/$$(basename $$f .c).obj $$f || exit 1; \
 	done
 	for f in $(CODECSRC); do \
@@ -264,6 +281,7 @@ owlinux: $(B)/vectors_data.c $(B)/codec_data.c
 	done
 	$(if $(JPEG_MMX_OBJ),$(call nasm_mmx,$(B)/owl/tp))
 	cd $(B)/owl && wlink option quiet system linux name sw_test file { $(addsuffix .obj,$(OWOBJ)) $(OWTPOBJ) }
+	cd $(B)/owl && wlink option quiet system linux name jsimd_probe file { $(addsuffix .obj,$(OWLIB) testalloc codec_data jsimd_probe) $(OWTPOBJ) }
 	$(B)/owl/sw_test -q
 
 owlinux-qemu: owlinux
@@ -271,6 +289,20 @@ owlinux-qemu: owlinux
 	    echo "== qemu-i386 -cpu $$c"; \
 	    qemu-i386 -cpu $$c $(B)/owl/sw_test -q > $(B)/owl/qemu-$$c.log 2>&1 || { tail -20 $(B)/owl/qemu-$$c.log; exit 1; }; \
 	    grep -E 'codec SIMD|RESULT' $(B)/owl/qemu-$$c.log; \
+	done
+
+# owlinux-trace: jsimd_probe (three AUTO decodes) under qemu-i386 -d in_asm for each model of
+# QEMU_CPUS; tests/qemu_trace_isa.py classifies every translated guest instruction. A model whose
+# CPUID clears the MMX bit must translate no MMX instruction and nothing beyond 486/387 except
+# cpuid; a model that sets it must translate MMX with emms. Emulated reachability only, never
+# hardware evidence.
+owlinux-trace: owlinux
+	for c in $(QEMU_CPUS); do \
+	    echo "== qemu-i386 -cpu $$c"; \
+	    qemu-i386 -cpu $$c -d in_asm -D $(B)/owl/trace-$$c.log $(B)/owl/jsimd_probe > $(B)/owl/probe-$$c.txt 2>&1 || { cat $(B)/owl/probe-$$c.txt; exit 1; }; \
+	    cat $(B)/owl/probe-$$c.txt; \
+	    e=yes; grep -q 'cpu mmx 0' $(B)/owl/probe-$$c.txt && e=no; \
+	    $(PYTHON) tests/qemu_trace_isa.py $(B)/owl/trace-$$c.log --expect-mmx $$e || exit 1; \
 	done
 
 w98: watcom
