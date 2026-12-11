@@ -4,8 +4,8 @@ Status: proposed 2026-12-10; **accepted in principle 2026-12-10**. U1, U2, U4 an
 as recommended; U3 approved in principle (the server never underestimates the client's encoded
 residency); U6–U16 accepted 2026-12-10 as proposed in §12 (D-137). g1 and g2 accepted
 (`204a5cf`, `ffc747e`); g3 accepted (`c629091`, §13). g4 accepted 2026-12-11 (`21c7fc3`, §14). First physical smoke
-test of the 0.4 client 2026-12-11 (§15): accepted for the RAW path; DEFLATE and JPEG pending
-the `Codecs` correction (D-138). The g6 corpus list is in preparation (the corpus is not downloaded); its originals
+test of the 0.4 client 2026-12-11 (§15): accepted for the RAW path; `Codecs` correction (D-138)
+accepted; physical recheck with DEFLATE and JPEG 2026-12-11 (§16), pending review. The g6 corpus list is in preparation (the corpus is not downloaded); its originals
 may be as small as 2048 × 1536, with a crop skipped when the reduced image is smaller (user
 decision 2026-12-10; U10 otherwise unchanged). g5–g7 not authorized. Original text of
 the proposal follows. It
@@ -919,8 +919,9 @@ One W9xRunner job, separately authorized; results accepted for the RAW path.
 - Outcome: exit 0 in 10.6 s; RESULT ok, 0 errors, 0 checks skipped.
 - Negotiated: protocol 0.4, RGB555 (the client's format on a display without a palette),
   `max_message` 65 536, `document_budget` 838 860, `max_images` 1 024, 12 faces; features
-  SEMANTIC_TEXT, STICKY_LAYERS, 6, DOWNLOADS, SCROLL_POSITION, MASKS offered and enabled; ping
-  interval 30 s.
+  0x3c6 offered and enabled: STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION, MASKS,
+  MASKS_2BPP (feature numbers 2, 3, 7, 8, 9, 10, as the server logged them; the client's log
+  names them one position too low, see §16); ping interval 30 s.
 - Image budget: P 66 580 480, V 23 527 424, O 3 631 104, H 4 161 280 → A 15 735 040 (tier 3),
   R 2 622 506, max_encoded 13 112 534, max_decoded 14 751 600, W_max 49 152, library limit
   17 998 104. No codec was offered (D-138), so every image was RAW.
@@ -937,4 +938,69 @@ One W9xRunner job, separately authorized; results accepted for the RAW path.
 - Not covered: DEFLATE and JPEG decoding (D-138), the 8-bit palette path (24-bpp display), masks,
   workloads, decoding failures, memory failures, reconnection and the report queue, downloads,
   Windows 95 and a 486 processor.
+
+## 16. Physical recheck with DEFLATE and JPEG (2026-12-11)
+
+One W9xRunner job, separately authorized, after the `Codecs` correction (D-138, `64443fd`). Same
+machine, display (1024 × 768, 24 bpp, unchanged), server, script and INI file as §15.
+
+- Program: `SPLITWEB.EXE` 0.4-A, 331 776 bytes, SHA-256
+  `619206df07030b342399eccaa84ee11016dd55c3cab2fd984942f0ff0b9aaa23` (checked before the run).
+- Outcome: exit 0 in 7.0 s; RESULT ok, 0 errors, 0 checks skipped.
+- Profile API, measured: with no `[images]` section, `GetPrivateProfileStringA` with the default
+  `"\x01"` returned an empty string (0 bytes) on this Windows 98 (4.10.2222 "A"). This explains
+  §15; Windows 95 is not measured.
+- Codec selection: "Codecs not set: automatic"; tier 1, codecs DEFLATE and JPEG.
+- Budget: V 23 371 776 → A 15 186 176, R 2 531 029, max_encoded 12 655 147, max_decoded
+  14 237 040, W_max 393 216, library limit 17 842 456.
+- Negotiated: protocol 0.4, RGB555, features 0xfc6 offered and enabled: STICKY_LAYERS,
+  IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION, MASKS, MASKS_2BPP, IMAGE_DEFLATE, IMAGE_JPEG (the
+  server logged 2, 3, 7, 8, 9, 10, 11, 12).
+- Images received (server record): 14 registered, 11 JPEG (all ten photographs, q 70 or q 85,
+  4:2:0, and one 64 × 48 image of the codecs scene), 3 DEFLATE (one 64 × 48 image, two 64 × 32
+  masks), 0 RAW; one UNAVAILABLE placeholder; photos2 reused one image and Back reused six.
+- Images decoded by the client: 12 (9 JPEG, 3 DEFLATE), 0 failed, 0 memory failures, 0
+  evictions, 0 refusals. The two photographs outside the 640 × 400 view (images 6 and 10) were
+  registered and not decoded (never drawn). Decode durations (the client's millisecond clock;
+  its resolution is not measured):
+
+  | Codec | Size | Decoded bytes | ms |
+  |---|---|---|---|
+  | JPEG q70 | 400 × 300 | 240 000 | 159 |
+  | JPEG q70 | 400 × 260 | 208 000 | 145 |
+  | JPEG q70 | 300 × 220 | 132 000 | 94 |
+  | JPEG q70 | 320 × 200 | 128 000 | 90 |
+  | JPEG q70 | 240 × 180 | 86 400 | 61 |
+  | JPEG q85 | 180 × 180 | 64 800 | 51 |
+  | JPEG q70 | 220 × 160 | 70 400 | 45 |
+  | JPEG q85 | 200 × 150 | 60 000 | 44 |
+  | JPEG q85 | 64 × 48 | 6 144 | 2 |
+  | DEFLATE | 64 × 48 | 6 144 | 8 |
+  | DEFLATE (mask) | 64 × 32 | 256 | 6 |
+  | DEFLATE (mask) | 64 × 32 | 512 | 0 |
+
+  The eight photographs took 1.28–1.57 µs per pixel (0.64–0.79 ms per 1 000 decoded bytes at
+  RGB555). A paint that decoded five photographs spent 405 ms preparing them; one that decoded
+  three, 284 ms.
+- Occupancy: encoded U at most 145 394 bytes, decoded copies L at most 1 003 424 bytes (12
+  copies), decoder workspace W peak 39 904 bytes (W_max 393 216); library charge peak 1 287 072
+  bytes, limit 17 842 456; program heap peak 1 364 527 bytes, no allocation failure.
+- Responsiveness: longest message-loop gap 126 ms over 13 probes; longest input call 22 ms;
+  full repaints with decoded images in the cache 89–112 ms. The probes are samples and do not
+  cover the decoding paints above.
+- Rendering: `compare` found the window identical to the library's offscreen rendering on the
+  codecs scene (one JPEG and one DEFLATE image, two masks, seven placeholders). Limitations: the
+  comparison uses the same decoders on both sides, so it shows that the window shows what the
+  library decoded, not that the decoded pixels are right; the photograph pages were not
+  compared; decoder correctness rests on the host tests (vectors, differential and fixture
+  tests of libsplitweb).
+- Cleanup: at exit the program's heap was 0 bytes live and GDI objects 0 live (peak 4); no
+  image report pending or lost.
+- Finding, not corrected: the client's log names features one position too low
+  (`ui_features` in `uitext.c` indexes the name table, which is by feature number, with the bit
+  number); for example 0xfc6 is logged as "SEMANTIC_TEXT, STICKY_LAYERS, 6, DOWNLOADS,
+  SCROLL_POSITION, MASKS, MASKS_2BPP, 11". The HELLO and the negotiation are not affected (the
+  server's log shows the right numbers); only the log text is wrong.
+- Not covered: the 8-bit palette path, the masks scene and workloads, decoding failures,
+  memory failures, reconnection and the report queue, downloads, Windows 95 and a 486.
 

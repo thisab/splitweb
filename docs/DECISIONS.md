@@ -5254,8 +5254,11 @@ reason other than UNAVAILABLE describes the state; it is unreachable in practice
 
 ## D-138 · 2026-12-11 · Win32 client: reading the `Codecs` setting
 
-**Status.** Correction authorized 2026-12-11; implemented, pending review. No change to the codec
-policy, the memory tiers, the caps or the protocol.
+**Status.** Accepted 2026-12-11 (`64443fd`). No change to the codec policy, the memory tiers, the
+caps or the protocol. Measured on the physical recheck (2026-12-11, `docs/c2/C2G-SERVER-MIGRATION.md`
+§16): on Windows 98 4.10.2222 "A", the default `"\x01"` for a missing key comes back as an empty
+string; with the correction the client reports "Codecs not set: automatic" and offers DEFLATE and
+JPEG. Windows 95 is not measured.
 
 **Context.** In the first physical smoke test of the 0.4 client (Pentium MMX 233, 64 MiB,
 Windows 98 4.10.2222 "A", 1024 × 768 at 24 bpp; record in `docs/c2/C2G-SERVER-MIGRATION.md`
