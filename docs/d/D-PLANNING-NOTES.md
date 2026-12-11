@@ -353,7 +353,8 @@ within the limits of `docs/d/D-READINESS.md` §1.1 follow that policy):
    DOS for earlier hardware, possibly over a serial transport. They would reuse libsplitweb
    (already C89 and portable) and the protocol; no commitment (D-139).
 
-Execution order of checkpoint D (plan D0–D8; D0/D1 accepted, D-146 accepted, D2 accepted on 2026-12-11 in `docs/d/D2-PAL8-MAPPING.md`, D3 scalar integration authorized; D4–D8 pending):
+Execution order of checkpoint D (D0–D2 and D-146 accepted, D3 scalar integration implemented
+for review in `D3-LIBJPEG-TURBO.md`, D4–D8 pending):
 `docs/d/D-READINESS.md`. JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 ### 6.6 Engineering priorities and consolidated strategy (2026-12-11)
@@ -378,6 +379,24 @@ reference, visual-approximation and benchmarking strategy is documented in
 (33,536 B linked in `SPLITWEB.EXE`) on an exact 768-byte stand-in palette match and a persistent
 lazy 36 KiB private-heap table (36,872 B charged in `caps_meta_bytes` for PAL8+JPEG sessions)
 otherwise, preserving exact pixel output and `W_max` (384 KiB).
+
+### 6.7 Pending decoder work and first-use PAL8 mapping
+
+- **D4** depends on a pinned NASM build, OMF/COFF link trials and verified OpenWatcom calling
+  conventions. Audit the selected assembly for original MMX. Use a project-owned MMX-or-C
+  dispatcher if upstream cannot supply a suitable MMX-only build. Verify 486-compatible
+  CPU detection, the scalar fallback, `EMMS` and x87 state, and SIMD pool alignment and
+  workspace accounting. See `D-READINESS.md` §4.
+- **D5** compares exact scalar/MMX output for equivalent configurations, with separate RGB555
+  and PAL8 measurements. Evaluate fancy and merged upsampling on eligible inputs. Keep
+  floating-point IDCT outside the primary legacy performance matrix. Interleave cold and
+  warm runs, account for code-page faults where measurable, and plan the physical job budget
+  before scheduling work. See `D-READINESS.md` §6.7.
+- **First-use PAL8 mapping** remains a separate optimization opportunity. Persistent lazy
+  mapping still searches the session palette for each new colour on its first JPEG.
+  Potential exact remedies include verified common-palette LUTs, pruned nearest-colour
+  searches and incremental idle-time filling. Preserve the palette identity and tie-breaking
+  rules, memory guarantees and responsiveness. See `D-READINESS.md` §5.
 
 ## 7. Outstanding validation
 

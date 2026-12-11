@@ -63,6 +63,10 @@ Text files use CRLF line endings.
 If the executable is also published alone, `NOTICE.TXT` and `OWPL.TXT` are published as separate
 assets next to it.
 
+For the scalar libjpeg-turbo build, identify version 3.2.1 and carry its upstream `README.ijg`
+and `LICENSE.md` as `JPEG-IJG.TXT` and `JPEG-LIC.TXT`. The developer package targets copy and
+hash both files. See `third_party/libjpeg-turbo/PROVENANCE` for the verified source archive.
+
 ## 5. Release notes
 
 Include a Licenses section (MIT for Splitweb's code; the runtime under the OWPL 1.0; the source

@@ -5594,3 +5594,30 @@ each distinct colour search costs ~59.5 µs, dominating PAL8 JPEG decode time (~
 - *Keeping per-decode workspace tables*: rejected due to repeated nearest-colour searches
   (6,584 ms for the six-decode sequence with workspace tables vs 2,644 ms with persistent lazy on the
   paired synthetic halftone benchmark).
+
+## D-148 · 2026-12-11 · Scalar libjpeg-turbo build alternative (D3)
+
+**Status.** Implemented for review. IJG 9f remains the default. D4 and D5 remain pending.
+
+**Decision.** Link exactly one JPEG decoder from the shared source lists. The alternative is
+the signed libjpeg-turbo 3.2.1 scalar decoder subset. Use independent build directories and
+verify the upstream files and locally authored configuration headers by hash. Use upstream
+controllers for the common decoder's direct 12-bit and 16-bit references. Splitweb's protocol
+walker requires 8-bit SOF0 and one baseline scan. The adapter checks precision, sampling,
+geometry and baseline DCT scan parameters before invoking the backend's decode path.
+
+Both backends use `sw_conv_row`, the existing bounded reader and workspace, and the existing
+error recovery. Account for the PAL8 map outside `W` and keep `W_max` at 384 KiB. Keep separate
+deterministic JPEG regression hashes. RAW and DEFLATE output remain exact.
+
+**ISA verification.** Require each unusual instruction reported by the linear sweep to match a
+reviewed OpenWatcom archive member, segment offset, mnemonic and bytes. A new site fails the
+check. Matching the 57 recorded sites provides a regression check for the pinned runtime. Physical
+486 compatibility and the runtime's CPU probing require separate evidence.
+
+**Alternatives and rationale.** The current 3.2.x release compiles and links with the pinned
+OpenWatcom build and supplies original-MMX sources for evaluation in D4. The additional scalar
+controllers increase executable size. Keeping them avoids maintaining private error stubs or
+patching the decoder's shared controller and preserves upstream error handling. A downgrade
+would require a separate security and maintenance comparison. The two build selections allow
+binary size and practical memory use to be evaluated on hardware before choosing a default.

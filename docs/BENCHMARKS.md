@@ -2315,3 +2315,24 @@ on first PAL8 JPEG decode and freed on `sw_session_release`.
 - 1.35 s vs 2.27 s difference: did not reproduce in isolated `PAL8_D2.EXE` (1,313–1,318 ms ±3 ms
   with fresh or +640 KiB heap) and was observed as an approximately constant additive ~920–935 ms
   excess on `d1b` session 1 in both D1 and D2 (unexplained; not a proven root cause).
+
+## D3 scalar decoder integration on the host (2026-12-11)
+
+Both JPEG selections used the same pinned OpenWatcom toolchain and scalar 486/387 flags.
+The IJG client was 370,176 bytes and the libjpeg-turbo 3.2.1 client was 565,760 bytes.
+In the host codec fixture suite, charged JPEG workspace peaked at 233,928 bytes for IJG
+and 178,062 bytes for turbo. The separate profile 4 pressure test kept two documents and
+the PAL8 map live with JPEG and had 714,640 bytes (IJG) or 713,056 bytes (turbo) of headroom,
+excluding the 16 KiB slack. Its bound also covers a full 384 KiB workspace charge.
+The executable sizes describe disk files. Physical residency and page faults remain unmeasured.
+
+The host benchmark runner verified 192 cases per selection. These `BENCH.DAT` files are
+3,964,249 bytes each and differ only in 78 JPEG output hashes. The other 54 JPEG hashes
+and all 60 RAW/DEFLATE hashes match across the two selections. The data and both reference
+tables can be used to compare the same streams in future benchmarks. This validation
+produced no legacy hardware timing.
+
+| Configuration | `BENCH.DAT` SHA-256 | Case table |
+|---|---|---|
+| IJG 9f | `04bae65650a76295f476cad1e97e064e10d64bc284b1847f52619f2d32625a9b` | `libsplitweb/tests/bench/cases.tsv` |
+| libjpeg-turbo 3.2.1 scalar | `adb1782b284fa4a66ae8de61b2fff318490f6422e29f4177a627c1bc51ece493` | `libsplitweb/tests/bench/cases-turbo.tsv` |

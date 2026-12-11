@@ -258,6 +258,12 @@ object that crosses the total needs the 2.5b display tree.
 
 ## Tests
 
+`JPEG=ijg` selects the default IJG 9f decoder. `JPEG=turbo` selects the scalar
+libjpeg-turbo 3.2.1 decoder and puts outputs under `build/turbo` (or `B/turbo` when `B`
+is supplied). Run the same host and OpenWatcom targets for each configuration, for example
+`make JPEG=turbo test sanitize differential`. `make test` also verifies the generated PAL8 LUT.
+The decoder settings, validation and requirements are in `docs/d/D3-LIBJPEG-TURBO.md`.
+
 | Target | What runs |
 |---|---|
 | `make memory` | `build/sw_mem`: generates the workload streams and measures the 2, 4 and 8 MiB profiles (`docs/BENCHMARKS.md`) |

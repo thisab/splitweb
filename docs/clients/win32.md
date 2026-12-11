@@ -55,10 +55,10 @@ missed, for example, `pmaddwd` and the MMX extensions):
   transfer are left out. Neither can contain a later instruction: those all begin with, or
   use as opcode, a byte that is not printable (0x0F, 0xD8–0xDF, or a VEX/EVEX prefix followed by
   a byte of 0xC0 or more), and a table is left out only where code indexes it and every dword
-  is a code address. Other data is decoded; where it decodes to 486 instructions a Win32
-  program does not execute (I/O, system, BCD, breakpoints) it is listed as "ambiguous" rather
-  than failing. In current builds that reports 57 ambiguous sites, all in the OpenWatcom
-  run-time library.
+  is a code address. The checker reviews unusual decoded instructions by archive member,
+  segment offset, mnemonic and exact bytes using the verbose link map. It rejects new sites.
+  Both D3 builds match the 57 recorded OpenWatcom sites, including runtime instructions and
+  data decoded by the linear sweep.
 - **Limits.** Decoding is `objdump`'s linear sweep, which is trusted; data that is neither a
   table nor text can absorb the first bytes of the code after it, and the 57 ambiguous sites in
   the OpenWatcom run-time library are not disproved as misaligned code or non-table data. The

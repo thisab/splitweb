@@ -60,7 +60,7 @@ below are kept separate on purpose.
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
 | **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has run with the 0.4 client on hardware only with local test pages (D1), not with real websites |
-| **3. Not yet done** | C2i and later phases. Checkpoint D has closed D0 (D-145), accepted D1 and D-146, and accepted D2 on 2026-12-11. D3 scalar integration is authorized. D4–D8 are pending. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
+| **3. Pending review or implementation** | C2i and later phases. D0–D2 and D-146 are accepted. D3 adds scalar libjpeg-turbo 3.2.1 as a build-time alternative and is ready for review. D4–D8 are pending. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
 | **4. Future directions** | Incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
@@ -416,6 +416,7 @@ compiler emitted; it is not a test on a 486.
 | [`docs/SECURITY.md`](docs/SECURITY.md) | deployment model and transport security |
 | [`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md) | accepted Pentium MMX 233 decoder benchmark |
 | [`docs/d/D2-PAL8-MAPPING.md`](docs/d/D2-PAL8-MAPPING.md) | D2 PAL8 JPEG colour-mapping optimization (accepted 2026-12-11) |
+| [`docs/d/D3-LIBJPEG-TURBO.md`](docs/d/D3-LIBJPEG-TURBO.md) | D3 scalar JPEG build options, workspace measurements and validation |
 | [`docs/d/D-UPSTREAM-REUSE.md`](docs/d/D-UPSTREAM-REUSE.md) | open-source reuse research (libjpeg-turbo), floating-point audit |
 | [`docs/c2/C2H-PLAN.md`](docs/c2/C2H-PLAN.md) | plan and record of C2h (complete, accepted 2026-12-11) |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | measurements and physical test results |
