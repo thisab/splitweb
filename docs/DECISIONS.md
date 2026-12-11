@@ -5426,3 +5426,29 @@ no wire-format or implementation change).
 normative text would contradict the accepted deployment model); remove the explicit opt-in at
 both ends (rejected: it is implemented, cheap and prevents accidental exposure; also a behaviour
 change not authorized here).
+
+## D-143 · 2026-12-11 · Checkers: a fatal ERROR may end the session before HELLO_ACK (C2h h2)
+
+**Status.** Implemented in C2h h2 (refclient checker and libsplitweb decoder). No protocol or wire
+change: the rule follows from the existing text.
+
+**Context.** `PROTOCOL.md` §6.4 lets the server answer `HELLO` with a fatal `ERROR
+UNSUPPORTED_CAPABILITY`, and §7.1 requires a receiver to fail the connection with a fatal `ERROR`
+(`UNSUPPORTED_MESSAGE`, `MESSAGE_TOO_LARGE`, `PROTOCOL_VIOLATION`) when the client's first frame is
+malformed or not `HELLO`; both precede `HELLO_ACK`. The refclient checker and libsplitweb
+nevertheless required the first server frame to be `HELLO_ACK` (D-137 recorded the false report).
+In libsplitweb's strict mode, used by the Win32 client, the false report was a violation: the
+client stopped with its own protocol violation instead of the server's error.
+
+**Decision.** After the server preamble, the first server frame is valid when it is `HELLO_ACK` or
+an `ERROR` with `fatal = 1` (any code: receivers handle unknown codes by `fatal`, §10.6). The
+session then ends; any later frame is still reported ("frame after a fatal error"). Still reported
+as "first frame must be HELLO_ACK or a fatal ERROR": a non-fatal `ERROR`, an `ERROR` whose `fatal`
+is not 1, and any other frame. The existing code-specific checks (for example
+`UNSUPPORTED_CAPABILITY must have fatal=1`) are unchanged. The client's first frame must still be
+`HELLO`. In strict mode the client now stops with `SW_STOP_CLOSED` (the server's error) in the
+valid case.
+
+**Alternatives.** Accept only `UNSUPPORTED_CAPABILITY` (rejected: §7.1 makes the violation codes
+equally valid before `HELLO_ACK`); amend §6.4 to list them (an editorial clarification, proposed
+separately, not needed for the checkers).

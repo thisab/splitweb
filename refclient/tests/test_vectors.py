@@ -153,6 +153,53 @@ class FramingTests(unittest.TestCase):
         self.assertIn("frame after a fatal error (the connection is closed)", frames[1].problems)
 
 
+class HandshakeEndTests(unittest.TestCase):
+    """§6.4 and §7.1: before HELLO_ACK the server may end the session with a fatal ERROR."""
+
+    @staticmethod
+    def err(code, fatal):
+        return {"op": P.ERROR, "code": code, "fatal": fatal, "subject": 0, "message": b"x"}
+
+    def first(self, *msgs, direction="s2c"):
+        pre = P.server_preamble() if direction == "s2c" else P.client_preamble()
+        return run(pre + stream(*msgs), direction, preamble=True)
+
+    def test_fatal_unsupported_capability_ends_the_session(self):
+        result = self.first(self.err(3, 1))
+        self.assertEqual(all_problems(result), [])
+
+    def test_fatal_violation_codes_end_the_session(self):
+        for code in (1, 2, 9):          # a violation in the client's first frame (§7.1)
+            with self.subTest(code=code):
+                self.assertEqual(all_problems(self.first(self.err(code, 1))), [])
+
+    def test_frame_after_the_fatal_error_is_still_reported(self):
+        _, frames, _ = self.first(self.err(3, 1), {"op": P.PING, "token": 1})
+        self.assertIn("frame after a fatal error (the connection is closed)", frames[1].problems)
+
+    def test_non_fatal_error_first_is_reported(self):
+        _, frames, _ = self.first(self.err(7, 0))
+        self.assertIn("first frame must be HELLO_ACK or a fatal ERROR", frames[0].problems)
+
+    def test_unsupported_capability_marked_non_fatal_is_reported(self):
+        _, frames, _ = self.first(self.err(3, 0))
+        self.assertIn("first frame must be HELLO_ACK or a fatal ERROR", frames[0].problems)
+        self.assertIn("UNSUPPORTED_CAPABILITY must have fatal=1", frames[0].problems)
+
+    def test_other_first_frame_is_reported(self):
+        _, frames, _ = self.first({"op": P.PING, "token": 1})
+        self.assertIn("first frame must be HELLO_ACK or a fatal ERROR", frames[0].problems)
+
+    def test_without_preamble_no_handshake_rule(self):
+        _, frames, _ = run(stream({"op": P.PING, "token": 1}))
+        self.assertFalse(any("first frame" in p for p in frames[0].problems))
+
+    def test_client_first_frame_stays_strict(self):
+        _, frames, _ = self.first({"op": P.CLIENT_ERROR, "code": 1, "fatal": 1, "subject": 0,
+                                   "message": b""}, direction="c2s")
+        self.assertIn("first frame must be HELLO", frames[0].problems)
+
+
 class FixedPointTests(unittest.TestCase):
     def test_round_half_up_both_signs(self):
         self.assertEqual([P.fx_round(v) for v in (32, 31, -32, -33, 96, -96)], [1, 0, 0, -1, 2, -1])

@@ -1,6 +1,6 @@
 # C2h: readiness assessment and proposed stages (planning, 2026-12-11)
 
-Status: **C2h authorized 2026-12-11 for h1 and h2; h1 done (§7); h3 to h5 await
+Status: **C2h authorized 2026-12-11 for h1 and h2; h1 and h2 done (§7, §8); h3 to h5 await
 review of the design in §7.4 and the matrix in §7.2.** Inputs: the C2 phase table
 (`docs/IMAGES.md` §10), the C2g plan and records (`docs/c2/C2G-SERVER-MIGRATION.md`), D-137, the g6
 study, the revised direction D-139 to D-142, and read-only inspections of 2026-12-11.
@@ -140,3 +140,17 @@ corrected here).
   a refclient test, regenerated only by an explicit script (the pattern of `compare.py` and
   `gen_scenes.py`). Inputs: vectors 73 and 80 and recorded synthetic-server streams of S11.
 - No change to the C describer or to the expected `.txt` files.
+
+## 8. h2: pre-`HELLO_ACK` termination (2026-12-11, D-143)
+
+The refclient checker and libsplitweb now accept, as the first server frame, `HELLO_ACK` or an
+`ERROR` with `fatal = 1` (§6.4, §7.1); a non-fatal `ERROR`, an `ERROR` whose `fatal` is not 1, or any
+other frame is still reported, and frames after the fatal error are still reported. The client's
+first frame must still be `HELLO`. In strict mode libsplitweb now stops with `SW_STOP_CLOSED` in
+the valid case instead of `SW_STOP_PROTOCOL`. Regression tests: refclient `HandshakeEndTests`,
+libsplitweb `test_handshake_end`, server `test_version` (no problems on the refusal streams). No
+vector or expected `.txt` changed.
+
+Open: `SERVER_BUSY` (6) is both a preamble status (§6.3) and an `ERROR` code; the checker accepts
+any fatal `ERROR` first. Whether §6.4 should list the §7.1 codes explicitly is an editorial
+question for a later protocol review.

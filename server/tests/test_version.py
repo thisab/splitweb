@@ -132,6 +132,7 @@ class VersionTest(unittest.TestCase):
                 err = frames[0].msg
                 self.assertEqual((err["code"], err["fatal"]), (3, 1))
                 self.assertIn(why, err["message"].decode())
+                self.assertEqual(frames[0].problems, [])   # §6.4: a valid end before HELLO_ACK
         for lim in (limits(image_budget=0, decode_reserve=0, max_encoded=0, max_decoded=0),
                     limits(image_budget=5000, decode_reserve=5000, max_encoded=0, max_decoded=5000)):
             got = self.exchange(P.client_preamble() + P.encode_frame({"op": P.HELLO, "tlvs": BASIC[:3] + [lim]}))
@@ -158,6 +159,7 @@ class VersionTest(unittest.TestCase):
                 self.assertEqual(len(err), 1, [hex(f.op) for f in frames])
                 self.assertEqual((err[0].msg["code"], err[0].msg["fatal"]), (1, 1))
                 self.assertIn(why, err[0].msg["message"].decode())
+                self.assertEqual(err[0].problems, [])      # §7.1: a valid end before HELLO_ACK
 
     def test_platform_and_experimental_content_is_accepted(self):
         got = self.exchange(P.client_preamble()

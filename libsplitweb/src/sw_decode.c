@@ -982,7 +982,9 @@ static void sw_check(sw_decoder *d)
     if (d->closed)
         FRAME_P(d, SW_P_AFTER_FATAL);
     if (d->expect_ack) {
-        if (op != SW_OP_HELLO_ACK)
+        /* HELLO_ACK, or a fatal ERROR ending the session before it: section 6.4
+           (UNSUPPORTED_CAPABILITY) and 7.1 (a violation in the client's first frame) */
+        if (op != SW_OP_HELLO_ACK && !(op == SW_OP_ERROR && m->u.error.fatal == 1))
             FRAME_P(d, SW_P_FIRST_NOT_ACK);
         d->expect_ack = 0;
     } else if (op == SW_OP_HELLO_ACK && d->prm.preamble) {

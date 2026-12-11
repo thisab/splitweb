@@ -656,6 +656,95 @@ static unsigned long strict_stop(const sbuf *sb, const sw_session_params *sp0, i
     return off;
 }
 
+/* Section 6.4 and 7.1: before HELLO_ACK the server may end the session with a
+ * fatal ERROR; any other first frame is still a violation. */
+static unsigned long hs_stream(unsigned char *b, sw_u16 op, int code, int fatal)
+{
+    static const unsigned char pre[8] = { 'S', 'P', 'W', 'B', 0, 4, 0, 0 };
+    unsigned long n = 8;
+    memcpy(b, pre, 8);
+    if (op == SW_OP_ERROR) {        /* code, fatal, reserved, subject, bstr16 "x" */
+        put32(b + n, 11); b[n + 4] = 0x04; b[n + 5] = 0x02; n += 6;
+        b[n] = (unsigned char)code; b[n + 1] = 0; b[n + 2] = (unsigned char)fatal; b[n + 3] = 0;
+        put32(b + n + 4, 0); b[n + 8] = 1; b[n + 9] = 0; b[n + 10] = 'x'; n += 11;
+    } else {                        /* PING, token 1 */
+        put32(b + n, 4); b[n + 4] = (unsigned char)(op & 0xFF); b[n + 5] = (unsigned char)(op >> 8);
+        put32(b + n + 6, 1); n += 10;
+    }
+    return n;
+}
+
+static int hs_strict_reason(const unsigned char *b, unsigned long n)
+{
+    sw_params p;
+    sw_allocator a;
+    sw_testalloc ta;
+    sw_decoder d;
+    size_t off = 0, used;
+    int ev, reason;
+    counts c;
+    sw_meta_parse("direction=s2c preamble=yes max_message=65536", &p);
+    p.strict = 1;
+    p.on_problem = count_problem;
+    p.problem_user = &c;
+    memset(&c, 0, sizeof(c));
+    sw_testalloc_init(&ta, &a);
+    if (sw_init(&d, &a, &p) != SW_OK)
+        return -1;
+    do {
+        ev = sw_feed(&d, b + off, (sw_size)(n - off), &used);
+        off += used;
+    } while (ev != SW_EV_NEED_INPUT && ev != SW_EV_FATAL);
+    reason = d.fatal.reason;
+    sw_release(&d);
+    CHECK(ta.live == 0 && ta.errors == 0, "handshake end: no leak");
+    return reason;
+}
+
+static void test_handshake_end(void)
+{
+    static const int codes[4] = { 3, 1, 2, 9 };
+    unsigned char b[64];
+    sw_params p;
+    sw_allocator a;
+    sw_testalloc ta;
+    sw_feed_plan plan;
+    unsigned long n;
+    char *out;
+    int i, st;
+    memset(&plan, 0, sizeof(plan));
+    sw_meta_parse("direction=s2c preamble=yes max_message=65536", &p);
+    for (i = 0; i < 4; i++) {
+        n = hs_stream(b, SW_OP_ERROR, codes[i], 1);
+        sw_testalloc_init(&ta, &a);
+        out = sw_describe(b, n, &p, &a, &plan, &st);
+        CHECK(out && !strstr(out, "first frame must be") && strstr(out, "0 problems"),
+              "handshake end: fatal ERROR before HELLO_ACK accepted");
+        free(out);
+        CHECK(hs_strict_reason(b, n) == SW_STOP_CLOSED,
+              "handshake end: strict stops on the server's fatal ERROR, not a violation");
+    }
+    n = hs_stream(b, SW_OP_ERROR, 7, 0);
+    sw_testalloc_init(&ta, &a);
+    out = sw_describe(b, n, &p, &a, &plan, &st);
+    CHECK(out && strstr(out, "first frame must be HELLO_ACK or a fatal ERROR"),
+          "handshake end: non-fatal ERROR first reported");
+    free(out);
+    CHECK(hs_strict_reason(b, n) == SW_STOP_PROTOCOL, "handshake end: non-fatal ERROR first stops");
+    n = hs_stream(b, SW_OP_ERROR, 3, 0);
+    sw_testalloc_init(&ta, &a);
+    out = sw_describe(b, n, &p, &a, &plan, &st);
+    CHECK(out && strstr(out, "first frame must be HELLO_ACK or a fatal ERROR"),
+          "handshake end: non-fatal UNSUPPORTED_CAPABILITY first reported");
+    free(out);
+    n = hs_stream(b, SW_OP_PING, 0, 0);
+    sw_testalloc_init(&ta, &a);
+    out = sw_describe(b, n, &p, &a, &plan, &st);
+    CHECK(out && strstr(out, "first frame must be HELLO_ACK or a fatal ERROR"),
+          "handshake end: other first frame reported");
+    free(out);
+}
+
 static void test_session_regressions(void)
 {
     static unsigned char fonts[256];
@@ -2705,6 +2794,7 @@ int main(int argc, char **argv)
     }
     session_mode = 0;
     test_strict();
+    test_handshake_end();
     printf("strict mode: checked\n");
     test_malformed(&cases);
     printf("malformed input: %lu synthetic streams, 3 feeding patterns each\n", cases);

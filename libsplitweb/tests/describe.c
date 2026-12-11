@@ -599,7 +599,7 @@ static void ds_problem(ds *s, const sw_problem *p)
     case SW_P_BORDER_RESERVED: ds_puts(s, "border reserved byte is not 0"); break;
     case SW_P_TRAILING: ds_fmt(s, "%lu trailing bytes in payload", (unsigned long)v[0]); break;
     case SW_P_AFTER_FATAL: ds_puts(s, "frame after a fatal error (the connection is closed)"); break;
-    case SW_P_FIRST_NOT_ACK: ds_puts(s, "first frame must be HELLO_ACK"); break;
+    case SW_P_FIRST_NOT_ACK: ds_puts(s, "first frame must be HELLO_ACK or a fatal ERROR"); break;
     case SW_P_ACK_AFTER_HANDSHAKE: ds_puts(s, "HELLO_ACK after the handshake"); break;
     case SW_P_OUTSIDE_DOCUMENT: ds_puts(s, "object or resource outside a document"); break;
     case SW_P_TLV_INVALID_TYPE: ds_fmt(s, "TLV type 0x%04lx is invalid", (unsigned long)v[0]); break;

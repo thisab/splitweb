@@ -661,7 +661,15 @@ class StreamChecker:
             p.append("frame after a fatal error (the connection is closed)")
         want = HELLO if self.s.direction == "c2s" else HELLO_ACK
         if self.expect_hello:
-            if op != want:
+            # s2c: HELLO_ACK, or a fatal ERROR that ends the session before it: §6.4
+            # (UNSUPPORTED_CAPABILITY) and §7.1 (a violation in the client's first frame).
+            if op == want:
+                pass
+            elif self.s.direction == "s2c" and op == ERROR and m is not None and m.get("fatal") == 1:
+                pass
+            elif self.s.direction == "s2c":
+                p.append(f"first frame must be {NAMES[want]} or a fatal ERROR")
+            else:
                 p.append(f"first frame must be {NAMES[want]}")
             self.expect_hello = False
         elif op == want and self.s.preamble:
