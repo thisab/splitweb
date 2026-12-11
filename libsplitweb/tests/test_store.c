@@ -1124,6 +1124,114 @@ static void test_pal8(void)
     CHECK(PH(&r, 3, SW_PH_DECODING_FAILED) && e.s.misuse == 1,
           "store: JPEG PAL8 without a palette is a caller error");
     env_close(&e, 1, "store: PAL8 without palette");
+    /* D2: persistent PAL8 map lifecycle, accounting, reuse and allocation failure */
+    {
+        sw_u8 standin[768], custom[768];
+        sw_u32 live_before, ws_static, ws_lazy;
+        static const sw_u32 jids[] = { 10, 11 };
+        /* reconstruct stand-in palette (matches pc_standin(NULL)) */
+        {
+            static const sw_u8 rlo[10][3] = {
+                { 0, 0, 0 }, { 128, 0, 0 }, { 0, 128, 0 }, { 128, 128, 0 }, { 0, 0, 128 },
+                { 128, 0, 128 }, { 0, 128, 128 }, { 192, 192, 192 }, { 192, 220, 192 },
+                { 166, 202, 240 } };
+            static const sw_u8 rhi[10][3] = {
+                { 255, 251, 240 }, { 160, 160, 164 }, { 128, 128, 128 }, { 255, 0, 0 },
+                { 0, 255, 0 }, { 255, 255, 0 }, { 0, 0, 255 }, { 255, 0, 255 },
+                { 0, 255, 255 }, { 255, 255, 255 } };
+            unsigned idx = 0, rr, gg, bb;
+            for (i = 0; i < 10; i++, idx++) {
+                standin[3 * idx] = rlo[i][0];
+                standin[3 * idx + 1] = rlo[i][1];
+                standin[3 * idx + 2] = rlo[i][2];
+            }
+            for (rr = 0; rr < 6; rr++)
+                for (gg = 0; gg < 6; gg++)
+                    for (bb = 0; bb < 6; bb++, idx++) {
+                        standin[3 * idx] = (sw_u8)(51 * rr);
+                        standin[3 * idx + 1] = (sw_u8)(51 * gg);
+                        standin[3 * idx + 2] = (sw_u8)(51 * bb);
+                    }
+            for (i = 1; i <= 20; i++, idx++) {
+                sw_u8 v = (sw_u8)((i * 512 + 21) / 42);
+                standin[3 * idx] = standin[3 * idx + 1] = standin[3 * idx + 2] = v;
+            }
+            for (i = 0; i < 10; i++, idx++) {
+                standin[3 * idx] = rhi[i][0];
+                standin[3 * idx + 1] = rhi[i][1];
+                standin[3 * idx + 2] = rhi[i][2];
+            }
+        }
+        memcpy(custom, standin, 768);
+        custom[3 * 9] ^= 1;     /* machine-specific static entry -> not stand-in */
+
+        /* 1. stand-in palette: 0 bytes allocated before and after JPEG decode */
+        env_params(&e, SW_PF_PAL8, 1000000, 0, 0);
+        e.sp.palette = 256;
+        e.sp.palette_rgb = standin;
+        env_start(&e);
+        CHECK(e.s.pal8_map.kind == SW_PAL8_KIND_NONE, "D2 store: uninit before first JPEG");
+        add_jpeg(&e, 10, "j420_q75_33x17");
+        add_jpeg(&e, 11, "j420_q75_33x17");
+        put_doc(&e, jids, 2);
+        feed(&e);
+        paint(&e, 0, 2 * YSTEP, &r);
+        CHECK(PIX(&r, 10) && PIX(&r, 11) && e.s.pal8_map.kind == SW_PAL8_KIND_STATIC
+              && e.s.pal8_map.owned == 0, "D2 store: stand-in uses static LUT (0 heap)");
+        ws_static = e.s.stats.ws_peak;
+        env_close(&e, 0, "D2 store: stand-in");
+
+        /* 2. machine-dependent palette: persistent lazy allocated once, reused across decodes,
+              not in W, freed on release */
+        env_params(&e, SW_PF_PAL8, 1000000, 0, 0);
+        e.sp.palette = 256;
+        e.sp.palette_rgb = custom;
+        env_start(&e);
+        add_img(&e, 1, 13, 5, SW_PF_PAL8, SW_CODEC_DEFLATE, 0, 0);
+        put_doc(&e, ids, 1);
+        feed(&e);
+        paint(&e, 0, YSTEP, &r);
+        CHECK(e.s.pal8_map.kind == SW_PAL8_KIND_NONE,
+              "D2 store: DEFLATE alone does not allocate PAL8 map");
+        add_jpeg(&e, 10, "j420_q75_33x17");
+        add_jpeg(&e, 11, "j420_q75_33x17");
+        put_doc(&e, jids, 2);
+        feed(&e);
+        e.s.stats.ws_peak = 0;  /* measure JPEG workspace peak apart from DEFLATE */
+        live_before = e.s.mem.live;
+        paint(&e, 0, 2 * YSTEP, &r);
+        CHECK(PIX(&r, 10) && PIX(&r, 11) && e.s.pal8_map.kind == SW_PAL8_KIND_LAZY
+              && e.s.pal8_map.owned_bytes == SW_PAL8_MAP_BYTES_LAZY,
+              "D2 store: custom palette allocates persistent 36 KiB lazy map");
+        CHECK(e.s.mem.live > live_before + SW_PAL8_MAP_BYTES_LAZY,
+              "D2 store: persistent map charged to session mem");
+        ws_lazy = e.s.stats.ws_peak;
+        CHECK(ws_lazy == ws_static, "D2 store: no duplicate 36 KiB table in workspace W");
+        env_close(&e, 0, "D2 store: custom lazy");
+
+        /* 3. allocation failure on persistent map: clean NOMEM, retry succeeds when room opens */
+        env_params(&e, SW_PF_PAL8, 1000000, 0, 0);
+        e.sp.palette = 256;
+        e.sp.palette_rgb = custom;
+        env_start(&e);
+        add_jpeg(&e, 10, "j420_q75_33x17");
+        put_doc(&e, jids, 1);
+        feed(&e);
+        /* fail the allocation right after copy_create (which is 1 allocation) */
+        e.ta.fail_at = e.ta.attempts + 2;
+        paint(&e, 0, YSTEP, &r);
+        CHECK(PH(&r, 10, SW_PH_CACHE_FULL) && e.s.pal8_map.kind == SW_PAL8_KIND_NONE
+              && e.s.pal8_map.owned == 0 && e.s.stats.memfail == 1,
+              "D2 store: map alloc failure -> NOMEM, map stays uninit");
+        e.ta.fail_at = 0;
+        /* new document allows retry (D-134 retry rule) */
+        put_doc(&e, jids, 1);
+        feed(&e);
+        paint(&e, 0, YSTEP, &r);
+        CHECK(PIX(&r, 10) && e.s.pal8_map.kind == SW_PAL8_KIND_LAZY,
+              "D2 store: retry succeeds after map alloc failure");
+        env_close(&e, 0, "D2 store: map alloc failure & retry");
+    }
 }
 
 /* One paint at a time. */

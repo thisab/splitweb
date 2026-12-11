@@ -857,7 +857,7 @@ static void test_conversion(void)
         static const unsigned fm[3] = { SW_PF_RGB555, SW_PF_RGB565, SW_PF_RGB888 };
         in.format = (sw_u8)fm[f];
         in.stride = sw_image_data_size(in.width, 1, in.format).lo;
-        sw_conv_open(&cv, &ws, &in, 0, 0);
+        sw_conv_open(&cv, &ws, &in, 0, 0, 0);
         sw_conv_row(&cv, rgb, out);
         for (k = 0; k < 32768 && !bad; k++) {
             unsigned r = rgb[3 * k], g = rgb[3 * k + 1], b = rgb[3 * k + 2];
@@ -875,7 +875,7 @@ static void test_conversion(void)
     in.stride = 32768;
     for (i = 0; i < 4; i++) {
         make_palette(pal, ns[i], 1000 + i);
-        CHECK(sw_conv_open(&cv, &ws, &in, pal, (sw_u16)ns[i]), "PAL8 table");
+        CHECK(sw_conv_open(&cv, &ws, &in, pal, (sw_u16)ns[i], 0), "PAL8 table");
         sw_conv_row(&cv, rgb, out);
         sw_conv_row(&cv, rgb, out + 0);       /* the second pass reads the table */
         for (k = 0; k < 32768 && !bad; k++)
@@ -884,6 +884,82 @@ static void test_conversion(void)
     }
     CHECK(!bad, "4.7 PAL8: nearest entry, lowest index on a tie, every 15-bit colour");
     CHECK(m.live == 0 && ta.live == 0 && ta.errors == 0, "conversion: workspace back to 0");
+    /* D2: precomputed stand-in LUT equivalence, identity check and all sw_pal8_map modes */
+    {
+        sw_pal8_map pm;
+        sw_u8 mod[768];
+        int modes[4];
+        modes[0] = SW_PAL8_MAP_AUTO;
+        modes[1] = SW_PAL8_MAP_LAZY;
+        modes[2] = SW_PAL8_MAP_COMPLETE;
+        modes[3] = SW_PAL8_MAP_COMPLETE_FORCE;
+        /* stand-in identity verification: exact 768-byte match only */
+        CHECK(sw_pal8_is_standin(sw_pal8_standin_rgb, 256), "D2: stand-in palette recognized");
+        CHECK(!sw_pal8_is_standin(sw_pal8_standin_rgb, 255), "D2: count != 256 rejected");
+        CHECK(!sw_pal8_is_standin(0, 256), "D2: NULL palette rejected");
+        memcpy(mod, sw_pal8_standin_rgb, 768);
+        mod[3 * 8] ^= 1;        /* modified low static entry (machine-specific static) */
+        CHECK(!sw_pal8_is_standin(mod, 256), "D2: modified low static rejected");
+        memcpy(mod, sw_pal8_standin_rgb, 768);
+        mod[3 * 250 + 2] ^= 1;  /* modified high static entry */
+        CHECK(!sw_pal8_is_standin(mod, 256), "D2: modified high static rejected");
+        /* all 32 768 entries of precomputed stand-in LUT match brute-force rule */
+        bad = 0;
+        for (k = 0; k < 32768 && !bad; k++)
+            bad = sw_pal8_standin_lut[k]
+                  != pal8_brute(sw_pal8_standin_rgb, 256, rgb[3 * k], rgb[3 * k + 1], rgb[3 * k + 2]);
+        CHECK(!bad, "D2: stand-in precomputed LUT exact over all 32 768 keys");
+        /* all 4 modes on stand-in palette: static uses 0 heap, lazy 36 KiB, complete 32 KiB */
+        for (i = 0; i < 4; i++) {
+            sw_pal8_map_init(&pm);
+            CHECK(sw_pal8_map_prepare(&pm, &base, sw_pal8_standin_rgb, 256, modes[i]),
+                  "D2: prepare stand-in");
+            if (modes[i] == SW_PAL8_MAP_AUTO || modes[i] == SW_PAL8_MAP_COMPLETE)
+                CHECK(pm.kind == SW_PAL8_KIND_STATIC && pm.owned == 0 && ta.live == 0,
+                      "D2: stand-in selects static LUT (0 heap)");
+            else if (modes[i] == SW_PAL8_MAP_LAZY)
+                CHECK(pm.kind == SW_PAL8_KIND_LAZY && pm.owned_bytes == SW_PAL8_MAP_BYTES_LAZY
+                      && ta.live == SW_PAL8_MAP_BYTES_LAZY, "D2: lazy allocates 36 KiB");
+            else
+                CHECK(pm.kind == SW_PAL8_KIND_COMPLETE
+                      && pm.owned_bytes == SW_PAL8_MAP_BYTES_COMPLETE
+                      && ta.live == SW_PAL8_MAP_BYTES_COMPLETE, "D2: complete allocates 32 KiB");
+            CHECK(sw_conv_open(&cv, &ws, &in, sw_pal8_standin_rgb, 256, &pm), "D2: open with map");
+            CHECK(m.live == 0, "D2: no duplicate workspace table when map is provided");
+            sw_conv_row(&cv, rgb, out);
+            sw_conv_row(&cv, rgb, out);
+            for (k = 0; k < 32768 && !bad; k++)
+                bad = out[k] != sw_pal8_standin_lut[k];
+            sw_conv_close(&cv, &ws);
+            sw_pal8_map_free(&pm, &base);
+            CHECK(ta.live == 0, "D2: map freed cleanly");
+        }
+        CHECK(!bad, "D2: all modes byte-identical on stand-in palette");
+        /* modified stand-in (machine-specific static): AUTO falls back to lazy, COMPLETE to complete */
+        sw_pal8_map_init(&pm);
+        CHECK(sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_AUTO), "D2: mod AUTO");
+        CHECK(pm.kind == SW_PAL8_KIND_LAZY && ta.live == SW_PAL8_MAP_BYTES_LAZY,
+              "D2: modified stand-in does NOT pick static LUT");
+        CHECK(sw_conv_open(&cv, &ws, &in, mod, 256, &pm), "D2: open mod lazy");
+        sw_conv_row(&cv, rgb, out);
+        for (k = 0; k < 32768 && !bad; k++)
+            bad = out[k] != pal8_brute(mod, 256, rgb[3 * k], rgb[3 * k + 1], rgb[3 * k + 2]);
+        sw_conv_close(&cv, &ws);
+        sw_pal8_map_free(&pm, &base);
+        CHECK(!bad && ta.live == 0, "D2: modified stand-in lazy exact and freed");
+        /* allocation failure leaves map uninitialized and leaks nothing */
+        ta.fail_at = ta.attempts + 1;
+        sw_pal8_map_init(&pm);
+        CHECK(!sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_AUTO), "D2: lazy alloc fail");
+        CHECK(pm.kind == SW_PAL8_KIND_NONE && pm.lut == 0 && ta.live == 0, "D2: clean on lazy fail");
+        ta.fail_at = ta.attempts + 1;
+        CHECK(!sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_COMPLETE),
+              "D2: complete alloc fail");
+        CHECK(pm.kind == SW_PAL8_KIND_NONE && pm.lut == 0 && ta.live == 0,
+              "D2: clean on complete fail");
+        ta.fail_at = 0;
+        CHECK(ta.errors == 0, "D2: zero allocator errors");
+    }
 }
 
 /* SHA-256 of the test tools (D-133, I4): FIPS 180-2 appendix B examples

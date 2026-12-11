@@ -22,23 +22,32 @@ sw_u32 sw_ws_left(const sw_ws *w);
 
 
 /* The conversion of JPEG output (PROTOCOL.md 4.7): 8-bit r, g, b to the
- * session format, with zero padding. PAL8 uses a 32 768-entry table of the
- * 15-bit colour, filled on demand (with a 4 KiB bitset of filled entries),
- * charged to the workspace. */
+ * session format, with zero padding. For PAL8, uses a prepared persistent
+ * sw_pal8_map (D2) or the build-time stand-in LUT when available (0 bytes in
+ * the workspace), falling back to a temporary 36 KiB lazy table in the
+ * workspace only for standalone callers without a persistent map. */
 typedef struct sw_conv {
     sw_u8 format;
     sw_u16 width;
     sw_u32 stride;
     const sw_u8 *palette;     /* r, g, b x palette_n */
     sw_u16 palette_n;
-    sw_u8 *table, *filled;
+    const sw_u8 *lut;         /* 32 768-byte table (static, persistent or workspace) */
+    sw_u8 *table;             /* writable table when filled != NULL */
+    sw_u8 *filled;            /* 4 096-byte bitset when lazy, else NULL */
+    sw_u8 *ws_buf;            /* temporary workspace allocation, or NULL */
 } sw_conv;
 
-/* 0 when the workspace refuses the PAL8 table. */
+#ifndef SW_NO_CODECS
+extern const sw_u8 sw_pal8_standin_rgb[768];
+extern const sw_u8 sw_pal8_standin_lut[32768];
+#endif
+
+/* 0 when the workspace refuses a temporary PAL8 table. */
 int sw_conv_open(sw_conv *c, sw_ws *ws, const sw_image_info *in, const sw_u8 *palette,
-                 sw_u16 palette_n);
+                 sw_u16 palette_n, sw_pal8_map *map);
 void sw_conv_row(sw_conv *c, const sw_u8 *rgb, sw_u8 *dst);
-/* Frees the table; a zeroed sw_conv is fine. */
+/* Frees any temporary workspace table; a zeroed sw_conv is fine. */
 void sw_conv_close(sw_conv *c, sw_ws *ws);
 /* The PAL8 index of a 15-bit colour (r5 << 10 | g5 << 5 | b5) by the rule
  * of 4.7: nearest expanded entry, lowest index on a tie. */

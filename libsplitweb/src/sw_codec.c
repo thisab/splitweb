@@ -41,11 +41,90 @@ sw_u32 sw_ws_left(const sw_ws *w)
 
 /* ---------------------------------------------------- conversion (4.7) */
 
-#define CONV_TABLE  32768UL
+#define CONV_TABLE  SW_PAL8_MAP_BYTES_COMPLETE
 #define CONV_FILLED 4096UL
+#define CONV_LAZY   SW_PAL8_MAP_BYTES_LAZY
+
+int sw_pal8_is_standin(const sw_u8 *palette, sw_u16 palette_n)
+{
+#ifndef SW_NO_CODECS
+    return palette && palette_n == 256 && memcmp(palette, sw_pal8_standin_rgb, 768) == 0;
+#else
+    (void)palette;
+    (void)palette_n;
+    return 0;
+#endif
+}
+
+void sw_pal8_map_init(sw_pal8_map *m)
+{
+    if (m)
+        memset(m, 0, sizeof(*m));
+}
+
+void sw_pal8_map_free(sw_pal8_map *m, const sw_allocator *mem)
+{
+    if (!m)
+        return;
+    if (m->owned && mem && mem->free)
+        mem->free(mem->user, m->owned, (sw_size)m->owned_bytes);
+    memset(m, 0, sizeof(*m));
+}
+
+int sw_pal8_map_prepare(sw_pal8_map *m, const sw_allocator *mem, const sw_u8 *palette,
+                        sw_u16 palette_n, int mode)
+{
+    sw_u32 k;
+    if (!m || !palette || palette_n == 0 || palette_n > 256)
+        return 0;
+    if (m->kind != SW_PAL8_KIND_NONE)
+        return m->lut != 0;
+    if (mode != SW_PAL8_MAP_AUTO && mode != SW_PAL8_MAP_LAZY
+        && mode != SW_PAL8_MAP_COMPLETE && mode != SW_PAL8_MAP_COMPLETE_FORCE)
+        return 0;
+#ifndef SW_NO_CODECS
+    if ((mode == SW_PAL8_MAP_AUTO || mode == SW_PAL8_MAP_COMPLETE)
+        && sw_pal8_is_standin(palette, palette_n)) {
+        m->lut = sw_pal8_standin_lut;
+        m->owned = 0;
+        m->owned_bytes = 0;
+        m->filled = 0;
+        m->kind = SW_PAL8_KIND_STATIC;
+        return 1;
+    }
+#endif
+    if (!mem || !mem->alloc || !mem->free)
+        return 0;
+    if (mode == SW_PAL8_MAP_COMPLETE || mode == SW_PAL8_MAP_COMPLETE_FORCE) {
+        sw_u8 *t = (sw_u8 *)mem->alloc(mem->user, (sw_size)CONV_TABLE);
+        if (!t)
+            return 0;
+        for (k = 0; k < CONV_TABLE; k++)
+            t[k] = sw_pal8_nearest(palette, palette_n, k);
+        m->lut = t;
+        m->owned = t;
+        m->owned_bytes = CONV_TABLE;
+        m->filled = 0;
+        m->kind = SW_PAL8_KIND_COMPLETE;
+        return 1;
+    }
+    /* persistent lazy: single 36 KiB allocation (32 KiB table + 4 KiB bitset) */
+    {
+        sw_u8 *buf = (sw_u8 *)mem->alloc(mem->user, (sw_size)CONV_LAZY);
+        if (!buf)
+            return 0;
+        memset(buf + CONV_TABLE, 0, (size_t)CONV_FILLED);
+        m->lut = buf;
+        m->owned = buf;
+        m->owned_bytes = CONV_LAZY;
+        m->filled = buf + CONV_TABLE;
+        m->kind = SW_PAL8_KIND_LAZY;
+        return 1;
+    }
+}
 
 int sw_conv_open(sw_conv *c, sw_ws *ws, const sw_image_info *in, const sw_u8 *palette,
-                 sw_u16 palette_n)
+                 sw_u16 palette_n, sw_pal8_map *map)
 {
     memset(c, 0, sizeof(*c));
     c->format = in->format;
@@ -55,19 +134,32 @@ int sw_conv_open(sw_conv *c, sw_ws *ws, const sw_image_info *in, const sw_u8 *pa
     c->palette_n = palette_n;
     if (in->format != SW_PF_PAL8)
         return 1;
-    c->table = (sw_u8 *)sw_ws_alloc(ws, CONV_TABLE);
-    c->filled = c->table ? (sw_u8 *)sw_ws_alloc(ws, CONV_FILLED) : 0;
-    if (!c->filled)
+    if (map && map->lut) {
+        c->lut = map->lut;
+        c->table = map->owned;
+        c->filled = map->filled;
+        return 1;
+    }
+#ifndef SW_NO_CODECS
+    if (sw_pal8_is_standin(palette, palette_n)) {
+        c->lut = sw_pal8_standin_lut;
+        return 1;
+    }
+#endif
+    c->ws_buf = (sw_u8 *)sw_ws_alloc(ws, CONV_LAZY);
+    if (!c->ws_buf)
         return 0;
+    c->lut = c->table = c->ws_buf;
+    c->filled = c->ws_buf + CONV_TABLE;
     memset(c->filled, 0, (size_t)CONV_FILLED);
     return 1;
 }
 
 void sw_conv_close(sw_conv *c, sw_ws *ws)
 {
-    sw_ws_free(ws, c->filled, CONV_FILLED);
-    sw_ws_free(ws, c->table, CONV_TABLE);
-    c->filled = c->table = 0;
+    sw_ws_free(ws, c->ws_buf, CONV_LAZY);
+    c->ws_buf = c->table = c->filled = 0;
+    c->lut = 0;
 }
 
 sw_u8 sw_pal8_nearest(const sw_u8 *palette, sw_u16 palette_n, sw_u32 c15)
@@ -117,14 +209,25 @@ void sw_conv_row(sw_conv *c, const sw_u8 *rgb, sw_u8 *dst)
         }
         break;
     default:                                    /* PAL8 */
-        for (x = 0; x < c->width; x++, rgb += 3) {
-            sw_u32 k = ((sw_u32)(rgb[0] >> 3) << 10) | ((sw_u32)(rgb[1] >> 3) << 5)
-                     | (sw_u32)(rgb[2] >> 3);
-            if (!(c->filled[k >> 3] & (1U << (k & 7)))) {
-                c->table[k] = sw_pal8_nearest(c->palette, c->palette_n, k);
-                c->filled[k >> 3] |= (sw_u8)(1U << (k & 7));
+        if (!c->filled) {
+            const sw_u8 *lut = c->lut;
+            for (x = 0; x < c->width; x++, rgb += 3) {
+                sw_u32 k = ((sw_u32)(rgb[0] >> 3) << 10) | ((sw_u32)(rgb[1] >> 3) << 5)
+                         | (sw_u32)(rgb[2] >> 3);
+                dst[n++] = lut[k];
             }
-            dst[n++] = c->table[k];
+        } else {
+            sw_u8 *table = c->table;
+            sw_u8 *filled = c->filled;
+            for (x = 0; x < c->width; x++, rgb += 3) {
+                sw_u32 k = ((sw_u32)(rgb[0] >> 3) << 10) | ((sw_u32)(rgb[1] >> 3) << 5)
+                         | (sw_u32)(rgb[2] >> 3);
+                if (!(filled[k >> 3] & (1U << (k & 7)))) {
+                    table[k] = sw_pal8_nearest(c->palette, c->palette_n, k);
+                    filled[k >> 3] |= (sw_u8)(1U << (k & 7));
+                }
+                dst[n++] = table[k];
+            }
         }
         break;
     }

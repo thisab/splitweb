@@ -88,14 +88,14 @@ sw_u32 caps_other(const caps_profile *pf, sw_u32 draw_cap);
 /* IMAGES.md 4.1-4.2 and 4.6. */
 void caps_budget_compute(caps_budget *b, sw_u32 phys, sw_u32 avail, sw_u32 other, const caps_over *o);
 
-/* The library's allocator limit (D-135 F8; plan 4.3): the session metadata
- * (image table, palette copy, frame buffer, as charged blocks, plus
- * CAPS_SLACK), the documents (doc_bytes_max counts charged bytes), A (image
- * blocks charge less than their cost) and W_max. image_entry is
- * sizeof(sw_image). */
-sw_u32 caps_meta_bytes(sw_u32 max_images, sw_u32 max_message, sw_u32 image_entry);
+/* The library's allocator limit (D-135 F8; plan 4.3; D2): the session metadata
+ * (image table, palette copy, persistent PAL8 map when pal8_jpeg is set, frame
+ * buffer, as charged blocks, plus CAPS_SLACK), the documents (doc_bytes_max
+ * counts charged bytes), A (image blocks charge less than their cost) and
+ * W_max. image_entry is sizeof(sw_image). */
+sw_u32 caps_meta_bytes(sw_u32 max_images, sw_u32 max_message, sw_u32 image_entry, int pal8_jpeg);
 sw_u32 caps_mem_limit(const caps_profile *pf, sw_u32 max_message, const caps_budget *b,
-                      sw_u32 image_entry);
+                      sw_u32 image_entry, int pal8);
 
 void caps_limits(sw_limits *l, const caps_profile *pf, const caps_budget *b);
 /* The session parameters of the client apart from the platform's parts

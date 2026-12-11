@@ -349,6 +349,16 @@ static void decode_one(sw_session *s, sw_image *im)
         q.palette = s->palette_rgb;
         q.palette_n = s->prm.palette;
         q.check_pal8 = (sw_u8)(info.codec == SW_CODEC_DEFLATE);   /* D-133 I1 */
+        if (info.codec == SW_CODEC_JPEG && s->palette_rgb) {
+            if (!sw_pal8_map_prepare(&s->pal8_map, &s->alloc, s->palette_rgb,
+                                     s->prm.palette, s->prm.pal8_mode)) {
+                s->stats.decodes++;
+                copy_free(s, im);
+                mem_failed(s, im);
+                return;
+            }
+            q.pal8_map = &s->pal8_map;
+        }
     }
     s->stats.decodes++;
     sw_image_decode(&q, &res);

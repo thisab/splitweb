@@ -279,7 +279,8 @@ static void test_sweep(void)
                     || (b.budget && b.budget < CAPS_A_MIN) || b.budget > b.cap30
                     || (b.budget && b.budget > ps[j]))
                     bad++;
-                if (caps_mem_limit(pf, pf->max_message, &b, 80) < b.budget)
+                if (caps_mem_limit(pf, pf->max_message, &b, 80, 0) < b.budget
+                    || caps_mem_limit(pf, pf->max_message, &b, 80, 1) < b.budget)
                     bad++;
             }
     CHECK(bad == 0, "sweep: relations and no overflow");
@@ -381,7 +382,7 @@ static void session_case(unsigned mibp, sw_u32 phys, sw_u32 avail, const char *w
     live = 0;
     CHECK(sw_session_init(s, &A, &p) == SW_OK, what);
     /* I3 */
-    CHECK(s->mem.live <= caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image)), what);
+    CHECK(s->mem.live <= caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image), 0), what);
     /* I1: RAW images in documents until the budget refuses */
     for (id = 1; id <= 1000 && ev != SW_EV_FATAL && !overflow; id++) {
         sw_u32 off;
@@ -977,7 +978,7 @@ static void test_pressure(void)
     fail_at = 0;
     CHECK(sw_session_init(s, &A, &p) == SW_OK, "pressure: session");
     meta = s->mem.live;
-    CHECK(meta == caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image)) - CAPS_SLACK
+    CHECK(meta == caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image), 0) - CAPS_SLACK
                       - sw_mem_charge(&s->mem, pf->max_message),
           "pressure: metadata = table + palette (frame buffer not yet allocated)");
     /* document 1: the images, up to A - R, and k1 records */
@@ -1099,6 +1100,30 @@ static void test_sessions(void)
     session_case(8, mib(127.5), mib(75), "session, 128 MiB");
 }
 
+static void test_d2_pal8_accounting(void)
+{
+    const caps_profile *pf = caps_profile_for(0, mib(63.5));
+    caps_over o;
+    caps_budget b;
+    sw_u32 m0, m1, l_rgb, l_pal;
+    caps_over_none(&o);
+    caps_budget_compute(&b, mib(63.5), 21768UL * KIB, caps_other(pf, pf->draw_cap), &o);
+    m0 = caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image), 0);
+    m1 = caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image), 1);
+    CHECK(m1 - m0 == SW_PAL8_MAP_BYTES_LAZY + 8UL,
+          "D2: PAL8+JPEG adds charged 36 KiB persistent map to caps_meta_bytes");
+    l_rgb = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 0);
+    l_pal = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 1);
+    CHECK(l_pal - l_rgb == SW_PAL8_MAP_BYTES_LAZY + 8UL && b.ws_max == CAPS_WS_JPEG,
+          "D2: PAL8+JPEG limit includes persistent map, W_max unchanged");
+    /* DEFLATE-only tier: PAL8 adds 0 bytes */
+    o.codecs = CAPS_DEFLATE;
+    caps_budget_compute(&b, mib(63.5), 21768UL * KIB, caps_other(pf, pf->draw_cap), &o);
+    l_rgb = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 0);
+    l_pal = caps_mem_limit(pf, pf->max_message, &b, (sw_u32)sizeof(sw_image), 1);
+    CHECK(l_pal == l_rgb, "D2: PAL8 without JPEG adds 0 bytes to caps_mem_limit");
+}
+
 int main(void)
 {
     test_profiles();
@@ -1110,6 +1135,7 @@ int main(void)
     test_deflate();
     test_deflate_mask();
     test_pressure();
+    test_d2_pal8_accounting();
     printf("caps: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

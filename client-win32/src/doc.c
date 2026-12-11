@@ -200,7 +200,7 @@ static void caps_compute(int net)
                         &c->over);
     caps_limits(&c->lim, pf, &c->b);
     c->ws_max = c->b.ws_max;
-    c->mem_limit = caps_mem_limit(pf, pf->max_message, &c->b, (sw_u32)sizeof(sw_image));
+    c->mem_limit = caps_mem_limit(pf, pf->max_message, &c->b, (sw_u32)sizeof(sw_image), c->pal8);
     /* the codecs the tier allows (4.2); none when A = 0 */
     c->features = (sw_u16)(c->features | caps_codec_features(&c->b));
     log_line("images: P %lu, V %lu, O %lu, H %lu, 0.30 P %lu: A %lu (tier %d), R %lu, max_encoded %lu, max_decoded %lu, "

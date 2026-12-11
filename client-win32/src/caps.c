@@ -168,18 +168,21 @@ static sw_u32 charged(sw_u32 n)
     return add_sat(add_sat(n, 7) & ~7UL, 8);
 }
 
-sw_u32 caps_meta_bytes(sw_u32 max_images, sw_u32 max_message, sw_u32 image_entry)
+sw_u32 caps_meta_bytes(sw_u32 max_images, sw_u32 max_message, sw_u32 image_entry, int pal8_jpeg)
 {
     sw_u32 m = charged((max_images + SW_REFUSED_SLOTS) * image_entry);   /* the image table */
     m = add_sat(m, charged(3UL * 256));                                  /* the palette copy */
+    if (pal8_jpeg)
+        m = add_sat(m, charged(SW_PAL8_MAP_BYTES_LAZY));                 /* persistent PAL8 map (D2) */
     m = add_sat(m, charged(max_message));                                /* the frame buffer */
     return add_sat(m, CAPS_SLACK);
 }
 
 sw_u32 caps_mem_limit(const caps_profile *pf, sw_u32 max_message, const caps_budget *b,
-                      sw_u32 image_entry)
+                      sw_u32 image_entry, int pal8)
 {
-    sw_u32 m = caps_meta_bytes(pf->max_images, max_message, image_entry);
+    int pal8_jpeg = pal8 && (b->codecs & CAPS_JPEG) != 0;
+    sw_u32 m = caps_meta_bytes(pf->max_images, max_message, image_entry, pal8_jpeg);
     /* documents: doc_bytes_max each (charged bytes), two with keep_previous */
     m = add_sat(m, kib(pf->doc_kib) * (pf->keep_previous ? 2UL : 1UL));
     /* images: U + L <= A in cost units, which bound their charged bytes
@@ -270,7 +273,10 @@ void caps_session_params(sw_session_params *p, const caps_profile *pf, const cap
     p->keep_previous = pf->keep_previous;
     p->mem_granule = 8;
     p->mem_overhead = 8;
-    p->mem_limit = caps_mem_limit(pf, l->max_message, b, (sw_u32)sizeof(sw_image));
+    p->mem_limit = caps_mem_limit(
+        pf, l->max_message, b, (sw_u32)sizeof(sw_image),
+        format == SW_PF_PAL8 || formats == SW_OFFERED_ANY
+            || (formats & SW_FORMAT_BIT(SW_PF_PAL8)) != 0);
     p->store = 1;
     p->ws_max = b->ws_max;
 }

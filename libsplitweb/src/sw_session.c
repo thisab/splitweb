@@ -1261,6 +1261,7 @@ void sw_session_release(sw_session *s)
         s->alloc.free(s->alloc.user, s->images, (sw_size)img_bytes(s));
         s->images = 0;
     }
+    sw_pal8_map_free(&s->pal8_map, &s->alloc);
     palette_free(s);
     sw_release(&s->dec);
 }

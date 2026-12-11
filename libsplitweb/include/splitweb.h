@@ -1146,6 +1146,45 @@ void sw_sink_null(sw_image_sink *s);
 
 typedef sw_u8 *(*sw_row_fn)(void *user, sw_u16 y);
 
+/* Persistent PAL8 colour map (D2): eliminates repeated nearest-colour searches
+ * across JPEG decodes for a fixed session palette (PROTOCOL.md 4.7, 6.5).
+ * - SW_PAL8_MAP_AUTO (0): uses the build-time 32 KiB stand-in LUT when the
+ *   palette matches it byte-for-byte (0 B heap, 0 ms init), else allocates a
+ *   persistent lazy table (36 KiB: 32 KiB table + 4 KiB bitset) on first use.
+ * - SW_PAL8_MAP_LAZY (1): always persistent lazy table (36 KiB), no static LUT.
+ * - SW_PAL8_MAP_COMPLETE (2): static stand-in LUT if matching, else allocates a
+ *   32 KiB table and fills all 32 768 entries on first use.
+ * - SW_PAL8_MAP_COMPLETE_FORCE (3): always allocates and fills a 32 KiB table. */
+#define SW_PAL8_MAP_BYTES_COMPLETE 32768UL
+#define SW_PAL8_MAP_BYTES_LAZY     36864UL  /* 32 768 table + 4 096 bitset */
+
+#define SW_PAL8_MAP_AUTO           0
+#define SW_PAL8_MAP_LAZY           1
+#define SW_PAL8_MAP_COMPLETE       2
+#define SW_PAL8_MAP_COMPLETE_FORCE 3
+
+#define SW_PAL8_KIND_NONE     0
+#define SW_PAL8_KIND_STATIC   1
+#define SW_PAL8_KIND_LAZY     2
+#define SW_PAL8_KIND_COMPLETE 3
+
+typedef struct sw_pal8_map {
+    const sw_u8 *lut;         /* 32 768 bytes when ready (static or owned), else NULL */
+    sw_u8 *owned;             /* heap block of owned_bytes, or NULL */
+    sw_u32 owned_bytes;       /* 0, 32 768 or 36 864 */
+    sw_u8 *filled;            /* 4 096-byte bitset inside owned when lazy, else NULL */
+    sw_u8 kind;               /* SW_PAL8_KIND_* */
+} sw_pal8_map;
+
+void sw_pal8_map_init(sw_pal8_map *m);
+/* Prepares m for palette[0..palette_n*3) if not already prepared. Returns 1 on
+ * success, 0 on invalid parameters or allocation failure (m stays uninitialized). */
+int sw_pal8_map_prepare(sw_pal8_map *m, const sw_allocator *mem, const sw_u8 *palette,
+                        sw_u16 palette_n, int mode);
+void sw_pal8_map_free(sw_pal8_map *m, const sw_allocator *mem);
+/* 1 if palette_n == 256 and palette matches the built-in stand-in palette byte-for-byte. */
+int sw_pal8_is_standin(const sw_u8 *palette, sw_u16 palette_n);
+
 typedef struct sw_decode_req {
     const sw_image_info *info;
     sw_read_fn read;
@@ -1156,6 +1195,7 @@ typedef struct sw_decode_req {
     const sw_u8 *palette;
     sw_u16 palette_n;
     sw_u8 check_pal8;
+    sw_pal8_map *pal8_map;    /* optional prepared persistent PAL8 map (D2); NULL: workspace */
 } sw_decode_req;
 
 typedef struct sw_decode_result {
@@ -1403,6 +1443,7 @@ typedef struct sw_session_params {
     sw_u32 ws_max;
     const sw_u8 *palette_rgb;
     sw_u8 report_nomem;
+    sw_u8 pal8_mode;          /* SW_PAL8_MAP_* (default 0: SW_PAL8_MAP_AUTO) */
 } sw_session_params;
 
 #define SW_REFUSED_SLOTS 16
@@ -1467,6 +1508,7 @@ typedef struct sw_session {
     sw_u8 prepared;
     sw_u32 paint_rev;         /* revision of the painted document */
     sw_u8 *palette_rgb;       /* the session's copy (palette x 3), or NULL */
+    sw_pal8_map pal8_map;     /* persistent PAL8 JPEG colour map (D2), freed on release */
     sw_u32 misuse;            /* contract breaks by the caller (tests expect 0) */
     sw_store_stats stats;
 } sw_session;

@@ -219,7 +219,8 @@ static void decode_all(jctx *c)
         return;
     }
     c->rgb = (sw_u8 *)sw_ws_alloc(c->ws, (sw_u32)in->width * 3);
-    if (!c->rgb || !sw_conv_open(&c->conv, c->ws, in, c->q->palette, c->q->palette_n)) {
+    if (!c->rgb || !sw_conv_open(&c->conv, c->ws, in, c->q->palette, c->q->palette_n,
+                                 c->q->pal8_map)) {
         stop(c, SW_DEC_NOMEM, SW_DR_MEMORY);
         return;
     }

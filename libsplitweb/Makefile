@@ -19,7 +19,7 @@ CC      ?= gcc
 WARN     = -std=c89 -pedantic -Wall -Wextra -Werror
 B        = build
 LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c src/sw_encode.c src/sw_image.c \
-           src/sw_codec.c src/sw_inflate.c src/sw_jpeg.c src/sw_jmem.c src/sw_store.c
+           src/sw_codec.c src/sw_pal8_lut.c src/sw_inflate.c src/sw_jpeg.c src/sw_jmem.c src/sw_store.c
 
 # Vendored codec subsets (third_party/, D-133). Upstream files are compiled
 # unchanged with their own warning flags (no -Werror); jmemnobs.c, jerror.c
@@ -90,6 +90,14 @@ $(B)/sw_bench: $(LIB) tests/sw_bench.c tests/testalloc.c tests/sha256.c include/
 bench: $(B)/sw_bench $(B)/sw_jpegdec
 	$(PYTHON) tests/bench/gen_bench.py $(B)/sw_jpegdec $(B)/jpeg-corpus $(B)/bench
 	$(B)/sw_bench -n 5 -o $(B)/bench/host.txt $(B)/bench/BENCH.DAT
+
+$(B)/sw_pal8_bench: $(LIB) tests/sw_pal8_bench.c tests/testalloc.c include/splitweb.h src/sw_codec.h $(B)/tp/gcc/stamp | $(B)
+	$(CC) $(WARN) $(INC) -O2 -g -o $@ $(LIB) tests/sw_pal8_bench.c tests/testalloc.c $(B)/tp/gcc/*.o
+
+pal8-bench-w32: watcom
+	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWBENCH) -fo=$(B)/ow/sw_pal8_bench.obj tests/sw_pal8_bench.c
+	cd $(B)/ow && wlink option quiet system nt option map=sw_pal8_bench.map name pal8_d2.exe \
+	    file { $(addsuffix .obj,$(OWLIB)) testalloc.obj sw_pal8_bench.obj $(OWTPOBJ) }
 
 # sw_bench.c includes windows.h (QueryPerformanceCounter): compiled without -za.
 OWBENCH = -q -bt=nt -4r -fpc -ox -wx -we -Iinclude -Itests -Isrc
@@ -185,7 +193,7 @@ OWCODEC = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib -I$(TP)/libjpeg
 OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests -Isrc $(OWCODEC)
 OWTP    = -q -bt=nt -4r -fpc -ox -za $(OWCODEC)
 OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude -dSW_NO_CODECS
-OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_inflate sw_jpeg sw_jmem sw_store
+OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_inflate sw_jpeg sw_jmem sw_store
 OWOBJ   = $(OWLIB) describe testalloc cp_tables sha256 test_main test_codec test_store vectors_data codec_data
 OWTPOBJ = $(addprefix tp/,$(notdir $(CODECSRC:.c=.obj)))
 
