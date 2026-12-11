@@ -1,0 +1,6 @@
+measure	value
+cases	192
+spread median	0.01548
+spread p90	0.1008
+spread max	0.1952
+cases with spread > 10 %	21

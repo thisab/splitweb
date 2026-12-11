@@ -883,7 +883,8 @@ Optimization principle for the legacy client (minimize client CPU use and intera
 within memory limits; bandwidth secondary on the LAN) and the codec-role investigation:
 §6.3 of the same notes.
 Controlled decoder benchmark for the Pentium 233 (RAW, DEFLATE and JPEG by subsampling, RGB555 and
-PAL8 from identical streams; prepared and host-validated, not run): §8 of the same notes.
+PAL8 from identical streams): §8 of the same notes; run on the P233 on 2026-12-11, results
+pending review in `docs/d/D-DECODER-BENCHMARK.md`.
 
 ### E: physical validation, documentation, package and release preparation
 

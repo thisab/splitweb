@@ -1,0 +1,10 @@
+check	value
+cases	192
+expected cases	192
+hash ok	192
+hash BAD	0
+status nonzero	0
+allocator errors	0
+cases with bytes live after	0
+allocations == frees (all cases)	True
+cases missing from the file	0

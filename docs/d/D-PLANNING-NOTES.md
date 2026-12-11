@@ -275,14 +275,20 @@ limits or implementation.
 ## 7. Outstanding validation
 
 - PAL8 physical pixel fidelity (§5).
-- Identical-JPEG decode benchmark (§4).
+- Identical-JPEG decode benchmark (§4): covered on the P233 by §8's run (RGB555 and PAL8 from
+  identical streams); the 486 remains.
 - Effective application throughput and DEFLATE decode timings (§6.2).
 - The CPU, latency and residency measurements of §6.3, RGB555 and PAL8 separately.
 - A responsiveness probe that captures decoding paints (§5).
 - Adaptive-resolution measurements (`docs/IMAGES.md` §13.4).
-- The controlled decoder benchmark of §8 (prepared, host-validated; physical run not authorized).
+- The controlled decoder benchmark of §8: run 2026-12-11, report `docs/d/D-DECODER-BENCHMARK.md`
+  (pending review).
 
-## 8. Controlled decoder benchmark for the Pentium MMX 233 (prepared 2026-12-11; NOT RUN)
+## 8. Controlled decoder benchmark for the Pentium MMX 233 (prepared and run 2026-12-11)
+
+Run once on 2026-12-11 (192/192 cases valid); results and analysis, pending review:
+`docs/d/D-DECODER-BENCHMARK.md`. The run took 208 s, against the estimate below; the estimate
+was pessimistic.
 
 Purpose: physical decoder performance to complement the g6 fidelity results
 (`docs/c2/C2G-JPEG-STUDY.md`, accepted; its criteria remain provisional). A controlled benchmark:
