@@ -367,6 +367,11 @@ static void decode_one(sw_session *s, sw_image *im)
         s->misuse++;                       /* the adapter left workspace: M5 */
     if (w.peak > s->stats.ws_peak)
         s->stats.ws_peak = w.peak;
+    s->stats.last_simd_calls = res.simd_calls;
+    if (res.simd_calls) {
+        s->stats.simd_decodes++;
+        s->stats.simd_calls += res.simd_calls;
+    }
     if (res.status == SW_DEC_OK) {
         im->sflags &= (sw_u16)~SF_MEMFAIL;
         pin(s, im);                        /* not on the LRU list yet */

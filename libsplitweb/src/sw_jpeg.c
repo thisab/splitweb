@@ -39,10 +39,18 @@ typedef struct jctx {
     sw_u8 unreadable;         /* the sink returned no data */
     sw_u8 outcome;            /* SW_DEC_* when no longjmp happened */
     sw_u8 simd;               /* the MMX routines were enabled (D4) */
+    sw_u32 simd_calls;        /* calls into them (sw_jsimd_count) */
     sw_u8 reason;
 } jctx;
 
 #define CTX(e) ((jctx *)((char *)(e) - offsetof(jctx, err)))
+
+#ifdef SW_JPEG_MMX
+void sw_jsimd_count(void *cinfo)
+{
+    CTX(((j_decompress_ptr)cinfo)->err)->simd_calls++;
+}
+#endif
 
 /* ------------------------------------------------------- error manager */
 
@@ -291,6 +299,7 @@ void sw_jpeg_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r)
         r->reason = SW_DR_MEMORY;
     }
     r->simd = c.simd;
+    r->simd_calls = c.simd_calls;
     /* every exit: libjpeg's pools, the row and the conversion table */
     jpeg_destroy_decompress(&c.ci);
     sw_ws_free(ws, c.rgb, (sw_u32)q->info->width * 3);

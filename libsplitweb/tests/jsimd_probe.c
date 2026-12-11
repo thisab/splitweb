@@ -123,7 +123,8 @@ int main(int argc, char **argv)
             bad = 1;
         for (n = 0; n < in.decoded_size; n++)
             h = (h ^ o.buf[n]) * 16777619UL;
-        printf("%-16s simd %u  fnv %08lx\n", c->name, (unsigned)res.simd, h & 0xFFFFFFFFUL);
+        printf("%-16s simd %u  mmx calls %lu  fnv %08lx\n", c->name, (unsigned)res.simd,
+               (unsigned long)res.simd_calls, h & 0xFFFFFFFFUL);
         free(o.buf);
     }
     printf("RESULT: %s\n", bad ? "FAILED" : "ok");

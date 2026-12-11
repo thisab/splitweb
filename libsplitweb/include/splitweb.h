@@ -1223,6 +1223,7 @@ typedef struct sw_decode_result {
     sw_u32 produced;          /* DEFLATE: output bytes written */
     sw_u16 x, y;              /* PAL8_INDEX: the first bad pixel */
     sw_u8 simd;               /* JPEG: 1 when the MMX routines were enabled for the decode */
+    sw_u32 simd_calls;        /* JPEG: calls into the MMX routines during the decode (0: none ran) */
 } sw_decode_result;
 
 int sw_image_decode(const sw_decode_req *req, sw_decode_result *res);
@@ -1487,6 +1488,9 @@ typedef struct sw_store_stats {
     sw_u32 failed;            /* data failures (FAILED) */
     sw_u32 skipped;           /* memory-failed images not retried */
     sw_u32 ws_peak;           /* largest workspace of one decode (charged) */
+    sw_u32 simd_decodes;      /* decodes in which MMX routines ran (D4) */
+    sw_u32 simd_calls;        /* calls into the MMX routines, all decodes */
+    sw_u32 last_simd_calls;   /* calls into the MMX routines in the latest decode */
 } sw_store_stats;
 
 typedef struct sw_session {

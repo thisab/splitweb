@@ -208,9 +208,16 @@ static void crc_line(void)
         c = crc32(c, r, row);
     }
     P.crc_lines++;
+#ifdef SW_JPEG_MMX
+    /* D4: the calls into the MMX routines during this decode (0: scalar code only) */
+    log_line("crc: session %lu image %lu %ux%u format %u codec %u crc %08lx mmx %lu", G.session_serial,
+             (unsigned long)in->image_id, (unsigned)in->width, (unsigned)in->height, (unsigned)in->format,
+             (unsigned)in->codec, c, G.s ? (unsigned long)G.s->stats.last_simd_calls : 0UL);
+#else
     log_line("crc: session %lu image %lu %ux%u format %u codec %u crc %08lx", G.session_serial,
              (unsigned long)in->image_id, (unsigned)in->width, (unsigned)in->height, (unsigned)in->format,
              (unsigned)in->codec, c);
+#endif
 }
 
 /* the decode in progress ends: the next begins, or the paint's preparation is over */
@@ -333,6 +340,11 @@ void perf_report(const char *label)
     if (G.s)
         log_line("perf: L1 hits %lu misses %lu evictions %lu", (unsigned long)G.s->stats.hits,
                  (unsigned long)G.s->stats.misses, (unsigned long)G.s->stats.evictions);
+#ifdef SW_JPEG_MMX
+    if (G.s)
+        log_line("perf: JPEG MMX routines ran in %lu of %lu decodes, %lu calls", (unsigned long)G.s->stats.simd_decodes,
+                 (unsigned long)G.s->stats.decodes, (unsigned long)G.s->stats.simd_calls);
+#endif
     log_line("perf: peaks L1 %lu, L2 %lu, library memory %lu, decoder workspace %lu bytes",
              (unsigned long)P.l1_peak, (unsigned long)P.l2_peak, (unsigned long)P.lib_peak,
              (unsigned long)P.ws_peak);

@@ -690,8 +690,11 @@ static void test_jpeg_cases(unsigned *emax_all, sw_u32 *wpeak)
                 printf("  %s mode %d: status %d reason %d detail %d\n", c->name, mode, st,
                        r.res.reason, r.res.detail);
             CHECK(guards_ok(&r.d) && clean(&r), "JPEG: nothing outside the copy; workspace 0");
-            if (st == SW_DEC_OK)
+            if (st == SW_DEC_OK) {
                 CHECK(r.res.simd == jsimd_expected(), "JPEG: SIMD dispatch as the mode and CPU say");
+                CHECK((r.res.simd_calls != 0) == (r.res.simd != 0),
+                      "JPEG: the MMX routines ran exactly when enabled");
+            }
             if (r.w.peak > *wpeak)
                 *wpeak = r.w.peak;
             if (st == SW_DEC_OK && mode == RD_WHOLE) {

@@ -59,6 +59,9 @@ sw_u8 sw_pal8_nearest(const sw_u8 *palette, sw_u16 palette_n, sw_u32 c15);
  * OpenWatcom 32-bit MMX build; elsewhere 0). */
 int sw_jsimd_select(void *cinfo, sw_u8 mode);
 int sw_cpu_mmx(void);
+/* Counts one call into an MMX routine for the decode of cinfo (sw_jpeg.c; sw_decode_result
+ * .simd_calls): evidence that the MMX code ran, not only that it was enabled. */
+void sw_jsimd_count(void *cinfo);
 
 /* The adapters: called by sw_image_decode with a valid request. */
 void sw_inflate_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r);
