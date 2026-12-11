@@ -135,6 +135,7 @@ static void *copy_create(void *user, const sw_allocator *mem, const sw_image_inf
     e->charged += charge(e, info->decoded_size);
     e->copies++;
     e->copies_made++;
+    e->last = b;
     return b;
 }
 
@@ -153,11 +154,14 @@ static void copy_destroy(void *user, const sw_allocator *mem, void *copy, const 
     e->copy_bytes -= info->decoded_size;
     e->charged -= charge(e, info->decoded_size);
     e->copies--;
+    if (e->last == copy)
+        e->last = 0;
 }
 
 static void copy_decoding(void *user, const sw_image_info *info)
 {
     im_env *e = (im_env *)user;
+    e->last = 0;
     if (e->decoding)
         e->decoding(e->decoding_user, info);
 }

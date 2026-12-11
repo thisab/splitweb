@@ -639,6 +639,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     }
     if (log)
         log_open();
+    perf_start(log);
     log_line("%s %s, profile %u MiB (%s; physical memory %lu KiB), drawing-buffer cap %lu bytes", SWW_NAME,
              SWW_VERSION, G.prof->mib, G.prof_auto ? "from the physical memory" : "-m", G.phys / 1024UL,
              G.draw_cap);
@@ -737,15 +738,18 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     }
 
     while (GetMessageA(&msg, NULL, 0, 0) > 0) {
-        if (dlw_message(&msg))
-            continue;               /* the download window's keyboard */
-        /* Esc belongs to the address bar while it has the focus */
-        if (G.acc && !(msg.hwnd == G.addr && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE)
-            && TranslateAcceleratorA(G.frame, G.acc, &msg))
-            continue;
-        TranslateMessage(&msg);
-        DispatchMessageA(&msg);
+        LONGLONG pt = perf_msg_begin();
+        /* the download window's keyboard; Esc belongs to the address bar
+           while it has the focus */
+        if (!dlw_message(&msg)
+            && !(G.acc && !(msg.hwnd == G.addr && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE)
+                 && TranslateAcceleratorA(G.frame, G.acc, &msg))) {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+        perf_msg_end(pt, msg.message);
     }
+    perf_report("exit");
 
     net_shutdown();
     dl_shutdown();

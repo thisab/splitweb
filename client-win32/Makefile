@@ -47,7 +47,7 @@ SW_SERVER ?= 127.0.0.1
 SW_REPLAY_PORT ?= 8096
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_inflate \
           sw_jpeg sw_jmem sw_store
-APPSRC  = main doc view draw test net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
+APPSRC  = main doc view draw test perf net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
           imgmem caps prepass
 HOSTCC ?= cc
 # the palette host tests run with the sanitizers where the host compiler has them

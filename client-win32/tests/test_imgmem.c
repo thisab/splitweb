@@ -184,10 +184,14 @@ static void copy_case(void)
             ok = 0;
     CHECK(ok, "copy rows bottom-up");
     CHECK(o.row(o.user, c, &in, in.height) == 0, "row past the end");
+    CHECK(e.last == c, "the copy just made is the last");
     o.decoding(o.user, &in);
     CHECK(decoding_calls == 1, "decoding feedback forwarded");
+    CHECK(e.last == 0, "a new decode clears the last copy");
+    e.last = c;
     o.destroy(o.user, &A, c, &in);
     CHECK(live == 0 && e.copies == 0, "copy freed");
+    CHECK(e.last == 0, "freeing the last copy clears it");
     /* the swap guard: 1 MiB or more, refused before any allocation */
     info_of(&in, 1024, 342, SW_PF_RGB888, SW_CODEC_JPEG, 500);   /* 1 050 624 bytes */
     guard_answer = 0;

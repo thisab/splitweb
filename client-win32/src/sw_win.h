@@ -353,4 +353,23 @@ int test_dl_cancel_due(unsigned long written);
 LONGLONG clock_now(void);
 unsigned long clock_us(LONGLONG since);   /* microseconds since a clock_now() */
 
+/* perf.c: D1 instrumentation, active only with the log open */
+void perf_start(int on);
+int perf_on(void);
+LONGLONG perf_msg_begin(void);
+void perf_msg_end(LONGLONG t, UINT id);
+LONGLONG perf_rx_begin(void);
+void perf_rx_read(LONGLONG t, long n);
+void perf_rx_slice(LONGLONG t);
+void perf_decode_begin(const sw_image_info *info);
+void perf_decode_end(void);
+void perf_paint_begin(void);
+void perf_paint_end(void);
+void perf_input_done(void);
+void perf_placeholder(int server, int reason);
+void perf_report(const char *label);
+void perf_reset(void);
+void perf_crc(int on);
+void perf_off(void);
+
 #endif

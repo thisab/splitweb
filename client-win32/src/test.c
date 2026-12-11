@@ -2352,6 +2352,18 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "imgstat")) {
         char *l = word(&p);
         test_imgstat(l ? l : "");
+    } else if (!lstrcmpA(cmd, "perf")) {
+        /* perf [LABEL] | perf reset | perf off | perf crc on|off */
+        char *w = word(&p);
+        if (w && !lstrcmpA(w, "reset"))
+            perf_reset();
+        else if (w && !lstrcmpA(w, "off"))
+            perf_off();
+        else if (w && !lstrcmpA(w, "crc")) {
+            char *v = word(&p);
+            perf_crc(v && !lstrcmpA(v, "on"));
+        } else
+            perf_report(w ? w : "");
     } else if (!lstrcmpA(cmd, "imgfail")) {
         /* the next n decoded-copy creations fail (memory failures) */
         long n = num(&p);

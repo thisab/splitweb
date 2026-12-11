@@ -584,6 +584,7 @@ static void draw_placeholder(const sw_rec *rec, sw_i32 ox, sw_i32 oy)
     }
     G.drawn_records++;
     placeholder(&d, &v, b->reason);
+    perf_placeholder(1, b->reason);
     placeholder_log(1, rec, 0, b->reason);
 }
 
@@ -646,6 +647,7 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
         /* a local reason (9.10.2): the store's, or unavailable */
         int reason = dr.kind == SW_DRAW_PLACEHOLDER ? dr.placeholder : SW_PH_UNAVAILABLE;
         placeholder(&d, &v, reason);
+        perf_placeholder(0, reason);
         placeholder_log(0, rec, b->image_id, reason);
         return;
     }
@@ -898,6 +900,7 @@ void draw_decoding(void *user, const sw_image_info *info)
     DWORD now = GetTickCount();
     (void)user;
     decode_done(now);
+    perf_decode_begin(info);
     dec_info = *info;
     dec_t0 = now;
     dec_n++;
@@ -924,8 +927,11 @@ void draw_begin(const RECT *rc)
     a.y1 = rc->bottom;
     dec_n = 0;
     t0 = GetTickCount();
-    if (!pp_begin(&pp, G.s, &a, -G.sx, G.sy, (const sw_rec *const *)vis, vis_n, 0, 0))
+    if (!pp_begin(&pp, G.s, &a, -G.sx, G.sy, (const sw_rec *const *)vis, vis_n, 0, 0)) {
+        perf_decode_end();
         return;
+    }
+    perf_decode_end();
     if (dec_n) {
         DWORD now = GetTickCount();
         decode_done(now);

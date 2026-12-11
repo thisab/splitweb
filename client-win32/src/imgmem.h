@@ -33,6 +33,7 @@ typedef struct im_env {
     unsigned long blocks, copies, copies_made, guard_refusals, copy_refusals, forced, bad_spans;
     sw_u32 block_bytes, copy_bytes;     /* requested, live */
     sw_u32 charged;                     /* charged as the library charges them, live */
+    void *last;                         /* the copy of the decode in progress or just done (perf.c) */
 } im_env;
 
 /* The sink and the copy operations with user = env. */

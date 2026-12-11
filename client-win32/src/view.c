@@ -461,6 +461,7 @@ static void paint(HWND h)
         n = GetRegionData(G.rgn, sizeof(rd), (RGNDATA *)&rd);
     BeginPaint(h, &ps);
     old_pal = pal_paint_begin(ps.hdc);
+    perf_paint_begin();
     G.paints++;
     G.drawn_records = G.culled_records = G.text_pieces = G.bands = 0;
     if (n && rd.rdh.iType == RDH_RECTANGLES && rd.rdh.nCount > 1 && rd.rdh.nCount <= PAINT_RECTS) {
@@ -474,6 +475,7 @@ static void paint(HWND h)
     } else if (ps.rcPaint.right > ps.rcPaint.left && ps.rcPaint.bottom > ps.rcPaint.top) {
         draw_paint(ps.hdc, &ps.rcPaint);
     }
+    perf_paint_end();
     pal_paint_end(ps.hdc, old_pal);
     EndPaint(h, &ps);
 }

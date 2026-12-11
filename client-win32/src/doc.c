@@ -735,7 +735,9 @@ void doc_net_input(void)
         if (net_out_free() < NET_OUT_RESERVE || !doc_reports_flush())
             break;              /* FD_WRITE resumes */
         if (in_pos >= in_len) {
+            LONGLONG rt = perf_rx_begin();
             long n = G.tr->read(inbuf, (long)sizeof(inbuf));
+            perf_rx_read(rt, n);
             if (n == 0)
                 break;              /* FD_READ comes with more */
             if (n < 0) {
@@ -751,6 +753,8 @@ void doc_net_input(void)
             break;
     }
     after_input();
+    perf_rx_slice(t0);
+    perf_input_done();
     us = clock_us(t0);
     if (us > G.net_max_us)
         G.net_max_us = us;
