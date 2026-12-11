@@ -1,9 +1,9 @@
 # C2h: readiness assessment and proposed stages (planning, 2026-12-11)
 
-Status: **proposal for review. C2h is not authorized and not started.** No code, vector,
-protocol, policy or limit changes here. Inputs: the C2 phase table (`docs/IMAGES.md` §10), the
-C2g plan and records (`docs/c2/C2G-SERVER-MIGRATION.md`), D-137, the g6 study, the revised
-direction D-139 to D-141, and two read-only inspections of 2026-12-11.
+Status: **C2h authorized 2026-12-11 for h1 and h2; h1 done (§7); h3 to h5 await
+review of the design in §7.4 and the matrix in §7.2.** Inputs: the C2 phase table
+(`docs/IMAGES.md` §10), the C2g plan and records (`docs/c2/C2G-SERVER-MIGRATION.md`), D-137, the g6
+study, the revised direction D-139 to D-142, and read-only inspections of 2026-12-11.
 
 Labels: **[R]** existing requirement; **[U]** unresolved decision; **[N]** new investigation
 (belongs to D or later, not to C2h).
@@ -73,13 +73,70 @@ Labels: **[R]** existing requirement; **[U]** unresolved decision; **[N]** new i
 No stage needs a physical job. If one were proposed later (for example placeholders on the
 real client), it would be a D item with its own authorization.
 
-## 6. Decisions needed before or during C2h
+## 6. Decisions (2026-12-11)
 
-- **U1** Concrete C2h content: which diagnostics, which snapshot format, whether canonical
-  descriptions may change.
-- **U2** Owner and form of the JPEG fidelity criteria (PROTOCOL.md §4.6.4 provisional bounds, g6
-  proposals, subsampled-chroma tolerance) under D-141: normative text, implementation-specific
-  regression tests, or guidance. Recommended: decide outside C2h.
-- **U3** Normative transport text versus D-140 (PROTOCOL.md §6.1, SECURITY.md, D-042/D-043,
-  RELEASING.md): a protocol and release decision, outside C2h.
-- **U4** Owner of "every placeholder reason is produced by a test".
+- **U1, decided.** Diagnostics stay separate from the canonical descriptions and snapshots; the
+  output is deterministic and machine-readable. The canonical vector descriptions (`.txt`, the
+  `decode.py` text and the C describer) are preserved unless a change is shown necessary and is
+  approved separately.
+- **U2, decided: outside C2h.** JPEG fidelity is resolved in a separate normative review after C2h
+  and before a release decision. The g6 criteria do not become universal normative requirements
+  by default. The current normative text (`PROTOCOL.md` §4.6.4) and its regression tests stay as
+  they are until that review.
+- **U3, resolved by D-142.** The normative transport text follows D-140 (plaintext on an
+  operator-isolated trusted network; secure channel not defined in this version).
+- **U4, decided.** C2h covers every defined placeholder reason, with host-only tests where
+  feasible. Reasons reachable only through faults are identified and tested by fault injection in
+  tests; production behaviour is not changed to manufacture coverage.
+
+## 7. h1: gap inventory (read-only, 2026-12-11)
+
+### 7.1 Existing facilities
+
+- **Refclient.** `protocol.py` defines the reasons 1 to 4 (`PLACEHOLDER_REASONS`);
+  `obj_image_placeholder` reports an undefined reason and an empty destination. `decode.py` prints
+  only the canonical text description; it has no machine-readable output.
+- **libsplitweb.** `sw_decode.c` performs the same checks as the refclient (differential tests);
+  `sw_store.c` maps client-local failures to placeholders (CACHE_FULL, UNAVAILABLE,
+  DECODING_FAILED; never TOO_LARGE, which only the server decides).
+- **Win32 client.** `draw.c` draws the placeholder text; a reason outside 1 to 4 draws no text.
+- **Server.** `imgplan.py` produces DECODING_FAILED (after a client `DECODE_FAILED` report),
+  CACHE_FULL, TOO_LARGE, and UNAVAILABLE when image ids are exhausted; `session.py` produces
+  UNAVAILABLE for a stretch the client cannot do, plus one defensive fallback; per-image records
+  with `--log-images`.
+- **Synthetic server.** Scene S11 (codecs) contains all four reasons; `check.py` summarises
+  placeholders and can script `CLIENT_ERROR` reports.
+
+### 7.2 Placeholder coverage matrix (proposed for review)
+
+| Reason | Reachable in production | Covered now | Missing (proposed for h3/h4) |
+|---|---|---|---|
+| 1 TOO_LARGE | yes: an image over the client's limits | vectors 73, 80; server `test_imgplan`, `test_imgsrc`, `test_session_images`; S11 | a diagnostics snapshot (h3) |
+| 2 CACHE_FULL | yes: client cache budget exhausted | vector 80; libsplitweb `test_store.c`; server tests; S11 | a diagnostics snapshot (h3) |
+| 3 UNAVAILABLE | partly: id exhaustion and a client without stretch are reachable but rare; capture failure is a fault | vector 80; `test_store.c`; server tests (id exhaustion through `start_id`, stretch, unregistered image); capture failure only at unit level | session-level test of a capture failure by fault injection in the test (a patched capture function), and of the defensive fallback in `session.py` (h4) |
+| 4 DECODING_FAILED | only after a client decode failure (corrupt or unsupported data) | vector 80; `test_store.c`; server tests with a scripted `CLIENT_ERROR`; `check.py`; libsplitweb `test_prepass.c` | a refclient unit test (h4) |
+| 0 and 5+ (undefined) | must not be sent; a receiver reports them | vector 80 only | refclient and libsplitweb unit tests; a host test of the `draw.c` range guard (h4) |
+| empty destination | must not be sent | refclient check only | refclient and libsplitweb unit tests (h4) |
+
+Refclient placeholder checks have no unit tests today: they are exercised only through the
+expected `.txt` of the vectors. Vector 61 contains no placeholder frame (the phase table's list is
+corrected here).
+
+### 7.3 Fault-injection cases (tests only)
+
+- Capture failure leading to UNAVAILABLE: replace the capture call in the test, not in production.
+- Defensive UNAVAILABLE fallback in `session.py`: reachable only with an inconsistent plan; a
+  test constructs that plan directly.
+- DECODING_FAILED: a scripted `CLIENT_ERROR` (already available in server tests and `check.py`).
+- Undefined reasons: hand-built frames in unit tests (refclient, libsplitweb, client host test).
+
+### 7.4 Proposed diagnostics design (h3, for review)
+
+- An optional `decode.py --diag` mode that writes JSON lines, one per placeholder (and per
+  checker problem), with sorted keys and no timestamps or paths: frame index, stream offset, op,
+  object id, image id, revision, kind, reason code and name, problem text. Built from the existing
+  decoded frames; the canonical text output is unchanged and remains the default.
+- Snapshots: expected `.jsonl` files in a separate directory under `refclient/tests`, compared by
+  a refclient test, regenerated only by an explicit script (the pattern of `compare.py` and
+  `gen_scenes.py`). Inputs: vectors 73 and 80 and recorded synthetic-server streams of S11.
+- No change to the C describer or to the expected `.txt` files.
