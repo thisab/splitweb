@@ -9,7 +9,7 @@ accepted; physical recheck with DEFLATE and JPEG 2026-12-11 (§16), accepted for
 PAL8 run at 8 bpp 2026-12-11 (§17), accepted. g5 (removal of the frozen 0.3 copies) accepted
 2026-12-11. g6: corpus revision 3 accepted conditionally 2026-12-11; corpus downloaded, nine
 images substituted after visual inspection, study run on the host (§18, report
-`C2G-JPEG-STUDY.md`), pending review. Originals may be as small as 2048 × 1536, with a crop
+`C2G-JPEG-STUDY.md`), accepted 2026-12-11; its criteria remain provisional. Originals may be as small as 2048 × 1536, with a crop
 skipped when the reduced image is smaller (user decision 2026-12-10; U10 otherwise unchanged).
 g7 not authorized. Original text of
 the proposal follows. It
@@ -1075,7 +1075,7 @@ machine and server as §15–§16; the display was set to 8 bpp by its operator 
 - Not covered: pixel verification at 8 bpp, 2-bit masks at 8 bpp, workloads, decoding failures,
   memory failures, reconnection and the report queue, downloads, Windows 95 and a 486.
 
-## 18. g6 record: JPEG fidelity study on photographs (host only, 2026-12-11): PENDING REVIEW
+## 18. g6 record: JPEG fidelity study on photographs (host only, 2026-12-11): ACCEPTED 2026-12-11
 
 - Corpus: 32 Wikimedia Commons photographs, eight U10 classes × 4, CC0 or `PD-` templates read
   from each file page; at most two per source within a class; 24 of 32 meet 4096 × 3072, all the

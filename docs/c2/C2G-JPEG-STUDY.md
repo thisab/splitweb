@@ -1,8 +1,9 @@
 # C2g g6: JPEG fidelity study on photographs
 
-Status: study run 2026-12-11 (host only), **pending review**. It characterizes fidelity; it changes
-no codec policy, threshold, resource cap, decoder or protocol text. The criteria in §7 are
-proposals for a recorded decision, not normative values. Plan: `C2G-SERVER-MIGRATION.md` §8,
+Status: study run 2026-12-11 (host only), **accepted 2026-12-11** (`7f925e2`, `b59f441`). It
+characterizes fidelity; it changes no codec policy, threshold, resource cap, decoder or protocol
+text. The criteria in §7 **remain provisional proposals**: none is normative, and the questions in
+§7 stay open until a recorded decision. Plan: `C2G-SERVER-MIGRATION.md` §8,
 U10, U11 (accepted 2026-12-10); record: §18 of the same file.
 
 ## 1. Scope and separation from checkpoint D
@@ -225,7 +226,13 @@ content, where JPEG is a poorer choice than DEFLATE, which photographs do not re
 - Two achromatic images (#23, #24) make the greyscale timing and PAL8 greyscale rows small samples.
 - The corpus is 32 images; class medians rest on 15–20 crops each.
 
-## 7. Proposed conclusions and criteria (for review; not normative)
+## 7. Proposed conclusions and criteria (provisional; not normative)
+
+Open normative questions, kept open after acceptance of the study: the decoder conformance
+criterion (item 1) and its δ values; the status of the §4.6.4 inter-decoder bounds for subsampled
+chroma (item 2; the subsampled mismatch remains outstanding); whether any fidelity floor (item 4)
+becomes normative or a selection input; and the policy observations of item 3. Physical decoder
+performance is measured separately (`docs/d/D-PLANNING-NOTES.md` §8).
 
 1. **Decoder conformance against the reference image** (proposed form of criterion 1 of §8): for
    each corpus image and setting, the receiver's decoding PSNR within **δ_P = 0.5 dB** and luma SSIM

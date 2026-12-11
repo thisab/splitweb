@@ -493,7 +493,7 @@ integration): architecture review and plan in `docs/c2/C2F-WIN32-INTEGRATION.md`
 validation (D) and network runs (C2g) pending. C2g (server migration to 0.4, encoding policy,
 JPEG study, removal of the frozen 0.3 copies): plan accepted 2026-12-10
 (`docs/c2/C2G-SERVER-MIGRATION.md`); g1–g5 accepted; the photograph JPEG study (g6,
-`docs/c2/C2G-JPEG-STUDY.md`) run on the host 2026-12-11, pending review; it proposes criteria and
+`docs/c2/C2G-JPEG-STUDY.md`) run on the host 2026-12-11, accepted; it proposes provisional criteria and
 changes no policy of §11. C2h onwards: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
