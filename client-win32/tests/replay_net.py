@@ -36,7 +36,7 @@ document's first N drawn images are reported with DECODE_NO_MEMORY. Assertions a
 client's window, log and files are not checked here: they need the client (on Windows).
 
 Not replayed (client-only, or another server): NE, NX (no server), NB (a server at
---max-sessions 0), NK, NK2, N01 (several servers and endpoints), NR, NT (the browsing
+--max-sessions 0), NK, NK2, N01 (several servers and endpoints), NR, NT, D1, D1T (the browsing
 server, its test origin and the internet), NL (one 100 MB download; ND covers the paths).
 """
 import argparse
@@ -66,7 +66,7 @@ PLAN = {
     "NH2": ["H64_8"],
     "NP": ["H64_8"],
 }
-NOT_REPLAYED = {"NE", "NX", "NB", "NK", "NK2", "N01", "NR", "NT", "NL"}
+NOT_REPLAYED = {"NE", "NX", "NB", "NK", "NK2", "N01", "NR", "NT", "NL", "D1", "D1T"}
 # problems a session may report only when it requested the page that causes them
 EXPECTED = {"test.invalid/corrupt": re.compile(r"DEFLATE decoding fails"),
             "test.invalid/drop": re.compile(r"truncated frame|stream ends inside a document|"

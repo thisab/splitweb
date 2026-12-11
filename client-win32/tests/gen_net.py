@@ -27,6 +27,10 @@ Writes, next to the fixtures of gen_scenes.py:
             "image reports not sent"), and disconnection and reconnection cycles; imgstat
             after each step. tests/replay_net.py replays the same navigation against
             the synthetic server with each profile's HELLO, on the host;
+- D1.TXT    the D1 baseline workload against the browsing server and its test pages
+            d1a.html and d1b.html, with perf summaries and decoded-copy CRCs (see
+            d1_scripts); D1T.TXT the same pages with D1T.INI (a small image budget:
+            placeholders, forced copy failures and the client's reports);
 - NW.TXT    the 2.5b workloads, with memory and timing (run with -m 2, 4 or 8);
 - NE.TXT    no server: run with -i NETR.INI;
 - NX.TXT    no transport: run with -i NETX.INI (nothing is sent, no fallback);
@@ -143,6 +147,42 @@ NI_INI = {
 }
 
 
+# D1T.INI: the D1 constrained profile (the NIT values): the 600 x 450 photographs are
+# TOO_LARGE, so the server sends placeholders.
+D1T_INI = NI_INI["NIT.INI"]
+
+
+def d1_scripts(vw, vh, pages):
+    """D1.TXT and D1T.TXT (docs/d/D1-BASELINE.md): the D1 workload against the browsing server
+    (server/browse.py) and the test pages d1a.html and d1b.html of its test origin. The
+    client logs its perf summaries and the CRC of every decoded copy (perf crc on);
+    tests/d1_verify.py compares them with the recording of tests/d1_proxy.py. No shots.
+    D1 (NET.INI): navigation, scrolling to the JPEG photographs, repaints, reuse across
+    documents, Back, disconnection and a new session. D1T (D1T.INI): server placeholders
+    (TOO_LARGE), forced copy failures (local placeholders and the client's DECODE_NO_MEMORY
+    reports), Reload, a new session."""
+    a, b = f"http://{pages}/d1a.html", f"http://{pages}/d1b.html"
+    head = ["info", f"size {vw} {vh}", "perf crc on", "mem start", "netstate idle", "imgstat start"]
+    tail = ["netstats", "perf end", "disconnect", "netstate idle", "mem end", "quit"]
+    d1 = head + [
+        f"go {a}", "wait 60", "netstate ready", f"address {a}", "paint 3", "imgstat d1a", "perf d1a",
+        "scrollby 1300", "paint 1", "scrolltime 10 -100", "scroll 0", "paint 1", "imgstat d1a-scrolled",
+        f"go {b}", "wait 60", f"address {b}", "paint 1", "scrollby 900", "paint 1", "scroll 0",
+        "imgstat d1b",
+        "back", "wait 60", f"address {a}", "paint 1", "scrollby 1300", "paint 1", "scroll 0", "imgstat back",
+        "perf navigation", "mem before-reconnect",
+        "disconnect", "netstate idle", f"go {b}", "wait 60", "netstate ready", "paint 1", "scrollby 900",
+        "paint 1", "imgstat reconnected"] + tail
+    d1t = head + [
+        f"go {a}", "wait 60", "netstate ready", "paint 1", "scrollby 1300", "paint 1", "scroll 0",
+        "imgstat d1a",
+        "imgfail 2", "reload", "wait 60", "paint 1", "imgstat nomem",
+        "reload", "wait 60", "paint 1", "imgstat nomem-reload",
+        "disconnect", "netstate idle", f"go {b}", "wait 60", "netstate ready", "paint 1", "scrollby 900",
+        "paint 1", "imgstat d1b"] + tail
+    return d1, d1t
+
+
 def ni_script(vw, vh):
     """NI.TXT: images over protocol 0.4 (see the module docstring). Only what holds for every
     profile is asserted; the placeholders, codecs and reports are in the log (imgstat,
@@ -222,7 +262,7 @@ def main():
     ini("NETR.INI", "plaintext", 8099)
     ini("NETX.INI", "tls", a.port)
     ini("NETV.INI", "plaintext", a.old_port)
-    for name, lines in NI_INI.items():
+    for name, lines in list(NI_INI.items()) + [("D1T.INI", D1T_INI)]:
         ini(name, "plaintext", a.port)
         with open(out / name, "a", newline="") as f:
             f.write("\r\n".join(["[images]"] + lines + [""]))
@@ -564,7 +604,8 @@ def main():
           "mem end", "netstats", "disconnect", "netstate idle", ind,
           "settings ok none - - -", "indicator none", "notitle PLAINTEXT", "mem closed", "quit"]
 
-    for name, lines in (("NI.TXT", ni_script(VW, VH)), ("NQ.TXT", nq_script(VW, VH)), ("NQ8.TXT", nq_script(VW, VH, True)), ("N01.TXT", n01), ("NT.TXT", nt), ("NF.TXT", nf), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
+    d1, d1t = d1_scripts(VW, VH, a.pages)
+    for name, lines in (("D1.TXT", d1), ("D1T.TXT", d1t), ("NI.TXT", ni_script(VW, VH)), ("NQ.TXT", nq_script(VW, VH)), ("NQ8.TXT", nq_script(VW, VH, True)), ("N01.TXT", n01), ("NT.TXT", nt), ("NF.TXT", nf), ("NR.TXT", nr), ("NK.TXT", nk), ("NK2.TXT", nk2), ("N1.TXT", n1), ("NS.TXT", ns), ("NW.TXT", nw), ("NE.TXT", ne), ("NX.TXT", nx),
                         ("NB.TXT", nb), ("NC.TXT", nc), ("ND.TXT", nd), ("NL.TXT", nl), ("NP.TXT", np_), ("NH.TXT", nh),
                         ("NH2.TXT", nh[:1] + ["linkcursor builtin"] + nh[1:])):
         (out / name).write_text("\r\n".join(lines) + "\r\n", encoding="cp1252")
