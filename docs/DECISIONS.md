@@ -5115,8 +5115,8 @@ a separate output path for reports.
 ## D-137 · 2026-12-10 · C2g server migration: planner rules
 
 **Status.** U1, U2, U4 and U5 accepted 2026-12-10. U3 accepted in principle 2026-12-10; its exact
-rule is in `docs/c2/C2G-SERVER-MIGRATION.md` §12. U6–U16 proposed (same document, §12), not
-accepted.
+rule is in `docs/c2/C2G-SERVER-MIGRATION.md` §12. U6–U16 accepted 2026-12-10 as proposed in the
+same section; the rules are restated below.
 
 **Context.** The C2g review (`docs/c2/C2G-SERVER-MIGRATION.md` §1) found that the accepted texts
 leave some server behaviour open or state it in two ways.
@@ -5139,6 +5139,61 @@ leave some server behaviour open or state it in two ways.
   A − max(R, D). A refused glyph is sent as `IMAGE_PLACEHOLDER` CACHE_FULL; `?` remains only for a
   glyph whose bitmap cannot be made.
 
+- (U6) Capture limits per document (browsing server), crops taken in planner order (glyphs,
+  then top to bottom, then left to right); S is a crop's decoded size in the session format:
+  - C1: when A − R = 0, nothing is captured or encoded and every pixel image is
+    `IMAGE_PLACEHOLDER` TOO_LARGE;
+  - C2: the distinct crops captured satisfy Σ S ≤ 16 × (A − R); a crop past it is not captured
+    and gets CACHE_FULL;
+  - C3: at most 8 388 608 source pixels of distinct crops per document; a crop past it is not
+    captured and gets UNAVAILABLE;
+  - `MAX_DIM`, `MAX_PAGE_SHARE` (0.5) and `BAND_MAX_HEIGHT` (8192) unchanged.
+- (U7) Candidates are encoded in the session's worker thread (the synthetic server, which has
+  none, in its session thread), one image at a time in planner order: J from the RGB crop, then
+  F = the session-format bytes, the crop dropped, then L = DEFLATE(F), F dropped when L is
+  kept (RAW is then recovered from L). A per-session candidate store, keyed by (content key,
+  F, SHA-256 of the palette, enabled codec set, low quality step, k), owned by that thread and
+  cleared with the session: entries of the two most recent pages are kept, the others form an
+  LRU of at most 16 MiB of stored bytes. Stored forms are pruned: L's bytes when J is eligible,
+  L > k × J and J saves at least 10 % of S; J's bytes when J is not eligible; RAW is never
+  stored separately. Worst-case image-processing memory per session, at the C3 limit with
+  incompressible content: about 152 MiB in RGB555 or RGB565 (72 MiB transient, 64 MiB of the
+  two pinned pages, 16 MiB LRU), 200 MiB in RGB888 (88 + 96 + 16) and 104 MiB in PAL8
+  (56 + 32 + 16); separate from Chromium's memory and multiplied by the number of live sessions
+  (`--max-sessions`, default 4). No global resource manager.
+- (U8) The content key is (kind, width, height, SHA-256 of the source samples: 8-bit RGB for
+  pixel images, the packed bytes for masks), with no URL. Identical content within one session
+  is one image; nothing is shared between sessions. A reused image keeps the form it was
+  registered in.
+- (U9) JPEG (feature 12) is enabled when the client offers it, with the policy of IMAGES.md §11
+  as written (baseline 4:2:0, q(S) with the low step 18, greyscale for achromatic images, k = 2
+  or 4 in PAL8, the 10 % rule, the pressure rule). Its fidelity is provisional until the
+  decision on the real-photograph study (C2g g6); PROTOCOL.md §4.6.4 keeps the subsampled
+  mismatch outstanding. The server option `--no-jpeg` leaves feature 12 disabled.
+- (U10) Study corpus: 32 photographs, four in each of eight classes, from Wikimedia Commons
+  only, under CC0 1.0 or a public-domain basis checked on each file page, originals at least
+  4096 × 3072; `Image.reduce(4)`, then centred crops of 180², 360², 512², 724² and 1024 × 768; a
+  committed manifest (`libsplitweb/tests/jpeg_corpus/MANIFEST.tsv`); originals and derived
+  images downloaded into the git-ignored `libsplitweb/build/jpeg-corpus/` only after the list is
+  approved; no image committed.
+- (U11) SSIM computed with numpy in the study script: luma BT.601 in float64, separable Gaussian
+  window 11 × 11 with σ 1.5, K1 0.01, K2 0.03, L 255, valid region only, mean of the map.
+- (U12) `THIRD_PARTY.md`: Pillow's row gains JPEG encoding through its bundled libjpeg-turbo;
+  a row for the Python `zlib` module (zlib library), which produces DEFLATE images; both
+  updated in the commit that first uses them in a server.
+- (U13) Phase boundaries as IMAGES.md §10: the encoder returns a per-image record and the
+  session logs it (C2g); refclient placeholder diagnostics stay in C2h, compression and repaint
+  measurements in C2j.
+- (U14) When the next id would exceed 0xFFFFFFFF, nothing more is registered in the session and
+  every image not yet registered gets `IMAGE_PLACEHOLDER` UNAVAILABLE; ids never wrap and are
+  never reused.
+- (U15) After `DECODE_FAILED`, the content gets `IMAGE_PLACEHOLDER` DECODING_FAILED for the rest
+  of the session; no retry in RAW.
+- (U16) Synthetic server sources: RGB555 bytes expanded to 8-bit RGB with
+  e(v) = (v << 3) | (v >> 2), PAL8 bytes through the session palette, RGB888 bytes from BGR to
+  RGB; scene pixel functions evaluated to 8-bit RGB; masks as their packed bytes; the fixed JPEG
+  of scene S11 decoded with Pillow and encoded again by the policy.
+
 **Alternatives.** (U1) Keeping every image of the previous document until its replacement ends,
 which sends CACHE_FULL placeholders for a page that follows an image-heavy one. (U2) The
 IMAGES.md §11.4 wording, which would refuse a RAW form the client accepts. (U3) Reading the subject
@@ -5151,3 +5206,32 @@ and D.
 transition fallback used by U1. Under U3, overestimating U is always safe: a `FREE_IMAGE` for an
 id the client refused is ignored by the client (§9.4.5). U5 keeps glyphs ahead of other images
 as D-098 intended, while every pixel image not sent gets a placeholder (§9.10.1).
+(U6) Without C1–C3 the server would capture and encode images no client can hold, or an
+unbounded amount for a client with a large budget. (U7) Encoding in the worker keeps the socket
+thread responsive; the store bounds memory while keeping the images of the page shown and the
+one before it. (U8) Sharing by content avoids sending logos and icons again on navigation
+within a site. (U9) Without JPEG the size goal of IMAGES.md §10 cannot be measured. (U14) No
+reason other than UNAVAILABLE describes the state; it is unreachable in practice.
+
+**Implementation notes (g3, 2026-12-10).** Details the rules above leave to the implementation:
+- C2 counts the distinct boxes captured, before their content is known: identical pixels in
+  two different boxes count twice. A box whose crop could not satisfy any form
+  (S > `max_encoded` and 64 + S > `max_decoded`) gets TOO_LARGE before it is captured or
+  encoded.
+- Under C1, glyph bitmaps also get `IMAGE_PLACEHOLDER` TOO_LARGE (no bitmap can be held, so the
+  `?` fallback, reserved for a glyph whose bitmap cannot be made, does not apply).
+- A `DRAW_IMAGE` that would stretch (destination size differs from the image) to a client
+  without feature `STRETCH` becomes `IMAGE_PLACEHOLDER` UNAVAILABLE.
+- Under U3, a revision named by `OUT_OF_MEMORY` halves the document budget (§9.8), never below
+  1: a `document_budget` of 0 means "not declared" (§5.6), so halving 1 to 0 would lift the
+  limit (the 0.3 session did that).
+- Client error reports are logged once per (code, subject), at most 256 per session.
+- `--log-images` adds the per-image record of U13 to the log; a per-document summary
+  (registered, reused, freed, placeholders, encoded, U) is always logged.
+- Host measurement (development host, Python 3.14): `zlib.compress` releases the GIL (two
+  threads took 0.51 of the serial time); Pillow 13.0.0's JPEG encoder does not (1.07). JPEG
+  encoding in concurrent sessions is therefore serialized by the interpreter; no change is
+  made in C2g (no new concurrency limit).
+- The refclient stream checker reports "first frame must be HELLO_ACK" for a session the server
+  ends with `ERROR UNSUPPORTED_CAPABILITY` before `HELLO_ACK` (PROTOCOL.md §6.4 allows it); this
+  is a limitation of the checker, to be addressed with its diagnostics in C2h.
