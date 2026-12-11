@@ -1,6 +1,6 @@
 # D1: baseline instrumentation and production-server validation (2026-12-11)
 
-Status: **D1 work done; awaiting review.** Stage D1 of `docs/d/D-READINESS.md`. Nothing here
+Status: **D1 done and accepted (2026-12-11).** Stage D1 of `docs/d/D-READINESS.md`. Nothing here
 changes decoder algorithms, codec or cache policy, resource limits or the protocol.
 
 Kinds of evidence are kept apart:

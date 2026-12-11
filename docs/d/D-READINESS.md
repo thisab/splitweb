@@ -1,7 +1,19 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-Status: **plan for review. D0 is closed (D-145); D1 is done (instrumentation and production-server
-validation, `docs/d/D1-BASELINE.md`), awaiting review; D2 to D8 are not started.**
+Status: **plan for review. D0 is closed (D-145); D1 is done and accepted (2026-12-11; instrumentation and
+production-server validation, `docs/d/D1-BASELINE.md`); D2 to D8 are not started.**
+
+**Next tasks (recorded 2026-12-11):**
+1. Investigate and fix the browsing server's omission of an image partly visible at the
+   viewport's bottom edge (`D1-BASELINE.md` §4 item 5).
+2. Correct the client log line "decoded ... in 0 ms" after a copy-allocation failure; qualify the
+   ISA-check and instrumentation-overhead claims (guarantees and limits as measured).
+3. D2: PAL8 mapping optimization (§2): precomputed vs persistent lazy table, exact output
+   equivalence, explicit memory accounting; W_max unchanged.
+4. During D2 measurements, investigate the JPEG decode-time variation (1.35 s vs 2.27 s, same image).
+
+D3 dependency integration stays deferred. The D1-D8 plan and the physical-jobs policy (§1.1)
+stand.
 No code, policy, decoder, cache, protocol, dependency or CPU-requirement change here.
 Objectives (D-139, D-145): client responsiveness, computational speed and low memory use first;
 additional visual fidelity is secondary while meaningful visual information stays usable.
