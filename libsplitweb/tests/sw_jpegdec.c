@@ -1,12 +1,15 @@
 /* sw_jpegdec: decodes one JPEG or zlib stream with sw_image_decode and
  * reports the workspace it used (C2d, host tool; tests only).
  *
- *   sw_jpegdec [-f rgb888|rgb555|rgb565|pal8] [-n reps] [-o out.rgb] in.jpg
+ *   sw_jpegdec [-f rgb888|rgb555|rgb565|pal8] [-n reps] [-o out] [-p pal] in.jpg
  *   sw_jpegdec -z width height [-f ...] [-n reps] in.zlib
  *
  * A JPEG's size comes from its frame header. With -o, an RGB888 decode is
  * written as R, G, B bytes per pixel (before 4.7, as PROTOCOL.md 4.6.4
- * judges it). One line goes to stdout:
+ * judges it); any other format is written as its rows without padding
+ * (RGB555/565 little-endian, PAL8 one index per pixel). -p reads the PAL8
+ * palette from a file of 768 bytes (R, G, B per entry) instead of the built-in
+ * test palette. One line goes to stdout:
  *   status reason width height format req_peak charged_peak allocs us
  * req_peak: the most bytes asked for at once (granule 1, no overhead);
  * charged_peak: the same decode under the Win32 client's charge rule
@@ -97,7 +100,7 @@ static int decode(const sw_image_info *in, src *s, out *o, const sw_u8 *pal, sw_
 int main(int argc, char **argv)
 {
     static sw_u8 pal[256 * 3];
-    const char *fmtname = "rgb888", *outname = 0, *inname = 0;
+    const char *fmtname = "rgb888", *outname = 0, *inname = 0, *palname = 0;
     unsigned w = 0, h = 0, fmt = SW_PF_RGB888, reps = 1, i;
     int zlib = 0, st;
     long len;
@@ -119,6 +122,8 @@ int main(int argc, char **argv)
             reps = (unsigned)atoi(argv[++i]);
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < (unsigned)argc)
             outname = argv[++i];
+        else if (strcmp(argv[i], "-p") == 0 && i + 1 < (unsigned)argc)
+            palname = argv[++i];
         else if (strcmp(argv[i], "-z") == 0 && i + 2 < (unsigned)argc) {
             zlib = 1;
             w = (unsigned)atoi(argv[++i]);
@@ -136,7 +141,7 @@ int main(int argc, char **argv)
         inname = 0;
     if (!inname || reps == 0) {
         fprintf(stderr, "usage: sw_jpegdec [-z w h] [-f rgb888|rgb555|rgb565|pal8] [-n reps] "
-                        "[-o out.rgb] file\n");
+                        "[-o out] [-p pal] file\n");
         return 2;
     }
     f = fopen(inname, "rb");
@@ -151,6 +156,12 @@ int main(int argc, char **argv)
     if (w == 0 || h == 0 || w > 65535U || h > 65535U)
         return 2;
     palette(pal);
+    if (palname) {
+        f = fopen(palname, "rb");
+        if (!f || fread(pal, 1, sizeof(pal), f) != sizeof(pal))
+            return 2;
+        fclose(f);
+    }
     memset(&in, 0, sizeof(in));
     in.image_id = 1;
     in.width = (sw_u16)w;
@@ -187,6 +198,16 @@ int main(int argc, char **argv)
                 putc(r[3 * x], f);
             }
         }
+        if (fclose(f))
+            return 2;
+    } else if (st == SW_DEC_OK && outname) {
+        sw_u32 y, n = fmt == SW_PF_PAL8 ? w : 2 * w;
+        f = fopen(outname, "wb");
+        if (!f)
+            return 2;
+        for (y = 0; y < h; y++)
+            if (fwrite(o.buf + y * o.stride, 1, n, f) != n)
+                return 2;
         if (fclose(f))
             return 2;
     }

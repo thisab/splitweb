@@ -43,7 +43,7 @@ TESTSRC  = $(TESTSUP) tests/test_main.c tests/test_codec.c tests/test_store.c $(
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
-.PHONY: all test tolerance jpeg-study clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
+.PHONY: all test tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
 
 all: test
 
@@ -76,6 +76,15 @@ tolerance: $(B)/sw_jpegdec
 # C2d review: both decoders against the original images, by subsampling.
 jpeg-study: $(B)/sw_jpegdec
 	$(PYTHON) tests/jpeg_study.py $(B)/sw_jpegdec $(B)/study
+
+# C2g g6: photograph corpus (Wikimedia Commons, CC0/PD; network access) and the fidelity study.
+# The originals stay in $(B)/jpeg-corpus (ignored); the fetch verifies every recorded SHA-256.
+jpeg-corpus-fetch:
+	$(PYTHON) tests/jpeg_corpus/fetch.py $(B)/jpeg-corpus
+
+jpeg-corpus-study: $(B)/sw_jpegdec
+	$(PYTHON) tests/jpeg_corpus/study.py $(B)/sw_jpegdec $(B)/jpeg-corpus $(B)/jpeg-study
+	$(PYTHON) tests/jpeg_corpus/summarize.py $(B)/jpeg-study $(B)/jpeg-study/summary
 
 clang: $(B)/vectors_data.c $(B)/codec_data.c
 	$(call tpobj,clang,-O2 -g,$(B)/tp/clang)
