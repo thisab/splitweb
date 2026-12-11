@@ -97,10 +97,23 @@ bench: $(B)/sw_bench $(B)/sw_jpegdec
 $(B)/sw_pal8_bench: $(LIB) tests/sw_pal8_bench.c tests/testalloc.c include/splitweb.h src/sw_codec.h $(B)/tp/gcc/stamp | $(B)
 	$(CC) $(WARN) $(INC) -O2 -g -o $@ $(LIB) tests/sw_pal8_bench.c tests/testalloc.c $(call tp_o,gcc)
 
+$(B)/sw_d3_bench: $(LIB) tests/sw_d3_bench.c tests/testalloc.c tests/sha256.c include/splitweb.h src/sw_codec.h $(B)/tp/gcc/stamp | $(B)
+	$(CC) $(WARN) $(INC) -O2 -g -o $@ $(LIB) tests/sw_d3_bench.c tests/testalloc.c tests/sha256.c $(call tp_o,gcc)
+
 pal8-bench-w32: watcom
 	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWBENCH) -fo=$(B)/ow/sw_pal8_bench.obj tests/sw_pal8_bench.c
 	cd $(B)/ow && wlink option quiet system nt option map=sw_pal8_bench.map name pal8_d2.exe \
 	    file { $(addsuffix .obj,$(OWLIB)) testalloc.obj sw_pal8_bench.obj $(OWTPOBJ) }
+
+d3-bench-w32: watcom
+	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWBENCH) $(JPEG_DEF) -fo=$(B)/ow/sw_d3_bench.obj tests/sw_d3_bench.c
+	cd $(B)/ow && wlink option quiet system nt option map=sw_d3_bench.map name d3_$(JPEG).exe \
+	    file { $(addsuffix .obj,$(OWLIB)) testalloc.obj sha256.obj sw_d3_bench.obj $(OWTPOBJ) }
+
+d3-pair-w32:
+	mkdir -p $(B)/ow
+	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWBENCH) -fo=$(B)/ow/d3_pair.obj tests/d3_pair.c
+	cd $(B)/ow && wlink option quiet system nt name d3_pair.exe file { d3_pair.obj }
 
 # sw_bench.c includes windows.h (QueryPerformanceCounter): compiled without -za.
 OWBENCH = -q -bt=nt -4r -fpc -ox -wx -we -Iinclude -Itests -Isrc
