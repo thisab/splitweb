@@ -12,8 +12,9 @@
 #define BITS_IN_JSAMPLE 8
 #endif
 
-#if defined(WITH_SIMD) || defined(WITH_SIMDE)
-#error Splitweb requires scalar libjpeg-turbo
+/* SIMD only in the MMX configuration, and only through jconfigint.h (D4). */
+#if defined(WITH_SIMDE) || (defined(WITH_SIMD) && !defined(SW_JPEG_MMX))
+#error Splitweb requires scalar libjpeg-turbo outside the MMX configuration
 #endif
 
 #ifdef _WIN32

@@ -247,6 +247,18 @@ static int session_new(sw_u16 viewport_width)
     caps_session_params(&p, G.prof, &c->b, &c->lim, c->features, c->format, c->formats,
                         c->pal8 ? c->rgb : 0);
     p.dec.viewport_width = viewport_width;
+    {
+        /* the MMX JPEG routines (D4): [images] JpegMmx = 0 forces the scalar code,
+           otherwise the library uses them when CPUID reports MMX */
+        unsigned simd = sw_simd_caps();
+        if (simd & SW_SIMD_CAP_BUILD) {
+            int on = GetPrivateProfileIntA("images", "JpegMmx", 1, G.ini) != 0;
+            p.simd = (sw_u8)(on ? SW_SIMD_AUTO : SW_SIMD_OFF);
+            log_line("images: JPEG MMX routines built in; CPU MMX %s; [images] JpegMmx %s: %s",
+                     simd & SW_SIMD_CAP_MMX ? "yes" : "no", on ? "auto" : "0",
+                     on && (simd & SW_SIMD_CAP_MMX) ? "MMX" : "scalar");
+        }
+    }
     p.fonts = G.hello;
     p.fonts_len = G.hello_len;
     {

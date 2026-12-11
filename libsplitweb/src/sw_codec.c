@@ -249,7 +249,7 @@ static int layout_ok(const sw_image_info *in)
 static int req_valid(const sw_decode_req *q)
 {
     const sw_image_info *in = q->info;
-    if (!in || !q->read || !q->row || !q->ws || in->encoded_size == 0)
+    if (!in || !q->read || !q->row || !q->ws || in->encoded_size == 0 || q->simd > SW_SIMD_OFF)
         return 0;
     if (in->codec == SW_CODEC_DEFLATE) {
         /* decoded_size bytes in rows of stride bytes, the last one possibly

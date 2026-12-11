@@ -38,6 +38,7 @@ typedef struct jctx {
     sw_u8 warned;             /* the failure was a warning */
     sw_u8 unreadable;         /* the sink returned no data */
     sw_u8 outcome;            /* SW_DEC_* when no longjmp happened */
+    sw_u8 simd;               /* the MMX routines were enabled (D4) */
     sw_u8 reason;
 } jctx;
 
@@ -201,6 +202,7 @@ static void decode_all(jctx *c)
     int m;
     sw_u16 y;
     jpeg_create_decompress(ci);
+    c->simd = (sw_u8)sw_jsimd_select(ci, c->q->simd);
     ci->src = &c->src;
     for (m = 0; m < 16; m++)
         jpeg_set_marker_processor(ci, JPEG_APP0 + m, skip_segment);
@@ -288,6 +290,7 @@ void sw_jpeg_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r)
         r->status = SW_DEC_NOMEM;             /* not reached: a refusal raises */
         r->reason = SW_DR_MEMORY;
     }
+    r->simd = c.simd;
     /* every exit: libjpeg's pools, the row and the conversion table */
     jpeg_destroy_decompress(&c.ci);
     sw_ws_free(ws, c.rgb, (sw_u32)q->info->width * 3);

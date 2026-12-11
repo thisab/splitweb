@@ -53,6 +53,13 @@ void sw_conv_close(sw_conv *c, sw_ws *ws);
  * of 4.7: nearest expanded entry, lowest index on a tie. */
 sw_u8 sw_pal8_nearest(const sw_u8 *palette, sw_u16 palette_n, sw_u32 c15);
 
+/* JPEG SIMD dispatch (D4, sw_jsimd.c, sw_cpu.c). sw_jsimd_select sets the decompressor's
+ * SIMD support (cinfo: a j_decompress_ptr, just created) from mode and the CPU; returns 1
+ * when the MMX routines are enabled. sw_cpu_mmx: 1 when the CPU reports MMX (only in the
+ * OpenWatcom 32-bit MMX build; elsewhere 0). */
+int sw_jsimd_select(void *cinfo, sw_u8 mode);
+int sw_cpu_mmx(void);
+
 /* The adapters: called by sw_image_decode with a valid request. */
 void sw_inflate_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r);
 void sw_jpeg_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r);

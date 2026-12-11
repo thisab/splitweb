@@ -1,5 +1,11 @@
 # Shared decoder source lists (included by the library and the Win32 build).
 # Exactly one JPEG configuration is linked. IJG remains the default.
+#   JPEG=ijg        IJG libjpeg 9f
+#   JPEG=turbo      libjpeg-turbo 3.2.1, scalar (D3)
+#   JPEG=turbo-mmx  libjpeg-turbo 3.2.1 with its original-MMX decoder routines, selected at
+#                   run time by Splitweb's dispatcher, scalar fallback (D4). The MMX objects
+#                   exist only in the OpenWatcom 32-bit builds; host builds compile the same C
+#                   with no SIMD backend (always the scalar path).
 JPEG ?= ijg
 TP = ../third_party
 
@@ -13,7 +19,7 @@ JSRC = $(addprefix $(JPEG_DIR)/,jdapimin.c jdapistd.c jdarith.c jdinput.c jdmark
        jdmaster.c jdhuff.c jdmainct.c jdcoefct.c jdpostct.c jddctmgr.c jidctfst.c \
        jidctflt.c jidctint.c jdsample.c jdcolor.c jquant1.c jquant2.c jdmerge.c \
        jaricom.c jcomapi.c jutils.c jmemmgr.c)
-else ifeq ($(JPEG),turbo)
+else ifneq ($(filter $(JPEG),turbo turbo-mmx),)
 JPEG_DIR = $(TP)/libjpeg-turbo
 JPEG_INC = -I$(JPEG_DIR)/config -I$(JPEG_DIR)/src
 JPEG_INPUTS = $(wildcard $(JPEG_DIR)/config/*.h $(JPEG_DIR)/src/*.h $(JPEG_DIR)/src/*.c)
@@ -29,10 +35,32 @@ JPEG_DEF = -DSW_JPEG_TURBO
 JPEG_NOTICE_FILES = JPEG-IJG.TXT JPEG-LIC.TXT
 jpeg_notices = cp $(JPEG_DIR)/README.ijg $(1)/JPEG-IJG.TXT && \
                cp $(JPEG_DIR)/LICENSE.md $(1)/JPEG-LIC.TXT
+ifeq ($(JPEG),turbo-mmx)
+JPEG_DEF += -DSW_JPEG_MMX
+# jpeg_nbits.c holds only the encoders' 64 KiB bit-count table, which upstream leaves out of
+# i386 SIMD builds (the file is then empty); no decoder module references it.
+JSRC := $(filter-out %/jpeg_nbits.c,$(JSRC))
+# The upstream i386 MMX decoder routines (jdcolext-mmx.asm and jdmrgext-mmx.asm are
+# included by jdcolor-mmx.asm and jdmerge-mmx.asm). NASM 3.02, COFF (win32) output:
+# 32-byte section alignment, cdecl entry points with a leading underscore.
+JPEG_MMX_ASM = $(addprefix $(JPEG_DIR)/simd/i386/,jdcolor-mmx.asm jdsample-mmx.asm \
+               jdmerge-mmx.asm jidctint-mmx.asm jidctfst-mmx.asm jidctred-mmx.asm)
+JPEG_MMX_OBJ = $(notdir $(JPEG_MMX_ASM:.asm=.obj))
+JPEG_INPUTS += $(wildcard $(JPEG_DIR)/simd/*.h $(JPEG_DIR)/simd/nasm/*.inc $(JPEG_DIR)/simd/i386/*.asm)
+NASM ?= nasm
+NASM_VERSION = 3.02
+NASMFL = -fwin32 -DWIN32 -I$(JPEG_DIR)/simd/nasm/ -I$(JPEG_DIR)/simd/i386/
+# $(call nasm_mmx,outdir): assembles the MMX objects with the pinned NASM.
+nasm_mmx = $(NASM) -v | grep -q '^NASM version $(NASM_VERSION) ' || \
+           { echo "NASM $(NASM_VERSION) is required ($(NASM))"; exit 1; }; \
+           for f in $(JPEG_MMX_ASM); do \
+               $(NASM) $(NASMFL) -o $(1)/$$(basename $$f .asm).obj $$f || exit 1; done
+endif
 else
-$(error JPEG must be ijg or turbo)
+$(error JPEG must be ijg, turbo or turbo-mmx)
 endif
 
 CODECSRC = $(ZSRC) $(JSRC)
 CODEC_INPUTS = $(CODECSRC) $(JPEG_INPUTS) $(wildcard $(TP)/zlib/*.h) $(TP)/codecs.mk
 jpeg_notices ?= :
+JPEG_MMX_OBJ ?=

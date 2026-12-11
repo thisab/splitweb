@@ -1185,6 +1185,23 @@ void sw_pal8_map_free(sw_pal8_map *m, const sw_allocator *mem);
 /* 1 if palette_n == 256 and palette matches the built-in stand-in palette byte-for-byte. */
 int sw_pal8_is_standin(const sw_u8 *palette, sw_u16 palette_n);
 
+/* JPEG SIMD dispatch (D4). Only the libjpeg-turbo MMX configuration (SW_JPEG_MMX) has
+ * SIMD routines: libjpeg-turbo 3.2.1's original-MMX decoder routines (integer IDCTs,
+ * upsampling, YCbCr to RGB), chosen per decode by CPUID with the scalar code as the
+ * fallback. Every other configuration decodes with scalar code whatever the mode.
+ * - SW_SIMD_AUTO (0, the default): the MMX routines when the CPU reports MMX.
+ * - SW_SIMD_OFF (1): scalar code only (tests, benchmarks, comparison runs).
+ * The output of both modes is identical (D4 equivalence tests). */
+#define SW_SIMD_AUTO 0
+#define SW_SIMD_OFF  1
+
+/* sw_simd_caps(): SW_SIMD_CAP_BUILD when the library has the MMX routines, and
+ * SW_SIMD_CAP_MMX when, in such a build, the CPU reports MMX (CPUID leaf 1 EDX bit 23,
+ * CPUID used only after the EFLAGS ID test). Computed at each call: no state is kept. */
+#define SW_SIMD_CAP_BUILD 1U
+#define SW_SIMD_CAP_MMX   2U
+unsigned sw_simd_caps(void);
+
 typedef struct sw_decode_req {
     const sw_image_info *info;
     sw_read_fn read;
@@ -1196,6 +1213,7 @@ typedef struct sw_decode_req {
     sw_u16 palette_n;
     sw_u8 check_pal8;
     sw_pal8_map *pal8_map;    /* optional prepared persistent PAL8 map (D2); NULL: workspace */
+    sw_u8 simd;               /* SW_SIMD_AUTO (0) or SW_SIMD_OFF */
 } sw_decode_req;
 
 typedef struct sw_decode_result {
@@ -1204,6 +1222,7 @@ typedef struct sw_decode_result {
     sw_u16 detail;            /* JPEG: the libjpeg message code */
     sw_u32 produced;          /* DEFLATE: output bytes written */
     sw_u16 x, y;              /* PAL8_INDEX: the first bad pixel */
+    sw_u8 simd;               /* JPEG: 1 when the MMX routines were enabled for the decode */
 } sw_decode_result;
 
 int sw_image_decode(const sw_decode_req *req, sw_decode_result *res);
@@ -1444,6 +1463,7 @@ typedef struct sw_session_params {
     const sw_u8 *palette_rgb;
     sw_u8 report_nomem;
     sw_u8 pal8_mode;          /* SW_PAL8_MAP_* (default 0: SW_PAL8_MAP_AUTO) */
+    sw_u8 simd;               /* JPEG decodes: SW_SIMD_AUTO (default 0) or SW_SIMD_OFF */
 } sw_session_params;
 
 #define SW_REFUSED_SLOTS 16

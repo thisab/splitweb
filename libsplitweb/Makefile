@@ -7,6 +7,9 @@
 #   make s390x       static big-endian build; make s390x-run runs it under qemu-user
 #   make watcom      OpenWatcom v2: Win32 console sw_test.exe (486, no FPU) and a
 #                    16-bit compile of the library (WATCOM must point to the install)
+#   make owlinux     OpenWatcom v2 build of the tests for Linux, run on this host (D4;
+#                    with JPEG=turbo-mmx the MMX routines run); make owlinux-qemu also
+#                    runs it under qemu-i386 CPU models (QEMU_CPUS)
 #   make w98         package build/ow/sw_test.exe and tests/run98.bat in build/w98
 #                    for a manual run on Windows 98 (see README.md)
 #   make measure     code size and stack usage (GCC)
@@ -20,14 +23,15 @@ WARN     = -std=c89 -pedantic -Wall -Wextra -Werror
 B       ?= build
 CORPUS  := $(B)/jpeg-corpus
 LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c src/sw_encode.c src/sw_image.c \
-           src/sw_codec.c src/sw_pal8_lut.c src/sw_inflate.c src/sw_jpeg.c src/sw_jmem.c src/sw_store.c
+           src/sw_codec.c src/sw_pal8_lut.c src/sw_inflate.c src/sw_jpeg.c src/sw_jmem.c src/sw_store.c \
+           src/sw_jsimd.c src/sw_cpu.c
 
 # Vendored codec subsets (third_party/, D-133). Upstream files are compiled
 # unchanged with their own warning flags (no -Werror); jmemnobs.c, jerror.c
 # and jdatasrc.c are vendored but not built.
 include ../third_party/codecs.mk
-ifeq ($(JPEG),turbo)
-override B := $(B)/turbo
+ifneq ($(JPEG),ijg)
+override B := $(B)/$(JPEG)
 endif
 CODECDEF = -DNO_GZIP -DZ_SOLO -Dz_off_t=long $(JPEG_DEF)
 CODECINC = -I$(TP)/zlib $(JPEG_INC)
@@ -43,7 +47,7 @@ TESTHEAD = tests/jpeg_turbo_hashes.h
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
-.PHONY: all test check-pal8-lut tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study bench bench-w32 clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
+.PHONY: all test check-pal8-lut tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study bench bench-w32 clang memory sanitize fuzz s390x s390x-run watcom owlinux owlinux-qemu w98 measure differential clean
 
 all: test
 
@@ -213,9 +217,10 @@ OWCODEC = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib $(JPEG_INC) $(JPEG_DEF)
 OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests -Isrc $(OWCODEC)
 OWTP    = -q -bt=nt -4r -fpc -ox -za $(OWCODEC)
 OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude -dSW_NO_CODECS
-OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_inflate sw_jpeg sw_jmem sw_store
+OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_inflate sw_jpeg sw_jmem sw_store \
+          sw_jsimd sw_cpu
 OWOBJ   = $(OWLIB) describe testalloc cp_tables sha256 test_main test_codec test_store vectors_data codec_data
-OWTPOBJ = $(addprefix tp/,$(notdir $(CODECSRC:.c=.obj)))
+OWTPOBJ = $(addprefix tp/,$(notdir $(CODECSRC:.c=.obj)) $(JPEG_MMX_OBJ))
 
 watcom: $(B)/vectors_data.c $(B)/codec_data.c
 	mkdir -p $(B)/ow $(B)/ow/16
@@ -228,6 +233,7 @@ watcom: $(B)/vectors_data.c $(B)/codec_data.c
 	    n=$$(basename $$f .c); \
 	    INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWTP) -fo=$(B)/ow/tp/$$n.obj -fr=$(B)/ow/tp/$$n.err $$f || exit 1; \
 	done
+	$(if $(JPEG_MMX_OBJ),$(call nasm_mmx,$(B)/ow/tp))
 	cd $(B)/ow && wlink option quiet system nt option map=sw_test.map name sw_test.exe \
 	    file { $(addsuffix .obj,$(OWOBJ)) $(OWTPOBJ) }
 	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWFLAGS) -fo=$(B)/ow/sw_mem.obj tests/sw_mem.c
@@ -236,6 +242,36 @@ watcom: $(B)/vectors_data.c $(B)/codec_data.c
 	for m in ms mc ml; do for f in $(LIB); do \
 	    INCLUDE=$(WATCOM)/h wcc $(OW16) -$$m -fo=$(B)/ow/16/$$(basename $$f .c)_$$m.obj $$f || exit 1; \
 	done; done
+
+# OpenWatcom 32-bit for Linux (D4): the library tests built by the compiler, flags and calling
+# conventions of the Win32 build (with the MMX objects in JPEG=turbo-mmx), run on the
+# development host. owlinux-qemu runs the same executable under qemu-i386 with the CPU models
+# of QEMU_CPUS; CPUID then reports their features, and the test output shows what the
+# dispatcher chose. Emulation only: QEMU executes MMX instructions whatever the model, and
+# none of this is evidence for real hardware.
+OWLX    = -q -bt=linux -4r -fpc -ox -za -wx -we -Iinclude -Itests -Isrc $(OWCODEC)
+OWLXTP  = -q -bt=linux -4r -fpc -ox -za $(OWCODEC)
+QEMU_CPUS ?= 486 pentium pentium2
+
+owlinux: $(B)/vectors_data.c $(B)/codec_data.c
+	mkdir -p $(B)/owl/tp
+	for f in $(LIB) $(TESTSUP) tests/test_main.c tests/test_codec.c tests/test_store.c $(B)/vectors_data.c $(B)/codec_data.c; do \
+	    INCLUDE=$(WATCOM)/lh wcc386 $(OWLX) -fo=$(B)/owl/$$(basename $$f .c).obj $$f || exit 1; \
+	done
+	for f in $(CODECSRC); do \
+	    n=$$(basename $$f .c); \
+	    INCLUDE=$(WATCOM)/lh wcc386 $(OWLXTP) -fo=$(B)/owl/tp/$$n.obj -fr=$(B)/owl/tp/$$n.err $$f || exit 1; \
+	done
+	$(if $(JPEG_MMX_OBJ),$(call nasm_mmx,$(B)/owl/tp))
+	cd $(B)/owl && wlink option quiet system linux name sw_test file { $(addsuffix .obj,$(OWOBJ)) $(OWTPOBJ) }
+	$(B)/owl/sw_test -q
+
+owlinux-qemu: owlinux
+	for c in $(QEMU_CPUS); do \
+	    echo "== qemu-i386 -cpu $$c"; \
+	    qemu-i386 -cpu $$c $(B)/owl/sw_test -q > $(B)/owl/qemu-$$c.log 2>&1 || { tail -20 $(B)/owl/qemu-$$c.log; exit 1; }; \
+	    grep -E 'codec SIMD|RESULT' $(B)/owl/qemu-$$c.log; \
+	done
 
 w98: watcom
 	mkdir -p $(B)/w98

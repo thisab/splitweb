@@ -37,7 +37,7 @@ changes) and an `UPSTREAM.sha256` manifest (D-129, D-132, `docs/IMAGES.md` §8).
 |---|---|---|---|---|
 | zlib, inflate subset (`third_party/zlib/`) | 1.3.2 | Zlib | DEFLATE decoding in libsplitweb (linked into libsplitweb and its tests since C2d and into the Win32 client since C2f; the client's Help, About carries the zlib notice) | Incorporated code |
 | IJG libjpeg, decompressor subset (`third_party/libjpeg/`) | 9f | IJG | JPEG decoding in libsplitweb (linked into libsplitweb and its tests since C2d and into the Win32 client since C2f; the client's Help, About carries the IJG acknowledgement) | Incorporated code |
-| libjpeg-turbo, scalar libjpeg API decoder subset (`third_party/libjpeg-turbo/`) | 3.2.1 | IJG. Upstream `LICENSE.md` also carries BSD-3-Clause and Zlib terms for the separately licensed components. | Build-time alternative to IJG 9f. Scalar decoder code only, with upstream notices retained. | Incorporated code |
+| libjpeg-turbo, libjpeg API decoder subset (`third_party/libjpeg-turbo/`) | 3.2.1 | IJG for the libjpeg API code; Zlib for the SIMD source (the original-MMX i386 decoder routines and their NASM include files). Upstream `LICENSE.md` records both, and BSD-3-Clause for components not vendored here. | Build-time alternatives to IJG 9f: scalar (`JPEG=turbo`, D3) and scalar with run-time MMX (`JPEG=turbo-mmx`, D4). Upstream notices retained; the upstream SIMD dispatcher and CPU detection are not used (D-149). | Incorporated code |
 
 ## External dependencies (server)
 
@@ -60,12 +60,14 @@ changes) and an `UPSTREAM.sha256` manifest (D-129, D-132, `docs/IMAGES.md` §8).
 | Python standard library | 3.14 | Python-2.0 | yes | OSI | everything in Python |
 | Xvfb (system package `xvfb`, X.Org server) | 21.1.22 | MIT (X11 license family) | yes | OSI | virtual display for headed Chromium (`xvfb-run`); fingerprint experiment |
 | GCC (system package `gcc`) | 15.2.0 | GPL-3.0-or-later WITH GCC-exception-3.1 | yes | OSI | builds and tests libsplitweb (`-std=c89 -pedantic`), sanitizers, stack-usage measurement |
+| GNU Binutils (system package `binutils`) | 2.46 | GPL-3.0-or-later | yes | OSI | `objdump`: the disassembler of the instruction-set checks (`client-win32/tests/isa486.py`, `check_exe.py`, `audit_mmx.py`, `libsplitweb/tests/qemu_trace_isa.py`); `ar` for the host test archives. A tool only |
 | GCC cross compiler for s390x (`gcc-s390x-linux-gnu`) | 15.2.0 | GPL-3.0-or-later WITH GCC-exception-3.1 | yes | OSI | big-endian build of the libsplitweb tests |
 | GNU C library for s390x (`libc6-dev-s390x-cross`) | 2.43 | LGPL-2.1-or-later | yes | OSI | linked statically into the big-endian test executable, which stays on the development host and is never distributed |
 | Clang and LLVM (`clang-21`, `llvm-21`) | 21.1.8 | Apache-2.0 WITH LLVM-exception | yes | OSI | second compiler for libsplitweb; libFuzzer |
 | LLVM compiler-rt (`libclang-rt-21-dev`) | 21.1.8 | Apache-2.0 WITH LLVM-exception | yes | OSI | AddressSanitizer, UndefinedBehaviorSanitizer and libFuzzer runtimes, in test builds only |
-| QEMU user-mode emulation (system package `qemu-user`) | 10.2.1 | GPL-2.0-only (and other licenses for some parts) | yes | OSI | runs the big-endian (s390x) libsplitweb tests on the development host. A tool only; no QEMU code enters the repository |
+| QEMU user-mode emulation (system package `qemu-user`) | 10.2.1 | GPL-2.0-only (and other licenses for some parts) | yes | OSI | runs the big-endian (s390x) libsplitweb tests on the development host, and the OpenWatcom Linux build of the libsplitweb tests under the i386 CPU models of the D4 dispatch checks (emulation only). A tool only; no QEMU code enters the repository |
 | Open Watcom C/C++ | 2.0 beta (Linux x86-64 host), upstream `2026-12-05-Build`; archive `ow-snapshot.tar.xz`, SHA-256 `04dad87fb4193e697cdfb6ad3a32c92c8ea58ae1e4aa2dddddfedd52b25753d5` | Watcom-1.0 (Sybase Open Watcom Public License 1.0) | yes (not FSF-free) | OSI | C compiler, linker and disassembler for the Windows 95 and 16-bit builds of libsplitweb and the Win32 client (D-062). Installed outside the repository; not part of it. Provenance level: dated-release match (see "Open Watcom toolchain and runtime", D-132) |
+| NASM (the Netwide Assembler) | 3.02; source archive `nasm-3.02.tar.xz`, SHA-256 `87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d` (computed locally: upstream publishes no checksum or signature; the archive's `git.id` matches the upstream tag `nasm-3.02`) | BSD-2-Clause | yes | OSI | assembles the vendored libjpeg-turbo MMX routines to COFF for `JPEG=turbo-mmx` (D4, D-149); built from source on the development host with the system GCC. The build checks the version. Installed outside the repository; not part of it |
 
 ## Planned development tools (not used yet)
 

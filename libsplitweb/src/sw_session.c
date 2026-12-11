@@ -239,7 +239,7 @@ int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_par
         || p->palette == 0 || p->palette > 256 || p->block_size < 256
         || p->decode_reserve > p->image_budget
         || p->block_size > 0x40000000UL || p->mem_granule == 0
-        || p->pal8_mode > SW_PAL8_MAP_COMPLETE_FORCE)
+        || p->pal8_mode > SW_PAL8_MAP_COMPLETE_FORCE || p->simd > SW_SIMD_OFF)
         return SW_E_PARAM;
     s->prm = *p;
     if (!s->prm.sink.create || !s->prm.sink.write || !s->prm.sink.read || !s->prm.sink.destroy)
@@ -724,6 +724,7 @@ static int img_check_decode(sw_session *s, sw_image *im, img_reader *r)
     q.row = img_flat_row;
     q.row_user = &f;
     q.ws = &w;
+    q.simd = s->prm.simd;
     sw_image_decode(&q, &res);
     if (res.status == SW_DEC_OK) {
         s_report(s, SW_P_IMAGE_DECODED, SW_SEV_INFO, im->id, im->decoded_size, 0, 0, 0);

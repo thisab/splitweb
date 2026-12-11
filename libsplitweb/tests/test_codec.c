@@ -379,6 +379,16 @@ static void test_requests(void)
 
 /* ---------------------------------------------------------------- JPEG */
 
+/* The SIMD mode of every JPEG decode below (D4): the JPEG tests run once per mode in the
+ * libjpeg-turbo MMX configuration, against the same reference hashes. */
+static sw_u8 jsimd = SW_SIMD_AUTO;
+
+/* What res.simd must report for a decode in mode jsimd. */
+static int jsimd_expected(void)
+{
+    return jsimd == SW_SIMD_AUTO && (sw_simd_caps() & SW_SIMD_CAP_MMX) != 0;
+}
+
 static const sw_u8 *jcase_ref(const jpeg_case *c)
 {
     return c->ref >= 0 ? jpeg_refs[c->ref] : 0;
@@ -426,6 +436,7 @@ static int jrun_case(jrun *r, const jpeg_case *c, unsigned fmt, int mode, sw_u32
     q.ws = &r->w;
     q.palette = pal;
     q.palette_n = pal_n;
+    q.simd = jsimd;
     return sw_image_decode(&q, &r->res);
 }
 
@@ -679,6 +690,8 @@ static void test_jpeg_cases(unsigned *emax_all, sw_u32 *wpeak)
                 printf("  %s mode %d: status %d reason %d detail %d\n", c->name, mode, st,
                        r.res.reason, r.res.detail);
             CHECK(guards_ok(&r.d) && clean(&r), "JPEG: nothing outside the copy; workspace 0");
+            if (st == SW_DEC_OK)
+                CHECK(r.res.simd == jsimd_expected(), "JPEG: SIMD dispatch as the mode and CPU say");
             if (r.w.peak > *wpeak)
                 *wpeak = r.w.peak;
             if (st == SW_DEC_OK && mode == RD_WHOLE) {
@@ -691,9 +704,10 @@ static void test_jpeg_cases(unsigned *emax_all, sw_u32 *wpeak)
                 if (c->ref >= 0) {
                     emeas e;
                     measure(&r.d, c, &e);
-                    printf("  JPEG %-18s E_max %3u  E_p999 %3u  E_mean %5.3f%s\n", c->name, e.max,
-                           e.p999, (double)e.sum / (double)e.n,
-                           targets_met(&e) ? "" : "  (targets missed)");
+                    if (jsimd == SW_SIMD_AUTO)
+                        printf("  JPEG %-18s E_max %3u  E_p999 %3u  E_mean %5.3f%s\n", c->name,
+                               e.max, e.p999, (double)e.sum / (double)e.n,
+                               targets_met(&e) ? "" : "  (targets missed)");
                     /* Regression guard of this decoder configuration
                      * (libjpeg 9f, islow), not a protocol bound (D-145):
                      * no upsampling, E_p999 <= 8 and E_mean <= 1.0 hold.
@@ -824,6 +838,7 @@ static void test_jpeg_repetition(void)
         q.row = row;
         q.row_user = &d;
         q.ws = &m;
+        q.simd = jsimd;
         m.limit = i % 3 == 2 ? peak - 1 : 0;
         if (sw_image_decode(&q, &res) != want || m.live || m.blocks || !guards_ok(&d))
             wrong++;
@@ -833,6 +848,113 @@ static void test_jpeg_repetition(void)
     }
     CHECK(!wrong, "JPEG repetition: every outcome as expected, workspace 0 after each");
     CHECK(m.peak == peak && ta.live == 0 && ta.errors == 0, "JPEG repetition: the peak stays");
+}
+
+/* ------------------------------------------------------- SIMD dispatch (D4) */
+
+#if defined(SW_JPEG_MMX) && defined(__WATCOMC__) && defined(__386__)
+#define JSIMD_ASM 1
+/* The upstream routine, called directly: the adapter's RGB row is the only output buffer an
+ * MMX routine writes that the library did not allocate (and pad) itself. */
+extern void __cdecl jsimd_ycc_rgb_convert_mmx(unsigned out_width, unsigned char ***input_buf,
+                                              unsigned input_row, unsigned char **output_buf,
+                                              int num_rows);
+
+static int clamp255(long v)
+{
+    return v < 0 ? 0 : v > 255 ? 255 : (int)v;
+}
+
+/* Every width 1..70 (the routine works on 8 pixels at once): exact against libjpeg's
+ * fixed-point YCbCr to RGB (jdcolor.c: FIX(1.40200), FIX(1.77200), -FIX(0.34414),
+ * -FIX(0.71414), 16 fraction bits, rounding by ONE_HALF), and nothing written past
+ * width x 3 bytes. Then x87 arithmetic, which needs the EMMS that ends the routine. */
+static void test_jsimd_convert(void)
+{
+    static unsigned char y[72], cb[72], cr[72], out[72 * 3 + 64];
+    unsigned char *yr[1], *cbr[1], *crr[1], **img[3], *orow[1];
+    unsigned w, i, bad = 0, overrun = 0;
+    sw_u32 seed = 12345;
+    volatile double a = 1.25, b = 3.0;
+    double t;
+    yr[0] = y; cbr[0] = cb; crr[0] = cr;
+    img[0] = yr; img[1] = cbr; img[2] = crr;
+    orow[0] = out;
+    for (w = 1; w <= 70; w++) {
+        for (i = 0; i < 72; i++) {
+            seed = seed * 1103515245UL + 12345UL;
+            y[i] = (unsigned char)(seed >> 8);
+            cb[i] = (unsigned char)(seed >> 16);
+            cr[i] = (unsigned char)(seed >> 24);
+        }
+        memset(out, 0xC3, sizeof(out));
+        jsimd_ycc_rgb_convert_mmx(w, img, 0, orow, 1);
+        for (i = 0; i < w; i++) {
+            long Y = y[i], Cb = (long)cb[i] - 128, Cr = (long)cr[i] - 128;
+            if (out[i * 3] != clamp255(Y + ((91881L * Cr + 32768L) >> 16))
+                || out[i * 3 + 1] != clamp255(Y + ((-22554L * Cb - 46802L * Cr + 32768L) >> 16))
+                || out[i * 3 + 2] != clamp255(Y + ((116130L * Cb + 32768L) >> 16)))
+                bad++;
+        }
+        for (i = w * 3; i < sizeof(out); i++)
+            if (out[i] != 0xC3)
+                overrun++;
+    }
+    CHECK(bad == 0, "MMX YCbCr to RGB: exact at widths 1-70");
+    CHECK(overrun == 0, "MMX YCbCr to RGB: nothing written past the row");
+    t = a * b + 0.5;
+    CHECK(t == 4.25, "x87 after the MMX routine");
+}
+#else
+#define JSIMD_ASM 0
+#endif
+
+/* x87 use right after MMX decodes: eight live x87 values (the whole register stack, which
+ * MMX aliases) and a division, exact in binary. */
+static double x87_stack(volatile double *v)
+{
+    return ((v[0] + v[1]) * (v[2] + v[3])) / ((v[4] + v[5]) * (v[6] - v[7]))
+           + v[0] * v[1] * v[2] * v[3] * v[4] * v[5] * v[6] * v[7];
+}
+
+static void test_jsimd(void)
+{
+    static const char *const names[3] = { "j420_q50_64x48", "jgrey_q75_33x17", "j444_q75_33x17" };
+    volatile double v[8] = { 1.0, 2.0, 3.0, 4.0, 0.5, 1.5, 4.0, 2.0 };
+    unsigned caps = sw_simd_caps();
+    unsigned i;
+    jrun r;
+#ifdef SW_JPEG_MMX
+    CHECK((caps & SW_SIMD_CAP_BUILD) ? JSIMD_ASM : !JSIMD_ASM,
+          "SIMD caps: MMX routines in the OpenWatcom 32-bit MMX build only");
+    printf("codec SIMD: MMX routines %s; CPU MMX %s\n", caps & SW_SIMD_CAP_BUILD ? "built in" : "absent",
+           caps & SW_SIMD_CAP_MMX ? "yes" : caps & SW_SIMD_CAP_BUILD ? "no" : "not checked");
+#else
+    CHECK(caps == 0, "SIMD caps: none outside the MMX configuration");
+#endif
+    CHECK((caps & SW_SIMD_CAP_MMX) == 0 || (caps & SW_SIMD_CAP_BUILD) != 0,
+          "SIMD caps: CPU checked only with the routines built in");
+    /* an invalid mode is a parameter error, in every configuration */
+    jsimd = SW_SIMD_OFF + 1;
+    CHECK(jrun_case(&r, jfind(names[0]), SW_PF_RGB555, RD_WHOLE, 0, 0, 0, 0, 64, 48)
+          == SW_DEC_PARAM, "JPEG: invalid SIMD mode refused");
+    free(r.d.buf);
+    /* each mode, then x87 at once; repeated, alternating */
+    for (i = 0; i < 6; i++) {
+        double got;
+        const jpeg_case *c = jfind(names[i % 3]);
+        jsimd = (sw_u8)(i & 1 ? SW_SIMD_OFF : SW_SIMD_AUTO);
+        CHECK(jrun_case(&r, c, SW_PF_RGB555, RD_WHOLE, 0, 0, 0, 0, c->width, c->height)
+              == SW_DEC_OK && clean(&r) && r.res.simd == jsimd_expected(), "JPEG: decode per mode");
+        free(r.d.buf);
+        got = x87_stack(v);
+        CHECK(got == 149.25, "x87 after a JPEG decode (MMX or scalar)");
+    }
+    jsimd = SW_SIMD_AUTO;
+#if JSIMD_ASM
+    if (caps & SW_SIMD_CAP_MMX)
+        test_jsimd_convert();
+#endif
 }
 
 /* 4.7 over every 15-bit colour (random low bits), and PAL8 tables against
@@ -1047,6 +1169,7 @@ void test_codec(codec_check_fn check)
         unsigned long jpoints = 0;
         sw_u32 jpeak;
         test_conversion();
+        test_jsimd();
         test_jpeg_cases(&emax, &jpeak);
         test_jpeg_colour_rules();
         test_jpeg_memory(&jpoints);
@@ -1054,6 +1177,18 @@ void test_codec(codec_check_fn check)
         printf("codec JPEG: %u fixtures x 3 readings, 4 session formats; E_max %u; "
                "%lu injected failures; workspace peak %lu bytes\n", jpeg_ncases, emax, jpoints,
                (unsigned long)jpeak);
+#ifdef SW_JPEG_MMX
+        /* the scalar path of the same build, against the same reference hashes */
+        jsimd = SW_SIMD_OFF;
+        jpoints = 0;
+        test_jpeg_cases(&emax, &jpeak);
+        test_jpeg_colour_rules();
+        test_jpeg_memory(&jpoints);
+        test_jpeg_repetition();
+        jsimd = SW_SIMD_AUTO;
+        printf("codec JPEG, SIMD off: the same fixtures, hashes and checks; %lu injected "
+               "failures; workspace peak %lu bytes\n", jpoints, (unsigned long)jpeak);
+#endif
     }
     printf("codec DEFLATE: %u fixtures x 3 readings x 2 row orders; %lu injected failures; "
            "workspace peak %lu bytes\n", codec_ncases, points, (unsigned long)wpeak);

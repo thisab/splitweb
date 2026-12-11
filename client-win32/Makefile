@@ -37,16 +37,18 @@
 LIBDIR  = ../libsplitweb
 include ../third_party/codecs.mk
 B      ?= build
-ifeq ($(JPEG),turbo)
-override B := $(B)/turbo
+ifneq ($(JPEG),ijg)
+override B := $(B)/$(JPEG)
 endif
 TPOBJ   = $(notdir $(CODECSRC:.c=.obj))
+HOSTTPOBJ := $(TPOBJ)
+TPOBJ  += $(JPEG_MMX_OBJ)
 CODEC   = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib $(JPEG_INC) $(JPEG_DEF)
 PYTHON ?= python3
 SW_SERVER ?= 127.0.0.1
 SW_REPLAY_PORT ?= 8096
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_inflate \
-          sw_jpeg sw_jmem sw_store
+          sw_jpeg sw_jmem sw_store sw_jsimd sw_cpu
 APPSRC  = main doc view draw test perf net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
           imgmem caps prepass
 HOSTCC ?= cc
@@ -68,6 +70,8 @@ $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/
 	for f in $(CODECSRC); do \
 	    $(OWINC) wcc386 $(TPFL) -fo=$(B)/obj/$$(basename $$f .c).obj $$f || exit 1; \
 	done
+	$(if $(JPEG_MMX_OBJ),$(call nasm_mmx,$(B)/obj))
+	$(if $(JPEG_MMX_OBJ),$(PYTHON) tests/audit_mmx.py $(addprefix $(B)/obj/,$(JPEG_MMX_OBJ)))
 	for f in $(LIBSRC); do \
 	    $(OWINC) wcc386 $(LIBFL) -fo=$(B)/obj/$$f.obj $(LIBDIR)/src/$$f.c || exit 1; \
 	done
@@ -119,7 +123,7 @@ $(B)/host/tp.a: $(CODEC_INPUTS) Makefile
 	    $(HOSTCC) -std=c89 -O1 $(HOST_TP_SANFL) $(HOSTDEF) -c -o $(B)/host/$$(basename $$f .c).o $$f || exit 1; \
 	done
 	rm -f $@.tmp
-	ar rcs $@.tmp $(addprefix $(B)/host/,$(TPOBJ:.obj=.o))
+	ar rcs $@.tmp $(addprefix $(B)/host/,$(HOSTTPOBJ:.obj=.o))
 	mv $@.tmp $@
 
 hosttest: $(B)/host/tp.a

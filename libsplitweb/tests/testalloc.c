@@ -3,7 +3,12 @@
 #include "testalloc.h"
 
 /* Each block carries its size in a header, so a free with the wrong size is
- * detected. The header is a double-sized union for alignment. */
+ * detected. The header is a double-sized union for alignment. A guard of GUARD
+ * bytes follows each block and is checked at its free, so a write past the end
+ * is counted as an error (D4: this also covers the MMX routines, which run only
+ * in the OpenWatcom builds, where no sanitizer is available). */
+#define GUARD 32
+#define GUARD_BYTE 0x5A
 typedef union hdr {
     unsigned long size;
     void *align_p;
@@ -19,9 +24,10 @@ static void *ta_alloc(void *user, sw_size n)
         return 0;
     if (t->budget && (unsigned long)n > t->budget - t->live)
         return 0;
-    h = (hdr *)malloc(sizeof(hdr) + n);
+    h = (hdr *)malloc(sizeof(hdr) + n + GUARD);
     if (!h)
         return 0;
+    memset((unsigned char *)(h + 1) + n, GUARD_BYTE, GUARD);
     h->size = (unsigned long)n;
     t->count++;
     t->live += (unsigned long)n;
@@ -42,6 +48,15 @@ static void ta_free(void *user, void *p, sw_size n)
     h = (hdr *)p - 1;
     if (h->size != (unsigned long)n || n > t->live)
         t->errors++;
+    else {
+        const unsigned char *g = (const unsigned char *)p + n;
+        unsigned i;
+        for (i = 0; i < GUARD; i++)
+            if (g[i] != GUARD_BYTE) {
+                t->errors++;
+                break;
+            }
+    }
     t->live -= (unsigned long)n;
     t->frees++;
     free(h);
