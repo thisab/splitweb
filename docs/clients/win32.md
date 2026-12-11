@@ -57,13 +57,30 @@ The client defines no platform-specific TLVs or messages.
 
 ### Images (protocol 0.4)
 
-Statements here are host-validated only (C2f, complete and accepted 2026-12-10; client
-version 0.4-A); hardware validation (checkpoint D) is pending (**to verify**). The client
-speaks protocol 0.4 only and cannot browse through the current servers, which speak 0.3,
-until C2g; local 0.4 fixtures work. Pending measurements: decode timings against
-`ping_interval`, `HeapAlloc` of large blocks on Windows 98, private-heap retention across
-reconnects, real `HeapAlloc` per-block overhead and fragmentation, `dwAvailPhys` reporting
-on Windows 98, GDI resource use, 8-bpp palette coverage; Windows 95 and 486 are untested.
+The code is host-validated (C2f, accepted 2026-12-10; client version 0.4-A). The client
+speaks protocol 0.4 only, like every server in this tree (since C2g step g3). On the host the network
+scripts are checked against the synthetic server, and local fixture mode works; on hardware the
+client has run against the synthetic server only (below).
+
+Physical validation (2026-12-11, one machine: Pentium MMX 233, 64 MB, Windows 98, a reduced
+"Lite" build of 4.10.2222 A), through the 0.4 synthetic server over an isolated LAN (plaintext
+enabled at both ends for development testing; `docs/c2/C2G-SERVER-MIGRATION.md` §15 to §17):
+- the RAW image path at 24 bpp: accepted;
+- DEFLATE and JPEG decoding to RGB555 at 24 bpp: accepted, 0 decode failures;
+- DEFLATE and JPEG decoding to PAL8 on an 8-bpp palette display: accepted; the PAL8 pixel
+  output on screen was **not verified** (no screen read-back on that display);
+- the controlled decoder benchmark (192 cases, all outputs identical to the host reference;
+  `docs/d/D-DECODER-BENCHMARK.md`): accepted. A JPEG 4:2:0 image of 640x480 decodes in about
+  0.33 to 0.37 s to RGB555 and up to 0.71 s to PAL8 on that machine; in one client run a
+  large JPEG to PAL8 took about 1.3 s, during which painting waits.
+
+Not validated physically (**to verify**): the 0.4 browsing server (Chromium, real websites)
+with the client, which is host-tested only; Windows 95; any 486; low-memory machines; the
+Pentium III with 0.4; and the items of checkpoint D: responsiveness during long decodes
+(decode timings against `ping_interval`, PING during long decodes), the report queue under
+backpressure, reconnection, private-heap retention across reconnects, real `HeapAlloc`
+per-block overhead and fragmentation, `HeapAlloc` of large blocks, `dwAvailPhys` reporting,
+GDI resource use. 8-bpp palette coverage of other displays is also untested.
 
 Known limitations recorded for triage before the public release (2026-12-10):
 - when the allocation of a new document fails and the previous document is kept, the end of
@@ -91,7 +108,7 @@ Known limitations recorded for triage before the public release (2026-12-10):
 - Placeholders: drawn for `IMAGE_PLACEHOLDER` records and for local reasons, with the
   PROTOCOL.md §9.10 texts centred and repeated every 256 document rows; the text is left out
   when it does not fit.
-- Decode timings on the Pentium 233 and on a 486 are not measured (**to verify**).
+- Decode timings on the Pentium 233 are measured only by the controlled benchmark above; timings on a 486 are not measured (**to verify**).
 
 ### Charset
 
@@ -440,7 +457,7 @@ next navigation reconnects.
 
 In network mode every address goes to the server: Enter and Go send `NAVIGATE`, a click
 on a link sends `CLICK`, Back sends `BACK`, and the address bar shows the URL the server
-announces. The client speaks protocol 0.4 only (from C2f; the 0.3 browsing and synthetic servers refuse it at the preamble until C2g): it sends its preamble and `HELLO` at once (§6.4,
+announces. The client speaks protocol 0.4 only (from C2f; the servers speak 0.4 since C2g step g3, and a 0.3 peer refuses it at the preamble): it sends its preamble and `HELLO` at once (§6.4,
 D-114), listing STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS and SCROLL_POSITION. The navigation controls are
 part of every session: Forward and Reload are enabled once a
 document has arrived and send `FORWARD` and `RELOAD`; Stop is enabled while a request has
@@ -552,7 +569,7 @@ every `HELLO`.
 How this client meets `PROTOCOL.md` §9.9 (features 9 and 10; D-117). It is informative;
 the normative rules are in `PROTOCOL.md`. The design follows the mask study
 (`docs/m2/MASK_STUDY.md` §13–15, D-101 to D-105), except that MASK1 is also composed in
-software at 16, 24 and 32 bits (D-117). Validated on the host and on the Pentium 233 at 24 and 16 bits and at 256 colours; checkpoint 0.x-M2 was accepted and closed on 2026-12-09. That hardware validation was done with the 0.3 client; the 0.4 client (C2f) carries the same drawing code and is host-validated only (`maskpx`, `mask` and the fixtures pass), with no new hardware run. Remaining limitations: no server enables masks yet (0.x-M3), a real display-mode change during a session and end-to-end reconnection are not tested, Windows 95 and the physical 486 are not covered, and the 16-bit colour difference between the DIB engine and the driver is not observable without screen read-back.
+software at 16, 24 and 32 bits (D-117). Validated on the host and on the Pentium 233 at 24 and 16 bits and at 256 colours; checkpoint 0.x-M2 was accepted and closed on 2026-12-09. That hardware validation was done with the 0.3 client; the 0.4 client (C2f) carries the same drawing code; its masks are host-validated (`maskpx`, `mask` and the fixtures pass), with no mask-specific hardware run. The 0.4 hardware runs of 2026-12-11 (see "Images (protocol 0.4)") exercised the image paths, not masks. Remaining limitations: no server enables masks yet (0.x-M3), a real display-mode change during a session and end-to-end reconnection are not tested, Windows 95 and the physical 486 are not covered, and the 16-bit colour difference between the DIB engine and the driver is not observable without screen read-back.
 
 ### Features listed in HELLO
 

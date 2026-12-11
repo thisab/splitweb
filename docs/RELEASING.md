@@ -1,6 +1,6 @@
 # Releasing the Win32 client (binary release checklist)
 
-**Status (2026-12-10).** No binary release exists, and there is no 0.4 release: the Win32 client 0.4-A (C2f, accepted 2026-12-10) is host-validated only and the servers still speak protocol 0.3 until C2g. The manual package remains the validated 0.3-B package and is not a release. The validated client 0.3-M2 is not to be
+**Status (2026-12-11).** No binary release exists, and there is no 0.4 release. Every component in the tree speaks protocol 0.4 (the servers since C2g step g3); the Win32 client 0.4-A has run on one physical machine against the synthetic server (Pentium MMX 233, 2026-12-11), and the physical validation of checkpoint D and E is still to come. The manual package remains the validated 0.3-B package (protocol 0.3, not compatible with the current servers) and is not a release. The validated client 0.3-M2 is not to be
 published: it has no About box and no OWPL notice (D-132), and the release gate of D-118 stands.
 The public binary release waits for checkpoint E (protocol 0.4). This checklist is a technical
 procedure, not legal advice, and completing it is not a claim of compliance. Decisions: D-018,

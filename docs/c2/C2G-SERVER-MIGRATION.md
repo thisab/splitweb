@@ -11,7 +11,7 @@ PAL8 run at 8 bpp 2026-12-11 (§17), accepted. g5 (removal of the frozen 0.3 cop
 images substituted after visual inspection, study run on the host (§18, report
 `C2G-JPEG-STUDY.md`), accepted 2026-12-11; its criteria remain provisional. Originals may be as small as 2048 × 1536, with a crop
 skipped when the reduced image is smaller (user decision 2026-12-10; U10 otherwise unchanged).
-g7 not authorized. Original text of
+g7 (documentation and status) done 2026-12-11, pending review (§19). Original text of
 the proposal follows. It
 changes no protocol semantics, resource cap, codec, cache or memory-budget decision. Where it
 found a conflict or a gap in the accepted texts, it lists it in §10 for a decision instead of
@@ -1100,3 +1100,28 @@ machine and server as §15–§16; the display was set to 8 bpp by its operator 
   No threshold, policy, cap, decoder or protocol text changed. CPU, throughput, selection,
   resolution, cache and responsiveness stay in checkpoint D.
 
+
+## 19. g7 record: documentation and status (2026-12-11), pending review
+
+Documentation only; no code, protocol semantics, policy, limit or default changed.
+
+- Status brought to the current tree in README.md, `docs/RUNNING.md`, `docs/clients/win32.md`,
+  `protocol/README.md`, `libsplitweb/README.md`, `docs/RELEASING.md`, IMAGES.md §10 (status
+  paragraph), the PROTOCOL.md
+  "0.4 implementation status" paragraph and ROADMAP.md: every component speaks 0.4 only; the
+  physical 0.4 runs of §15–§17 and the decoder benchmark (`docs/d/D-DECODER-BENCHMARK.md`) are
+  described with their limits (one Pentium MMX 233, synthetic server only, PAL8 pixels on screen
+  not verified; the browsing server with the 0.4 client, Windows 95, 486 and low memory not run);
+  the g6 fidelity criteria are stated as provisional.
+- The manual package stays the 0.3-B package; RUNNING.md states that it is not compatible with the
+  current servers and works only with a server from a commit before the wire switch (`2c36b59`).
+- U4 (§10) applied: PROTOCOL.md §9.4.3 and IMAGES.md §3 no longer say that a freed id may be
+  registered again, matching §9.4.5. Editorial; no semantic change.
+- `protocol/README.md` and `libsplitweb/README.md` no longer describe the C2b `--no-decode`
+  comparison as current (all 81 vectors are compared in full since C2d, D-133); the docstring of
+  `libsplitweb/tests/reference_only.py` says the same. Older figures in `libsplitweb/README.md`
+  (milestones 2.5a/2.5b) are marked as not re-measured rather than changed.
+- THIRD_PARTY.md: the Pillow and NumPy rows name the benchmark input generator
+  (`libsplitweb/tests/bench/gen_bench.py`).
+- `docs/RUNNING.md`: the version-refusal example uses `other_version.py 0.5` (0.4 is now the
+  current version, which the tool refuses to impersonate).

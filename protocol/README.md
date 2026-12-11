@@ -113,13 +113,11 @@ libsplitweb consumes the vectors through `libsplitweb/Makefile`; the details are
   against the decoder alone and once against a session.
 - `make fuzz` builds a libFuzzer target over the same seeds.
 
-Two documented differences separate libsplitweb's expectations from the checked-in `.txt`
-(DECISIONS.md D-131):
+One documented difference separates libsplitweb's expectations from the checked-in `.txt`
+(DECISIONS.md D-131). Decoding results are not a difference any more: since C2d, libsplitweb
+decodes DEFLATE and JPEG images and every vector's description, decoding included, is compared
+in full (D-133); the `refclient/decode.py --no-decode` substitution used in C2b is gone.
 
-- Image decoding is not yet implemented in libsplitweb. For the vectors whose `.txt`
-  depends on decoding DEFLATE or JPEG data, the generator takes the expected text from
-  `refclient/decode.py --no-decode` instead and marks the vector as awaiting codec
-  integration; `gen_vectors.py` lists them when it runs.
 - A few checks need the whole stream: the decode reserve rule, which §10.5 makes a server
   obligation evaluated once a document's references are known, and a reference to a freed
   mask, which a bounded client cannot tell from a mask it never held.

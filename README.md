@@ -18,11 +18,16 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 
 > **Status: experimental prototype, no binary release.**
 > - The browsing server loads real websites, and the Windows client browses them over a
->   LAN. This has been tested on physical Windows 98 machines (protocol 0.3).
-> - Protocol 0.4 (JPEG and DEFLATE images, a two-level image cache) is implemented and
->   validated on the host in the portable library. The Windows client uses it since C2f
->   (C2f complete, accepted 2026-12-10; host-validated only; hardware validation and
->   network runs are pending); the servers do not use it yet (C2g).
+>   LAN. Browsing was tested on physical Windows 98 machines with protocol 0.3 (history).
+> - Protocol 0.4 (JPEG and DEFLATE images, a two-level image cache) is the current version.
+>   All components in the tree implement 0.4 only: the protocol document, vectors,
+>   reference client, libsplitweb, the Win32 client (since C2f), and the browsing and
+>   synthetic servers (since C2g, step g3). No compatibility between versions is
+>   guaranteed.
+> - Physically validated with 0.4 (2026-12-11, one Pentium MMX 233 with Windows 98, against
+>   the synthetic server): RAW images, and DEFLATE and JPEG decoding to RGB555 and PAL8.
+>   The 0.4 browsing server with real websites is host-tested only; Windows 95, 486-class
+>   and low-memory machines are untested.
 > - Connections are not encrypted or authenticated (see "Security"). Use Splitweb only
 >   on an isolated test network.
 > - No binary release exists. The public release waits for checkpoint E (protocol 0.4);
@@ -30,17 +35,18 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 
 ## Project status at a glance
 
-The project is in a mixed-version state: the servers speak protocol 0.3, while the Win32
-client (since C2f), the protocol document, the vectors, the Python reference and libsplitweb
-are at 0.4 (`docs/PROTOCOL.md`, "0.4 implementation status"). The four categories below are kept
-separate on purpose.
+All components in the tree implement protocol 0.4 only (`docs/PROTOCOL.md`, "0.4
+implementation status"): the protocol document, vectors, the Python reference,
+libsplitweb, the Win32 client (since C2f) and the servers (since C2g, step g3). Protocol 0.3
+remains in Git history; the frozen 0.3 copies were removed in C2g step g5. The categories
+below are kept separate on purpose.
 
 | Category | What | Evidence |
 |---|---|---|
-| **1. Implemented and physically validated** | The Win32 client 0.3 (frozen executable; it linked `libsplitweb/v03`) and the browsing server, protocol 0.3: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator | Runs on real Windows 98 machines; see "Tested hardware" |
-| **2. Implemented and host-validated** | libsplitweb with protocol 0.4: wire decoding and session checks (C2b), vendored zlib and libjpeg decoders (C2c), codec adapters with workspace accounting (C2d), image store, L1 cache and paint API (C2e); the Win32 client on protocol 0.4 (C2f, client 0.4-A): DEFLATE and JPEG decoding, image budget from the machine's memory, placeholders, reports | Host tests only; C2b to C2f accepted (C2f on 2026-12-10) |
-| **3. Protocol 0.4, awaiting integration** | Hardware validation of the 0.4 client (D, not authorized yet) and server codec choice and encoding policy (C2g, not started) | JPEG and DEFLATE images do **not** work end to end, the 0.4 client cannot connect to the 0.3 servers, and nothing is in a binary release |
-| **4. Future directions** | JPEG fidelity study on real photographs, incremental decoding (only after measurements), MMX drawing, other legacy platforms | Not started; no commitments |
+| **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
+| **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g6 accepted; the browsing server has not been run with the 0.4 client on hardware |
+| **3. Not yet done** | Review of documentation step g7; C2h onwards; checkpoint D (report queue under backpressure, reconnection, PING during long decodes, heap and GDI measurements, responsiveness); Windows 95, 486 and low-memory validation | Not started; nothing is in a binary release |
+| **4. Future directions** | Normative JPEG fidelity criteria (the g6 criteria are provisional), incremental decoding (only after measurements), MMX drawing, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
 [`docs/ROADMAP.md`](docs/ROADMAP.md).
@@ -74,7 +80,7 @@ holds a derived representation, optimized for display and interaction.
 | Fetches pages (all TLS), runs JavaScript, CSS and layout in Chromium | Never contacts websites; connects only to the Splitweb server |
 | Converts the page to a display tree and rasterizes what the client cannot draw | Holds the tree, draws it with GDI, scrolls locally |
 | Keeps the navigation history; follows redirects; guards against non-public addresses | Sends typed addresses, link clicks, Back, Forward, Reload, Stop, resizes |
-| Decides how images are encoded and which are kept (0.4 design, not implemented) | Decodes and caches images within its own memory budget |
+| Decides how images are encoded (RAW, DEFLATE or JPEG) and which are kept | Decodes and caches images within its own memory budget |
 
 New TLS versions, JavaScript APIs and CSS features are absorbed by the server. The client
 binary does not need to change.
@@ -90,15 +96,15 @@ While the major version is 0:
   naming both versions (D-114).
 
 Every protocol change starts in `docs/PROTOCOL.md` and the vectors in `protocol/vectors/`,
-and only then goes into code. Frozen 0.3 copies (`refclient/v03`, `protocol/vectors-0.3`,
-`libsplitweb/v03`) are used by the servers and `tools/synthetic` until
-checkpoint C2 completes; they are then removed. Native clients share the portable C89
+and only then goes into code. The frozen 0.3 copies used during the migration were removed
+in C2g step g5 and remain in Git history. Native clients share the portable C89
 library `libsplitweb` ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 
 ### Images: encoded and decoded caches (protocol 0.4 design)
 
 This is the design of [`docs/IMAGES.md`](docs/IMAGES.md). The client side is implemented
-and host-validated in libsplitweb and in the Win32 client (not on hardware); the server side is not implemented.
+and validated on hardware for the decoding paths listed in section 1; the servers choose
+RAW, DEFLATE or JPEG per image (policy in `docs/IMAGES.md` §11).
 - **L2, encoded resources.** Images arrive as RAW, DEFLATE or JPEG data. The server
   manages the encoded resources exactly, within the client's advertised budget, and never
   frees what a paintable document needs.
@@ -136,7 +142,7 @@ and host-validated in libsplitweb and in the Win32 client (not on hardware); the
 
 ## 1. Implemented and physically validated
 
-**Browsing** (server `server/browse.py` with the Win32 client, protocol 0.3):
+**Browsing** (server `server/browse.py` with the Win32 client, validated with protocol 0.3; the current 0.4 pair is host-tested only for real websites):
 - Typed addresses, with or without `https://`; redirects are followed and the effective
   address is shown.
 - Clickable links, with a hand cursor and the destination in the status strip.
@@ -146,8 +152,8 @@ and host-validated in libsplitweb and in the Win32 client (not on hardware); the
 - Text drawn natively with Arial, Times New Roman and Courier New, positioned from
   Chromium's layout. Characters outside windows-1252 are mapped to close equivalents, or
   sent as small glyph bitmaps.
-- Images, inline SVG, canvas and small icons, sent as RAW bitmaps within the client's
-  image budget. Images are shared by content, so revisits resend fewer bytes.
+- Images, inline SVG, canvas and small icons, sent as RAW, DEFLATE or JPEG within the
+  client's image budget (the 0.3 validation covered RAW only). Images are shared by content, so revisits resend fewer bytes.
 - Smooth local scrolling of long pages; an address with a `#fragment` opens at its target.
 
 **Client** (`client-win32`, Windows 95+ API set):
@@ -165,7 +171,18 @@ and host-validated in libsplitweb and in the Win32 client (not on hardware); the
   server only; the browsing server does not offer downloads yet.
 
 **Tested hardware.** Physical tests run on real machines and are listed in
-[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). The 0.4 client was physically tested on
+2026-12-11 on the Pentium MMX 233 only, through the synthetic server on an isolated LAN
+(plaintext enabled at both ends for development testing): the RAW image path at 24 bits
+(C2g report §15); DEFLATE and JPEG decoding to RGB555 at 24 bits, 0 decode failures (§16);
+DEFLATE and JPEG decoding to PAL8 on an 8-bit palette display (§17), where the PAL8 pixels on
+screen were **not verified** (no screen read-back on that display); and the controlled decoder
+benchmark, 192 cases with all outputs identical to the host reference
+([`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md)). For example, a 640x480
+JPEG at 4:2:0 decodes in about 0.33 to 0.37 s to RGB555 and up to 0.71 s to PAL8 on that
+machine; in one client run a large JPEG to PAL8 took about 1.3 s, during which painting
+waits. Responsiveness measurements belong to checkpoint D. The Pentium III has not run
+protocol 0.4.
 
 | Machine | Operating system | Role |
 |---|---|---|
@@ -185,10 +202,10 @@ Pentium III a full repaint of a long Wikipedia article takes a few milliseconds,
 client uses about 1.7 to 3.2 MB while browsing, and each session's Chromium on the server
 uses about 300 to 600 MB.
 
-## 2. Implemented and host-validated (libsplitweb, protocol 0.4)
+## 2. Implemented and host-validated (libsplitweb and servers, protocol 0.4)
 
-Host-validated only; none of this has run on a physical machine. The Win32 client links it since
-C2f (see section 3).
+Host-validated; the parts the Win32 client links (since C2f) are also exercised on hardware as
+listed in section 1. The server side is in section 3.
 
 | Checkpoint | Content | Status |
 |---|---|---|
@@ -205,28 +222,36 @@ independent decoder has a documented tolerance, still open for subsampled images
 real-photograph study. Checkpoint C2b has its own record in
 [`docs/c2/C2B-REFERENCE-TRACKING.md`](docs/c2/C2B-REFERENCE-TRACKING.md).
 
-## 3. Protocol 0.4 awaiting Win32 and server integration
+## 3. Protocol 0.4: server migration and what remains
 
 - **C2f, Win32 integration:** budget computation, paint pre-pass, placeholder drawing, a
-  swap guard. Complete and accepted 2026-12-10, host-validated only (`make check`, `make fixturecheck`);
-  hardware validation (checkpoint D, separate authorization) and network runs (C2g) are pending
+  swap guard. Accepted 2026-12-10
   ([`docs/c2/C2F-WIN32-INTEGRATION.md`](docs/c2/C2F-WIN32-INTEGRATION.md), D-135, D-136).
-- **C2g, server:** codec choice, JPEG quality steps, the planner that keeps encoded
-  resources within the client's budget, and image placeholders. Not started.
-- Later phases: placeholders in the reference client (C2h), further differential tests and
+- **C2g, server migration:** g1 encoder candidates, quality steps and greyscale detection;
+  g2 the planner that keeps encoded resources within the client's budget; g3 the wire switch
+  of the browsing and synthetic servers to 0.4; g4 the network test scripts; g5 removal of
+  the frozen 0.3 copies; g6 the JPEG fidelity study on real photographs
+  ([`docs/c2/C2G-JPEG-STUDY.md`](docs/c2/C2G-JPEG-STUDY.md), 32 CC0 or public-domain photographs):
+  all accepted. Its fidelity criteria are **provisional**; no normative thresholds have been
+  adopted. g7 (documentation and status) is done and awaits review. The servers use JPEG through
+  Pillow's bundled libjpeg-turbo and DEFLATE through zlib. See
+  [`docs/c2/C2G-SERVER-MIGRATION.md`](docs/c2/C2G-SERVER-MIGRATION.md).
+- Not started: placeholders in the reference client (C2h), further differential tests and
   fuzzing (C2i), integration regression (C2j), a final security review (C2k), then
   checkpoints D (integration and physical test preparation) and E (physical validation,
   package and release).
 
-Until these are done, **JPEG and DEFLATE images are not available end to end**, the servers
-send and expect protocol 0.3, and no released binary contains them. The 0.4 Win32 client and
-the 0.3 servers refuse each other at the preamble; the client runs local fixtures only until
-C2g.
+A client built from the current tree speaks the same protocol as the current servers. On the
+host, the network scripts are checked against the synthetic server, and the browsing server is
+tested with Chromium against local test pages; local fixture mode works. The 0.4 client and the browsing server
+have not been run together on hardware. Protocol 0.3
+and 0.4 peers refuse each other at the preamble, so an older 0.3 client or package does not
+work with the current servers. No released binary exists.
 
 ## 4. Future research directions
 
 Nothing here is scheduled or promised ([`docs/ROADMAP.md`](docs/ROADMAP.md), "Deferred"):
-- a real-photograph JPEG fidelity study (planned with C2g);
+- normative JPEG fidelity criteria, if adopted (the criteria of the g6 study on real photographs are provisional);
 - asynchronous or incremental decoding, proposed only after measurements;
 - MMX acceleration of drawing, as an optional run-time path with the 486 path as
   baseline;
@@ -244,7 +269,7 @@ Nothing here is scheduled or promised ([`docs/ROADMAP.md`](docs/ROADMAP.md), "De
 - The server does not know the client's scroll position: lazily loaded and virtualized
   content can be incomplete. Restoring the position on Back is not implemented.
 - Large pages are limited by the client's document and image budgets; images over the
-  budget may be left blank until the 0.4 placeholders reach the client.
+  budget are shown as placeholders by the 0.4 client.
 - 8-bit palette support (checkpoint 2.5e): colours are exact in the foreground; while
   another application's palette is active the client draws with nearest colours and
   restores the exact ones when activated. Manual browsing acceptance is pending
@@ -340,7 +365,7 @@ compiler emitted; it is not a test on a 486.
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | client architecture and libsplitweb |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | the normative protocol (0.4) |
 | [`docs/IMAGES.md`](docs/IMAGES.md) | two-level cache, memory budget, codecs and encoding policy |
-| [`docs/c2/`](docs/c2/) | checkpoint C2 plans: [reference tracking](docs/c2/C2B-REFERENCE-TRACKING.md), [codec integration](docs/c2/C2D-CODEC-INTEGRATION.md), [image store](docs/c2/C2E-IMAGE-STORE.md), [Win32 integration](docs/c2/C2F-WIN32-INTEGRATION.md) (implemented, awaiting review) |
+| [`docs/c2/`](docs/c2/) | checkpoint C2 plans: [reference tracking](docs/c2/C2B-REFERENCE-TRACKING.md), [codec integration](docs/c2/C2D-CODEC-INTEGRATION.md), [image store](docs/c2/C2E-IMAGE-STORE.md), [Win32 integration](docs/c2/C2F-WIN32-INTEGRATION.md) (accepted) |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | transport security |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | measurements and physical test results |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | milestones, status and what comes next |
@@ -352,10 +377,10 @@ compiler emitted; it is not a test on a 486.
 
 **Repository layout:**
 - `docs/`: documentation;
-- `protocol/`: test vectors (0.4 and the frozen 0.3 set);
+- `protocol/`: test vectors (0.4);
 - `server/`: browsing server;
-- `refclient/`: Python reference decoder (and the frozen 0.3 copy);
-- `libsplitweb/`: portable C89 protocol library (and the frozen 0.3 copy);
+- `refclient/`: Python reference decoder;
+- `libsplitweb/`: portable C89 protocol library;
 - `third_party/`: vendored zlib and libjpeg decoder subsets;
 - `client-win32/`: Windows client;
 - `tools/`: synthetic server and checker;

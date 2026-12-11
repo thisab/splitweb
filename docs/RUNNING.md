@@ -59,27 +59,34 @@ Useful options (`--help` lists them all; the server's docstring lists every page
 | `--ping-interval S` | keepalive interval (default 30 s) |
 | `--offer-timeout S` | unanswered download offers expire (default 300 s) |
 
-The protocol is experimental (current version 0.4; the servers in this tree still speak 0.3, D-114 to D-116): the client, the synthetic server and
+The protocol is experimental (current version 0.4, spoken by every component in this tree; D-114 to D-116): the client, the synthetic server and
 the browsing server must be built from the same commit's protocol version. A client of
 another version is refused, and its status strip names both versions; the manual
 packages must be rebuilt whenever the protocol changes.
 
-The Win32 client from checkpoint C2f speaks protocol 0.4, while the synthetic and browsing
-servers still speak 0.3 until C2g: the 0.4 client cannot connect to them (both refuse at the
-preamble). Local fixture mode works. Network runs wait for C2g: running the current 0.4
-client against the current servers does not work until then. The prepared manual package is
-the physically validated 0.3-B package (client 0.3-B, protocol 0.3) and works only with the
-0.3 servers; it is not replaced, and there is no 0.4 package.
+Since checkpoint C2g (step g3) the synthetic and browsing servers speak protocol 0.4, like
+the Win32 client (since C2f, client version 0.4-A). A client built from the current tree
+speaks the same protocol as both servers. On the host, the network scripts are checked against
+the synthetic server; on hardware the 0.4 client has run against the synthetic server only (one
+Pentium MMX 233, 2026-12-11). Local fixture mode also works.
+
+The prepared manual package (`client-win32/build/manual-net`) is the physically validated
+0.3-B package (client 0.3-B, SHA-256 prefix `e2203550`, protocol 0.3). It is **not**
+compatible with the current servers: 0.3 and 0.4 peers refuse each other at the preamble. It
+works only with a server checked out from a commit before the 0.4 wire switch (the last such
+commit is `2c36b59`, 2026-12-10). It is a manual test package, not a release; it is not
+replaced, and there is no 0.4 package.
 
 To see that refusal, `tools/synthetic/other_version.py` runs the same synthetic server
 as another 0.x version; it refuses every client of the current version:
 
 ```
-python3 tools/synthetic/other_version.py 0.4 --plaintext --host 192.0.2.10 --port 8093
+python3 tools/synthetic/other_version.py 0.5 --plaintext --host 192.0.2.10 --port 8093
 ```
 
-The client then shows "incompatible protocol: the server does not support version 0.3.
-It says: client 0.3 not supported; server speaks 0.4". A server built before the 0.1
+The client then shows "incompatible protocol: the server does not support version 0.4.
+It says: client 0.4 not supported; server speaks 0.5" (the wording of the reason is the
+server's; the version numbers follow the current client). A server built before the 0.1
 migration (protocol 1.x) closes the connection without the reason; the client then
 reports only that the server closed the connection.
 
@@ -114,7 +121,7 @@ resolves to it), `port` its `--port`. `home` is optional: the page requested at 
 **Without a server** (local fixture mode): no `[network]` section, or `transport=none`;
 addresses are looked up in `[fixtures]`, which `make fixtures` writes together with the
 fixture files (`client-win32/build/fix/`). The network scripts that `make fixtures` used to
-write now come from `make fixtures-net`, which waits for C2g (they need a 0.4 server).
+write now come from `make fixtures-net` (since C2g step g4; they need a 0.4 server).
 
 **Image limits** (optional, `[images]`; IMAGES.md §4.6). The client computes the image
 budget from the machine's physical memory; each key can only lower the computed value (a
@@ -148,9 +155,11 @@ setting.
 ## 4. Manual acceptance of the Win32 client (milestone 2.5c)
 
 Against the synthetic server; nothing here needs the internet. This procedure needs a client
-and a server of the same protocol version: today that means the prepared 0.3-B package (step 3)
-with the 0.3 servers. A client built from the current tree speaks protocol 0.4 and cannot
-complete it until C2g.
+and a server of the same protocol version: a client built from the current tree with the
+current synthetic server (protocol 0.4). The 0.3-B package (step 3) works only with a server
+from before the 0.4 wire switch (see section 2). This manual procedure has not been repeated on hardware with
+protocol 0.4; the 0.4 hardware runs of 2026-12-11 were scripted and covered the image paths (see
+`docs/c2/C2G-SERVER-MIGRATION.md` §15 to §17).
 
 **Prepare.**
 
@@ -159,8 +168,8 @@ complete it until C2g.
 2. Start the server with the server machine's LAN address:
    `python3 tools/synthetic/server.py --plaintext --host 192.0.2.10`.
 3. Build the client (`client-win32/`, `make`, OpenWatcom v2; see its Makefile), or take a
-   prepared package (client 0.3-B, SHA-256 prefix `e2203550`, protocol 0.3; it needs a protocol 0.3 server, such as
-   the servers in this tree; a client built from the current tree speaks 0.4 and is refused). Copy `SPLITWEB.EXE` and a `SPLITWEB.INI` with the `[network]`
+   prepared package (the 0.3-B package; it needs a server from before the 0.4 wire switch and
+   is refused by the current servers, see section 2). Copy `SPLITWEB.EXE` and a `SPLITWEB.INI` with the `[network]`
    section above to a **local** directory of the Windows machine (not a network drive).
 4. Start `SPLITWEB.EXE`. The status strip says it connects to `192.0.2.10:8091` over
    development plaintext (not encrypted), then shows the home page.
@@ -183,7 +192,7 @@ complete it until C2g.
 | | Settings, Connection: port 8091 again | the page is requested again and shown |
 | | stop the server (Ctrl+C), then navigate | the connection is reported lost or refused; the last page stays shown |
 | | start the server again, navigate | a new session; the page is shown |
-| Version refusal | Settings, Connection: port 8093, with `other_version.py 0.4` running there (section 2), OK | "incompatible protocol … server speaks 0.4"; no session; the shown page stays |
+| Version refusal | Settings, Connection: port 8093, with `other_version.py 0.5` running there (section 2), OK | "incompatible protocol … server speaks 0.5"; no session; the shown page stays |
 | | Settings, Connection: port 8091 again | a new session; the page is shown |
 | Fixture mode | Settings, Connection: None, OK | no connection; local fixture mode |
 

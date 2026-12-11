@@ -6,9 +6,8 @@ design, and the filter that removes them before a comparison (D-131).
   references to freed masks: a bounded client cannot tell a freed id from a forgotten refusal
   or a legally skipped id, so a freed mask is, for it, a mask it does not hold (a note).
   Frees of images that a document refers to are not filtered: the client detects them.
-- Decoding results (§9.4.2 step 4): libsplitweb does not decode images yet (C2d). Those
-  vectors are compared with the reference's description without decoding
-  (refclient/decode.py --no-decode), not filtered here.
+- Decoding results (§9.4.2 step 4) are not filtered: since C2d libsplitweb decodes images
+  and the descriptions are compared in full (D-133).
 
 Usage as a module: filter_reference(text) -> (filtered text, number of problems removed).
 """

@@ -4,8 +4,21 @@ Portable C89 library for the Splitweb display protocol 0.4 (`docs/PROTOCOL.md`, 
 normative). Design: `docs/ARCHITECTURE.md` §2. Decisions: `docs/DECISIONS.md` D-057 to
 D-062.
 
-**Status: protocol 0.4, phase C2b** (`docs/IMAGES.md` §10, D-131). The text below describes the
-decoder of milestone 2.5a and the 0.3 features it still carries; the 0.4 image rules come first.
+**Status: protocol 0.4; phases C2b to C2e implemented and accepted** (`docs/IMAGES.md` §10,
+D-131, D-133, D-134): wire decoding and session checks (C2b), vendored zlib 1.3.2 inflate and
+IJG libjpeg 9f subsets (C2c, `third_party/`), DEFLATE and JPEG decoding through codec adapters
+with decoder workspace accounting (C2d, `src/sw_codec.c`, `sw_inflate.c`, `sw_jpeg.c`,
+`sw_jmem.c`), and the image store with the L1 cache of decoded copies, pins, the paint
+pre-pass and the reports (C2e, `src/sw_store.c`). The Win32 client links the library since C2f.
+The servers moved to 0.4 in C2g; the library itself was not changed by that checkpoint. A
+controlled decoder benchmark (`make bench`, `tests/bench/`, `docs/d/D-DECODER-BENCHMARK.md`)
+exists; its results on the Pentium 233 are in that document and are not repeated here.
+
+**Older text and figures.** Sections below keep text and figures written in earlier phases
+(milestones 2.5a and 2.5b, and C2b), and some were not re-measured or re-checked for 0.4:
+"Validation implemented, and what is deferred to 2.5b", "Memory" (structure sizes), "Differences
+from the Python reference" and "Scope: server to client only"; the counts in "Tests" were
+also not re-checked. Where a statement conflicts with `docs/PROTOCOL.md`, the protocol document governs.
 
 **Protocol 0.4 images (C2b).** The library implements the 20-byte `REGISTER_IMAGE` and the
 28-byte `LIMITS` layouts, the codec ids and their feature gating (`IMAGE_DEFLATE` 11,
@@ -16,12 +29,13 @@ and 13, and images still incomplete at `END_DOCUMENT`. Image bytes go through an
 (`sw_image_sink` in `splitweb.h`: `create`, `write(offset)`, `read(offset, spans)`, `destroy`;
 `sw_sink_default` keeps one block of `encoded_size` bytes, `sw_sink_null` keeps nothing, D-131).
 `src/sw_image.c` checks the zlib header and walks the JPEG structure: structural validation
-only. **DEFLATE and JPEG data are not decoded yet:** decoding comes with codec integration
-(C2c, zlib and IJG libjpeg subsets) and the decoded cache later (C2d).
+only. Decoding of DEFLATE and JPEG data was added in C2d (see Status); `src/sw_image.c` itself
+remains the structural check.
 
-The tests use `protocol/vectors/` and the 0.4 `refclient/`. Vectors that await codec
-integration are compared with the reference's `--no-decode` description (62, 63, 64, 71, 72,
-77, 78, 79; full validation pending C2d), and two kinds of whole-stream check are filtered from
+The tests use `protocol/vectors/` and the 0.4 `refclient/`. Before C2d, vectors that depend on
+decoding were compared with the reference's `--no-decode` description (62, 63, 64, 71, 72,
+77, 78, 79). Since C2d the checker decodes at completion and all 81 vectors are compared in
+full (D-133); no awaiting list remains. Two kinds of whole-stream check are filtered from
 the reference text (`tests/reference_only.py`): the decode reserve rule, a server obligation
 that a client does not evaluate (73, 78), and a `DRAW_MASK` of a freed mask, rewritten as a
 mask not held (52). See D-131 and `../protocol/README.md`.
@@ -72,6 +86,13 @@ include/splitweb.h   public API (the only header a client includes)
 src/sw_decode.c      preamble and frame state machine, payload decoding, session checks
 src/sw_tlv.c         capability TLVs (HELLO_ACK)
 src/sw_image.c       image sink, zlib header check, JPEG structure walker (no decoding)
+src/sw_session.c     session: decoder plus the font, image and display-tree tables, checks
+src/sw_doc.c         display tree of one document
+src/sw_render.c      rendering helpers (rounding, clipping, layers, hit testing)
+src/sw_encode.c      client message encoders
+src/sw_codec.c       decode requests, workspace account, adapter dispatch (C2d)
+src/sw_inflate.c     DEFLATE adapter (zlib inflate subset); sw_jpeg.c, sw_jmem.c: JPEG adapter
+src/sw_store.c       image store, L1 cache, paint pre-pass (C2e)
 src/sw_util.c        byte readers, checked and wide arithmetic, UTF-8, costs
 src/sw_internal.h    private declarations
 tests/               test suite, test tools, fuzz target, differential test (not library)
@@ -152,6 +173,8 @@ sw_release(&d);
 
 ## Memory
 
+Figures in this section date from milestone 2.5a and were not re-measured for 0.4.
+
 - The fixed state is the `sw_decoder` structure, which the caller places anywhere:
   736 bytes on x86-64 (GCC), 660 bytes on 32-bit OpenWatcom, 638 bytes on 16-bit
   OpenWatcom (large model).
@@ -178,6 +201,9 @@ sw_release(&d);
   everything.
 
 ## Validation implemented, and what is deferred to 2.5b
+
+This section describes milestone 2.5a; the deferred checks were implemented in 2.5b (session
+and tables) and later phases. The text and the "8 lines" figure were not updated or re-measured.
 
 Implemented in 2.5a, using only constant state:
 - preamble (magic, status, reason, version), frame header, `max_message`, truncation;
@@ -207,12 +233,16 @@ deferred.
 
 ## Scope: server to client only
 
+This section dates from 2.5a. The client encoders exist since 2.5b (`src/sw_encode.c`).
+
 The library decodes what a client receives. The vectors in `protocol/vectors/` that are
 server-to-client are tested; the client-to-server ones describe what a server receives and do
 not apply to a client decoder (the list is in `tests/test_main.c`). The client's encoder (HELLO, NAVIGATE, CLICK and
 the others) belongs to 2.5c.
 
 ## Differences from the Python reference
+
+This section dates from 2.5a and 2.5b and was not re-checked for 0.4.
 
 The protocol specification is authoritative. Differential testing found three defects
 in the Python codec (`refclient/splitweb/protocol.py`): the charset used to describe

@@ -51,7 +51,9 @@ in phase C2c). Phases C2c to C2f (accepted 2026-12-10) added decoding to libspli
 the Win32 client to 0.4 (host-validated). In C2g the servers and the synthetic tools moved to
 0.4, and the frozen 0.3 copies used during the migration were removed (phase g5); the
 repository implements 0.4 only. The 0.3 reference remains available in Git history (commit
-`a39a560`). The client and server policies that sit on top of these wire rules (memory
+`a39a560`). The 0.4 Win32 client has been run on one physical machine (Pentium MMX 233,
+Windows 98) against the synthetic server, with RAW, DEFLATE and JPEG images in RGB555 and PAL8
+(2026-12-11); broader physical validation belongs to checkpoint D. 0.4 remains experimental. The client and server policies that sit on top of these wire rules (memory
 budget constants, decoding schedule, encoding choice) are not part of this specification: they are in `docs/IMAGES.md`.
 
 ## 0. Conventions
@@ -1053,7 +1055,8 @@ registered.
   - a `DRAW_IMAGE` that refers to it draws "Image decoding failed" and is not an error;
   - it is never decoded again;
   - a `REGISTER_IMAGE` of the same id is a `PROTOCOL_VIOLATION`.
-- `FREE_IMAGE` removes it, and the id may then be registered again for any image.
+- `FREE_IMAGE` removes it. Its id is never registered again (§9.4.5); a later image takes a new,
+  higher id.
 - The server SHOULD free a FAILED image when it receives `DECODE_FAILED`. It SHOULD NOT send
   the same encoded bytes again in the session. Where it would have drawn them, it sends
   `IMAGE_PLACEHOLDER` with DECODING_FAILED.

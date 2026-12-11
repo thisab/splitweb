@@ -81,8 +81,8 @@ FREE_IMAGE: any state → not registered (L2 and L1 released; never while pinned
 **[W] Ids and FAILED** (PROTOCOL.md §9.4.3):
 - A FAILED image stays registered and keeps its cost.
 - A `DRAW_IMAGE` that refers to it draws "Image decoding failed".
-- Registering its id again is a violation until `FREE_IMAGE`. After that, the id is free for
-  any image.
+- Registering its id again is a violation. After `FREE_IMAGE` the id is not registered again
+  either (ids are never reused, next item).
 - Ids are never reused (PROTOCOL.md §9.4.5): a refused or freed id never names a new image.
   The client keeps the highest id registered; `IMAGE_DATA` and `FREE_IMAGE` for a lower id that
   is not registered are ignored.
@@ -475,7 +475,7 @@ every component now implements 0.4 only (`PROTOCOL.md`, "0.4 implementation stat
 referenced images, filter and refusal-record changes, `docs/c2/C2B-REFERENCE-TRACKING.md`)
 are implemented and accepted. C2c accepted (`b999517`, `7c27270`): the zlib 1.3.2 and libjpeg
 9f subsets are vendored unchanged in `third_party/` with PROVENANCE files, hash manifests and a
-compile-only check (`make -C third_party check`); nothing links them yet. C2d: architecture and
+compile-only check (`make -C third_party check`); at C2c nothing linked them yet (libsplitweb links them since C2d, the Win32 client since C2f). C2d: architecture and
 plan accepted with a scope correction (Win32 32-bit flat is the production target; 16-bit
 codec builds are not a C2d target) and decisions I1, I2, I4 (`docs/c2/C2D-CODEC-INTEGRATION.md`
 §0, D-133); implemented in d1–d6 and **formally accepted 2026-12-09**, including the focused
@@ -489,12 +489,24 @@ gains this as a clarification, with no wire change. C2e (the image store and L1 
 `docs/c2/C2E-IMAGE-STORE.md`, D-134) is implemented and **formally accepted 2026-12-09**
 (final correction `936f0d8`: offered pixel formats checked at `HELLO_ACK`). C2f (Win32
 integration): architecture review and plan in `docs/c2/C2F-WIN32-INTEGRATION.md`; implemented
-(f1 to f6, D-135, D-136) and formally accepted 2026-12-10, host-validated only; hardware
-validation (D) and network runs (C2g) pending. C2g (server migration to 0.4, encoding policy,
-JPEG study, removal of the frozen 0.3 copies): plan accepted 2026-12-10
-(`docs/c2/C2G-SERVER-MIGRATION.md`); g1–g5 accepted; the photograph JPEG study (g6,
-`docs/c2/C2G-JPEG-STUDY.md`) run on the host 2026-12-11, accepted; it proposes provisional criteria and
-changes no policy of §11. C2h onwards: not started.
+(f1 to f6, D-135, D-136) and formally accepted 2026-12-10 (host-validated at that time).
+C2g (server migration to 0.4, encoding policy, JPEG study, removal of the frozen 0.3 copies):
+plan accepted 2026-12-10 (`docs/c2/C2G-SERVER-MIGRATION.md`); g1 (encoder candidates, quality
+steps, greyscale detection), g2 (planner), g3 (wire switch of the browsing and synthetic
+servers to 0.4), g4 (network test scripts), g5 (removal of the frozen copies) and g6 (the
+photograph JPEG study, `docs/c2/C2G-JPEG-STUDY.md`, 32 CC0 or public-domain photographs) are
+accepted. The g6 fidelity criteria are **provisional**: no normative thresholds have been
+adopted, and the study changes no policy of §11 and not `PROTOCOL.md` §4.6.4. g7 (this
+documentation and status step) is done (2026-12-11) and awaits review. The servers choose RAW, DEFLATE or JPEG per
+image under §11, with JPEG through Pillow's bundled libjpeg-turbo and DEFLATE through zlib.
+Physical validation of the 0.4 client on 2026-12-11 (one Pentium MMX 233, Windows 98, 64 MB,
+through the 0.4 synthetic server on an isolated LAN): the RAW path at 24 bpp (C2G report §15),
+DEFLATE and JPEG decoding to RGB555 at 24 bpp with 0 decode failures (§16), and DEFLATE and
+JPEG decoding to PAL8 at 8 bpp (§17, PAL8 pixels on screen **not verified**: no read-back),
+and the controlled decoder benchmark (192 cases, outputs identical to the host reference;
+`docs/d/D-DECODER-BENCHMARK.md`). Not validated physically: the 0.4 browsing server with
+real websites (host-tested only), Windows 95, any 486, low-memory machines, the Pentium III
+with 0.4, and the items of checkpoint D. C2h onwards and checkpoint D: not started.
 
 **Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at
