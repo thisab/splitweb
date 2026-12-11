@@ -1000,7 +1000,10 @@ machine, display (1024 × 768, 24 bpp, unchanged), server, script and INI file a
   (`ui_features` in `uitext.c` indexes the name table, which is by feature number, with the bit
   number); for example 0xfc6 is logged as "SEMANTIC_TEXT, STICKY_LAYERS, 6, DOWNLOADS,
   SCROLL_POSITION, MASKS, MASKS_2BPP, 11". The HELLO and the negotiation are not affected (the
-  server's log shows the right numbers); only the log text is wrong.
+  server's log shows the right numbers); only the log text is wrong. Corrected afterwards (bit N − 1
+  named as feature N, IMAGE_DEFLATE and IMAGE_JPEG named; host tests of each feature and of
+  0x3c6 and 0xfc6); the logs of §15 and §16 keep the old names. Comparison of the two runs and
+  the prepared PAL8 run: `docs/d/D-PLANNING-NOTES.md`.
 - Not covered: the 8-bit palette path, the masks scene and workloads, decoding failures,
   memory failures, reconnection and the report queue, downloads, Windows 95 and a 486.
 

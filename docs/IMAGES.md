@@ -576,3 +576,89 @@ never JPEG.
 | U5 | Decoding is synchronous; responsiveness is measured first. |
 | U6 | JPEG profile as specified (PROTOCOL.md §4.6). |
 | U7 | Factors 2 and 4, subordinate to the pressure rule of §11. |
+
+## 13. Deferred investigation: adaptive image resolution [M]
+
+Recorded 2026-12-11 for checkpoint D and the later image-policy work. Nothing here is a decision:
+no production resolution limit, protocol field, resource cap or downsampling is introduced. The
+question is how much the server alone can achieve with the existing protocol (0.4), including
+`IMAGE_STRETCH` where the client offers it.
+
+### 13.1 Measured basis
+
+On the Pentium MMX 233 (`docs/c2/C2G-SERVER-MIGRATION.md` §16), JPEG decoding to RGB555 took
+1.28–1.57 µs per decoded pixel (eight photographs from 180 × 180 to 400 × 300; the client's
+millisecond clock). Decoding is synchronous and happens when an image is first drawn (§5, U5):
+one paint that decoded five photographs spent 405 ms preparing them. Linear extrapolation,
+**not measured at these sizes**:
+
+| Decoded size | Pixels | Estimated JPEG decode |
+|---|---|---|
+| 640 × 480 | 307 200 | 393–482 ms |
+| 1920 × 1080 | 2 073 600 | 2.65–3.26 s |
+| 3840 × 2160 | 8 294 400 | 10.6–13.0 s |
+| 964 × 6 472 (the G1 infographic, §7) | 6 239 008 | 8.0–9.8 s |
+| 8 Mpx (the capture limit C3 of one document, D-137 U6) | 8 388 608 | 10.7–13.2 s |
+
+An image can therefore stall the client for seconds while its encoded form fits the negotiated
+budget comfortably. A lower JPEG quality shrinks the encoded size but not the decoded size or the
+per-pixel work.
+
+### 13.2 Existing capture behaviour (inspected 2026-12-11; code, not measurement)
+
+- Source of pixels: every image-like box (`<img>`, `<svg>`, `<canvas>`, `<video>`, small masked
+  icons, glyph bitmaps, background-clip text) is a crop of Chromium's own rendering
+  (`Page.captureScreenshot` with a clip at `scale` 1, `captureBeyondViewport`;
+  `server/browsing/bitmaps.py`). The resource bytes are never fetched; intrinsic sizes
+  (`naturalWidth`), `srcset` and `<picture>` are never read.
+- Dimensions: the browser context uses `device_scale_factor` 1 and the client's viewport, so one
+  CSS pixel is one captured pixel. Captured size = rendered box size (rounded to whole pixels,
+  cut by ancestor clips); encoded size (`REGISTER_IMAGE`) = captured size; presentation size
+  (`DRAW_IMAGE` destination) = encoded size. `IMAGE_STRETCH` is never needed on this path.
+- Consequence: a source image larger than its rendered box (a 4000 px photograph shown 600 px
+  wide, a large `srcset` candidate) is **already** transmitted at the rendered size; no path
+  preserves the intrinsic resolution. What remains costly is content *rendered* large: images as
+  wide as the viewport, long infographics (a side up to 65 535 px; one box at most half the page
+  area), and many images in one document (up to C3).
+- No server-side resizing exists (no resize, thumbnail or reduce in the capture, encoder,
+  candidate store or planner). `TOO_LARGE`, `CACHE_FULL` and `UNAVAILABLE` are decided from
+  the limits (capture limits C1–C3, `max_encoded`, `max_decoded`, the pressure rule) with the
+  RAW, DEFLATE and JPEG forms of the same pixels as the only alternatives.
+- Masks: no `DRAW_MASK` is produced by the browsing server; masked boxes up to 48 px are
+  captured as RGB crops, larger ones are not drawn.
+
+### 13.3 Candidate policies (to evaluate; none adopted)
+
+- Keep capturing at the rendered size (current behaviour) and verify it on pages that use
+  `srcset`, CSS scaling and zoom.
+- Additional server-side downsampling when the decoded size or the estimated decode latency of
+  an image is excessive, shown at its document size with `IMAGE_STRETCH` when negotiated
+  (geometry preserved); without `IMAGE_STRETCH` the image keeps its size or becomes a
+  placeholder, as now.
+- Downsampling as an alternative tried before `TOO_LARGE` or `CACHE_FULL`.
+- A decoded-pixel budget derived from the client's measured decoding speed, in addition to the
+  encoded size and the memory budget: a machine with enough memory may still be too slow to
+  decode a large image responsively; processing capability and installed or available memory
+  are separate inputs.
+- Aggregate latency: the decoding cost of all images that enter the viewport in one paint, not
+  only per image.
+- Content classes evaluated separately, each with its own acceptable reduction: photographs;
+  decorative images; graphics and diagrams; maps; rasterized text and interface elements; masks;
+  long infographics. Text and diagram legibility is preserved.
+- Excluded: an unconditional limit on image height relative to the viewport (long infographics
+  and other vertically scrolled content legitimately exceed it); mask scaling; image tiling;
+  asynchronous decoding or threads; new protocol fields.
+
+### 13.4 Outstanding measurements
+
+- Representative 1080p and 4K sources rendered and transmitted at smaller sizes, and content
+  rendered large (full-width images, long infographics such as G1, §7).
+- Per case: encoded bytes; decoded memory; decode latency; total paint latency; GDI stretching
+  cost (`StretchDIBits` on the Pentium 233); visual fidelity at the final presentation size;
+  cache behaviour (L1 hits, evictions, repeated decoding); effect on responsiveness (message-loop
+  gaps during decoding paints, which the current sampled probe does not capture).
+- RGB555 and PAL8 separately (in PAL8 the server prefers DEFLATE unless L > 4 J, §11, so JPEG
+  decoding to the palette is reached only by content that compresses poorly).
+- The JPEG fidelity study (C2g g6) keeps its methodology and corpus requirements; resolution
+  effects are measured in addition to it, not in place of it.
+

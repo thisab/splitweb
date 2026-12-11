@@ -871,6 +871,12 @@ Acceptance criteria (items also measured at C where applicable):
 
 Bounded Pentium MMX 233 jobs are prepared and run only after separate authorization.
 
+Planning notes: `docs/d/D-PLANNING-NOTES.md` (the first physical 0.4 runs, RAW only and
+compressed, and what they establish; the prepared PAL8 run; responsiveness instrumentation
+deferred to D because the sampled message-loop probe missed a 405 ms decoding paint). Deferred
+investigation for D and the later image policy: adaptive image resolution, server side and
+with the existing protocol (`docs/IMAGES.md` §13).
+
 ### E: physical validation, documentation, package and release preparation
 
 After host validation and with separate authorization for the physical jobs:
