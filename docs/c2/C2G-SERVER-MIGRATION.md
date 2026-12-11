@@ -3,8 +3,9 @@
 Status: proposed 2026-12-10; **accepted in principle 2026-12-10**. U1, U2, U4 and U5 approved
 as recommended; U3 approved in principle (the server never underestimates the client's encoded
 residency); U6–U16 accepted 2026-12-10 as proposed in §12 (D-137). g1 and g2 accepted
-(`204a5cf`, `ffc747e`); g3 accepted (`c629091`, §13). g4 implemented and host-validated 2026-12-11
-(WIP `027caf0` completed; §14), pending review; no Win32 client run. The g6 corpus list is in preparation (the corpus is not downloaded); its originals
+(`204a5cf`, `ffc747e`); g3 accepted (`c629091`, §13). g4 accepted 2026-12-11 (`21c7fc3`, §14). First physical smoke
+test of the 0.4 client 2026-12-11 (§15): accepted for the RAW path; DEFLATE and JPEG pending
+the `Codecs` correction (D-138). The g6 corpus list is in preparation (the corpus is not downloaded); its originals
 may be as small as 2048 × 1536, with a crop skipped when the reduced image is smaller (user
 decision 2026-12-10; U10 otherwise unchanged). g5–g7 not authorized. Original text of
 the proposal follows. It
@@ -767,9 +768,9 @@ RGB555/RGB565, 200 MiB in RGB888, 104 MiB in PAL8) is a calculated estimate, sep
 Chromium's and the rest of the server's memory, and is recorded in `docs/BENCHMARKS.md` for the
 future concurrency and scalability benchmarks. Not measured.
 
-## 14. g4 record (host only; WIP 2026-12-10, completed 2026-12-11): PENDING REVIEW
+## 14. g4 record (host only; WIP 2026-12-10, completed 2026-12-11): ACCEPTED 2026-12-11
 
-Status: implemented and host-validated; not accepted (acceptance is the user's). The WIP commit
+Status: accepted 2026-12-11 (`21c7fc3`). The WIP commit
 `027caf0` left the NP replay timing out and the regression suites unrun; the completion
 (2026-12-11) fixed the replay, tightened what a replay accepts, reviewed the WIP changes and ran
 every suite (results below). Host replay is not execution of the Win32 client: no client
@@ -899,3 +900,41 @@ failure or an `imgfail`.
   that `fixtures-net` waits for C2g and that the servers speak 0.3, and are updated in g7.
 - The manual package (0.3-B): it no longer has a matching server in this tree since g3.
 - The refclient checker's report on a refusal before `HELLO_ACK` stays for C2h.
+
+## 15. First physical smoke test of the 0.4 client (2026-12-11)
+
+One W9xRunner job, separately authorized; results accepted for the RAW path.
+
+- Machine: Pentium MMX 233, 64 MiB (65 020 KiB reported), Windows 98 4.10.2222 "A"; display set
+  by its operator, unchanged: 1024 × 768, 24 bpp, 96 dpi, no palette device, read-back available.
+  The CPU model is not printed by the client's `info`; the machine was identified by its
+  Windows build and memory.
+- Program: `SPLITWEB.EXE` 0.4-A, 331 776 bytes, SHA-256
+  `0ecf2ddf4fa41db40ab5e60df3f5534a4fd3e3c2bbcc599549c7afb906341ff3`. Server: the 0.4 synthetic
+  server on the development host, plaintext enabled at both ends, isolated network.
+- Script: a minimal subset of NI (31 lines; not added to the tree): `info`; `test.invalid/photos`,
+  `photos2` (one image reused), Back (six reused); `scene.invalid/codecs` with `compare`;
+  `imgstat` and `mem` after each; `netstats`; disconnect; `quit`. No screenshots, no downloads;
+  the client's log is written only at exit.
+- Outcome: exit 0 in 10.6 s; RESULT ok, 0 errors, 0 checks skipped.
+- Negotiated: protocol 0.4, RGB555 (the client's format on a display without a palette),
+  `max_message` 65 536, `document_budget` 838 860, `max_images` 1 024, 12 faces; features
+  SEMANTIC_TEXT, STICKY_LAYERS, 6, DOWNLOADS, SCROLL_POSITION, MASKS offered and enabled; ping
+  interval 30 s.
+- Image budget: P 66 580 480, V 23 527 424, O 3 631 104, H 4 161 280 → A 15 735 040 (tier 3),
+  R 2 622 506, max_encoded 13 112 534, max_decoded 14 751 600, W_max 49 152, library limit
+  17 998 104. No codec was offered (D-138), so every image was RAW.
+- Images: 14 registered (RAW), the client's U equal to the server's at every document
+  (1 373 952 at the end); no decode, eviction, memory failure, refusal or report.
+- Rendering: `compare` found the window identical to the library's offscreen rendering on the
+  codecs scene. This checks that the window shows what the library rendered; it does not check
+  the rendering against an independent reference.
+- Timings: a full repaint of the 640 × 400 view with images about 110 ms (codecs scene 78 ms);
+  longest message-loop gap 177 ms over 45 probes; longest input call 12.9 ms. No decode timing.
+- Memory and cleanup: library charge peak 1 489 736 bytes, 1 472 928 at the end, under the limit;
+  program heap peak 1 590 429 bytes, no allocation failure; at exit the program's heap and GDI
+  objects were back to 0; no image report pending or lost.
+- Not covered: DEFLATE and JPEG decoding (D-138), the 8-bit palette path (24-bpp display), masks,
+  workloads, decoding failures, memory failures, reconnection and the report queue, downloads,
+  Windows 95 and a 486 processor.
+

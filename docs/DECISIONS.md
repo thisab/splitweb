@@ -5251,3 +5251,46 @@ reason other than UNAVAILABLE describes the state; it is unreachable in practice
   is replayed with credit held after 1 000 000 bytes and an explicit DOWNLOAD_CANCEL (reason
   USER), so that the outcome does not depend on loopback speed. Results and mutation checks:
   `docs/c2/C2G-SERVER-MIGRATION.md` §14.
+
+## D-138 · 2026-12-11 · Win32 client: reading the `Codecs` setting
+
+**Status.** Correction authorized 2026-12-11; implemented, pending review. No change to the codec
+policy, the memory tiers, the caps or the protocol.
+
+**Context.** In the first physical smoke test of the 0.4 client (Pentium MMX 233, 64 MiB,
+Windows 98 4.10.2222 "A", 1024 × 768 at 24 bpp; record in `docs/c2/C2G-SERVER-MIGRATION.md`
+§15), the INI file had no `[images]` section, yet the client logged tier 3 and "codecs none" and
+offered neither DEFLATE nor JPEG: the reading of a `Codecs` value that is present and empty
+(RAW only, IMAGES.md §4.6). `read_overrides` read the key once with the default string `"\x01"`
+and took any other first byte as a present value. The returned string was therefore not
+`"\x01"`; what the profile API returned (for example an empty string, if it drops control
+characters from a default) was not recorded and is not established. The four integer settings
+of `[images]` use `GetPrivateProfileIntA` with the default -1, and the same log shows them all
+unset on that system (R = A / 6, max_decoded = 15/16 A), so they are not affected; the other
+string settings of the client (`[network]`) use printable defaults.
+
+**Decision.**
+- `Codecs` is read twice, with the printable defaults `"a"` and `"b"`
+  (`CAPS_CODECS_DEFAULT_A`/`_B`). Different results: the key (or the section) is missing, and the
+  automatic choice applies (-1). Equal results: the key is present and its value is parsed as
+  before (`caps_parse_codecs`): empty or only unknown names, RAW only; `deflate`, `jpeg`, or both.
+  The decision is the portable function `caps_codecs_setting` (`caps.c`); `doc.c` makes the two
+  reads. `GetPrivateProfileStringA` is in the original Windows 95; no new API or dependency.
+- An explicit selection still only lowers: the tiers and the memory limits decide whether a
+  listed codec is offered (IMAGES.md §4.2), unchanged.
+- The log states the outcome: "Codecs not set: automatic", or the value and what it allows. For
+  a missing key the client also reads it once more with the former default `"\x01"` and logs
+  the length and first byte of the result, to measure the profile API's behaviour at the next
+  physical run (diagnostic only; it does not affect the setting).
+
+**Alternatives.** A printable sentinel in one read (a value equal to it would be misread as
+missing); `GetPrivateProfileSectionA` and a parser of the section (more code, own handling of
+spaces and case); a key in a separate presence section (changes the INI format).
+
+**Validation.** Host tests (`test_caps.c`) check the interpretation against an in-memory stand-in
+for the profile API with a default returned unchanged and with control characters removed:
+missing section, missing key, key in another section, empty, blank, each codec, both, unknown,
+values equal to either default; the former one-read reading reproduces the smoke-test symptom
+under the second stand-in. These tests do not exercise the Windows profile API; its behaviour on
+Windows 98 and Windows 95 is measured only by a physical run.
+
