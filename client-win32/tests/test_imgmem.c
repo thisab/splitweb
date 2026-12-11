@@ -154,12 +154,15 @@ static int guard(void *user, sw_u32 size)
 }
 
 static int decoding_calls;
+static const im_env *seen_last;     /* whose last copy the feedback records */
+static void *last_at_decoding;
 
 static void decoding(void *user, const sw_image_info *info)
 {
     (void)user;
     (void)info;
     decoding_calls++;
+    last_at_decoding = seen_last ? seen_last->last : 0;
 }
 
 static void copy_case(void)
@@ -185,7 +188,9 @@ static void copy_case(void)
     CHECK(ok, "copy rows bottom-up");
     CHECK(o.row(o.user, c, &in, in.height) == 0, "row past the end");
     CHECK(e.last == c, "the copy just made is the last");
+    seen_last = &e;
     o.decoding(o.user, &in);
+    CHECK(last_at_decoding == c, "the decoding feedback still sees the previous copy");
     CHECK(decoding_calls == 1, "decoding feedback forwarded");
     CHECK(e.last == 0, "a new decode clears the last copy");
     e.last = c;

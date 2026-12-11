@@ -161,9 +161,9 @@ static void copy_destroy(void *user, const sw_allocator *mem, void *copy, const 
 static void copy_decoding(void *user, const sw_image_info *info)
 {
     im_env *e = (im_env *)user;
-    e->last = 0;
     if (e->decoding)
-        e->decoding(e->decoding_user, info);
+        e->decoding(e->decoding_user, info);    /* it may still read the previous copy */
+    e->last = 0;
 }
 
 void im_copy_ops(im_env *env, sw_copy_ops *ops)
