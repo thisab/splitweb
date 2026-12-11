@@ -60,7 +60,7 @@ below are kept separate on purpose.
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
 | **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has not been run with the 0.4 client on hardware |
-| **3. Not yet done** | C2i and later phases; checkpoint D (report queue under backpressure, reconnection, PING during long decodes, heap and GDI measurements, responsiveness); Windows 95, 486 and low-memory validation | Not started; nothing is in a binary release |
+| **3. Not yet done** | C2i and later phases; checkpoint D (plan D0-D8 in `docs/d/D-READINESS.md`; D0 closed by D-145; D1-D8 not started; report queue under backpressure, reconnection, PING during long decodes, heap and GDI measurements, responsiveness); Windows 95, 486 and low-memory validation | Not started; nothing is in a binary release |
 | **4. Future directions** | Incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
@@ -277,8 +277,9 @@ work with the current servers. No released binary exists.
 ## 4. Future research directions
 
 Investigations only; none is implemented, scheduled or promised
-([`docs/ROADMAP.md`](docs/ROADMAP.md), "Deferred"; the investigation list for checkpoint D is
-in [`docs/d/D-PLANNING-NOTES.md`](docs/d/D-PLANNING-NOTES.md) §6.5):
+([`docs/ROADMAP.md`](docs/ROADMAP.md), "Deferred"; the checkpoint D plan is
+[`docs/d/D-READINESS.md`](docs/d/D-READINESS.md), its candidate list
+[`docs/d/D-PLANNING-NOTES.md`](docs/d/D-PLANNING-NOTES.md) §6.5):
 - MMX acceleration with run-time dispatch and scalar reference paths;
 - open-source reuse first, with libjpeg-turbo as the primary candidate
   ([`docs/d/D-UPSTREAM-REUSE.md`](docs/d/D-UPSTREAM-REUSE.md));

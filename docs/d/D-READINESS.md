@@ -1,75 +1,141 @@
-# Checkpoint D: readiness and proposed execution order (planning, 2026-12-11)
+# Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-Status: **proposal for review. D is not authorized and not started.** No code, policy, decoder,
-cache, protocol or CPU-requirement change here. Sources: ROADMAP "D: integration, host
-validation and preparation of physical tests"; `docs/d/D-PLANNING-NOTES.md` §5–§8 (measurements,
-deployment, optimization principle, investigation candidates, revised priorities);
-`docs/d/D-DECODER-BENCHMARK.md`; `docs/d/D-UPSTREAM-REUSE.md`; `docs/d/D-JPEG-FIDELITY-REVIEW.md`;
-D-139 to D-144.
+Status: **plan for review. D0 is closed (D-145); D1 to D8 are not authorized and not started.**
+No code, policy, decoder, cache, protocol, dependency or CPU-requirement change here.
+Objectives (D-139, D-145): client responsiveness, computational speed and low memory use first;
+additional visual fidelity is secondary while meaningful visual information stays usable.
+Sources: ROADMAP "D: integration, host validation and preparation of physical tests";
+`docs/d/D-PLANNING-NOTES.md` §5–§8; `docs/d/D-DECODER-BENCHMARK.md`; `docs/d/D-UPSTREAM-REUSE.md`;
+`docs/d/D-JPEG-FIDELITY-REVIEW.md`; read-only inspections of 2026-12-11 (palette ownership, decoder
+build, ISA checker), cited by file below.
 
-## 1. D scope as recorded
+## 1. Stages
 
-- **Integration and validation (ROADMAP D).** Sizes, ratios and traffic; decode, first-render,
-  repaint and scroll latency; L1 hits, evictions and repeated decoding; peak memory, memory and
-  GDI accounting; placeholder correctness; codec negotiation, exact lossless decoding, JPEG
-  against a reference decoder; repeated repaints, cache pressure, large images, malformed input,
-  allocation failures, low-memory profiles; existing navigation, scroll, download, mask and
-  palette behaviour; 486/387 instructions. Bounded P233 jobs only with separate authorization.
-- **Carried-over validation** (HANDOFF, C2f): report queue under backpressure, Win98 Winsock
-  `FD_READ`/`FD_WRITE`, reconnect with queued reports, PING during long decodes, heap and GDI
-  measurements, `HeapAlloc` of large blocks, O and V values, private-heap retention; the 0.4
-  browsing server with the 0.4 client on hardware; PAL8 presentation (decoded-buffer hashes vs
-  GDI presentation, D notes §5); a responsiveness probe that captures decoding paints.
-- **Investigation candidates** (D notes §6.4–§6.5; none approved): persistent or precomputed
-  RGB555→PAL8 mapping; exact achromatic detection with greyscale JPEG; adaptive resizing on the
-  server; receive-side CPU and effective throughput; a joint RAW/DEFLATE/JPEG cost model;
-  decode-cost-aware eviction; alternative IDCT and upsampling; libjpeg-turbo; MMX with dispatch.
+Each stage is independently reviewable, ends with host tests passing and a local commit, and any
+physical job in it needs its own authorization.
 
-## 2. Dependencies
-
-| Item | Depends on | Changes pixels? | Why the order matters |
+| Stage | Content | Changes pixels? | Depends on |
 |---|---|---|---|
-| Measurement instrumentation (receive CPU, throughput, decode-paint probe) | nothing | no | every later item is judged by it |
-| Functional validation of the current build (browsing server end to end, reports, reconnect, placeholders, PAL8 presentation) | instrumentation (for latency figures) | no | correctness before performance (D-139); a baseline for comparison |
-| Persistent or precomputed PAL8 mapping | ownership and accounting decision (D notes §6.4 item 1) | no (identical indices required) | removes redundant work independent of the decoder; valid for any JPEG library |
-| Achromatic detection, greyscale JPEG | codec-policy authorization (server) | no for exactly grey images | server-side; independent of the client decoder |
-| Server adaptive resizing (IMAGES §13) | policy authorization | yes (resampling on the server) | fewer pixels decoded by any decoder |
-| Fidelity normative decision (D-JPEG-FIDELITY-REVIEW) | — | — | gates every pixel-changing decoder option below |
-| libjpeg-turbo, direct, scalar (no SIMD) behind `sw_jpeg.c` | fidelity decision (its upsampling differs); dependency and licence approval; OpenWatcom build | yes (subsampled) | integration before custom code (D-UPSTREAM-REUSE §0) |
-| IDCT and upsampling configurations | fidelity decision; the library chosen | yes | measured on the decoder that will ship, not on 9f alone (D notes §6.5) |
-| MMX (libjpeg-turbo SIMD, NASM objects) | libjpeg-turbo direct; CPU dispatch; `check_exe` dispatch exception; EMMS and x87 audit | possibly | accelerate only what remains after the steps above |
-| Codec selection (cost model) | final decode rates per codec and format; receive-side CPU and throughput | no (choice of form) | the rates change with the decoder and MMX |
-| Cache management (decode-cost-aware eviction) | final decode costs; codec selection | no | eviction weights depend on decode cost |
-| Physical rendering and responsiveness validation | each stage's build | — | one bounded job per stage, separately authorized |
+| **D0** | Normative JPEG review closed: D-145, `PROTOCOL.md` §4.6.4 | no | — (done) |
+| **D1** | Baseline of the current implementation: functional validation of the production browsing server with the 0.4 client (navigation, images, placeholders, reports and reconnect, PAL8 presentation by decoded-buffer hashes), and minimal useful instrumentation (decode time and maximum synchronous decode per paint, receive bytes and time, a probe that captures decoding paints; buffered, log-only) | no | — |
+| **D2** | Eliminate redundant PAL8 colour mapping (§2) | no (exact) | D1 baseline |
+| **D3** | libjpeg-turbo, direct and scalar, as a build-time alternative to IJG 9f (§3) | yes (new configuration) | D0, D1; dependency approval |
+| **D4** | libjpeg-turbo MMX: CPU detection and dispatch, ISA verification (§4), compatibility validation | possibly | D3 |
+| **D5** | Compare decoder configurations: library, IDCT, upsampling, output format; fidelity, speed, memory | yes | D3, D4 |
+| **D6** | Server-side greyscale selection (exact achromatic detection) and adaptive resizing | resizing yes | D5 (decoder chosen); kept out of decoder benchmarks |
+| **D7** | Network and receive-side CPU measurements; codec selection; decode-cost-aware cache management | no | D5, D6 |
+| **D8** | Final integrated physical validation (rendering, responsiveness, memory, the C2f carry-overs) | — | D1–D7 |
 
-## 3. Proposed execution order (each stage stops for review; physical jobs separately authorized)
+Rules:
+- No extensive scalar tuning before D4: MMX paths may change the relative costs of the JPEG
+  configurations. D3 validates the scalar integration only; D5 compares configurations once MMX
+  is available.
+- Adaptive resizing (D6) is never combined with decoder benchmarks (D3–D5): the benchmarks use
+  identical, fixed-size inputs.
+- Redundant work is removed (D2) before anything is accelerated; libraries are integrated (D3,
+  D4) before any project-owned optimized routine, which comes only after D5 for a measured
+  bottleneck no library covers.
 
-1. **D1 Baseline.** Measurement instrumentation (log-only, buffered, P233 storage rules) and
-   functional validation of the current build: browsing server with the 0.4 client, report
-   queue and reconnect, placeholders, PAL8 presentation by decoded-buffer hashes. Establishes
-   correctness and the reference figures.
-2. **D2 Remove redundant work.** Persistent or precomputed PAL8 mapping (exact output); exact
-   achromatic detection with greyscale JPEG; adaptive resizing on the server. Policy items with
-   their own authorizations.
-3. **D3 Fidelity decision applied.** The normative change chosen from
-   `D-JPEG-FIDELITY-REVIEW.md` (or none), with the test re-scoping of its §6.
-4. **D4 libjpeg-turbo, direct and scalar.** Pinned, hash-verified, statically linked behind
-   `sw_jpeg.c`; per-configuration hashes; IDCT and upsampling configurations measured with the
-   existing benchmark tool against libjpeg 9f (performance, g6 measures, legibility fixtures).
-5. **D5 MMX through libjpeg-turbo.** CPU detection and dispatch (486 generic path kept), EMMS
-   and x87 audit, `check_exe` rule for dispatched MMX; scalar path stays the reference.
-6. **D6 Codec selection and cache.** Receive-side CPU and throughput measured with the final
-   decoder; the cost model; decode-cost-aware eviction if the measurements justify it.
+## 2. PAL8 colour mapping (D2)
 
-Custom optimized routines (project-owned MMX) come only after D5, where measurements show a
-remaining bottleneck that no library covers.
+**Today.** `sw_conv` (`libsplitweb/src/sw_codec.h`) holds a 32 768-byte index table and a
+4 096-byte validity bitset, opened per JPEG decode from the decoder workspace W
+(`sw_codec.c` `sw_conv_open`), filled lazily by `sw_conv_row`, freed at the end of every decode;
+nothing persists (C2D §2.4). W is capped at `ws_max` (384 KiB with JPEG, 48 KiB without;
+`client-win32/src/caps.h`). The session palette is the client's `PALETTE` TLV, copied at
+session start (`sw_session_init`) and fixed for the session (§6.5 of PROTOCOL: no
+renegotiation); the Win32 client declares either the system halftone (identity) palette, which
+depends on the machine and display mode, or the built-in stand-in palette, which is fixed per
+build. A display change re-realizes the drawing palette but does not change the session palette.
+Exact equivalence is tested: `test_codec.c` compares all 32 768 keys with a brute-force search
+(e(v) rule, lowest index on a tie).
 
-## 4. Open questions for the review
+**Alternatives, in order.**
+1. **Complete precomputed table, per session.** The palette is fixed for a session, so a table
+   computed once (32 768 searches) at the first PAL8 JPEG decode, or at session start, is valid
+   for the whole session. When the palette is the built-in stand-in, the table can also be
+   precomputed at build time (fixed palette). Owner: the session (libsplitweb), next to its
+   palette copy; identity: the session's palette (no comparison needed within a session);
+   lifetime: allocated at first use, freed at `sw_session_release`; no invalidation inside a
+   session; a reconnect builds a new session and a new table.
+2. **Persistent lazy table** (same owner and lifetime, filled on demand) if the one-time cost of
+   the complete table (about 32 768 × the per-colour search, to be measured on the P233) is a
+   latency problem at the first decode.
+3. Other approaches only with measurements.
 
-1. Whether D1's functional validation precedes D2 (recommended: correctness first) or runs in
-   parallel with the host parts of D2.
-2. Owner and accounting of the persistent PAL8 table (session, image store or platform).
-3. Whether server adaptive resizing belongs to D2 or to a later image-policy phase.
-4. Whether libjpeg-turbo replaces libjpeg 9f or is added as a second configuration during
-   evaluation (two vendored decoders temporarily).
-5. The `check_exe` policy for dispatched MMX (D-UPSTREAM-REUSE §5).
+**Memory accounting.** The table becomes persistent memory: 32 KiB (complete) or 36 KiB (lazy
+with the bitset), charged as a fixed term of the session's metadata, next to the palette copy
+in `caps_meta_bytes`, only for PAL8 sessions with JPEG, and no longer in W. It is never hidden
+outside the accounting. W_max may shrink by the same amount, to be decided with the
+measurements. **Equivalence:** identical indices for every key (the existing all-keys test,
+applied to the persistent table), so no decoded pixel changes.
+
+**To decide before implementation:** precomputed vs lazy (from the P233 cost of a full fill);
+build-time table for the stand-in palette or not; whether W_max is reduced.
+
+## 3. libjpeg-turbo integration (D3) and evaluation
+
+- **Build-time alternative.** IJG 9f and libjpeg-turbo stay separate configurations behind
+  `sw_jpeg.c`, chosen at build time; no executable links both. The integration is direct use of
+  the library with minimal portability patches, not imported routines (D-UPSTREAM-REUSE §0).
+- **Build facts to handle.** The decoder subset is a hand-written list of 25 sources, duplicated
+  in `libsplitweb/Makefile` and `client-win32/Makefile` (nothing checks they agree); a second
+  configuration needs one shared list per configuration. `third_party` hash verification does not
+  cover the local `jconfig.h`. The adapter uses the v6b API plus its own error, source and memory
+  managers (`sw_jmem.c` replaces `jmemnobs.c`); `color_transform`/`JCT_NONE` is a 9f addition
+  that libjpeg-turbo may lack; error recovery by `longjmp` and libjpeg-turbo's `jmemmgr` calls are
+  unverified. Notices: the IJG sentence checked by `check_exe.py` and the About box; libjpeg-turbo
+  adds BSD-3 and zlib-licence notices (D-UPSTREAM-REUSE §4a).
+- **Regression references.** Per configuration: the 18 JPEG output hashes of `test_codec.c` and
+  the benchmark hashes regenerated by an explicit script and reviewed (D-145); 9f's references
+  are kept.
+- **Comparison (D3 scalar, then D4 MMX, then D5 configurations):** decode speed and maximum
+  synchronous decode latency; peak and persistent memory; intermediate buffers; allocator
+  behaviour (calls, sizes, W peak); executable size and working set; functional correctness
+  (vectors, negative fixtures, failure rules); practical visual fidelity (D-145 measures,
+  legibility fixtures); Windows 9x and Pentium MMX compatibility.
+- Replacing 9f is decided from these results, not before.
+
+## 4. ISA verification strategy (D4; proposal, not implemented)
+
+**Today.** `client-win32/tests/check_exe.py` disassembles the whole executable with `objdump` and
+rejects mnemonics matching a deny-list. It cannot attribute an instruction to a function or
+object (the linker map is written but not read). The deny-list has gaps: by inspection of the
+pattern, `pmaddwd` (MMX), `pshufw`, `psadbw`, `pavgb`, `pmaxsw`, `pminub`, `pextrw`, `pinsrw`,
+`movntq`, `maskmovq` (MMX extensions) and SSE conversions such as `cvtps2pi` and `cvttss2si` are
+not matched. The current executable is built by OpenWatcom with `-4r` and does not contain them,
+so no violation exists; the gap is in the check.
+
+**Proposal.**
+1. **Allow-list for the baseline.** Replace the deny-list with an allow-list of the 486 integer
+   and 387 instruction sets: any mnemonic not on it fails. This closes the gaps without changing
+   what the current executable may contain.
+2. **Attribution.** Read the linker map (`splitweb.map`) to map addresses to modules and
+   symbols, so a failure names its function, and so instruction classes can be allowed per
+   address range.
+3. **Dispatched regions.** A declared list of the modules (for example libjpeg-turbo's MMX
+   objects) allowed to contain MMX, and only the original MMX set (no MMX extensions, SSE,
+   CMOV or later). Outside them, the 486/387 allow-list applies unchanged.
+4. **Detection path.** One CPU-detection routine: EFLAGS bit 21 toggle (ID) before `CPUID`, then
+   the MMX bit (EDX bit 23) of leaf 1; `CPUID` permitted only there, behind the ID test. The
+   checker verifies `cpuid` occurs only in that routine.
+5. **Reachability.** Every MMX region is reached only through a dispatch pointer set by the
+   detection result; verified by code review and by a host test that forces the generic path
+   and checks identical output (scalar reference), plus a 486-path run (`MMX absent` forced) in
+   the client's test mode.
+6. **EMMS.** Every MMX region returns through `EMMS` before any x87 use; the checker verifies
+   each MMX function contains `emms` on its exit paths (or at its single return), and the
+   OpenWatcom run-time x87 use (FPU probe, `-fpc` helpers, `_fpreset`) is audited
+   (D-UPSTREAM-REUSE §5).
+7. **Hardware.** Physical validation on the P233 (MMX present) and, when available, a
+   non-MMX machine or the forced generic path; a 486 run remains the only proof for the 486.
+
+## 5. Open questions
+
+1. PAL8: complete or lazy table (from the measured full-fill cost); stand-in table at build time;
+   W_max adjustment.
+2. libjpeg-turbo: version to pin and the build route under OpenWatcom (its CMake build is not
+   usable as is; a hand-written source list as for 9f); handling of `color_transform`.
+3. ISA: whether the allow-list rewrite (§4 item 1) is done early, independently of MMX, as a
+   correctness fix of the existing check.
+4. D1 instrumentation scope (what is logged, buffer sizes) under the P233 storage rules.

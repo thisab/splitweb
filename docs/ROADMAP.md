@@ -860,8 +860,13 @@ Principles in D-120 and D-121; the wire format is specified at this checkpoint, 
 
 ### D: integration, host validation and preparation of physical tests
 
-Readiness and a proposed staged order (proposal; D is not authorized): `docs/d/D-READINESS.md`.
-JPEG fidelity review proposal: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
+Plan stages (names only): D0 normative JPEG review (closed by D-145); D1 baseline, browsing-server
+functional validation and minimal instrumentation; D2 elimination of redundant PAL8 mapping; D3 libjpeg-turbo
+scalar as a build-time alternative to IJG 9f; D4 libjpeg-turbo MMX with CPU detection and ISA verification;
+D5 decoder configuration comparison; D6 server greyscale selection and adaptive resizing; D7 network
+measurements, codec selection and decode-cost-aware cache; D8 final integrated physical validation.
+D1-D8 are a plan for review, not authorized and not started; details: `docs/d/D-READINESS.md`.
+JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 Integration across the specification, libsplitweb, the Python reference, the synthetic and
 browsing servers, the Win32 client, the vectors, and the differential and diagnostic tools.

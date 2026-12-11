@@ -303,6 +303,9 @@ protocol.
 
 ### 6.5 Revised priorities and the consolidated investigation list (2026-12-11; not decisions)
 
+The execution order is now `docs/d/D-READINESS.md` (stages D0-D8); this section remains the candidate
+inventory.
+
 Direction: D-139 (correctness, stability, responsiveness and usability before fidelity and
 bandwidth; memory limits hard; computation moved to the server where practical; Pentium MMX as
 the primary performance target with the 486DX/x87 baseline unchanged; integer and fixed-point
@@ -347,8 +350,8 @@ Candidates (each needs its own authorization; none is approved for implementatio
    DOS for earlier hardware, possibly over a serial transport. They would reuse libsplitweb
    (already C89 and portable) and the protocol; no commitment (D-139).
 
-Proposed order of checkpoint D (proposal, not authorized): `docs/d/D-READINESS.md`. JPEG fidelity
-review proposal: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
+Execution order of checkpoint D (plan D0-D8, D1-D8 not authorized): `docs/d/D-READINESS.md`. JPEG fidelity
+review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 ## 7. Outstanding validation
 
