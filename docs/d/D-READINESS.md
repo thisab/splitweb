@@ -1,6 +1,7 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-Status: **plan for review. D0 is closed (D-145); D1 to D8 are not authorized and not started.**
+Status: **plan for review. D0 is closed (D-145); D1 is done (instrumentation and production-server
+validation, `docs/d/D1-BASELINE.md`), awaiting review; D2 to D8 are not started.**
 No code, policy, decoder, cache, protocol, dependency or CPU-requirement change here.
 Objectives (D-139, D-145): client responsiveness, computational speed and low memory use first;
 additional visual fidelity is secondary while meaningful visual information stays usable.
@@ -11,8 +12,8 @@ build, ISA checker), cited by file below.
 
 ## 1. Stages
 
-Each stage is independently reviewable, ends with host tests passing and a local commit, and any
-physical job in it needs its own authorization.
+Each stage is independently reviewable and ends with host tests passing and a local commit.
+Physical jobs follow the policy in "Physical jobs" (§1.1).
 
 | Stage | Content | Changes pixels? | Depends on |
 |---|---|---|---|
@@ -35,6 +36,24 @@ Rules:
 - Redundant work is removed (D2) before anything is accelerated; libraries are integrated (D3,
   D4) before any project-owned optimized routine, which comes only after D5 for a measured
   bottleneck no library covers.
+
+### 1.1 Physical jobs (policy of 2026-12-11)
+
+Physical hardware is used routinely whenever practical and inexpensive. Lightweight physical jobs
+within an authorized checkpoint do not need individual approval, subject to these limits:
+- verify target identity and availability;
+- use only the documented W9xRunner CLI;
+- one active job at a time;
+- expected duration up to 60 s per job, timeout up to 120 s;
+- up to three jobs per checkpoint;
+- at most 2 MiB of newly transferred payload per job;
+- at most 32 KiB of diagnostic output per job;
+- prefer in-memory processing and minimal disk writes;
+- no automatic retries after unexpected failures;
+- no screenshots, storage-intensive workloads or configuration changes.
+
+Jobs exceeding these limits need separate authorization. This supersedes the earlier rule that
+every physical job needed its own authorization.
 
 ## 2. PAL8 colour mapping (D2)
 
@@ -70,8 +89,13 @@ outside the accounting. W_max may shrink by the same amount, to be decided with 
 measurements. **Equivalence:** identical indices for every key (the existing all-keys test,
 applied to the persistent table), so no decoded pixel changes.
 
-**To decide before implementation:** precomputed vs lazy (from the P233 cost of a full fill);
-build-time table for the stand-in palette or not; whether W_max is reduced.
+**Decisions (user, 2026-12-11).**
+- A build-time precomputed 32 KiB table for the fixed (stand-in) palette is preferred.
+- For machine-dependent palettes (the system halftone palette), complete per-session
+  construction and the persistent lazy table are compared, on initialization latency,
+  persistent memory and workspace.
+- Pixel output stays exact.
+- W_max stays unchanged until measurements justify a revision.
 
 ## 3. libjpeg-turbo integration (D3) and evaluation
 
@@ -95,6 +119,10 @@ build-time table for the stand-in palette or not; whether W_max is reduced.
   (vectors, negative fixtures, failure rules); practical visual fidelity (D-145 measures,
   legibility fixtures); Windows 9x and Pentium MMX compatibility.
 - Replacing 9f is decided from these results, not before.
+- **Decisions (user, 2026-12-11).** Direct library integration, pinned sources, minimal
+  portability patches; IJG 9f and libjpeg-turbo as separate build-time configurations. D3
+  addresses the duplicated source lists, `jconfig.h` reproducibility (it is outside the hash
+  manifest), `color_transform` semantics, allocator compatibility and `longjmp` recovery.
 
 ## 4. ISA verification strategy (D4; proposal, not implemented)
 
@@ -136,6 +164,13 @@ so no violation exists; the gap is in the check.
    W_max adjustment.
 2. libjpeg-turbo: version to pin and the build route under OpenWatcom (its CMake build is not
    usable as is; a hand-written source list as for 9f); handling of `color_transform`.
-3. ISA: whether the allow-list rewrite (§4 item 1) is done early, independently of MMX, as a
-   correctness fix of the existing check.
-4. D1 instrumentation scope (what is logged, buffer sizes) under the P233 storage rules.
+3. ISA: item 1 (allow-list) and the address attribution of item 2 are done (2026-12-11,
+   `docs/clients/win32.md`, "Instruction-set check"); items 3–7 remain for D4.
+4. D1 instrumentation scope: resolved (`docs/d/D1-BASELINE.md` §1). Active only with the log open;
+   about 0.4 KiB of counters and a 1 KiB CRC table; a summary of about 3.8 KB per run; at most
+   200 CRC lines.
+5. Open points from `docs/d/D1-BASELINE.md` §4:
+   - Input for D2/D3: the same 600x450 JPEG decoded in 1.35 s or 2.27 s (item 1), repeatable and
+     not explained; to be measured before conclusions are drawn from single decode times.
+   - For review: the browsing server left out an image straddling the bottom edge of the viewport
+     in an earlier layout of a test page (item 5); not investigated.

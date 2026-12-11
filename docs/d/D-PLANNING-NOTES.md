@@ -155,6 +155,8 @@ where offered), at several sizes and the quality steps of IMAGES.md §11.2, repe
 high-resolution counter rather than the millisecond clock, decoding only (no paint), reporting
 µs per pixel per format and the difference. It needs a separately authorized physical job and
 keeps the storage restrictions (data in the job's files, results in memory, one summary file).
+(Note, 2026-12-11: lightweight jobs within the limits of `docs/d/D-READINESS.md` §1.1 no longer
+need individual authorization; this one exceeds them and still does.)
 Not run; no decoder change is implied. Prepared as part of the controlled decoder benchmark of §8
 (identical JPEG streams decoded to RGB555 and PAL8).
 
@@ -317,7 +319,8 @@ JPEG subsampling conclusions of the P233 benchmark describe the current decoder 
 chroma upsampled through a 16-point scaled IDCT) and are not assumed to hold for an accelerated
 decoder; every candidate below is re-measured with the existing benchmark tool.
 
-Candidates (each needs its own authorization; none is approved for implementation):
+Candidates (each needs its own authorization; none is approved for implementation; physical jobs
+within the limits of `docs/d/D-READINESS.md` §1.1 follow that policy):
 
 1. *Remove redundant work.*
    - Persistent or precomputed RGB555→PAL8 mapping (§6.4 items 1–2).
@@ -350,7 +353,7 @@ Candidates (each needs its own authorization; none is approved for implementatio
    DOS for earlier hardware, possibly over a serial transport. They would reuse libsplitweb
    (already C89 and portable) and the protocol; no commitment (D-139).
 
-Execution order of checkpoint D (plan D0-D8, D1-D8 not authorized): `docs/d/D-READINESS.md`. JPEG fidelity
+Execution order of checkpoint D (plan D0-D8; D1 done, awaiting review; D2-D8 not started): `docs/d/D-READINESS.md`. JPEG fidelity
 review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 ## 7. Outstanding validation
@@ -426,7 +429,8 @@ buffers of at most 614 400 bytes, workspace at most 94 616 bytes charged on the 
 result buffer). Output: one file of about 20 KB written once at the end; nothing else is written.
 No bitmap, screenshot or per-case file.
 
-**Proposed W9xRunner job** (one job, after separate authorization; identity and display checks as
+**Proposed W9xRunner job** (one job, after separate authorization; note, 2026-12-11: lightweight jobs
+within the limits of `docs/d/D-READINESS.md` §1.1 follow that policy, this one exceeds them; identity and display checks as
 usual; display settings untouched): files `SW_BENCH.EXE`, `BENCH.DAT`; command
 `SW_BENCH.EXE -n 5 -o BENCH.TXT BENCH.DAT`; collect `BENCH.TXT`; timeout 1200 s. A failure stops
 the run; no retry. Optional reduction if preferred: `-n 3` (about 5 minutes).

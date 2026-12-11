@@ -2246,3 +2246,26 @@ Host measurement (development host, Python 3.14, Pillow 13.0.0 with libjpeg-turb
 1.3.1): with two threads, `zlib.compress` ran in 0.51 of the serial time (it releases the GIL);
 Pillow's JPEG encoder ran in 1.07 of it (it does not), so JPEG encoding of concurrent sessions is
 serialized.
+
+## D1 baseline, Pentium MMX 233, Windows 98 Lite, 2026-12-11
+
+Hardware observations; details, method and open points in `docs/d/D1-BASELINE.md`. Machine:
+Pentium MMX 233, 64 MB, Windows 98 "Lite" 4.10.2222 A, 1024x768 at 8 bpp (palette device, no
+screen read-back). Client 0.4 with the D1 instrumentation, against the production browsing
+server (real Chromium) through a recording relay; no screenshots. Three W9xRunner jobs, one at a
+time: exit 0 in each, 20.6 s, 7.9 s and 20.5 s, logs of 17.5, 12.8 and 17.6 KB. None of this
+establishes 486, Windows 95, 16-bit display or low-memory behaviour.
+
+| Measure | Value |
+|---|---|
+| JPEG 600x450 to PAL8 | 1.35 to 2.28 s per decode (the same image took 1.35 s or 2.27 s, not explained) |
+| DEFLATE 320x200 PAL8 | 30 to 35 ms |
+| Longest paint | 2.31 s (the paint that decoded the JPEG) |
+| Longest message handling | 29.7 ms (`WM_PAINT`) |
+| Peak L1 cache | 676,064 bytes |
+| Peak library memory | 946,128 bytes |
+| Peak decoder workspace | 85,992 bytes |
+| Clock reading (`QueryPerformanceCounter`) | 7.2 µs; instrumentation overhead about 0.05% of a 20.3 s run |
+
+The decoded buffers were compared by CRC with host decodes of the same streams (8 of 8 equal in
+the final job); that checks the decoded data, not the rendering on screen.

@@ -789,7 +789,9 @@ formally accepted 2026-12-10 (f1 `0d80889` with fix `1fe1e88`, f2 `6edcea9`, f3 
 f4 `26c2b9f`, f5 `39647b0`, f6 `c6b7296`; review corrections `d152607`, `e8f6b95`, `8f5b26d`,
 `75066fc`). Its validation is host-only (2026-12-10): `make check` and `make fixturecheck`
 pass, including the combined memory-pressure test; none of it is a Windows 98 measurement.
-Physical validation of the 0.4 client is pending (checkpoint D, separate authorization): runs
+Physical validation of the 0.4 client continues in checkpoint D (physical-jobs policy,
+`docs/d/D-READINESS.md` §1.1; D1 ran the browsing server with the 0.4 client on the P233 with
+local test pages, `docs/d/D1-BASELINE.md`); still pending: runs
 on the Pentium MMX 233 (TI, T1, TR scripts), About box notices, decode timings against
 `ping_interval`, `HeapAlloc` of large blocks on Windows 98, the O and V values, 8-bpp palette
 coverage, and the pending measurements of private-heap retention across reconnects, real
@@ -865,7 +867,8 @@ functional validation and minimal instrumentation; D2 elimination of redundant P
 scalar as a build-time alternative to IJG 9f; D4 libjpeg-turbo MMX with CPU detection and ISA verification;
 D5 decoder configuration comparison; D6 server greyscale selection and adaptive resizing; D7 network
 measurements, codec selection and decode-cost-aware cache; D8 final integrated physical validation.
-D1-D8 are a plan for review, not authorized and not started; details: `docs/d/D-READINESS.md`.
+D1 is done, awaiting review (`docs/d/D1-BASELINE.md`); D2-D8 are a plan for review, not started; details:
+`docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 Integration across the specification, libsplitweb, the Python reference, the synthetic and
@@ -884,7 +887,9 @@ Acceptance criteria (items also measured at C where applicable):
   workloads reused;
 - cross-endian runs and 486/387 instructions.
 
-Bounded Pentium MMX 233 jobs are prepared and run only after separate authorization.
+Bounded Pentium MMX 233 jobs are prepared and run under the physical-jobs policy of 2026-12-11
+(`docs/d/D-READINESS.md` §1.1): lightweight jobs within its limits need no individual approval, larger
+ones need separate authorization.
 
 Planning notes: `docs/d/D-PLANNING-NOTES.md` (the first physical 0.4 runs, RAW only and
 compressed, and what they establish; the prepared PAL8 run; responsiveness instrumentation
@@ -908,7 +913,8 @@ platforms): §6.5 of the notes; open-source reuse research: `docs/d/D-UPSTREAM-R
 
 ### E: physical validation, documentation, package and release preparation
 
-After host validation and with separate authorization for the physical jobs:
+After host validation, with physical jobs under the policy of `docs/d/D-READINESS.md` §1.1
+(larger jobs separately authorized):
 - physical validation on the Pentium 233;
 - documentation updated (README, RUNNING, PROTOCOL, ARCHITECTURE, SECURITY, BENCHMARKS,
   ROADMAP, client documents);

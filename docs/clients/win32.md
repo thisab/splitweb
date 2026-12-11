@@ -98,8 +98,8 @@ enabled at both ends for development testing; `docs/c2/C2G-SERVER-MIGRATION.md` 
   0.33 to 0.37 s to RGB555 and up to 0.71 s to PAL8 on that machine; in one client run a
   large JPEG to PAL8 took about 1.3 s, during which painting waits.
 
-Not validated physically (**to verify**): the 0.4 browsing server (Chromium, real websites)
-with the client, which is host-tested only; Windows 95; any 486; low-memory machines; the
+Not validated physically (**to verify**): the 0.4 browsing server with real websites and the
+client (D1 ran it on the P233 with local test pages only, `docs/d/D1-BASELINE.md`); Windows 95; any 486; low-memory machines; the
 Pentium III with 0.4; and the items of checkpoint D: responsiveness during long decodes
 (decode timings against `ping_interval`, PING during long decodes), the report queue under
 backpressure, reconnection, private-heap retention across reconnects, real `HeapAlloc`
@@ -133,6 +133,13 @@ Known limitations recorded for triage before the public release (2026-12-10):
   PROTOCOL.md §9.10 texts centred and repeated every 256 document rows; the text is left out
   when it does not fit.
 - Decode timings on the Pentium 233 are measured only by the controlled benchmark above; timings on a 486 are not measured (**to verify**).
+- Test commands `perf [LABEL]` (write the counter summary), `perf reset`, `perf off` and
+  `perf crc on|off` (one CRC-32 line per decoded copy, at most 200) use the instrumentation of
+  `src/perf.c`, active only while the log is open. Test tools `tests/d1_proxy.py` (recording
+  relay) and `tests/d1_verify.py` (compares the CRC lines with decodes of the recorded streams);
+  scripts D1.TXT and D1T.TXT from `tests/gen_net.py`. See `docs/d/D1-BASELINE.md`.
+- Hardware runs: lightweight W9xRunner jobs within the limits of `docs/d/D-READINESS.md` §1.1
+  (policy of 2026-12-11) need no individual approval; larger jobs need separate authorization.
 
 ### Charset
 

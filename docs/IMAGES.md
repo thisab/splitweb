@@ -439,7 +439,8 @@ The wire stages are PROTOCOL.md §9.4.2: registration, data, completion and deco
 
 Each phase ends with its tests passing and a local commit. The checkpoint authorization covers
 incremental and WIP commits within it. All phases run on the host; physical jobs belong to D,
-under separate authorization.
+under the physical-jobs policy (`docs/d/D-READINESS.md` §1.1; larger jobs need separate
+authorization).
 
 **Effort** follows the task, not the subsystem:
 - **Low** for mechanics;
@@ -512,7 +513,8 @@ closed by D-145 (2026-12-11; proposal in `docs/d/D-JPEG-FIDELITY-REVIEW.md`): `P
 §4.6.4 no longer sets numerical bounds or an IDCT floor, and the g6 criteria are an
 experimental reference. C2i onwards and checkpoint D: not started.
 
-**Measurements and acceptance** (host in C2; P233 in D and E, under their own authorization):
+**Measurements and acceptance** (host in C2; P233 in D and E, under the physical-jobs policy of
+`docs/d/D-READINESS.md` §1.1):
 - **Memory.** U + L ≤ A and W ≤ W_max at every allocation (asserted on the host); heap and GDI at
   0 on exit; peak recorded per page.
 - **Compression.** Per image: codec, encoded and decoded sizes, ratio and encode time. Per page:
