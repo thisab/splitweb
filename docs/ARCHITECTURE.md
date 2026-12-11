@@ -136,12 +136,31 @@ Resource efficiency is an architectural requirement, not an optimization (D-050)
 | Secondary | 16 MiB of RAM |
 | Experimental | 8 MiB of RAM or less |
 
-The x86 CPU baseline is a **486DX-class** processor: a hardware x87 FPU may be assumed;
-MMX, SSE and later instruction sets, and hardware cryptography, are not (D-064). The
-486SX and other FPU-less machines are no longer mandatory targets. The portable library
-stays integer-only (its arithmetic is fixed point by protocol, and its results must be
-identical on every platform), so it still runs without an FPU. Backends may use floating
-point where it is natural; fixed point is not introduced only to avoid it.
+The x86 CPU **compatibility baseline** is a **486DX-class** processor: a hardware x87 FPU may
+be assumed; MMX, SSE and later instruction sets, and hardware cryptography, are not (D-064).
+The 486SX and other FPU-less machines are no longer mandatory targets. The baseline is
+unchanged for checkpoint C2; requiring MMX would be a separate decision.
+
+The **primary performance target** of the Windows 9x client is the Pentium MMX and later
+compatible processors (D-139). MMX is a strategic optimization target: accelerated paths are
+selected at run time, and the portable scalar paths stay as correctness references and as the
+486 path.
+
+**Priorities** (D-139, D-141): functional correctness, stability, responsiveness and practical
+usability come before additional visual fidelity and bandwidth savings; memory and resource
+limits are hard constraints. Expensive transformations move to the server whenever practical,
+and client computation is eliminated before it is accelerated. Text legibility, geometry,
+interactive controls and meaningful visual information come first; lower photographic and
+decorative fidelity is acceptable where it materially improves usability, CPU time or memory.
+
+**Arithmetic.** The portable library's own code is integer-only (its arithmetic is fixed point
+by protocol, and its results must be identical on every platform). Computationally intensive
+paths prefer integer and fixed-point arithmetic, which also suits MMX. The vendored libjpeg is
+configured for its integer paths (islow IDCT, fixed-point colour conversion); its unused float
+IDCT is still linked, through OpenWatcom's `-fpc` helper calls, and the OpenWatcom run-time
+library contains x87 code (FPU probe, helpers). The program is therefore not shown to run
+without an FPU (`docs/d/D-UPSTREAM-REUSE.md` §5). Backends may use floating point where it is
+natural; fixed point is not introduced only to avoid it.
 
 The whole client, Splitweb included, must fit a memory budget chosen by the system's RAM.
 These are configurable engineering targets, not protocol limits:
@@ -175,6 +194,11 @@ the image cache versus the display tree is measured in milestone 2.5d. The provi
 splits, and how the library's share is enforced, are in `docs/BENCHMARKS.md` and D-068.
 
 ## 3. Secure transport layer
+
+**Deployment model (D-140).** The primary deployment is a trusted LAN isolated by its operator,
+where plaintext transport is acceptable and not by itself a release blocker; the secure layer
+below is a deferred investigation, not a commitment. Structural validation, bounds checking and
+resource accounting of every received byte are unchanged whatever the transport.
 
 Defined in `SECURITY.md`. From the architecture's point of view it is a byte-stream filter
 with this interface:

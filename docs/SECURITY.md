@@ -7,6 +7,17 @@ library and the final channel profile are chosen in the security evaluation mile
 (`ROADMAP.md`). Until then, every build speaks the development plaintext transport only
 (§5) and must not be used outside an isolated test network.
 
+**Deployment model (D-140, 2026-12-11).** The primary deployment environment is a trusted LAN,
+isolated by its operator. On such a network plaintext transport is acceptable and is not, by
+itself, a release blocker; the transport protection planned below (§3–§6) is a deferred
+investigation, not a mandatory commitment. Transport encryption cannot compensate for a
+compromised legacy operating system: the client machine is an unpatched endpoint whatever the
+transport. Direct exposure to untrusted networks and the use of sensitive credentials through
+Splitweb are discouraged. Structural validation, bounds checking, memory safety, resource
+accounting and the server's protections are unchanged. The normative text of `PROTOCOL.md`
+§6.1 and the explicit plaintext opt-in at both ends (§5) are also unchanged until a separate
+protocol decision; the requirements below are kept as the reference for that investigation.
+
 ## 1. What must be protected
 
 A Splitweb session carries:

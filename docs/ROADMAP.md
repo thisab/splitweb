@@ -233,7 +233,12 @@ measures the client's real heap use per cost unit, per object type, on synthetic
 and recorded reference-site streams. It records the results in `BENCHMARKS.md`, and
 proposes revised constants if the model is far from reality.
 
-**MMX (to evaluate; not scheduled).** The first instruction-set extension to evaluate,
+**MMX (strategic performance target since D-139; the list below is the original 2.5d plan).**
+The Pentium MMX is the primary performance target of the Windows 9x client (D-139); the current
+investigation list is `docs/d/D-PLANNING-NOTES.md` §6.5 and the reuse study
+`docs/d/D-UPSTREAM-REUSE.md`. The rule "exactly the same pixels" below is under review (D-141:
+bit-exactness between different decoder algorithms is desirable, not universally required). The
+first instruction-set extension to evaluate,
 on the Pentium MMX, Pentium II and III, AMD K6, K6-2 and K6-III, and Cyrix 6x86MX and MII:
 - compiler options first, before any hand-written code;
 - candidates: mask composition, pixel-format conversion, mask expansion;
@@ -886,6 +891,9 @@ within memory limits; bandwidth secondary on the LAN) and the codec-role investi
 Controlled decoder benchmark for the Pentium 233 (RAW, DEFLATE and JPEG by subsampling, RGB555 and
 PAL8 from identical streams): §8 of the same notes; run on the P233 on 2026-12-11, results
 accepted in `docs/d/D-DECODER-BENCHMARK.md`; investigation candidates in §6.4 of the notes.
+Revised priorities (D-139 to D-141) and the consolidated investigation list for D (redundant
+work first, then cheaper algorithms, open-source JPEG acceleration, MMX, dispatch, future
+platforms): §6.5 of the notes; open-source reuse research: `docs/d/D-UPSTREAM-REUSE.md`.
 
 ### E: physical validation, documentation, package and release preparation
 
@@ -906,13 +914,23 @@ Nothing is published, tagged or pushed without explicit authorization.
 
 0.x-M3 server mask generation; mask workload characterization; DDB/DIB adaptive rendering;
 driver acceleration comparison; MMX and other accelerated implementations (including codec
-acceleration); verification-page handling (P7); oversized-image downscaling (P6); image
+acceleration; now a strategic target under D-139, investigated in D, still not scheduled); verification-page handling (P7); oversized-image downscaling (P6); image
 tiling and segmentation; partial decoding and random-access regions; on-demand image
 retrieval; disk-backed caching; alternative modern codecs; adaptive quality beyond the size
 thresholds. Resources that still cannot fit are handled safely and reported with a visible
 placeholder (D-121).
 
+**Future platform-specific clients (research directions, D-139; no commitment).** A dedicated
+Windows 3.11 client for 386/486-class hardware and independent DOS clients for earlier hardware,
+possibly over a serial transport, reusing libsplitweb and the protocol. The Win32 client is not
+constrained indefinitely around hardware those environments would serve better.
+
 ## Milestone 2.6: security evaluation
+
+**Status (D-140, 2026-12-11): deferred investigation, not a mandatory milestone.** The primary
+deployment is a trusted LAN where plaintext transport is acceptable and not by itself a release
+blocker. The plan below is kept for a later evaluation; the normative text of `PROTOCOL.md` §6.1
+is unchanged until a separate protocol decision.
 
 Decides the production secure channel (`SECURITY.md` §6, D-043, D-055). No cryptographic
 dependency is added before this milestone.

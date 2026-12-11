@@ -301,6 +301,47 @@ protocol.
 6. **Decode-cost-aware L1 eviction.** A future candidate in which the eviction order weighs the
    cost of decoding an image again. The current LRU policy is unchanged.
 
+### 6.5 Revised priorities and the consolidated investigation list (2026-12-11; not decisions)
+
+Direction: D-139 (correctness, stability, responsiveness and usability before fidelity and
+bandwidth; memory limits hard; computation moved to the server where practical; Pentium MMX as
+the primary performance target with the 486DX/x87 baseline unchanged; integer and fixed-point
+arithmetic preferred; scalar reference paths kept), D-140 (trusted LAN, plaintext acceptable),
+D-141 (fidelity philosophy). Upstream research: `docs/d/D-UPSTREAM-REUSE.md`.
+
+**Order of work.** Eliminate redundant computation first; accelerate what remains second. The
+JPEG subsampling conclusions of the P233 benchmark describe the current decoder (libjpeg 9f with
+chroma upsampled through a 16-point scaled IDCT) and are not assumed to hold for an accelerated
+decoder; every candidate below is re-measured with the existing benchmark tool.
+
+Candidates (each needs its own authorization; none is approved for implementation):
+
+1. *Remove redundant work.*
+   - Persistent or precomputed RGB555→PAL8 mapping (§6.4 items 1–2).
+   - Exact achromatic-image detection and greyscale JPEG selection on the server (§6.4 item 4).
+   - Adaptive image resizing on the server, so the client never decodes more pixels than it
+     shows (`docs/IMAGES.md` §13).
+   - Decode-cost-aware L1 eviction (§6.4 item 6; the current LRU policy is unchanged).
+   - RAW/DEFLATE/JPEG selection from CPU, memory and network costs, after measuring effective
+     throughput and receive-side CPU (§6.2–§6.3, §6.4 item 5).
+2. *Cheaper algorithms, scalar.* Faster integer IDCT (islow, ifast or reduced-size), alternative
+   chroma upsampling (separate fancy or plain upsampling instead of the scaled chroma IDCT), and
+   approximate colour conversion where D-141 allows; each with performance and fidelity measured
+   (g6 metrics as engineering measurements).
+3. *Open-source JPEG acceleration*, libjpeg-turbo first (D-UPSTREAM-REUSE §2–§3): full
+   replacement, historical version, or selective MMX modules, compared on effort, licence,
+   maintenance and measured gain.
+4. *MMX-oriented integer processing* in project code (pixel-format conversion, mask expansion,
+   composition) where reuse does not cover it.
+5. *CPU detection, dispatch and scalar references.* EFLAGS ID test before CPUID; one executable
+   with the generic 486 path and run-time selected MMX paths; scalar paths as correctness
+   references; `check_exe.py` extended to accept MMX only behind dispatch (a separate decision).
+6. *MMX/x87 state.* `EMMS` at every MMX→x87 boundary; the OpenWatcom run-time's x87 use
+   (`-fpc` helpers, FPU probe) audited before MMX code is linked (D-UPSTREAM-REUSE §5).
+7. *Future platform-specific clients* (research only): Windows 3.11 for 386/486-class hardware,
+   DOS for earlier hardware, possibly over a serial transport. They would reuse libsplitweb
+   (already C89 and portable) and the protocol; no commitment (D-139).
+
 ## 7. Outstanding validation
 
 - PAL8 physical pixel fidelity (§5).

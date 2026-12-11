@@ -5297,3 +5297,99 @@ values equal to either default; the former one-read reading reproduces the smoke
 under the second stand-in. These tests do not exercise the Windows profile API; its behaviour on
 Windows 98 and Windows 95 is measured only by a physical run.
 
+
+## D-139 · 2026-12-11 · Architectural priorities and performance target
+
+**Status.** Accepted 2026-12-11 as the project's direction. It changes no code, protocol, codec,
+cache, resource limit or minimum CPU requirement; each concrete change it may lead to needs its
+own decision.
+
+**Context.** The P233 decoder benchmark (`docs/d/D-DECODER-BENCHMARK.md`) showed that client CPU
+time, not bandwidth, dominates image handling on the reference machine, and that redundant work
+(for example the per-decode PAL8 table) costs more than the arithmetic itself. The client
+targets machines whose usable performance comes from the Pentium MMX generation onwards.
+
+**Decision.**
+- Priorities, in order: functional correctness, stability, responsiveness and practical
+  usability come before additional visual fidelity and bandwidth savings. Memory and resource
+  limits remain hard constraints.
+- Expensive transformations move to the server whenever practical; client-side computation is
+  eliminated before it is accelerated.
+- The Pentium MMX and later compatible processors are the **primary performance target** of the
+  Windows 9x client. MMX is a strategic optimization target, not a peripheral investigation.
+- The **compatibility baseline is unchanged**: 486DX with x87 (D-064) for C2 and until a separate
+  decision. Requiring MMX as a minimum would be a separate decision.
+- Computationally intensive paths prefer integer and fixed-point arithmetic, which also suits
+  MMX acceleration. Portable scalar implementations are kept as correctness references and
+  reusable components.
+- Existing maintained open-source implementations are preferred to custom SIMD code (reuse,
+  then adaptation, then selective reuse of proven modules, then custom code where justified).
+- Dedicated Windows 3.11 clients for 386/486-class machines and independent DOS clients for
+  earlier hardware (possibly over a serial transport) are future research directions, not
+  commitments. Win32 development is not constrained indefinitely around hardware better served
+  by those environments.
+
+**Alternatives.** Keep the 486 as the performance target as well as the baseline (rejected: it
+limits the Win32 client for hardware that later clients may serve better); require MMX now
+(rejected for C2: the baseline is part of accepted checkpoints and needs its own decision).
+
+**Rationale.** Usability on the reference hardware is decided by CPU time and latency; the LAN
+makes bandwidth secondary (D notes §6.1, §6.3). Keeping scalar references preserves testability
+and the 486 path while accelerated paths are investigated.
+
+**Open.** The existing ROADMAP rule that MMX paths give exactly the same pixels as the generic
+ones (2.5d, "MMX") is to be revisited under D-141; it is unchanged until then.
+
+## D-140 · 2026-12-11 · Deployment model and transport protection
+
+**Status.** Accepted 2026-12-11 as the deployment direction. The normative transport text
+(`PROTOCOL.md` §6.1, "every production connection MUST use a secure channel") and the
+implemented plaintext gating are **unchanged**: changing them is a protocol decision that needs
+separate approval. Until then the conflict below is open.
+
+**Decision.**
+- The primary deployment environment is a **trusted LAN**. Network isolation is the operator's
+  responsibility; direct exposure to untrusted networks and the use of sensitive credentials
+  through Splitweb are discouraged.
+- Plaintext client–server transport is acceptable on such a network and is not, by itself, a
+  release blocker.
+- TLS, Noise and PSK-based transport protection (D-040 to D-043, D-051, D-055, milestone 2.6)
+  become deferred investigations, not mandatory future commitments.
+- The server keeps handling HTTPS to websites through Chromium.
+- Transport encryption cannot compensate for compromised legacy operating systems; the legacy
+  client is treated as an untrusted, unpatched endpoint whatever the transport.
+- Preserved without change: structural validation of every stream, bounds checking, memory
+  safety, resource accounting, malformed-stream handling, and the server-side protections
+  (non-public address guard, Chromium sandbox, loopback default bind).
+
+**Open (not resolved here).**
+- `PROTOCOL.md` §6.1 (MUST use a secure channel; plaintext only for isolated development,
+  explicit at both ends; the loopback default bind is not in conflict); `docs/SECURITY.md` §2 and §5; D-042, D-043
+  ("no client outside an isolated network until the channel is implemented"); `docs/RELEASING.md`
+  plaintext release notes (D-132). Whether to relax the normative MUST, keep plaintext explicit at
+  both ends, and how release notes describe the model are decisions for a protocol/release change.
+
+**Alternatives.** Keep transport encryption mandatory before any release (rejected as a
+blocker: the endpoints are unpatched systems on a trusted LAN, and the cost on the client is
+CPU time it does not have); drop the explicit plaintext opt-in now (not done: a protocol change).
+
+## D-141 · 2026-12-11 · Image fidelity philosophy
+
+**Status.** Accepted 2026-12-11 as direction. No decoder behaviour, JPEG default, tolerance or
+normative requirement changes without separate approval.
+
+**Decision.**
+- Priority: text legibility, geometry, interactive controls and meaningful visual information.
+  Lower photographic and decorative image fidelity is acceptable when it materially improves
+  usability, CPU consumption or memory use.
+- Candidates to consider (investigations): faster integer IDCT, simpler chroma upsampling, lower
+  JPEG quality, adaptive resizing (IMAGES.md §13), approximate colour conversion.
+- Bit-exact equivalence between different decoder algorithms is desirable but not universally
+  required. Deterministic regression testing (fixed inputs, recorded outputs per implementation)
+  and functional correctness remain required.
+- PSNR and SSIM are engineering measurements, not absolute proxies for usability.
+
+**Open.** Where the g6 provisional criteria (`docs/c2/C2G-JPEG-STUDY.md` §7) and the provisional
+JPEG tolerance of `PROTOCOL.md` §4.6.4 belong: (a) normative protocol text, (b) implementation-
+specific regression tests, or (c) non-normative guidance. Recorded for decision; §4.6.4 is
+unchanged.
