@@ -872,18 +872,12 @@ D2 (`docs/d/D2-PAL8-MAPPING.md`) is implemented and measured on the P233 (awaiti
 D3–D8 are not started; details: `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
-Engineering priorities (recorded in `docs/d/D-READINESS.md` and `docs/d/D-PLANNING-NOTES.md`):
-- Prioritize responsiveness, computational speed and low memory consumption.
-- Target Pentium, Pentium MMX, Pentium II, Celeron, K6, K6-2 and K6-III (including Plus variants),
-  while preserving the current 486DX/x87 compatibility baseline.
-- Prefer integer algorithms benefiting both scalar and future MMX paths.
-- Prefer visual approximations whenever they meaningfully improve performance or memory consumption
-  while preserving legibility and functional correctness.
-- P1 (Pentium MMX 233 MHz) should provide good usability, with approximately fourfold slower
-  machines remaining reasonably usable.
-- Performance targets are flexible engineering references, not rigid acceptance gates.
-- Prefer direct integration of existing open-source libraries over custom implementations in future
-  stages.
+Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:
+`docs/d/D-READINESS.md` §6 (summary: responsiveness, speed and low memory first; 486DX/x87
+minimum compatibility baseline preserved; primary targets Pentium through Pentium II/Celeron
+and AMD K6/K6-2/K6-III including Plus variants; optional original MMX with scalar fallback;
+indicative P233 latency references are flexible engineering targets; direct static open-source
+library integration preferred before custom code).
 
 Integration across the specification, libsplitweb, the Python reference, the synthetic and
 browsing servers, the Win32 client, the vectors, and the differential and diagnostic tools.

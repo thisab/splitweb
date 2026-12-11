@@ -118,24 +118,32 @@ applied to the persistent table), so no decoded pixel changes.
 - Pixel output stays exact.
 - W_max stays unchanged until measurements justify a revision.
 
-**Status (implemented and measured on P233, awaiting review; `docs/d/D2-PAL8-MAPPING.md`).**
+**Status (implemented and measured on P233, awaiting final acceptance; `docs/d/D2-PAL8-MAPPING.md`, D-147).**
 Selected strategy (`SW_PAL8_MAP_AUTO`):
 - **Build-time precomputed 32 KiB LUT** for the fixed stand-in palette, selected only on an exact
-  768-byte match (0 B heap, 0 B workspace, 0.034 ms init [hw]).
+  768-byte match (33,536 B static read-only executable data linked into `SPLITWEB.EXE` even when
+  a dynamic palette is active; 0 B persistent heap, 0 B workspace, 0.034 ms init [hw]).
 - **Persistent lazy 36 KiB table** (32 KiB table + 4 KiB bitset) for machine-dependent palettes
   (e.g. Windows 98 system halftone palette): allocated on first PAL8 JPEG decode, freed at
   `sw_session_release`, with 36,872 B explicitly charged in `caps_meta_bytes` only for PAL8+JPEG
-  sessions (never in `W`). Complete per-session construction was rejected as default because its
-  1,854 ms upfront init on the P233 degrades first-decode responsiveness.
+  sessions (never in `W`). On demand-paged Win9x the 32 KiB static LUT pages remain untouched when
+  dynamic lazy is active; on non-demand-paged loaders both would be resident. Complete per-session
+  construction was rejected as default because its 1,854 ms upfront init on the P233 degrades
+  first-decode responsiveness.
 - **Measured P233 [hw] results** (exact pixel output and tie-breaking preserved, 0 CRC mismatches;
-  `W_max` unchanged at 384 KiB):
-  - Controlled 6-decode session (`PAL8_D2.EXE`): baseline 6,584 ms → build-time static LUT 1,393 ms
-    (4.7× faster; 600×450 1,339 ms → 312 ms), persistent lazy (halftone) 2,644 ms (2.5× faster; cold
-    2nd image 1,373 ms → 439 ms, warm repeat 1,318 ms → 345 ms), complete per-session (halftone)
-    3,256 ms (1,854 ms init). Workspace `W` peak dropped 85,984 B → 49,112 B (−36,872 B).
-  - End-to-end `D1.TXT` (real 8 bpp halftone identity palette): total JPEG 4,944 ms → 4,070 ms;
-    `d1b` `image 6` 2,277 ms → 1,386 ms (−891 ms); longest paint 2,307 ms → 1,417 ms; `W` peak
-    85,992 B → 49,112 B; 8/8 CRCs equal. `D1T.TXT`: exit 0, verified
+  `W_max` unchanged at 384 KiB; host-verified across 2, 4 and 8 MiB / 16–64 MiB profiles and
+  147 Chromium-sandboxed server tests):
+  - Controlled 6-decode session (`PAL8_D2.EXE`):
+    - Halftone palette (strictly paired): baseline 6,584 ms → persistent lazy 2,644 ms (**2.49×**;
+      cold 2nd image 1,373 ms → 439 ms [3.13×], warm repeat 1,318 ms → 345 ms [3.82×]), complete
+      per-session 3,256 ms (**2.02×**, 1,854 ms upfront init). Workspace `W` peak dropped
+      85,984 B → 49,112 B (−36,872 B).
+    - Stand-in palette (strictly paired): persistent lazy 2,641 ms → build-time static LUT
+      1,393 ms (**1.90×** over 6 decodes; **4.24×** on cold step 0, 1,321 ms → 312 ms). Comparing
+      `static_standin` (1,393 ms) to `baseline_halftone` (6,584 ms, 4.73×) is cross-palette.
+  - End-to-end `D1.TXT` (paired 8-bpp Win98 halftone identity palette): total JPEG 4,944 ms →
+    4,070 ms; `d1b` `image 6` 2,277 ms → 1,386 ms (−891 ms); longest paint 2,307 ms → 1,417 ms;
+    `W` peak 85,992 B → 49,112 B; 8/8 CRCs equal. `D1T.TXT`: exit 0, verified
     `"decode failed or copy not allocated"` log fix.
 
 ## 3. libjpeg-turbo integration (D3) and evaluation
@@ -217,8 +225,158 @@ proof on a real 486 (`docs/clients/win32.md`, "Instruction-set check"). Items 3�
    - Updated in D2 (`docs/d/D2-PAL8-MAPPING.md` §4): in isolated `PAL8_D2.EXE` on the P233,
      `d1_seed5` decoded in 1,313–1,318 ms (±3 ms, fresh or +640 KiB heap) with no 2.27 s anomaly;
      in end-to-end `D1.TXT`, `d1b` `image 6` dropped from 2,277 ms to 1,386 ms (−891 ms) and
-     longest paint from 2,307 ms to 1,417 ms under persistent lazy mapping, showing the ~920–935 ms
-     excess in session 1 is additive and independent of PAL8 colour mapping.
+     longest paint from 2,307 ms to 1,417 ms under persistent lazy mapping. The ~920–935 ms
+     excess in session 1 was **observed** as an approximately constant additive offset independent
+     of the PAL8 reduction; its root cause remains unexplained (left outside D2 scope).
    - Resolved on host in D-146 (`851e262`, accepted 2026-12-11): the half-page capture guard now
      preserves `<img>` requests as `UNAVAILABLE` (or `TOO_LARGE` when no room) placeholders;
-     physical Win32 rendering of that correction remains unverified.
+     physical Win32 rendering verification remains pending for a future appropriate hardware job.
+
+## 6. Consolidated processor, MMX, performance and benchmarking strategy
+
+Documentation of approved engineering strategy (consolidated 2026-12-11; documentation only,
+authorizes no D3/D4 implementation or additional benchmarking). Authoritative references are
+distinguished from engineering hypotheses: **[ref]** = verified processor datasheet or
+optimization manual; **[H]** = engineering hypothesis, unverified until measured on hardware.
+
+### 6.1 Compatibility baseline vs primary performance targets
+
+- **Minimum compatibility baseline (unchanged, D-064):** 486DX with x87 FPU (no MMX, CMOV,
+  CPUID assumption, or SSE). Compatibility is enforced statically (`make check` allow-list) and
+  never broken by performance optimizations; MMX is never required to run the client.
+- **Primary performance targets:** original Pentium (including non-MMX P5/P54C), Pentium MMX
+  (P55C), Pentium II, Celeron, and AMD K6, K6-2, K6-III, K6-2+ and K6-III+. Pentium III and
+  later processors naturally benefit from these optimizations.
+- **Distribution model:** prefer one generic scalar integer implementation plus optional runtime-
+  dispatched original MMX acceleration in a single Win32 executable. Avoid processor-specific
+  binaries and additional ISA-specific implementations unless measured benefits justify their
+  maintenance cost.
+
+### 6.2 Microarchitecture considerations
+
+- **Intel Pentium (P5/P54C) and Pentium MMX (P55C) [ref, Intel datasheets]:** in-order 2-way
+  superscalar (U/V pipes). P54C has 8 KiB L1I + 8 KiB L1D (2-way) and no MMX; P55C doubles L1
+  to 16 KiB L1I + 16 KiB L1D (4-way, 32-byte lines) and adds the 57 original MMX instructions.
+  On P55C, MMX ALU instructions can dual-issue across U/V pipes (1-cycle latency/throughput),
+  while the MMX multiplier (3-cycle latency, 1/clock throughput), shifter/pack/unpack, and memory
+  accesses are constrained to one per pair; MMX registers `MM0`–`MM7` alias the x87 stack and
+  require `EMMS` before x87 use.
+- **AMD K6, K6-2, K6-III, K6-2+ and K6-III+ [ref, AMD #20695, #21828, #21918, #21924]:**
+  decoupled RISC86 superscalar out-of-order core with 64 KiB L1 (32 KiB L1I + 32 KiB L1D), dual
+  integer ALUs, register renaming, speculative execution, and two-level branch prediction. MMX
+  execution shares scheduler control and singular multiplier/shifter subunits rather than
+  replicating P55C's dual-pipe MMX structure, so instruction scheduling and integer/MMX
+  interleaving differ from P55C; `EMMS` is required before x87 use. K6 and K6-2 use external
+  motherboard L2 (66–100 MHz); **K6-III** and **K6-III+** integrate **256 KiB** full-speed
+  on-die L2 (4-way), and **K6-2+** integrates **128 KiB** full-speed on-die L2.
+- **Engineering hypotheses and evaluation guidance [H]:**
+  - Pentium MMX is expected to benefit substantially from suitable packed-integer operations
+    (strong engineering hypothesis; unmeasured until D4).
+  - AMD K6-family scalar integer performance may be relatively stronger for some workloads,
+    potentially reducing the relative benefit of MMX compared with Pentium MMX (experimental
+    question; unmeasured).
+  - Do not assume K6, K6-2 and K6-III have identical MMX throughput, latency or scheduling
+    characteristics.
+  - Account for the on-die full-speed L2 cache of K6-III, K6-2+ and K6-III+ when evaluating
+    memory-intensive algorithms and lookup tables (e.g. 32–36 KiB LUT residency vs external L2).
+  - Always evaluate cache capacity, memory latency, instruction pairing, branch behaviour,
+    integer throughput and MMX execution resources; never extrapolate performance from clock
+    frequency alone.
+
+### 6.3 MMX implementation strategy
+
+- **Target ISA:** original MMX (57 instructions) only, for broad coverage across target families.
+  Defer SSE, SSE2, 3DNow! and processor-specific optimizations unless benchmarks demonstrate
+  sufficient benefit.
+- **Optional dispatch and 486-safe detection:** keep MMX optional behind runtime CPU detection
+  (EFLAGS bit 21 ID toggle before `CPUID`, then leaf 1 EDX bit 23) with a full scalar fallback.
+- **Isolation, state safety and ISA enforcement:** isolate MMX routines from the generic path;
+  enforce `EMMS` on every MMX exit path (paired with an audit of OpenWatcom runtime x87 use,
+  `docs/d/D-UPSTREAM-REUSE.md` §5); verify statically (§4) that no SSE, SSE-derived integer MMX
+  extensions (e.g. `pshufw`, `pmulhuw`, `pavgb`, `pmaxsw`, `pminub`, `psadbw`, `pmovmskb`) or
+  3DNow! enter the original MMX path.
+- **Implementation order:** existing tested library implementations → portable intrinsics where
+  supported → custom assembly only where justified. Preserve OpenWatcom and Windows 95/98/ME
+  compatibility.
+
+### 6.4 Library reuse and known limitations
+
+Approved sequence:
+1. **D3:** integrate libjpeg-turbo scalar as a build-time alternative to IJG libjpeg 9f.
+2. **D4:** evaluate and integrate its original MMX implementation, subject to compatibility
+   verification.
+3. **D5:** compare decoder configurations using measured speed, memory consumption and visual
+   fidelity.
+
+Integration rules (`docs/d/D-UPSTREAM-REUSE.md` §0): prefer direct static integration with
+pinned versions, verified hashes, reproducible builds and minimal patches; use selective source
+reuse only when direct integration is impractical; custom implementations and maintained forks
+are last resorts.
+
+Known limitations to carry into D3–D5:
+- libjpeg-turbo's MMX routines must be verified against the original MMX ISA and the actual
+  OpenWatcom/Win32 build environment.
+- Its MMX JPEG acceleration does not automatically provide optimized direct RGB555 or PAL8
+  output.
+- Previously inspected Pixman MMX code includes instructions outside original MMX (`pmulhuw`,
+  `pshufw`, `pmovmskb`); it is not automatically suitable for the Pentium MMX target.
+- Do not implement custom MMX conversion routines until measurements identify remaining
+  relevant bottlenecks.
+- Evaluate alternative DEFLATE implementations only when justified by measured costs and
+  integration constraints.
+
+### 6.5 Performance and usability objectives
+
+- **Reference usability:** P1 (Pentium MMX 233 MHz) should provide good practical browsing
+  usability; machines approximately fourfold slower should remain reasonably usable even if
+  noticeably slower (early Pentium 60/66/100 MHz systems are relevant examples, without equating
+  clock frequency directly with application performance).
+- **Indicative P233 engineering targets** *(flexible engineering references, not contractual
+  requirements, protocol guarantees or rigid acceptance gates; reasonable deviations are
+  acceptable)*:
+
+| Operation | Indicative P233 latency reference |
+|---|---|
+| Cached repaint | 30–75 ms |
+| Small image decode | 50–100 ms |
+| Medium image decode | 100–200 ms |
+| Large image decode | 200–350 ms |
+| Typical continuous UI stall | Preferably below 250–350 ms |
+| Typical local page processing | Approximately 500 ms |
+
+- Evaluate cumulative page processing, multiple image decodes per paint, first-page latency,
+  cold and warm caches, scrolling responsiveness and user-perceived stalls.
+- Explicitly consider **16, 32 and 64 MiB** memory profiles alongside low-memory (8 MiB / 2 MiB
+  profile) accounting.
+
+### 6.6 Visual approximation policy
+
+- Prioritize responsiveness, computational efficiency and low memory consumption over
+  unnecessary numerical or visual precision (D-139, D-141, D-145).
+- Prefer visual approximations whenever they produce meaningful practical gains while preserving:
+  - text legibility and meaningful image content;
+  - functional controls, document geometry, interaction and scrolling;
+  - mandatory protocol semantics and resource guarantees;
+  - exactness for lossless operations (RAW, DEFLATE) and behaviour-preserving optimizations
+    such as D2.
+- Allow JPEG decoder approximations (IDCT, chroma upsampling, reduced-resolution decoding),
+  adaptive server-side resizing and other visual trade-offs in their authorized checkpoints
+  (D5, D6).
+- Never reintroduce a universal numerical JPEG fidelity requirement; use deterministic
+  regression tests per decoder configuration, with PSNR, SSIM and visual comparisons as
+  engineering evidence rather than universal acceptance thresholds.
+
+### 6.7 Benchmarking strategy
+
+- Measure scalar and MMX paths independently on the same hardware using identical workloads.
+- Separate JPEG decoding, colour conversion, lookup-table costs, memory allocation, network
+  receiving and painting where practical.
+- Compare cold and warm execution, initialization latency, cumulative session cost, transient
+  memory and persistent memory (including static executable data vs demand-paged image pages vs
+  private heap).
+- Preserve reproducibility and correctness checks (decoded-buffer hashes/CRCs, allocator
+  accounting).
+- Use the P233 as the primary physical reference; evaluate Pentium III and AMD K6-family
+  hardware when available and authorized.
+- Clearly distinguish physically measured results, architectural expectations and untested
+  hypotheses; never claim a speedup on a processor family that has not been measured.

@@ -357,24 +357,28 @@ Execution order of checkpoint D (plan D0–D8; D0/D1 accepted, D-146 accepted, D
 measured on the P233 awaiting review in `docs/d/D2-PAL8-MAPPING.md`, D3–D8 not started):
 `docs/d/D-READINESS.md`. JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
-### 6.6 Engineering priorities (2026-12-11)
+### 6.6 Engineering priorities and consolidated strategy (2026-12-11)
 
-- Prioritize responsiveness, computational speed and low memory consumption.
-- Target Pentium, Pentium MMX, Pentium II, Celeron, K6, K6-2 and K6-III (including Plus variants),
-  while preserving the current 486DX/x87 compatibility baseline.
-- Prefer integer algorithms benefiting both scalar and future MMX paths.
-- Prefer visual approximations whenever they meaningfully improve performance or memory consumption
-  while preserving legibility and functional correctness.
-- P1 (Pentium MMX 233 MHz) should provide good usability, with approximately fourfold slower
-  machines remaining reasonably usable.
-- Performance targets are flexible engineering references, not rigid acceptance gates.
-- Prefer direct integration of existing open-source libraries over custom implementations in future
-  stages.
+The consolidated processor, microarchitecture, MMX, library-reuse, indicative P233 latency
+reference, visual-approximation and benchmarking strategy is documented in
+`docs/d/D-READINESS.md` §6 (no duplication here). Key anchors:
 
-**D2 status:** Implemented and measured on the P233, awaiting review
-(`docs/d/D2-PAL8-MAPPING.md`). `SW_PAL8_MAP_AUTO` uses a build-time 32 KiB LUT on an exact
-768-byte stand-in palette match and a persistent lazy 36 KiB table (36,872 B in `caps_meta_bytes`
-for PAL8+JPEG sessions) otherwise, preserving exact pixel output and `W_max` (384 KiB).
+- Prioritize responsiveness, computational speed and low memory consumption over unnecessary
+  precision (D-139, D-141, D-145).
+- Preserve the 486DX/x87 compatibility baseline while targeting Pentium (including non-MMX
+  P5/P54C), Pentium MMX, Pentium II, Celeron and AMD K6/K6-2/K6-III (including Plus variants),
+  with optional original-MMX dispatch and scalar fallback.
+- P1 (Pentium MMX 233 MHz) should provide good practical usability, with roughly fourfold slower
+  machines remaining reasonably usable; indicative P233 latency references (`D-READINESS.md`
+  §6.5) are flexible engineering guides, not rigid gates.
+- Prefer direct static integration of pinned open-source libraries over custom implementations
+  (`D-READINESS.md` §6.4, `D-UPSTREAM-REUSE.md` §0).
+
+**D2 status:** Implemented and measured on the P233, awaiting final acceptance
+(`docs/d/D2-PAL8-MAPPING.md`, D-147). `SW_PAL8_MAP_AUTO` uses a build-time 32 KiB static LUT
+(33,536 B linked in `SPLITWEB.EXE`) on an exact 768-byte stand-in palette match and a persistent
+lazy 36 KiB private-heap table (36,872 B charged in `caps_meta_bytes` for PAL8+JPEG sessions)
+otherwise, preserving exact pixel output and `W_max` (384 KiB).
 
 ## 7. Outstanding validation
 
