@@ -698,6 +698,10 @@ static void test_params(void)
     unsigned long k;
     int st;
     env_params(&e, SW_PF_RGB888, 100000, 0, 0);
+    e.sp.pal8_mode = SW_PAL8_MAP_COMPLETE_FORCE + 1;
+    CHECK(env_start(&e) == SW_E_PARAM, "session: invalid PAL8 map mode");
+    env_close(&e, 0, "session: invalid PAL8 map mode: nothing allocated");
+    env_params(&e, SW_PF_RGB888, 100000, 0, 0);
     e.sp.copy.row = 0;
     CHECK(env_start(&e) == SW_E_PARAM, "store: copy ops required");
     env_close(&e, 0, "store: copy ops required: nothing allocated");

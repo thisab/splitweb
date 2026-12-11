@@ -1,15 +1,12 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-Status: **D0 closed (D-145); D1 accepted (`docs/d/D1-BASELINE.md`; editorial corrections done, `"decode failed or copy not allocated"` log fix verified); D-146 accepted; D2 implemented and measured on the P233, awaiting review (`docs/d/D2-PAL8-MAPPING.md`); D3–D8 not started.**
+Status: **D0 closed (D-145); D1 accepted (`docs/d/D1-BASELINE.md`; editorial corrections done, `"decode failed or copy not allocated"` log fix verified); D-146 accepted; D2 accepted 2026-12-11 (`docs/d/D2-PAL8-MAPPING.md`); D3 scalar integration authorized; D4–D8 pending.**
 
 **Remaining / next tasks:**
-1. Review D2 (`docs/d/D2-PAL8-MAPPING.md`); next stage is D3 (libjpeg-turbo scalar, not started).
+1. Integrate libjpeg-turbo scalar as a build-time alternative for D3 (§3).
 2. Physical Win32 rendering verification of the D-146 half-page capture guard placeholder fix
    (host-validated and accepted in `851e262`) when practical.
 
-D3 dependency integration stays deferred. The D1-D8 plan and the physical-jobs policy (§1.1)
-stand.
-No code, policy, decoder, cache, protocol, dependency or CPU-requirement change here.
 Objectives (D-139, D-145): client responsiveness, computational speed and low memory use first;
 additional visual fidelity is secondary while meaningful visual information stays usable.
 Sources: ROADMAP "D: integration, host validation and preparation of physical tests";
@@ -40,8 +37,8 @@ Physical jobs follow the policy in "Physical jobs" (§1.1).
 |---|---|---|---|
 | **D0** | Normative JPEG review closed: D-145, `PROTOCOL.md` §4.6.4 | no | — (done) |
 | **D1** | Baseline of the current implementation: functional validation of the production browsing server with the 0.4 client (navigation, images, placeholders, reports and reconnect, PAL8 presentation by decoded-buffer hashes), and minimal useful instrumentation (decode time and maximum synchronous decode per paint, receive bytes and time, a probe that captures decoding paints; buffered, log-only) | no | — (accepted; editorial corrections done) |
-| **D2** | Eliminate redundant PAL8 colour mapping (§2) | no (exact) | D1 baseline (implemented & measured on P233, awaiting review; `docs/d/D2-PAL8-MAPPING.md`) |
-| **D3** | libjpeg-turbo, direct and scalar, as a build-time alternative to IJG 9f (§3) | yes (new configuration) | D0, D1; dependency approval |
+| **D2** | Eliminate redundant PAL8 colour mapping (§2) | no (exact) | D1 baseline (accepted 2026-12-11; `docs/d/D2-PAL8-MAPPING.md`) |
+| **D3** | libjpeg-turbo, direct and scalar, as a build-time alternative to IJG 9f (§3) | yes (new configuration) | D0, D1 (authorized 2026-12-11) |
 | **D4** | libjpeg-turbo MMX: CPU detection and dispatch, ISA verification (§4), compatibility validation | possibly | D3 |
 | **D5** | Compare decoder configurations: library, IDCT, upsampling, output format; fidelity, speed, memory | yes | D3, D4 |
 | **D6** | Server-side greyscale selection (exact achromatic detection) and adaptive resizing | resizing yes | D5 (decoder chosen); kept out of decoder benchmarks |
@@ -118,7 +115,7 @@ applied to the persistent table), so no decoded pixel changes.
 - Pixel output stays exact.
 - W_max stays unchanged until measurements justify a revision.
 
-**Status (implemented and measured on P233, awaiting final acceptance; `docs/d/D2-PAL8-MAPPING.md`, D-147).**
+**Status (accepted 2026-12-11; `docs/d/D2-PAL8-MAPPING.md`, D-147).**
 Selected strategy (`SW_PAL8_MAP_AUTO`):
 - **Build-time precomputed 32 KiB LUT** for the fixed stand-in palette, selected only on an exact
   768-byte match (33,536 B static read-only executable data linked into `SPLITWEB.EXE` even when
@@ -126,21 +123,22 @@ Selected strategy (`SW_PAL8_MAP_AUTO`):
 - **Persistent lazy 36 KiB table** (32 KiB table + 4 KiB bitset) for machine-dependent palettes
   (e.g. Windows 98 system halftone palette): allocated on first PAL8 JPEG decode, freed at
   `sw_session_release`, with 36,872 B explicitly charged in `caps_meta_bytes` only for PAL8+JPEG
-  sessions (never in `W`). On demand-paged Win9x the 32 KiB static LUT pages remain untouched when
-  dynamic lazy is active; on non-demand-paged loaders both would be resident. Complete per-session
-  construction was rejected as default because its 1,854 ms upfront init on the P233 degrades
-  first-decode responsiveness.
+  sessions (outside `W`). The dynamic path reads the static palette for the identity check and
+  skips lookups in the static LUT. Win98 demand paging and physical residency were unmeasured.
+  Complete per-session construction costs 1,854 ms upfront on the P233 and delays the first
+  decode.
 - **Measured P233 [hw] results** (exact pixel output and tie-breaking preserved, 0 CRC mismatches;
   `W_max` unchanged at 384 KiB; host-verified across 2, 4 and 8 MiB / 16–64 MiB profiles and
   147 Chromium-sandboxed server tests):
   - Controlled 6-decode session (`PAL8_D2.EXE`):
-    - Halftone palette (strictly paired): baseline 6,584 ms → persistent lazy 2,644 ms (**2.49×**;
+    - Synthetic halftone palette (strictly paired): baseline 6,584 ms → persistent lazy 2,644 ms (**2.49×**;
       cold 2nd image 1,373 ms → 439 ms [3.13×], warm repeat 1,318 ms → 345 ms [3.82×]), complete
       per-session 3,256 ms (**2.02×**, 1,854 ms upfront init). Workspace `W` peak dropped
       85,984 B → 49,112 B (−36,872 B).
     - Stand-in palette (strictly paired): persistent lazy 2,641 ms → build-time static LUT
-      1,393 ms (**1.90×** over 6 decodes; **4.24×** on cold step 0, 1,321 ms → 312 ms). Comparing
-      `static_standin` (1,393 ms) to `baseline_halftone` (6,584 ms, 4.73×) is cross-palette.
+      1,393 ms (**1.90×** over 6 decodes). Cold step 0 went from 1,321 ms persistent lazy to
+      312 ms static (**4.24×**). The 4.73× figure compares static stand-in with the per-decode
+      synthetic halftone baseline across palettes.
   - End-to-end `D1.TXT` (paired 8-bpp Win98 halftone identity palette): total JPEG 4,944 ms →
     4,070 ms; `d1b` `image 6` 2,277 ms → 1,386 ms (−891 ms); longest paint 2,307 ms → 1,417 ms;
     `W` peak 85,992 B → 49,112 B; 8/8 CRCs equal. `D1T.TXT`: exit 0, verified
@@ -234,8 +232,7 @@ proof on a real 486 (`docs/clients/win32.md`, "Instruction-set check"). Items 3�
 
 ## 6. Consolidated processor, MMX, performance and benchmarking strategy
 
-Documentation of approved engineering strategy (consolidated 2026-12-11; documentation only,
-authorizes no D3/D4 implementation or additional benchmarking). Authoritative references are
+Documentation of approved engineering strategy (consolidated 2026-12-11). Authoritative references are
 distinguished from engineering hypotheses: **[ref]** = verified processor datasheet or
 optimization manual; **[H]** = engineering hypothesis, unverified until measured on hardware.
 
@@ -263,12 +260,15 @@ optimization manual; **[H]** = engineering hypothesis, unverified until measured
   require `EMMS` before x87 use.
 - **AMD K6, K6-2, K6-III, K6-2+ and K6-III+ [ref, AMD #20695, #21828, #21918, #21924]:**
   decoupled RISC86 superscalar out-of-order core with 64 KiB L1 (32 KiB L1I + 32 KiB L1D), dual
-  integer ALUs, register renaming, speculative execution, and two-level branch prediction. MMX
-  execution shares scheduler control and singular multiplier/shifter subunits rather than
-  replicating P55C's dual-pipe MMX structure, so instruction scheduling and integer/MMX
-  interleaving differ from P55C; `EMMS` is required before x87 use. K6 and K6-2 use external
-  motherboard L2 (66–100 MHz); **K6-III** and **K6-III+** integrate **256 KiB** full-speed
+  integer ALUs, register renaming, speculative execution, and two-level branch prediction. K6 and K6-2
+  use external motherboard L2 (66–100 MHz); **K6-III** and **K6-III+** integrate **256 KiB** full-speed
   on-die L2 (4-way), and **K6-2+** integrates **128 KiB** full-speed on-die L2.
+- **K6-2 and K6-III multimedia execution [ref].** The register X and Y pipelines each have a
+  dedicated symmetric MMX ALU for add/subtract, logical and pack/unpack operations. Two independent
+  MMX ALU operations can execute per clock. Both pipelines share the MMX shifter, the
+  MMX/3DNow! multiplier and the 3DNow! ALU. Use `EMMS` before returning to x87. The execution-unit
+  layout and pairing details for the original K6 remain unverified.
+  [AMD Code Optimization, #21924D/0, printed pp. 13–16](https://www.ardent-tool.com/CPU/docs/AMD/K6/21924d.pdf#page=23).
 - **Engineering hypotheses and evaluation guidance [H]:**
   - Pentium MMX is expected to benefit substantially from suitable packed-integer operations
     (strong engineering hypothesis; unmeasured until D4).

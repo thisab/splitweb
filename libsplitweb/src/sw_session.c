@@ -238,7 +238,8 @@ int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_par
     if (!mem || !mem->alloc || !mem->free || !p || p->max_images == 0
         || p->palette == 0 || p->palette > 256 || p->block_size < 256
         || p->decode_reserve > p->image_budget
-        || p->block_size > 0x40000000UL || p->mem_granule == 0)
+        || p->block_size > 0x40000000UL || p->mem_granule == 0
+        || p->pal8_mode > SW_PAL8_MAP_COMPLETE_FORCE)
         return SW_E_PARAM;
     s->prm = *p;
     if (!s->prm.sink.create || !s->prm.sink.write || !s->prm.sink.read || !s->prm.sink.destroy)

@@ -5537,8 +5537,8 @@ refusal with the full destination, including the part revealed by local scrollin
 
 ## D-147 · 2026-12-11 · Persistent PAL8 JPEG colour mapping (D2)
 
-**Status.** Implemented and measured on the P233 hardware reference (`docs/d/D2-PAL8-MAPPING.md`);
-awaiting user review. Behaviour-preserving optimization: pixel output and nearest-colour
+**Status.** Accepted on 2026-12-11 after independent review found no critical or high-severity
+issues (`docs/d/D2-PAL8-MAPPING.md`). Behaviour-preserving optimization: pixel output and nearest-colour
 tie-breaking (`PROTOCOL.md` §4.7) are unchanged; `W_max` (384 KiB) is unchanged; no protocol,
 codec-policy or cache-policy change.
 
@@ -5558,14 +5558,15 @@ each distinct colour search costs ~59.5 µs, dominating PAL8 JPEG decode time (~
      `memcmp` against `sw_pal8_standin_rgb`). A stand-in palette incorporating machine-specific
      static entries fails this match and falls back to the dynamic per-session table. Cost:
      33,536 B static read-only executable data (linked into `SPLITWEB.EXE` even when a dynamic
-     palette is used; 32 KiB LUT pages remain untouched on demand-paged Win9x when dynamic lazy
-     is active), 0 B persistent heap, 0 B workspace, 0.034 ms init [hw].
+     palette is used), 0 B persistent heap, 0 B mapping workspace and 0.034 ms init [hw]. The
+     dynamic path skips static LUT lookups. Win98 demand paging and physical residency were
+     unmeasured.
   2. **Persistent lazy mapping** for machine-dependent palettes (e.g. the Windows 98 system
      halftone identity palette): allocated lazily on the first PAL8 JPEG decode of the session
      as a single 36,864-byte block (32 KiB table + 4 KiB bitset; 36,872 B charged under
      granule 8 + overhead 8), charged to `s->mem` (never `W`), reused across all PAL8 JPEG
      decodes in the session, and freed deterministically in `sw_session_release`.
-- **No duplicate resident tables:** when `sw_pal8_map` is provided, `sw_conv_open` allocates
+- **Single mapping allocation:** when `sw_pal8_map` is provided, `sw_conv_open` allocates
   0 B in `W` (dropping `W` peak by 36,872–36,880 B).
 - **Explicit memory accounting:** `caps_meta_bytes` (`client-win32/src/caps.c`) adds the
   charged 36 KiB persistent map term only for PAL8 sessions with JPEG enabled (verified across
@@ -5578,11 +5579,11 @@ each distinct colour search costs ~59.5 µs, dominating PAL8 JPEG decode time (~
 **Alternatives and rationale.**
 - *Complete per-session table construction* (32 KiB, no bitset, all 32,768 entries filled on
   first use): rejected as default based on paired P233 hardware measurements (`PAL8_D2.EXE`, job
-  `20261211-183718-680927b6`, identical streams and halftone palette). Filling all 32,768
+  `20261211-183718-680927b6`, identical streams and synthetic halftone palette). Filling all 32,768
   entries costs **1,854 ms** upfront before decoding the first pixel (raising first-decode
   latency to 2,168 ms for 600 × 450 and 1,927 ms for 320 × 200, worse than baseline). Persistent
   lazy has 0.34 ms init, cuts the second 600 × 450 image from 1,373 ms to 439 ms (3.13×) and
-  warm repeats to 345 ms (3.82×), and is 613 ms faster cumulatively over the 6-decode session
+  warm repeats to 345 ms (3.82×), and is 612 ms faster cumulatively over the 6-decode session
   (2,644 ms vs 3,256 ms; 2.49× vs 2.02× paired against baseline) for 4 KiB of additional
   persistent heap RAM.
 - *Unconditional static LUT assumption for stand-in palettes*: rejected because `pc_standin`
@@ -5591,5 +5592,5 @@ each distinct colour search costs ~59.5 µs, dominating PAL8 JPEG decode time (~
   cold step 0 of persistent lazy (312 ms vs 1,321 ms) and 1.90× faster over the 6-decode
   sequence (1,393 ms vs 2,641 ms), with 0 B persistent heap.
 - *Keeping per-decode workspace tables*: rejected due to repeated nearest-colour searches
-  (2.49× slower than persistent lazy on the paired halftone benchmark; 4.24× slower on cold
-  step 0 vs the static LUT on the paired stand-in palette).
+  (6,584 ms for the six-decode sequence with workspace tables vs 2,644 ms with persistent lazy on the
+  paired synthetic halftone benchmark).

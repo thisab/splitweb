@@ -60,7 +60,7 @@ below are kept separate on purpose.
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
 | **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has run with the 0.4 client on hardware only with local test pages (D1), not with real websites |
-| **3. Not yet done** | C2i and later phases; checkpoint D (plan D0-D8 and processor/MMX/benchmarking strategy in `docs/d/D-READINESS.md`; D0 closed by D-145; D1 accepted 2026-12-11 (`docs/d/D1-BASELINE.md`; editorial corrections done); D-146 accepted on host; D2 (`docs/d/D2-PAL8-MAPPING.md`, D-147) implemented and measured on P233, awaiting final acceptance — **measured** paired P233 gains: 6-decode halftone benchmark 6,584 ms → 2,644 ms (2.49×) with persistent lazy table, stand-in benchmark 2,641 ms → 1,393 ms (1.90× over 6 decodes; 4.24× on cold step 0) with build-time 32 KiB static LUT, end-to-end `D1.TXT` total JPEG 4,944 ms → 4,070 ms and `d1b` `image 6` 2,277 ms → 1,386 ms, `W` peak −36 KiB [−36,872 B], 8/8 CRCs equal; **expected** future gains from D3–D6 [libjpeg-turbo scalar/MMX, decoder tuning, greyscale JPEG, adaptive resizing] and D7–D8 are **not started**; real websites, interactive responsiveness, report queue under backpressure, reconnection, PING during long decodes, heap/GDI measurements, Windows 95 and 486 not covered); Windows 95, 486 and low-memory validation | Not started; nothing is in a binary release |
+| **3. Not yet done** | C2i and later phases. Checkpoint D has closed D0 (D-145), accepted D1 and D-146, and accepted D2 on 2026-12-11. D3 scalar integration is authorized. D4–D8 are pending. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
 | **4. Future directions** | Incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
@@ -214,16 +214,19 @@ outputs identical to the host reference, no allocator errors
 ([`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md)). At 640x480: RAW row copy
 about 14 ms (RGB555); DEFLATE 0.07 to 0.2 s; JPEG 4:2:0 about 0.33 to 0.37 s to RGB555 and up
 to 0.71 s to PAL8. Decoding to the 8-bit palette in that baseline cost about 59 us per distinct colour, because
-the colour table was rebuilt for each decode. Under D2 (`docs/d/D2-PAL8-MAPPING.md`, implemented
-and measured on P233, awaiting final acceptance), **measured** paired P233 gains cut the 6-decode
-halftone benchmark from 6,584 ms to 2,644 ms (2.49×) with the persistent lazy table, and on the
-stand-in palette cut 6-decode time from 2,641 ms (persistent lazy) to 1,393 ms (1.90×; 4.24× on
-cold step 0) with the build-time 32 KiB static LUT (0 CRC mismatches, `W` peak −36 KiB; end-to-end
-`D1.TXT` 8/8 CRCs equal, total JPEG 4,944 ms → 4,070 ms); **expected** further gains from D3–D6
-(libjpeg-turbo scalar/MMX, decoder tuning, server greyscale/resizing; processor and benchmarking
-strategy in [`docs/d/D-READINESS.md`](docs/d/D-READINESS.md) §6) remain not started. A greyscale JPEG of a greyscale image decodes in
-about 39 to 48 % of the colour 4:2:0 time. These are decoder timings in a test tool, not
-end-to-end browser performance: no network, paint or message loop is included.
+the colour table was rebuilt for each decode.
+
+D2 was accepted on 2026-12-11. On the P233, the controlled 6-decode synthetic halftone
+benchmark fell from 6,584 ms to 2,644 ms (2.49×) with persistent lazy mapping. On the fixed
+stand-in palette, the static 32 KiB LUT reduced cold step 0 from 1,321 ms to 312 ms (4.24×)
+and the 6-decode sequence from 2,641 ms to 1,393 ms (1.90×), both against persistent lazy mapping.
+In the end-to-end `D1.TXT` run with the realized Win98 session palette, total JPEG time fell
+from 4,944 ms to 4,070 ms. Peak decoder workspace `W` fell by 36,880 B, with 36,872 B charged
+separately to session heap and 33,536 B of static palette and LUT data linked into the executable.
+All eight CRCs matched. [D2 report](docs/d/D2-PAL8-MAPPING.md)
+
+A greyscale JPEG of a greyscale image decodes in about 39 to 48% of the colour 4:2:0 time
+in the decoder test tool.
 
 **Performance (historical, protocol 0.3).** Measured figures are from single runs and are in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) with their methods. The following 0.3 measurements
@@ -292,7 +295,7 @@ Investigations only; none is implemented, scheduled or promised
   ([`docs/d/D-UPSTREAM-REUSE.md`](docs/d/D-UPSTREAM-REUSE.md));
 - removing redundant work: greyscale JPEG for achromatic
   images and server-side resizing (D6, expected future gains, not started; persistent/static PAL8
-  colour mapping is implemented and measured in D2, awaiting review, `docs/d/D2-PAL8-MAPPING.md`);
+  colour mapping was accepted in D2 on 2026-12-11, `docs/d/D2-PAL8-MAPPING.md`);
 - asynchronous or incremental decoding, proposed only after measurements;
 - server-side mask extraction (0.x-M3);
 - other legacy platforms: dedicated Windows 3.11 clients (386/486-class) and DOS clients for
@@ -412,7 +415,7 @@ compiler emitted; it is not a test on a 486.
 | [`docs/c2/`](docs/c2/) | checkpoint C2 plans: [reference tracking](docs/c2/C2B-REFERENCE-TRACKING.md), [codec integration](docs/c2/C2D-CODEC-INTEGRATION.md), [image store](docs/c2/C2E-IMAGE-STORE.md), [Win32 integration](docs/c2/C2F-WIN32-INTEGRATION.md) (accepted) |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | deployment model and transport security |
 | [`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md) | accepted Pentium MMX 233 decoder benchmark |
-| [`docs/d/D2-PAL8-MAPPING.md`](docs/d/D2-PAL8-MAPPING.md) | D2 PAL8 JPEG colour-mapping optimization (implemented and measured on P233, awaiting review) |
+| [`docs/d/D2-PAL8-MAPPING.md`](docs/d/D2-PAL8-MAPPING.md) | D2 PAL8 JPEG colour-mapping optimization (accepted 2026-12-11) |
 | [`docs/d/D-UPSTREAM-REUSE.md`](docs/d/D-UPSTREAM-REUSE.md) | open-source reuse research (libjpeg-turbo), floating-point audit |
 | [`docs/c2/C2H-PLAN.md`](docs/c2/C2H-PLAN.md) | plan and record of C2h (complete, accepted 2026-12-11) |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | measurements and physical test results |

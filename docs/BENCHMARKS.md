@@ -2279,7 +2279,9 @@ W9xRunner jobs (one at a time, all exit 0, 0 errors).
 ### Controlled 6-decode PAL8 session benchmark (`PAL8_D2.EXE`, job `20261211-183718-680927b6`) [hw]
 
 Four deterministic 4:2:0 q50 JPEGs (`d1_seed3`/`d1_seed5` 600×450, `d1_seed1`/`d1_seed2`
-320×200) plus repeats of both 600×450 images; 0 CRC mismatches against baseline and host.
+320×200) plus repeats of both 600×450 images. CRCs matched within each palette and against
+the host run. The `halftone` entries use a generated synthetic palette from `PAL8D2.DAT`.
+The end-to-end run below used the realized Win98 session palette.
 
 | Strategy (palette) | Init | Cold 1 (600×450) | Cold 2 (600×450) | Warm repeat (600×450) | 6-decode total | Persistent heap (charged) | `W` peak (charged) |
 |---|---|---|---|---|---|---|---|
@@ -2294,9 +2296,9 @@ streams and palette); stand-in comparisons are strictly paired between `static_s
 `lazy_standin` (4.24× on cold step 0, 1.90× over 6 decodes), whereas `static_standin` vs
 `baseline_halftone` (4.73×) is cross-palette (`lazy_standin` and `lazy_halftone` were within
 0.09% of each other). The 33,536 B static stand-in data (32 KiB LUT + 768 B palette) is linked
-into `SPLITWEB.EXE` (+34,304 B on disk/VA space) even when a dynamic palette is active; on
-demand-paged Win9x its 32 KiB LUT pages stay untouched when dynamic lazy (36,872 B private heap)
-is active.
+into `SPLITWEB.EXE` (+34,304 B executable size). The dynamic path skips static LUT lookups
+and charges 36,872 B of persistent heap separately from `W`. Win98 demand paging and image-page
+residency were unmeasured.
 
 Selected production default (`SW_PAL8_MAP_AUTO`): build-time 32 KiB static LUT when the session
 palette matches the fixed stand-in palette byte-for-byte, else persistent lazy (36 KiB) allocated

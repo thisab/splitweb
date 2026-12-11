@@ -43,7 +43,7 @@ TESTSRC  = $(TESTSUP) tests/test_main.c tests/test_codec.c tests/test_store.c $(
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
-.PHONY: all test tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study bench bench-w32 clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
+.PHONY: all test check-pal8-lut tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study bench bench-w32 clang memory sanitize fuzz s390x s390x-run watcom w98 measure differential clean
 
 all: test
 
@@ -63,7 +63,10 @@ $(B)/tp/gcc/stamp: $(CODECSRC) $(TP)/libjpeg/jconfig.h
 $(B)/sw_test: $(LIB) $(TESTSRC) include/splitweb.h src/sw_internal.h src/sw_codec.h $(B)/tp/gcc/stamp | $(B)
 	$(CC) $(WARN) $(INC) -O2 -g -o $@ $(LIB) $(TESTSRC) $(B)/tp/gcc/*.o
 
-test: $(B)/sw_test
+check-pal8-lut:
+	$(PYTHON) tools/gen_pal8_lut.py --check
+
+test: check-pal8-lut $(B)/sw_test
 	$(B)/sw_test -q
 
 # C2d accuracy and workspace report (Pillow; corpus generated, not kept).

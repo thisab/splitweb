@@ -1,6 +1,6 @@
 # D2: PAL8 JPEG colour-mapping optimization (2026-12-11)
 
-Status: **D2 implemented and measured on hardware; awaiting review.** Stage D2 of
+Status: **D2 accepted on 2026-12-11 after independent review found no critical or high-severity issues.** Stage D2 of
 `docs/d/D-READINESS.md`. Behaviour-preserving optimization: pixel output and
 nearest-colour tie-breaking (`PROTOCOL.md` §4.7) are unchanged; `W_max` (384 KiB) is
 unchanged; no protocol, codec-policy or cache-policy change.
@@ -41,16 +41,15 @@ D2 introduces a session-owned `sw_pal8_map` (`libsplitweb/include/splitweb.h`,
 | Category | Stand-in palette (`SW_PAL8_KIND_STATIC`) | Machine-dependent palette (`SW_PAL8_KIND_LAZY`) | Pre-D2 baseline |
 |---|---|---|---|
 | **Static executable data (`.const`, linked into `SPLITWEB.EXE`)** | 33,536 B (32,768 B LUT + 768 B RGB; binary grew 335,872 B → 370,176 B, +34,304 B) | **33,536 B still linked in executable** (occupies disk and virtual address space) | 0 B |
-| **Potentially resident image-backed pages** | Up to 33,536 B clean, discardable OS image pages faulted in on lookup | Only the 768 B `sw_pal8_standin_rgb` is read during `memcmp`; the 32 KiB LUT pages are never touched (0 B faulted on demand-paged Win9x; on a non-demand-paged loader all 33,536 B would be resident alongside the heap table) | 0 B |
+| **Image-backed data access (code inspection)** | Identity check reads the palette and mapping reads LUT entries | Identity check reads the 768 B palette and mapping skips the static LUT | No static map |
 | **Persistent private heap (`s->mem` metadata, charged)** | **0 B** | **0 B** before first PAL8 JPEG decode; **36,872 B** (36,864 B requested) after first PAL8 JPEG decode until `sw_session_release` | 0 B |
 | **Transient decoder workspace `W` peak (600×450 JPEG, charged)** | **49,112 B** (−36,872 B vs baseline) | **49,112 B** (−36,872 to −36,880 B vs baseline; no duplicate table) | 85,984–85,992 B |
 
 `caps_meta_bytes` (`client-win32/src/caps.c`) adds the 36,872 B persistent heap charge only
 for PAL8 sessions with JPEG enabled (tested across 2 MiB, 4 MiB and 8 MiB / 16–64 MiB profiles;
-`W_max` remains unchanged at 384 KiB). For dynamic palettes on demand-paged Win9x, peak active
-RAM for the LUT + workspace stays at 36,872 + 49,112 = 85,984 B (matching pre-D2's workspace
-peak), while the 32 KiB static LUT remains an explicit 32 KiB disk/VA cost (and potential
-resident cost on loaders without demand paging).
+`W_max` remains unchanged at 384 KiB). For dynamic palettes, the 36,872 B charged heap and 49,112 B charged workspace sum to 85,984 B.
+That sum is allocator accounting [calc]. The 33,536 B of linked data contributes to executable
+size. Win98 demand paging, the working set and physical residency of image pages were unmeasured.
 
 **Why persistent lazy beats complete per-session construction for machine-dependent palettes:**
 - On the P233 [hw], building the complete 32,768-entry table up front costs **1,854 ms**
@@ -61,9 +60,10 @@ resident cost on loaders without demand paging).
   drops the second 600×450 image to **439 ms** (**3.1× faster**) through cross-image colour
   sharing, drops 320×200 photos to **90–95 ms** (**6.6× faster**), and decodes warm repeats
   in **345–347 ms** (**3.8× faster**).
-- Over the 6-decode session sequence, persistent lazy (**2,644 ms**) is **613 ms faster**
-  than complete per-session (**3,256 ms**). Complete only catches up after roughly 20+
-  distinct 600×450 JPEGs when the ~32 ms/image bitset overhead exceeds the upfront cost.
+- Over the 6-decode session sequence, persistent lazy (**2,644 ms**) is **612 ms faster**
+  than complete per-session (**3,256 ms**). Extrapolating the roughly 32 ms gap on the warm 600×450 repeats from the six-decode
+  result suggests roughly 20 additional decodes to recover complete construction’s remaining
+  cost [calc]. The crossover and timings on additional distinct images were unmeasured.
 - Memory trade-off: persistent lazy uses 4 KiB more persistent RAM than complete (36,872 B
   vs 32,776 B charged), explicitly added to `caps_meta_bytes` only for PAL8+JPEG sessions.
   Workspace `W` peak drops by **36,872–36,880 B** (no duplicate resident table); `W_max`
@@ -78,6 +78,8 @@ failure (`mem_failed`, image remains `AVAILABLE` and can retry later).
 Tool: `libsplitweb/tests/sw_pal8_bench.c` (`PAL8_D2.EXE`, 241,152 B) and
 `libsplitweb/tests/bench/gen_pal8_d2.py` (`PAL8D2.DAT`, 48,633 B; payload ~283 KiB).
 Job `20261211-183718-680927b6`: exec 26.8 s, exit 0, 0 mismatches, 0 failures.
+Here `halftone` is the generated synthetic fixture loaded from `PAL8D2.DAT`. The end-to-end
+run in §3 used the realized Win98 session palette.
 Sequence: 6 decodes of deterministic baseline 4:2:0 q50 JPEGs (`d1_seed3` 600×450,
 `d1_seed5` 600×450, `d1_seed1` 320×200, `d1_seed2` 320×200, then `d1_seed3` and
 `d1_seed5` repeated).
@@ -91,15 +93,14 @@ Sequence: 6 decodes of deterministic baseline 4:2:0 q50 JPEGs (`d1_seed3` 600×4
 | Build-time static LUT (`standin`) | 0.034 ms | **312 ms** (**4.24×** vs paired `lazy_standin` step 0) | **311 ms** | **73 / 72 ms** | **311 / 315 ms** | **1,393 ms** (**1.90×** vs paired `lazy_standin`) | **0 B** (+33,536 B static exe data) | **49,112 B** |
 
 **Paired-baseline qualification:**
-- **Halftone palette (strictly paired — identical 6 JPEG streams and identical halftone palette):**
+- **Synthetic halftone palette (strictly paired — identical 6 JPEG streams and identical halftone palette):**
   baseline 6,584 ms → persistent lazy 2,644 ms (**2.49×**), complete per-session 3,256 ms (**2.02×**).
 - **Stand-in palette (strictly paired — identical 6 JPEG streams and identical stand-in palette):**
   Job 1 did not run a separate per-decode `baseline_standin` mode (standalone `sw_conv_open`
   selects the static LUT automatically for the stand-in palette). On the identical stand-in
   palette, `static_standin` (1,393 ms) is **1.90× faster** than `lazy_standin` (2,641 ms) over
   the 6-decode sequence, and **4.24× faster** on step 0 cold decode (`d1_seed3`: 312 ms vs
-  1,321 ms, where step 0 of `lazy_standin` performs the same full per-image colour search as a
-  per-decode baseline). Comparing `static_standin` (1,393 ms) to `baseline_halftone` (6,584 ms,
+  1,321 ms). Comparing `static_standin` (1,393 ms) to `baseline_halftone` (6,584 ms,
   4.73×) is a **cross-palette** comparison; both 256-entry palettes perform the same unconditional
   256-entry scan (`lazy_standin` 2,641 ms vs `lazy_halftone` 2,644 ms, 0.09% apart), but a
   dedicated per-decode `baseline_standin` run was not executed on hardware.

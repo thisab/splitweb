@@ -353,8 +353,7 @@ within the limits of `docs/d/D-READINESS.md` §1.1 follow that policy):
    DOS for earlier hardware, possibly over a serial transport. They would reuse libsplitweb
    (already C89 and portable) and the protocol; no commitment (D-139).
 
-Execution order of checkpoint D (plan D0–D8; D0/D1 accepted, D-146 accepted, D2 implemented and
-measured on the P233 awaiting review in `docs/d/D2-PAL8-MAPPING.md`, D3–D8 not started):
+Execution order of checkpoint D (plan D0–D8; D0/D1 accepted, D-146 accepted, D2 accepted on 2026-12-11 in `docs/d/D2-PAL8-MAPPING.md`, D3 scalar integration authorized; D4–D8 pending):
 `docs/d/D-READINESS.md`. JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 ### 6.6 Engineering priorities and consolidated strategy (2026-12-11)
@@ -374,7 +373,7 @@ reference, visual-approximation and benchmarking strategy is documented in
 - Prefer direct static integration of pinned open-source libraries over custom implementations
   (`D-READINESS.md` §6.4, `D-UPSTREAM-REUSE.md` §0).
 
-**D2 status:** Implemented and measured on the P233, awaiting final acceptance
+**D2 status:** accepted 2026-12-11
 (`docs/d/D2-PAL8-MAPPING.md`, D-147). `SW_PAL8_MAP_AUTO` uses a build-time 32 KiB static LUT
 (33,536 B linked in `SPLITWEB.EXE`) on an exact 768-byte stand-in palette match and a persistent
 lazy 36 KiB private-heap table (36,872 B charged in `caps_meta_bytes` for PAL8+JPEG sessions)
