@@ -661,3 +661,9 @@ per-pixel work.
 - The JPEG fidelity study (C2g g6) keeps its methodology and corpus requirements; resolution
   effects are measured in addition to it, not in place of it.
 
+### 13.5 Interactions (added 2026-12-11)
+
+Physical PAL8 timings, the LAN deployment assumption and the deferred codec-selection
+investigation bear on this policy; they are recorded in `docs/d/D-PLANNING-NOTES.md` §3, §5
+and §6. Nothing here changes capture, the protocol or the selection rules.
+

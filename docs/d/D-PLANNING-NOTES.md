@@ -126,6 +126,25 @@ the quality and output format stated.
 Deferred investigation: `docs/IMAGES.md` §13 (measured basis, current capture behaviour,
 candidate server-side policies, outstanding measurements).
 
+Interactions to evaluate with it (investigation only; no viewport-height limit, mask scaling,
+tiling or new protocol field is proposed, and nothing is implemented):
+
+- **Decode cost scales with source pixels.** JPEG decoding to PAL8 measured 4.98 µs/px on the
+  Pentium 233 (§5); a source sent at a smaller size cuts decode time roughly in proportion to
+  the pixels removed, but adds `StretchDIBits` cost at presentation, which is not measured.
+- **Codec choice depends on size.** At a smaller size the DEFLATE/JPEG ratio changes, so the
+  PAL8 preference rule (L ≤ 4 J) may select a different codec; resolution and codec selection
+  (§6) are evaluated together, not separately.
+- **Memory.** Decoded size (2 bytes per pixel in RGB555, 1 in PAL8) falls with resolution;
+  this interacts with the image budget and the L1 cache (repeated decoding after eviction).
+- **LAN assumption (§6.1).** Encoded size matters less than decode time and memory on the
+  target link, so a reduction is justified by decode, memory or fidelity, not by bytes alone.
+- **Fidelity.** A reduction must be judged at the final presentation size and separately for
+  RGB555 and PAL8; PAL8 physical pixel fidelity is itself unverified (§5).
+- **Responsiveness.** The total decoding paint (1372 ms for photo-large) blocks the message
+  loop; the sampled probe did not record it (§5), so responsiveness gains cannot be measured
+  until the probe is replaced.
+
 ## 4. Benchmark to isolate the cost of decoding JPEG to PAL8 (for checkpoint D)
 
 The physical runs cannot separate palette conversion from other differences: the PAL8 JPEG of
@@ -137,3 +156,126 @@ high-resolution counter rather than the millisecond clock, decoding only (no pai
 µs per pixel per format and the difference. It needs a separately authorized physical job and
 keeps the storage restrictions (data in the job's files, results in memory, one summary file).
 Not run; no decoder change is implied.
+
+## 5. Physical performance findings (Pentium MMX 233, 2026-12-11)
+
+**Measurements** (physical runs of C2g plan §16 and §17; one run each, millisecond clock):
+
+| Path | Rate | Notes |
+|---|---|---|
+| JPEG → RGB555 | 1.28–1.57 µs/px | q 70 and q 85, at most 400 × 300 |
+| JPEG → PAL8 | 4.98 µs/px | photo-large, 560 × 480, q 50 |
+| DEFLATE → PAL8 | 0.49–0.68 µs/px | |
+
+- Cached PAL8 repaint (no decoding): about 30 ms.
+- photo-large: decode 1339 ms; total decoding paint 1372 ms.
+- The sampled message-loop probe did not record that paint (it missed the 1372 ms gap), so
+  the probe's responsiveness figures understate the worst case.
+
+**What they are not.** The rates come from different images, sizes, qualities and output
+formats; they are not a controlled comparison and do not isolate the cost of decoding to the
+palette. The identical-JPEG benchmark of §4 remains the planned way to isolate it.
+
+**Correctness versus presentation (candidate method, not implemented).** A later check can
+compute compact hashes of the decoded buffers on the client (per image, after decoding, before
+GDI) and compare them with host-computed reference hashes from the same decoder and input,
+logging only the hashes: no bitmap files, in keeping with the storage restrictions. This
+verifies **decoded-buffer correctness**; it says nothing about **GDI colour presentation**
+(palette realization, halftoning, driver behaviour), which needs a separate check.
+
+**PAL8 physical pixel fidelity: UNVERIFIED.** The PAL8 run established that the path decodes
+and paints without failure; no pixel values were read back or compared (the display has no
+read-back), and no visual-fidelity judgement was recorded.
+
+## 6. Deployment assumption and codec selection
+
+### 6.1 Assumption: LAN deployment
+
+Splitweb is assumed to be deployed primarily on a LAN, with a minimum nominal link of
+10 Mbit/s. Under this assumption, responsiveness, memory efficiency and fidelity take priority
+over encoded size. The nominal link speed is not the effective application throughput on the
+legacy hardware: TCP/IP stack, driver, NIC and CPU costs on a Pentium-class machine lower it,
+and it has not been measured.
+
+### 6.2 Deferred investigation: codec selection on a fast link
+
+Illustration, photo-large in PAL8 (268800 px):
+
+| Codec | Encoded size | Decode time | Transfer at 10 Mbit/s | Sum |
+|---|---|---|---|---|
+| RAW | ≈268800 B | none | ≈215 ms | ≈215 ms |
+| DEFLATE | 143374 B | 132–183 ms (estimate) | ≈115 ms | ≈247–298 ms |
+| JPEG | 31227 B | 1339 ms (measured) | ≈25 ms | ≈1364 ms |
+
+The JPEG decode time is measured; the DEFLATE time is an estimate from the DEFLATE → PAL8 rate
+of §5, not a measurement; the transfer times are nominal-rate arithmetic that excludes protocol,
+TCP/IP and driver overhead and the effective throughput of §6.1. The figures are illustrative,
+not a basis for a decision. They suggest that on a fast link a codec that minimizes bytes can
+maximize latency on this hardware.
+
+**Future measurements.** Effective application throughput on the Pentium 233 and the
+Pentium III at 10 and 100 Mbit/s; decode rates per codec and output format with identical input
+(§4); DEFLATE decode time measured on the same images; memory peak per path; fidelity per codec
+at the presentation size; the effect on the total decoding paint and on responsiveness with a
+probe that captures it.
+
+**Candidate cost model (hypothesis only).** Choose per image the codec that minimizes an
+estimated time to display, transfer (bytes / effective throughput) plus decode
+(pixels × per-codec, per-format rate), subject to the memory budget and a fidelity floor; the
+rates would come from client capabilities or measured profiles. Not adopted, not implemented.
+The existing selection rules (PAL8 preference L ≤ k × J, quality steps, tiers) and resource caps
+are unchanged.
+
+### 6.3 Optimization principle for the legacy client (architectural; investigation for D)
+
+**Principle.** The primary optimization objective of the legacy client is to minimize client
+CPU consumption and interactive latency, subject to strict memory constraints. Under the LAN
+deployment model (§6.1), conserving network bandwidth is secondary.
+
+**Assumption about the link.** The baseline Pentium MMX 233 has a 100 Mbit/s Ethernet adapter.
+Its effective application throughput may be limited by CPU speed, interrupt handling, limited
+hardware offloading, the driver, bus bandwidth, memory copies and the TCP/IP stack; the nominal
+link speed is not assumed to be achievable. The 10 Mbit/s figures of §6.2 remain a lower-bound
+illustration.
+
+**Codec roles (to investigate):**
+
+- **RAW**: minimize client processing when memory permits.
+- **DEFLATE**: lossless memory savings at a relatively low decoding cost.
+- **JPEG**: mainly reduce encoded image-cache residency and fit more images under memory
+  pressure, accepting a higher decoding cost and possible fidelity loss.
+
+A compressed image can occupy both encoded and decoded storage while resident in L1, so its
+residency is the sum of both; it is not the encoded size alone.
+
+**Candidate selection policy (hypothesis, not adopted).** Among the representations that satisfy
+the memory and fidelity constraints, prefer the one with the lowest client processing cost. This
+refines the cost model of §6.2.
+
+**To measure or estimate, separately for RGB555 and PAL8:**
+
+- effective network throughput;
+- CPU cost per received byte;
+- protocol parsing and memory-copy costs;
+- codec decoding costs;
+- total first-paint latency;
+- cached repaint latency;
+- aggregate encoded and decoded residency;
+- repeated decoding after cache eviction.
+
+**Question to answer.** Does reducing network traffic through compression actually reduce total
+client CPU consumption? On the §6.2 illustration it does not for JPEG in PAL8, but those figures
+are estimates and need measurement.
+
+**Scope.** This is an architectural principle and a checkpoint D investigation. It does not
+authorize changes to the current codec policy, new protocol fields, codec thresholds, resource
+limits or implementation.
+
+## 7. Outstanding validation
+
+- PAL8 physical pixel fidelity (§5).
+- Identical-JPEG decode benchmark (§4).
+- Effective application throughput and DEFLATE decode timings (§6.2).
+- The CPU, latency and residency measurements of §6.3, RGB555 and PAL8 separately.
+- A responsiveness probe that captures decoding paints (§5).
+- Adaptive-resolution measurements (`docs/IMAGES.md` §13.4).

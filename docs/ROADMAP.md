@@ -875,6 +875,12 @@ investigation for D and the later image policy: adaptive image resolution, serve
 with the existing protocol (`docs/IMAGES.md` §13).
 Benchmark planned for D: identical JPEG input decoded to RGB555 and to PAL8 on the Pentium 233,
 to isolate the cost of decoding to the palette (`docs/d/D-PLANNING-NOTES.md` §4).
+Physical performance findings, the LAN deployment assumption (minimum nominal 10 Mbit/s) and
+the deferred codec-selection investigation: `docs/d/D-PLANNING-NOTES.md` §5–§7 (measurements,
+estimates, assumptions and candidate policies kept apart; PAL8 pixel fidelity unverified).
+Optimization principle for the legacy client (minimize client CPU use and interactive latency
+within memory limits; bandwidth secondary on the LAN) and the codec-role investigation:
+§6.3 of the same notes.
 
 ### E: physical validation, documentation, package and release preparation
 
