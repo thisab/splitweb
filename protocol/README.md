@@ -79,6 +79,7 @@ python3 protocol/tools/vecasm.py --check protocol/vectors/NN_name.vec  # exit 1 
 python3 protocol/tools/vecasm.py --list protocol/vectors/NN_name.vec   # offset, opcode, length per frame
 python3 refclient/decode.py protocol/vectors/NN_name.vec               # describe; exit 1 if problems
 python3 refclient/decode.py --no-decode protocol/vectors/NN_name.vec   # DEFLATE not decoded
+python3 refclient/decode.py --diag protocol/vectors/NN_name.vec        # placeholder diagnostics (JSONL)
 python3 -m unittest discover -s refclient/tests                        # reference unit tests
 ```
 
@@ -93,6 +94,29 @@ python3 -m unittest discover -s refclient/tests                        # referen
   (PROTOCOL.md §9.4.2).
 - Regenerate an expectation with `python3 refclient/decode.py X.vec > X.txt`, then review
   the diff against the spec.
+
+### Placeholder diagnostics (`--diag`)
+
+`--diag` writes machine-readable diagnostics to standard output as JSON Lines, **instead of**
+the canonical description; without it the output is unchanged. The canonical descriptions
+(`.txt`), and the C describer, are not affected. Exit status as above (1 if any problem). Each
+line is one JSON object with sorted keys, compact separators and ASCII only; events follow
+the stream order; nothing depends on the environment (no timestamps, paths or host names).
+Schema version 1 (`refclient/splitweb/diag.py`):
+
+| `event` | When | Other keys |
+|---|---|---|
+| `stream` | first line | `schema` (1), `direction`, `bytes` |
+| `placeholder` | each decoded `IMAGE_PLACEHOLDER` frame | `frame` (1-based, as `#N` in the description), `offset` (stream offset of the frame), `object_id`, `parent_id`, `revision` (of the open document, or null), `dest_fx` (x, y, w, h in 1/64 px), `reason` (wire value), `reason_name` and `text` (§9.10.1, null for an undefined reason), `valid` |
+| `problem` | each problem the checker reports, after the frame's placeholder event | `frame`, `offset`, `op` (message name), `text`; for a problem of the stream itself (preamble, truncation, end of stream) `frame`, `offset` and `op` are null |
+| `summary` | last line | `frames`, `problems`, `placeholders` (valid placeholders per reason name, all four names present), `invalid_placeholders` |
+
+A placeholder is `valid` only if its reason is defined, its destination is not empty and its
+frame has no problem; an undefined reason is reported as a problem and never counted as a
+reason. Snapshots of the output for vectors 73 and 80 and a recorded stream of synthetic scene
+S11 are in `refclient/tests/diag/`; the tests compare them, and only
+`python3 refclient/tests/gen_diag.py --write` (or `--record-s11`, which also rebuilds the
+recorded S11 stream) rewrites them.
 
 ## libsplitweb and differential testing
 

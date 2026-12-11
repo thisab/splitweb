@@ -1,0 +1,9 @@
+{"bytes":2850,"direction":"s2c","event":"stream","schema":1}
+{"dest_fx":[1280,12800,7680,3840],"event":"placeholder","frame":17,"object_id":7,"offset":2571,"parent_id":0,"reason":1,"reason_name":"TOO_LARGE","revision":1,"text":"Image too large","valid":true}
+{"dest_fx":[10240,12800,7680,3840],"event":"placeholder","frame":18,"object_id":8,"offset":2608,"parent_id":0,"reason":2,"reason_name":"CACHE_FULL","revision":1,"text":"Image cache full","valid":true}
+{"dest_fx":[19200,12800,7680,3840],"event":"placeholder","frame":19,"object_id":9,"offset":2645,"parent_id":0,"reason":3,"reason_name":"UNAVAILABLE","revision":1,"text":"Image unavailable","valid":true}
+{"dest_fx":[28160,12800,10240,3840],"event":"placeholder","frame":20,"object_id":10,"offset":2682,"parent_id":0,"reason":4,"reason_name":"DECODING_FAILED","revision":1,"text":"Image decoding failed","valid":true}
+{"dest_fx":[1280,19200,768,512],"event":"placeholder","frame":21,"object_id":11,"offset":2719,"parent_id":0,"reason":3,"reason_name":"UNAVAILABLE","revision":1,"text":"Image unavailable","valid":true}
+{"event":"problem","frame":22,"offset":2756,"op":"DRAW_IMAGE","text":"image 999 is not registered: the client draws \"Image unavailable\""}
+{"dest_fx":[39680,1280,9600,57600],"event":"placeholder","frame":23,"object_id":13,"offset":2795,"parent_id":0,"reason":2,"reason_name":"CACHE_FULL","revision":1,"text":"Image cache full","valid":true}
+{"event":"summary","frames":24,"invalid_placeholders":0,"placeholders":{"CACHE_FULL":2,"DECODING_FAILED":1,"TOO_LARGE":1,"UNAVAILABLE":2},"problems":1}

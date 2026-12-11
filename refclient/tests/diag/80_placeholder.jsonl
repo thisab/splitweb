@@ -1,0 +1,17 @@
+{"bytes":510,"direction":"s2c","event":"stream","schema":1}
+{"dest_fx":[0,0,6400,3200],"event":"placeholder","frame":2,"object_id":1,"offset":32,"parent_id":0,"reason":1,"reason_name":"TOO_LARGE","revision":1,"text":"Image too large","valid":true}
+{"dest_fx":[0,3840,6400,3200],"event":"placeholder","frame":3,"object_id":2,"offset":69,"parent_id":0,"reason":2,"reason_name":"CACHE_FULL","revision":1,"text":"Image cache full","valid":true}
+{"dest_fx":[0,7680,6400,3200],"event":"placeholder","frame":4,"object_id":3,"offset":106,"parent_id":0,"reason":3,"reason_name":"UNAVAILABLE","revision":1,"text":"Image unavailable","valid":true}
+{"dest_fx":[0,11520,6400,3200],"event":"placeholder","frame":5,"object_id":4,"offset":143,"parent_id":0,"reason":4,"reason_name":"DECODING_FAILED","revision":1,"text":"Image decoding failed","valid":true}
+{"dest_fx":[640,640,12800,6400],"event":"placeholder","frame":7,"object_id":6,"offset":225,"parent_id":5,"reason":2,"reason_name":"CACHE_FULL","revision":1,"text":"Image cache full","valid":true}
+{"dest_fx":[0,19200,61696,414208],"event":"placeholder","frame":8,"object_id":7,"offset":278,"parent_id":0,"reason":1,"reason_name":"TOO_LARGE","revision":1,"text":"Image too large","valid":true}
+{"dest_fx":[0,0,640,640],"event":"placeholder","frame":9,"object_id":8,"offset":315,"parent_id":0,"reason":0,"reason_name":null,"revision":1,"text":null,"valid":false}
+{"event":"problem","frame":9,"offset":315,"op":"IMAGE_PLACEHOLDER","text":"placeholder reason 0 is not defined"}
+{"dest_fx":[0,0,640,640],"event":"placeholder","frame":10,"object_id":9,"offset":352,"parent_id":0,"reason":5,"reason_name":null,"revision":1,"text":null,"valid":false}
+{"event":"problem","frame":10,"offset":352,"op":"IMAGE_PLACEHOLDER","text":"placeholder reason 5 is not defined"}
+{"dest_fx":[0,0,0,640],"event":"placeholder","frame":11,"object_id":10,"offset":389,"parent_id":0,"reason":1,"reason_name":"TOO_LARGE","revision":1,"text":"Image too large","valid":false}
+{"event":"problem","frame":11,"offset":389,"op":"IMAGE_PLACEHOLDER","text":"placeholder dest is empty"}
+{"dest_fx":[0,0,640,0],"event":"placeholder","frame":12,"object_id":11,"offset":426,"parent_id":0,"reason":1,"reason_name":"TOO_LARGE","revision":1,"text":"Image too large","valid":false}
+{"event":"problem","frame":12,"offset":426,"op":"IMAGE_PLACEHOLDER","text":"placeholder dest is empty"}
+{"event":"problem","frame":14,"offset":481,"op":"ERROR","text":"DECODE_FAILED is not sent by the server"}
+{"event":"summary","frames":14,"invalid_placeholders":4,"placeholders":{"CACHE_FULL":2,"DECODING_FAILED":1,"TOO_LARGE":2,"UNAVAILABLE":1},"problems":5}

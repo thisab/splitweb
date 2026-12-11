@@ -1,0 +1,6 @@
+{"bytes":210,"direction":"s2c","event":"stream","schema":1}
+{"dest_fx":[0,0,6400,3200],"event":"placeholder","frame":2,"object_id":1,"offset":32,"parent_id":0,"reason":1,"reason_name":"TOO_LARGE","revision":1,"text":"Image too large","valid":true}
+{"dest_fx":[0,3840,61696,414208],"event":"placeholder","frame":3,"object_id":2,"offset":69,"parent_id":0,"reason":1,"reason_name":"TOO_LARGE","revision":1,"text":"Image too large","valid":true}
+{"event":"problem","frame":6,"offset":156,"op":"REGISTER_IMAGE","text":"encoded_size 4 above max_encoded 0"}
+{"event":"problem","frame":8,"offset":192,"op":"END_DOCUMENT","text":"image budget exceeded after frame 6: U 68 > image_budget - max(R, D) = 0"}
+{"event":"summary","frames":8,"invalid_placeholders":0,"placeholders":{"CACHE_FULL":0,"DECODING_FAILED":0,"TOO_LARGE":2,"UNAVAILABLE":0},"problems":2}
