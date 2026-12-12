@@ -170,7 +170,8 @@ typedef struct sww_app {
     HDC memdc;
     HBITMAP band, band_old;
     int band_w, band_h, bpp;
-    int native565;              /* 1: the band is a 5-6-5 DIB section and 16-bit BI_BITFIELDS 5-6-5 sources drew exactly (D6.1) */
+    int native565;       /* 1: the band is a 5-6-5 DIB section and 16-bit BI_BITFIELDS 5-6-5 sources drew exactly (D6.1) */
+    int odd565;          /* 1: the odd-column stretch workaround is needed on this driver (D6.1) */
     mp_u8 *band_bits;           /* the band's pixels if it is a DIB section (D-117) */
     long band_stride;
     int mask_off;               /* test: masks not drawn (mask verify) */

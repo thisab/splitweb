@@ -268,8 +268,23 @@ int draw_init(void)
     ibmi.h.biClrUsed = 256;
     for (i = 0; i < 256; i++)
         ibmi.idx[i] = (WORD)i;
-    if (G.native565 && !native565_blit_check())
-        G.native565 = 0;
+    G.odd565 = 0;
+    if (G.native565) {
+        int why = native565_blit_check();      /* first as the driver draws it, with no workaround */
+        if (!why) {
+            log_line("drawing: 5-6-5 blit check passed without the odd-column workaround (the driver draws odd columns exactly)");
+        } else {
+            G.odd565 = 1;
+            log_line("drawing: 5-6-5 blit check without the workaround differs at case %d; trying the odd-column workaround", why);
+            why = native565_blit_check();
+            if (why) {
+                log_line("drawing: 5-6-5 blit check FAILED with the workaround (case %d): RGB565 sessions will not be offered", why);
+                G.odd565 = 0;
+                G.native565 = 0;
+            } else
+                log_line("drawing: 5-6-5 blit check passed with the odd-column workaround (2:1 and 3:1 at both column parities, with clips, one column wide, at the band edge)");
+        }
+    }
     screen = GetDC(NULL);
     pal_init(screen, G.memdc, 0);
     ReleaseDC(NULL, screen);
@@ -727,6 +742,8 @@ static int muldiv_ceil(sw_i32 a, sw_i32 b, sw_i32 c, int max)
    pixel) and the result moved one pixel left inside the band; the column right of the visible
    part, which the shifted draw overwrites, is kept, and a visible part that reaches the band's
    last column recovers that column from a draw one pixel to the left. */
+static int fix_force;                 /* test hook: apply the compensation to any 16-bit source (dibcheck) */
+
 typedef struct strq {
     int ey0, ew, eh, sx0, sw, sh;
     const sw_u8 *pix;
@@ -745,8 +762,12 @@ static void stretch_clipped(const strq *q, int dx, int cx0, int cx1, int cy0, in
     SelectClipRgn(G.memdc, NULL);
 }
 
+static WORD band_dummy;               /* where an out-of-range access lands instead of outside the DIB section */
+
 static WORD *band_px(int x, int y)
 {
+    if (x < 0 || y < 0 || x >= G.band_w || y >= G.band_h)
+        return &band_dummy;
     return (WORD *)(G.band_bits + (long)(G.band_h - 1 - y) * G.band_stride + 2L * x);
 }
 
@@ -857,7 +878,7 @@ static void blit_dib(const sw_drect *dp, const sw_drect *vp, const RECT *area, s
         q.info = info;
         q.use = use;
         t = perf_on() ? clock_now() : 0;
-        if (format == SW_PF_RGB565 && G.native565 && G.band_bits && (((int)(v.x0 - area->left)) & 1))
+        if (((format == SW_PF_RGB565 && G.odd565) || fix_force) && G.native565 && G.band_bits && (((int)(v.x0 - area->left)) & 1))
             stretch565_odd(&q, (int)ex0, &v, area);
         else
             stretch_clipped(&q, (int)ex0, (int)(v.x0 - area->left), (int)(v.x1 - area->left),
@@ -867,17 +888,19 @@ static void blit_dib(const sw_drect *dp, const sw_drect *vp, const RECT *area, s
     }
 }
 
-/* The production blit itself (blit_dib, with the odd-column compensation), checked once at start on this
-   display after native565_check: a 6 x 3 5-6-5 source drawn 2:1 at band columns of both parities, with
-   and without clips on either side, and at the band's right edge; every destination pixel must be the
-   source pixel it replicates and everything outside the visible part must keep the sentinel. A failure
-   turns RGB565 sessions off like native565_check. */
+/* The production blit itself (blit_dib), checked at start on this display after native565_check: a 6 x 3
+   5-6-5 source drawn 2:1 and 3:1 at band columns of both parities, with and without clips on either
+   side, a visible part one column wide, and against the band's right edge; every destination pixel
+   must be the source pixel it replicates and everything outside the visible part (including the
+   columns next to it) must keep the sentinel. Returns 0 when it holds, else a case number. The
+   odd-column compensation is used according to G.odd565 at the time of the call. */
 static int native565_blit_check(void)
 {
     static const int cols[6] = { 4, 5, 6, 7, -1, -2 };      /* band columns; -1 and -2: against the band's right edge */
+    static const int insets[4][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
     WORD src[18], pix[18];
     RECT area;
-    int ci, cl, cr, i, x, y, why = 0, bw = G.band_w;
+    int ci, cl, k, i, x, y, why = 0, bw = G.band_w;
     for (i = 0; i < 18; i++) {
         src[i] = (WORD)((i * 0x2A5BU + 0x1235U) & 0xFFFFU);
         if (src[i] == 0x5A5A)
@@ -891,39 +914,43 @@ static int native565_blit_check(void)
     area.right = bw;
     area.bottom = G.band_h;
     SelectClipRgn(G.memdc, NULL);
-    for (ci = 0; ci < 6 && !why; ci++)
-        for (cl = 0; cl < 2 && !why; cl++)
-            for (cr = 0; cr < 2 && !why; cr++) {
-                int bx = cols[ci] > 0 ? cols[ci] : bw - 7 - (cols[ci] == -1 ? 0 : 1);     /* the last two overhang the band */
+    for (k = 2; k <= 3 && !why; k++)
+        for (ci = 0; ci < 6 && !why; ci++)
+            for (cl = 0; cl < 5 && !why; cl++) {
+                int bx = cols[ci] > 0 ? cols[ci] : bw - 3 * k - 1 - (cols[ci] == -1 ? 0 : 1);   /* the last two overhang the band */
+                int dw = 6 * k, dh = 3 * k;
                 sw_drect d, v;
                 d.x0 = bx;
                 d.y0 = 2;
-                d.x1 = bx + 12;
-                d.y1 = 8;
+                d.x1 = bx + dw;
+                d.y1 = 2 + dh;
                 v = d;
-                v.x0 += cl;
-                v.x1 -= cr;
+                if (cl < 4) {
+                    v.x0 += insets[cl][0];
+                    v.x1 -= insets[cl][1];
+                } else {
+                    v.x0 += 3;                          /* one column wide */
+                    v.x1 = v.x0 + 1;
+                }
                 if (v.x1 > bw)
                     v.x1 = bw;
-                for (y = 0; y < 10; y++)
-                    for (x = bx - 2; x < bx + 14 && x < bw; x++)
+                if (v.x1 <= v.x0)
+                    continue;
+                for (y = 0; y < 2 + dh + 2; y++)
+                    for (x = bx - 2; x < bx + dw + 2 && x < bw; x++)
                         if (x >= 0)
                             *band_px(x, y) = 0x5A5A;
                 blit_dib(&d, &v, &area, 6, 3, SW_PF_RGB565, 16, (const sw_u8 *)pix);
                 mask_flush();
-                for (y = 0; y < 10 && !why; y++)
-                    for (x = bx - 2; x < bx + 14 && x < bw && !why; x++) {
-                        int inside = x >= v.x0 && x < v.x1 && y >= 2 && y < 8;
-                        WORD want = inside ? src[((y - 2) / 2) * 6 + (x - bx) / 2] : (WORD)0x5A5A;
+                for (y = 0; y < 2 + dh + 2 && !why; y++)
+                    for (x = bx - 2; x < bx + dw + 2 && x < bw && !why; x++) {
+                        int inside = x >= v.x0 && x < v.x1 && y >= 2 && y < 2 + dh;
+                        WORD want = inside ? src[((y - 2) / k) * 6 + (x - bx) / k] : (WORD)0x5A5A;
                         if (x >= 0 && *band_px(x, y) != want)
-                            why = 1 + ci * 4 + cl * 2 + cr;
+                            why = 1 + (k - 2) * 100 + ci * 10 + cl;
                     }
             }
-    if (why)
-        log_line("drawing: 5-6-5 blit check FAILED (case %d): RGB565 sessions will not be offered", why);
-    else
-        log_line("drawing: 5-6-5 blit check passed (2:1 at both column parities, with clips, and at the band edge)");
-    return !why;
+    return why;
 }
 
 static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area)
@@ -1291,6 +1318,7 @@ void draw_paint(HDC hdc, const RECT *rc)
 
 static WORD dc_a[DC_PITCH * DC_H], dc_b[DC_PITCH * DC_H];     /* bottom-up 5-5-5 and 5-6-5 */
 static WORD dc_ra[DC_WW * DC_WH], dc_rb[DC_WW * DC_WH];       /* the window after each draw */
+static WORD dc_rc[DC_WW * DC_WH], dc_rd[DC_WW * DC_WH];
 
 static void dc_source(void)
 {
@@ -1337,6 +1365,8 @@ static void dc_read(WORD *dst)
             dst[y * DC_WW + x] = *band_px(dc_wx + x, y);
 }
 
+static int dibedge(void);
+
 int draw_dibcheck(void)
 {
     static const int dims[][2] = {
@@ -1348,7 +1378,7 @@ int draw_dibcheck(void)
     static const int origins[] = { 40, 41 };      /* the band's pixel (0, 0) in page coordinates: even and odd */
     RECT area;
     int cdiff, di, oi, ci, wi, ai, cases = 0, bad = 0, exact_cases = 0, exact_ok = 0, in_sent = 0, out_bad = 0, nonblank = 0;
-    int same_cases = 0, lsb_cases = 0, other_cases = 0;
+    int same_cases = 0, lsb_cases = 0, other_cases = 0, fixbad = 0, edgebad = 0;
     long px = 0, differ_lsb = 0, differ_other = 0, differ_known = 0, ident = 0, stretched_px = 0, stretched_lsb = 0;
     const int ay = 24;
     if (!G.band_bits || mask_kind() != MP_565 || G.band_w < DC_WW || G.band_h < DC_WH) {
@@ -1390,13 +1420,29 @@ int draw_dibcheck(void)
                 if (v.x1 <= v.x0 || v.y1 <= v.y0)
                     continue;
                 cases++;
-                for (pass = 0; pass < 2; pass++) {
+                for (pass = 0; pass < 4; pass++) {
+                    int keep = G.odd565;
                     dc_fill(&area);
-                    if (pass == 0)
+                    if (pass == 0 || pass == 2) {
+                        fix_force = pass == 2;         /* 2: the compensation on the 5-5-5 path, which has no defect */
                         blit_dib(&d, &v, &area, DC_W, DC_H, SW_PF_RGB555, 16, (const sw_u8 *)dc_a);
-                    else
+                        fix_force = 0;
+                    } else {
+                        G.odd565 = pass == 3 ? 1 : keep;    /* 3: the compensation on, whatever the init decided */
                         blit_dib(&d, &v, &area, DC_W, DC_H, SW_PF_RGB565, 16, (const sw_u8 *)dc_b);
-                    dc_read(pass ? dc_rb : dc_ra);
+                        G.odd565 = keep;
+                    }
+                    dc_read(pass == 0 ? dc_ra : pass == 1 ? dc_rb : pass == 2 ? dc_rc : dc_rd);
+                }
+                if (memcmp(dc_rc, dc_ra, sizeof(dc_ra)) != 0) {
+                    log_line("dibcheck: case %dx%d at (%d,%d) clip %d origin %d window %d: the compensation changes the 5-5-5 result",
+                             dw, dh, offs[oi][0], offs[oi][1], ci, ax, wi);
+                    fixbad++;
+                }
+                if (memcmp(dc_rd, dc_rb, sizeof(dc_rb)) != 0) {
+                    log_line("dibcheck: case %dx%d at (%d,%d) clip %d origin %d window %d: the forced compensation changes the 5-6-5 result",
+                             dw, dh, offs[oi][0], offs[oi][1], ci, ax, wi);
+                    fixbad++;
                 }
                 cdiff = 0;
                 for (y = 0; y < DC_WH; y++)
@@ -1496,8 +1542,11 @@ int draw_dibcheck(void)
     }
     SetViewportOrgEx(G.memdc, 0, 0, NULL);
     dc_wx = 0;
-    if (differ_other || in_sent || out_bad || exact_ok != exact_cases || !nonblank)
+    edgebad = dibedge();
+    if (differ_other || in_sent || out_bad || exact_ok != exact_cases || !nonblank || fixbad || edgebad)
         bad++;
+    log_line("dibcheck: the odd-column compensation (G.odd565 = %d in production): forced on, results differ from the "
+             "uncompensated 5-5-5 path and from the production 5-6-5 path in %d case(s); edge cases failed: %d", G.odd565, fixbad, edgebad);
     log_line("dibcheck: %d cases (%d integer-ratio; band origins even and odd; windows at the band's left and right edges), "
              "%ld pixels compared over the whole window", cases, exact_cases, px);
     log_line("dibcheck: 5-5-5 via BI_RGB vs 5-6-5 via BI_BITFIELDS: cases identical %d, cases differing only in the 6-bit "
@@ -1509,6 +1558,173 @@ int draw_dibcheck(void)
     log_line("dibcheck: sentinel left inside the visible rectangle %d, changed outside it %d; integer-ratio 5-6-5 cases exact "
              "against the source words %d/%d; %d non-zero visible pixels; %ld visible pixels identical", in_sent, out_bad,
              exact_ok, exact_cases, nonblank, ident);
+    return bad;
+}
+
+/* The boundary cases of the production blit, on the whole band (D6.1): visible parts one, two, three and nine
+   columns wide at the band's left edge and at its right edge (the destination running past it), at odd and
+   even columns for both parities of the band's origin in the page, one row and twenty rows high, stretched
+   by 2, 3, 3:2 (non-integer), 2:3 (shrink, the 37 -> 25 class) and to a width past the band. After each draw the
+   whole band is scanned: outside the visible part every pixel must still be the sentinel (neighbouring columns
+   and rows, both band edges, every other row), inside none may be, the 5-5-5 result must equal the 5-5-5
+   result with the compensation forced, the 5-6-5 result must equal the 5-6-5 result with it forced, and
+   the 5-6-5 result must equal the 5-5-5 result but for the green's lowest bit (the 37 -> 25 class: its first
+   column), and for integer ratios the source words replicated. Returns the number of failed cases. */
+#define DE_MAX 4096
+static WORD de_s[4][DE_MAX];
+
+/* scans the band; the visible part (band coordinates) goes to store, anything else that is not the sentinel is
+   counted and put back; returns the count, and in *insent the visible pixels that are still the sentinel */
+static long de_scan(int vx0, int vy0, int vx1, int vy1, WORD *store, int *insent)
+{
+    long out = 0;
+    int x, y, n = 0;
+    *insent = 0;
+    mask_flush();
+    for (y = 0; y < G.band_h; y++) {
+        WORD *row = (WORD *)(G.band_bits + (long)(G.band_h - 1 - y) * G.band_stride);
+        for (x = 0; x < G.band_w; x++) {
+            int inside = x >= vx0 && x < vx1 && y >= vy0 && y < vy1;
+            if (inside) {
+                if (row[x] == DC_SENT)
+                    (*insent)++;
+                store[n++] = row[x];
+                row[x] = DC_SENT;
+            } else if (row[x] != DC_SENT) {
+                out++;
+                row[x] = DC_SENT;
+            }
+        }
+    }
+    return out;
+}
+
+static int dibedge(void)
+{
+    static const int sizes[][2] = { { 74, 58 }, { 111, 87 }, { 55, 43 }, { 25, 19 }, { 24, 19 }, { 2100, 58 } };
+    static const int widths[] = { 1, 2, 3, 9 };
+    static const int rows[][2] = { { 0, 20 }, { 7, 1 } };         /* first visible row, rows */
+    static const int origins[] = { 40, 41 };
+    int si, wi, ci, ri, ai, side, cases = 0, bad = 0, bw = G.band_w, keep = G.odd565;
+    long total_px = 0, path_diff = 0, path_total = 0, farpx = 0;
+    int ay = 24, fx, fy;
+    int ins[4];
+    long outs[4];
+    if (!G.band_bits || mask_kind() != MP_565 || bw < 64 || bw > DE_MAX || G.band_h < 40)
+        return 0;
+    for (fy = 0; fy < G.band_h; fy++)
+        for (fx = 0; fx < bw; fx++)
+            *band_px(fx, fy) = DC_SENT;
+    for (ai = 0; ai < 2; ai++)
+        for (si = 0; si < (int)(sizeof(sizes) / sizeof(sizes[0])); si++)
+            for (wi = 0; wi < (int)(sizeof(widths) / sizeof(widths[0])); wi++)
+                for (side = 0; side < 2; side++)
+                    for (ci = 0; ci < 4; ci++)
+                        for (ri = 0; ri < 2; ri++) {
+                            int ax = origins[ai], dw = sizes[si][0], dh = sizes[si][1], n = widths[wi];
+                            int c0 = side == 0 ? ci : bw - n - ci;         /* visible columns [c0, c0 + n) of the band */
+                            int vy0 = rows[ri][0], vh = rows[ri][1];
+                            int pass, x, y, cnt, fail = 0, wide = dw > 1000;
+                            int bx0, bx1, by0, by1, dx0, dy0;
+                            sw_drect d, v;
+                            RECT area;
+                            if (wide && side == 0 && ci > 0)
+                                continue;
+                            if (wide) {                            /* wider than the band: the whole row is visible */
+                                c0 = 0;
+                                n = bw;
+                            }
+                            dx0 = wide ? -7 : c0 - 5;              /* the destination, in band coordinates */
+                            dy0 = vy0 - 3;
+                            bx0 = c0 > dx0 ? c0 : dx0;             /* the visible part: the intersection */
+                            bx1 = c0 + n < dx0 + dw ? c0 + n : dx0 + dw;
+                            by0 = vy0 > dy0 ? vy0 : dy0;
+                            by1 = vy0 + vh < dy0 + dh ? vy0 + vh : dy0 + dh;
+                            if (bx1 > bw) bx1 = bw;
+                            if (bx0 < 0) bx0 = 0;
+                            if (bx1 <= bx0 || by1 <= by0 || (bx1 - bx0) * (by1 - by0) > DE_MAX)
+                                continue;
+                            area.left = ax;
+                            area.top = ay;
+                            area.right = ax + bw;
+                            area.bottom = ay + G.band_h;
+                            SetViewportOrgEx(G.memdc, -ax, -ay, NULL);
+                            d.x0 = ax + dx0;
+                            d.x1 = d.x0 + dw;
+                            d.y0 = ay + dy0;
+                            d.y1 = d.y0 + dh;
+                            v.x0 = ax + bx0;
+                            v.x1 = ax + bx1;
+                            v.y0 = ay + by0;
+                            v.y1 = ay + by1;
+                            cases++;
+                            for (pass = 0; pass < 4; pass++) {
+                                int sk = G.odd565;
+                                if (pass == 0 || pass == 2) {
+                                    fix_force = pass == 2;
+                                    blit_dib(&d, &v, &area, DC_W, DC_H, SW_PF_RGB555, 16, (const sw_u8 *)dc_a);
+                                    fix_force = 0;
+                                } else {
+                                    G.odd565 = pass == 3 ? 1 : keep;
+                                    blit_dib(&d, &v, &area, DC_W, DC_H, SW_PF_RGB565, 16, (const sw_u8 *)dc_b);
+                                    G.odd565 = sk;
+                                }
+                                outs[pass] = de_scan(bx0, by0, bx1, by1, de_s[pass], &ins[pass]);
+                                if (outs[pass] || ins[pass])
+                                    fail = 1;
+                                total_px += (long)bw * G.band_h;
+                            }
+                            n = bx1 - bx0;
+                            vh = by1 - by0;
+                            cnt = n * vh;
+                            if (memcmp(de_s[2], de_s[0], (size_t)cnt * 2) != 0 || memcmp(de_s[3], de_s[1], (size_t)cnt * 2) != 0)
+                                fail = 1;
+                            for (y = 0; y < vh; y++)
+                                for (x = 0; x < n; x++) {
+                                    WORD a5 = de_s[0][y * n + x], b6 = de_s[1][y * n + x];
+                                    int px = bx0 + x - dx0, py = by0 + y - dy0;          /* in the destination */
+                                    int sx = (int)(((2L * px + 1) * DC_W) / (2L * dw)), sy = (int)(((2L * py + 1) * DC_H) / (2L * dh));
+                                    int nearpx = 0, i, j;
+                                    path_total++;
+                                    if ((a5 ^ b6) & ~0x0020) {
+                                        path_diff++;
+                                        if (dw % DC_W == 0 && dh % DC_H == 0 && !wide)
+                                            fail = 1;                 /* integer ratios: the paths agree but for the green bit */
+                                    }
+                                    for (j = -1; j <= 1 && !nearpx; j++)
+                                        for (i = -1; i <= 1 && !nearpx; i++) {
+                                            int qx = sx + i, qy = sy + j;
+                                            if (qx >= 0 && qx < DC_W && qy >= 0 && qy < DC_H && b6 == dc_b[(DC_H - 1 - qy) * DC_PITCH + qx])
+                                                nearpx = 1;
+                                        }
+                                    if (!nearpx) {
+                                        farpx++;
+                                        fail = 1;                     /* a pixel that is none of the source pixels around its place */
+                                    }
+                                }
+                            if (!wide && dw % DC_W == 0 && dh % DC_H == 0) {
+                                int kx = dw / DC_W, ky = dh / DC_H;
+                                for (y = 0; y < vh && !fail; y++)
+                                    for (x = 0; x < n && !fail; x++) {
+                                        int sx = (bx0 + x - dx0) / kx, sy = (by0 + y - dy0) / ky;
+                                        if (de_s[1][y * n + x] != dc_b[(DC_H - 1 - sy) * DC_PITCH + sx])
+                                            fail = 1;
+                                    }
+                            }
+                            if (fail) {
+                                bad++;
+                                log_line("dibcheck: edge case %dx%d, visible columns %d..%d rows %d..%d, origin %d: failed "
+                                         "(outside changed %ld/%ld/%ld/%ld, sentinel inside %d/%d/%d/%d)", dw, dh, bx0, bx1 - 1, by0,
+                                         by1 - 1, ax, outs[0], outs[1], outs[2], outs[3], ins[0], ins[1], ins[2], ins[3]);
+                            }
+                        }
+    G.odd565 = keep;
+    SetViewportOrgEx(G.memdc, 0, 0, NULL);
+    log_line("dibcheck: %d edge cases (visible parts 1-9 columns wide at both band edges, both origin parities, 1 and 20 rows, "
+             "stretched 2:1, 3:1, 3:2, 2:3 and past the band's width), the whole band scanned after each of 4 draws "
+             "(%ld pixels); failed: %d", cases, total_px, bad);
+    log_line("dibcheck: edge cases, visible pixels %ld: the 5-6-5 and 5-5-5 paths differ beyond the green's lowest bit in %ld "
+             "(non-integer ratios only), pixels that are none of the source pixels around their place: %ld", path_total, path_diff, farpx);
     return bad;
 }
 

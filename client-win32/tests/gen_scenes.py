@@ -46,7 +46,7 @@ RED, GREEN, BLUE = (255, 0, 0), (0, 255, 0), (0, 0, 255)
 YELLOW, CYAN, MAGENTA = (255, 255, 0), (0, 255, 255), (255, 0, 255)
 GRAY = (128, 128, 128)
 PLACEHOLDER = (192, 192, 192)
-FMT = {"pal8": 1, "rgb555": 2, "rgb888": 4}
+FMT = {"pal8": 1, "rgb555": 2, "rgb565": 3, "rgb888": 4}
 PAL = standin_palette()
 
 
@@ -108,7 +108,7 @@ class Stream:
 
     def image(self, w, h, pixel, codec=IMG.RAW):
         """REGISTER_IMAGE and IMAGE_DATA frames; pixel(x, y) -> (r, g, b); RAW or DEFLATE."""
-        bpp = {1: 8, 2: 16, 4: 24}[self.fmt]
+        bpp = {1: 8, 2: 16, 3: 16, 4: 24}[self.fmt]
         stride = (w * bpp + 31) // 32 * 4
         rows = []
         for y in range(h):
@@ -119,6 +119,8 @@ class Stream:
                     row.append(PAL.index((r, g, b)))
                 elif self.fmt == 2:
                     row += struct.pack("<H", (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3))
+                elif self.fmt == 3:
+                    row += struct.pack("<H", (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3))
                 else:
                     row += bytes((b, g, r))
             row += bytes(stride - len(row))
@@ -773,12 +775,13 @@ def scene_masks(s=None):
 JPEG_FILE = ROOT / "libsplitweb" / "tests" / "jpeg" / "j420_q85_64x48.jpg"   # C2d fixture
 
 
-def scene_codecs(shots, s=None):
+def scene_codecs(shots, s=None, fmt="rgb555", tag="K"):
     """S11: the image codecs and placeholders of protocol 0.4 (C2f): DEFLATE images 1:1,
     stretched and clipped, a JPEG, DEFLATE masks of both depths, the four IMAGE_PLACEHOLDER
     reasons (one tall, its text repeated down the area), and a DRAW_IMAGE of an image never
     sent ("Image unavailable"). Placeholder fill 192, border 128 (9.10.2)."""
-    s = s or Stream(features=(2, 3, 9, 10, 11, 12))
+    s = s or Stream(fmt, features=(2, 3, 9, 10, 11, 12))
+    suffix = "" if fmt == "rgb555" else "-" + fmt
     q = quadrants(64, 48)
     iid, frames = s.image(64, 48, q, IMG.DEFLATE)
     jid, jframes = s.jpeg(64, 48, JPEG_FILE.read_bytes())
@@ -799,7 +802,7 @@ def scene_codecs(shots, s=None):
         draw(999, 60, 300, 100, 40),                                 # never registered
         placeholder(620, 20, 150, 900, 2),                           # tall: text every 256 px
     ]
-    s.document(800, 1000, objs, title=b"codecs", url=b"http://scene.invalid/codecs")
+    s.document(800, 1000, objs, title=b"codecs", url=b"http://scene.invalid/codecs" + suffix.encode())
 
     def quad(x, y, w, h):
         return [P_px(x + w // 4, y + h // 4, RED), P_px(x + 3 * w // 4, y + h // 4, GREEN),
@@ -817,12 +820,12 @@ def scene_codecs(shots, s=None):
     probes += ph(60, 300, 100, 40) + [P_px(622, 22, PLACEHOLDER)]
     probes += [P_ink(20, 200, 140, 260, PLACEHOLDER, 20), P_ink(60, 300, 160, 340, PLACEHOLDER, 20),
                P_ink(620, 20 + 4, 770, 20 + 40, PLACEHOLDER, 20)]
-    shots.add("IK0", probes)
+    shots.add("I" + tag + "0", probes)
     # scrolled by 300: the tall placeholder's label at document row 20 + 8 + 256
-    shots.add("IK1", [P_ink(620, 20 + 4 + 256 - 300, 770, 20 + 40 + 256 - 300, PLACEHOLDER, 20),
+    shots.add("I" + tag + "1", [P_ink(620, 20 + 4 + 256 - 300, 770, 20 + 40 + 256 - 300, PLACEHOLDER, 20),
                       P_px(622, 100, PLACEHOLDER)])
-    script = ["go http://scene.invalid/codecs", "shot IK0.BMP", "compare", "imgstat codecs",
-              "scroll 300", "shot IK1.BMP", "compare", "scroll 0", "paint 5", "imgstat repaint"]
+    script = ["go http://scene.invalid/codecs" + suffix, f"shot I{tag}0.BMP", "compare", "imgstat codecs",
+              "scroll 300", f"shot I{tag}1.BMP", "compare", "scroll 0", "paint 5", "imgstat repaint"]
     return s.out, script
 
 
@@ -874,7 +877,8 @@ def main():
     d, sc_t = scene_text(shots)
     add("http://scene.invalid/text", "S02.BIN", d)
     sc_i = []
-    for fmt, tag, name in (("rgb555", "A", "S03.BIN"), ("pal8", "B", "S04.BIN"), ("rgb888", "C", "S05.BIN")):
+    for fmt, tag, name in (("rgb555", "A", "S03.BIN"), ("pal8", "B", "S04.BIN"), ("rgb888", "C", "S05.BIN"),
+                           ("rgb565", "D", "S12.BIN")):
         d, sc = scene_images(shots, fmt, tag)
         add(f"http://scene.invalid/images-{fmt}", name, d, fmt)
         sc_i += sc
@@ -887,6 +891,9 @@ def main():
     add("http://scene.invalid/masks", "S10.BIN", scene_masks(), features="2,3,9,10")
     d, sc_k = scene_codecs(shots)
     add("http://scene.invalid/codecs", "S11.BIN", d, features="2,3,9,10,11,12",
+        allow=("image 999 is not registered",))
+    d, sc_k565 = scene_codecs(shots, fmt="rgb565", tag="L")
+    add("http://scene.invalid/codecs-rgb565", "S13.BIN", d, "rgb565", features="2,3,9,10,11,12",
         allow=("image 999 is not registered",))
 
     # the workloads (D-072), at protocol 0.4: the image budget the server assumes is
@@ -912,7 +919,7 @@ def main():
     # the window even where the display cannot be read back
     sc_p = ["go http://scene.invalid/page", "compare", "scrollby 37", "compare", "scrollby 300",
             "compare", "pan 160", "compare", "pan 0"]
-    scripts["T1.TXT"] = (common + ["shadow"] + sc_r + sc_t + sc_i + sc_l + sc_h + sc_p + sc_k
+    scripts["T1.TXT"] = (common + ["shadow"] + sc_r + sc_t + sc_i + sc_l + sc_h + sc_p + sc_k + sc_k565
                          + ["go http://scene.invalid/broken", "expect ok", "next", "expect fatal",
                             "shot B0.BMP", "mem scenes", "cycle 20 http://scene.invalid/images-rgb555",
                             "quit"])
@@ -982,6 +989,7 @@ def main():
         "go http://scene.invalid/images-rgb555", "compare",
         "go http://scene.invalid/images-pal8", "compare",
         "go http://scene.invalid/images-rgb888", "compare",
+        "go http://scene.invalid/images-rgb565", "compare",
         "go http://scene.invalid/layers", "compare", "scroll 480", "compare", "scroll 0",
         "go http://scene.invalid/page", "compare", "scrollby 300", "compare", "pan 160", "compare", "pan 0",
         "go http://scene.invalid/codecs", "compare", "imgstat codecs", "scroll 300", "compare", "scroll 0",
@@ -996,7 +1004,7 @@ def main():
     # drawn as RGB555 through BI_RGB and as RGB565 through BI_BITFIELDS into the band and read back
     # from the band's bits (dibcheck), and the driver's stretch geometry and colour mapping (dibmap,
     # report only). Both report "skipped" on a display whose band is not a 5-6-5 DIB section.
-    scripts["TB.TXT"] = ["timeout 120", "info", "dibcheck", "dibmap", "mem end", "quit"]
+    scripts["TB.TXT"] = ["timeout 400", "info", "dibcheck", "dibmap", "mem end", "quit"]
     # TM: coverage masks (D-117), in-memory checks only (no screenshots): each
     # visible mask against the same paint without masks, band by band, at
     # several scroll positions; the synthetic self-test; drawing time with and

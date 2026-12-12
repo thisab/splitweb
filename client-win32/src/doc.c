@@ -209,7 +209,7 @@ static void caps_compute(int net)
         c->pal8 = 1;
         c->format = SW_PF_PAL8;
         c->formats = (sw_u16)(SW_FORMAT_BIT(SW_PF_PAL8) | SW_FORMAT_BIT(SW_PF_RGB555)
-                              | SW_FORMAT_BIT(SW_PF_RGB888));
+                              | SW_FORMAT_BIT(SW_PF_RGB565) | SW_FORMAT_BIT(SW_PF_RGB888));
         c->features = net_offered_features(1);
         draw_declare_palette(c->rgb, 0);   /* fixtures are generated for the stand-in */
     }
