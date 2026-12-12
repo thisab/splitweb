@@ -2854,6 +2854,11 @@ deterministic replay of the policy's own output. Full report: `docs/d/D6.2-ADAPT
 | Same, RGB565 | 105 → 102 ms |
 | Failing the floor / protected image | +62 ms / +4–5 ms |
 | Throughput, 1/2/4 threads | RGB565 8.9/15.7/18.8 images/s; PAL8 1.1/1.6/2.0 |
+| Review: SSIM non-monotonicity, 64 corpus images | ×2 scores above ×1.5 for 15 (by ≤ 0.016); 0 violations among ×2/×3/×4 and ×1.5 vs ×3 |
+| Review: banded SSIM extra peak memory (whole image) | 2.8 / 4.6 / 8.7 MiB at 0.6 / 1.9 / 6 Mpx; 79–96 ms/Mpx |
+| Review: gallery, 17 failing 800×600 photographs, `balanced` | 34 SSIM runs (was 68), analysis 1.28 s (was 2.5), `resolve` 2.59 s (was 3.84; `off` 1.10) |
+| Review: same, passing photographs | `balanced` 17 runs, `resolve` 1.52 s (`off` 1.28); `speed` 34 runs, 1.67 s |
+| Review: grey gate (128 levels for exact grey) | 1 decision changed in 252 (a 254-level grey photograph); grey protected controls all fail the ratio test |
 
 ### P233 (`[hw]`), median of 2 runs, 32 jobs `RESULT: ok`, CRCs equal, 0 heap/GDI live
 
@@ -2867,3 +2872,15 @@ deterministic replay of the policy's own output. Full report: `docs/d/D6.2-ADAPT
 | 16 bpp RGB555 fallback | page 14 `off` → `balanced` | 730 → 738 | 124 → **244** | 1 422 773 → 713 940 |
 
 Limits: two photograph pages and a control page; 2 runs per cell; one driver per depth.
+
+### P233 review run (`[hw]`): PAL8 on a 16 bpp display, median of 2, 8 jobs `RESULT: ok`, CRCs equal
+
+Client option `-m 2` (2 MiB profile) at 1024×768 16 bpp 5-6-5; `PAL8` negotiated with the stand-in palette;
+streams built for the profile's limits. Matched control: same profile and images, mode differs.
+
+| Cell | First paint ms | Decode ms | GDI per repaint ms | Cached repaint ms | Heap B | Encoded B |
+|---|---:|---:|---:|---:|---:|---:|
+| page 12 `availability` → `balanced` | 712 → 635 | 212 → 62 | 86 → 265 | 134 → **288** | 1 004 767 → 394 864 | 323 476 → 189 077 |
+| page 14 `availability` → `balanced` | 674 → 642 | 232 → 154 | 89 → 181 | 127 → **204** | 874 506 → 418 959 | 199 651 → 92 176 |
+
+Result: the RGB555-fallback pattern; `auto` uses availability for `PAL8` (D-162).

@@ -6232,3 +6232,41 @@ fallback: repaint +97…+130 %. 32 jobs, all `RESULT: ok`, CRCs equal.
 **Limits.** One machine, one driver per depth, Windows 98 only; two workload pages and a no-photograph control;
 Windows 95, 15/24/32 bpp, the 486 and low-memory profiles are unvalidated. The availability fit predicts
 against an empty client. Details: `docs/d/D6.2-ADAPTIVE-RESIZING.md`.
+
+*Amended by D-162: `auto` is `balanced` only for `RGB565`; a pass at one factor is no longer inferred
+from another; exactly-grey images need 128 grey levels instead of 256 colours.*
+
+## D-162 · 2026-12-12 · D6.2 review: per-factor fidelity, C2 accounting, grey-level gate, `auto` availability for PAL8
+
+**Decision.**
+- **`auto`.** `balanced` for `RGB565` only; `availability` for `PAL8`, `RGB555` and `RGB888`. Operators
+  whose `PAL8` clients run 8 bpp displays may pass `--image-resize balanced`.
+- **Fidelity.** Each factor used has its own SSIM_y measurement. A failure at ×2 or above implies failure at
+  larger factors; nothing else is inferred. The largest acceptable factor is searched upward from ×2;
+  ×1.5 is measured only if ×2 fails.
+- **Availability.** A conditionally admitted box counts towards C2 at the smallest factor that admits it
+  and is never sent smaller than that. An image that cannot be reduced keeps its placeholder without
+  stopping the fit of the others. Candidates replaced by a reduced form are unpinned from the page.
+- **Grey.** An image whose every pixel is exactly grey passes the colour test with 128 distinct levels;
+  the ratio and flat-colour tests, exact-grey detection and the JPEG grey path are unchanged.
+- **Kept.** The fit's empty-client prediction (the planner enforces limits at send time; a cache-aware fit
+  is D7 work), the constant budgets, the 0.80 floor, the banded NumPy SSIM.
+
+**Alternatives.** Keep `balanced` for `PAL8` (rejected: on a 16 bpp display with the 2 MiB profile the
+cached repaint rose 61–114 % for a 5–11 % shorter first paint, and the server cannot tell this from an
+8 bpp display); a new client option or capability to report the display (rejected: frozen protocol, a
+production feature for an experiment); keep monotone inference (rejected: 15 of 64 corpus images score
+higher at ×2 than at ×1.5, so passes would be wrongly inferred); infer nothing (rejected: no violation was
+found from ×2 upwards, and the inference saves measurements on later questions); a lower grey threshold or
+a tolerance-based grey test (rejected: no evidence below 153 levels; tolerance would weaken protection).
+
+**Rationale.** [P233, 1024×768 16 bpp, `-m 2`, PAL8 negotiated] page 12: repaint 134 → 288 ms, first
+paint 712 → 635 ms; page 14: 127 → 204 ms, 674 → 642 ms; 8 jobs, all `RESULT: ok`, CRCs equal. [host]
+captured pages unchanged in output; `speed` SSIM runs 38 → 42; a gallery of failing photographs 68 → 34
+SSIM runs and `resolve` 3.84 → 2.59 s; the grey gate changes one decision in 252 (a real 254-level grey
+photograph); all grey protected controls fail the ratio test. The C2, fit and pinning corrections are
+covered by tests that fail on the previous code.
+
+**Limits.** The high-colour PAL8 run is a 64 MiB P233 using the 2 MiB profile, not a 16 MiB machine; the
+grey threshold rests on one real and 64 synthetic photographs. Details: `docs/d/D6.2-ADAPTIVE-RESIZING.md`
+§11.2 and §14.
