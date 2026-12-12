@@ -377,6 +377,12 @@ static int may_retry(const sw_session *s, const sw_image *im)
 }
 
 /* Step 3 for one image: fit, copy, decode (IMAGES.md 5; plan 4.4). */
+static sw_u32 store_clk(const sw_session *s, sw_decode_phase *ph)
+{
+    ph->clock_calls++;
+    return s->prm.decode_clock(s->prm.decode_clock_user);
+}
+
 static void decode_one(sw_session *s, sw_image *im)
 {
     sw_wide dc = dcost(im);
@@ -386,6 +392,9 @@ static void decode_one(sw_session *s, sw_image *im)
     sw_mem w;
     sw_decode_req q;
     sw_decode_result res;
+    sw_decode_phase ph;
+    int timed = s->prm.decode_clock != 0;
+    sw_u32 t0 = 0, t1 = 0;
     if ((im->sflags & SF_MEMFAIL) && !may_retry(s, im)) {
         s->stats.skipped++;
         return;
@@ -415,14 +424,22 @@ static void decode_one(sw_session *s, sw_image *im)
         return;
     }
     /* 3d: charge L, then the copy */
+    memset(&ph, 0, sizeof(ph));
     sw_img_info(im, &info);
     s->l1_used += dc.lo;
     if (s->prm.copy.decoding)
         s->prm.copy.decoding(s->prm.copy.user, &info);
+    if (timed)
+        t0 = store_clk(s, &ph);
     im->copy = s->prm.copy.create(s->prm.copy.user, &s->alloc, &info);
+    if (timed)
+        ph.t_copy = store_clk(s, &ph) - t0;
     if (!im->copy) {
         s->l1_used -= dc.lo;
         mem_failed_ex(s, im, under_soft_cap(s));
+        ph.status = SW_DEC_NOMEM;
+        if (s->prm.decode_done)
+            s->prm.decode_done(s->prm.decode_done_user, &info, &ph);
         return;
     }
     /* 3e: decode into the copy's rows, with a workspace capped at W_max */
@@ -442,23 +459,51 @@ static void decode_one(sw_session *s, sw_image *im)
     q.ws = &w;
     q.simd = s->prm.simd;
     q.jpeg_opts = s->prm.jpeg_opts;
+    q.clock = s->prm.decode_clock;
+    q.clock_user = s->prm.decode_clock_user;
     if (info.format == SW_PF_PAL8) {
         q.palette = s->palette_rgb;
         q.palette_n = s->prm.palette;
         q.check_pal8 = (sw_u8)(info.codec == SW_CODEC_DEFLATE);   /* D-133 I1 */
         if (info.codec == SW_CODEC_JPEG && s->palette_rgb) {
-            if (!sw_pal8_map_prepare(&s->pal8_map, &s->alloc, s->palette_rgb,
-                                     s->prm.palette, s->prm.pal8_mode)) {
+            int ok;
+            if (timed)
+                t0 = store_clk(s, &ph);
+            ok = sw_pal8_map_prepare(&s->pal8_map, &s->alloc, s->palette_rgb,
+                                     s->prm.palette, s->prm.pal8_mode);
+            if (timed)
+                ph.t_lut = store_clk(s, &ph) - t0;
+            if (!ok) {
                 s->stats.decodes++;
                 copy_free(s, im);
                 mem_failed_ex(s, im, under_soft_cap(s));
+                ph.status = SW_DEC_NOMEM;
+                if (s->prm.decode_done)
+                    s->prm.decode_done(s->prm.decode_done_user, &info, &ph);
                 return;
             }
             q.pal8_map = &s->pal8_map;
         }
     }
     s->stats.decodes++;
+    if (timed)
+        t0 = store_clk(s, &ph);
     sw_image_decode(&q, &res);
+    if (timed) {
+        t1 = store_clk(s, &ph);
+        ph.t_codec = t1 - t0;
+    }
+    ph.t_setup = res.t_setup;
+    ph.t_scan = res.t_scan;
+    ph.t_conv = res.t_conv;
+    ph.t_scan_max = res.t_scan_max;
+    ph.t_conv_max = res.t_conv_max;
+    ph.scan_max_y = res.scan_max_y;
+    ph.conv_max_y = res.conv_max_y;
+    ph.pal8_new = res.pal8_new;
+    ph.simd_calls = res.simd_calls;
+    ph.clock_calls += res.clock_calls;
+    ph.status = res.status;
     if (w.live != 0 || w.blocks != 0)
         s->misuse++;                       /* the adapter left workspace: M5 */
     if (w.peak > s->stats.ws_peak)
@@ -471,6 +516,9 @@ static void decode_one(sw_session *s, sw_image *im)
     if (res.status == SW_DEC_OK) {
         im->sflags &= (sw_u16)~(SF_MEMFAIL | SF_SOFTFAIL);
         pin(s, im);                        /* not on the LRU list yet */
+        ph.ok = 1;
+        if (s->prm.decode_done)
+            s->prm.decode_done(s->prm.decode_done_user, &info, &ph);
         return;
     }
     copy_free(s, im);                      /* the partial copy, at once */
@@ -481,6 +529,8 @@ static void decode_one(sw_session *s, sw_image *im)
             s->misuse++;                   /* PARAM or UNSUPPORTED: internal (E6) */
         data_failed(s, im, res.status == SW_DEC_FAILED ? res.reason : SW_DR_NONE);
     }
+    if (s->prm.decode_done)
+        s->prm.decode_done(s->prm.decode_done_user, &info, &ph);
 }
 
 void sw_paint_prepare(sw_session *s)

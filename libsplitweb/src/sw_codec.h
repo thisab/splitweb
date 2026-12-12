@@ -36,6 +36,7 @@ typedef struct sw_conv {
     sw_u8 *table;             /* writable table when filled != NULL */
     sw_u8 *filled;            /* 4 096-byte bitset when lazy, else NULL */
     sw_u8 *ws_buf;            /* temporary workspace allocation, or NULL */
+    sw_u32 pal8_new;          /* new lazy LUT entries filled during this decode */
 } sw_conv;
 
 #ifndef SW_NO_CODECS

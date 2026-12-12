@@ -359,8 +359,10 @@ int test_dl_fail_due(unsigned long written, unsigned long n);
 int test_dl_cancel_due(unsigned long written);
 LONGLONG clock_now(void);
 unsigned long clock_us(LONGLONG since);   /* microseconds since a clock_now() */
+sw_u32 clock_ticks(void);
+unsigned long clock_ticks_to_us(sw_u32 ticks);
 
-/* perf.c: D1 instrumentation, active only with the log open */
+/* perf.c: D1/D5.3 instrumentation, active only with the log open */
 void perf_start(int on);
 int perf_on(void);
 LONGLONG perf_msg_begin(void);
@@ -370,6 +372,12 @@ void perf_rx_read(LONGLONG t, long n);
 void perf_rx_slice(LONGLONG t);
 void perf_decode_begin(const sw_image_info *info);
 void perf_decode_end(void);
+sw_u32 perf_clock_fn(void *user);
+void perf_decode_phase_done(void *user, const sw_image_info *info, const sw_decode_phase *ph);
+void perf_gdi_dib(unsigned long us, int stretched);
+void perf_gdi_blit(unsigned long us);
+void perf_scroll_swex(unsigned long us);
+void perf_scroll_op(unsigned long us);
 void perf_paint_begin(void);
 void perf_paint_end(void);
 void perf_input_done(void);

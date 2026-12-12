@@ -1314,6 +1314,72 @@ static void test_sha256(void)
     }
 }
 
+static sw_u32 fake_clock_tick(void *user)
+{
+    sw_u32 *t = (sw_u32 *)user;
+    *t += 10;
+    return *t;
+}
+
+/* D5.3 diagnostic instrumentation: PAL8 miss count and optional phase clock. */
+static void test_decode_phase_inst(void)
+{
+    const jpeg_case *c = jfind("j420_q50_64x48");
+    sw_u8 pal[256 * 3];
+    sw_pal8_map map;
+    sw_testalloc ta;
+    sw_allocator base;
+    sw_mem w;
+    sw_image_info in;
+    codec_case cc;
+    dest d;
+    reader rr;
+    sw_decode_req q;
+    sw_decode_result r1, r2;
+    sw_u32 clk = 100;
+    CHECK(c != 0, "phase inst: fixture exists");
+    if (!c)
+        return;
+    make_palette(pal, 256, 42);
+    sw_testalloc_init(&ta, &base);
+    sw_mem_init(&w, &base, 0, 1, 0);
+    sw_pal8_map_init(&map);
+    CHECK(sw_pal8_map_prepare(&map, &base, pal, 256, SW_PAL8_MAP_LAZY), "phase inst: lazy map");
+    memset(&cc, 0, sizeof(cc));
+    cc.width = c->width;
+    cc.height = c->height;
+    cc.format = SW_PF_PAL8;
+    cc.size = c->size;
+    info_of(&cc, &in, SW_CODEC_JPEG);
+    CHECK(dest_open(&d, in.stride, in.height, 1), "phase inst: dest");
+    rr.p = c->data;
+    rr.n = (sw_u32)c->size;
+    rr.mode = RD_WHOLE;
+    rr.seed = 1;
+    memset(&q, 0, sizeof(q));
+    q.info = &in;
+    q.read = rd;
+    q.read_user = &rr;
+    q.row = row;
+    q.row_user = &d;
+    q.ws = &w;
+    q.palette = pal;
+    q.palette_n = 256;
+    q.pal8_map = &map;
+    CHECK(sw_image_decode(&q, &r1) == SW_DEC_OK, "phase inst: cold decode");
+    CHECK(r1.pal8_new > 0 && r1.clock_calls == 0 && r1.t_setup == 0 && r1.t_scan == 0 && r1.t_conv == 0,
+          "phase inst: cold pal8_new > 0 and no clock calls when clock is NULL");
+    q.clock = fake_clock_tick;
+    q.clock_user = &clk;
+    CHECK(sw_image_decode(&q, &r2) == SW_DEC_OK, "phase inst: warm decode with clock");
+    CHECK(r2.pal8_new == 0 && r2.clock_calls == (sw_u32)in.height * 2 + 3
+          && r2.t_setup > 0 && r2.t_scan > 0 && r2.t_conv > 0,
+          "phase inst: warm pal8_new == 0 and phase ticks populated");
+    free(d.buf);
+    sw_pal8_map_free(&map, &base);
+    CHECK(w.live == 0 && ta.live == 0, "phase inst: clean memory");
+}
+
 void test_codec(codec_check_fn check)
 {
     unsigned long points = 0;
@@ -1332,6 +1398,7 @@ void test_codec(codec_check_fn check)
         test_conversion();
         test_jsimd();
         test_jpeg_opts();
+        test_decode_phase_inst();
         test_jpeg_cases(&emax, &jpeak);
         test_jpeg_colour_rules();
         test_jpeg_memory(&jpoints);

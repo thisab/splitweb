@@ -1216,6 +1216,28 @@ int sw_pal8_is_standin(const sw_u8 *palette, sw_u16 palette_n);
 #define SW_SIMD_CAP_COUNT 4U
 unsigned sw_simd_caps(void);
 
+typedef sw_u32 (*sw_clock_fn)(void *user);
+
+/* Phase-level timing and PAL8 miss instrumentation (D5.3; diagnostic only).
+ * All durations are raw clock ticks from sw_clock_fn (0 when no clock is set). */
+typedef struct sw_decode_phase {
+    sw_u32 t_copy;            /* copy.create (allocation) */
+    sw_u32 t_lut;             /* sw_pal8_map_prepare */
+    sw_u32 t_codec;           /* sw_image_decode */
+    sw_u32 t_setup;           /* JPEG header, start_decompress, finish_decompress */
+    sw_u32 t_scan;            /* JPEG scanlines (IDCT, upsampling, YCbCr->RGB) */
+    sw_u32 t_conv;            /* JPEG sw_conv_row (RGB->PAL8/RGB555 + row writes) */
+    sw_u32 t_scan_max;        /* slowest single scanline */
+    sw_u32 t_conv_max;        /* slowest single row conversion */
+    sw_u16 scan_max_y;
+    sw_u16 conv_max_y;
+    sw_u32 pal8_new;          /* new PAL8 LUT entries filled during this decode */
+    sw_u32 simd_calls;        /* MMX routine calls during this decode */
+    sw_u32 clock_calls;       /* clock callbacks taken across decode_one */
+    sw_u8 status;             /* SW_DEC_* */
+    sw_u8 ok;                 /* 1 iff decoded copy was produced */
+} sw_decode_phase;
+
 typedef struct sw_decode_req {
     const sw_image_info *info;
     sw_read_fn read;
@@ -1229,6 +1251,8 @@ typedef struct sw_decode_req {
     sw_pal8_map *pal8_map;    /* optional prepared persistent PAL8 map (D2); NULL: workspace */
     sw_u8 simd;               /* SW_SIMD_AUTO (0) or SW_SIMD_OFF */
     sw_u8 jpeg_opts;          /* JPEG decoder settings, SW_JPEG_* bits (D5); 0: the default */
+    sw_clock_fn clock;        /* optional phase clock (D5.3); NULL: zero clock calls */
+    void *clock_user;
 } sw_decode_req;
 
 typedef struct sw_decode_result {
@@ -1240,6 +1264,15 @@ typedef struct sw_decode_result {
     sw_u8 simd;               /* JPEG: 1 when the MMX routines were enabled for the decode */
     sw_u32 simd_calls;        /* JPEG: calls into the MMX routines during the decode (0: none ran) */
     sw_u16 simd_routines;     /* JPEG: SW_SIMD_R_* bits of the MMX routines that ran (diagnostic) */
+    sw_u32 pal8_new;          /* JPEG PAL8: new lazy LUT entries filled during this decode */
+    sw_u32 t_setup;           /* JPEG: raw clock ticks outside scanline loop */
+    sw_u32 t_scan;            /* JPEG: raw clock ticks in jpeg_read_scanlines */
+    sw_u32 t_conv;            /* JPEG: raw clock ticks in sw_conv_row */
+    sw_u32 t_scan_max;        /* JPEG: slowest single scanline (ticks) */
+    sw_u32 t_conv_max;        /* JPEG: slowest single row conversion (ticks) */
+    sw_u16 scan_max_y;
+    sw_u16 conv_max_y;
+    sw_u32 clock_calls;       /* clock callbacks taken inside decoder */
 } sw_decode_result;
 
 /* The MMX routines (sw_decode_result.simd_routines, diagnostic builds only; D5): which of
@@ -1497,6 +1530,10 @@ typedef struct sw_session_params {
     sw_u8 pal8_mode;          /* SW_PAL8_MAP_* (default 0: SW_PAL8_MAP_AUTO) */
     sw_u8 simd;               /* JPEG decodes: SW_SIMD_AUTO (default 0) or SW_SIMD_OFF */
     sw_u8 jpeg_opts;          /* JPEG decodes: SW_JPEG_* bitmask (default 0: accurate IDCT, fancy upsampling) */
+    sw_clock_fn decode_clock; /* optional phase clock for store decodes (D5.3) */
+    void *decode_clock_user;
+    void (*decode_done)(void *user, const sw_image_info *info, const sw_decode_phase *ph);
+    void *decode_done_user;
 } sw_session_params;
 
 #define SW_REFUSED_SLOTS 16

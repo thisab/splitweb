@@ -280,7 +280,12 @@ static void move_window(int dx, int dy, sw_i32 old_sy)
             span_add(sw_sat_add(top, on), sw_sat_add(bottom, on), &lo2, &hi2);
         }
     }
-    ScrollWindowEx(G.view, dx, dy, NULL, NULL, NULL, NULL, SW_INVALIDATE);
+    {
+        LONGLONG t = perf_on() ? clock_now() : 0;
+        ScrollWindowEx(G.view, dx, dy, NULL, NULL, NULL, NULL, SW_INVALIDATE);
+        if (t)
+            perf_scroll_swex(clock_us(t));
+    }
     if (G.shadow_dc)
         test_mirror_scroll(dx, dy);
     invalidate_rows(lo1, hi1);
@@ -315,6 +320,8 @@ static void moved(sw_i32 old_sx, sw_i32 old_sy)
 
 void view_scroll_to(sw_i32 y, int update)
 {
+    LONGLONG t = perf_on() ? clock_now() : 0;
+    int did = 0;
     if (y > max_y())
         y = max_y();
     if (y < 0)
@@ -325,9 +332,12 @@ void view_scroll_to(sw_i32 y, int update)
         bars();
         moved(G.sx, old);
         view_refresh_hover();
+        did = 1;
     }
     if (update)
         UpdateWindow(G.view);
+    if (t && (did || update))
+        perf_scroll_op(clock_us(t));
 }
 
 /* Places the document shown at (x, y) device pixels, clamped to it (an INITIAL
@@ -346,6 +356,8 @@ void view_place(sw_i32 x, sw_i32 y)
 
 void view_pan_to(sw_i32 x, int update)
 {
+    LONGLONG t = perf_on() ? clock_now() : 0;
+    int did = 0;
     if (x > max_x())
         x = max_x();
     if (x < 0)
@@ -356,9 +368,12 @@ void view_pan_to(sw_i32 x, int update)
         bars();
         moved(old, G.sy);
         view_refresh_hover();
+        did = 1;
     }
     if (update)
         UpdateWindow(G.view);
+    if (t && (did || update))
+        perf_scroll_op(clock_us(t));
 }
 
 int view_hit(int c, int r, sw_hit *hit)

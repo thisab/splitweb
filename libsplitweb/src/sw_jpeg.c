@@ -42,6 +42,9 @@ typedef struct jctx {
     sw_u32 simd_calls;        /* calls into them (sw_jsimd_count) */
     sw_u16 simd_routines;     /* SW_SIMD_R_* bits of the routines that ran */
     sw_u8 reason;
+    sw_u32 t_setup, t_scan, t_conv, t_scan_max, t_conv_max;
+    sw_u16 scan_max_y, conv_max_y;
+    sw_u32 clock_calls;
 } jctx;
 
 #define CTX(e) ((jctx *)((char *)(e) - offsetof(jctx, err)))
@@ -205,13 +208,22 @@ static void stop(jctx *c, sw_u8 outcome, sw_u8 reason)
     c->reason = reason;
 }
 
+static sw_u32 j_clk(jctx *c)
+{
+    c->clock_calls++;
+    return c->q->clock(c->q->clock_user);
+}
+
 /* Runs inside guarded(): may leave through longjmp at any libjpeg call. */
 static void decode_all(jctx *c)
 {
     struct jpeg_decompress_struct *ci = &c->ci;
     const sw_image_info *in = c->q->info;
-    int m;
+    int m, timed = c->q->clock != 0;
     sw_u16 y;
+    sw_u32 t0 = 0, t_prev = 0, t_s = 0;
+    if (timed)
+        t0 = j_clk(c);
     jpeg_create_decompress(ci);
     c->simd = (sw_u8)sw_jsimd_select(ci, c->q->simd);
     ci->src = &c->src;
@@ -244,15 +256,41 @@ static void decode_all(jctx *c)
         stop(c, SW_DEC_NOMEM, SW_DR_MEMORY);
         return;
     }
+    if (timed) {
+        t_prev = j_clk(c);
+        c->t_setup = t_prev - t0;
+    }
     for (y = 0; y < in->height; y++) {
         JSAMPROW rp = (JSAMPROW)c->rgb;
         if (jpeg_read_scanlines(ci, &rp, 1) != 1) {
             stop(c, SW_DEC_FAILED, SW_DR_GEOMETRY);
             return;
         }
+        if (timed) {
+            sw_u32 ds;
+            t_s = j_clk(c);
+            ds = t_s - t_prev;
+            c->t_scan += ds;
+            if (ds > c->t_scan_max) {
+                c->t_scan_max = ds;
+                c->scan_max_y = y;
+            }
+        }
         sw_conv_row(&c->conv, c->rgb, c->q->row(c->q->row_user, y));
+        if (timed) {
+            sw_u32 dc;
+            t_prev = j_clk(c);
+            dc = t_prev - t_s;
+            c->t_conv += dc;
+            if (dc > c->t_conv_max) {
+                c->t_conv_max = dc;
+                c->conv_max_y = y;
+            }
+        }
     }
     jpeg_finish_decompress(ci);
+    if (timed)
+        c->t_setup += j_clk(c) - t_prev;
     stop(c, SW_DEC_OK, SW_DR_NONE);
 }
 
@@ -305,6 +343,15 @@ void sw_jpeg_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r)
     r->simd = c.simd;
     r->simd_calls = c.simd_calls;
     r->simd_routines = c.simd_routines;
+    r->pal8_new = c.conv.pal8_new;
+    r->t_setup = c.t_setup;
+    r->t_scan = c.t_scan;
+    r->t_conv = c.t_conv;
+    r->t_scan_max = c.t_scan_max;
+    r->t_conv_max = c.t_conv_max;
+    r->scan_max_y = c.scan_max_y;
+    r->conv_max_y = c.conv_max_y;
+    r->clock_calls = c.clock_calls;
     /* every exit: libjpeg's pools, the row and the conversion table */
     jpeg_destroy_decompress(&c.ci);
     sw_ws_free(ws, c.rgb, (sw_u32)q->info->width * 3);

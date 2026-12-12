@@ -202,6 +202,20 @@ unsigned long clock_us(LONGLONG since)
     return (unsigned long)(d * 1000);
 }
 
+sw_u32 clock_ticks(void)
+{
+    return (sw_u32)clock_now();
+}
+
+unsigned long clock_ticks_to_us(sw_u32 ticks)
+{
+    if (have_qpc < 0)
+        clock_now();
+    if (have_qpc)
+        return (unsigned long)((LONGLONG)ticks * 1000000 / freq.QuadPart);
+    return (unsigned long)ticks * 1000UL;
+}
+
 /* ---------------------------------------------------------- measurements */
 
 void test_info(void)

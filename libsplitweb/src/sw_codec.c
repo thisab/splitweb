@@ -225,6 +225,7 @@ void sw_conv_row(sw_conv *c, const sw_u8 *rgb, sw_u8 *dst)
                 if (!(filled[k >> 3] & (1U << (k & 7)))) {
                     table[k] = sw_pal8_nearest(c->palette, c->palette_n, k);
                     filled[k >> 3] |= (sw_u8)(1U << (k & 7));
+                    c->pal8_new++;
                 }
                 dst[n++] = table[k];
             }

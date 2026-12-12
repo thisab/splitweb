@@ -20,10 +20,27 @@
 
 #define PERF_CRC_LINES 200
 #define PERF_HIST 6                 /* message handling: <1, <10, <50, <100, <250, >=250 ms */
+#define PERF_DEC_LOG_MAX 64
+#define PERF_PAINT_LOG_MAX 32
 
 static const unsigned long hist_ms[PERF_HIST - 1] = { 1, 10, 50, 100, 250 };
 
 typedef struct { unsigned long n, us, max_us; } perf_acc;
+
+typedef struct {
+    unsigned long session, image_id;
+    unsigned width, height, format, codec, ok;
+    unsigned long total_us, copy_us, lut_us, codec_us, setup_us, scan_us, conv_us;
+    unsigned long scan_max_us, conv_max_us;
+    unsigned scan_max_y, conv_max_y;
+    unsigned long pal8_new, simd_calls, clock_calls;
+    unsigned long heap0, heap1;
+    unsigned long free0_kib, free1_kib, cache0_kib, cache1_kib, swap0_kib, swap1_kib, po0, po1;
+} perf_dec_rec;
+
+typedef struct {
+    unsigned long seq, total_us, dec_n, dec_us, dib_n, dib_us, blit_n, blit_us;
+} perf_paint_rec;
 
 static struct {
     int on, crc;
@@ -47,11 +64,20 @@ static struct {
     sw_image_info dec_cur, dec_max;
     unsigned long dec_max_us;
     unsigned long dec_failed;
-    /* paints */
-    perf_acc paint;
+    mc_snapshot dec_sn0;
+    unsigned long dec_heap0;
+    perf_dec_rec dec_log[PERF_DEC_LOG_MAX];
+    unsigned dec_log_n;
+    /* paints, GDI, scroll */
+    perf_acc paint, paint_cached, paint_decoding;
+    perf_acc gdi_1to1, gdi_stretch, gdi_blit;
+    perf_acc scroll_op, scroll_swex;
     unsigned long paint_dec_us, paint_dec_max_us, paints_decoding;
+    unsigned long paint_dec_n, paint_dib_n, paint_dib_us, paint_blit_n, paint_blit_us;
     LONGLONG paint_t;
     int painting;
+    perf_paint_rec paint_log[PERF_PAINT_LOG_MAX];
+    unsigned paint_log_n;
     /* memory peaks (charged bytes) */
     sw_u32 l1_peak, l2_peak, lib_peak, ws_peak;
     /* placeholders drawn, by reason: [0] local, [1] server */
@@ -247,7 +273,111 @@ void perf_decode_begin(const sw_image_info *info)
     perf_decode_end();
     P.dec_cur = *info;
     P.dec_open = 1;
+    memadv_sample(&G.memadv, &P.dec_sn0);
+    P.dec_heap0 = G.heap_live;
     P.dec_t = now();
+}
+
+sw_u32 perf_clock_fn(void *user)
+{
+    (void)user;
+    return clock_ticks();
+}
+
+void perf_decode_phase_done(void *user, const sw_image_info *info, const sw_decode_phase *ph)
+{
+    unsigned long us;
+    mc_snapshot sn1;
+    unsigned long heap1;
+    (void)user;
+    (void)info;
+    if (!P.on || !P.dec_open)
+        return;
+    us = since(P.dec_t);
+    P.dec_open = 0;
+    P.clock_calls += ph->clock_calls;
+    memadv_sample(&G.memadv, &sn1);
+    heap1 = G.heap_live;
+    if (!ph->ok)
+        P.dec_failed++;
+    acc(&P.dec[P.dec_cur.codec < 3 ? P.dec_cur.codec : 3], us);
+    if (us >= P.dec_max_us) {
+        P.dec_max_us = us;
+        P.dec_max = P.dec_cur;
+    }
+    if (P.painting) {
+        P.paint_dec_us += us;
+        P.paint_dec_n++;
+    }
+    if (P.dec_log_n < PERF_DEC_LOG_MAX) {
+        perf_dec_rec *r = &P.dec_log[P.dec_log_n++];
+        r->session = G.session_serial;
+        r->image_id = P.dec_cur.image_id;
+        r->width = P.dec_cur.width;
+        r->height = P.dec_cur.height;
+        r->format = P.dec_cur.format;
+        r->codec = P.dec_cur.codec;
+        r->ok = ph->ok;
+        r->total_us = us;
+        r->copy_us = clock_ticks_to_us(ph->t_copy);
+        r->lut_us = clock_ticks_to_us(ph->t_lut);
+        r->codec_us = clock_ticks_to_us(ph->t_codec);
+        r->setup_us = clock_ticks_to_us(ph->t_setup);
+        r->scan_us = clock_ticks_to_us(ph->t_scan);
+        r->conv_us = clock_ticks_to_us(ph->t_conv);
+        r->scan_max_us = clock_ticks_to_us(ph->t_scan_max);
+        r->conv_max_us = clock_ticks_to_us(ph->t_conv_max);
+        r->scan_max_y = ph->scan_max_y;
+        r->conv_max_y = ph->conv_max_y;
+        r->pal8_new = ph->pal8_new;
+        r->simd_calls = ph->simd_calls;
+        r->clock_calls = ph->clock_calls;
+        r->heap0 = P.dec_heap0;
+        r->heap1 = heap1;
+        r->free0_kib = (unsigned long)(P.dec_sn0.phys_free / 1024);
+        r->free1_kib = (unsigned long)(sn1.phys_free / 1024);
+        r->cache0_kib = (unsigned long)(P.dec_sn0.cache_current / 1024);
+        r->cache1_kib = (unsigned long)(sn1.cache_current / 1024);
+        r->swap0_kib = (unsigned long)(P.dec_sn0.swap_in_use / 1024);
+        r->swap1_kib = (unsigned long)(sn1.swap_in_use / 1024);
+        r->po0 = P.dec_sn0.page_outs;
+        r->po1 = sn1.page_outs;
+    }
+    crc_line();
+}
+
+void perf_gdi_dib(unsigned long us, int stretched)
+{
+    if (!P.on)
+        return;
+    acc(stretched ? &P.gdi_stretch : &P.gdi_1to1, us);
+    if (P.painting) {
+        P.paint_dib_n++;
+        P.paint_dib_us += us;
+    }
+}
+
+void perf_gdi_blit(unsigned long us)
+{
+    if (!P.on)
+        return;
+    acc(&P.gdi_blit, us);
+    if (P.painting) {
+        P.paint_blit_n++;
+        P.paint_blit_us += us;
+    }
+}
+
+void perf_scroll_swex(unsigned long us)
+{
+    if (P.on)
+        acc(&P.scroll_swex, us);
+}
+
+void perf_scroll_op(unsigned long us)
+{
+    if (P.on)
+        acc(&P.scroll_op, us);
 }
 
 static void sample_memory(void)
@@ -271,21 +401,42 @@ void perf_paint_begin(void)
         return;
     P.painting = 1;
     P.paint_dec_us = 0;
+    P.paint_dec_n = 0;
+    P.paint_dib_n = 0;
+    P.paint_dib_us = 0;
+    P.paint_blit_n = 0;
+    P.paint_blit_us = 0;
     P.paint_t = now();
 }
 
 void perf_paint_end(void)
 {
+    unsigned long us;
     if (!P.on || !P.painting)
         return;
     perf_decode_end();
-    acc(&P.paint, since(P.paint_t));
-    P.painting = 0;
-    if (P.paint_dec_us) {
+    us = since(P.paint_t);
+    acc(&P.paint, us);
+    if (P.paint_dec_n || P.paint_dec_us) {
+        acc(&P.paint_decoding, us);
         P.paints_decoding++;
         if (P.paint_dec_us > P.paint_dec_max_us)
             P.paint_dec_max_us = P.paint_dec_us;
+    } else {
+        acc(&P.paint_cached, us);
     }
+    if (P.paint_log_n < PERF_PAINT_LOG_MAX) {
+        perf_paint_rec *r = &P.paint_log[P.paint_log_n++];
+        r->seq = (unsigned long)P.paint.n;
+        r->total_us = us;
+        r->dec_n = P.paint_dec_n;
+        r->dec_us = P.paint_dec_us;
+        r->dib_n = P.paint_dib_n;
+        r->dib_us = P.paint_dib_us;
+        r->blit_n = P.paint_blit_n;
+        r->blit_us = P.paint_blit_us;
+    }
+    P.painting = 0;
     sample_memory();
 }
 
@@ -335,8 +486,33 @@ void perf_report(const char *label)
                  P.dec_max_us, (unsigned long)P.dec_max.image_id, (unsigned)P.dec_max.width, (unsigned)P.dec_max.height,
                  (unsigned)P.dec_max.codec, P.dec_failed);
     line_acc("paints", &P.paint);
+    line_acc("paints cached", &P.paint_cached);
+    line_acc("paints decoding_all", &P.paint_decoding);
     log_line("perf: paints decoding %lu, most decode time in one paint %lu us", P.paints_decoding,
              P.paint_dec_max_us);
+    line_acc("gdi dib1to1", &P.gdi_1to1);
+    line_acc("gdi stretch", &P.gdi_stretch);
+    line_acc("gdi blit", &P.gdi_blit);
+    line_acc("scroll ops", &P.scroll_op);
+    line_acc("scroll ScrollWindowEx", &P.scroll_swex);
+    for (k = 0; k < P.dec_log_n; k++) {
+        const perf_dec_rec *r = &P.dec_log[k];
+        log_line("perf-dec: s=%lu id=%lu %ux%u f=%u c=%u ok=%u total=%lu copy=%lu lut=%lu codec=%lu "
+                 "setup=%lu scan=%lu conv=%lu smax=%lu@%u cmax=%lu@%u pal_new=%lu mmx=%lu clk=%lu",
+                 r->session, r->image_id, r->width, r->height, r->format, r->codec, r->ok,
+                 r->total_us, r->copy_us, r->lut_us, r->codec_us, r->setup_us, r->scan_us,
+                 r->conv_us, r->scan_max_us, r->scan_max_y, r->conv_max_us, r->conv_max_y,
+                 r->pal8_new, r->simd_calls, r->clock_calls);
+        log_line("perf-dec-mem: s=%lu id=%lu heap=%lu->%lu free=%lu->%lu cache=%lu->%lu "
+                 "swap=%lu->%lu po=%lu->%lu",
+                 r->session, r->image_id, r->heap0, r->heap1, r->free0_kib, r->free1_kib,
+                 r->cache0_kib, r->cache1_kib, r->swap0_kib, r->swap1_kib, r->po0, r->po1);
+    }
+    for (k = 0; k < P.paint_log_n; k++) {
+        const perf_paint_rec *r = &P.paint_log[k];
+        log_line("perf-paint: #%lu total=%lu dec_n=%lu dec=%lu dib_n=%lu dib=%lu blit_n=%lu blit=%lu",
+                 r->seq, r->total_us, r->dec_n, r->dec_us, r->dib_n, r->dib_us, r->blit_n, r->blit_us);
+    }
     if (G.s)
         log_line("perf: L1 hits %lu misses %lu evictions %lu", (unsigned long)G.s->stats.hits,
                  (unsigned long)G.s->stats.misses, (unsigned long)G.s->stats.evictions);

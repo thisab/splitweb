@@ -384,6 +384,10 @@ static int session_new(sw_u16 viewport_width)
     G.img.guard_min = CAPS_GUARD_MIN;
     G.img.decoding = draw_decoding;
     im_copy_ops(&G.img, &p.copy);
+    if (perf_on()) {
+        p.decode_clock = perf_clock_fn;
+        p.decode_done = perf_decode_phase_done;
+    }
     /* the report queue (D-135 F5, D-136 a): two per image; see
        PP_QUEUE_BOUND for why that bounds it */
     {

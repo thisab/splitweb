@@ -672,10 +672,13 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
     if (dw == iw && dh == ih) {
         /* 1:1: the visible rows, as a slice of the bottom-up block */
         sw_i32 ty0 = v.y0 - d.y0, ty1 = v.y1 - d.y0;
+        LONGLONG t = perf_on() ? clock_now() : 0;
         bmi.h.biHeight = ibmi.h.biHeight = ty1 - ty0;
         SetDIBitsToDevice(G.memdc, (int)v.x0, (int)v.y0, (DWORD)(v.x1 - v.x0), (DWORD)(ty1 - ty0),
                           (int)(v.x0 - d.x0), 0, 0, (UINT)(ty1 - ty0),
                           pix + (sw_u32)(ih - ty1) * stride, info, use);
+        if (t)
+            perf_gdi_dib(clock_us(t), 0);
     } else {
         /* stretched: the source rows and columns that cover the visible part,
            to their place in the destination, clipped to it */
@@ -683,15 +686,19 @@ static void draw_image(const sw_rec *rec, sw_i32 ox, sw_i32 oy, const RECT *area
         int sy0 = muldiv_floor(v.y0 - d.y0, ih, dh), sy1 = muldiv_ceil(v.y1 - d.y0, ih, dh, ih);
         sw_i32 ex0 = d.x0 + MulDiv(sx0, (int)dw, (int)iw), ex1 = d.x0 + MulDiv(sx1, (int)dw, (int)iw);
         sw_i32 ey0 = d.y0 + MulDiv(sy0, (int)dh, (int)ih), ey1 = d.y0 + MulDiv(sy1, (int)dh, (int)ih);
+        LONGLONG t;
         if (sx1 <= sx0 || sy1 <= sy0)
             return;
         bmi.h.biHeight = ibmi.h.biHeight = sy1 - sy0;
         SetRectRgn(G.rgn, (int)(v.x0 - area->left), (int)(v.y0 - area->top),
                    (int)(v.x1 - area->left), (int)(v.y1 - area->top));
         SelectClipRgn(G.memdc, G.rgn);
+        t = perf_on() ? clock_now() : 0;
         StretchDIBits(G.memdc, (int)ex0, (int)ey0, (int)(ex1 - ex0), (int)(ey1 - ey0), sx0, 0,
                       sx1 - sx0, sy1 - sy0, pix + (sw_u32)(ih - sy1) * stride,
                       info, use, SRCCOPY);
+        if (t)
+            perf_gdi_dib(clock_us(t), 1);
         SelectClipRgn(G.memdc, NULL);
     }
 }
@@ -986,13 +993,17 @@ void draw_paint(HDC hdc, const RECT *rc)
     draw_begin(rc);
     for (y = rc->top; y < rc->bottom; y += G.band_h) {
         for (x = rc->left; x < rc->right; x += G.band_w) {
+            LONGLONG t;
             a.left = x;
             a.top = y;
             a.right = x + G.band_w < rc->right ? x + G.band_w : rc->right;
             a.bottom = y + G.band_h < rc->bottom ? y + G.band_h : rc->bottom;
             draw_area(&a);
+            t = perf_on() ? clock_now() : 0;
             BitBlt(hdc, a.left, a.top, a.right - a.left, a.bottom - a.top, G.memdc, a.left, a.top,
                    SRCCOPY);
+            if (t)
+                perf_gdi_blit(clock_us(t));
             if (G.shadow_dc)
                 BitBlt(G.shadow_dc, a.left, a.top, a.right - a.left, a.bottom - a.top, G.memdc, a.left,
                        a.top, SRCCOPY);
