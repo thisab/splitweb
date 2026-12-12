@@ -483,6 +483,7 @@ static void decode_one(sw_session *s, sw_image *im)
                 return;
             }
             q.pal8_map = &s->pal8_map;
+            ph.pal8_kind = s->pal8_map.kind;
         }
     }
     s->stats.decodes++;

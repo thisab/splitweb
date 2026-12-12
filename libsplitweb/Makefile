@@ -23,7 +23,7 @@ WARN     = -std=c89 -pedantic -Wall -Wextra -Werror
 B       ?= build
 CORPUS  := $(B)/jpeg-corpus
 LIB      = src/sw_decode.c src/sw_tlv.c src/sw_util.c src/sw_doc.c src/sw_session.c src/sw_render.c src/sw_encode.c src/sw_image.c \
-           src/sw_codec.c src/sw_pal8_lut.c src/sw_inflate.c src/sw_jpeg.c src/sw_jmem.c src/sw_store.c \
+           src/sw_codec.c src/sw_pal8_lut.c src/sw_pal8_inverse.c src/sw_inflate.c src/sw_jpeg.c src/sw_jmem.c src/sw_store.c \
            src/sw_jsimd.c src/sw_cpu.c
 
 # Vendored codec subsets (third_party/, D-133). Upstream files are compiled
@@ -264,7 +264,7 @@ OWCODEC = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib $(JPEG_INC) $(JPEG_DEF)
 OWFLAGS = -q -bt=nt -4r -fpc -ox -za -wx -we -Iinclude -Itests -Isrc $(OWCODEC)
 OWTP    = -q -bt=nt -4r -fpc -ox -za $(OWCODEC)
 OW16    = -q -bt=dos -0 -fpc -ox -za -wx -we -Iinclude -dSW_NO_CODECS
-OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_inflate sw_jpeg sw_jmem sw_store \
+OWLIB   = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_pal8_inverse sw_inflate sw_jpeg sw_jmem sw_store \
           sw_jsimd sw_cpu
 OWOBJ   = $(OWLIB) describe testalloc cp_tables sha256 test_main test_codec test_store vectors_data codec_data
 OWTPOBJ = $(addprefix tp/,$(notdir $(CODECSRC:.c=.obj)) $(JPEG_MMX_OBJ))

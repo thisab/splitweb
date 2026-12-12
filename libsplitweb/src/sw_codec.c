@@ -2,6 +2,7 @@
  * the workspace account and the dispatch to the codec adapters. */
 #include <string.h>
 #include "sw_codec.h"
+#include "sw_pal8_inverse.h"
 
 /* ------------------------------------------------------------ workspace */
 
@@ -74,7 +75,6 @@ void sw_pal8_map_free(sw_pal8_map *m, const sw_allocator *mem)
 int sw_pal8_map_prepare(sw_pal8_map *m, const sw_allocator *mem, const sw_u8 *palette,
                         sw_u16 palette_n, int mode)
 {
-    sw_u32 k;
     if (!m || !palette || palette_n == 0 || palette_n > 256)
         return 0;
     if (m->kind != SW_PAL8_KIND_NONE)
@@ -95,12 +95,11 @@ int sw_pal8_map_prepare(sw_pal8_map *m, const sw_allocator *mem, const sw_u8 *pa
 #endif
     if (!mem || !mem->alloc || !mem->free)
         return 0;
-    if (mode == SW_PAL8_MAP_COMPLETE || mode == SW_PAL8_MAP_COMPLETE_FORCE) {
+    if (mode != SW_PAL8_MAP_LAZY) {
         sw_u8 *t = (sw_u8 *)mem->alloc(mem->user, (sw_size)CONV_TABLE);
         if (!t)
             return 0;
-        for (k = 0; k < CONV_TABLE; k++)
-            t[k] = sw_pal8_nearest(palette, palette_n, k);
+        sw_pal8_inverse_fill(t, palette, palette_n);
         m->lut = t;
         m->owned = t;
         m->owned_bytes = CONV_TABLE;

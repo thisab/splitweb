@@ -8,6 +8,7 @@
 #include "codec_data.h"
 #include "sha256.h"
 #include "sw_codec.h"
+#include "sw_pal8_inverse.h"
 
 static codec_check_fn chk;
 #define CHECK(cond, what) chk((cond) ? 1 : 0, (what), __LINE__)
@@ -1226,11 +1227,29 @@ static void test_conversion(void)
             CHECK(ta.live == 0, "D2: map freed cleanly");
         }
         CHECK(!bad, "D2: all modes byte-identical on stand-in palette");
-        /* modified stand-in (machine-specific static): AUTO falls back to lazy, COMPLETE to complete */
+        /* modified stand-in (machine-specific static): AUTO uses eager 32 KiB COMPLETE,
+           explicit LAZY uses 36 KiB lazy; both match brute-force across all 32 768 keys */
         sw_pal8_map_init(&pm);
         CHECK(sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_AUTO), "D2: mod AUTO");
-        CHECK(pm.kind == SW_PAL8_KIND_LAZY && ta.live == SW_PAL8_MAP_BYTES_LAZY,
-              "D2: modified stand-in does NOT pick static LUT");
+        CHECK(pm.kind == SW_PAL8_KIND_COMPLETE && pm.owned_bytes == SW_PAL8_MAP_BYTES_COMPLETE
+              && ta.live == SW_PAL8_MAP_BYTES_COMPLETE,
+              "D2: modified stand-in AUTO builds 32 KiB complete LUT");
+        CHECK(sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_AUTO)
+              && ta.live == SW_PAL8_MAP_BYTES_COMPLETE,
+              "D2: repeated prepare is idempotent with no extra allocation");
+        CHECK(sw_conv_open(&cv, &ws, &in, mod, 256, &pm), "D2: open mod AUTO complete");
+        sw_conv_row(&cv, rgb, out);
+        bad = 0;
+        for (k = 0; k < 32768 && !bad; k++)
+            bad = out[k] != pal8_brute(mod, 256, rgb[3 * k], rgb[3 * k + 1], rgb[3 * k + 2]);
+        sw_conv_close(&cv, &ws);
+        sw_pal8_map_free(&pm, &base);
+        CHECK(!bad && ta.live == 0, "D2: modified stand-in AUTO exact and freed");
+        /* explicit SW_PAL8_MAP_LAZY remains lazy (36 KiB) and exact */
+        sw_pal8_map_init(&pm);
+        CHECK(sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_LAZY), "D2: mod LAZY");
+        CHECK(pm.kind == SW_PAL8_KIND_LAZY && pm.owned_bytes == SW_PAL8_MAP_BYTES_LAZY
+              && ta.live == SW_PAL8_MAP_BYTES_LAZY, "D2: explicit LAZY allocates 36 KiB");
         CHECK(sw_conv_open(&cv, &ws, &in, mod, 256, &pm), "D2: open mod lazy");
         sw_conv_row(&cv, rgb, out);
         for (k = 0; k < 32768 && !bad; k++)
@@ -1238,10 +1257,151 @@ static void test_conversion(void)
         sw_conv_close(&cv, &ws);
         sw_pal8_map_free(&pm, &base);
         CHECK(!bad && ta.live == 0, "D2: modified stand-in lazy exact and freed");
-        /* allocation failure leaves map uninitialized and leaks nothing */
+        /* D5.4: exhaustive 32 768-key oracle verification of sw_pal8_inverse_fill on
+           representative and adversarial palettes (Win98 halftone, random, duplicates/ties,
+           skewed, degenerate all-identical, extreme RGB corners, 1/2/16/256 entries) */
+        {
+            static const sw_u8 win98_ht[768] = {
+                  0,   0,   0, 128,   0,   0,   0, 128,   0, 128, 128,   0,
+                  0,   0, 128, 128,   0, 128,   0, 128, 128, 192, 192, 192,
+                192, 220, 192, 166, 202, 240,   4,   4,   4,   8,   8,   8,
+                 12,  12,  12,  17,  17,  17,  22,  22,  22,  28,  28,  28,
+                 34,  34,  34,  41,  41,  41,  85,  85,  85,  77,  77,  77,
+                 66,  66,  66,  57,  57,  57, 255, 124, 128, 255,  80,  80,
+                214,   0, 147, 204, 236, 255, 239, 214, 198, 231, 231, 214,
+                173, 169, 144,  51,   0,   0, 102,   0,   0, 153,   0,   0,
+                204,   0,   0,   0,  51,   0,  51,  51,   0, 102,  51,   0,
+                153,  51,   0, 204,  51,   0, 255,  51,   0,   0, 102,   0,
+                 51, 102,   0, 102, 102,   0, 153, 102,   0, 204, 102,   0,
+                255, 102,   0,   0, 153,   0,  51, 153,   0, 102, 153,   0,
+                153, 153,   0, 204, 153,   0, 255, 153,   0,   0, 204,   0,
+                 51, 204,   0, 102, 204,   0, 153, 204,   0, 204, 204,   0,
+                255, 204,   0, 102, 255,   0, 153, 255,   0, 204, 255,   0,
+                  0,   0,  51,  51,   0,  51, 102,   0,  51, 153,   0,  51,
+                204,   0,  51, 255,   0,  51,   0,  51,  51,  51,  51,  51,
+                102,  51,  51, 153,  51,  51, 204,  51,  51, 255,  51,  51,
+                  0, 102,  51,  51, 102,  51, 102, 102,  51, 153, 102,  51,
+                204, 102,  51, 255, 102,  51,   0, 153,  51,  51, 153,  51,
+                102, 153,  51, 153, 153,  51, 204, 153,  51, 255, 153,  51,
+                  0, 204,  51,  51, 204,  51, 102, 204,  51, 153, 204,  51,
+                204, 204,  51, 255, 204,  51,  51, 255,  51, 102, 255,  51,
+                153, 255,  51, 204, 255,  51, 255, 255,  51,   0,   0, 102,
+                 51,   0, 102, 102,   0, 102, 153,   0, 102, 204,   0, 102,
+                255,   0, 102,   0,  51, 102,  51,  51, 102, 102,  51, 102,
+                153,  51, 102, 204,  51, 102, 255,  51, 102,   0, 102, 102,
+                 51, 102, 102, 102, 102, 102, 153, 102, 102, 204, 102, 102,
+                  0, 153, 102,  51, 153, 102, 102, 153, 102, 153, 153, 102,
+                204, 153, 102, 255, 153, 102,   0, 204, 102,  51, 204, 102,
+                153, 204, 102, 204, 204, 102, 255, 204, 102,   0, 255, 102,
+                 51, 255, 102, 153, 255, 102, 204, 255, 102, 255,   0, 204,
+                204,   0, 255,   0, 153, 153, 153,  51, 153, 153,   0, 153,
+                204,   0, 153,   0,   0, 153,  51,  51, 153, 102,   0, 153,
+                204,  51, 153, 255,   0, 153,   0, 102, 153,  51, 102, 153,
+                102,  51, 153, 153, 102, 153, 204, 102, 153, 255,  51, 153,
+                 51, 153, 153, 102, 153, 153, 153, 153, 153, 204, 153, 153,
+                255, 153, 153,   0, 204, 153,  51, 204, 153, 102, 204, 102,
+                153, 204, 153, 204, 204, 153, 255, 204, 153,   0, 255, 153,
+                 51, 255, 153, 102, 204, 153, 153, 255, 153, 204, 255, 153,
+                255, 255, 153,   0,   0, 204,  51,   0, 153, 102,   0, 204,
+                153,   0, 204, 204,   0, 204,   0,  51, 153,  51,  51, 204,
+                102,  51, 204, 153,  51, 204, 204,  51, 204, 255,  51, 204,
+                  0, 102, 204,  51, 102, 204, 102, 102, 153, 153, 102, 204,
+                204, 102, 204, 255, 102, 153,   0, 153, 204,  51, 153, 204,
+                102, 153, 204, 153, 153, 204, 204, 153, 204, 255, 153, 204,
+                  0, 204, 204,  51, 204, 204, 102, 204, 204, 153, 204, 204,
+                204, 204, 204, 255, 204, 204,   0, 255, 204,  51, 255, 204,
+                102, 255, 153, 153, 255, 204, 204, 255, 204, 255, 255, 204,
+                 51,   0, 204, 102,   0, 255, 153,   0, 255,   0,  51, 204,
+                 51,  51, 255, 102,  51, 255, 153,  51, 255, 204,  51, 255,
+                255,  51, 255,   0, 102, 255,  51, 102, 255, 102, 102, 204,
+                153, 102, 255, 204, 102, 255, 255, 102, 204,   0, 153, 255,
+                 51, 153, 255, 102, 153, 255, 153, 153, 255, 204, 153, 255,
+                255, 153, 255,   0, 204, 255,  51, 204, 255, 102, 204, 255,
+                153, 204, 255, 204, 204, 255, 255, 204, 255,  51, 255, 255,
+                102, 255, 204, 153, 255, 255, 204, 255, 255, 255, 102, 102,
+                102, 255, 102, 255, 255, 102, 102, 102, 255, 255, 102, 255,
+                102, 255, 255, 165,   0,  33,  95,  95,  95, 119, 119, 119,
+                134, 134, 134, 150, 150, 150, 203, 203, 203, 178, 178, 178,
+                215, 215, 215, 221, 221, 221, 227, 227, 227, 234, 234, 234,
+                241, 241, 241, 248, 248, 248, 255, 251, 240, 160, 160, 164,
+                128, 128, 128, 255,   0,   0,   0, 255,   0, 255, 255,   0,
+                  0,   0, 255, 255,   0, 255,   0, 255, 255, 255, 255, 255
+            };
+            static const sw_u8 extremes[6] = { 0, 0, 0, 255, 255, 255 };
+            static const sw_u8 skewed16[48] = {
+                  0,   0,   0,  10,  12,  14,  10,  12,  14, 255, 255, 255,
+                200, 180, 160, 204, 184, 164, 196, 176, 156, 128, 128, 128,
+                120, 128, 128, 128, 120, 128, 128, 128, 120,  64,  32,  16,
+                 32,  64,  16,  16,  32,  64, 250,  10,  10,  10, 250,  10
+            };
+            static sw_u8 testpal[768], lut_got[32768];
+            unsigned p_idx, mismatches = 0;
+            for (p_idx = 0; p_idx < 7; p_idx++) {
+                const sw_u8 *pp = 0;
+                sw_u16 pn = 256;
+                if (p_idx == 0) {
+                    pp = win98_ht;
+                    pn = 256;
+                } else if (p_idx == 1) {
+                    make_palette(testpal, 256, 5401UL);
+                    pp = testpal;
+                    pn = 256;
+                } else if (p_idx == 2) {
+                    /* deliberate duplicate entries + symmetric ties around e(15)=123, e(16)=132 */
+                    unsigned j;
+                    memcpy(testpal, win98_ht, 768);
+                    for (j = 0; j < 56; j++) {
+                        testpal[3 * (200 + j)] = testpal[3 * j];
+                        testpal[3 * (200 + j) + 1] = testpal[3 * j + 1];
+                        testpal[3 * (200 + j) + 2] = testpal[3 * j + 2];
+                    }
+                    testpal[3 * 10] = 120; testpal[3 * 10 + 1] = 120; testpal[3 * 10 + 2] = 120;
+                    testpal[3 * 11] = 135; testpal[3 * 11 + 1] = 120; testpal[3 * 11 + 2] = 120;
+                    testpal[3 * 12] = 120; testpal[3 * 12 + 1] = 135; testpal[3 * 12 + 2] = 120;
+                    testpal[3 * 250] = 120; testpal[3 * 250 + 1] = 120; testpal[3 * 250 + 2] = 120;
+                    testpal[3 * 251] = 135; testpal[3 * 251 + 1] = 120; testpal[3 * 251 + 2] = 120;
+                    pp = testpal;
+                    pn = 256;
+                } else if (p_idx == 3) {
+                    pp = skewed16;
+                    pn = 16;
+                } else if (p_idx == 4) {
+                    /* degenerate: 256 identical entries */
+                    unsigned j;
+                    for (j = 0; j < 256; j++) {
+                        testpal[3 * j] = 128;
+                        testpal[3 * j + 1] = 64;
+                        testpal[3 * j + 2] = 192;
+                    }
+                    pp = testpal;
+                    pn = 256;
+                } else if (p_idx == 5) {
+                    /* extreme RGB corners (2 entries) */
+                    pp = extremes;
+                    pn = 2;
+                } else {
+                    /* single entry */
+                    make_palette(testpal, 1, 99UL);
+                    pp = testpal;
+                    pn = 1;
+                }
+                sw_pal8_inverse_fill(lut_got, pp, pn);
+                for (k = 0; k < 32768; k++) {
+                    sw_u8 want = (sw_u8)pal8_brute(pp, pn, rgb[3 * k], rgb[3 * k + 1], rgb[3 * k + 2]);
+                    if (lut_got[k] != want || sw_pal8_nearest(pp, pn, k) != want)
+                        mismatches++;
+                }
+            }
+            CHECK(mismatches == 0,
+                  "D5.4: sw_pal8_inverse_fill matches reference across all 32 768 x 7 palettes");
+        }
+        /* allocation failure leaves map uninitialized and leaks nothing (AUTO and LAZY) */
         ta.fail_at = ta.attempts + 1;
         sw_pal8_map_init(&pm);
-        CHECK(!sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_AUTO), "D2: lazy alloc fail");
+        CHECK(!sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_AUTO), "D2: AUTO alloc fail");
+        CHECK(pm.kind == SW_PAL8_KIND_NONE && pm.lut == 0 && ta.live == 0, "D2: clean on AUTO fail");
+        ta.fail_at = ta.attempts + 1;
+        CHECK(!sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_LAZY), "D2: lazy alloc fail");
         CHECK(pm.kind == SW_PAL8_KIND_NONE && pm.lut == 0 && ta.live == 0, "D2: clean on lazy fail");
         ta.fail_at = ta.attempts + 1;
         CHECK(!sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_COMPLETE),
@@ -1249,6 +1409,10 @@ static void test_conversion(void)
         CHECK(pm.kind == SW_PAL8_KIND_NONE && pm.lut == 0 && ta.live == 0,
               "D2: clean on complete fail");
         ta.fail_at = 0;
+        CHECK(sw_pal8_map_prepare(&pm, &base, mod, 256, SW_PAL8_MAP_AUTO)
+              && pm.kind == SW_PAL8_KIND_COMPLETE, "D5.4: retry after alloc failure succeeds");
+        sw_pal8_map_free(&pm, &base);
+        CHECK(ta.live == 0, "D5.4: retry map freed cleanly");
         CHECK(ta.errors == 0, "D2: zero allocator errors");
     }
 }

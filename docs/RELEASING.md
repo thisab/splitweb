@@ -69,9 +69,10 @@ hash both files. See `third_party/libjpeg-turbo/PROVENANCE` for the verified sou
 
 ## 5. Release notes
 
-Include a Licenses section (MIT for Splitweb's code; the runtime under the OWPL 1.0; the source
+Include a Licenses section (MIT for Splitweb's original code; incorporated third-party code under
+its respective upstream licenses in `THIRD_PARTY.md`; the runtime under the OWPL 1.0; the source
 location; the provenance level; with the codecs linked, zlib under the Zlib licence and the IJG
-acknowledgement). Check `make -C third_party verify` before building. While a release has no encrypted transport, the notes state
+acknowledgement covering libjpeg-turbo and `sw_pal8_inverse.c` under the IJG License). Check `make -C third_party verify` before building. While a release has no encrypted transport, the notes state
 that its plaintext connection has no confidentiality, authentication or integrity, is for a trusted
 network isolated by the operator, must never be exposed to the Internet or other untrusted
 networks, and is not for credentials or sensitive browsing (D-140, D-142). A public preview

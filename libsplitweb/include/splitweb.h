@@ -1146,15 +1146,18 @@ void sw_sink_null(sw_image_sink *s);
 
 typedef sw_u8 *(*sw_row_fn)(void *user, sw_u16 y);
 
-/* Persistent PAL8 colour map (D2): eliminates repeated nearest-colour searches
- * across JPEG decodes for a fixed session palette (PROTOCOL.md 4.7, 6.5).
+/* Persistent PAL8 colour map (D2, D5.4): eliminates repeated nearest-colour
+ * searches across JPEG decodes for a fixed session palette (PROTOCOL.md 4.7, 6.5).
  * - SW_PAL8_MAP_AUTO (0): uses the build-time 32 KiB stand-in LUT when the
  *   palette matches it byte-for-byte (0 B heap, 0 ms init), else allocates a
- *   persistent lazy table (36 KiB: 32 KiB table + 4 KiB bitset) on first use.
- * - SW_PAL8_MAP_LAZY (1): always persistent lazy table (36 KiB), no static LUT.
+ *   persistent 32 KiB complete LUT populated eagerly on first JPEG decode via
+ *   the box-pruned inverse-colormap builder.
+ * - SW_PAL8_MAP_LAZY (1): always persistent lazy table (36 KiB: 32 KiB table
+ *   + 4 KiB bitset), no static LUT.
  * - SW_PAL8_MAP_COMPLETE (2): static stand-in LUT if matching, else allocates a
- *   32 KiB table and fills all 32 768 entries on first use.
- * - SW_PAL8_MAP_COMPLETE_FORCE (3): always allocates and fills a 32 KiB table. */
+ *   32 KiB complete table on first use.
+ * - SW_PAL8_MAP_COMPLETE_FORCE (3): always allocates and fills a 32 KiB complete
+ *   table on first use. */
 #define SW_PAL8_MAP_BYTES_COMPLETE 32768UL
 #define SW_PAL8_MAP_BYTES_LAZY     36864UL  /* 32 768 table + 4 096 bitset */
 
@@ -1236,6 +1239,7 @@ typedef struct sw_decode_phase {
     sw_u32 clock_calls;       /* clock callbacks taken across decode_one */
     sw_u8 status;             /* SW_DEC_* */
     sw_u8 ok;                 /* 1 iff decoded copy was produced */
+    sw_u8 pal8_kind;          /* SW_PAL8_KIND_* active for this decode (0 if none) */
 } sw_decode_phase;
 
 typedef struct sw_decode_req {
