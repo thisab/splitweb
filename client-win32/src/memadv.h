@@ -23,6 +23,7 @@ typedef struct mem_advisor {
     ma_reg_query_fn reg_query;
     ma_reg_close_fn reg_close;
     HKEY stat_key;            /* open handle to HKEY_DYN_DATA\PerfStats\StatData */
+    int started;              /* 1 iff StartStat was opened and queried (StopStat owed) */
     int perf_open;            /* 1 iff StartStat succeeded and stat_key is open */
     int has_vcur, has_vmin;   /* optional VCACHE page cross-checks started */
     /* Overhead diagnostics (QPC microseconds, populated via clock_now/clock_us) */

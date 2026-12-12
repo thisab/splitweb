@@ -64,6 +64,7 @@ void memadv_open(mem_advisor *a)
     a->has_vcur = query_dw(a, sk, opt_names[0], NULL);
     a->has_vmin = query_dw(a, sk, opt_names[1], NULL);
     a->reg_close(sk);
+    a->started = 1;           /* StopStat is owed from here on, even if unusable */
     if (ok_req < 5)
         return;
     if (a->reg_open(HKEY_DYN_DATA, "PerfStats\\StatData", 0, KEY_READ, &a->stat_key) != ERROR_SUCCESS) {
@@ -81,7 +82,7 @@ void memadv_close(mem_advisor *a)
         a->reg_close(a->stat_key);
         a->stat_key = NULL;
     }
-    if (a->perf_open && a->reg_open && a->reg_query && a->reg_close) {
+    if (a->started && a->reg_open && a->reg_query && a->reg_close) {
         HKEY sk = NULL;
         int i;
         if (a->reg_open(HKEY_DYN_DATA, "PerfStats\\StopStat", 0, KEY_READ, &sk) == ERROR_SUCCESS) {
@@ -95,6 +96,7 @@ void memadv_close(mem_advisor *a)
         }
     }
     a->perf_open = 0;
+    a->started = 0;
     if (a->advapi) {
         FreeLibrary(a->advapi);
         a->advapi = NULL;
