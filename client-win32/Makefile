@@ -1,7 +1,9 @@
 # Splitweb Win32 client (milestone 2.5c): OpenWatcom v2 cross-build.
 #
-#   make            build/SPLITWEB.EXE (WATCOM must point to the install,
-#                   and its binl64 directory be on PATH)
+#   make            build/turbo-mmx/SPLITWEB.EXE with the default JPEG=turbo-mmx
+#                   (JPEG=ijg: build/SPLITWEB.EXE; JPEG=turbo: build/turbo/;
+#                   ../third_party/codecs.mk). WATCOM must point to the install,
+#                   and its binl64 directory be on PATH; turbo-mmx needs NASM 3.02
 #   make fixtures   generate the local test fixtures and scripts (Python,
 #                   protocol 0.4)
 #   make fixtures-net

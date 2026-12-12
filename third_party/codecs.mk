@@ -1,12 +1,14 @@
 # Shared decoder source lists (included by the library and the Win32 build).
-# Exactly one JPEG configuration is linked. IJG remains the default.
-#   JPEG=ijg        IJG libjpeg 9f
-#   JPEG=turbo      libjpeg-turbo 3.2.1, scalar (D3)
+# Exactly one JPEG configuration is linked. turbo-mmx is the default (D-154).
 #   JPEG=turbo-mmx  libjpeg-turbo 3.2.1 with its original-MMX decoder routines, selected at
 #                   run time by Splitweb's dispatcher, scalar fallback (D4). The MMX objects
 #                   exist only in the OpenWatcom 32-bit builds; host builds compile the same C
-#                   with no SIMD backend (always the scalar path).
-JPEG ?= ijg
+#                   with no SIMD backend (always the scalar path). Needs NASM 3.02.
+#   JPEG=turbo      libjpeg-turbo 3.2.1, scalar only (D3)
+#   JPEG=ijg        IJG libjpeg 9f (the default until D5)
+# Every configuration other than ijg builds below $(B)/$(JPEG) (the default therefore in
+# build/turbo-mmx), so objects of different decoders never share a directory.
+JPEG ?= turbo-mmx
 TP = ../third_party
 
 ZSRC = $(addprefix $(TP)/zlib/,inflate.c inftrees.c inffast.c adler32.c zutil.c)
