@@ -2487,12 +2487,16 @@ static void test_l1_soft_cap(void)
     CHECK(PH(&r, 1, SW_PH_CACHE_FULL) && r.decodes == 0 && e.s.stats.skipped == 2,
           "soft cap: partial recovery below dc does not retry");
 
+    CHECK(sw_store_soft_retry_due(&e.s) == 0, "soft cap: nothing due while the cap is below dc");
+
     /* Raising L_soft >= dc1 makes soft-refused image eligible EVEN WITH ZERO released growth */
     CHECK(sw_wide_cmp(e.s.released, rel0) == 0, "soft cap: s->released was not fabricated");
     sw_store_set_l1_cap(&e.s, dc1);
+    CHECK(sw_store_soft_retry_due(&e.s) == 1, "soft cap: raised cap makes the refused image due (D7.1)");
     paint(&e, 0, YSTEP, &r);
     CHECK(PIX(&r, 1) && r.decodes == 1 && e.s.l1_used == dc1,
           "soft cap: retry succeeds on soft-budget recovery without released bytes");
+    CHECK(sw_store_soft_retry_due(&e.s) == 0, "soft cap: nothing due after the retry");
 
     /* Pinning constraint under L_soft = dc1: image 1 pinned, image 2 pin-blocked (not memfail) */
     ev0 = e.s.stats.memfail;
@@ -2500,6 +2504,25 @@ static void test_l1_soft_cap(void)
     CHECK(PIX(&r, 1) && PH(&r, 2, SW_PH_CACHE_FULL) && e.s.stats.pressure == 1
           && e.s.stats.memfail == ev0 && r.nrep == 0,
           "soft cap: pinned image 1 blocks image 2 without DECODE_NO_MEMORY");
+
+    /* One-shot trim (D7.1): during a paint the lowest requested target is kept
+       and honoured at sw_paint_end; the cap is a limit and does not change */
+    sw_store_set_l1_cap(&e.s, 3 * dc1);
+    paint(&e, 0, 3 * YSTEP, &r);
+    CHECK(e.s.l1_used == 3 * dc1, "trim: 3 copies resident under cap 3 dc");
+    CHECK(sw_paint_begin(&e.s) == SW_OK, "trim: begin paint");
+    sw_paint_want(&e.s, 3);
+    sw_paint_prepare(&e.s);
+    CHECK(sw_store_trim_l1(&e.s, dc1) == 0 && sw_store_trim_l1(&e.s, 2 * dc1) == 0
+          && e.s.l1_trim_pending == 1 && e.s.l1_trim_target == dc1 && e.s.l1_used == 3 * dc1,
+          "trim: deferred during a paint, lowest target kept, pinned copy intact");
+    sw_paint_end(&e.s);
+    while (sw_paint_report(&e.s, &rp))
+        ;
+    CHECK(e.s.l1_used == dc1 && e.s.l1_soft_cap == 3 * dc1 && e.s.l1_trim_target == 0xFFFFFFFFUL,
+          "trim: one-shot target reached at sw_paint_end; cap unchanged");
+    CHECK(sw_store_trim_l1(&e.s, 0) == 1 && e.s.l1_used == 0, "trim: outside a paint, immediate");
+    inv(&e, "trim_one_shot");
 
     /* Changes in U (new L2 registration) must NOT reset L_soft and must succeed within A */
     sw_store_set_l1_cap(&e.s, 0);

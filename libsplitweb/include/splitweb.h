@@ -1601,6 +1601,8 @@ typedef struct sw_session {
     sw_u32 l1_soft_cap;       /* adaptive local L1 soft ceiling (0xFFFFFFFFUL = unconstrained) */
     sw_u32 l1_soft_gen;       /* increments when l1_soft_cap increases (soft-refusal retry) */
     sw_u8 l1_trim_pending;    /* deferred L1 trim requested during an active paint */
+    sw_u32 l1_trim_target;    /* lowest one-shot trim target deferred to sw_paint_end
+                                 (0xFFFFFFFFUL: none; D7.1) */
     sw_wide released;         /* cost released by frees and evictions */
     sw_u32 docs_ended;        /* END_DOCUMENT count (retry rule) */
     sw_u16 lru_head, lru_tail;      /* most recent first; SW_NIL when empty */
@@ -1641,9 +1643,13 @@ const sw_image *sw_session_image(const sw_session *s, sw_u32 image_id);
  * fabricating released-byte counts. */
 void sw_store_set_l1_cap(sw_session *s, sw_u32 cap);
 /* Evicts unpinned LRU copies until s->l1_used <= target_l1 (returns copies
- * evicted). During a paint, marks a deferred trim for sw_paint_end() and
- * returns 0 without touching pinned images. */
+ * evicted). During a paint, defers the trim to sw_paint_end(), which trims
+ * to the lowest target requested (and the soft cap), and returns 0 without
+ * touching pinned images. One-shot: the target is not a limit (D7.1). */
 sw_u32 sw_store_trim_l1(sw_session *s, sw_u32 target_l1);
+/* 1 if an image refused under the soft cap (SF_SOFTFAIL) is now eligible for
+ * a retry because the cap was raised and fits it (read-only; D7.1). */
+int sw_store_soft_retry_due(const sw_session *s);
 
 /* Painting with the image store (C2e, IMAGES.md 5, D-134). One paint:
  *   sw_paint_begin;

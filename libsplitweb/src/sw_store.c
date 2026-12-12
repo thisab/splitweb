@@ -184,11 +184,29 @@ sw_u32 sw_store_trim_l1(sw_session *s, sw_u32 target_l1)
     if (!s || !store_on(s))
         return 0;
     if (s->painting) {
-        if (s->l1_used > target_l1)
+        if (s->l1_used > target_l1) {
             s->l1_trim_pending = 1;
+            if (target_l1 < s->l1_trim_target)
+                s->l1_trim_target = target_l1;
+        }
         return 0;
     }
     return trim_l1_now(s, target_l1);
+}
+
+int sw_store_soft_retry_due(const sw_session *s)
+{
+    sw_u16 i;
+    if (!s || !store_on(s))
+        return 0;
+    for (i = 0; i < s->nslots; i++) {
+        const sw_image *im = &s->images[i];
+        if (im->state == SW_IMG_LIVE && (im->sflags & SF_SOFTFAIL)
+            && im->mf_soft_gen != s->l1_soft_gen
+            && sw_wide_cmp(sw_wide_from(s->l1_soft_cap), dcost(im)) >= 0)
+            return 1;
+    }
+    return 0;
 }
 
 /* Registration (T1): room for a new encoded form of cost need. */
@@ -609,8 +627,10 @@ void sw_paint_end(sw_session *s)
     s->report_at = s->paint_head;
     /* complete any L1 trim deferred while pins were held (D5.2) */
     if (s->l1_trim_pending) {
+        sw_u32 t = s->l1_trim_target < s->l1_soft_cap ? s->l1_trim_target : s->l1_soft_cap;
         s->l1_trim_pending = 0;
-        trim_l1_now(s, s->l1_soft_cap);
+        s->l1_trim_target = 0xFFFFFFFFUL;
+        trim_l1_now(s, t);
     }
 }
 
