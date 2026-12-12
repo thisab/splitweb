@@ -78,6 +78,8 @@ static void palette(sw_u8 *pal)
         pal[k] = pal[k + 1] = pal[k + 2] = (sw_u8)(i * 255 / 39);
 }
 
+static unsigned jopts;         /* -j: sw_decode_req.jpeg_opts (D5) */
+
 static int decode(const sw_image_info *in, src *s, out *o, const sw_u8 *pal, sw_u32 granule,
                   sw_u32 overhead, sw_mem *w, sw_testalloc *ta, sw_decode_result *res)
 {
@@ -94,6 +96,7 @@ static int decode(const sw_image_info *in, src *s, out *o, const sw_u8 *pal, sw_
     q.ws = w;
     q.palette = pal;
     q.palette_n = 256;
+    q.jpeg_opts = (sw_u8)jopts;
     return sw_image_decode(&q, res);
 }
 
@@ -120,6 +123,8 @@ int main(int argc, char **argv)
             fmtname = argv[++i];
         else if (strcmp(argv[i], "-n") == 0 && i + 1 < (unsigned)argc)
             reps = (unsigned)atoi(argv[++i]);
+        else if (strcmp(argv[i], "-j") == 0 && i + 1 < (unsigned)argc)
+            jopts = (unsigned)atoi(argv[++i]);
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < (unsigned)argc)
             outname = argv[++i];
         else if (strcmp(argv[i], "-p") == 0 && i + 1 < (unsigned)argc)
@@ -141,7 +146,7 @@ int main(int argc, char **argv)
         inname = 0;
     if (!inname || reps == 0) {
         fprintf(stderr, "usage: sw_jpegdec [-z w h] [-f rgb888|rgb555|rgb565|pal8] [-n reps] "
-                        "[-o out] [-p pal] file\n");
+                        "[-j jpeg_opts] [-o out] [-p pal] file\n");
         return 2;
     }
     f = fopen(inname, "rb");

@@ -145,7 +145,7 @@ void jsimd_color_deconvert(j_decompress_ptr cinfo, JSAMPIMAGE input_buf, JDIMENS
                            JSAMPARRAY output_buf, int num_rows)
 {
 #if SW_JSIMD_ASM
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_YCC_RGB);
 
     jsimd_ycc_rgb_convert_mmx(cinfo->output_width, input_buf, input_row, output_buf, num_rows);
 #else
@@ -171,7 +171,7 @@ void jsimd_h2v1_upsample(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
     (void)compptr;
 #if SW_JSIMD_ASM
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_H2V1_UP);
 
     jsimd_h2v1_upsample_mmx(cinfo->max_v_samp_factor, cinfo->output_width, input_data,
                             output_data_ptr);
@@ -186,7 +186,7 @@ void jsimd_h2v2_upsample(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
     (void)compptr;
 #if SW_JSIMD_ASM
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_H2V2_UP);
 
     jsimd_h2v2_upsample_mmx(cinfo->max_v_samp_factor, cinfo->output_width, input_data,
                             output_data_ptr);
@@ -200,7 +200,7 @@ void jsimd_h2v1_fancy_upsample(j_decompress_ptr cinfo, jpeg_component_info *comp
                                JSAMPARRAY input_data, JSAMPARRAY *output_data_ptr)
 {
 #if SW_JSIMD_ASM
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_H2V1_FANCY);
 
     jsimd_h2v1_fancy_upsample_mmx(cinfo->max_v_samp_factor, compptr->downsampled_width,
                                   input_data, output_data_ptr);
@@ -214,7 +214,7 @@ void jsimd_h2v2_fancy_upsample(j_decompress_ptr cinfo, jpeg_component_info *comp
                                JSAMPARRAY input_data, JSAMPARRAY *output_data_ptr)
 {
 #if SW_JSIMD_ASM
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_H2V2_FANCY);
 
     jsimd_h2v2_fancy_upsample_mmx(cinfo->max_v_samp_factor, compptr->downsampled_width,
                                   input_data, output_data_ptr);
@@ -238,7 +238,7 @@ void jsimd_h2v1_merged_upsample(j_decompress_ptr cinfo, JSAMPIMAGE input_buf,
                                 JDIMENSION in_row_group_ctr, JSAMPARRAY output_buf)
 {
 #if SW_JSIMD_ASM
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_H2V1_MERGED);
 
     jsimd_h2v1_merged_upsample_mmx(cinfo->output_width, input_buf, in_row_group_ctr,
                                    output_buf);
@@ -252,7 +252,7 @@ void jsimd_h2v2_merged_upsample(j_decompress_ptr cinfo, JSAMPIMAGE input_buf,
                                 JDIMENSION in_row_group_ctr, JSAMPARRAY output_buf)
 {
 #if SW_JSIMD_ASM
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_H2V2_MERGED);
 
     jsimd_h2v2_merged_upsample_mmx(cinfo->output_width, input_buf, in_row_group_ctr,
                                    output_buf);
@@ -291,7 +291,7 @@ void jsimd_idct_islow(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
 #if SW_JSIMD_ASM
     (void)cinfo;
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_IDCT_ISLOW);
 
     jsimd_idct_islow_mmx(compptr->dct_table, coef_block, output_buf, output_col);
 #else
@@ -305,7 +305,7 @@ void jsimd_idct_ifast(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
 #if SW_JSIMD_ASM
     (void)cinfo;
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_IDCT_IFAST);
 
     jsimd_idct_ifast_mmx(compptr->dct_table, coef_block, output_buf, output_col);
 #else
@@ -319,7 +319,7 @@ void jsimd_idct_2x2(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
 #if SW_JSIMD_ASM
     (void)cinfo;
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_IDCT_2X2);
 
     jsimd_idct_2x2_mmx(compptr->dct_table, coef_block, output_buf, output_col);
 #else
@@ -333,7 +333,7 @@ void jsimd_idct_4x4(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
 #if SW_JSIMD_ASM
     (void)cinfo;
-    SW_JSIMD_COUNT(cinfo);
+    SW_JSIMD_COUNT(cinfo, SW_SIMD_R_IDCT_4X4);
 
     jsimd_idct_4x4_mmx(compptr->dct_table, coef_block, output_buf, output_col);
 #else

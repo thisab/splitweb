@@ -970,6 +970,154 @@ static void test_jsimd(void)
 #endif
 }
 
+/* ------------------------------------------------- decoder settings (D5) */
+
+/* FNV-1a over the copy's rows (the unpadded pixels). */
+static sw_u32 fnv_rows(const jrun *r)
+{
+    sw_u32 h = 2166136261UL, y, x, n = (sw_u32)r->in.width * 3;
+    for (y = 0; y < r->in.height; y++)
+        for (x = 0; x < n; x++)
+            h = (h ^ r->d.buf[y * r->in.stride + x]) * 16777619UL;
+    return h & 0xFFFFFFFFUL;
+}
+
+static sw_u8 jopts;            /* sw_decode_req.jpeg_opts of jopts_case */
+
+static int jopts_case(jrun *r, const jpeg_case *c)
+{
+    sw_decode_req q;
+    reader rr;
+    codec_case cc;
+    memset(&cc, 0, sizeof(cc));
+    cc.width = c->width;
+    cc.height = c->height;
+    cc.format = SW_PF_RGB888;
+    cc.size = c->size;
+    info_of(&cc, &r->in, SW_CODEC_JPEG);
+    sw_testalloc_init(&r->ta, &r->base);
+    sw_mem_init(&r->w, &r->base, 0, 1, 0);
+    if (!dest_open(&r->d, r->in.stride, r->in.height, 1))
+        return -1;
+    rr.p = c->data;
+    rr.n = (sw_u32)c->size;
+    rr.mode = RD_WHOLE;
+    rr.seed = 1;
+    memset(&q, 0, sizeof(q));
+    q.info = &r->in;
+    q.read = rd;
+    q.read_user = &rr;
+    q.row = row;
+    q.row_user = &r->d;
+    q.ws = &r->w;
+    q.simd = jsimd;
+    q.jpeg_opts = jopts;
+    return sw_image_decode(&q, &r->res);
+}
+
+#define JOPTS_NCASES 8
+static const char *const jopts_names[JOPTS_NCASES] = {
+    "j420_q50_64x48", "j420_q75_33x17", "j420_7x5", "j420_1x9",
+    "j422_q75_33x17", "j422_1x1", "j444_q75_33x17", "jgrey_q75_33x17"
+};
+
+/* The RGB888 FNV-1a of each case and setting (SW_JPEG_* = 0..3), per library; the scalar
+ * libjpeg-turbo values also hold for the MMX routines (exact equivalence per setting). */
+static const sw_u32 jopts_hash[JOPTS_NCASES][4] = {
+#ifdef SW_JPEG_TURBO
+#include "jpeg_opts_turbo.h"
+#else
+#include "jpeg_opts_ijg.h"
+#endif
+};
+
+/* The MMX routines each setting must select (D5: verified, not assumed), for the cases with
+ * an ordinary layout (0 for the tiny ones, not checked): the accurate or the fast IDCT; fancy
+ * upsampling and the colour conversion, or the merged upsampler that does both. */
+static unsigned jopts_routines(unsigned i, unsigned o)
+{
+    unsigned idct = (o & SW_JPEG_FAST_IDCT) ? SW_SIMD_R_IDCT_IFAST : SW_SIMD_R_IDCT_ISLOW;
+    int nofancy = (o & SW_JPEG_NO_FANCY) != 0;
+    switch (i) {
+    case 0: case 1:                          /* 4:2:0 */
+        return idct | (nofancy ? SW_SIMD_R_H2V2_MERGED : SW_SIMD_R_H2V2_FANCY | SW_SIMD_R_YCC_RGB);
+    case 4:                                  /* 4:2:2 */
+        return idct | (nofancy ? SW_SIMD_R_H2V1_MERGED : SW_SIMD_R_H2V1_FANCY | SW_SIMD_R_YCC_RGB);
+    case 6:                                  /* 4:4:4 */
+        return idct | SW_SIMD_R_YCC_RGB;
+    case 7:                                  /* greyscale: only the IDCT has an MMX routine */
+        return idct;
+    default:
+        return 0;
+    }
+}
+
+/* Every setting decodes every layout, deterministically, to its recorded hash, in both SIMD
+ * modes with identical pixels, and leaves no workspace; with MMX, the expected routines ran.
+ * Unknown bits are refused. */
+static void test_jpeg_opts(void)
+{
+    unsigned i, o, m, bad = 0, same444 = 0, seen = 0;
+    unsigned rout[JOPTS_NCASES][4];
+    jrun r;
+    sw_u8 save = jsimd;
+    memset(rout, 0, sizeof(rout));
+    jopts = (sw_u8)(SW_JPEG_OPTS_ALL + 1);
+    CHECK(jopts_case(&r, jfind(jopts_names[0])) == SW_DEC_PARAM, "JPEG: unknown decoder setting refused");
+    free(r.d.buf);
+    for (i = 0; i < JOPTS_NCASES; i++) {
+        const jpeg_case *c = jfind(jopts_names[i]);
+        sw_u32 h[4];
+        if (!c) {
+            bad++;
+            continue;
+        }
+        for (o = 0; o < 4; o++) {
+            for (m = 0; m < 2; m++) {
+                sw_u32 got;
+                jsimd = (sw_u8)(m ? SW_SIMD_OFF : SW_SIMD_AUTO);
+                jopts = (sw_u8)o;
+                if (jopts_case(&r, c) != SW_DEC_OK || !clean(&r) || !guards_ok(&r.d)) {
+                    printf("  jpeg_opts %s %u mode %u: status %d reason %d\n", c->name, o, m,
+                           r.res.status, r.res.reason);
+                    bad++;
+                    free(r.d.buf);
+                    continue;
+                }
+                got = fnv_rows(&r);
+                free(r.d.buf);
+                if (m == 0)
+                    rout[i][o] = r.res.simd_routines;
+                if (m == 0 && jsimd_expected() && (sw_simd_caps() & SW_SIMD_CAP_COUNT)
+                    && jopts_routines(i, o) && ++seen && r.res.simd_routines != jopts_routines(i, o)) {
+                    printf("  jpeg_opts %s %u: MMX routines 0x%03x, expected 0x%03x\n", c->name, o,
+                           (unsigned)r.res.simd_routines, jopts_routines(i, o));
+                    bad++;
+                }
+                if (m == 0)
+                    h[o] = got;
+                else if (got != h[o])
+                    bad++;            /* MMX and scalar differ for this setting */
+            }
+            if (jopts_hash[i][o] != h[o]) {
+                bad++;
+                printf("  jpeg_opts %s %u: 0x%08lxUL\n", c->name, o, (unsigned long)h[o]);
+            }
+        }
+        if (i >= 6 && h[0] == h[2] && h[1] == h[3])
+            same444++;            /* no chroma upsampling: NO_FANCY changes nothing */
+    }
+    CHECK(!bad, "JPEG settings: recorded hash per setting, MMX = scalar, workspace 0");
+    CHECK(same444 == 2, "JPEG settings: NO_FANCY is inert for 4:4:4 and greyscale");
+    if (seen)
+        printf("codec JPEG settings: MMX routines per setting 0..3 (%u checked): 4:2:0 %03x %03x %03x %03x;"
+               " 4:2:2 %03x %03x %03x %03x; 4:4:4 %03x %03x; grey %03x %03x\n", seen,
+               rout[0][0], rout[0][1], rout[0][2], rout[0][3], rout[4][0], rout[4][1], rout[4][2],
+               rout[4][3], rout[6][0], rout[6][1], rout[7][0], rout[7][1]);
+    jsimd = save;
+    jopts = 0;
+}
+
 /* 4.7 over every 15-bit colour (random low bits), and PAL8 tables against
  * the brute-force rule with random palettes holding duplicates. */
 static void test_conversion(void)
@@ -1183,6 +1331,7 @@ void test_codec(codec_check_fn check)
         sw_u32 jpeak;
         test_conversion();
         test_jsimd();
+        test_jpeg_opts();
         test_jpeg_cases(&emax, &jpeak);
         test_jpeg_colour_rules();
         test_jpeg_memory(&jpoints);

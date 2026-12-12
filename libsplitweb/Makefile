@@ -50,11 +50,11 @@ tpobj    = mkdir -p $(3) && for f in $(CODECSRC); do \
 tp_o     = $(addprefix $(B)/tp/$(1)/,$(notdir $(CODECSRC:.c=.o)))
 TESTSUP  = tests/describe.c tests/testalloc.c tests/cp_tables.c tests/sha256.c
 TESTSRC  = $(TESTSUP) tests/test_main.c tests/test_codec.c tests/test_store.c $(B)/vectors_data.c $(B)/codec_data.c
-TESTHEAD = tests/jpeg_turbo_hashes.h
+TESTHEAD = tests/jpeg_turbo_hashes.h tests/jpeg_opts_ijg.h tests/jpeg_opts_turbo.h
 VECTORS  = $(wildcard ../protocol/vectors/*.vec ../protocol/vectors/*.bin ../protocol/vectors/*.txt) tests/reference_only.py ../refclient/splitweb/*.py
 PYTHON  ?= python3
 
-.PHONY: all test check-pal8-lut tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study bench bench-w32 clang memory sanitize fuzz s390x s390x-run watcom owlinux owlinux-qemu owlinux-trace d4-bench-w32 d4-bench-owl w98 measure differential clean
+.PHONY: all test check-pal8-lut tolerance jpeg-study jpeg-corpus-fetch jpeg-corpus-study bench bench-w32 clang memory sanitize fuzz s390x s390x-run watcom owlinux owlinux-qemu owlinux-trace d4-bench-w32 d4-bench-owl d5-bench-w32 d5-bench-owl w98 measure differential clean
 
 all: test
 
@@ -137,6 +137,23 @@ d4-bench-owl: owlinux
 	INCLUDE=$(WATCOM)/lh wcc386 $(OWLX) $(JPEG_DEF) -fo=$(B)/owl/sw_d4_bench.obj tests/sw_d4_bench.c
 	cd $(B)/owl && wlink option quiet system linux name sw_d4_bench file { $(addsuffix .obj,$(OWLIB) testalloc sha256 sw_d4_bench) $(OWTPOBJ) }
 	$(B)/owl/sw_d4_bench $(D3BENCH) $(B)/owl/d4bench.txt
+
+# D5 (JPEG=turbo-mmx only): decoder settings x scalar/MMX on the D3 streams
+# (tests/sw_d5_bench.c). The default build is the diagnostic one (d5_diag.exe: equality,
+# reference, MMX routines); COUNT=0 builds the performance one (d5_perf.exe: timings).
+D5NAME = $(if $(filter 0,$(COUNT)),d5_perf,d5_diag)
+d5-bench-w32: watcom
+	test "$(JPEG)" = turbo-mmx
+	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWBENCH) $(JPEG_DEF) -fo=$(B)/ow/sw_d5_bench.obj tests/sw_d5_bench.c
+	cd $(B)/ow && wlink option quiet system nt option verbose option map=$(D5NAME).map name $(D5NAME).exe \
+	    file { $(addsuffix .obj,$(OWLIB)) testalloc.obj sha256.obj sw_d5_bench.obj $(OWTPOBJ) }
+
+d5-bench-owl: owlinux
+	test "$(JPEG)" = turbo-mmx
+	test -n "$(D3BENCH)"
+	INCLUDE=$(WATCOM)/lh wcc386 $(OWLX) $(JPEG_DEF) -fo=$(B)/owl/sw_d5_bench.obj tests/sw_d5_bench.c
+	cd $(B)/owl && wlink option quiet system linux name sw_d5_bench file { $(addsuffix .obj,$(OWLIB) testalloc sha256 sw_d5_bench) $(OWTPOBJ) }
+	$(B)/owl/sw_d5_bench $(D3BENCH) $(B)/owl/d5bench.txt
 
 d3-pair-w32:
 	mkdir -p $(B)/ow

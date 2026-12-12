@@ -40,15 +40,18 @@ typedef struct jctx {
     sw_u8 outcome;            /* SW_DEC_* when no longjmp happened */
     sw_u8 simd;               /* the MMX routines were enabled (D4) */
     sw_u32 simd_calls;        /* calls into them (sw_jsimd_count) */
+    sw_u16 simd_routines;     /* SW_SIMD_R_* bits of the routines that ran */
     sw_u8 reason;
 } jctx;
 
 #define CTX(e) ((jctx *)((char *)(e) - offsetof(jctx, err)))
 
 #ifdef SW_JPEG_MMX
-void sw_jsimd_count(void *cinfo)
+void sw_jsimd_count(void *cinfo, unsigned routine)
 {
-    CTX(((j_decompress_ptr)cinfo)->err)->simd_calls++;
+    jctx *c = CTX(((j_decompress_ptr)cinfo)->err);
+    c->simd_calls++;
+    c->simd_routines = (sw_u16)(c->simd_routines | routine);
 }
 #endif
 
@@ -224,7 +227,8 @@ static void decode_all(jctx *c)
     ci->color_transform = JCT_NONE;
 #endif
     ci->out_color_space = JCS_RGB;
-    ci->dct_method = JDCT_ISLOW;
+    ci->dct_method = (c->q->jpeg_opts & SW_JPEG_FAST_IDCT) ? JDCT_IFAST : JDCT_ISLOW;
+    ci->do_fancy_upsampling = (c->q->jpeg_opts & SW_JPEG_NO_FANCY) ? FALSE : TRUE;
     ci->quantize_colors = FALSE;
     ci->buffered_image = FALSE;
     ci->raw_data_out = FALSE;
@@ -300,6 +304,7 @@ void sw_jpeg_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r)
     }
     r->simd = c.simd;
     r->simd_calls = c.simd_calls;
+    r->simd_routines = c.simd_routines;
     /* every exit: libjpeg's pools, the row and the conversion table */
     jpeg_destroy_decompress(&c.ci);
     sw_ws_free(ws, c.rgb, (sw_u32)q->info->width * 3);

@@ -1195,6 +1195,17 @@ int sw_pal8_is_standin(const sw_u8 *palette, sw_u16 palette_n);
 #define SW_SIMD_AUTO 0
 #define SW_SIMD_OFF  1
 
+/* JPEG decoder settings (sw_decode_req.jpeg_opts; D5 decoder evaluation). 0 is the default:
+ * the accurate integer IDCT (JDCT_ISLOW) and fancy chroma upsampling. These settings change
+ * JPEG pixels (they are approximations), never geometry or the other codecs.
+ * - SW_JPEG_FAST_IDCT: the fast integer IDCT (JDCT_IFAST);
+ * - SW_JPEG_NO_FANCY: no fancy upsampling (do_fancy_upsampling FALSE): replicated chroma, and
+ *   for 4:2:0 and 4:2:2 the library's merged upsampling and colour conversion where it has one.
+ * Other bits are a parameter error. */
+#define SW_JPEG_FAST_IDCT 1U
+#define SW_JPEG_NO_FANCY  2U
+#define SW_JPEG_OPTS_ALL  3U
+
 /* sw_simd_caps(): SW_SIMD_CAP_BUILD when the library has the MMX routines, and
  * SW_SIMD_CAP_MMX when, in such a build, the CPU reports MMX (CPUID leaf 1 EDX bit 23,
  * CPUID used only after the EFLAGS ID test). Computed at each call: no state is kept. */
@@ -1217,6 +1228,7 @@ typedef struct sw_decode_req {
     sw_u8 check_pal8;
     sw_pal8_map *pal8_map;    /* optional prepared persistent PAL8 map (D2); NULL: workspace */
     sw_u8 simd;               /* SW_SIMD_AUTO (0) or SW_SIMD_OFF */
+    sw_u8 jpeg_opts;          /* JPEG decoder settings, SW_JPEG_* bits (D5); 0: the default */
 } sw_decode_req;
 
 typedef struct sw_decode_result {
@@ -1227,7 +1239,22 @@ typedef struct sw_decode_result {
     sw_u16 x, y;              /* PAL8_INDEX: the first bad pixel */
     sw_u8 simd;               /* JPEG: 1 when the MMX routines were enabled for the decode */
     sw_u32 simd_calls;        /* JPEG: calls into the MMX routines during the decode (0: none ran) */
+    sw_u16 simd_routines;     /* JPEG: SW_SIMD_R_* bits of the MMX routines that ran (diagnostic) */
 } sw_decode_result;
+
+/* The MMX routines (sw_decode_result.simd_routines, diagnostic builds only; D5): which of
+ * upstream's original-MMX decoder routines ran during a decode. */
+#define SW_SIMD_R_YCC_RGB      0x001U
+#define SW_SIMD_R_H2V1_UP      0x002U
+#define SW_SIMD_R_H2V2_UP      0x004U
+#define SW_SIMD_R_H2V1_FANCY   0x008U
+#define SW_SIMD_R_H2V2_FANCY   0x010U
+#define SW_SIMD_R_H2V1_MERGED  0x020U
+#define SW_SIMD_R_H2V2_MERGED  0x040U
+#define SW_SIMD_R_IDCT_ISLOW   0x080U
+#define SW_SIMD_R_IDCT_IFAST   0x100U
+#define SW_SIMD_R_IDCT_2X2     0x200U
+#define SW_SIMD_R_IDCT_4X4     0x400U
 
 int sw_image_decode(const sw_decode_req *req, sw_decode_result *res);
 
