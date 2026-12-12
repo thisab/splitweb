@@ -929,6 +929,12 @@ controller no longer treats low free memory as pressure. A capacity target and q
 evidence now drive `L_soft`, and sampling continues while nothing paints
 (`docs/d/D7.1-MEMORY-CONTROLLER.md`). The 94 logged D6 escalations replay with 0 reductions. On the
 P233, 17 jobs at 16 bpp showed no false step and unattended recovery after genuine swap growth.
+**D6.1 implemented and P233-validated (2026-12-12, D-159; awaiting review):** on a verified native
+5-6-5 display the client negotiates `RGB565`, removing GDI's per-pixel 5-5-5 → 5-6-5 conversion. Cached
+repaint of stretched images 195–386 → 113–131 ms, memory and cache accounting unchanged, with a
+workaround for an odd-column stretch defect in the display driver measured
+(`docs/d/D6.1-NATIVE-RENDERING.md`). 24, 32 and physical 8 bpp, Windows 95 and other drivers are not
+validated. Next: D6.2.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:
 `docs/d/D-READINESS.md` §6 (summary: responsiveness, speed and low memory first; 486DX/x87

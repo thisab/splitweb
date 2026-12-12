@@ -26,6 +26,7 @@ Command-line switches (`client-win32/src/main.c`):
 - **Negotiated session capabilities (`HELLO` / `LIMITS`):** `[images] ImageBudgetKiB`,
   `DecodeReserveKiB`, `MaxEncodedKiB`, `MaxDecodedKiB`, and `Codecs` alter the image budget,
   `LIMITS`, or `IMAGE_DEFLATE` / `IMAGE_JPEG` feature bits sent in `HELLO` when a new session opens.
+  `[images] PixelFormat` selects the `HELLO` pixel format between `RGB565` and `RGB555` on 16 bpp displays.
 - **Local-only runtime behaviour:** `[images] JpegIdct`, `JpegUpsampling`, `JpegMmx`,
   `Pal8Map`, `[downloads] autoclose`, and `[network]` endpoint settings do not change `HELLO`
   pixel-format or `LIMITS` values (note: `[network]` changes close the active session and
@@ -170,6 +171,17 @@ logged (`"a value of [images] above the computed one was ignored"`).
   `DEFLATE`/`RAW`, raising bandwidth and L2 usage while eliminating JPEG lossy decode cost.
 - **Restart required:** New session required.
 - **Intended role:** Advanced tuning / diagnostics / benchmarking.
+
+### `[images] PixelFormat`
+- **Type:** Token string (case-insensitive, trimmed).
+- **Accepted values:** `auto` (also empty or `default`); `rgb555` (also `555`).
+- **Default / omitted:** `auto`.
+- **Invalid-value behaviour:** Logs `"images: [images] PixelFormat \"...\" invalid; using default (auto)"` and selects `auto`.
+- **Runtime effect:** On a display that is not 8 bpp, `auto` offers `RGB565` in `HELLO` when the band is a verified native 5-6-5 DIB section (two start-up self-tests, `docs/d/D6.1-NATIVE-RENDERING.md` §5) and `RGB555` otherwise. `rgb555` always offers `RGB555`, the canonical format of earlier versions. 8 bpp displays and low-memory profiles keep `PAL8`; 15, 24 and 32 bpp displays offer `RGB555`.
+- **Interactions:** Both formats are 2 bytes per pixel, so the image budget, `LIMITS` and cache accounting are identical. A change of the display mode does not change an open session's format (still drawn correctly, possibly slower); the next connection uses the new result.
+- **Performance / visual quality:** On a 5-6-5 display `auto` removes GDI's per-pixel 5-5-5 → 5-6-5 conversion: stretched draws 3–10× faster, 1:1 draws equal (P233, §8 of the D6.1 document). Green has 6 bits instead of 5; against `rgb555` a pixel's green differs by at most one 6-bit level (§7.2 there).
+- **Restart required:** New session required.
+- **Intended role:** `auto` for normal operation; `rgb555` for diagnostics, comparison and as a safe fallback.
 
 ## 5. `[images]` JPEG decoder options (local-only)
 

@@ -907,7 +907,8 @@ principle of D-023 (interaction separate from drawing) to the content.
 
 **Decision** (`docs/clients/win32.md`):
 - At 15/16 bpp the client offers RGB555 only, stored as a `BI_RGB` 16-bit DIB. RGB565 with
-  `BI_BITFIELDS` is deferred until measured.
+  `BI_BITFIELDS` is deferred until measured. (Measured and adopted for verified native 5-6-5
+  displays by D-159.)
 - Images are stored as bottom-up DIBs, writing row `y` at `(height − 1 − y) × stride` as
   it arrives. Top-down DIBs are not used until verified on Windows 95.
 - In 8-bit modes the client builds an identity palette: it realizes the halftone palette,
@@ -6093,3 +6094,43 @@ Thresholds stay provisional: two D6 swap events, one D5.2 run and the D7.1 campa
 Untested physically: the allocation-failure step, 16/32 MiB machines, Windows 95, 486 and
 non-MMX processors, and display depths other than 16 bpp.
 
+
+
+## D-159 · 2026-12-12 · D6.1 native display-format image rendering: negotiate the display's own 16-bit layout
+
+**Decision.** On a 16 bpp display whose band is a verified native 5-6-5 DIB section, the client
+offers `RGB565` in `HELLO` (a format `PROTOCOL.md` already defines; the server and libsplitweb
+already produce it) instead of `RGB555`, draws it with 16-bit `BI_BITFIELDS` sources, and keeps
+`RGB555` otherwise. `[images] PixelFormat=rgb555` forces the old session.
+- Verification at every `draw_init`: a direct-bits read-back test of 1:1, 2:1 and 3:2 draws, and a
+  test of the production blit (2:1 at both column parities, with clips, at the band edge). A
+  failure keeps `RGB555`.
+- A display change recomputes the verification; an open session keeps its format.
+- 8 bpp stays `PAL8`; 15 bpp, 24 bpp and 32 bpp stay `RGB555`; no `RGB888` session is introduced.
+- Stretches whose first written band column is odd are drawn one pixel to the right and moved one
+  pixel left inside the band (`stretch565_odd`), because the display driver measured places the
+  content of a same-format 5-6-5 stretch one pixel too far right at odd columns.
+- No protocol change, no libsplitweb change, no change to cache accounting, `decoded_size`, the
+  D7.1 controller or the canonical RGB555 decoding.
+
+**Alternatives.** Keep `RGB555` and convert locally (strip conversion, device bitmaps, DIB
+sections with `StretchBlt`): extra copies or memory, slower or unaccounted GDI memory, a measured
+custom path slower than GDI and pixel-different for non-integer ratios, and impossible for RAW
+blocks, which belong to the server-managed L2 cache. Convert at decode into 5-6-5 under an
+`RGB555` label: the label would no longer describe the data. An `RGB888` session for 24 and 32 bpp
+displays: +50 % persistent memory and an accounting change, with no physical measurement; left to
+an architectural review.
+
+**Rationale.** [P233, 1024×768×16] Cached repaint of stretched images 195–386 ms → 113–131 ms,
+first-paint GDI stretch time 91–337 ms → 9–26 ms, 40-row scroll 20–28 ms → 17 ms, 1:1 unchanged,
+heap identical, decode time identical, 64/64 jobs with equal image checksums. The on-device
+read-back test compares 23,072,000 pixels: 480/480 integer-ratio cases exact against the source
+words, 1:1 exact in both paths; differences against the `RGB555` session are the green's lowest
+bit (GDI converts 5-5-5 as `g6 = g5<<1` at 1:1 and `g5<<1 | g5&1` stretched, the server's 6-bit
+green differs from the old rendering by at most one level, mean error against the source 1.25
+versus 2.625) and the first destination column of one non-integer shrink (37→25). These are
+documented difference classes, not bit identity.
+
+**Limits.** One display driver, Windows 98 only. Documentation on 5-6-5 bit fields in original
+Windows 95 conflicts; Windows 95, 24, 32 and physical 8 bpp are not validated. The init-time tests
+are the safeguard, not a proof. Details: `docs/d/D6.1-NATIVE-RENDERING.md`.

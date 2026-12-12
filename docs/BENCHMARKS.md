@@ -2759,3 +2759,34 @@ deterministic replay of recorded D6 RGB555 streams (keepalive answered); 960×64
 - libsplitweb `test`/`sanitize` 265,120/0 (sanitize peak 915 MB); OpenWatcom-Linux 265,013/0;
   `differential` 12,864 equal; client `make check` `OK`; `check_exe.py`: imports unchanged,
   486/387 allow-list.
+
+
+## D6.1: native 5-6-5 image rendering on Pentium MMX 233 (2026-12-12)
+
+Hardware: Pentium MMX 233 (`phys_kib=65020`, Windows 98 Lite 4.10.2222 A, 1024×768 at 16 bpp,
+5-6-5, unchanged). Client: `JPEG=turbo-mmx`, D-159. Server: deterministic replay (keepalive
+answered) of the D6 stage-2 streams, JPEG bytes identical in both formats. 8 cells × 2 runs ×
+2 formats per campaign; the control is the same executable with `[images] PixelFormat=rgb555`.
+All 64 jobs `RESULT: ok`, 0 heap/GDI live, CRCs equal. Full report:
+`docs/d/D6.1-NATIVE-RENDERING.md` §7–§8.
+
+| Cell | Cached repaint 5-6-5 session (ms) | Cached repaint 5-5-5 session (ms) | First-paint GDI stretch 565 / 555 (ms) | Scroll 40 rows 565 / 555 (ms) |
+|---|---:|---:|---:|---:|
+| grid 12 × 320×240, 1:1 | 129.9 | 135.1 | 0 / 0 | 13.7 / 13.7 |
+| grid f=2 | 127.4 | 346.5 | 26 / 240 | 13.8 / 21.3 |
+| 320×240 f=2 | 110.5–115.9 ¹ | 197.3 | 9 / 91 | 17.3 / 17.3 |
+| 640×480 f=2 | 120.7 | 269.2 | 16 / 165 | 17.3 / 19.8 |
+| 960×640 1:1 | 134.9 | 137.8 | 0 / 0 | 17.4 / 17.3 |
+| 960×640 f=1.5 | 129.4 | 384.6 | 26 / 337 | 17.3 / 28.2 |
+| 960×640 f=2 | 128.4 | 341.9 | 25 / 242 | 17.3 / 25.3 |
+| 960×640 f=3 | 127.1 | 309.8 | 22 / 202 | 17.4 / 23.6 |
+
+¹ One run of the final campaign measured 748 ms with 24 KiB of Windows free memory (system paging
+stall; client heap identical); one control scroll measured 337 ms. Kept in the records.
+
+- Decode time equal in both formats. Heap after the first paint equal to within 33 bytes.
+- On-device read-back test: 824 cases, 23,072,000 pixels; 480/480 integer-ratio cases exact; green
+  LSB differences in 648 cases (1,256,476 pixels, the rendering difference of §7.1); 1,124 pixels
+  in the 37→25 shrink's first column; 0 unexpected.
+- Host: client `make check` OK (caps 278/0, imgmem 560/0, test_memctrl 278/0, mask suites),
+  Windows 95 imports unchanged, 486/387 allow-list.
