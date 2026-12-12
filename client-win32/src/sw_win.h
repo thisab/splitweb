@@ -132,6 +132,8 @@ typedef struct sww_app {
     mem_advisor memadv;         /* Win9x platform memory advisor (D5.2) */
     mc_ctrl mc;                 /* Strategy E pressure controller (D5.2) */
     mc_snapshot mc_init_sn;     /* initial snapshot used for session budget */
+    unsigned long mc_idle_samples;  /* paint-independent controller samples (D7.1) */
+    unsigned long mc_repaints;      /* repaints after a recovery step (D7.1) */
     im_env img;                 /* its image storage (imgmem.c) */
     pp_queue rq;                /* image reports of the paints (D-135 F5) */
     sw_u8 hello[2048];          /* FONT TLVs this client declares */

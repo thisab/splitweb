@@ -245,37 +245,71 @@ const char *doc_images_note(void)
     return G.s && !G.caps.b.budget ? " Insufficient memory for images." : "";
 }
 
-/* Apply controller action to the active session store and log transitions. */
+/* Apply controller action to the active session store and log transitions.
+   An upward step of the cap with a soft-refused image now eligible repaints
+   the view once, so it is drawn without waiting for input (D7.1). */
 static void memctrl_apply(unsigned act, const mc_snapshot *sn)
 {
     if (!G.s)
         return;
-    if (act & MC_ACT_CAP_CHANGED)
+    if (act & MC_ACT_CAP_CHANGED) {
+        sw_u32 before = G.s->l1_soft_cap;
         sw_store_set_l1_cap(G.s, G.mc.l1_soft_cap);
-    if (act & (MC_ACT_CAP_CHANGED | MC_ACT_STATE_CHANGED | MC_ACT_MONITOR_DEGRADED | MC_ACT_COUNTER_RESET))
-        log_line("memctrl: state %s L_soft %lu (A %lu, U %lu, L %lu) act 0x%x reason 0x%x free %lu cache %lu swap %lu po %lu",
+        if (G.mc.l1_soft_cap > before && before != 0xFFFFFFFFUL && G.view
+            && sw_store_soft_retry_due(G.s)) {
+            InvalidateRect(G.view, NULL, FALSE);
+            G.mc_repaints++;
+        }
+    }
+    if (act & MC_ACT_TRIM_L1)
+        sw_store_trim_l1(G.s, G.mc.trim_target);
+    if (act & (MC_ACT_CAP_CHANGED | MC_ACT_STATE_CHANGED | MC_ACT_MONITOR_DEGRADED | MC_ACT_COUNTER_RESET
+               | MC_ACT_TRIM_L1))
+        log_line("memctrl: state %s L_soft %lu (A %lu, U %lu, L %lu) act 0x%x reason 0x%x free %lu cache %lu swap %lu po %lu"
+                 " T %lu V %lu trim %lu",
                  mc_state_name(G.mc.state), (unsigned long)G.mc.l1_soft_cap,
                  (unsigned long)G.mc.budget_a, (unsigned long)G.s->image_used.lo,
                  (unsigned long)G.s->l1_used, act, G.mc.last_reason,
                  sn ? (unsigned long)sn->phys_free : 0UL,
                  sn ? (unsigned long)sn->cache_current : 0UL,
                  sn ? (unsigned long)sn->swap_in_use : 0UL,
-                 sn ? (unsigned long)sn->page_outs : 0UL);
+                 sn ? (unsigned long)sn->page_outs : 0UL,
+                 (unsigned long)G.mc.last_t, (unsigned long)G.mc.last_v,
+                 (act & MC_ACT_TRIM_L1) ? (unsigned long)G.mc.trim_target : 0UL);
+}
+
+static void mem_check_at(sw_u32 now, int force)
+{
+    mc_snapshot sn;
+    unsigned act;
+    memadv_sample(&G.memadv, &sn);
+    act = mc_update(&G.mc, &sn, G.s->l1_used, now, force);
+    memctrl_apply(act, &sn);
 }
 
 void doc_mem_check(int force)
 {
-    mc_snapshot sn;
     sw_u32 now;
-    unsigned act;
     if (!G.s || G.mc.budget_a == 0)
         return;
     now = (sw_u32)GetTickCount();
     if (!force && !mc_should_sample(&G.mc, now))
         return;
-    memadv_sample(&G.memadv, &sn);
-    act = mc_update(&G.mc, &sn, G.s->l1_used, now, force);
-    memctrl_apply(act, &sn);
+    mem_check_at(now, force);
+}
+
+/* Paint-independent sampling (D7.1): from TIMER_NET, at most once a second,
+   so that evidence, calm and recovery do not wait for paints. */
+static void doc_mem_idle(void)
+{
+    sw_u32 now;
+    if (!G.s || G.mc.budget_a == 0)
+        return;
+    now = (sw_u32)GetTickCount();
+    if (!mc_should_sample_idle(&G.mc, now))
+        return;
+    G.mc_idle_samples++;
+    mem_check_at(now, 0);
 }
 
 void doc_mem_log_stats(const char *tag)
@@ -285,6 +319,7 @@ void doc_mem_log_stats(const char *tag)
     log_line("memctrl %s: state %s cache_en %d L_soft %lu (min %lu, A %lu) U %lu L %lu W_peak %lu; "
              "samples %lu escalations %lu recoveries %lu alloc_fails %lu guard_refusals %lu "
              "soft_refusals %lu soft_evictions %lu resets %lu degraded %lu; "
+             "clamps %lu invalid %lu idle_samples %lu repaints %lu T %lu V %lu; "
              "swap init %lu peak %lu now %lu; advisor queries %lu total %lu us avg %lu us max %lu us",
              tag ? tag : "", mc_state_name(G.mc.state), G.mc.cache_enabled,
              (unsigned long)G.mc.l1_soft_cap, (unsigned long)G.mc.l1_soft_min,
@@ -298,6 +333,9 @@ void doc_mem_log_stats(const char *tag)
              s ? (unsigned long)s->stats.soft_refusals : 0UL,
              s ? (unsigned long)s->stats.soft_evictions : 0UL,
              (unsigned long)G.mc.counter_resets, (unsigned long)G.mc.degraded_events,
+             (unsigned long)G.mc.clamps, (unsigned long)G.mc.invalid_samples,
+             (unsigned long)G.mc_idle_samples, (unsigned long)G.mc_repaints,
+             (unsigned long)G.mc.last_t, (unsigned long)G.mc.last_v,
              (unsigned long)G.mc.swap_init, (unsigned long)G.mc.swap_peak,
              (unsigned long)G.mc.prev_swap,
              (unsigned long)G.memadv.queries, (unsigned long)G.memadv.total_us,
@@ -409,6 +447,7 @@ static int session_new(sw_u16 viewport_width)
         return 0;
     }
     mc_init(&G.mc, c->b.budget, c->b.headroom, &G.mc_init_sn, (sw_u32)GetTickCount());
+    G.mc_idle_samples = G.mc_repaints = 0;
     G.session_serial++;
     return 1;
 }
@@ -900,11 +939,14 @@ void doc_net_input(void)
         SetTimer(G.frame, TIMER_INPUT, 1, NULL);
 }
 
-/* TIMER_NET: shows the progress of a document whose input has paused. */
+/* TIMER_NET: shows the progress of a document whose input has paused, and
+   samples the memory controller when nothing paints. */
 void doc_net_tick(void)
 {
-    if (G.net && G.s)
+    if (G.net && G.s) {
         after_input();
+        doc_mem_idle();
+    }
 }
 
 void doc_next(void)

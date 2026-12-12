@@ -1,5 +1,6 @@
 /* Host synthetic-trace tests for Strategy E memory budgeting and adaptive
- * pressure control (D5.2; docs/d/D5-WIN9X-MEMORY.md §13). C89. */
+ * pressure control (D5.2; docs/d/D5-WIN9X-MEMORY.md §13), with the D7.1
+ * correction (docs/d/D7.1-MEMORY-CONTROLLER.md §9, §15). C89. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,7 @@
 #include "imgmem.h"
 #include "palcore.h"
 #include "memctrl.h"
+#include "d6_snapshots.h"
 
 #define KIB 1024UL
 #define MIB (1024UL * 1024UL)
@@ -182,207 +184,598 @@ static void test_reliability_and_validation(void)
     C(mc_snapshot_valid(&sn) == 0, "swap_in_use > 2 GiB rejected");
 }
 
-/* --------------------- 3. historical swap, delayed growth, settled plateau */
+/* ------------------------------------------------- 3. D7.1 helpers & P233 */
 
-static void test_swap_lifecycle(void)
+/* P233 constants from the D6 logs: P, H = P/16, a typical A, VCache minimum. */
+#define P233_P    66580480UL
+#define P233_H    (P233_P / 16UL)
+#define P233_A    15405312UL
+#define P233_CMIN 2592768UL
+
+static unsigned downs, ups;
+
+/* One sample: counts downward and upward cap changes; mirrors the client
+   (trim requests are applied by the caller when it has a store). */
+static unsigned step1(mc_ctrl *mc, const mc_snapshot *sn, sw_u32 l1, sw_u32 t)
+{
+    sw_u32 before = mc->l1_soft_cap;
+    unsigned act = mc_update(mc, sn, l1, t, 0);
+    if (mc->l1_soft_cap < before)
+        downs++;
+    else if (mc->l1_soft_cap > before)
+        ups++;
+    return act;
+}
+
+/* n identical samples dt ms apart from *t (advanced). */
+static void feed(mc_ctrl *mc, const mc_snapshot *sn, sw_u32 l1, sw_u32 *t, unsigned n, sw_u32 dt)
+{
+    unsigned i;
+    for (i = 0; i < n; i++) {
+        *t += dt;
+        step1(mc, sn, l1, *t);
+    }
+}
+
+static mc_snapshot p233_sn(sw_u32 pfree, sw_u32 cache, sw_u32 swap, sw_u32 po)
+{
+    return make_sn(P233_P, pfree, cache, P233_CMIN, swap, 0, po);
+}
+
+/* T1. Stationary low free memory with a large VCache (the D6 state): no
+   change in 120 one-second samples, nor in 240 paint-rate samples. Replaces
+   the D5.2 LOW_FREE assertion: low free memory is not evidence on Win9x. */
+static void test_stationary_low_free(void)
+{
+    mc_ctrl mc;
+    mc_snapshot sn = p233_sn(36UL * KIB, 50541363UL, 6UL * MIB, 500UL);
+    sw_u32 t = 1000UL;
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    downs = ups = 0;
+    feed(&mc, &sn, 1228800UL, &t, 120, 1000UL);
+    feed(&mc, &sn, 1228800UL, &t, 240, 500UL);
+    C(downs == 0 && mc.state == MC_NORMAL && mc.l1_soft_cap == P233_A && mc.escalations == 0
+      && mc.clamps == 0, "T1 stationary free 36 KiB with 48 MB VCache: NORMAL, 0 changes");
+    C(mc.last_t == P233_A, "T1 capacity target T = A");
+    /* free 0 and L1 0 (the 17.8 MB -> 0 case): still nothing */
+    sn = p233_sn(0, 53UL * MIB, 6UL * MIB, 500UL);
+    mc_init(&mc, 17932544UL, P233_H, &sn, t);
+    downs = 0;
+    feed(&mc, &sn, 0, &t, 120, 1000UL);
+    C(downs == 0 && mc.state == MC_NORMAL, "T1 free 0, L1 0: NORMAL");
+}
+
+/* T2. Replay of the 94 D6 trigger snapshots: 0 reductions; minimum
+   (V_eff - H) / A recorded. */
+static void test_d6_replay(void)
+{
+    unsigned i, red = 0;
+    sw_u32 min_pm = 0xFFFFFFFFUL;
+    for (i = 0; i < D6_SNAPS; i++) {
+        const d6_snap *d = &d6_snaps[i];
+        sw_u32 h = d->phys / 16UL > 2UL * MIB ? d->phys / 16UL : 2UL * MIB;
+        mc_ctrl mc;
+        mc_snapshot s0 = make_sn(d->phys, d->free, d->cache, d->cache_min, d->swap0, 0, d->po0);
+        mc_snapshot sn = make_sn(d->phys, d->free, d->cache, d->cache_min, d->swap, 0, d->po);
+        sw_u32 t = 5000UL, v = mc_effective_avail(&sn, 0, 0), pm;
+        mc_init(&mc, d->budget, h, &s0, t);
+        downs = 0;
+        feed(&mc, &sn, d->l1, &t, 120, 1000UL);
+        feed(&mc, &sn, d->l1, &t, 20, 500UL);
+        if (downs || mc.state != MC_NORMAL)
+            red++;
+        pm = v > h ? (v - h) / (d->budget / 1000UL) : 0;
+        if (pm < min_pm)
+            min_pm = pm;
+    }
+    C(D6_SNAPS == 94, "T2 94 D6 trigger snapshots");
+    C(red == 0, "T2 D6 replay: 0 reductions over 94 events");
+    C(min_pm >= 1170UL, "T2 minimum (V_eff - H)/A >= 1.17");
+    printf("D6 replay: %u events, %u reductions, min (V_eff - H)/A = %lu/1000\n",
+           (unsigned)D6_SNAPS, red, (unsigned long)min_pm);
+}
+
+/* T3. Large cache shrinking under the client's own allocation (D5.1 grow
+   phase: free ~0, VCache gives 512 KiB per 500 ms): no reduction; T does not
+   fall as L1 grows (kappa < 1: it rises). */
+static void test_cache_shrinking_growth(void)
+{
+    mc_ctrl mc;
+    mc_snapshot sn = p233_sn(100UL * KIB, 40UL * MIB, 5UL * MIB, 100UL);
+    sw_u32 t = 1000UL, l1 = 0, t0;
+    int i;
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    downs = 0;
+    t += 500UL;
+    step1(&mc, &sn, l1, t);
+    t0 = mc.last_t;
+    for (i = 0; i < 24; i++) {
+        t += 500UL;
+        l1 += 512UL * KIB;
+        sn.cache_current -= 512UL * KIB;
+        sn.phys_free = (i & 1) ? 0 : 200UL * KIB;
+        step1(&mc, &sn, l1, t);
+    }
+    C(downs == 0 && mc.state == MC_NORMAL && mc.last_t >= t0,
+      "T3 cache shrinking under client allocation: no reduction, T not falling");
+}
+
+/* T4. Genuine sustained pressure. a) VCache at its minimum: a swap rise of
+   300 KiB qualifies at once (R_cache < R_low = H/2): L_soft = A/2 (a limit)
+   and a one-shot trim to L1/2. b) Large cache: +300 KiB is marked, +300 KiB
+   more one second later qualifies (persistence). c) Further steps need new
+   evidence after the cooldown; 0 only after consecutive steps. */
+static void test_genuine_pressure(void)
 {
     mc_ctrl mc;
     mc_snapshot sn;
     unsigned act;
-    sw_u32 t = 10000UL;
-    int i;
+    sw_u32 t = 1000UL, a = 8UL * MIB;
+    int n;
 
-    /* Session starts with 4 MiB historical swap already occupied */
-    sn = make_sn(64UL * MIB, 8UL * MIB, 30UL * MIB, 2UL * MIB, 4UL * MIB, 32UL * MIB, 100);
-    mc_init(&mc, 8UL * MIB, 4UL * MIB, &sn, t);
-    C(mc.swap_init == 4UL * MIB && mc.swap_ref == 4UL * MIB && mc.state == MC_NORMAL,
-      "historical swap anchored at init");
-
-    /* Small noise (+192 KiB <= 256 KiB): no trigger */
-    t += 500UL;
-    sn.swap_in_use = 4UL * MIB + 192UL * KIB;
+    sn = make_sn(64UL * MIB, 8UL * MIB, P233_CMIN, P233_CMIN, 4UL * MIB, 0, 10);
+    mc_init(&mc, a, P233_H, &sn, t);
+    sn.swap_in_use += 300UL * KIB;
+    t += 1000UL;
     act = mc_update(&mc, &sn, 4UL * MIB, t, 0);
-    C(act == MC_ACT_NONE && mc.state == MC_NORMAL, "swap +192 KiB does not trigger");
+    C((act & MC_ACT_CAP_CHANGED) && (act & MC_ACT_TRIM_L1) && mc.state == MC_PRESSURED
+      && mc.l1_soft_cap == a / 2UL && mc.trim_target == 2UL * MIB && mc.last_reason == MC_TRIG_SWAP,
+      "T4a cache depleted: +300 KiB qualifies; L_soft = A/2, trim to L1/2");
 
-    /* Delayed D5.1-style burst: +640 KiB -> triggers escalation 1 */
-    t += 500UL;
-    sn.swap_in_use = 4UL * MIB + 640UL * KIB;
+    sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 10);
+    mc_init(&mc, a, P233_H, &sn, t);
+    sn.swap_in_use += 300UL * KIB;
+    t += 1000UL;
     act = mc_update(&mc, &sn, 4UL * MIB, t, 0);
-    C((act & MC_ACT_CAP_CHANGED) && (act & MC_ACT_STATE_CHANGED), "swap +640 KiB escalates");
-    C(mc.state == MC_PRESSURED && mc.l1_soft_cap == 2UL * MIB && mc.last_reason == MC_TRIG_SWAP,
-      "L_soft halves from l1_used (4 -> 2 MiB)");
+    C(act == MC_ACT_NONE && mc.swap_mark_set && mc.state == MC_NORMAL,
+      "T4b large cache: +300 KiB alone is marked, not evidence");
+    sn.swap_in_use += 300UL * KIB;
+    t += 1000UL;
+    act = mc_update(&mc, &sn, 4UL * MIB, t, 0);
+    C((act & MC_ACT_CAP_CHANGED) && mc.state == MC_PRESSURED && mc.l1_soft_cap == a / 2UL
+      && mc.escalations == 1, "T4b +300 KiB more after 1 s: persistence qualifies, one step");
 
-    /* In-flight growth during 2 s cooldown: +1536 KiB then +1856 KiB, then settles */
-    t += 500UL;
-    sn.swap_in_use = 4UL * MIB + 1536UL * KIB;
-    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C(act == MC_ACT_NONE && mc.escalations == 1, "in-flight swap during cooldown suppressed");
-
-    t += 500UL;
-    sn.swap_in_use = 4UL * MIB + 1856UL * KIB;
-    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C(act == MC_ACT_NONE && mc.escalations == 1, "in-flight swap at +1000 ms suppressed");
-
-    t += 500UL;
-    /* Settled at 4 MiB + 1856 KiB */
-    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C(act == MC_ACT_NONE && mc.escalations == 1, "settled swap at +1500 ms");
-
-    /* Cooldown expires at +2000 ms while swap is still elevated & settled: MUST NOT re-trigger! */
-    t += 500UL;
-    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C(act == MC_ACT_NONE && mc.escalations == 1 && mc.swap_ref == 4UL * MIB + 1856UL * KIB,
-      "settled elevated swap absorbed at cooldown expiry without re-triggering");
-
-    /* Recovery proceeds all the way to NORMAL even while swap stays at 4 MiB + 1856 KiB! */
-    for (i = 0; i < 40 && mc.state != MC_NORMAL; i++) {
-        t += 500UL;
-        mc_update(&mc, &sn, 2UL * MIB, t, 0);
+    /* c) continued genuine growth: each step needs new growth after the cooldown */
+    for (n = 0; n < 12; n++) {
+        t += 1000UL;
+        mc_update(&mc, &sn, 1UL * MIB, t, 0);     /* in cooldown or settling */
+        t += 1000UL;
+        sn.swap_in_use += 1200UL * KIB;
+        mc_update(&mc, &sn, 1UL * MIB, t, 0);
+        if (mc.l1_soft_cap == 0)
+            break;
     }
-    C(mc.state == MC_NORMAL && mc.l1_soft_cap == 8UL * MIB && mc.recoveries >= 6,
-      "gradual additive recovery reaches NORMAL despite stabilized elevated swap");
-
-    /* Swap drops to 1 MiB -> swap_ref tracks downward immediately */
-    t += 500UL;
-    sn.swap_in_use = 1UL * MIB;
-    mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C(mc.swap_ref == 1UL * MIB, "swap_ref lowers when swap_in_use falls");
-
-    /* Subsequent +320 KiB growth from lowered floor triggers immediately */
-    t += 500UL;
-    sn.swap_in_use = 1UL * MIB + 320UL * KIB;
-    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C((act & MC_ACT_CAP_CHANGED) && mc.state == MC_PRESSURED && mc.l1_soft_cap == 1UL * MIB,
-      "growth from lowered swap_ref triggers");
+    C(mc.l1_soft_cap == 0 && mc.escalations >= 6, "T4c L_soft reaches 0 only after consecutive evidence steps");
 }
 
-/* -------------------- 4. page-outs, low-free vs VCache shrink, alloc fail */
+/* T5. Isolated swap rises of 308 / 460 KiB with 47 MB reclaimable (the two D6
+   SWAP events): no step; the rise settles into swap_ref; long-session slow
+   drift is absorbed too. */
+static void test_isolated_swap_and_drift(void)
+{
+    mc_ctrl mc;
+    mc_snapshot sn = p233_sn(200UL * KIB, 50UL * MIB, 5951488UL, 300UL);
+    sw_u32 t = 1000UL;
+    int i;
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    downs = 0;
+    sn.swap_in_use = 6266880UL;          /* +308 KiB */
+    feed(&mc, &sn, 1228800UL, &t, 5, 1000UL);
+    C(downs == 0 && mc.swap_ref == 6266880UL && !mc.swap_mark_set, "T5 +308 KiB settles into swap_ref");
+    sn.swap_in_use = 6737920UL;          /* +460 KiB */
+    feed(&mc, &sn, 1228800UL, &t, 5, 1000UL);
+    C(downs == 0 && mc.swap_ref == 6737920UL && mc.state == MC_NORMAL, "T5 +460 KiB settles, NORMAL");
+    /* two hours at 1 Hz: +64 KiB swap and +4 page-outs every 60 s */
+    for (i = 0; i < 7200; i++) {
+        t += 1000UL;
+        if (i % 60 == 59) {
+            sn.swap_in_use += 64UL * KIB;
+            sn.page_outs += 4UL;
+        }
+        step1(&mc, &sn, 1228800UL, t);
+    }
+    C(downs == 0 && mc.escalations == 0 && mc.state == MC_NORMAL,
+      "T5 2 h slow background drift (7.5 MB swap, 480 page-outs): no evidence");
+}
 
-static void test_secondary_triggers_and_hysteresis(void)
+/* T6. A large swap rise (>= 1 MiB) in one sample: an immediate step. */
+static void test_large_swap(void)
+{
+    mc_ctrl mc;
+    mc_snapshot sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 10);
+    sw_u32 t = 1000UL;
+    unsigned act;
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    sn.swap_in_use += 1UL * MIB;
+    t += 500UL;
+    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
+    C((act & MC_ACT_CAP_CHANGED) && mc.state == MC_PRESSURED && mc.l1_soft_cap == P233_A / 2UL
+      && (act & MC_ACT_TRIM_L1) && mc.trim_target == 1UL * MIB,
+      "T6 +1 MiB swap in one sample: immediate step");
+}
+
+/* T7. Page-outs: +64 nothing, +65 a step; continuous paging accumulates. */
+static void test_pageouts(void)
+{
+    mc_ctrl mc;
+    mc_snapshot sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 10);
+    sw_u32 t = 1000UL;
+    unsigned act;
+    int i;
+    mc_init(&mc, 4UL * MIB, P233_H, &sn, t);
+    t += 500UL;
+    sn.page_outs = 74;
+    act = mc_update(&mc, &sn, 4UL * MIB, t, 0);
+    C(act == MC_ACT_NONE && mc.state == MC_NORMAL, "T7 page_outs +64 below threshold");
+    t += 500UL;
+    sn.page_outs = 75;
+    act = mc_update(&mc, &sn, 4UL * MIB, t, 0);
+    C((act & MC_ACT_CAP_CHANGED) && mc.last_reason == MC_TRIG_PAGEOUT && mc.l1_soft_cap == 2UL * MIB,
+      "T7 page_outs +65 triggers a step");
+    /* 10 page-outs per sample without a pause: evidence within 7 samples */
+    mc_init(&mc, 4UL * MIB, P233_H, &sn, t);
+    for (i = 0; i < 7 && mc.state == MC_NORMAL; i++) {
+        t += 1000UL;
+        sn.page_outs += 10UL;
+        mc_update(&mc, &sn, 4UL * MIB, t, 0);
+    }
+    C(mc.state == MC_PRESSURED && i == 7, "T7 continuous paging accumulates to evidence");
+}
+
+/* T8. Allocation failures: the D5.2 emergency path, unchanged. */
+static void test_alloc_fail(void)
+{
+    mc_ctrl mc;
+    mc_snapshot sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 10);
+    unsigned act;
+    mc_init(&mc, 4UL * MIB, P233_H, &sn, 1000UL);
+    act = mc_on_alloc_fail(&mc, 1UL * MIB, 1010UL);
+    C((act & MC_ACT_CAP_CHANGED) && mc.l1_soft_cap == 512UL * KIB && mc.alloc_fails == 1
+      && mc.state == MC_PRESSURED, "T8 alloc fail halves the occupancy");
+    act = mc_on_alloc_fail(&mc, 512UL * KIB, 1020UL);
+    C((act & MC_ACT_CAP_CHANGED) && mc.l1_soft_cap == 256UL * KIB,
+      "T8 alloc fail during cooldown with L1 > 0 still sheds");
+    mc_on_alloc_fail(&mc, 256UL * KIB, 1030UL);
+    mc_on_alloc_fail(&mc, 128UL * KIB, 1040UL);
+    C(mc.l1_soft_cap == 64UL * KIB, "T8 64 KiB is not below the floor");
+    mc_on_alloc_fail(&mc, 64UL * KIB, 1050UL);
+    C(mc.l1_soft_cap == 0, "T8 repeated alloc fails reach 0");
+    act = mc_on_alloc_fail(&mc, 0, 1060UL);
+    C(act == MC_ACT_NONE && mc.alloc_fails == 6, "T8 alloc fail in cooldown with L1 = 0: counted, no step");
+}
+
+/* T9. Capacity deficit (CONSTRAINED): shed only the deficit, at most L1/2,
+   after a dwell; a stationary deficit is shed once even when freed pages stay
+   in the heap; V_eff falling by more than B allows one further bounded step. */
+static void test_capacity_deficit(void)
+{
+    mc_ctrl mc;
+    mc_snapshot sn;
+    sw_u32 t = 1000UL, l1 = 6UL * MIB, h_ctrl = P233_H / 2UL, b;
+    unsigned act;
+    /* P233 profile, VCache at minimum, free 1 MiB: T = 6 + 1 - 2.08 MB */
+    sn = make_sn(P233_P, 1UL * MIB, P233_CMIN, P233_CMIN, 4UL * MIB, 0, 10);
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    b = mc.dead_band;
+    downs = 0;
+    t += 1000UL;
+    act = step1(&mc, &sn, l1, t);
+    C(act == MC_ACT_NONE && mc.cap_streak == 1, "T9 one sample below: dwell starts, no change");
+    t += 1000UL;
+    act = step1(&mc, &sn, l1, t);
+    C((act & MC_ACT_CAP_CHANGED) && mc.state == MC_CONSTRAINED
+      && mc.l1_soft_cap == l1 + 1UL * MIB - h_ctrl && mc.clamps == 1 && mc.v_ref_set,
+      "T9 dwell met: L_soft = T, shedding exactly the deficit");
+    C(l1 - mc.l1_soft_cap > b, "T9 the deficit exceeds the dead band (the case that needs v_ref)");
+    /* freed pages stay in the heap: V_eff unchanged, L1 now at the cap */
+    l1 = mc.l1_soft_cap;
+    feed(&mc, &sn, l1, &t, 600, 1000UL);
+    C(downs == 1 && mc.clamps == 1, "T9 stationary deficit, pages retained: 10 min, no further shed");
+    /* V_eff falls by more than B below v_ref: one further step, at most L1/2
+       (the third sample still sees the occupancy before the trim) */
+    sn.phys_free = 0;
+    feed(&mc, &sn, l1, &t, 3, 1000UL);
+    C(downs == 2 && mc.l1_soft_cap >= l1 / 2UL && mc.l1_soft_cap == l1 - h_ctrl,
+      "T9 V_eff down by > B: one further bounded step");
+    l1 = mc.l1_soft_cap;
+    feed(&mc, &sn, l1, &t, 600, 1000UL);
+    C(downs == 2 && mc.state == MC_CONSTRAINED && mc.escalations == 0,
+      "T9 then stable; no evidence counted");
+    /* pages returned: V_eff rises, capacity recovers to A */
+    sn.phys_free = 20UL * MIB;
+    feed(&mc, &sn, l1, &t, 60, 1000UL);
+    C(mc.state == MC_NORMAL && mc.l1_soft_cap == P233_A, "T9 capacity returns: recovers to NORMAL");
+    /* a shed is bounded by L1/2 even for a deficit larger than that */
+    sn = make_sn(P233_P, 0, P233_CMIN, P233_CMIN, 4UL * MIB, 0, 10);
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    feed(&mc, &sn, 3UL * MIB, &t, 2, 1000UL);
+    C(mc.l1_soft_cap == 3UL * MIB / 2UL, "T9 deficit 2.08 MB with L1 3 MiB: shed bounded by L1/2");
+    /* one sample below and then above again: no clamp (dwell) */
+    sn = make_sn(P233_P, 1UL * MIB, P233_CMIN, P233_CMIN, 4UL * MIB, 0, 10);
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    t += 1000UL;
+    step1(&mc, &sn, 6UL * MIB, t);
+    sn.phys_free = 20UL * MIB;
+    t += 1000UL;
+    step1(&mc, &sn, 6UL * MIB, t);
+    C(mc.l1_soft_cap == P233_A && mc.cap_streak == 0, "T9 a single dip is not clamped");
+}
+
+/* T10. Idle recovery after an evidence step, samples at 1 s only: steps of
+   max(256 KiB, A/8) every 4 calm samples, bounded by T, back to NORMAL; and
+   recovery completes when the remaining gap to C_max is below B. */
+static void test_idle_recovery(void)
+{
+    mc_ctrl mc;
+    mc_snapshot sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 10);
+    sw_u32 t = 1000UL, t_ev, t_end = 0;
+    int i;
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    sn.swap_in_use += 2UL * MIB;
+    t += 1000UL;
+    mc_update(&mc, &sn, 4UL * MIB, t, 0);
+    C(mc.state == MC_PRESSURED && mc.l1_soft_cap == P233_A / 2UL, "T10 evidence step");
+    t_ev = t;
+    ups = downs = 0;
+    for (i = 0; i < 120 && mc.state != MC_NORMAL; i++) {
+        t += 1000UL;
+        step1(&mc, &sn, 2UL * MIB, t);
+        if (mc.state == MC_NORMAL)
+            t_end = t;
+    }
+    C(mc.state == MC_NORMAL && mc.l1_soft_cap == P233_A && downs == 0 && ups == 4,
+      "T10 idle recovery: 4 steps of A/8 from A/2 to NORMAL");
+    C(t_end - t_ev <= 20000UL, "T10 recovery from A/2 within 20 s of idle sampling");
+    printf("T10 idle recovery A/2 -> A: %lu ms, %u steps\n", (unsigned long)(t_end - t_ev), ups);
+
+    /* from 0 to A: at most 8 steps, about 4 s each */
+    mc.l1_soft_cap = 0;
+    mc.state = MC_RECOVERING;
+    mc.last_change_ms = t;
+    ups = 0;
+    t_ev = t;
+    for (i = 0; i < 120 && mc.state != MC_NORMAL; i++) {
+        t += 1000UL;
+        step1(&mc, &sn, 0, t);
+    }
+    C(mc.state == MC_NORMAL && ups == 8 && t - t_ev <= 33000UL, "T10 from 0 to A: 8 steps within 33 s");
+    printf("T10 idle recovery 0 -> A: %lu ms, %u steps\n", (unsigned long)(t - t_ev), ups);
+
+    /* recovery bounded by T: VCache near minimum, T about 6 MB */
+    sn = make_sn(P233_P, 4UL * MIB, P233_CMIN, P233_CMIN, 4UL * MIB, 0, 10);
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    mc.l1_soft_cap = 0;
+    mc.state = MC_RECOVERING;
+    feed(&mc, &sn, 4UL * MIB, &t, 120, 1000UL);
+    C(mc.l1_soft_cap <= mc.last_t && mc.l1_soft_cap + mc.dead_band > mc.last_t
+      && mc.state == MC_RECOVERING, "T10 recovery never exceeds T");
+
+    /* gap to C_max smaller than B: still returns to NORMAL */
+    sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 10);
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    mc.l1_soft_cap = P233_A - 100UL * KIB;
+    mc.state = MC_RECOVERING;
+    feed(&mc, &sn, 1UL * MIB, &t, 6, 1000UL);
+    C(mc.state == MC_NORMAL && mc.l1_soft_cap == P233_A, "T10 gap below B to C_max: recovers to NORMAL");
+}
+
+/* T11. Identical snapshots for 10 minutes after one evidence step: exactly
+   one step; then recovery; no counter growth without change. */
+static void test_no_repeat_without_evidence(void)
+{
+    mc_ctrl mc;
+    mc_snapshot sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 10);
+    sw_u32 t = 1000UL;
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    sn.swap_in_use += 1536UL * KIB;
+    sn.page_outs += 100UL;
+    downs = 0;
+    feed(&mc, &sn, 3UL * MIB, &t, 600, 1000UL);
+    C(downs == 1 && mc.escalations == 1 && mc.state == MC_NORMAL,
+      "T11 10 min of identical snapshots after one step: one step, then NORMAL");
+}
+
+/* T12. Oscillating load: swap +1.2 MiB, then back, every 10 s for 5 min;
+   then calm. Steps never exceed evidence events; during calm, monotone
+   recovery to NORMAL. */
+static void test_oscillation(void)
+{
+    mc_ctrl mc;
+    mc_snapshot sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 10);
+    sw_u32 t = 1000UL, base = 4UL * MIB;
+    unsigned rises = 0;
+    int i;
+    mc_init(&mc, P233_A, P233_H, &sn, t);
+    downs = ups = 0;
+    for (i = 0; i < 300; i++) {
+        t += 1000UL;
+        if (i % 10 == 0) {
+            sn.swap_in_use = base + 1200UL * KIB;
+            rises++;
+        } else if (i % 10 == 5) {
+            sn.swap_in_use = base;
+        }
+        step1(&mc, &sn, 2UL * MIB, t);
+    }
+    C(mc.escalations <= rises && downs <= rises, "T12 steps <= evidence events");
+    downs = 0;
+    feed(&mc, &sn, 2UL * MIB, &t, 120, 1000UL);
+    C(downs == 0 && mc.state == MC_NORMAL, "T12 calm after oscillation: monotone recovery to NORMAL");
+    printf("T12 oscillation: %u rises, %lu steps, %lu recoveries\n", rises,
+           (unsigned long)mc.escalations, (unsigned long)mc.recoveries);
+}
+
+/* T13. Low-memory profiles (16 MiB = 15,990 KiB, 32 MiB = 32,256 KiB), with
+   A from caps_budget_compute: stationary scarcity at the VCache minimum gives
+   CONSTRAINED with at most one bounded shed and never 0 while L1 > 0;
+   genuine paging still sheds. */
+static void test_low_memory_profiles(void)
+{
+    static const sw_u32 ptot[2] = { 15990UL * KIB, 32256UL * KIB };
+    static const sw_u32 pcache[2] = { 5UL * MIB, 18UL * MIB };
+    caps_over ov;
+    int k;
+    caps_over_none(&ov);
+    for (k = 0; k < 2; k++) {
+        const caps_profile *pf = caps_profile_for(0, ptot[k]);
+        caps_budget b;
+        mc_ctrl mc;
+        mc_snapshot sn = make_sn(ptot[k], 2UL * MIB, pcache[k], 1UL * MIB, 1UL * MIB, 0, 10);
+        sw_u32 t = 1000UL, l1, hc;
+        caps_budget_compute(&b, ptot[k], mc_effective_avail(&sn, 0, 0), caps_other(pf, pf->draw_cap), &ov);
+        C(b.budget > 1UL * MIB, "T13 profile has a non-zero budget at session start");
+        mc_init(&mc, b.budget, b.headroom, &sn, t);
+        hc = mc.h_ctrl;
+        l1 = b.budget / 2UL;
+        /* VCache shrinks to its minimum, free 300 KiB, stationary for 10 min */
+        sn.cache_current = sn.cache_min;
+        sn.phys_free = 300UL * KIB;
+        downs = 0;
+        feed(&mc, &sn, l1, &t, 2, 1000UL);
+        C(downs <= 1 && mc.l1_soft_cap >= l1 / 2UL && mc.l1_soft_cap > 0,
+          "T13 scarcity: at most one shed, bounded by L1/2");
+        printf("T13 P %lu KiB: A %lu H %lu T %lu L1 %lu -> L_soft %lu (%s)\n", (unsigned long)(ptot[k] / KIB),
+               (unsigned long)b.budget, (unsigned long)b.headroom, (unsigned long)mc.last_t, (unsigned long)l1,
+               (unsigned long)mc.l1_soft_cap, mc_state_name(mc.state));
+        {
+            sw_u32 te = l1 + 300UL * KIB > hc ? l1 + 300UL * KIB - hc : 0;
+            C(mc.state == MC_CONSTRAINED && downs == 1 && mc.l1_soft_cap == (te > l1 / 2UL ? te : l1 / 2UL),
+              "T13 scarcity: CONSTRAINED, L_soft = max(T, L1/2) (one bounded shed)");
+        }
+        l1 = mc.l1_soft_cap < l1 ? mc.l1_soft_cap : l1;
+        feed(&mc, &sn, l1, &t, 600, 1000UL);
+        C(downs <= 1 && mc.l1_soft_cap > 0 && mc.escalations == 0,
+          "T13 10 min stationary scarcity: never 0 without evidence");
+        /* genuine paging: swap grows (cache depleted, qualifies at once) */
+        sn.swap_in_use += 512UL * KIB;
+        t += 1000UL;
+        step1(&mc, &sn, l1, t);
+        C(mc.state == MC_PRESSURED && mc.escalations == 1, "T13 genuine paging sheds");
+    }
+}
+
+/* T14. Telemetry: a single invalid sample changes nothing; two make FULL
+   DEGRADED (A/2, permanent); without counters (NONE) and with paging
+   counters only, phys_free never sheds; allocation failure always does. */
+static void test_telemetry_modes(void)
 {
     mc_ctrl mc;
     mc_snapshot sn;
     unsigned act;
     sw_u32 t = 1000UL;
 
-    sn = make_sn(64UL * MIB, 8UL * MIB, 30UL * MIB, 2UL * MIB, 0, 16UL * MIB, 10);
-    mc_init(&mc, 4UL * MIB, 4UL * MIB, &sn, t);
-
-    /* Secondary signal: page_outs +64 does not trigger, +65 does */
+    sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 10);
+    mc_init(&mc, 8UL * MIB, P233_H, &sn, t);
+    sn.read_failed = 1;
     t += 500UL;
-    sn.page_outs = 74;
-    act = mc_update(&mc, &sn, 4UL * MIB, t, 0);
-    C(act == MC_ACT_NONE && mc.state == MC_NORMAL, "page_outs +64 below threshold");
+    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
+    C(act == MC_ACT_NONE && mc.state == MC_NORMAL && mc.monitor_errors == 1 && mc.invalid_samples == 1,
+      "T14 single read failure tolerated and counted");
+    sn.read_failed = 0;
     t += 500UL;
-    sn.page_outs = 75;
-    act = mc_update(&mc, &sn, 4UL * MIB, t, 0);
-    C((act & MC_ACT_CAP_CHANGED) && mc.last_reason == MC_TRIG_PAGEOUT && mc.l1_soft_cap == 2UL * MIB,
-      "page_outs +65 triggers escalation");
-
-    /* Near-zero free RAM while VCache IS shrinking (> 64 KiB/sample): NO trigger */
-    sn = make_sn(64UL * MIB, 256UL * KIB, 20UL * MIB, 2UL * MIB, 0, 16UL * MIB, 0);
-    mc_init(&mc, 4UL * MIB, 4UL * MIB, &sn, 1000UL);
-    t = 1500UL;
-    sn.cache_current = 19UL * MIB;
-    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C(act == MC_ACT_NONE && mc.low_free_streak == 0, "low free with shrinking cache does not trigger");
-    t = 2000UL;
-    sn.cache_current = 18UL * MIB;
-    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C(act == MC_ACT_NONE && mc.state == MC_NORMAL, "continued shrinking cache stays NORMAL");
-
-    /* Now VCache stops shrinking at low free RAM: dwell >= 1000 ms triggers */
-    t = 2500UL;
-    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C(act == MC_ACT_NONE && mc.low_free_streak == 1, "low free sample 1 starts dwell");
-    t = 3000UL;
-    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C(act == MC_ACT_NONE && mc.low_free_streak == 2, "500 ms dwell < 1000 ms not yet triggered");
-    t = 3500UL;
-    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
-    C((act & MC_ACT_CAP_CHANGED) && mc.last_reason == MC_TRIG_LOW_FREE && mc.state == MC_PRESSURED,
-      "sustained low free with non-shrinking cache triggers at 1000 ms");
-
-    /* Allocation failure bypasses sampling interval and steps down to 0 */
-    act = mc_on_alloc_fail(&mc, 1UL * MIB, t + 10UL);
-    C((act & MC_ACT_CAP_CHANGED) && mc.l1_soft_cap == 512UL * KIB && mc.alloc_fails == 1,
-      "alloc fail immediately halves L_soft even during cooldown when l1_used > 0");
-    mc_on_alloc_fail(&mc, 512UL * KIB, t + 20UL);
-    mc_on_alloc_fail(&mc, 256UL * KIB, t + 30UL);
-    mc_on_alloc_fail(&mc, 128UL * KIB, t + 40UL);
-    mc_on_alloc_fail(&mc, 64UL * KIB, t + 50UL);
-    C(mc.l1_soft_cap == 0, "repeated alloc fail steps L_soft all the way to 0");
-
-    /* Hysteresis: recovery step -> MC_RECOVERING, then pressure spike -> MC_PRESSURED */
-    sn = make_sn(64UL * MIB, 6UL * MIB, 20UL * MIB, 2UL * MIB, 0, 16UL * MIB, 0);
-    t += 3000UL;
-    mc_update(&mc, &sn, 0, t, 0);
-    t += 500UL; mc_update(&mc, &sn, 0, t, 0);
-    t += 500UL; mc_update(&mc, &sn, 0, t, 0);
-    t += 500UL; act = mc_update(&mc, &sn, 0, t, 0);
-    C(mc.state == MC_RECOVERING && mc.l1_soft_cap == 512UL * KIB,
-      "4 calm samples step 0 -> 512 KiB (A/8) into RECOVERING");
+    mc_update(&mc, &sn, 2UL * MIB, t, 0);
+    C(mc.monitor_errors == 0 && mc.state == MC_NORMAL, "T14 a valid sample clears the error run");
+    sn.cache_reliable = 0;              /* reliability lost mid-session */
     t += 500UL;
-    sn.swap_in_use = 512UL * KIB;
-    act = mc_update(&mc, &sn, 512UL * KIB, t, 0);
-    C(mc.state == MC_PRESSURED && mc.l1_soft_cap == 256UL * KIB && mc.stable_samples == 0,
-      "pressure during RECOVERING returns to PRESSURED");
+    mc_update(&mc, &sn, 2UL * MIB, t, 0);
+    t += 500UL;
+    act = mc_update(&mc, &sn, 2UL * MIB, t, 0);
+    C((act & MC_ACT_MONITOR_DEGRADED) && mc.state == MC_DEGRADED && mc.cache_enabled == 0
+      && mc.l1_soft_cap == 4UL * MIB, "T14 2nd consecutive failure: DEGRADED, L_soft = A/2");
+    sn.cache_reliable = 1;
+    feed(&mc, &sn, 2UL * MIB, &t, 60, 1000UL);
+    C(mc.state == MC_DEGRADED && mc.l1_soft_cap == 4UL * MIB, "T14 DEGRADED is permanent and capped at A/2");
+    mc_on_alloc_fail(&mc, 2UL * MIB, t + 10UL);
+    C(mc.l1_soft_cap == 1UL * MIB && mc.state == MC_DEGRADED, "T14 alloc fail in DEGRADED sheds");
+
+    /* NONE: no counters at all; free 100 KiB for 10 min: no change */
+    sn = p233_sn(100UL * KIB, 40UL * MIB, 4UL * MIB, 10);
+    sn.cache_reliable = sn.paging_reliable = 0;
+    mc_init(&mc, 8UL * MIB, P233_H, &sn, t);
+    downs = 0;
+    feed(&mc, &sn, 2UL * MIB, &t, 600, 1000UL);
+    C(downs == 0 && mc.state == MC_NORMAL && mc.cache_enabled == 0, "T14 NONE: phys_free never sheds");
+    mc_on_alloc_fail(&mc, 2UL * MIB, t + 10UL);
+    C(mc.l1_soft_cap == 1UL * MIB && mc.state == MC_PRESSURED, "T14 NONE: alloc fail sheds");
+    feed(&mc, &sn, 1UL * MIB, &t, 60, 1000UL);
+    C(mc.l1_soft_cap == 1UL * MIB, "T14 NONE: no recovery while phys_free < 1 MiB (D5.2 gate)");
+    sn.phys_free = 2UL * MIB;
+    feed(&mc, &sn, 1UL * MIB, &t, 60, 1000UL);
+    C(mc.state == MC_NORMAL, "T14 NONE: recovery with phys_free >= 1 MiB");
+
+    /* PAGING_ONLY: no R_low; +600 KiB alone is not evidence, persistence or >= 1 MiB is */
+    sn = p233_sn(100UL * KIB, 40UL * MIB, 4UL * MIB, 10);
+    sn.cache_reliable = 0;
+    mc_init(&mc, 8UL * MIB, P233_H, &sn, t);
+    sn.swap_in_use += 600UL * KIB;
+    downs = 0;
+    feed(&mc, &sn, 2UL * MIB, &t, 10, 1000UL);
+    C(downs == 0 && mc.state == MC_NORMAL, "T14 PAGING_ONLY: +600 KiB plateau is not evidence");
+    sn.swap_in_use += 300UL * KIB;
+    t += 1000UL;
+    step1(&mc, &sn, 2UL * MIB, t);
+    sn.swap_in_use += 300UL * KIB;
+    t += 1000UL;
+    step1(&mc, &sn, 2UL * MIB, t);
+    C(downs == 1 && mc.state == MC_PRESSURED, "T14 PAGING_ONLY: persistent growth is evidence");
 }
 
-/* --------------------- 5. reset, 32-bit wraparound, monitoring degradation */
-
-static void test_reset_wrap_and_degraded(void)
+/* T15. Integer edges: A = 0, tiny A, L1 > T, V < H_ctrl, saturating T,
+   32-bit wraparound of now_ms across dwell and cooldown, page-out wrap and
+   reset. */
+static void test_integer_edges(void)
 {
     mc_ctrl mc;
-    mc_snapshot sn;
+    mc_snapshot sn = p233_sn(0, P233_CMIN, 4UL * MIB, 500UL);
     unsigned act;
+    sw_u32 t;
 
-    /* Counter reset (backward page_outs) */
-    sn = make_sn(64UL * MIB, 8UL * MIB, 20UL * MIB, 2UL * MIB, 0, 16UL * MIB, 500UL);
-    mc_init(&mc, 8UL * MIB, 4UL * MIB, &sn, 0xFFFFFE00UL);
+    mc_init(&mc, 0, P233_H, &sn, 1000UL);
+    downs = ups = 0;
+    t = 1000UL;
+    feed(&mc, &sn, 0, &t, 10, 1000UL);
+    C(mc.l1_soft_cap == 0 && downs == 0 && ups == 0 && mc.last_t == 0, "T15 A = 0: inert, T = 0");
+    C(mc_capacity(&mc, 0xFFFFFFFFUL, 0xFFFFFFFFUL) == 0, "T15 A = 0 caps T at 0");
+    mc_init(&mc, 100UL * KIB, P233_H, &sn, 1000UL);
+    C(mc_capacity(&mc, 0xFFFFFFFFUL, 0xFFFFFFFFUL) == 100UL * KIB, "T15 saturating T capped at C_max");
+    C(mc_capacity(&mc, 0, 1UL * MIB) == 0, "T15 V < H_ctrl, L1 0: T = 0");
+    feed(&mc, &sn, 50UL * KIB, &t, 20, 1000UL);
+    C(downs == 0 && mc.l1_soft_cap == 100UL * KIB, "T15 cap below B: no capacity clamp");
+
+    /* now_ms wraps between the dwell samples and inside the cooldown */
+    sn = make_sn(P233_P, 1UL * MIB, P233_CMIN, P233_CMIN, 4UL * MIB, 0, 10);
+    mc_init(&mc, P233_A, P233_H, &sn, 0xFFFFF000UL);
+    t = 0xFFFFFC00UL;
+    step1(&mc, &sn, 6UL * MIB, t);
+    t = 0x00000200UL;                      /* 1536 ms later */
+    act = step1(&mc, &sn, 6UL * MIB, t);
+    C((act & MC_ACT_CAP_CHANGED) && mc.state == MC_CONSTRAINED, "T15 dwell across now_ms wraparound");
+    sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 10);
+    mc_init(&mc, P233_A, P233_H, &sn, 0xFFFFF000UL);
+    sn.swap_in_use += 2UL * MIB;
+    mc_update(&mc, &sn, 2UL * MIB, 0xFFFFFC00UL, 1);
+    sn.swap_in_use += 2UL * MIB;
+    act = mc_update(&mc, &sn, 2UL * MIB, 0x00000100UL, 1);  /* 1280 ms: in cooldown */
+    C(mc.escalations == 1 && !(act & MC_ACT_CAP_CHANGED), "T15 cooldown holds across wraparound");
+    sn.swap_in_use += 2UL * MIB;
+    mc_update(&mc, &sn, 2UL * MIB, 0x00000500UL, 1);        /* 2304 ms: expired */
+    C(mc.escalations == 2, "T15 cooldown expires across wraparound");
+
+    /* page-outs: backward reset re-anchors; 32-bit wrap +32 calm, +80 evidence */
+    sn = p233_sn(1UL * MIB, 40UL * MIB, 4UL * MIB, 500UL);
+    mc_init(&mc, P233_A, P233_H, &sn, 1000UL);
     sn.page_outs = 10UL;
-    /* Also tests 32-bit now_ms wraparound: 0x00000100 - 0xFFFFFE00 = 0x300 = 768 ms >= 500 ms */
-    C(mc_should_sample(&mc, 0x00000100UL) == 1, "now_ms 32-bit wraparound sampling gate");
-    act = mc_update(&mc, &sn, 2UL * MIB, 0x00000100UL, 0);
-    C((act & MC_ACT_COUNTER_RESET) && mc.counter_resets == 1 && mc.state == MC_NORMAL
-      && mc.po_ref == 10UL, "backward page_outs re-anchors without false panic");
-
-    /* 32-bit page_outs wraparound: small delta calm, large delta triggers */
+    act = mc_update(&mc, &sn, 2UL * MIB, 2000UL, 0);
+    C((act & MC_ACT_COUNTER_RESET) && mc.counter_resets == 1 && mc.state == MC_NORMAL && mc.po_ref == 10UL,
+      "T15 backward page_outs re-anchors");
     sn.page_outs = 0xFFFFFFF0UL;
-    mc_init(&mc, 8UL * MIB, 4UL * MIB, &sn, 1000UL);
-    sn.page_outs = 0x00000010UL; /* delta = 32 <= 64 */
+    mc_init(&mc, P233_A, P233_H, &sn, 1000UL);
+    sn.page_outs = 0x00000010UL;
     act = mc_update(&mc, &sn, 2UL * MIB, 1500UL, 0);
-    C(act == MC_ACT_NONE && mc.state == MC_NORMAL, "page_outs wrap +32 stays NORMAL");
-    sn.page_outs = 0x00000040UL; /* delta = 80 > 64 */
+    C(act == MC_ACT_NONE && mc.state == MC_NORMAL, "T15 page_outs wrap +32 calm");
+    sn.page_outs = 0x00000040UL;
     act = mc_update(&mc, &sn, 2UL * MIB, 2000UL, 0);
-    C((act & MC_ACT_CAP_CHANGED) && mc.last_reason == MC_TRIG_PAGEOUT,
-      "page_outs wrap +80 triggers escalation");
-
-    /* Monitoring failure: 1 error tolerated, 2 consecutive -> MC_DEGRADED */
-    sn = make_sn(64UL * MIB, 8UL * MIB, 20UL * MIB, 2UL * MIB, 0, 16UL * MIB, 0);
-    mc_init(&mc, 8UL * MIB, 4UL * MIB, &sn, 1000UL);
-    sn.read_failed = 1;
-    act = mc_update(&mc, &sn, 2UL * MIB, 1500UL, 0);
-    C(act == MC_ACT_NONE && mc.state == MC_NORMAL && mc.monitor_errors == 1,
-      "single read failure tolerated");
-    act = mc_update(&mc, &sn, 2UL * MIB, 2000UL, 0);
-    C((act & MC_ACT_MONITOR_DEGRADED) && mc.state == MC_DEGRADED && mc.cache_enabled == 0
-      && mc.l1_soft_cap == 4UL * MIB, "2nd consecutive failure enters DEGRADED and caps L_soft at A/2");
-
-    /* Even if snapshots later recover to phys_free-only, DEGRADED never exceeds A/2 */
-    sn.read_failed = 0;
-    sn.cache_reliable = 0;
-    sn.paging_reliable = 0;
-    mc_on_alloc_fail(&mc, 2UL * MIB, 2500UL);
-    C(mc.l1_soft_cap == 1UL * MIB && mc.state == MC_DEGRADED, "alloc fail during DEGRADED drops L_soft");
-    {
-        sw_u32 t = 5000UL;
-        int i;
-        for (i = 0; i < 40; i++, t += 500UL)
-            mc_update(&mc, &sn, 1UL * MIB, t, 0);
-    }
-    C(mc.state == MC_DEGRADED && mc.l1_soft_cap == 4UL * MIB,
-      "DEGRADED recovery caps conservatively at A/2");
+    C((act & MC_ACT_CAP_CHANGED) && mc.last_reason == MC_TRIG_PAGEOUT, "T15 page_outs wrap +80 evidence");
 }
 
 /* ------------------------------------------- 6. large-copy guard behavior */
@@ -404,12 +797,19 @@ static void test_guard(void)
     C(mc_guard_allow(&mc, &sn, 2UL * MIB, 2UL * MIB, 1400UL, &act) == 0 && mc.guard_refusals == 1,
       "guard refuses when V_eff - size < H");
 
-    /* Guard refuses under active swap pressure even when V_eff is high */
+    /* Guard refuses under qualified swap evidence even when V_eff is high */
     sn.cache_current = 30UL * MIB;
-    sn.swap_in_use = 512UL * KIB;
+    sn.swap_in_use = 1536UL * KIB;
     C(mc_guard_allow(&mc, &sn, 2UL * MIB, 2UL * MIB, 1600UL, &act) == 0
       && mc.state == MC_PRESSURED && (act & MC_ACT_CAP_CHANGED),
-      "guard detects active pressure, escalates, and refuses large copy");
+      "guard detects evidence, steps, and refuses the large copy");
+
+    /* CONSTRAINED does not refuse by itself: only the availability check */
+    sn = make_sn(P233_P, 8UL * MIB, P233_CMIN, P233_CMIN, 0, 0, 0);
+    mc_init(&mc, P233_A, P233_H, &sn, 1000UL);
+    mc.state = MC_CONSTRAINED;
+    C(mc_guard_allow(&mc, &sn, 1UL * MIB, 2UL * MIB, 1500UL, &act) == 1,
+      "guard in CONSTRAINED admits when V_eff - size >= H");
 
     /* Guard falls back to phys_free when DEGRADED */
     sn = make_sn(64UL * MIB, 3UL * MIB, 30UL * MIB, 2UL * MIB, 0, 16UL * MIB, 0);
@@ -557,6 +957,7 @@ static void test_integrated_store(void)
     sw_session_params p;
     im_env im;
     sw_writer w;
+    sw_u32 l1_before;
     mc_ctrl mc;
     mc_snapshot sn;
     sw_u32 zlen = make_deflate_zero_64k(zbuf);
@@ -634,21 +1035,28 @@ static void test_integrated_store(void)
     C(s.l1_used >= 128UL * KIB && s.image_used.lo + s.l1_used <= p.image_budget,
       "hard invariant U + L <= A holds");
 
-    /* Pressure hits INSIDE active paint: trim MUST be deferred (pinned images stay intact!) */
+    /* Evidence INSIDE the active paint (as from the large-copy guard): the cap
+       halves (a limit, A/2, above the occupancy) and the one-shot trim to L1/2
+       is deferred; pinned images stay intact (T16) */
     t += 500UL;
-    sn.swap_in_use = 512UL * KIB;
+    sn.swap_in_use = 1536UL * KIB;
+    l1_before = s.l1_used;
     act = mc_update(&mc, &sn, s.l1_used, t, 0);
-    C((act & MC_ACT_CAP_CHANGED) && mc.l1_soft_cap == s.l1_used / 2UL, "pressure drops L_soft");
+    C((act & MC_ACT_CAP_CHANGED) && (act & MC_ACT_TRIM_L1) && mc.l1_soft_cap == p.image_budget / 2UL
+      && mc.trim_target == l1_before / 2UL, "T16 evidence: L_soft = A/2, trim target L1/2");
     sw_store_set_l1_cap(&s, mc.l1_soft_cap);
-    C(s.l1_trim_pending == 1 && s.l1_used >= 128UL * KIB,
-      "pinned images NOT evicted during active paint");
+    sw_store_trim_l1(&s, mc.trim_target);
+    C(s.l1_trim_pending == 1 && s.l1_used == l1_before && s.l1_trim_target == l1_before / 2UL,
+      "T16 pinned images NOT evicted during active paint; trim target kept");
 
-    /* End paint: deferred trim runs safely, evicting 1 unpinned DEFLATE copy while RAW stays */
+    /* End paint: the deferred trim honours the one-shot target, below the cap */
     sw_paint_end(&s);
     while (sw_paint_report(&s, &rp)) {
     }
-    C(s.l1_trim_pending == 0 && s.l1_used <= mc.l1_soft_cap && s.stats.soft_evictions >= 1,
-      "deferred trim evicts unpinned L1 at sw_paint_end");
+    C(s.l1_trim_pending == 0 && s.l1_used <= l1_before / 2UL && s.stats.soft_evictions >= 1
+      && s.l1_soft_cap == p.image_budget / 2UL && s.l1_trim_target == 0xFFFFFFFFUL,
+      "T16 deferred trim reaches the one-shot target at sw_paint_end; the cap stays a limit");
+    C(sw_store_check(&s) == 0, "T16 store invariants after the deferred trim");
     C(s.image_used.lo > 190UL * KIB && s.live == 3, "server-managed L2 and RAW untouched");
 
     /* Force L_soft = 0 via alloc failures -> both DEFLATE copies evicted, RAW still renders */
@@ -714,6 +1122,7 @@ static void test_integrated_store(void)
         }
         C(mc.l1_soft_cap >= 256UL * KIB && s.l1_soft_cap == mc.l1_soft_cap,
           "recovery raised L_soft above decoded image size");
+        C(sw_store_soft_retry_due(&s) == 1, "T16 recovery makes the soft-refused image due (repaint)");
         C(s.released.lo == rel_lo && s.released.hi == rel_hi,
           "soft-cap recovery does not fabricate s->released");
     }
@@ -726,6 +1135,8 @@ static void test_integrated_store(void)
     sw_paint_end(&s);
     while (sw_paint_report(&s, &rp)) {
     }
+    C(sw_store_soft_retry_due(&s) == 0 && sw_store_check(&s) == 0,
+      "T16 nothing left due after the retry; store invariants hold");
 
     /* Negotiated hard limits immutable throughout */
     C(s.prm.image_budget == p.image_budget && s.prm.decode_reserve == p.decode_reserve,
@@ -739,9 +1150,21 @@ int main(void)
 {
     test_kappa_and_profiles();
     test_reliability_and_validation();
-    test_swap_lifecycle();
-    test_secondary_triggers_and_hysteresis();
-    test_reset_wrap_and_degraded();
+    test_stationary_low_free();
+    test_d6_replay();
+    test_cache_shrinking_growth();
+    test_genuine_pressure();
+    test_isolated_swap_and_drift();
+    test_large_swap();
+    test_pageouts();
+    test_alloc_fail();
+    test_capacity_deficit();
+    test_idle_recovery();
+    test_no_repeat_without_evidence();
+    test_oscillation();
+    test_low_memory_profiles();
+    test_telemetry_modes();
+    test_integer_edges();
     test_guard();
     test_integrated_store();
     printf("test_memctrl: %u checks, %u failed\n", checks, fails);

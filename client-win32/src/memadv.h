@@ -26,6 +26,7 @@ typedef struct mem_advisor {
     int started;              /* 1 iff StartStat was opened and queried (StopStat owed) */
     int perf_open;            /* 1 iff StartStat succeeded and stat_key is open */
     int has_vcur, has_vmin;   /* optional VCACHE page cross-checks started */
+    int forced_off;           /* test scripts only ("memadv off"): sample as without PerfStats */
     /* Overhead diagnostics (QPC microseconds, populated via clock_now/clock_us) */
     sw_u32 queries;
     sw_u32 total_us;

@@ -1,5 +1,6 @@
 /* Splitweb Win32 client: Strategy E memory-budget and adaptive pressure
- * controller (D5.2; docs/d/D5-WIN9X-MEMORY.md §13). Portable C89. */
+ * controller (D5.2; corrected in D7.1, docs/d/D7.1-MEMORY-CONTROLLER.md §15).
+ * Portable C89. */
 #include <string.h>
 #include "memctrl.h"
 
@@ -82,6 +83,8 @@ void mc_init(mc_ctrl *c, sw_u32 budget_a, sw_u32 headroom_h,
     memset(c, 0, sizeof(*c));
     c->budget_a = budget_a;
     c->headroom_h = headroom_h;
+    c->h_ctrl = headroom_h / 2UL;
+    c->dead_band = budget_a / 16UL > MC_DEAD_BAND_MIN ? budget_a / 16UL : MC_DEAD_BAND_MIN;
     c->l1_soft_cap = budget_a;
     c->l1_soft_min = budget_a;
     c->state = MC_NORMAL;
@@ -98,10 +101,7 @@ void mc_init(mc_ctrl *c, sw_u32 budget_a, sw_u32 headroom_h,
             c->prev_swap = init_sn->swap_in_use;
             c->po_ref = init_sn->page_outs;
             c->prev_po = init_sn->page_outs;
-        }
-        if (init_sn->cache_reliable) {
-            c->prev_cache = init_sn->cache_current;
-            c->has_prev_cache = 1;
+            c->has_prev_paging = 1;
         }
         c->has_sampled = 1;
     } else if (init_sn) {
@@ -119,36 +119,97 @@ int mc_should_sample(const mc_ctrl *c, sw_u32 now_ms)
     return (sw_u32)(now_ms - c->last_sample_ms) >= MC_SAMPLE_INTERVAL_MS;
 }
 
-static unsigned escalate(mc_ctrl *c, sw_u32 l1_used, unsigned trig, sw_u32 now_ms,
-                         const mc_snapshot *sn)
+int mc_should_sample_idle(const mc_ctrl *c, sw_u32 now_ms)
 {
-    unsigned act = MC_ACT_NONE;
-    sw_u32 base, next;
-    int old_state = c->state;
-    base = (l1_used > 0 && l1_used < c->l1_soft_cap) ? l1_used : c->l1_soft_cap;
-    next = base / 2UL;
-    if (next < MC_L1_FLOOR || (next == c->l1_soft_cap && c->l1_soft_cap > 0))
-        next = 0;
-    if (next != c->l1_soft_cap) {
-        c->l1_soft_cap = next;
-        if (next < c->l1_soft_min)
-            c->l1_soft_min = next;
-        act |= MC_ACT_CAP_CHANGED;
-    }
-    if (c->state != MC_DEGRADED)
-        c->state = MC_PRESSURED;
-    if (c->state != old_state)
-        act |= MC_ACT_STATE_CHANGED;
+    if (!c)
+        return 0;
+    if (!c->has_sampled)
+        return 1;
+    return (sw_u32)(now_ms - c->last_sample_ms) >= MC_IDLE_INTERVAL_MS;
+}
+
+static sw_u32 c_max(const mc_ctrl *c)
+{
+    return c->state == MC_DEGRADED ? c->budget_a / 2UL : c->budget_a;
+}
+
+sw_u32 mc_capacity(const mc_ctrl *c, sw_u32 l1_used, sw_u32 v_now)
+{
+    sw_u32 t = add_sat(l1_used, v_now);
+    sw_u32 cm = c_max(c);
+    t = t > c->h_ctrl ? t - c->h_ctrl : 0UL;
+    return t > cm ? cm : t;
+}
+
+static void set_cap(mc_ctrl *c, sw_u32 next, unsigned *act)
+{
+    if (next == c->l1_soft_cap)
+        return;
+    c->l1_soft_cap = next;
+    if (next < c->l1_soft_min)
+        c->l1_soft_min = next;
+    *act |= MC_ACT_CAP_CHANGED;
+}
+
+static void set_state(mc_ctrl *c, int st, unsigned *act)
+{
+    if (c->state == MC_DEGRADED || c->state == st)
+        return;
+    c->state = st;
+    *act |= MC_ACT_STATE_CHANGED;
+}
+
+static void arm_cooldown(mc_ctrl *c, unsigned trig, sw_u32 now_ms)
+{
     c->last_reason = trig;
     c->stable_samples = 0;
+    c->cap_streak = 0;
     c->in_cooldown = 1;
     c->last_escalate_ms = now_ms;
     c->last_change_ms = now_ms;
-    c->escalations++;
-    if (sn && sn->paging_reliable) {
-        c->swap_ref = sn->swap_in_use;
-        c->po_ref = sn->page_outs;
+}
+
+/* Allocation failure: the exact D5.2 emergency step (halve the occupancy when
+   it is below the cap, else the cap; below 64 KiB, 0). */
+static unsigned alloc_step(mc_ctrl *c, sw_u32 l1_used, sw_u32 now_ms)
+{
+    unsigned act = MC_ACT_NONE;
+    sw_u32 base, next;
+    base = (l1_used > 0 && l1_used < c->l1_soft_cap) ? l1_used : c->l1_soft_cap;
+    next = base / 2UL;
+    if (next < MC_L1_FLOOR)
+        next = 0;
+    set_cap(c, next, &act);
+    set_state(c, MC_PRESSURED, &act);
+    arm_cooldown(c, MC_TRIG_ALLOC_FAIL, now_ms);
+    if (act)
+        c->escalations++;
+    return act;
+}
+
+/* Swap or page-out evidence: halve the cap (a limit on future growth) and,
+   separately, trim the occupancy once to half (memory released now). The
+   capacity target is not applied here: it acts only through the capacity
+   rule, so a deficit is never counted twice. */
+static unsigned evidence_step(mc_ctrl *c, sw_u32 l1_used, unsigned trig, sw_u32 now_ms,
+                              const mc_snapshot *sn)
+{
+    unsigned act = MC_ACT_NONE;
+    sw_u32 next = c->l1_soft_cap / 2UL;
+    if (next < MC_L1_FLOOR)
+        next = 0;
+    set_cap(c, next, &act);
+    if (l1_used > 0 && l1_used / 2UL < next) {
+        c->trim_target = l1_used / 2UL;
+        act |= MC_ACT_TRIM_L1;
     }
+    set_state(c, MC_PRESSURED, &act);
+    arm_cooldown(c, trig, now_ms);
+    if (act)
+        c->escalations++;
+    c->swap_ref = sn->swap_in_use;
+    c->po_ref = sn->page_outs;
+    c->swap_mark_set = 0;
     return act;
 }
 
@@ -159,18 +220,111 @@ static unsigned degrade(mc_ctrl *c, sw_u32 now_ms)
         return MC_ACT_NONE;
     c->state = MC_DEGRADED;
     c->cache_enabled = 0;
+    c->v_ref_set = 0;
+    c->cap_streak = 0;
     c->last_reason = MC_TRIG_MONITOR;
     c->last_change_ms = now_ms;
     c->stable_samples = 0;
     c->degraded_events++;
     act |= MC_ACT_STATE_CHANGED | MC_ACT_MONITOR_DEGRADED;
-    if (c->budget_a > 0 && c->l1_soft_cap > c->budget_a / 2UL) {
-        c->l1_soft_cap = c->budget_a / 2UL;
-        if (c->l1_soft_cap < c->l1_soft_min)
-            c->l1_soft_min = c->l1_soft_cap;
-        act |= MC_ACT_CAP_CHANGED;
-    }
+    if (c->budget_a > 0 && c->l1_soft_cap > c->budget_a / 2UL)
+        set_cap(c, c->budget_a / 2UL, &act);
     return act;
+}
+
+/* Pressure evidence from the paging counters (sn->paging_reliable). */
+static unsigned paging_evidence(mc_ctrl *c, const mc_snapshot *sn, sw_u32 now_ms,
+                                int full, unsigned *act)
+{
+    unsigned trig = MC_TRIG_NONE;
+    sw_u32 swap = sn->swap_in_use, po_delta;
+    int swap_grew = c->has_prev_paging && swap > c->prev_swap;
+    int po_grew = c->has_prev_paging && sn->page_outs != c->prev_po;
+    if (swap > c->swap_peak)
+        c->swap_peak = swap;
+    /* swap: growth above the reference, qualified by depleted cache, size or
+       persistence; an unqualified rise is marked and settles when it stops */
+    if (swap < c->swap_ref) {
+        c->swap_ref = swap;
+        c->swap_mark_set = 0;
+    } else if (swap - c->swap_ref > MC_SWAP_GROWTH_THRESH) {
+        int q = swap - c->swap_ref >= MC_SWAP_LARGE
+                || (full && mc_reclaimable_cache(sn) < c->h_ctrl)
+                || (c->swap_mark_set && swap > c->swap_mark
+                    && swap - c->swap_mark > MC_SWAP_GROWTH_THRESH
+                    && (sw_u32)(now_ms - c->swap_mark_ms) >= MC_DWELL_MS);
+        if (q) {
+            trig |= MC_TRIG_SWAP;
+        } else if (!c->swap_mark_set) {
+            c->swap_mark = swap;
+            c->swap_mark_ms = now_ms;
+            c->swap_mark_set = 1;
+        }
+    }
+    /* page-outs: cumulative counter, reset/wraparound-safe */
+    po_delta = (sw_u32)(sn->page_outs - c->po_ref);
+    if (po_delta > 0x10000000UL) {
+        c->po_ref = sn->page_outs;
+        c->counter_resets++;
+        *act |= MC_ACT_COUNTER_RESET;
+    } else if (po_delta > MC_PAGEOUT_GROWTH_THRESH) {
+        trig |= MC_TRIG_PAGEOUT;
+    }
+    /* a reference settles after MC_FLAT_SAMPLES samples without growth, in
+       every state: slow background drift over a long session is not evidence */
+    c->swap_flat = swap_grew ? 0U : (c->swap_flat < MC_FLAT_SAMPLES ? c->swap_flat + 1U : c->swap_flat);
+    c->po_flat = po_grew ? 0U : (c->po_flat < MC_FLAT_SAMPLES ? c->po_flat + 1U : c->po_flat);
+    if (c->swap_flat >= MC_FLAT_SAMPLES && !(trig & MC_TRIG_SWAP) && swap != c->swap_ref) {
+        c->swap_ref = swap;
+        c->swap_mark_set = 0;
+    }
+    if (c->po_flat >= MC_FLAT_SAMPLES && !(trig & MC_TRIG_PAGEOUT))
+        c->po_ref = sn->page_outs;
+    return trig;
+}
+
+/* Capacity rule (FULL telemetry): lower L_soft to T when T + B < L_soft over
+   a dwell; never below half the occupancy in one step, and a deficit is shed
+   only once per fall of V_eff by more than B (freed heap pages that the
+   system does not see would otherwise repeat the shed). */
+static void capacity_rule(mc_ctrl *c, sw_u32 l1_used, sw_u32 v_now, sw_u32 t,
+                          sw_u32 now_ms, unsigned *act)
+{
+    sw_u32 b = c->dead_band;
+    /* the shed level is forgotten only when availability really rose (pages
+       returned, another program freed memory), not when a sample taken before
+       the trim took effect makes the cap look non-binding */
+    if (c->v_ref_set && v_now > add_sat(c->v_ref, b))
+        c->v_ref_set = 0;
+    if (add_sat(t, b) >= c->l1_soft_cap) {
+        c->cap_streak = 0;
+        return;
+    }
+    if (c->cap_streak == 0)
+        c->cap_since_ms = now_ms;
+    if (c->cap_streak < MC_DWELL_SAMPLES)
+        c->cap_streak++;
+    if (c->cap_streak < MC_DWELL_SAMPLES || (sw_u32)(now_ms - c->cap_since_ms) < MC_DWELL_MS)
+        return;
+    {
+        int may_shed = !c->v_ref_set || (c->v_ref > b && v_now < c->v_ref - b);
+        sw_u32 floor = may_shed ? l1_used / 2UL : l1_used;
+        sw_u32 next = t > floor ? t : floor;
+        c->cap_streak = 0;
+        if (next >= c->l1_soft_cap)
+            return;
+        set_cap(c, next, act);
+        if (next < l1_used) {
+            c->v_ref = v_now;
+            c->v_ref_set = 1;
+        }
+        if (c->state != MC_PRESSURED)
+            set_state(c, MC_CONSTRAINED, act);
+        c->last_reason = MC_TRIG_CAPACITY;
+        c->last_change_ms = now_ms;
+        c->stable_samples = 0;
+        c->clamps++;
+    }
 }
 
 unsigned mc_update(mc_ctrl *c, const mc_snapshot *sn, sw_u32 l1_used,
@@ -178,15 +332,16 @@ unsigned mc_update(mc_ctrl *c, const mc_snapshot *sn, sw_u32 l1_used,
 {
     unsigned act = MC_ACT_NONE;
     unsigned trig = MC_TRIG_NONE;
-    int valid;
+    int full, swap_calm;
+    sw_u32 cm, t = 0;
     if (!c || !sn)
         return MC_ACT_NONE;
     if (!force && !mc_should_sample(c, now_ms))
         return MC_ACT_NONE;
 
-    valid = mc_snapshot_valid(sn);
-    if (!valid || (c->cache_enabled && (!sn->cache_reliable || !sn->paging_reliable))) {
+    if (!mc_snapshot_valid(sn) || (c->cache_enabled && (!sn->cache_reliable || !sn->paging_reliable))) {
         c->monitor_errors++;
+        c->invalid_samples++;
         c->last_sample_ms = now_ms;
         c->has_sampled = 1;
         if (c->monitor_errors >= MC_MAX_MONITOR_ERRORS)
@@ -197,100 +352,64 @@ unsigned mc_update(mc_ctrl *c, const mc_snapshot *sn, sw_u32 l1_used,
     c->monitor_errors = 0;
     c->samples++;
     c->last_sample_ms = now_ms;
+    full = c->cache_enabled && c->state != MC_DEGRADED;
+    cm = c_max(c);
 
-    /* Expire cooldown and absorb stabilized elevated swap/page-out plateaus. */
+    /* Expire cooldown and absorb a settled in-flight swap/page-out plateau. */
     if (c->in_cooldown && (sw_u32)(now_ms - c->last_escalate_ms) >= MC_COOLDOWN_MS) {
         c->in_cooldown = 0;
-        if (sn->paging_reliable) {
-            if (sn->swap_in_use > c->swap_ref && sn->swap_in_use <= c->prev_swap)
+        if (sn->paging_reliable && c->has_prev_paging) {
+            if (sn->swap_in_use > c->swap_ref && sn->swap_in_use <= c->prev_swap) {
                 c->swap_ref = sn->swap_in_use;
+                c->swap_mark_set = 0;
+            }
             if (sn->page_outs == c->prev_po)
                 c->po_ref = sn->page_outs;
         }
     }
 
-    /* 1. Primary signal: swap occupancy growth above sliding watermark. */
-    if (sn->paging_reliable) {
-        if (sn->swap_in_use > c->swap_peak)
-            c->swap_peak = sn->swap_in_use;
-        if (sn->swap_in_use < c->swap_ref) {
-            c->swap_ref = sn->swap_in_use;
-        } else if (sn->swap_in_use - c->swap_ref > MC_SWAP_GROWTH_THRESH) {
-            trig |= MC_TRIG_SWAP;
-        }
-        /* 2. Secondary signal: cumulative page-outs (reset/wraparound-safe). */
-        {
-            sw_u32 po_delta = (sw_u32)(sn->page_outs - c->po_ref);
-            if (po_delta > 0x10000000UL) {
-                /* Counter reset / moved backward: re-anchor without false panic. */
-                c->po_ref = sn->page_outs;
-                c->counter_resets++;
-                act |= MC_ACT_COUNTER_RESET;
-            } else if (po_delta > MC_PAGEOUT_GROWTH_THRESH) {
-                trig |= MC_TRIG_PAGEOUT;
-            }
-        }
-    }
-
-    /* 3. Sustained near-zero free memory with non-shrinking VCache. */
-    if (sn->phys_free < MC_LOW_FREE_BYTES) {
-        int cache_shrank = sn->cache_reliable && c->has_prev_cache
-                           && c->prev_cache > sn->cache_current
-                           && (c->prev_cache - sn->cache_current) > MC_CACHE_SHRINK_MIN;
-        if (!cache_shrank) {
-            if (c->low_free_streak == 0)
-                c->low_free_since_ms = now_ms;
-            c->low_free_streak++;
-            if (c->low_free_streak >= MC_LOW_FREE_STREAK
-                && (sw_u32)(now_ms - c->low_free_since_ms) >= MC_LOW_FREE_DWELL_MS)
-                trig |= MC_TRIG_LOW_FREE;
-        } else {
-            c->low_free_streak = 0;
-        }
-    } else {
-        c->low_free_streak = 0;
+    if (sn->paging_reliable)
+        trig = paging_evidence(c, sn, now_ms, full, &act);
+    swap_calm = !sn->paging_reliable || !c->has_prev_paging || sn->swap_in_use <= c->prev_swap;
+    if (full) {
+        c->last_v = mc_effective_avail(sn, 0, 0);
+        c->last_t = t = mc_capacity(c, l1_used, c->last_v);
     }
 
     if (trig != MC_TRIG_NONE) {
         c->stable_samples = 0;
+        c->cap_streak = 0;
         if (!c->in_cooldown)
-            act |= escalate(c, l1_used, trig, now_ms, sn);
-    } else if (!c->in_cooldown) {
-        sw_u32 cap_ceiling = (c->state == MC_DEGRADED) ? (c->budget_a / 2UL) : c->budget_a;
-        if (c->l1_soft_cap < cap_ceiling) {
-            int swap_calm = !sn->paging_reliable || sn->swap_in_use <= c->prev_swap;
-            sw_u32 avail_now = (c->cache_enabled && c->state != MC_DEGRADED)
-                               ? mc_effective_avail(sn, 0, 0) : sn->phys_free;
-            int headroom_ok = sn->phys_free >= MC_RECOVER_MIN_FREE
-                              || (c->cache_enabled && c->state != MC_DEGRADED
-                                  && avail_now >= add_sat(c->headroom_h, MC_RECOVER_MIN_FREE));
+            act |= evidence_step(c, l1_used, trig, now_ms, sn);
+    } else {
+        if (full)
+            capacity_rule(c, l1_used, c->last_v, t, now_ms, &act);
+        if (!c->in_cooldown && c->l1_soft_cap < cm && !(act & MC_ACT_CAP_CHANGED)) {
+            /* calm: no evidence, swap not growing, and capacity above the cap
+               by the dead band or not binding at all (T = C_max) */
+            int headroom_ok = full ? (t >= cm || t >= add_sat(c->l1_soft_cap, c->dead_band))
+                                   : sn->phys_free >= MC_RECOVER_MIN_FREE;
             if (swap_calm && headroom_ok) {
-                /* Stabilized elevated swap: align watermark once calm. */
-                if (sn->paging_reliable && sn->swap_in_use > c->swap_ref
-                    && sn->swap_in_use <= c->prev_swap)
-                    c->swap_ref = sn->swap_in_use;
                 c->stable_samples++;
                 if (c->stable_samples >= MC_STABLE_SAMPLES_TO_RECOVER
                     && (sw_u32)(now_ms - c->last_change_ms) >= MC_RECOVER_WINDOW_MS) {
                     sw_u32 step = c->budget_a / 8UL;
                     sw_u32 next;
-                    int old_state = c->state;
                     if (step < MC_RECOVER_STEP_MIN)
                         step = MC_RECOVER_STEP_MIN;
                     next = add_sat(c->l1_soft_cap, step);
-                    if (next > cap_ceiling)
-                        next = cap_ceiling;
-                    if (next != c->l1_soft_cap) {
-                        c->l1_soft_cap = next;
-                        act |= MC_ACT_CAP_CHANGED;
-                    }
+                    if (next > cm)
+                        next = cm;
+                    if (full && next > t)
+                        next = t;
                     c->stable_samples = 0;
-                    c->last_change_ms = now_ms;
-                    c->recoveries++;
-                    if (c->state != MC_DEGRADED)
-                        c->state = (next >= c->budget_a) ? MC_NORMAL : MC_RECOVERING;
-                    if (c->state != old_state)
-                        act |= MC_ACT_STATE_CHANGED;
+                    if (next > c->l1_soft_cap) {
+                        set_cap(c, next, &act);
+                        c->last_change_ms = now_ms;
+                        c->recoveries++;
+                        c->v_ref_set = 0;
+                        set_state(c, next >= c->budget_a ? MC_NORMAL : MC_RECOVERING, &act);
+                    }
                 }
             } else {
                 c->stable_samples = 0;
@@ -298,13 +417,10 @@ unsigned mc_update(mc_ctrl *c, const mc_snapshot *sn, sw_u32 l1_used,
         }
     }
 
-    if (sn->cache_reliable) {
-        c->prev_cache = sn->cache_current;
-        c->has_prev_cache = 1;
-    }
     if (sn->paging_reliable) {
         c->prev_swap = sn->swap_in_use;
         c->prev_po = sn->page_outs;
+        c->has_prev_paging = 1;
     }
     c->has_sampled = 1;
     return act;
@@ -319,7 +435,7 @@ unsigned mc_on_alloc_fail(mc_ctrl *c, sw_u32 l1_used, sw_u32 now_ms)
     /* Real allocation failure always sheds L1 immediately (even during cooldown
        if unpinned L1 copies are still resident), never waiting for 500 ms poll. */
     if (!c->in_cooldown || l1_used > 0)
-        return escalate(c, l1_used, MC_TRIG_ALLOC_FAIL, now_ms, 0);
+        return alloc_step(c, l1_used, now_ms);
     return MC_ACT_NONE;
 }
 
@@ -354,6 +470,7 @@ const char *mc_state_name(int state)
     case MC_PRESSURED:  return "PRESSURED";
     case MC_RECOVERING: return "RECOVERING";
     case MC_DEGRADED:   return "DEGRADED";
+    case MC_CONSTRAINED: return "CONSTRAINED";
     default:            return "UNKNOWN";
     }
 }

@@ -2484,6 +2484,17 @@ static void run(char *line)
                  (unsigned long)sn.cache_min, (unsigned long)sn.swap_in_use,
                  (unsigned long)sn.swap_size, (unsigned long)sn.page_outs);
         doc_mem_log_stats(w ? w : "script");
+    } else if (!lstrcmpA(cmd, "memadv")) {
+        /* memadv off | on: test scripts only. Off samples as without PerfStats
+           (GlobalMemoryStatus alone), to check the controller's telemetry modes
+           on hardware that has the counters (D7.1). */
+        char *w = word(&p);
+        if (!w || (lstrcmpA(w, "off") && lstrcmpA(w, "on"))) {
+            fail("memadv: off | on");
+        } else {
+            G.memadv.forced_off = !lstrcmpA(w, "off");
+            log_line("memadv: counters %s by the script", G.memadv.forced_off ? "disabled" : "enabled");
+        }
     } else if (!lstrcmpA(cmd, "mempress")) {
         mempress_cmd(p);
     } else if (!lstrcmpA(cmd, "imgstat")) {

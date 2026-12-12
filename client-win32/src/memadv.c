@@ -122,8 +122,9 @@ void memadv_sample(mem_advisor *a, mc_snapshot *sn)
     sn->phys_total = (sw_u32)ms.dwTotalPhys;
     sn->phys_free = (sw_u32)ms.dwAvailPhys;
 
-    if (!a || !a->perf_open || !a->stat_key) {
-        /* Clean fallback on NT or Win95 without PerfStats: not a read error. */
+    if (!a || !a->perf_open || !a->stat_key || a->forced_off) {
+        /* Clean fallback on NT or Win95 without PerfStats: not a read error.
+           forced_off: the test-script switch that simulates this case. */
         goto done;
     }
 
