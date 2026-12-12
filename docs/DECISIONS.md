@@ -5771,3 +5771,63 @@ validation under a separate hardware authorisation. No protocol or wire change.
   physical production-client verification of the `turbo-mmx` candidate runs with a positive image
   budget (blocked on hardware in D4/D5 by the Windows 9x memory-budget issue investigated in
   `docs/d/D5-WIN9X-MEMORY.md`).
+
+## D-153 · 2026-12-12 · Strategy E memory-budget policy with RAM-dependent `κ(P)` and adaptive L1 pressure control (D5.2)
+
+**Status.** Approved engineering policy, implemented and host/P233-validated in D5.2
+(`docs/d/D5-WIN9X-MEMORY.md` §13–§14; commits `758619e`, `128552a`, `dd38b7e`, `55f8eac`).
+No protocol or wire change; negotiated `LIMITS` remain immutable throughout a session.
+
+**Context.** On Windows 98 after extended uptime, VCache absorbs most free physical RAM so
+`GlobalMemoryStatus().dwAvailPhys` drops below `O + W_max + H` (~7.93 MiB on 64 MiB), collapsing
+the original Policy A image budget to tier 0 (`A = 0`) even while >30 MiB of reclaimable VCache
+is present. The D5.1 P233 VCache experiment (`docs/d/D5-WIN9X-MEMORY.md` §11) proved that VCache
+shrinks promptly on touched allocations (7.73 MiB reclaimed at ~50 ms/MiB, 0 synchronous
+page-outs), while holding `cpgFree = 0` triggers delayed asynchronous swapfile reservation
+(`cpgSwapfileInUse`) not reflected in `VMM\cPageOuts`.
+
+**Decision.**
+- **Initial budget (`V_eff`, pure integer C89, no FP):**
+  - `R_cache = max(0, cache_current - cache_min)`.
+  - RAM-dependent factor `κ(P)` in 1/1024 fixed-point units (accounting for BIOS/UMA slack via
+    upper knee `63 MiB = 64,512 KiB`):
+    - `P ≤ 32 MiB`: `κ = 1.0` (`1024/1024`), prioritizing functional browsing on constrained RAM;
+    - `32 MiB < P < 63 MiB`: linear integer interpolation;
+    - `P ≥ 63 MiB` (nominal 64 MiB+): `κ = 0.5` (`512/1024`).
+  - `V_eff = phys_free + κ(P) · R_cache` enabled **only** when both cache and paging counters
+    pass startup/sample validation; otherwise falls back to `phys_free` (Policy A).
+  - Preserves `0.30 P` cap, `H = max(2 MiB, P/16)`, `O`, `W_max`, `R = A/6`, `caps_mem_limit`,
+    lowering-only `[images]` overrides, and zero preallocation. Logs counterfactual Policy A
+    alongside Strategy E at session start.
+- **Portable adaptive L1 soft ceiling (`libsplitweb` + `client-win32/src/memctrl.c`):**
+  - Preserves hard invariant `U + L <= A` with immutable negotiated `LIMITS`. Adds an independent
+    local decoded-cache ceiling `L <= min(L_soft, A - U)` (`sw_store_set_l1_cap`, deferred safely
+    to `sw_paint_end` when pinned, never resetting on `U` changes, never evicting pinned copies
+    or server-managed L2).
+  - Soft-refused images (`SF_SOFTFAIL`) deduplicate `DECODE_NO_MEMORY`, avoid continuous retries,
+    and become retry-eligible via `l1_soft_gen` once `L_soft` recovers without fabricating
+    `s->released`.
+  - Platform memory advisor (`client-win32/src/memadv.c`) stays outside `libsplitweb`, resolves
+    `ADVAPI32.DLL` registry APIs dynamically (preserving 3 static Win95 DLL imports, 0 threads,
+    0 `VirtualQuery` walks), samples at ≥ 500 ms paint boundaries and before large copies
+    (`≥ 1 MiB`), triggers escalation on `swap_in_use` growth `> 256 KiB` (primary), `cPageOuts`
+    growth `> 64` (secondary), sustained `phys_free < 512 KiB` with non-shrinking VCache
+    (≥ 2 samples / ≥ 1,000 ms), or actual allocation failure, enforces a ≥ 2,000 ms cooldown
+    that absorbs stabilized elevated swap plateaus, recovers additively (`max(256 KiB, A/8)`)
+    after 4 calm samples spanning ≥ 2,000 ms, and degrades conservatively to `MC_DEGRADED`
+    (`L_soft ≤ A/2`, `phys_free`-only guard) after 2 consecutive monitoring errors.
+  - Large-copy swap guard (`img_guard`) uses reliable cache-aware `V_eff` without double-counting
+    already-resident client allocations, and refuses under active `PRESSURED` state.
+
+**Alternatives.** Keeping Policy A (`dwAvailPhys` only: collapses to tier 0 after normal Win98
+uptime); fixed `κ = 0.25` (overly conservative on 16–32 MiB machines where functional browsing
+outweighs OS disk-cache retention); preallocating to probe RAM (triggers unnecessary reclamation
+and paging); modifying negotiated `LIMITS` mid-session (violates Protocol 0.4 contract).
+
+**Rationale and scope limits.** These `κ(P)` factors and controller thresholds are engineering
+policy choices validated by synthetic host traces (`test_memctrl` 231/0) and six physical P233
+jobs (`docs/d/D5-WIN9X-MEMORY.md` §14: ~0.20 ms advisor overhead, `NORMAL → PRESSURED → RECOVERING`
+verified under bounded 16 MiB live pressure with 2 soft L1 evictions and 0 leaks). L1 soft
+eviction cannot relieve L2-heavy or RAW-only pressure; encoded-cache pressure management remains
+a D7 investigation. Swap occupancy does not by itself establish physical page eviction or disk
+I/O. 16/32 MiB hardware, Windows 95, and non-MMX CPUs remain physically untested.

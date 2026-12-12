@@ -2569,3 +2569,55 @@ default remains `JPEG=ijg` pending physical production-client verification):
 - Unchanged `JPEG=ijg` default and `JPEG=turbo`: `libsplitweb` `test` 264,551/0 (`ijg`, peak RSS
   78.2 MiB) and 264,577/0 (`turbo`, peak RSS 77.9 MiB); `client-win32` `ijg` `check` ok
   (`SPLITWEB.EXE` 372,736 B, peak RSS 166.4 MiB); `third_party verify` ok.
+
+## D5.2 Strategy E memory controller and production `JPEG=turbo-mmx` validation on Pentium MMX 233 (2026-12-12)
+
+Hardware: Pentium MMX 233 (`phys_kib=65020`, Windows 98 Lite 4.10.2222 A, 1024×768 8 bpp halftone
+identity palette, QPC 1,193,180 Hz). Client binary: `client-win32/build/turbo-mmx/SPLITWEB.EXE`
+(`529,920 B`, `-4r`, default `s2` accurate IDCT + non-fancy merged upsampling, auto MMX, Strategy E
+memory advisor/controller, D-153; `JPEG ?= ijg` remains the build default in `third_party/codecs.mk`
+pending review). Server: sandboxed Chromium `server/browse.py` + `d1_proxy.py` + `pagesrv.py`
+(`d1a.html`, `d1b.html`, Back, reconnect). Full reports: `docs/d/D5-WIN9X-MEMORY.md` §14 and
+`docs/d/D5-DECODER.md` §8.
+
+### Physical P233 jobs (`[hw]`, 6 jobs, all exit 0, `RESULT: ok`, 30/30 CRCs equal, 0 heap/GDI live)
+
+| Job | Mode / scenario | Policy A counterfactual → Strategy E `A` | `image 5` cold (600×450) | `image 6` (600×450) | Warm `image 5` | MMX / JPEG | Advisor avg / max |
+|---|---|---|---:|---:|---:|---:|---:|
+| `j1` (`20261212-093229-7a87a8b0`) | MMX `s2`, 2 sessions | 5.70 → **19.05 MiB** (tier 1) | 1,095.6 ms | 1,162.0 ms* | — | 6,704 | 255 / 360 µs (13q) |
+| `j2a` (`20261212-093402-e9c50972`) | Scalar `s2` (`JpegMmx=0`) | 5.56 → **19.05 MiB** (tier 1) | 1,214.3 ms | 326.4 ms | — | 0 | 1,091 / 5,943 µs (7q) |
+| `j2b` (`20261212-093838-f9d7e09c`) | MMX `s2` (paired w/ `j2a`) | 5.42 → **19.05 MiB** (tier 1) | 1,110.3 ms | 1,249.9 ms* | — | 6,704 | 266 / 400 µs (7q) |
+| `j2c` (`20261212-094151-f0f17d0c`) | MMX `s3` (`JpegIdct=fast`) | 5.28 → **19.05 MiB** (tier 1) | 1,092.1 ms | 1,075.9 ms* | — | 6,704 | 387 / 971 µs (7q) |
+| `j2d` (`20261212-094426-50a505c5`) | MMX `s2`, `ImageBudgetKiB=450` | 450 KiB → **450 KiB** (lowered) | 1,097.0 ms | **229 ms** prep | **134 ms** prep | 6,704 | 1,035 / 4,695 µs (6q) |
+| `j3` (`20261212-094622-a9e70490`) | MMX `s2`, 16 MiB live pressure | 4.99 → **19.05 MiB** (tier 1) | 1,097.4 ms | 1,114 ms* prep | **129 ms** prep | 6,704 | **203 / 400 µs** (74q) |
+
+- **Exact hardware scalar/MMX equivalence:** `j2a` (0 MMX calls) and `j1`/`j2b`/`j2d`/`j3` (6,704
+  MMX calls/JPEG) produced identical CRCs (`5520aed5`, `1d984c66`) matching host `sw_jpegdec -j 2`;
+  `j2c` (`s3`) matched `sw_jpegdec -j 3` (`dcb30361`, `fa8d50a4`). Peak decoder workspace `W`:
+  `39,904 B` (`W_max = 393,216 B`); peak L1 `668,256 B`, L2 `84,167 B`.
+- **Bounded live pressure & recovery (`j3`):** `mempress grow 16` touched 16.0 MiB in 695 ms
+  (`max_step = 235.1 ms`), reclaiming 4.25 MiB VCache (`free → 0`, `cPageOuts +0`). ~1.8 s later,
+  async `cpgSwapfileInUse` rose `224 → 928 KiB` (`cPageOuts` still +0) triggering
+  `NORMAL → PRESSURED`: `L_soft` dropped `19.05 MiB → 334,128 B`, evicting 2 unpinned L1 copies
+  (`soft_evictions = 2`, `L: 668,256 → 334,128 B`, `U = 84,167 B` untouched). Cooldown absorbed
+  in-flight swap up to `1,976 KiB`; after release (`free = 16.33 MiB`, swap stabilized at
+  `1,976 KiB`), controller stepped `PRESSURED → RECOVERING` twice (`334 KiB → 2.83 MiB → 5.33 MiB`)
+  and `back` cleanly re-decoded evicted images (`image 5` MMX warm **129 ms**, 6/6 CRCs equal).
+- **Cold PAL8 & `image 6` variance (`*`):** `image 5` (`seed=3`) has 16,904 distinct 15-bit colours
+  (~980 ms lazy LUT fill on P233), while `image 6` (`seed=5`) adds 1,635 new colours; `image 6`
+  took 229 ms in `j2d` (vs 326.4 ms scalar in `j2a`) but 1,076–1,250 ms in `j1`/`j2b`/`j2c`/`j3`
+  (unexplained client-context variance, preserved as an open investigation).
+
+### Host validation (`[host]`, sequential `make -j1`, 2 GiB cgroup scope)
+
+- `client-win32/tests/test_memctrl.c` (ASan/UBSan): 231/0 (8–128 MiB profiles, dual-reliability
+  gate, historical/stabilized swap, `cPageOuts`, low-free/non-shrinking VCache, alloc fail, reset,
+  32-bit wraparound, `MC_DEGRADED`, guard, integrated `sw_store` pins/L2/RAW/recovery retry).
+- `libsplitweb` `JPEG=turbo-mmx`: `test` 265,076/0, Clang `sanitize` 265,076/0, `differential` ok,
+  `owlinux` 264,969/0, `owlinux-trace` (`486` 0 MMX; `pentium`/`pentium2` 1,129 original MMX, 3
+  `EMMS`), `watcom` Win32 + 16-bit (`ms`/`mc`/`ml`) clean (peak RSS 915,332 KiB). `JPEG=ijg` `test`
+  + `differential` ok; `JPEG=turbo` `test` 264,598/0 (peak RSS 81,252 KiB).
+- `client-win32`: `JPEG=turbo-mmx` `check` + `fixturecheck` ok (`529,920 B`, 124,569 instructions,
+  dynamic `ADVAPI32.DLL` verified, `fixtures` 412,637/0, peak RSS 150,040 KiB); default `JPEG=ijg`
+  `check` + `fixturecheck` ok (`380,416 B`, 85,043 instructions, `fixtures` 412,637/0, peak RSS
+  170,456 KiB); `third_party verify` ok.

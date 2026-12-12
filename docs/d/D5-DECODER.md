@@ -218,23 +218,69 @@ Accepted on 2026-12-12 as the intended production decoder configuration (D-152):
      - `JpegMmx`: `auto` (default; also `1`/`yes`/`on`/`default`) or `0` (`off`/`no`/`scalar`).
      - Invalid values fall back predictably to their defaults (`accurate`, `merged`, `auto` →
        `s2` + automatic MMX) and log a warning; active options are logged once per session.
-   - `JPEG=turbo-mmx` production candidate (`521,728 B`, reproducible) passed full bounded host
-     validation (`test`, `sanitize`, `differential`, `owlinux` with actual MMX execution across
-     `s0..s3`, `owlinux-trace`, `watcom`, `client-win32 check` + `fixturecheck`, `third_party
-     verify`). `JPEG=ijg` remains the default in `third_party/codecs.mk` until physical
-     production-client verification completes (§8).
+   - `JPEG=turbo-mmx` production candidate (`529,920 B` with D5.2 Strategy E memory controller,
+     vs `380,416 B` for `JPEG=ijg`) passed full bounded host validation and six physical P233
+     production-client jobs (§8). `JPEG=ijg` remains the default in `third_party/codecs.mk`
+     pending architectural review and final decoder-default authorization.
 
 Calculated estimate **[calc]**: a machine about four times slower than the P233 without MMX
 would take about 0.7 s for the 640×480 4:2:0 stream with s2, against about 1.3 s with IJG today.
 No such machine has been measured.
 
-## 8. Not yet shown
+## 8. D5.2 production-client physical validation on P233 (2026-12-12) `[hw]`
 
-- **MMX decoding inside the production client on hardware**: both D4 smoke jobs and the D5
-  memory job found too little reported available memory for any image budget (tier 0; the cause
-  is in D5-WIN9X-MEMORY.md). It needs a separately authorised job, and images will only be
-  decoded when V allows a budget under the unchanged policy.
-- No non-MMX processor, Windows 95, 16 or 32 MiB machine has run any libjpeg-turbo build.
-- The settings' effect on client-context paint time (the ~920 ms excess of D3 remains
-  unexplained and separate).
-- Fidelity was measured with the stand-in palette for PAL8; site palettes may differ.
+With Strategy E (`docs/d/D5-WIN9X-MEMORY.md` §13–§14) restoring a positive image budget on the
+Pentium MMX 233 (`phys_kib=65020`, Windows 98 Lite 4.10.2222 A, 1024×768 8 bpp halftone identity
+palette), six sequential W9xRunner jobs ran `client-win32/build/turbo-mmx/SPLITWEB.EXE` (`529,920 B`,
+`-4r`, 3 static DLLs + dynamic `ADVAPI32.DLL`, 124,569 decoded instructions audited clean) against
+sandboxed Chromium `server/browse.py` + `d1_proxy.py` + `pagesrv.py` (`d1a.html`, `d1b.html`, Back,
+reconnect). Every job exited `0` (`RESULT: ok`, 0 errors, `heap live 0`, `GDI live 0`), and
+`d1_verify.py` verified **30 of 30 decoded-buffer CRCs equal** against host `sw_jpegdec`.
+
+| Job | Settings (`[images]`) | `image 5` cold (600×450 PAL8) | `image 6` (600×450 PAL8) | `image 5` warm re-decode | MMX calls / JPEG | `d1_verify` CRCs |
+|---|---|---:|---:|---:|---:|---|
+| `j1` (`20261212-093229-7a87a8b0`) | default (`s2`, auto MMX) | 1,095.6 ms (sess 2: 1,102.4 ms) | 1,162.0 ms* | — | 6,704 | 5/5 equal (`--jpeg-opts 2`) |
+| `j2a` (`20261212-093402-e9c50972`) | `JpegMmx=0` (`s2`, scalar) | 1,214.3 ms | 326.4 ms | — | **0** | 4/4 equal (`--jpeg-opts 2`) |
+| `j2b` (`20261212-093838-f9d7e09c`) | default (`s2`, auto MMX) | 1,110.3 ms | 1,249.9 ms* | — | 6,704 | 4/4 equal (`--jpeg-opts 2`) |
+| `j2c` (`20261212-094151-f0f17d0c`) | `JpegIdct=fast` (`s3`, auto MMX) | 1,092.1 ms | 1,075.9 ms* | — | 6,704 | 4/4 equal (`--jpeg-opts 3`) |
+| `j2d` (`20261212-094426-50a505c5`) | default (`s2`, auto MMX, `A=450 KiB`) | 1,097.0 ms (`1,114 ms` prep) | **229 ms** prep | **134 ms** prep (~116 ms dec) | 6,704 | 7/7 equal (`--jpeg-opts 2`) |
+| `j3` (`20261212-094622-a9e70490`) | default (`s2`, auto MMX, pressure) | 1,097.4 ms (`1,115 ms` prep) | 1,114 ms* prep | **129 ms** prep (post-evict) | 6,704 | 6/6 equal (`--jpeg-opts 2`) |
+
+**Key physical findings:**
+- **Production MMX execution confirmed:** `JPEG options: idct=accurate upsampling=merged (jpeg_opts=2)`,
+  `CPU MMX yes; JpegMmx auto: MMX`, `6,704` MMX routine calls per 600×450 JPEG decode, peak
+  decoder workspace `39,904 B` (matching DEFLATE's `39,904 B` and well below `W_max = 393,216 B`).
+- **Exact hardware scalar/MMX equivalence:** Forced scalar (`j2a`, `JpegMmx=0`, 0 MMX calls) and
+  MMX (`j1`/`j2b`/`j2d`/`j3`, 6,704 MMX calls) produced bit-for-bit identical decoded-buffer CRCs
+  on the P233 (`image 5 = 5520aed5`, `image 6 = 1d984c66`), matching host `sw_jpegdec -j 2`.
+- **Optional fast IDCT verified end-to-end:** `j2c` (`JpegIdct=fast`, `jpeg_opts=3`) ran 6,704 MMX
+  calls and matched host `sw_jpegdec -j 3` (`dcb30361`, `fa8d50a4`, 4/4 equal).
+- **Warm MMX `s2` speed in production client:** Re-decoding evicted `image 5` (0 new PAL8 LUT
+  entries) took **129–134 ms** prepare (~116 ms decode) — **2.4× faster** than D3 scalar `s0`
+  (`321 ms`) and consistent with standalone `SW_BENCH` expectations.
+- **Cold PAL8 cost and open `image 6` variance (`*`):** Host inspection of the identical 87,457 B
+  recorded server stream (`0a112bec6c0fb3fd`) showed that `image 5` (`pagesrv.py /photo?seed=3`)
+  contains **16,904 distinct 15-bit RGB colours** (52% of the 32,768-entry PAL8 cube), whereas
+  `image 6` (`seed=5`) adds only **1,635 new colours**. At ~58 µs per `sw_pal8_nearest` search on
+  the P233, those 16,904 lazy LUT misses account for ~980 ms on `image 5` (explaining the bulk of
+  the cold first-decode cost seen in D2/D3). However, while `image 6` decoded in **229 ms** under
+  MMX in `j2d` (1.48× faster than scalar `j2a`'s `326.4 ms` / `340 ms` prepare), `image 6` took
+  **1,076–1,250 ms** in `j1`/`j2b`/`j2c`/`j3` when decoded without an intervening eviction/DEFLATE.
+  The cause of that ~900 ms client-context variance on `image 6` is not established and remains
+  tracked in the open client-context timing investigation (§9).
+
+## 9. Not yet shown
+
+- **Non-MMX processors, Windows 95, and 16/32 MiB machines:** No non-MMX CPU, Windows 95 system,
+  or low-memory (16/32 MiB) machine has run any libjpeg-turbo build.
+- **Client-context timing variance:** The unexplained ~900 ms excess observed on `image 6` in
+  `j1`/`j2b`/`j2c`/`j3` (versus `229 ms` in `j2d` and `326 ms` in scalar `j2a`), along with the
+  first-use dynamic PAL8 LUT fill cost on high-colour-count pages, remains open for investigation.
+- **Executable-page residency and unused decoder data:** Win98 demand-paged residency of the larger
+  `JPEG=turbo-mmx` executable (`529,920 B` vs `380,416 B` for IJG) and removal of unused 12/16-bit
+  wrappers remain unmeasured/deferred.
+- **Actual on-screen visual validation:** Decoded-buffer CRCs are 100% verified, but PAL8 fidelity
+  was evaluated with the stand-in palette and on-screen visual inspection on hardware has not been
+  performed.
+- **Default build switch:** `JPEG ?= ijg` remains unchanged in `third_party/codecs.mk` pending
+  architectural review of D5.2 and explicit authorization to switch the build default.

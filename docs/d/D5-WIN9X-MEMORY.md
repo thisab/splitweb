@@ -651,9 +651,10 @@ are engineering policy choices, not experimentally established optimal values.
 
 ### 13.2 Platform memory advisor (`client-win32/src/memadv.c`, outside `libsplitweb`)
 
-- Uses only Win95-compatible imports (`GlobalMemoryStatus`, `RegOpenKeyExA`, `RegQueryValueExA`,
-  `RegCloseKey`, `RegEnumKeyA` on `ADVAPI32.DLL` / `KERNEL32.DLL`, already on the checked Win95
-  lists). No background threads, no `VirtualQuery` address-space walks, no polling timers.
+- Uses only Win95-compatible imports (`GlobalMemoryStatus` from `KERNEL32.DLL`; `RegOpenKeyExA`,
+  `RegQueryValueExA`, `RegCloseKey` dynamically resolved from `ADVAPI32.DLL` via
+  `LoadLibraryA`/`GetProcAddress`, preserving the three static DLL imports). No background threads,
+  no `VirtualQuery` address-space walks, no polling timers.
 - Probes `HKEY_DYN_DATA\PerfStats` (`StartStat` at session open, `StatData` on demand, `StopStat`
   at session close) for the 6 required counters (`VMM\cpgFree`, `VMM\cpgDiskcache`,
   `VMM\cpgDiskcacheMin`, `VMM\cpgSwapfileInUse`, `VMM\cPageOuts`, `VMM\cpgSwapfile`) plus
@@ -725,3 +726,121 @@ wraparound-safe unsigned subtraction `(sw_u32)(now_ms - prev_ms)`).
 - **Large-copy guard (`img_guard`, `size >= 1 MiB`):** takes a fresh advisor snapshot, runs the pressure controller update, refuses if active pressure is detected, and otherwise checks `caps_guard_ok(avail_now, size, H)` where `avail_now = V_eff_now` (when `cache_reliable && paging_reliable && state != DEGRADED`) else `phys_free_now`. Because fresh OS counters already reflect resident client pages, client `O`, `U`, and `L` are never subtracted a second time (no double-counting).
 - **Known scope limit (L2-heavy and RAW-only workloads):** L1 eviction (`L_soft`) frees only decoded copies of compressed images. In a RAW-only session (`L = 0`) or an L2-heavy session where `U` approaches `A − R`, L1 eviction cannot free encoded blocks owned by the server (`L2`). Broader encoded-cache pressure management (e.g., protocol-level budget hints or server-side L2 eviction) remains a separate D7 investigation.
 - **Note on swap occupancy:** Non-zero or rising `cpgSwapfileInUse` indicates swap-file backing reservation/activity by the OS, and does not by itself establish physical page eviction or synchronous disk I/O (`§11.3`).
+
+## 14. D5.2 implementation, host validation and physical P233 results (2026-12-12)
+
+### 14.1 Implementation summary
+
+- **`libsplitweb` (`128552a`):** Minimal portable C89 L1 soft-ceiling mechanism preserving
+  negotiated hard `LIMITS` (`U + L <= A`) and protocol 0.4 untouched:
+  - `sw_session.{l1_soft_cap, l1_soft_gen, l1_trim_pending}`, `sw_image.mf_soft_gen`,
+    `sw_store_stats.{soft_refusals, soft_evictions}`, `sw_store_set_l1_cap()`,
+    `sw_store_trim_l1()`.
+  - Effective L1 ceiling is `L <= min(L_soft, A - U)`; changes in `U` (L2 registration/free)
+    never reset `L_soft`; server-managed L2 entries and pinned images are never evicted by
+    soft-cap trims. Trims requested inside an active paint defer cleanly to `sw_paint_end()`.
+  - Soft-refused images (`SF_SOFTFAIL`) deduplicate `DECODE_NO_MEMORY` once per revision, do not
+    retry continuously while `L_soft < decoded_cost`, and become eligible for retry when
+    `l1_soft_gen` advances with `L_soft >= decoded_cost` without fabricating `s->released`.
+- **`client-win32` (`dd38b7e`, `55f8eac`):**
+  - Portable C89 integer controller `src/memctrl.h`/`.c` (no `<windows.h>`, no floating point).
+  - Win9x platform advisor `src/memadv.h`/`.c` outside `libsplitweb` (dynamic `ADVAPI32.DLL`
+    registry queries, QPC overhead tracking, full range/unit validation, clean fallback on
+    absent/invalid counters).
+  - Wired into `src/main.c`, `src/doc.c` (`caps_compute`, `session_new`, `img_guard`,
+    `mem_alloc`, `doc_mem_check`, `doc_mem_log_stats`), `src/draw.c` (paint boundaries),
+    `src/test.c` (`memctrl` / bounded test-only `mempress`), and `tests/check_exe.py`
+    (`ADVAPI32_DYNAMIC` verification).
+  - Every session logs both the Strategy E budget (`V_eff`, `κ`, `R_cache`, `A`, `tier`) and the
+    counterfactual Policy A budget (`V = phys_free`, `A_orig`, `tier_orig`).
+
+### 14.2 Host validation (`[host]`)
+
+All memory-heavy host suites ran sequentially (`make -j1`) inside a 2 GiB user cgroup scope:
+
+- **`client-win32/tests/test_memctrl.c` (ASan/UBSan):** **231 checks, 0 failed**, covering:
+  8/16/24/32/48/63.5/64/128 MiB profiles and intermediate capacities; `mc_kappa_1024`
+  monotonicity and `UINT32_MAX` overflow safety; dual-reliability gate and invalid/missing
+  counter fallback; historical swap occupancy, delayed burst, cooldown absorption, and recovery
+  despite stabilized elevated swap; secondary `cPageOuts` trigger (`> 64`), sustained low-free
+  non-shrinking vs actively shrinking VCache; real allocation failure stepping `L_soft` to `0`,
+  hysteresis, and additive recovery; backward counter reset, 32-bit `page_outs`/`now_ms`
+  wraparound, and `MC_DEGRADED` capping at `A / 2`; cache-aware `mc_guard_allow` without
+  double-counting; integrated `memctrl` + `sw_session`/`sw_store` traces (pinned deferral,
+  L2/RAW independence, `U` immutability, soft refusal dedup, recovery retry with zero
+  fabricated `s->released`, clean 0-byte teardown).
+- **`libsplitweb` (`test_l1_soft_cap` included):** `JPEG=turbo-mmx` GCC `test` 265,076/0, Clang
+  `sanitize` 265,076/0, `differential` ok, `owlinux` 264,969/0 (exact scalar/MMX across
+  `s0..s3`), `owlinux-trace` (`486` 0 MMX; `pentium`/`pentium2` 1,129 original MMX, 3 `EMMS`),
+  `watcom` Win32 + 16-bit (`ms`/`mc`/`ml`) clean (peak RSS 915,332 KiB); `JPEG=ijg` `test` +
+  `differential` ok; `JPEG=turbo` `test` 264,598/0 (peak RSS 81,252 KiB).
+- **`client-win32` `check` & `fixturecheck`:** Both `JPEG=turbo-mmx` (`529,920 B`, 124,569
+  instructions, 6 MMX regions / 2 `CPUID` / `EMMS` ok, 57/57 reviewed ambiguities, 3 static DLLs
+  + dynamic `ADVAPI32.DLL`, `fixtures` 412,637/0, peak RSS 150,040 KiB) and unchanged default
+  `JPEG=ijg` (`380,416 B`, 85,043 instructions, 57/57 ambiguities, `fixtures` 412,637/0, peak
+  RSS 170,456 KiB) passed. `third_party verify` passed.
+
+### 14.3 Physical P233 validation (`[hw]`)
+
+Six sequential W9xRunner jobs on the Pentium MMX 233 reference machine (`phys_kib=65020`,
+Windows 98 Lite 4.10.2222 A, 1024×768 8 bpp halftone identity palette, QPC 1,193,180 Hz) running
+production `client-win32/build/turbo-mmx/SPLITWEB.EXE` (`529,920 B`) against sandboxed Chromium
+`server/browse.py` + `d1_proxy.py` + `pagesrv.py`. All 6 jobs exited `0` (`RESULT: ok`, 0 errors,
+0 checks skipped, `heap live 0`, `GDI objects live 0`), with **30 of 30 decoded-buffer CRCs equal**
+via `d1_verify.py`.
+
+| Job | Configuration / scenario | Initial `free` / `R_cache` | Counterfactual Policy A `A` | Strategy E `V_eff` → `A` (`κ=0.5`) | Advisor queries (avg / max) | Outcome |
+|---|---|---:|---:|---:|---:|---|
+| `j1` (`20261212-093229-7a87a8b0`) | MMX `s2`, 2 sessions (`d1a`→`d1b`→Back→reconnect→`d1a`) | 13.51 / 29.00 MiB | 5.70 MiB (tier 1) | 28.01 → **19.05 MiB** (tier 1, `0.30 P`) | 13 (255 / 360 µs) | `NORMAL`, 0 escalations, 5/5 CRCs |
+| `j2a` (`20261212-093402-e9c50972`) | Scalar `s2` (`JpegMmx=0`), `d1a`→`d1b`→Back | 13.37 / 29.14 MiB | 5.56 MiB (tier 1) | 27.94 → **19.05 MiB** (tier 1) | 7 (1,091 / 5,943 µs*) | `NORMAL`, 0 escalations, 4/4 CRCs |
+| `j2b` (`20261212-093838-f9d7e09c`) | MMX `s2`, `d1a`→`d1b`→Back (paired with `j2a`) | 13.23 / 29.27 MiB | 5.42 MiB (tier 1) | 27.86 → **19.05 MiB** (tier 1) | 7 (266 / 400 µs) | `NORMAL`, 0 escalations, 4/4 CRCs |
+| `j2c` (`20261212-094151-f0f17d0c`) | MMX `s3` (`JpegIdct=fast`), `d1a`→`d1b`→Back | 13.08 / 29.40 MiB | 5.28 MiB (tier 1) | 27.78 → **19.05 MiB** (tier 1) | 7 (387 / 971 µs) | `NORMAL`, 0 escalations, 4/4 CRCs |
+| `j2d` (`20261212-094426-50a505c5`) | MMX `s2`, `ImageBudgetKiB=450` (lowering override + eviction) | 12.93 / 29.54 MiB | 450 KiB (lowered) | 27.70 → **450 KiB** (lowered) | 6 (1,035 / 4,695 µs*) | `NORMAL`, 5 LRU evictions, 7/7 CRCs |
+| `j3` (`20261212-094622-a9e70490`) | MMX `s2`, bounded 16 MiB pressure + release + recovery | 12.79 / 29.67 MiB | 4.99 MiB (tier 1) | 27.63 → **19.05 MiB** (tier 1) | 74 (**203 / 400 µs**) | `NORMAL→PRESSURED→RECOVERING`, 2 soft evictions, 6/6 CRCs |
+
+*\*Single OS preemption spike (~4.7–5.9 ms) during one PerfStats read; steady-state cost across 74 queries in `j3` was **203 µs mean, 400 µs max** (~0.20 ms per sample).*
+
+**Bounded live memory-pressure trace (`j3`, `20261212-094622-a9e70490`) `[hw]`:**
+1. **Baseline (`before-press`):** `free = 11.76 MiB`, `cache = 32.14 MiB`, `swap = 224 KiB / 20 MiB`,
+   `po = 54`, `L = 668,256 B` (4 decoded copies), `U = 84,167 B`, `L_soft = A = 19.05 MiB` (`NORMAL`).
+   Historical `224 KiB` swap produced zero false triggers across all 6 jobs.
+2. **Bounded pressure (`mempress grow 16`):** Allocated and touched `32 × 512 KiB = 16.0 MiB` in
+   `695 ms` (`max_step = 235.1 ms < 250 ms`), reclaiming `4.25 MiB` from VCache (`32.14 → 27.89 MiB`),
+   reaching `free = 0`, expanding swapfile `20 → 36 MiB`, with `swap_in_use = 224 KiB` (+0) and
+   `po = 54` (+0) during growth.
+3. **Transition `NORMAL → PRESSURED` (sample 8, ~1.8 s post-grow):** Asynchronous Win98 swap
+   reservation raised `cpgSwapfileInUse` from `224 KiB → 928 KiB` (`+704 KiB > 256 KiB`) while
+   `cpgFree = 0` with non-shrinking VCache dwelled `≥ 1,000 ms` (`reason = 0x5 = SWAP | LOW_FREE`),
+   **while `VMM\cPageOuts` remained `54` (+0)**. The controller halved `L_soft` from `L`
+   (`668,256 → 334,128 B`), immediately evicted 2 unpinned L1 copies (`soft_evictions = 2`:
+   `image 2` 64 KiB + `image 5` 270 KiB), reduced `L` to `334,128 B`, restored `free` to `324 KiB`,
+   and left `U = 84,167 B` and negotiated `A = 19.05 MiB` unchanged.
+4. **Cooldown and stabilized elevated swap:** During the 2 s cooldown, `cpgSwapfileInUse` rose in
+   flight to `1,940 KiB` and settled at `1,976 KiB` (`2,023,424 B`) after `mempress half` restored
+   `free = 8.32 MiB`. No second escalation occurred (`escalations = 1`).
+5. **Transition `PRESSURED → RECOVERING` and browsing recovery:** After `mempress release`
+   (`free = 16.33 MiB`, `swap_in_use` stabilized at `1,976 KiB`), calm samples stepped `L_soft`
+   additively twice (`334,128 → 2,830,896 → 5,327,664 B`, `recoveries = 2`, state `RECOVERING`)
+   without blocking on the elevated swap plateau. Navigating `back` to `d1a.html` cleanly
+   re-decoded evicted `image 2` (DEFLATE, `34 ms`) and `image 5` (JPEG MMX `s2`, `129 ms`, 6,704
+   MMX calls), 6/6 CRCs equal. Exit state: `free = 16,388 KiB`, `heap live 0`, `GDI live 0`.
+
+### 14.4 Scope separation and remaining untested conditions
+
+- **Physically verified on P233/Win98 Lite (`[hw]`):** `memadv` PerfStats validation and ~0.20 ms
+  sample overhead; Strategy E `κ = 0.5` budget (`A = 19.05 MiB`) vs counterfactual Policy A
+  (`A = 4.99–5.70 MiB`); lowering-only `[images]` override (`j2d`); historical swap immunity;
+  bounded VCache reclamation; asynchronous `cpgSwapfileInUse` detection with `cPageOuts = +0`;
+  `NORMAL → PRESSURED` L1 soft eviction (`soft_evictions = 2`) with immutable `A` and intact `U`;
+  2 s cooldown absorption of in-flight swap; `PRESSURED → RECOVERING` additive recovery across
+  stabilized elevated swap; post-recovery re-decode and 0-leak exit.
+- **Verified in synthetic host traces only (`[host]`, `test_memctrl` + `test_store`, NOT physically
+  exercised on P233):** full return `RECOVERING → NORMAL` (script exited after 2 recovery steps),
+  soft-limit refusal + recovery retry without fabricated `s->released`, `MC_DEGRADED` on repeated
+  counter errors, `mc_on_alloc_fail` stepping `L_soft → 0`, `cPageOuts > 64` secondary trigger,
+  32-bit wraparound/reset, L2-heavy/RAW-only stress, and `κ(P)` for `P ≤ 48 MiB`.
+- **Physically untested platforms (`[calc]`/`[hyp]`):** 8/16/32 MiB machines, Windows 95, non-MMX
+  486DX/Pentium CPUs, and future Win3.11/DOS clients.
+- **Reminder:** Non-zero or rising `cpgSwapfileInUse` indicates Win98 swapfile backing activity,
+  not necessarily physical page eviction or synchronous disk I/O. Broader encoded-cache (`L2`)
+  pressure management remains deferred to D7.

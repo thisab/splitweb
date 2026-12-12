@@ -147,9 +147,12 @@ A_min = 128 KiB **[D]**. It is a client constant. The protocol knows only the re
 
 - **[W]** U ≤ A − max(R, D). With small images, L2 may reach A − R: 25 % of P when A = 30 %. A
   document with a large decoded image keeps L2 to A − D. This is persistent borrowing by L1.
-- **[C]** L1 uses whatever L2 leaves free (L ≤ A − U). When U grows, the client evicts
-  least-recently-used decoded copies before storing the new encoded form. This is temporary
-  borrowing.
+- **[C]** L1 uses whatever L2 leaves free (`L <= A - U`). Under Strategy E (D-153,
+  `docs/d/D5-WIN9X-MEMORY.md` §13), the client may additionally impose a lower local decoded-cache
+  soft ceiling `L <= min(L_soft, A - U)` during OS memory pressure while keeping negotiated
+  `LIMITS` (`A`, `R`, `max_encoded`, `max_decoded`) immutable and leaving server-managed L2 (`U`)
+  untouched. When U grows, the client evicts least-recently-used decoded copies before storing
+  the new encoded form. This is temporary borrowing.
 - Nothing else rebalances the two levels.
 
 ### 4.4 Lifecycle and transitions [W]/[C]
@@ -223,7 +226,8 @@ does not pretend: the 0.3 profile-2 cache of 640 KiB depended on swapping, and 0
 | Budget insufficient: `decoded_cost` > A − U, so the copy cannot fit even with every other copy discarded | memory failure (below), found before anything is allocated |
 | Decoded copy or workspace (heap refusal, session limit, or the workspace above W_max) in the pre-pass | memory failure (below) |
 | Pinned by this paint: the copy would fit within A − U, but only once copies pinned by the current paint are gone (D-134 E3) | **not a memory failure.** "Image cache full" for this paint only. Nothing is allocated or recorded, no `DECODE_NO_MEMORY` is sent, and the retry rule does not apply: the image is considered again at the next paint |
-| Swap guard: before a decoded copy of 1 MiB or more **[D]**, `GlobalMemoryStatus` is read again, and `dwAvailPhys − size < H` | treated as a decoded-copy memory failure |
+| Swap guard: before a decoded copy of 1 MiB or more **[D]**, fresh OS availability is checked; under Strategy E (D-153) this runs the pressure controller and checks reliable cache-aware `V_eff` (falling back to `dwAvailPhys` when counters are absent or `DEGRADED`) without double-counting resident client memory, refusing if active pressure is detected or `avail - size < H` | treated as a decoded-copy memory failure |
+| Temporary soft-limit refusal (D-153): `U + decoded_cost <= A` but `decoded_cost > L_soft` | treated as a decoded-copy memory failure (`DECODE_NO_MEMORY` once per revision), eligible for retry once `L_soft` recovers to `>= decoded_cost` without fabricating released bytes |
 
 **Memory failure.** The image stays AVAILABLE and draws "Image cache full". The values of the
 released-bytes counter and the ended-documents counter are recorded with it. `DECODE_NO_MEMORY`
@@ -238,7 +242,10 @@ and the workspace are then freed at once.
 **Retry rule.** A memory-failed image is attempted again only when one of these holds:
 - the released-bytes counter has grown by at least its `decoded_cost` since the failure
   (frees and evictions count; allocations do not);
-- a new document has ended.
+- a new document has ended;
+- for a temporary soft-limit refusal (D-153), the local `L_soft` ceiling has recovered to at least
+  `decoded_cost` since the failure (tracked by a soft-cap generation counter, without fabricating
+  released-bytes growth).
 
 This prevents attempts that cannot succeed, without timers. A pin-blocked image (above) is
 never under this rule.
