@@ -120,10 +120,18 @@ to full commit hashes.
   metadata: a non-compliant file fails the check.
 - `.github/workflows/license-scan.yml` runs ScanCode Toolkit 33.0.0 (licences, copyrights,
   package manifests) over a `git archive` of the checked-out commit, so only tracked files are
-  scanned. It is **informational**: it does not fail on findings, and its JSON report is kept
+  scanned. Its findings are **informational**: they never fail the job. Its operational
+  failures are not: the job fails if the installation fails, the scanner exits with an error
+  or prints one, or the report is missing, invalid, lists scan errors, or does not cover
+  exactly the files of the snapshot (`.github/scripts/check_scancode_report.py`). The
+  expected files come from the snapshot, minus ScanCode's own default exclusions
+  (version-control metadata such as `.gitignore`). The report and the scanner output are kept
   as a workflow artifact for 7 days. Findings are reviewed by a person; a detection is
   evidence, not a licence decision, and correct declarations are not changed to satisfy a
   scanner.
+- The two tools count files differently. REUSE checks every tracked file except licence
+  files (`LICENSE`, `LICENSES/`, upstream `LICENSE*`/`COPYING*`), `REUSE.toml` and empty
+  files. ScanCode scans every file of the snapshot except its default exclusions.
 
 These workflows see only what has been pushed to GitHub. Unpublished work is checked locally
 before it is pushed.
@@ -134,8 +142,13 @@ dependencies):
 ```
 reuse lint
 git archive HEAD | tar -x -C <empty scratch directory>
-scancode --license --copyright --package -n 0 --json-pp <report.json> <scratch directory>
+scancode --license --copyright --package -n 0 --json-pp <report.json> <scratch directory> \
+    2>&1 | tee <output.txt>
+python .github/scripts/check_scancode_report.py <report.json> <scratch directory> <output.txt>
 ```
+
+Run the check with the Python of the ScanCode installation. The workflow uses Python 3.14,
+because the ScanCode 33.0.0 package ships a cache that older Python versions cannot load.
 
 `-n 0` (single process) keeps ScanCode's memory to about 1.5 GiB. Each extra process loads the
 licence index again, so on a memory-limited machine run it alone. The hosted workflow uses

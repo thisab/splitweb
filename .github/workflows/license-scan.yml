@@ -1,8 +1,11 @@
 name: License and copyright scan
 
-# Informational: the report is uploaded for review and the job does not fail on
-# findings or scan errors. REUSE (reuse.yml) enforces the licensing metadata.
-# Only tracked files are scanned (git archive of the checked-out commit).
+# Licence and copyright findings are informational: they never fail the job,
+# and the report is uploaded for review. Operational failures do fail it: the
+# installation, a scanner error, error output from the scanner, or a missing,
+# invalid or incomplete report (.github/scripts/check_scancode_report.py).
+# REUSE (reuse.yml) enforces the licensing metadata. Only tracked files are
+# scanned (git archive of the checked-out commit).
 
 on:
   push:
@@ -24,10 +27,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Python 3.14: the ScanCode 33.0.0 wheel ships a package-pattern cache
+      # built with Python 3.14 (regular expressions using \z), which Python 3.12
+      # cannot load.
       - name: Setup Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: '3.12'
+          python-version: '3.14'
 
       - name: Install ScanCode Toolkit
         run: |
@@ -40,7 +46,7 @@ jobs:
           git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
 
       - name: Scan licenses and copyrights
-        continue-on-error: true
+        shell: bash
         run: |
           scancode \
             --license \
@@ -48,12 +54,22 @@ jobs:
             --package \
             --processes 2 \
             --json-pp "$RUNNER_TEMP/scancode-report.json" \
-            "$RUNNER_TEMP/source"
+            "$RUNNER_TEMP/source" 2>&1 | tee "$RUNNER_TEMP/scancode-output.txt"
+
+      - name: Check scan report
+        run: |
+          python .github/scripts/check_scancode_report.py \
+            "$RUNNER_TEMP/scancode-report.json" \
+            "$RUNNER_TEMP/source" \
+            "$RUNNER_TEMP/scancode-output.txt"
 
       - name: Upload scan report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: scancode-report
-          path: ${{ runner.temp }}/scancode-report.json
+          path: |
+            ${{ runner.temp }}/scancode-report.json
+            ${{ runner.temp }}/scancode-output.txt
           retention-days: 7
+          if-no-files-found: error
