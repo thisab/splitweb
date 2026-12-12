@@ -1367,6 +1367,193 @@ static void dc_read(WORD *dst)
 
 static int dibedge(void);
 
+/* ---- PAL8 (8 bits per pixel) check of the production blit (D6.1 regression of the refactored blit_dib):
+   a 37 x 29 8-bit source drawn through blit_dib at even and odd band origins and offsets, with clips,
+   stretched by integer and non-integer factors and 1:1, against the window's edges; the raw device
+   indices are read back and every pixel of the window is checked. Inside the visible part an integer
+   or 1:1 draw must be exactly the source pixel it replicates; a non-integer one must be a source pixel
+   under the destination pixel's footprint in the source, widened by one source pixel; outside the visible part every pixel keeps the sentinel.
+   Runs only while the session's index table is in use (identity palette), where a device pixel is the
+   source index. */
+#define P8_SENT 250
+#define P8_PITCH 40                       /* bytes per source row: 37 padded to a 32-bit boundary */
+static sw_u8 p8_src[P8_PITCH * DC_H];     /* bottom-up */
+static sw_u8 p8_sent[DC_WW * DC_WH];      /* 1:1 fill of the window with the sentinel, bottom-up */
+
+static int p8_at(int x, int y)            /* the source pixel (x, y), y from the top */
+{
+    if (x < 0) x = 0;
+    if (x > DC_W - 1) x = DC_W - 1;
+    if (y < 0) y = 0;
+    if (y > DC_H - 1) y = DC_H - 1;
+    return p8_src[(DC_H - 1 - y) * P8_PITCH + x];
+}
+
+static int p8_read(sw_u8 *buf, unsigned long n)
+{
+    LONG got;
+    mask_flush();
+    SelectObject(G.memdc, G.band_old);
+    got = GetBitmapBits(G.band, (LONG)n, buf);
+    SelectObject(G.memdc, G.band);
+    return got == (LONG)n;
+}
+
+/* Bad pixels of the window in raw (top-first, stride bytes per row); *loose counts non-integer pixels
+   that are outside the destination pixel's source footprint (within one source pixel of it), *outside those outside the visible part. */
+static long p8_verify(const sw_u8 *raw, unsigned long stride, int wx, int ax, int ay, const sw_drect *d,
+                      const sw_drect *v, int integer, long *loose, long *outside, long *checked)
+{
+    long bad = 0;
+    int x, y, dw = (int)(d->x1 - d->x0), dh = (int)(d->y1 - d->y0);
+    for (y = 0; y < DC_WH; y++)
+        for (x = 0; x < DC_WW; x++) {
+            int px = ax + wx + x, py = ay + y, got = raw[(unsigned long)y * stride + (unsigned)(wx + x)];
+            int inside = px >= v->x0 && px < v->x1 && py >= v->y0 && py < v->y1;
+            if (!inside) {
+                if (got != P8_SENT) {
+                    bad++;
+                    (*outside)++;
+                }
+                continue;
+            }
+            (*checked)++;
+            if (integer) {
+                if (got != p8_at((int)(((long)(px - d->x0) * DC_W) / dw), (int)(((long)(py - d->y0) * DC_H) / dh)))
+                    bad++;
+            } else {
+                /* the source columns and rows the destination pixel covers: [p * iw / dw, ((p + 1) * iw - 1) / dw] */
+                int fx0 = (int)(((long)(px - d->x0) * DC_W) / dw), fx1 = (int)(((long)(px - d->x0 + 1) * DC_W - 1) / dw);
+                int fy0 = (int)(((long)(py - d->y0) * DC_H) / dh), fy1 = (int)(((long)(py - d->y0 + 1) * DC_H - 1) / dh);
+                int i, j, ok = 0, exact = 0;
+                for (j = fy0; j <= fy1 && !ok; j++)
+                    for (i = fx0; i <= fx1 && !ok; i++)
+                        if (got == p8_at(i, j))
+                            ok = exact = 1;
+                for (j = fy0 - 1; j <= fy1 + 1 && !ok; j++)       /* next to the footprint */
+                    for (i = fx0 - 1; i <= fx1 + 1 && !ok; i++)
+                        if (got == p8_at(i, j))
+                            ok = 1;
+                if (!ok)
+                    bad++;
+                else if (!exact)
+                    (*loose)++;
+            }
+        }
+    return bad;
+}
+
+static int draw_dibcheck8(void)
+{
+    static const int dims[][2] = {
+        { 37, 29 }, { 74, 58 }, { 111, 87 }, { 148, 116 }, { 56, 44 }, { 25, 19 }, { 19, 15 }, { 74, 87 }, { 13, 9 }
+    };
+    static const int offs[][2] = { { 7, 5 }, { -3, -11 }, { 10, 90 }, { 128, 20 }, { 163, 3 }, { 150, 6 }, { 0, 0 }, { 1, 1 } };
+    static const int clips[][4] = { { 0, 0, 0, 0 }, { 5, 3, 9, 7 }, { 4, 2, 6, 3 }, { 1, 0, 0, 0 }, { 0, 0, 1, 0 }, { 3, 0, 0, 0 } };
+    static const int origins[] = { 40, 41 };
+    sw_u8 *raw;
+    unsigned long stride, rawsize;
+    RECT area;
+    int ai, wi, di, oi, ci, x, y, cases = 0, int_cases = 0, wrong_cases = 0, control = 0;
+    long bad_px = 0, loose = 0, outside = 0, checked = 0, nonint_px = 0;
+    const int ay = 24;
+    if (G.bpp != 8 || !G.band || draw_pal8_table() != PC_TABLE_INDEX) {
+        log_line("dibcheck: skipped (not a 256-colour display drawing through the index table)");
+        return 0;
+    }
+    if (G.band_w < DC_WW || G.band_h < DC_WH) {
+        log_line("dibcheck: skipped (the band is smaller than %d x %d)", DC_WW, DC_WH);
+        return 0;
+    }
+    stride = ((unsigned long)G.band_w + 1UL) & ~1UL;           /* a device bitmap's rows are a whole number of words */
+    rawsize = stride * DC_WH;
+    raw = (sw_u8 *)mem_alloc(0, rawsize);
+    if (!raw) {
+        log_line("dibcheck: no memory for the read-back");
+        return 1;
+    }
+    for (y = 0; y < DC_H; y++)
+        for (x = 0; x < P8_PITCH; x++)
+            p8_src[(DC_H - 1 - y) * P8_PITCH + x] = (sw_u8)(x < DC_W ? 1 + (x * 7 + y * 13 + (x ^ y) * 3) % 200 : 0);
+    memset(p8_sent, P8_SENT, sizeof(p8_sent));
+    SelectClipRgn(G.memdc, NULL);
+    for (ai = 0; ai < 2; ai++)
+        for (wi = 0; wi < 2; wi++) {
+            const int ax = origins[ai];
+            const int wx = wi ? G.band_w - DC_WW : 0;     /* the window's first band column */
+            const int wl = ax + wx;
+            sw_drect all;
+            area.left = ax;
+            area.top = ay;
+            area.right = ax + G.band_w;
+            area.bottom = ay + G.band_h;
+            SetViewportOrgEx(G.memdc, -ax, -ay, NULL);
+            all.x0 = wl;
+            all.y0 = ay;
+            all.x1 = wl + DC_WW;
+            all.y1 = ay + DC_WH;
+            for (di = 0; di < (int)(sizeof(dims) / sizeof(dims[0])); di++)
+                for (oi = 0; oi < (int)(sizeof(offs) / sizeof(offs[0])); oi++)
+                    for (ci = 0; ci < (int)(sizeof(clips) / sizeof(clips[0])); ci++) {
+                        int dw = dims[di][0], dh = dims[di][1];
+                        int integer = dw % DC_W == 0 && dh % DC_H == 0;
+                        sw_drect d, v;
+                        long b, lo = 0, out0 = outside;
+                        d.x0 = wl + offs[oi][0];
+                        d.y0 = ay + offs[oi][1];
+                        d.x1 = d.x0 + dw;
+                        d.y1 = d.y0 + dh;
+                        v = d;
+                        v.x0 += clips[ci][0];
+                        v.y0 += clips[ci][1];
+                        v.x1 -= clips[ci][2];
+                        v.y1 -= clips[ci][3];
+                        if (v.x0 < all.x0) v.x0 = all.x0;
+                        if (v.y0 < all.y0) v.y0 = all.y0;
+                        if (v.x1 > all.x1) v.x1 = all.x1;
+                        if (v.y1 > all.y1) v.y1 = all.y1;
+                        if (v.x1 <= v.x0 || v.y1 <= v.y0)
+                            continue;
+                        cases++;
+                        if (integer)
+                            int_cases++;
+                        blit_dib(&all, &all, &area, DC_WW, DC_WH, SW_PF_PAL8, 8, p8_sent);
+                        blit_dib(&d, &v, &area, DC_W, DC_H, SW_PF_PAL8, 8, p8_src);
+                        if (!p8_read(raw, rawsize)) {
+                            log_line("dibcheck: the band could not be read back");
+                            mem_free(0, raw, rawsize);
+                            SetViewportOrgEx(G.memdc, 0, 0, NULL);
+                            return 1;
+                        }
+                        b = p8_verify(raw, stride, wx, ax, ay, &d, &v, integer, &lo, &outside, &checked);
+                        if (!integer)
+                            nonint_px += (long)(v.x1 - v.x0) * (long)(v.y1 - v.y0);
+                        loose += lo;
+                        if (b) {
+                            wrong_cases++;
+                            bad_px += b;
+                            if (wrong_cases <= 8)
+                                log_line("dibcheck: case %dx%d at (%d,%d) clip %d origin %d window %d: %ld wrong pixels (%ld outside the visible part)",
+                                         dw, dh, offs[oi][0], offs[oi][1], ci, ax, wi, b, (long)(outside - out0));
+                        } else if (!control) {
+                            /* negative control: one visible pixel changed must be found */
+                            long l2 = 0, o2 = 0, c2 = 0;
+                            int cx = (int)(v.x0 - wl), cy = (int)(v.y0 - ay);
+                            raw[(unsigned long)cy * stride + (unsigned)(wx + cx)] ^= 0x55;
+                            control = p8_verify(raw, stride, wx, ax, ay, &d, &v, integer, &l2, &o2, &c2) == 1 ? 1 : -1;
+                        }
+                    }
+        }
+    SetViewportOrgEx(G.memdc, 0, 0, NULL);
+    mem_free(0, raw, rawsize);
+    log_line("dibcheck: PAL8 %d cases (%d integer or 1:1), %ld visible pixels checked against the source, %ld wrong in %d cases (%ld outside the visible part)",
+             cases, int_cases, checked, bad_px, wrong_cases, outside);
+    log_line("dibcheck: PAL8 non-integer ratios: %ld visible pixels, %ld are a source pixel next to the destination pixel's footprint (none farther)",
+             nonint_px, loose);
+    log_line("dibcheck: PAL8 negative control (one pixel changed): %s", control == 1 ? "found" : "NOT FOUND");
+    return wrong_cases != 0 || control != 1;
+}
+
 int draw_dibcheck(void)
 {
     static const int dims[][2] = {
@@ -1381,6 +1568,8 @@ int draw_dibcheck(void)
     int same_cases = 0, lsb_cases = 0, other_cases = 0, fixbad = 0, edgebad = 0;
     long px = 0, differ_lsb = 0, differ_other = 0, differ_known = 0, ident = 0, stretched_px = 0, stretched_lsb = 0;
     const int ay = 24;
+    if (G.bpp == 8)
+        return draw_dibcheck8();
     if (!G.band_bits || mask_kind() != MP_565 || G.band_w < DC_WW || G.band_h < DC_WH) {
         log_line("dibcheck: skipped (the band is not a 5-6-5 DIB section of at least %d x %d)", DC_WW, DC_WH);
         return 0;

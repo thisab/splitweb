@@ -2491,7 +2491,7 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "dibcheck")) {
         /* D6.1: the production image blit, 5-5-5 BI_RGB against 5-6-5 BI_BITFIELDS, whole window read back */
         if (draw_dibcheck())
-            fail("dibcheck: the 5-6-5 path differs from the 5-5-5 path, or a control failed");
+            fail("dibcheck: a pixel check or a control failed");
     } else if (!lstrcmpA(cmd, "memadv")) {
         /* memadv off | on: test scripts only. Off samples as without PerfStats
            (GlobalMemoryStatus alone), to check the controller's telemetry modes

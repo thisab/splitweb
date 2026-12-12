@@ -1005,6 +1005,10 @@ def main():
     # from the band's bits (dibcheck), and the driver's stretch geometry and colour mapping (dibmap,
     # report only). Both report "skipped" on a display whose band is not a 5-6-5 DIB section.
     scripts["TB.TXT"] = ["timeout 400", "info", "dibcheck", "dibmap", "mem end", "quit"]
+    # TB8: the same pixel check for a 256-colour display (identity palette, index table): a PAL8
+    # source drawn at even and odd origins and offsets, stretched and 1:1, clipped, read back as raw indices
+    scripts["TB8.TXT"] = ["timeout 400", "info", "palette session identity", "palette expect index",
+                          "dibcheck", "mem end", "quit"]
     # TM: coverage masks (D-117), in-memory checks only (no screenshots): each
     # visible mask against the same paint without masks, band by band, at
     # several scroll positions; the synthetic self-test; drawing time with and
