@@ -5831,3 +5831,51 @@ verified under bounded 16 MiB live pressure with 2 soft L1 evictions and 0 leaks
 eviction cannot relieve L2-heavy or RAW-only pressure; encoded-cache pressure management remains
 a D7 investigation. Swap occupancy does not by itself establish physical page eviction or disk
 I/O. 16/32 MiB hardware, Windows 95, and non-MMX CPUs remain physically untested.
+
+## D-154 · 2026-12-12 · D5 closure: `JPEG=turbo-mmx` becomes the default build; D5.2 review corrections; revised optimization order
+
+**Status.** Decoder default switched on the user's authorization after an independent review of
+the D5.2 implementation (`docs/d/D5-WIN9X-MEMORY.md` §15). D-152 and D-153 are unchanged in
+substance; this entry records the default switch, the review corrections and the proposed order
+of the remaining work. The order is a recommendation for review, not an accepted plan. No
+protocol or wire change.
+
+**Decision.**
+- **Default decoder build:** `third_party/codecs.mk` now has `JPEG ?= turbo-mmx` (libjpeg-turbo
+  3.2.1, `s2`: accurate integer IDCT and merged non-fancy upsampling, run-time original-MMX
+  selection with scalar fallback, optional fast IDCT, OpenWatcom `-4r`, 486DX/x87 baseline).
+  `JPEG=turbo` (scalar) and `JPEG=ijg` (IJG 9f) remain explicit alternatives, and all three pass
+  `make check`. Non-IJG configurations keep their own build directories, so the default client is
+  built in `client-win32/build/turbo-mmx`. Moving the default into `build/` was rejected because
+  existing IJG objects share base names with libjpeg-turbo objects (`jdhuff`, `jdapimin`,
+  `jcomapi`, ...) and could be linked stale. NASM 3.02 becomes a tool of the default build
+  (already listed in `THIRD_PARTY.md`).
+- **No new physical job for the switch.** The six D5.2 P233 jobs ran the same `turbo-mmx`
+  configuration (production MMX, forced scalar fallback, fast IDCT, CRC equivalence, clean
+  termination). The commits since then change memory-failure classification, PerfStats
+  start/stop pairing and the placement of one constant table; none touches the decoder.
+- **Review corrections (implementation):** workspace `SW_DEC_NOMEM` and PAL8 map preparation
+  failures under an active soft cap are soft failures, as specified (`4fa621e`); PerfStats
+  `StartStat` is always paired with `StopStat` (`520e02b`); the toolbar label table left the code
+  segment, so the `JPEG=turbo` executable passes the instruction check again (`42f7087`).
+- **Review corrections (specification text, aligned with the implementation):** `MC_DEGRADED`
+  caps `L_soft` at `A/2` from any state; the advisor requires five of the six VMM counters, with
+  `cpgSwapfile` as an optional range check; the advisor stays open for the process lifetime
+  rather than per session.
+- **Proposed order for the remaining work:** D5.3 measurement only (client-context timing
+  attribution and an 8 bpp versus 16 bpp physical comparison); D5.4 exact acceleration of the
+  first-use PAL8 mapping; then D6 (greyscale selection, adaptive resizing), D7 (network, codec
+  selection, cache policy, L2/RAW pressure, executable residency) and D8 (integrated validation).
+
+**Alternatives.** Keeping `JPEG=ijg` as the default until 486, Windows 95 or low-memory hardware
+is available: rejected. The scalar path is exact against MMX on hardware, the 486 instruction
+baseline is checked on every build, and IJG stays available as an explicit configuration.
+Starting D6 before attributing the timing variance: not recommended. On 256-colour displays the
+first-use PAL8 cost (about 980 ms for a 600×450 photo with 16,904 new colours, against about
+116 ms of warm MMX decoding) and the unexplained excess of about 920 ms would hide the effects of
+resizing.
+
+**Scope limits.** All production-client timings so far come from one Pentium MMX 233 running
+Windows 98 at 1024×768 with 8 bpp (PAL8, system-dependent palette). They do not carry over to
+direct-colour display modes. Original non-MMX processors, Windows 95 and 16/32 MiB machines
+remain physically untested.

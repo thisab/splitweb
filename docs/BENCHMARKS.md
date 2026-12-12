@@ -2476,7 +2476,10 @@ Hardware: the Pentium MMX 233 (Windows 98 4.10.2222 A, 65 020 KiB), the D3 bench
 (`sw_decode_req.jpeg_opts`): s0 accurate IDCT with fancy upsampling (the default), s1 fast
 integer IDCT, s2 no fancy upsampling (merged upsampling and colour conversion for 4:2:0 and
 4:2:2), s3 both. 4:4:4 and greyscale streams have only s0 and s1. Fidelity of these settings is
-not yet measured (corpus evaluation pending); nothing here is a recommendation.
+not yet measured (corpus evaluation pending); nothing here is a recommendation. These are isolated
+decoder timings (RGB555 output, and PAL8 through the static stand-in LUT): no client, no GDI and no
+system-palette search, so the display mode does not enter them (evidence classes: "D5 closure"
+below).
 
 ### Settings benchmark (`D5_DIAG.EXE`, `D5_PERF.EXE`, job `20261212-050041-bd81bd95`) [hw]
 
@@ -2597,10 +2600,12 @@ pending review). Server: sandboxed Chromium `server/browse.py` + `d1_proxy.py` +
   `39,904 B` (`W_max = 393,216 B`); peak L1 `668,256 B`, L2 `84,167 B`.
 - **Bounded live pressure & recovery (`j3`):** `mempress grow 16` touched 16.0 MiB in 695 ms
   (`max_step = 235.1 ms`), reclaiming 4.25 MiB VCache (`free → 0`, `cPageOuts +0`). ~1.8 s later,
-  async `cpgSwapfileInUse` rose `224 → 928 KiB` (`cPageOuts` still +0) triggering
+  async `cpgSwapfileInUse` rose `224 → 928 KiB` (`cPageOuts` still +0) while `free` stayed below
+  512 KiB with VCache not shrinking; both triggers fired (`reason 0x5`) for
   `NORMAL → PRESSURED`: `L_soft` dropped `19.05 MiB → 334,128 B`, evicting 2 unpinned L1 copies
-  (`soft_evictions = 2`, `L: 668,256 → 334,128 B`, `U = 84,167 B` untouched). Cooldown absorbed
-  in-flight swap up to `1,976 KiB`; after release (`free = 16.33 MiB`, swap stabilized at
+  (`soft_evictions = 2`, `L: 668,256 → 334,128 B`, `U = 84,167 B` untouched). Swap rose to
+  `1,940 KiB` during the cooldown and settled at `1,976 KiB` after it without a second escalation;
+  the recovery samples were scripted `memctrl check` calls, not natural paints; after release (`free = 16.33 MiB`, swap stabilized at
   `1,976 KiB`), controller stepped `PRESSURED → RECOVERING` twice (`334 KiB → 2.83 MiB → 5.33 MiB`)
   and `back` cleanly re-decoded evicted images (`image 5` MMX warm **129 ms**, 6/6 CRCs equal).
 - **Cold PAL8 & `image 6` variance (`*`):** `image 5` (`seed=3`) has 16,904 distinct 15-bit colours
@@ -2621,3 +2626,35 @@ pending review). Server: sandboxed Chromium `server/browse.py` + `d1_proxy.py` +
   dynamic `ADVAPI32.DLL` verified, `fixtures` 412,637/0, peak RSS 150,040 KiB); default `JPEG=ijg`
   `check` + `fixturecheck` ok (`380,416 B`, 85,043 instructions, `fixtures` 412,637/0, peak RSS
   170,456 KiB); `third_party verify` ok.
+
+## D5 closure: evidence classes, display colour depth and post-review validation (2026-12-12)
+
+**Display mode of every P233 production-client figure.** D1–D5.2 client runs on the Pentium MMX
+233 used Windows 98 at **1024×768, 256 colours (8 bpp)**, a palette device with a system-dependent
+PAL8 palette (the halftone identity palette observed there). Earlier checkpoint-B runs at 24 bpp
+covered other code paths and are not comparable. Four evidence classes are kept apart
+(`docs/d/D5-DECODER.md` §10.2):
+
+| Class | Includes | Figures |
+|---|---|---|
+| Physical production-client PAL8 [hw] | receive, decode, RGB→PAL8 via the session LUT (dynamic searches on first use), copies, GDI | D1/D2/D3 client runs, D5.2 `j1`–`j3` |
+| Isolated RGB555 decoder benchmark [hw] | decoder plus RGB555 packing only | D3/D4/D5 benches, `SW_BENCH` |
+| Static stand-in palette benchmark [hw]/[host] | decoder plus mapping through a fully precomputed LUT | D2 and D5 PAL8 columns |
+| Dynamic system-palette PAL8 [hw] | first-use nearest-colour searches | cold `image 5`: about 980 ms for 16,904 new colours (vs about 116 ms warm MMX decode) |
+
+PAL8 production timings do **not** carry over to 15/16/24/32 bpp displays: the palette search
+disappears there, and the GDI and driver paths change. The planned 8 vs 16 bpp comparison
+(`docs/d/D-PLANNING-NOTES.md` §6.9, D5.3) changes the display mode only through the operator. It
+will not perfectly isolate PAL8 costs, and will be reported as such.
+
+**Open timing excess.** `image 6` decoding: 340 ms scalar with `A` = 19 MiB, 1,090–1,264 ms MMX with
+`A` = 19 MiB (4 jobs), 229 ms MMX with `A` = 450 KiB. One job per combination, so MMX and budget are
+confounded with run-to-run variance. The session LUT is never reset between `image 5` and
+`image 6`. The cause is not established (`docs/d/D5-DECODER.md` §10.3).
+
+**Post-review host validation [host]** (`docs/d/D5-WIN9X-MEMORY.md` §15.4; each suite alone in a 2 GiB
+scope, `make -j1`): default `JPEG=turbo-mmx` libsplitweb `test`/`sanitize` 265,090/0 (peak RSS
+82 MiB / 849 MiB), `differential` 12,864/12,864 ×2 (56 MiB), `watcom` clean, `owlinux` 264,983/0
+(MMX running); client `check` ok for `turbo-mmx`, `turbo` and `ijg` (144/144/138 MiB), `fixturecheck`
+412,637/0 (150 MiB). Default `SPLITWEB.EXE` 529,920 B, 124,566 instructions, reproducible apart from
+the PE timestamp. No physical job was run for the default switch.

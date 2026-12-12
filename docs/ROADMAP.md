@@ -899,9 +899,17 @@ jobs found too little available memory for any image budget; no further retry is
     forced scalar bit-for-bit equivalence (`JpegMmx=0`), optional fast IDCT (`s3`), advisor overhead
     `~0.20 ms`/sample, Strategy E `A = 19.05 MiB` vs Policy A `4.99–5.70 MiB`, and live bounded
     16 MiB pressure transitions `NORMAL → PRESSURED` (2 L1 soft evictions) `→ RECOVERING` across
-    stabilized elevated swap (`docs/d/D5-DECODER.md` §8, `docs/BENCHMARKS.md`). `JPEG=ijg` remains
-    the default build pending explicit authorization.
-D6–D8 are pending. See `docs/d/D-READINESS.md`.
+    stabilized elevated swap (`docs/d/D5-DECODER.md` §8, `docs/BENCHMARKS.md`).
+- **D5 closed (2026-12-12, D-154):** an independent review of D5.2 (`docs/d/D5-WIN9X-MEMORY.md` §15)
+  corrected soft classification of workspace/PAL8-map memory failures under pressure (`4fa621e`),
+  PerfStats start/stop pairing (`520e02b`) and a pre-existing instruction-check failure of the
+  `JPEG=turbo` build (`42f7087`). `JPEG=turbo-mmx` became the default build (`f07d253`) without a
+  new physical job; `JPEG=turbo` and `JPEG=ijg` remain alternatives. All production timings are
+  from the P233 at 8 bpp (PAL8); direct-colour modes, non-MMX processors, Windows 95 and 16/32 MiB
+  machines are physically untested.
+Proposed next (not yet authorised): D5.3 timing attribution and an 8 vs 16 bpp comparison
+(measurement only), D5.4 exact first-use PAL8 mapping, then D6–D8 (`docs/d/D-PLANNING-NOTES.md`
+§6.9). See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:

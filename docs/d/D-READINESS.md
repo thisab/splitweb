@@ -1,12 +1,13 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-**D0 is closed (D-145). D1, D-146, D2, D3 (D-148), D4 (D-149), D5 (D-151, D-152) and D5.1 are accepted. D5.2 is implemented and physically validated on the P233 (2026-12-12, stopped for architectural review and final decoder-default authorization): Strategy E RAM-dependent `κ(P)` memory budgeting and adaptive L1 pressure control (D-153, `docs/d/D5-WIN9X-MEMORY.md` §13–§14) plus production `JPEG=turbo-mmx` (`s2` default, auto MMX, forced scalar fallback, opt-in fast IDCT, `docs/d/D5-DECODER.md` §8) passed full bounded host validation (`test_memctrl` 231/0, `sw_test` 265,076/0, `client-win32 check`/`fixturecheck` 412,637/0) and 6 physical P233 jobs (30/30 CRCs equal, 0 heap/GDI live, live `NORMAL→PRESSURED→RECOVERING` verified under bounded 16 MiB pressure, warm MMX `s2` 600×450 PAL8 129–134 ms). `JPEG=ijg` remains the default build in `third_party/codecs.mk` until explicitly authorized. D6–D8 are pending.**
+**D0 is closed (D-145). D1, D-146, D2, D3 (D-148), D4 (D-149) and D5 (D-151, D-152, D-153, D-154) are accepted; D5 closed on 2026-12-12.** D5.2 (Strategy E memory control and the production `JPEG=turbo-mmx` decoder, 6 physical P233 jobs) passed an independent review with three corrections (`docs/d/D5-WIN9X-MEMORY.md` §15). `JPEG=turbo-mmx` is the default build since `f07d253`, with `JPEG=turbo` and `JPEG=ijg` as alternatives. All production-client timings so far are from the P233 at 1024×768, 8 bpp (PAL8) (`docs/d/D5-DECODER.md` §10.2).
 
-**Remaining / next tasks:**
-1. D5.2 architectural review: review Strategy E host/P233 results (`docs/d/D5-WIN9X-MEMORY.md`
-   §13–§14, D-153) and production `JPEG=turbo-mmx` (`s2`) P233 results (`docs/d/D5-DECODER.md` §8),
-   and authorize switching the default build in `third_party/codecs.mk` from `JPEG=ijg` to
-   `JPEG=turbo-mmx` (and/or next checkpoint D6).
+**Remaining / next tasks (proposed, each needing authorization):**
+1. D5.3: client-context timing attribution (per-phase instrumentation; MMX/scalar × image budget
+   matrix with repeated runs) and a physical 8 bpp vs 16 bpp comparison, with the display mode
+   changed by the operator. Measurement only.
+2. D5.4: exact acceleration of the first-use dynamic PAL8 mapping (D2 semantics preserved).
+3. D6–D8 as in §1, with the D7 additions listed in `docs/d/D-PLANNING-NOTES.md` §6.9.
 
 Objectives (D-139, D-145): client responsiveness, computational speed and low memory use first;
 additional visual fidelity is secondary while meaningful visual information stays usable.
@@ -42,6 +43,8 @@ Physical jobs follow the policy in "Physical jobs" (§1.1).
 | **D3** | libjpeg-turbo 3.2.1, direct and scalar, as a build-time alternative to IJG 9f (§3) | yes (new configuration) | D0–D2 (accepted, including P233 physical validation) |
 | **D4** | libjpeg-turbo MMX: CPU detection and dispatch, ISA verification (§4), compatibility validation | yes (new configuration `JPEG=turbo-mmx`) | D3 (implementation, host validation and isolated P233 benchmark accepted; awaiting final acceptance; D-149) |
 | **D5** | Compare decoder configurations: library, IDCT, upsampling, output format; fidelity, speed, memory | yes | D3, D4 |
+| **D5.3** (proposed) | Client-context timing attribution; 8 vs 16 bpp physical comparison (measurement only; the display mode is changed by the operator) | no | D5 |
+| **D5.4** (proposed) | Exact first-use PAL8 mapping acceleration | no (exact) | D5.3 |
 | **D6** | Server-side greyscale selection (exact achromatic detection) and adaptive resizing | resizing yes | D5 (decoder chosen); kept out of decoder benchmarks |
 | **D7** | Network and receive-side CPU measurements; codec selection; decode-cost-aware cache management | no | D5, D6 |
 | **D8** | Final integrated physical validation (rendering, responsiveness, memory, the C2f carry-overs) | — | D1–D7 |

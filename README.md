@@ -47,9 +47,9 @@ philosophy); details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §2.5 and
   (D-064).
 - **Performance target (future):** Pentium MMX and later. Original MMX for JPEG decoding
   (`JPEG=turbo-mmx`, D-149, D-152) with `s2` default and Strategy E memory management (D-153) is
-  implemented and physically validated on the Pentium MMX 233 with a scalar 486DX/x87 fallback;
-  `JPEG=ijg` remains the default build pending D5.2 architectural review and final default-switch
-  authorization. Requiring MMX would be a separate decision.
+  implemented and physically validated on the Pentium MMX 233 with a scalar 486DX/x87 fallback,
+  and is the default build since D5 closure (D-154; `JPEG=turbo` and `JPEG=ijg` remain
+  alternatives). Requiring MMX would be a separate decision.
 
 ## Project status at a glance
 
@@ -63,7 +63,7 @@ below are kept separate on purpose.
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
 | **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has run with the 0.4 client on hardware only with local test pages (D1–D3), not with real websites |
-| **3. Pending review or implementation** | C2i and later phases. D0–D5.1 and D-146 are accepted. **D5.2 is implemented and physically validated on the P233 (2026-12-12, stopped for architectural review and final decoder-default authorization):** Strategy E RAM-dependent `κ(P)` memory budgeting and adaptive L1 pressure control (D-153, `docs/d/D5-WIN9X-MEMORY.md` §13–§14) plus production `JPEG=turbo-mmx` (`s2` default, auto MMX + forced scalar + opt-in fast IDCT, D-152, `docs/d/D5-DECODER.md` §8) passed host validation (`test_memctrl` 231/0, `sw_test` 265,076/0, `client-win32 check`/`fixturecheck` 412,637/0) and 6 physical P233 jobs (30/30 CRCs equal, 0 heap/GDI live, `NORMAL→PRESSURED→RECOVERING` verified under bounded 16 MiB live pressure, warm MMX `s2` 600×450 PAL8 decode 129–134 ms). `JPEG=ijg` stays the default build until explicitly authorized. D6–D8 are pending. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
+| **3. Pending review or implementation** | C2i and later phases. D0–D5 and D-146 are accepted; **D5 closed 2026-12-12 (D-154):** Strategy E memory budgeting and adaptive L1 pressure control (D-153, `docs/d/D5-WIN9X-MEMORY.md` §13–§15) and the production `JPEG=turbo-mmx` decoder (`s2`, auto MMX with scalar fallback, D-152, `docs/d/D5-DECODER.md` §8–§10) passed host validation and 6 physical P233 jobs. An independent review corrected two Strategy E defects and an instruction-check failure of the `JPEG=turbo` build. `JPEG=turbo-mmx` is now the default build. All production timings come from one Pentium MMX 233 at 8 bpp (PAL8). The proposed next steps are D5.3 (timing attribution, 8 vs 16 bpp) and D5.4 (exact first-use PAL8 mapping), then D6–D8 (`docs/d/D-PLANNING-NOTES.md` §6.9). See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
 | **4. Future directions** | Incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in

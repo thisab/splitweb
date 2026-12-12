@@ -261,10 +261,11 @@ object that crosses the total needs the 2.5b display tree.
 
 ## Tests
 
-`JPEG=ijg` selects the default IJG 9f decoder. `JPEG=turbo` selects the scalar
-libjpeg-turbo 3.2.1 decoder and puts outputs under `build/turbo` (or `B/turbo` when `B`
-is supplied). `JPEG=turbo-mmx` adds libjpeg-turbo's original-MMX routines, chosen at run time
-(`build/turbo-mmx`; NASM 3.02 on `PATH`). Run the same host and OpenWatcom targets for each
+`JPEG=turbo-mmx`, the default since D5 closure (D-154), selects libjpeg-turbo 3.2.1 with its
+original-MMX routines, chosen at run time (outputs under `build/turbo-mmx`, or `B/turbo-mmx`
+when `B` is supplied; NASM 3.02 on `PATH`; host builds compile no SIMD backend and always take
+the scalar path). `JPEG=turbo` selects the scalar libjpeg-turbo decoder (`build/turbo`).
+`JPEG=ijg` selects the IJG 9f decoder (`build/`). Run the same host and OpenWatcom targets for each
 configuration, for example `make JPEG=turbo test sanitize differential`. `make test` also
 verifies the generated PAL8 LUT. The decoder settings, validation and requirements are in
 `docs/d/D3-LIBJPEG-TURBO.md` and `docs/d/D4-MMX.md`. Host compilers build `JPEG=turbo-mmx`

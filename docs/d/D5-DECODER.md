@@ -2,9 +2,11 @@
 
 Status: evaluation complete on the host and on the Pentium MMX 233 (2026-12-12); **the
 recommended configuration in §7 is accepted (D-152).** Client integration of the `s2` default
-and `[images]` decoder settings is implemented and host-validated in D5.1 (`fa03dba`); the
-production build default stays `JPEG=ijg` until physical production-client validation of the
-`JPEG=turbo-mmx` candidate completes under a separate hardware authorisation.
+and `[images]` decoder settings is implemented and host-validated in D5.1 (`fa03dba`), and
+validated in the production client on the P233 in D5.2 (§8). **Since D5 closure (2026-12-12,
+D-154), `JPEG=turbo-mmx` is the default build (`f07d253`); `JPEG=turbo` and `JPEG=ijg` remain
+explicit alternatives (§10).** Every production-client timing here was measured at 8 bpp (PAL8);
+see §10.2 before comparing with direct-colour modes.
 Labels: **[hw]** measured on the P233, **[host]** measured on the development host, **[calc]**
 calculated, **[hyp]** not yet shown. The Windows 9x memory investigation and D5.1 VCache
 experiment are separate (`docs/d/D5-WIN9X-MEMORY.md`).
@@ -220,8 +222,7 @@ Accepted on 2026-12-12 as the intended production decoder configuration (D-152):
        `s2` + automatic MMX) and log a warning; active options are logged once per session.
    - `JPEG=turbo-mmx` production candidate (`529,920 B` with D5.2 Strategy E memory controller,
      vs `380,416 B` for `JPEG=ijg`) passed full bounded host validation and six physical P233
-     production-client jobs (§8). `JPEG=ijg` remains the default in `third_party/codecs.mk`
-     pending architectural review and final decoder-default authorization.
+     production-client jobs (§8). It became the default build at D5 closure (§10, D-154).
 
 Calculated estimate **[calc]**: a machine about four times slower than the P233 without MMX
 would take about 0.7 s for the 640×480 4:2:0 stream with s2, against about 1.3 s with IJG today.
@@ -272,7 +273,9 @@ reconnect). Every job exited `0` (`RESULT: ok`, 0 errors, `heap live 0`, `GDI li
 ## 9. Not yet shown
 
 - **Non-MMX processors, Windows 95, and 16/32 MiB machines:** No non-MMX CPU, Windows 95 system,
-  or low-memory (16/32 MiB) machine has run any libjpeg-turbo build.
+  or low-memory (16/32 MiB) machine has run any libjpeg-turbo build. The scalar path ran on the
+  P233 only with MMX disabled by setting (`j2a`); that is not a non-MMX processor.
+- **Direct-colour display modes:** every production-client timing is from 8 bpp (§10.2).
 - **Client-context timing variance:** The unexplained ~900 ms excess observed on `image 6` in
   `j1`/`j2b`/`j2c`/`j3` (versus `229 ms` in `j2d` and `326 ms` in scalar `j2a`), along with the
   first-use dynamic PAL8 LUT fill cost on high-colour-count pages, remains open for investigation.
@@ -282,5 +285,54 @@ reconnect). Every job exited `0` (`RESULT: ok`, 0 errors, `heap live 0`, `GDI li
 - **Actual on-screen visual validation:** Decoded-buffer CRCs are 100% verified, but PAL8 fidelity
   was evaluated with the stand-in palette and on-screen visual inspection on hardware has not been
   performed.
-- **Default build switch:** `JPEG ?= ijg` remains unchanged in `third_party/codecs.mk` pending
-  architectural review of D5.2 and explicit authorization to switch the build default.
+- **Default build switch:** done at D5 closure (§10); no new physical job was needed.
+
+## 10. D5 closure: default build and display colour-depth context (2026-12-12)
+
+### 10.1 Default build (D-154)
+
+`third_party/codecs.mk` has `JPEG ?= turbo-mmx` (`f07d253`): libjpeg-turbo 3.2.1, `s2` (accurate
+integer IDCT, merged non-fancy upsampling), automatic original-MMX selection with the scalar
+fallback, optional fast IDCT (`JpegIdct=fast`), OpenWatcom `-4r`, 486DX/x87 baseline. The default
+client builds in `client-win32/build/turbo-mmx` (non-IJG configurations keep separate object
+directories). `JPEG=turbo` builds in `build/turbo` and `JPEG=ijg` in `build/`; all three pass
+`make check`, and the third-party notices are checked by `check_exe.py`. Host validation after the
+switch, the default executable's hash and reproducibility: `docs/d/D5-WIN9X-MEMORY.md` §15.4. The
+six D5.2 jobs ran this configuration and were not repeated for the switch.
+
+### 10.2 Evidence classes and the display mode
+
+All P233 production-client experiments of D2–D5.2 ran Windows 98 at 1024×768 with **256 colours
+(8 bpp)**, a palette device whose PAL8 palette is chosen by the system (the halftone identity
+palette observed there). The figures in this document fall into four classes, which must not be
+mixed:
+
+| Class | What it measures | Examples | Applies to |
+|---|---|---|---|
+| Physical production-client PAL8 `[hw]` | whole client: receive, decode, RGB→PAL8 through the session's lazy LUT, copies, GDI | §8 (`j1`–`j3`) | 8 bpp displays with that system palette |
+| Isolated RGB555 decoder benchmark `[hw]` | decoder plus RGB555 packing, no client, no GDI | §3, `SW_BENCH`, D3/D4 benches | decoder cost on any display mode |
+| Static stand-in palette benchmark `[hw]`/`[host]` | decoder plus PAL8 mapping through the precomputed stand-in LUT (no searches) | D2, §3 PAL8 columns | PAL8 cost with a fully prepared LUT |
+| Dynamic system-palette PAL8 `[hw]` | first-use nearest-colour searches for each new 15-bit colour | §8 cold `image 5` (about 980 ms for 16,904 new colours) | first use per session at 8 bpp |
+
+On the same 600×450 stream, warm MMX `s2` decoding took about 116 ms and the cold dynamic PAL8
+fill about 980 ms. Palette mapping can therefore dominate JPEG decoding at 8 bpp. None of the
+production timings apply to 15/16/24/32 bpp displays: there the client uses RGB555 or direct-colour
+copies with no palette search, and the GDI driver path differs. An 8 versus 16 bpp physical
+comparison is planned (`docs/d/D-PLANNING-NOTES.md` §6.9).
+
+### 10.3 The `image 6` timing excess: what the logs do and do not show
+
+The ~920 ms excess on `image 6` remains **unexplained**. Facts from the existing logs and code:
+
+- In every job, `image 6` is decoded after `image 5` in the same session, and the persistent PAL8
+  LUT lives for the whole session (`sw_pal8_map_prepare` returns early once it is prepared). So
+  `image 6` always met a LUT already warm with `image 5`'s colours. The excess is close in size
+  to a cold fill (≈ 980 ms), but a LUT reset between the two images is ruled out by the code. [host]
+- Outcome by job: scalar `s2` with `A` = 19 MiB (`j2a`): 340 ms decode, no excess. MMX `s2` with
+  `A` = 19 MiB (`j1`, `j2b`, `j2c` (`s3`), `j3`): 1,090–1,264 ms, excess. MMX `s2` with `A` = 450 KiB
+  (`j2d`, where `image 5`'s copy had been evicted before `image 6`): 229 ms, no excess. [hw]
+- With a single job per combination, MMX and budget size are confounded with job-to-job variance.
+  Similar excesses were seen before MMX was integrated, so MMX is **not** identified as the cause.
+- The client logs no per-decode count of new LUT entries and no split between libjpeg scanline
+  time, RGB→PAL8 conversion, copy creation and first page touches. Those are the first
+  instruments for the investigation (`docs/d/D-PLANNING-NOTES.md` §6.9).
