@@ -21,6 +21,7 @@ static codec_check_fn chk;
 #define YSTEP 100L            /* document pixels between placed images */
 #define MAXDRAW 64
 #define SF_MEMFAIL_T 0x0004    /* sw_store.c: a memory failure is recorded */
+#define SF_SOFTFAIL_T 0x0100   /* sw_store.c: soft-limit / pressure refusal (D5.2) */
 
 /* ------------------------------------------------------------ fake platform */
 
@@ -2505,6 +2506,44 @@ static void test_l1_soft_cap(void)
     paint(&e, 0, YSTEP, &r);
     CHECK(PIX(&r, 1) && e.s.l1_used == 0, "soft cap: RAW draws directly even with L_soft=0");
     env_close(&e, 0, "soft cap: RAW clean release");
+
+    /* 3. Workspace SW_DEC_NOMEM (D5-WIN9X-MEMORY 13.4 case 3): under an active
+          soft cap (L_soft < A) it is a soft failure, retried once the cap is
+          raised again; without a soft cap it stays a hard failure. */
+    {
+        int pressured;
+        for (pressured = 0; pressured < 2; pressured++) {
+            sw_u32 d1;
+            env_params(&e, SW_PF_RGB888, 1000000, 0, 0);
+            env_start(&e);
+            add_jpeg(&e, 1, "j420_q75_33x17");
+            put_doc(&e, ids3, 1);
+            feed(&e);
+            d1 = dc(&e, 1);
+            if (pressured)
+                sw_store_set_l1_cap(&e.s, d1);         /* L_soft < A, still >= dc */
+            e.s.mem.limit = e.s.mem.live + d1 + 4096;   /* the copy fits, W does not */
+            rel0 = e.s.released;
+            paint(&e, 0, YSTEP, &r);
+            CHECK(PH(&r, 1, SW_PH_CACHE_FULL) && (img(&e, 1)->sflags & SF_MEMFAIL_T)
+                  && reports(&r, SW_ERR_DECODE_NO_MEMORY, 1) == 1,
+                  "soft cap: workspace NOMEM is a memory failure");
+            CHECK(!(img(&e, 1)->sflags & SF_SOFTFAIL_T) == !pressured,
+                  pressured ? "soft cap: workspace NOMEM under L_soft < A is soft"
+                            : "soft cap: workspace NOMEM without soft cap is hard");
+            e.s.mem.limit = 0;
+            sw_store_set_l1_cap(&e.s, 1000000);         /* recovery to A */
+            paint(&e, 0, YSTEP, &r);
+            CHECK(sw_wide_cmp(e.s.released, rel0) == 0, "soft cap: NOMEM: released not fabricated");
+            if (pressured)
+                CHECK(PIX(&r, 1) && r.decodes == 1 && !(img(&e, 1)->sflags & SF_SOFTFAIL_T),
+                      "soft cap: soft workspace NOMEM retried after recovery");
+            else
+                CHECK(PH(&r, 1, SW_PH_CACHE_FULL) && r.decodes == 0,
+                      "soft cap: hard workspace NOMEM not retried by a cap change");
+            env_close(&e, 0, "soft cap: NOMEM clean release");
+        }
+    }
 }
 
 void test_store(codec_check_fn check)

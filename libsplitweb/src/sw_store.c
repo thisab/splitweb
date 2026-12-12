@@ -341,6 +341,14 @@ static void mem_failed(sw_session *s, sw_image *im)
     mem_failed_ex(s, im, 0);
 }
 
+/* An allocation failure while the adaptive L1 ceiling is below A happens under
+ * active local memory pressure: it is retried once the ceiling is raised
+ * (D5-WIN9X-MEMORY 13.4 case 3: copy creation, workspace and PAL8 map). */
+static int under_soft_cap(const sw_session *s)
+{
+    return s->l1_soft_cap < s->prm.image_budget;
+}
+
 /* Data failure (T6): sticky FAILED, DECODE_FAILED once. */
 static void data_failed(sw_session *s, sw_image *im, sw_u8 reason)
 {
@@ -414,7 +422,7 @@ static void decode_one(sw_session *s, sw_image *im)
     im->copy = s->prm.copy.create(s->prm.copy.user, &s->alloc, &info);
     if (!im->copy) {
         s->l1_used -= dc.lo;
-        mem_failed_ex(s, im, s->l1_soft_cap < s->prm.image_budget);
+        mem_failed_ex(s, im, under_soft_cap(s));
         return;
     }
     /* 3e: decode into the copy's rows, with a workspace capped at W_max */
@@ -443,7 +451,7 @@ static void decode_one(sw_session *s, sw_image *im)
                                      s->prm.palette, s->prm.pal8_mode)) {
                 s->stats.decodes++;
                 copy_free(s, im);
-                mem_failed(s, im);
+                mem_failed_ex(s, im, under_soft_cap(s));
                 return;
             }
             q.pal8_map = &s->pal8_map;
@@ -467,7 +475,7 @@ static void decode_one(sw_session *s, sw_image *im)
     }
     copy_free(s, im);                      /* the partial copy, at once */
     if (res.status == SW_DEC_NOMEM) {
-        mem_failed(s, im);
+        mem_failed_ex(s, im, under_soft_cap(s));
     } else {
         if (res.status != SW_DEC_FAILED)
             s->misuse++;                   /* PARAM or UNSUPPORTED: internal (E6) */
