@@ -43,6 +43,12 @@ Local file: jconfig.h, written for Splitweb from upstream's jconfig.txt and jcon
 CHAR_IS_UNSIGNED is not defined, so the code is correct for signed and unsigned char.
 NO_GETENV is defined (C2d, D-133), so jmemmgr.c never reads the JPEGMEM environment variable.
 No upstream file is modified.
+Licence and notices of the local file (LIC-1, D-157): jconfig.h is derived from IJG
+material, carries the jconfig.txt notice (Thomas G. Lane; Guido Vollbeding) and the local
+adaptations in its header, and is distributed under the IJG terms (SPDX: IJG). Its hash is in
+CONFIG.sha256, kept apart from UPSTREAM.sha256 so that `make -C third_party verify` still
+proves the upstream files byte-identical; CONFIG.sha256 changed in LIC-1 for the header
+comment only (no configuration symbol changed).
 
 Built (C2d, D-133): the sources above except jmemnobs.c (malloc; replaced by the project
 memory system libsplitweb/src/sw_jmem.c, charged to the decode workspace, with no backing
