@@ -910,12 +910,16 @@ jobs found too little available memory for any image budget; no further retry is
 Proposed next (not yet authorised): **D5.3 closed (2026-12-12, D-155):** phase-level attribution
 and controlled 8 vs 16 bpp P233 comparison (`docs/d/D5.3-TIMING-ATTRIBUTION.md`, 24/24 runs ok,
 ~920 ms anomaly not reproduced; cold PAL8 search `~985 ms`, warm PAL8 conv `71–72 ms`, RGB555 conv
-`51–52 ms`, MMX scan `50–56 ms`). Next: **D5.4** library-first exact PAL8 first-use acceleration and
-parallel server-side LUT generation study (`docs/d/D-PLANNING-NOTES.md` §6.9; conditional
-approximation only if exact/offload unsatisfactory), then D6 (greyscale, adaptive resizing), D7
-(network, codec/quality policy, warm `sw_conv_row` conversion optimization, L2/RAW pressure,
-executable residency, Strategy E refinements), and D8 (integrated validation). Client INI reference:
-`docs/CLIENT-CONFIGURATION.md`. See `docs/d/D-READINESS.md`.
+`51–52 ms`, MMX scan `50–56 ms`). **D5.4 implemented & P233-validated (2026-12-12, D-156; awaiting
+review & independent licensing audit):** `libsplitweb/src/sw_pal8_inverse.c` (IJG License, selectively
+reused from `libjpeg-turbo 3.2.1` `jquant2.c`) builds the exact `32 KiB` LUT eagerly in
+`103.8–104.6 ms` once per session (`-4,096 B` heap vs lazy), cutting cold `img5` decode
+`1,120.5 → 207.7 ms` (MMX) / `1,283.2 → 316.8 ms` (scalar) and warm `sw_conv_row` `71.7 → 42.7–44.6 ms`
+across 24 paired P233 runs (`docs/d/D5.4-PAL8-INVESTIGATION.md` §7). Server-side LUT offloading and
+approximate mapping stay deferred. Next: **D6** (greyscale selection, adaptive resizing), **D7**
+(network, codec/quality policy, warm `PAL8`/`RGB555` conversion acceleration, L2/RAW pressure,
+executable residency, Strategy E refinements), and **D8** (integrated physical validation). Client
+INI reference: `docs/CLIENT-CONFIGURATION.md`. See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:

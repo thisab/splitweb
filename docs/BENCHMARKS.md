@@ -2692,3 +2692,34 @@ The historical ~920 ms `image 6` excess was **not reproduced** (`0/24` runs; roo
 shrinks the band bitmap (`1024×512` vs `1024×768` under the 1 MiB cap), and nearly doubles
 `SetDIBitsToDevice` and `BitBlt` costs. **Host validation [host]:** `libsplitweb` `test` 265,098/0;
 client `check` (`turbo-mmx`, 125,264 decoded instructions, `RESULT: ok`); `fixturecheck` 412,637/0.
+
+## D5.4: exact PAL8 inverse-colormap acceleration on Pentium MMX 233 (2026-12-12)
+
+Full analysis: [`docs/d/D5.4-PAL8-INVESTIGATION.md`](d/D5.4-PAL8-INVESTIGATION.md) (§7; `D-156`).
+
+**Evidence & integrated configuration.** Same P233 hardware (`1024×768`, `8 bpp`), integrated
+`SPLITWEB.EXE` (`90020f43a99a0c13`, `535,040 B`, `s2`, `libsplitweb/src/sw_pal8_inverse.c` derived
+from `libjpeg-turbo 3.2.1` `jquant2.c`), toggled via `[images] Pal8Map=auto|lazy` across 24
+randomized paired runs (`12` large `600×450` `ImageBudgetKiB=450` seed `5401` + `12` small/sparse
+seed `5402`; 24/24 `RESULT: ok`, 0 heap/GDI leaks, 100% `d1_verify` CRCs equal).
+
+**Physical P233 paired medians (`n=3` per cell, ms) [hw]:**
+
+| Suite & Decode | Mode / Workload | `LAZY` (`pk=2`, `36 KiB`) Total / `LUT` / `Conv` (`pal_new`) | **C2b** (`pk=3`, `32 KiB`) Total / `LUT` / `Conv` (`pal_new=0`) |
+|---|---|---|---|
+| Large `img5` cold | MMX (`auto`) | 1,120.5 / 0.2 / 1,054.4 (`16,904`) | **207.7 / 104.1 / 43.7** (**5.39×**, `-4,096 B`) |
+| Large `img6` | MMX (`auto`) | 223.4 / 0.0 / 167.7 (`1,635`) | **100.7 / 0.0 / 44.0** (**2.22×**) |
+| Large `img5` warm (evict) | MMX (`auto`) | 129.6 / 0.0 / 71.7 (`0`) | **98.7 / 0.0 / 42.7** (warm `Conv` **1.68×**) |
+| Large `img5` cold | Scalar (`JpegMmx=0`) | 1,283.2 / 0.2 / 1,091.3 (`16,904`) | **316.8 / 103.8 / 44.7** (**4.05×**, `-4,096 B`) |
+| Large `img6` | Scalar (`JpegMmx=0`) | 337.1 / 0.0 / 168.7 (`1,635`) | **211.1 / 0.0 / 43.7** (**1.60×**) |
+| Large `img5` warm (evict) | Scalar (`JpegMmx=0`) | 242.0 / 0.0 / 73.2 (`0`, `n=1`) | **203.0 / 0.0 / 44.6** (`n=2`) |
+| Sparse `256×256` (4 cols) | MMX (`auto`) | 32.7 / 0.2 / 16.1 (`4`) | **133.0 / 104.6 / 10.3** (`+100.3 ms` once) |
+| Small #1 `64×64` (3,027 cols) | MMX (`auto`) | 186.6 / 0.2 / 179.3 (`3,027`) | **112.8 / 104.5 / 1.3** (**1.65×**) |
+| Small #2 `128×96` (warm LUT) | MMX (`auto`) | 310.6 / 0.0 / 304.9 (`5,118`) | **10.4 / 0.0 / 3.0** (**29.9×**) |
+
+Full session decoding paints on the large stream dropped **`1,917.2 → 883.6 ms`** (MMX) and
+**`2,059.5 → 1,173.9 ms`** (scalar). Pre-integration prototype host numbers remain in
+`D5.4-PAL8-INVESTIGATION.md` §2.2, separate from the hardware results above. **Host validation
+[host]:** `libsplitweb` `test` 265,112/0, `sanitize` 265,112/0, `differential` 12,864/12,864 ×2,
+`watcom` + `owlinux` 265,005/0; `client-win32` `check` (`125,735` instructions, `RESULT: ok`),
+`fixturecheck` 412,637/0; `third_party verify` ok.

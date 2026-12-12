@@ -63,7 +63,7 @@ below are kept separate on purpose.
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
 | **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has run with the 0.4 client on hardware only with local test pages (D1–D3), not with real websites |
-| **3. Pending review or implementation** | C2i and later phases. D0–D5.3 and D-146 are accepted; **D5.3 closed 2026-12-12 (D-155):** phase-level attribution and controlled 8 vs 16 bpp comparison on P233 (`docs/d/D5.3-TIMING-ATTRIBUTION.md`, 24/24 runs ok; historical ~920 ms anomaly not reproduced; cold PAL8 search ~985 ms, warm PAL8 conversion 71–72 ms, RGB555 conversion 51–52 ms, MMX scan 50–56 ms). Next: **D5.4** library-first investigation of exact PAL8 first-use acceleration and server-side LUT generation (`docs/d/D-PLANNING-NOTES.md` §6.9), then D6–D8. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
+| **3. Pending review or implementation** | C2i and later phases. D0–D5.3 and D-146 are accepted; **D5.4 implemented & P233-validated 2026-12-12 (D-156, awaiting review & independent licensing audit):** exact eager 512-box PAL8 inverse-colormap acceleration (`libsplitweb/src/sw_pal8_inverse.c` from `libjpeg-turbo 3.2.1` `jquant2.c`, `docs/d/D5.4-PAL8-INVESTIGATION.md` §7: `103.8–104.6 ms` once/session LUT init, `-4 KiB` heap, cold `img5` MMX `1,120.5 → 207.7 ms`, warm `Conv` `71.7 → 42.7–44.0 ms`, 24/24 paired P233 runs ok). Next: D6 (greyscale & resizing), D7 (network, codec/quality policy, warm `PAL8`/`RGB555` conversion, L2/RAW pressure), D8 (integrated validation). See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
 | **4. Future directions** | Incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in
@@ -439,6 +439,7 @@ compiler emitted; it is not a test on a 486.
 |---|---|
 | [`docs/RUNNING.md`](docs/RUNNING.md) | starting the servers, client settings, manual tests |
 | [`docs/CLIENT-CONFIGURATION.md`](docs/CLIENT-CONFIGURATION.md) | authoritative `SPLITWEB.INI` and client startup flag reference (update in same commit as INI changes) |
+| [`docs/d/D5.4-PAL8-INVESTIGATION.md`](docs/d/D5.4-PAL8-INVESTIGATION.md) | D5.4 library-first PAL8 inverse-colormap acceleration (`jquant2.c`), server offload study & P233 results (`D-156`, pending review) |
 | [`docs/d/D5.3-TIMING-ATTRIBUTION.md`](docs/d/D5.3-TIMING-ATTRIBUTION.md) | D5.3 P233 phase-level timing attribution and 8 vs 16 bpp comparison (accepted 2026-12-12) |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | client architecture and libsplitweb |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | the normative protocol (0.4) |
@@ -472,10 +473,12 @@ compiler emitted; it is not a test on a 486.
 
 ## Licensing
 
-Splitweb is released under the [MIT License](LICENSE). It uses only open-source
-dependencies, listed with their licenses in [`THIRD_PARTY.md`](THIRD_PARTY.md). The
-vendored zlib (Zlib license) and libjpeg (IJG license) subsets are linked into libsplitweb
-and its tests and, since C2f, into the Windows client.
+Splitweb's own original source code and documentation are released under the
+[MIT License](LICENSE). Incorporated third-party code (`third_party/` and
+`libsplitweb/src/sw_pal8_inverse.c`) and dependencies retain their own upstream licenses
+and copyright notices as recorded in [`THIRD_PARTY.md`](THIRD_PARTY.md) (including the
+Zlib license for zlib, the IJG License for IJG libjpeg and libjpeg-turbo API/inverse-colormap
+routines, and Zlib for libjpeg-turbo MMX SIMD routines).
 
 Windows binaries of the client contain the unmodified Open Watcom C runtime, which remains
 under the Sybase Open Watcom Public License 1.0; its source is available at the pinned upstream

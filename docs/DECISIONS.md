@@ -5918,3 +5918,51 @@ generation ahead of custom algorithms or approximate mapping.
   unapproved changes to frozen protocol 0.4) before writing custom search/SIMD code or relaxing
   exact 32,768-entry mapping semantics. This minimizes legacy-client complexity, maintenance risk,
   and non-MMX CPU cost while keeping exact verification across all 32,768 inputs.
+
+---
+
+### D-156 — D5.4 exact PAL8 inverse-colormap acceleration via selective `jquant2.c` reuse (2026-12-12)
+
+**Decision.** Implement Client C2b (`libsplitweb/src/sw_pal8_inverse.h` and
+`libsplitweb/src/sw_pal8_inverse.c`, derived from vendored `third_party/libjpeg-turbo/src/jquant2.c`
+version `3.2.1` under the IJG License and `D-037`), switch `SW_PAL8_MAP_AUTO` to allocate and
+populate the complete `32,768 B` exact `PROTOCOL.md` §4.7 inverse-colormap LUT eagerly on first
+JPEG decode when the display palette does not match the `0 B` static stand-in LUT, keep explicit
+`SW_PAL8_MAP_LAZY` (`36,864 B`) and add diagnostic `[images] Pal8Map=auto|lazy|complete` and
+`perf-dec: pk=%u` telemetry, keep frozen protocol `0.4` unchanged, and defer server-side LUT
+offloading and approximate palette mapping.
+
+**Source reuse and licensing (`D-037`).**
+- Direct `jquant2.c` library integration was rejected on both semantics (`2:3:1` NTSC weights and
+  `(v<<3)+4` centers vs §4.7 `1:1:1` weights and `e(v) = (v<<3)|(v>>2)`) and architecture (`128 KiB`
+  per-image histogram vs persistent `32 KiB` session LUT, coupled to pass-2 libjpeg buffers).
+- Selective reuse of `find_nearby_colors`, `find_best_colors`, and `fill_inverse_cmap` over `8×8×8`
+  boxes of `4×4×4` cells (`STEP = 8`, `minc = 33*box`, explicit `sw_i32`/`sw_u8`/`sw_u16` widths,
+  strict `<`/`<=` deterministic tie-breaking) satisfies `D-037` without exception. Upstream
+  `third_party/libjpeg-turbo/` stays byte-identical (`make -C third_party verify`). `sw_pal8_inverse.c`
+  is third-party-derived code adapted for Splitweb: it keeps the upstream `jquant2.c` notice verbatim
+  (`Thomas G. Lane` 1991–1996; `D. R. Commander` 2009, 2014–2015, 2020, 2022–2023; the `README.ijg`
+  reference), adds a Splitweb modifications copyright line and lists all Splitweb modifications. The
+  whole file, modifications included, is under the IJG License (SPDX `IJG`), not MIT, and is
+  recorded in `THIRD_PARTY.md`; its header `sw_pal8_inverse.h` holds no upstream code and is MIT.
+  `AGENTS.md` is updated with the permanent source-reuse rule covering all project components.
+
+**Validation summary (`docs/d/D5.4-PAL8-INVESTIGATION.md` §7).**
+- *Host:* Exhaustive `32,768`-key oracle checks pass (`0` mismatches) across 7 palettes; all host
+  checks pass (`libsplitweb` `test` 265,112/0, `sanitize` 265,112/0, `differential` 12,864/12,864 ×2,
+  `watcom` Win32 + 16-bit DOS `ms`/`mc`/`ml` 0 warnings, `owlinux` 265,005/0, `JPEG=ijg`/`turbo`;
+  `client-win32` `hosttest` + `fixturecheck` 412,637/0 + `check_exe.py` 125,735 486/387
+  instructions).
+- *Pentium MMX 233 (`1024×768`, `8 bpp`, `n=3` × 4 cells × 2 suites = 24 runs, all `RESULT: ok`,
+  0 leaks, 100% `d1_verify` CRCs):* eager `sw_pal8_inverse_fill` initializes in `103.8–104.6 ms`
+  once per session (`-4,096 B` heap vs lazy); `img5` cold decode drops `1,120.5 → 207.7 ms` MMX
+  (`5.39×`) and `1,283.2 → 316.8 ms` scalar (`4.05×`); warm `sw_conv_row` drops `71.7 → 42.7–44.0 ms`
+  MMX (`1.64×`), making warm `600×450` PAL8 MMX (`98.7–100.7 ms`) faster than RGB555 (`103.1–104.3 ms`).
+  Even a single `64×64` thumbnail already wins (`112.8` vs `186.6 ms`); a 4-colour `256×256` sparse
+  image incurs only `+100.3 ms` once per session. No adaptive heuristic is warranted.
+
+**Scope limits and deferred work.** Server-generated LUTs and approximate mapping stay deferred
+(revisit server LUTs only in `0.5+` if 486DX cold init proves unacceptable); warm `PAL8`/`RGB555`
+conversion acceleration (mature libraries / optional MMX) stays deferred to D7 alongside network,
+codec/quality policy, and Strategy E refinements, after D6 (greyscale and adaptive resizing).
+Acceptance remains pending user review and an independent licensing/provenance audit.
