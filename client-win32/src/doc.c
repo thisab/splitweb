@@ -20,6 +20,16 @@ void *mem_alloc(void *user, sw_size n)
     p = HeapAlloc(G.heap, 0, n ? n : 1);
     if (!p) {
         G.heap_fail++;
+        if (G.s && G.mc.budget_a > 0) {
+            unsigned act = mc_on_alloc_fail(&G.mc, G.s->l1_used, (sw_u32)GetTickCount());
+            if (act & MC_ACT_CAP_CHANGED)
+                sw_store_set_l1_cap(G.s, G.mc.l1_soft_cap);
+            if (act & (MC_ACT_CAP_CHANGED | MC_ACT_STATE_CHANGED))
+                log_line("memctrl: alloc failure (%lu bytes): state %s L_soft %lu (A %lu, U %lu, L %lu)",
+                         (unsigned long)n, mc_state_name(G.mc.state), (unsigned long)G.mc.l1_soft_cap,
+                         (unsigned long)G.mc.budget_a, (unsigned long)G.s->image_used.lo,
+                         (unsigned long)G.s->l1_used);
+        }
         return 0;
     }
     G.heap_live += (unsigned long)n;
@@ -121,6 +131,7 @@ void doc_release(void)
 {
     close_file();
     if (G.s) {
+        doc_mem_log_stats("session-end");
         sw_session_release(G.s);
         mem_free(0, G.s, sizeof(sw_session));
         G.s = 0;
@@ -171,7 +182,6 @@ static void caps_compute(int net)
 {
     sww_caps *c = &G.caps;
     const sww_profile *pf = G.prof;
-    MEMORYSTATUS ms;
     memset(c, 0, sizeof(*c));
     if (net) {
         /* one pixel format, as in 0.3 (D-086, D-135 F2) */
@@ -191,13 +201,27 @@ static void caps_compute(int net)
         c->features = net_offered_features(1);
         draw_declare_palette(c->rgb, 0);   /* fixtures are generated for the stand-in */
     }
-    /* the image budget (IMAGES.md 4.1-4.2): V is read once per session,
-       before any image is allocated */
-    ms.dwLength = sizeof(ms);
-    GlobalMemoryStatus(&ms);
-    read_overrides(&c->over);
-    caps_budget_compute(&c->b, (sw_u32)G.phys, (sw_u32)ms.dwAvailPhys, caps_other(pf, (sw_u32)G.draw_cap),
-                        &c->over);
+    /* the image budget (IMAGES.md 4.1-4.2, D5.2 Strategy E): V_eff is read once
+       per session before any image is allocated; counterfactual Policy A
+       (phys_free only) is computed and logged alongside Strategy E. */
+    {
+        sw_u32 other = caps_other(pf, (sw_u32)G.draw_cap);
+        sw_u32 kappa = 0, rcache = 0, v_eff;
+        memadv_sample(&G.memadv, &G.mc_init_sn);
+        read_overrides(&c->over);
+        caps_budget_compute(&G.b_orig, (sw_u32)G.phys, G.mc_init_sn.phys_free, other, &c->over);
+        v_eff = mc_effective_avail(&G.mc_init_sn, &kappa, &rcache);
+        caps_budget_compute(&c->b, (sw_u32)G.phys, v_eff, other, &c->over);
+        log_line("memadv: cache_rel=%u paging_rel=%u free=%lu cache=%lu cmin=%lu R=%lu kappa=%lu/1024 V_eff=%lu swap=%lu/%lu page_outs=%lu",
+                 (unsigned)G.mc_init_sn.cache_reliable, (unsigned)G.mc_init_sn.paging_reliable,
+                 (unsigned long)G.mc_init_sn.phys_free, (unsigned long)G.mc_init_sn.cache_current,
+                 (unsigned long)G.mc_init_sn.cache_min, (unsigned long)rcache, (unsigned long)kappa,
+                 (unsigned long)v_eff, (unsigned long)G.mc_init_sn.swap_in_use,
+                 (unsigned long)G.mc_init_sn.swap_size, (unsigned long)G.mc_init_sn.page_outs);
+        log_line("images: Policy A counterfactual: V %lu -> A %lu (tier %d); Strategy E: V_eff %lu -> A %lu (tier %d)",
+                 (unsigned long)G.b_orig.avail, (unsigned long)G.b_orig.budget, G.b_orig.tier,
+                 (unsigned long)c->b.avail, (unsigned long)c->b.budget, c->b.tier);
+    }
     caps_limits(&c->lim, pf, &c->b);
     c->ws_max = c->b.ws_max;
     c->mem_limit = caps_mem_limit(pf, pf->max_message, &c->b, (sw_u32)sizeof(sw_image), c->pal8);
@@ -221,19 +245,85 @@ const char *doc_images_note(void)
     return G.s && !G.caps.b.budget ? " Insufficient memory for images." : "";
 }
 
-/* The swap guard (IMAGES.md 4.8): before a copy of 1 MiB or more, the
-   available memory is read again; a copy that would leave less than H is a
-   memory failure. */
+/* Apply controller action to the active session store and log transitions. */
+static void memctrl_apply(unsigned act, const mc_snapshot *sn)
+{
+    if (!G.s)
+        return;
+    if (act & MC_ACT_CAP_CHANGED)
+        sw_store_set_l1_cap(G.s, G.mc.l1_soft_cap);
+    if (act & (MC_ACT_CAP_CHANGED | MC_ACT_STATE_CHANGED | MC_ACT_MONITOR_DEGRADED | MC_ACT_COUNTER_RESET))
+        log_line("memctrl: state %s L_soft %lu (A %lu, U %lu, L %lu) act 0x%x reason 0x%x free %lu cache %lu swap %lu po %lu",
+                 mc_state_name(G.mc.state), (unsigned long)G.mc.l1_soft_cap,
+                 (unsigned long)G.mc.budget_a, (unsigned long)G.s->image_used.lo,
+                 (unsigned long)G.s->l1_used, act, G.mc.last_reason,
+                 sn ? (unsigned long)sn->phys_free : 0UL,
+                 sn ? (unsigned long)sn->cache_current : 0UL,
+                 sn ? (unsigned long)sn->swap_in_use : 0UL,
+                 sn ? (unsigned long)sn->page_outs : 0UL);
+}
+
+void doc_mem_check(int force)
+{
+    mc_snapshot sn;
+    sw_u32 now;
+    unsigned act;
+    if (!G.s || G.mc.budget_a == 0)
+        return;
+    now = (sw_u32)GetTickCount();
+    if (!force && !mc_should_sample(&G.mc, now))
+        return;
+    memadv_sample(&G.memadv, &sn);
+    act = mc_update(&G.mc, &sn, G.s->l1_used, now, force);
+    memctrl_apply(act, &sn);
+}
+
+void doc_mem_log_stats(const char *tag)
+{
+    const sw_session *s = G.s;
+    unsigned long avg = G.memadv.queries ? (unsigned long)(G.memadv.total_us / G.memadv.queries) : 0UL;
+    log_line("memctrl %s: state %s cache_en %d L_soft %lu (min %lu, A %lu) U %lu L %lu W_peak %lu; "
+             "samples %lu escalations %lu recoveries %lu alloc_fails %lu guard_refusals %lu "
+             "soft_refusals %lu soft_evictions %lu resets %lu degraded %lu; "
+             "swap init %lu peak %lu now %lu; advisor queries %lu total %lu us avg %lu us max %lu us",
+             tag ? tag : "", mc_state_name(G.mc.state), G.mc.cache_enabled,
+             (unsigned long)G.mc.l1_soft_cap, (unsigned long)G.mc.l1_soft_min,
+             (unsigned long)G.mc.budget_a,
+             s ? (unsigned long)s->image_used.lo : 0UL,
+             s ? (unsigned long)s->l1_used : 0UL,
+             s ? (unsigned long)s->stats.ws_peak : 0UL,
+             (unsigned long)G.mc.samples, (unsigned long)G.mc.escalations,
+             (unsigned long)G.mc.recoveries, (unsigned long)G.mc.alloc_fails,
+             (unsigned long)G.mc.guard_refusals,
+             s ? (unsigned long)s->stats.soft_refusals : 0UL,
+             s ? (unsigned long)s->stats.soft_evictions : 0UL,
+             (unsigned long)G.mc.counter_resets, (unsigned long)G.mc.degraded_events,
+             (unsigned long)G.mc.swap_init, (unsigned long)G.mc.swap_peak,
+             (unsigned long)G.mc.prev_swap,
+             (unsigned long)G.memadv.queries, (unsigned long)G.memadv.total_us,
+             avg, (unsigned long)G.memadv.max_us);
+}
+
+/* The swap guard (IMAGES.md 4.8, D5.2 Strategy E): before a copy of 1 MiB or
+   more, take a fresh advisor sample, update the pressure controller, refuse
+   under active pressure, and otherwise check reliable cache-aware availability
+   (falling back to phys_free when unavailable or DEGRADED) without
+   double-counting already-resident client allocations. */
 static int img_guard(void *user, sw_u32 size)
 {
-    MEMORYSTATUS ms;
+    mc_snapshot sn;
+    unsigned act = 0;
+    int ok;
     (void)user;
-    ms.dwLength = sizeof(ms);
-    GlobalMemoryStatus(&ms);
-    if (caps_guard_ok((sw_u32)ms.dwAvailPhys, size, G.caps.b.headroom))
+    memadv_sample(&G.memadv, &sn);
+    ok = mc_guard_allow(&G.mc, &sn, size, G.s ? G.s->l1_used : 0UL,
+                        (sw_u32)GetTickCount(), &act);
+    memctrl_apply(act, &sn);
+    if (ok)
         return 1;
-    log_line("images: swap guard: a copy of %lu bytes with %lu available and H %lu is refused",
-             (unsigned long)size, (unsigned long)ms.dwAvailPhys, (unsigned long)G.caps.b.headroom);
+    log_line("images: swap guard: a copy of %lu bytes refused (state %s, free %lu, V_eff %lu, H %lu)",
+             (unsigned long)size, mc_state_name(G.mc.state), (unsigned long)sn.phys_free,
+             (unsigned long)mc_effective_avail(&sn, 0, 0), (unsigned long)G.caps.b.headroom);
     return 0;
 }
 
@@ -307,6 +397,7 @@ static int session_new(sw_u16 viewport_width)
         G.s = 0;
         return 0;
     }
+    mc_init(&G.mc, c->b.budget, c->b.headroom, &G.mc_init_sn, (sw_u32)GetTickCount());
     G.session_serial++;
     return 1;
 }

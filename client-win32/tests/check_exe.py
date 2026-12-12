@@ -132,6 +132,11 @@ WSOCK32_DYNAMIC = set("""
 # (OPENFILENAME given with its Windows 95 size).
 COMDLG32_DYNAMIC = {"GetSaveFileNameA"}
 
+# Not imported either: the Windows 9x memory advisor (src/memadv.c, D5.2) loads
+# ADVAPI32.DLL at run time and resolves these registry functions, all present in
+# the ADVAPI32.DLL of original Windows 95 (KB174631).
+ADVAPI32_DYNAMIC = {"RegCloseKey", "RegOpenKeyExA", "RegQueryValueExA"}
+
 # GetSysColor (the decoding note on the status strip, src/draw.c) was already in the
 # 16-bit USER of Windows 3.x and is in the Windows 95 USER32.
 
@@ -252,6 +257,12 @@ def main():
         ok = False
     else:
         print(f"COMDLG32.DLL (loaded at run time): {' '.join(sorted(COMDLG32_DYNAMIC))}")
+    missing = [f for f in sorted(ADVAPI32_DYNAMIC) if b"\0" + f.encode() + b"\0" not in data]
+    if b"ADVAPI32.DLL\0" not in data or missing:
+        print("FAIL: the dynamically loaded registry functions differ from the list:", missing)
+        ok = False
+    else:
+        print(f"ADVAPI32.DLL (loaded at run time): {' '.join(sorted(ADVAPI32_DYNAMIC))}")
     missing = [f for f in sorted(GDI32_DYNAMIC) if b"\0" + f.encode() + b"\0" not in data]
     if b"GDI32.DLL\0" not in data or missing:
         print("FAIL: the dynamically resolved GDI functions differ from the list:", missing)

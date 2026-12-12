@@ -472,8 +472,30 @@ void test_mirror_scroll(int dx, int dy)
     ScrollDC(G.shadow_dc, dx, dy, NULL, NULL, NULL, NULL);
 }
 
+/* Bounded test-mode memory-pressure helper (D5.2 hardware validation only):
+ * allocates 512 KiB VirtualAlloc chunks up to at most 16 MiB with strict stop
+ * conditions (paging, 250 ms step latency, 20 s wall limit, alloc failure),
+ * always released by test_release() on exit. */
+#define MP_CHUNK_BYTES (512UL * 1024UL)
+#define MP_MAX_CHUNKS  32
+static void *mp_chunks[MP_MAX_CHUNKS];
+static int mp_nchunks;
+
+static void mempress_release_n(int count)
+{
+    while (count > 0 && mp_nchunks > 0) {
+        mp_nchunks--;
+        if (mp_chunks[mp_nchunks]) {
+            VirtualFree(mp_chunks[mp_nchunks], 0, MEM_RELEASE);
+            mp_chunks[mp_nchunks] = 0;
+        }
+        count--;
+    }
+}
+
 void test_release(void)
 {
+    mempress_release_n(mp_nchunks);
     shadow_free();
 }
 
@@ -2103,6 +2125,93 @@ static void palette_cmd(char *p)
     }
 }
 
+static void mempress_cmd(char *p)
+{
+    char *sub = word(&p);
+    mc_snapshot sn0, sn;
+    if (!sub || !lstrcmpA(sub, "release")) {
+        int had = mp_nchunks;
+        mempress_release_n(mp_nchunks);
+        memadv_sample(&G.memadv, &sn);
+        log_line("mempress release: freed %d chunks (%lu KiB); free=%lu cache=%lu swap=%lu po=%lu",
+                 had, (unsigned long)had * 512UL, (unsigned long)sn.phys_free,
+                 (unsigned long)sn.cache_current, (unsigned long)sn.swap_in_use,
+                 (unsigned long)sn.page_outs);
+        return;
+    }
+    if (!lstrcmpA(sub, "half")) {
+        int drop = (mp_nchunks + 1) / 2;
+        mempress_release_n(drop);
+        memadv_sample(&G.memadv, &sn);
+        log_line("mempress half: freed %d chunks, %d left (%lu KiB); free=%lu cache=%lu swap=%lu po=%lu",
+                 drop, mp_nchunks, (unsigned long)mp_nchunks * 512UL, (unsigned long)sn.phys_free,
+                 (unsigned long)sn.cache_current, (unsigned long)sn.swap_in_use,
+                 (unsigned long)sn.page_outs);
+        return;
+    }
+    if (!lstrcmpA(sub, "grow")) {
+        long mib = num(&p);
+        int target, steps = 0;
+        const char *stop = "target_reached";
+        DWORD wall0 = GetTickCount();
+        unsigned long max_step_us = 0;
+        if (mib <= 0)
+            mib = 1;
+        target = (int)(mib * 2);
+        if (target > MP_MAX_CHUNKS)
+            target = MP_MAX_CHUNKS;
+        memadv_sample(&G.memadv, &sn0);
+        while (mp_nchunks < target) {
+            LONGLONG ts = clock_now();
+            unsigned long us;
+            sw_u8 *blk;
+            unsigned long off;
+            if ((DWORD)(GetTickCount() - wall0) >= 20000UL) {
+                stop = "time_20s";
+                break;
+            }
+            blk = (sw_u8 *)VirtualAlloc(NULL, MP_CHUNK_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            if (!blk) {
+                stop = "alloc_failed";
+                break;
+            }
+            for (off = 0; off < MP_CHUNK_BYTES; off += 4096UL)
+                blk[off] = (sw_u8)(off >> 12);
+            mp_chunks[mp_nchunks++] = blk;
+            steps++;
+            us = clock_us(ts);
+            if (us > max_step_us)
+                max_step_us = us;
+            memadv_sample(&G.memadv, &sn);
+            if (us > 250000UL) {
+                stop = "step_latency_250ms";
+                break;
+            }
+            if (sn0.paging_reliable && sn.paging_reliable) {
+                if (sn.swap_in_use > sn0.swap_in_use
+                    && sn.swap_in_use - sn0.swap_in_use > MC_SWAP_GROWTH_THRESH) {
+                    stop = "swap_growth";
+                    break;
+                }
+                if ((sw_u32)(sn.page_outs - sn0.page_outs) > MC_PAGEOUT_GROWTH_THRESH
+                    && (sw_u32)(sn.page_outs - sn0.page_outs) < 0x10000000UL) {
+                    stop = "page_outs";
+                    break;
+                }
+            }
+        }
+        memadv_sample(&G.memadv, &sn);
+        log_line("mempress grow: +%d chunks (held %d = %lu KiB), stop=%s, max_step=%lu us, wall=%lu ms; "
+                 "free=%lu cache=%lu swap=%lu po=%lu",
+                 steps, mp_nchunks, (unsigned long)mp_nchunks * 512UL, stop, max_step_us,
+                 (unsigned long)(GetTickCount() - wall0), (unsigned long)sn.phys_free,
+                 (unsigned long)sn.cache_current, (unsigned long)sn.swap_in_use,
+                 (unsigned long)sn.page_outs);
+        return;
+    }
+    fail("mempress: grow MIB | half | release");
+}
+
 static void run(char *line)
 {
     char *p = line, *cmd = word(&p);
@@ -2349,6 +2458,20 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "mem")) {
         char *l = word(&p);
         test_mem(l ? l : "");
+    } else if (!lstrcmpA(cmd, "memctrl")) {
+        char *w = word(&p);
+        mc_snapshot sn;
+        if (w && !lstrcmpA(w, "check"))
+            doc_mem_check(1);
+        memadv_sample(&G.memadv, &sn);
+        log_line("memadv %s: cache_rel=%u paging_rel=%u free=%lu cache=%lu cmin=%lu swap=%lu/%lu po=%lu",
+                 w ? w : "", (unsigned)sn.cache_reliable, (unsigned)sn.paging_reliable,
+                 (unsigned long)sn.phys_free, (unsigned long)sn.cache_current,
+                 (unsigned long)sn.cache_min, (unsigned long)sn.swap_in_use,
+                 (unsigned long)sn.swap_size, (unsigned long)sn.page_outs);
+        doc_mem_log_stats(w ? w : "script");
+    } else if (!lstrcmpA(cmd, "mempress")) {
+        mempress_cmd(p);
     } else if (!lstrcmpA(cmd, "imgstat")) {
         char *l = word(&p);
         test_imgstat(l ? l : "");

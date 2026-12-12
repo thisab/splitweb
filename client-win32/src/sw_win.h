@@ -13,6 +13,7 @@
 #include "imgmem.h"
 #include "caps.h"
 #include "prepass.h"
+#include "memadv.h"
 
 #define SWW_NAME    "Splitweb"
 #define SWW_VERSION "0.4-A"
@@ -127,6 +128,10 @@ typedef struct sww_app {
     /* the session of the current fixture or connection */
     sw_session *s;
     sww_caps caps;              /* what it offers */
+    caps_budget b_orig;         /* counterfactual Policy A budget (D5.2) */
+    mem_advisor memadv;         /* Win9x platform memory advisor (D5.2) */
+    mc_ctrl mc;                 /* Strategy E pressure controller (D5.2) */
+    mc_snapshot mc_init_sn;     /* initial snapshot used for session budget */
     im_env img;                 /* its image storage (imgmem.c) */
     pp_queue rq;                /* image reports of the paints (D-135 F5) */
     sw_u8 hello[2048];          /* FONT TLVs this client declares */
@@ -287,6 +292,8 @@ void doc_net_input(void);
 void doc_net_closed(void);
 void doc_net_tick(void);
 void doc_paint_end(pp_paint *pp);
+void doc_mem_check(int force);
+void doc_mem_log_stats(const char *tag);
 const char *doc_images_note(void);
 int doc_reports_flush(void);
 const char *doc_face_family(sw_u16 face_id, sw_u8 *style);

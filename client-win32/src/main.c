@@ -690,6 +690,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 
     if (!doc_init() || !draw_init())
         return 3;
+    memadv_open(&G.memadv);
     net_init();
 
     /* Settings, Connection: the Splitweb server endpoint (D-089); Help, About (D-018) */
@@ -759,6 +760,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     net_shutdown();
     dl_shutdown();
     doc_release();
+    doc_mem_log_stats("exit");
+    memadv_close(&G.memadv);
     test_release();
     view_cursor_release();
     draw_free();

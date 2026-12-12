@@ -50,7 +50,7 @@ SW_REPLAY_PORT ?= 8096
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_inflate \
           sw_jpeg sw_jmem sw_store sw_jsimd sw_cpu
 APPSRC  = main doc view draw test perf net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
-          imgmem caps prepass
+          imgmem caps prepass memctrl memadv
 HOSTCC ?= cc
 # the palette host tests run with the sanitizers where the host compiler has them
 SANFL  ?= -g -fsanitize=address,undefined
@@ -64,7 +64,7 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 all: $(B)/SPLITWEB.EXE
 
 $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/uitext.h src/pal.h src/palcore.h \
-                   src/imgmem.h src/caps.h src/prepass.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
+                   src/imgmem.h src/caps.h src/prepass.h src/memctrl.h src/memadv.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
                    $(LIBDIR)/include/splitweb.h $(LIBDIR)/src/sw_codec.h $(CODEC_INPUTS) Makefile
 	mkdir -p $(B)/obj
 	for f in $(CODECSRC); do \
@@ -131,6 +131,9 @@ hosttest: $(B)/host/tp.a
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
 	    -o $(B)/test_caps src/caps.c src/imgmem.c src/palcore.c $(HOSTLIB) tests/test_caps.c $(B)/host/tp.a
 	$(B)/test_caps
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
+	    -o $(B)/test_memctrl src/memctrl.c src/caps.c src/imgmem.c src/palcore.c $(HOSTLIB) tests/test_memctrl.c $(B)/host/tp.a
+	$(B)/test_memctrl
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
 	    -o $(B)/test_prepass src/prepass.c src/caps.c src/imgmem.c $(HOSTLIB) tests/test_prepass.c $(B)/host/tp.a
 	$(B)/test_prepass

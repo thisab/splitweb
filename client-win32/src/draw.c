@@ -928,6 +928,7 @@ void draw_begin(const RECT *rc)
     DWORD t0;
     if (!G.s || pp.open)
         return;
+    doc_mem_check(0);
     a.x0 = rc->left;
     a.y0 = rc->top;
     a.x1 = rc->right;
@@ -952,6 +953,7 @@ void draw_end(void)
     if (!pp.open)
         return;
     doc_paint_end(&pp);     /* sw_paint_end, then its reports into the queue */
+    doc_mem_check(0);
     if (dec_cursor) {
         SetCursor(dec_prev);
         dec_cursor = 0;
