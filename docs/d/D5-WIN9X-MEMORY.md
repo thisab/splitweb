@@ -1,9 +1,8 @@
 # D5: Windows 9x memory availability and the image budget
 
-Status: investigation and D5.1 physical VCache experiment complete (2026-12-12). **No production
-memory policy is changed or activated in this checkpoint.** The current image budget
-(`docs/IMAGES.md` §4) stays in force until the hybrid policy recommended in §12 is reviewed and
-approved.
+Status: D5.1 accepted and Strategy E approved with D5.2 refinements (2026-12-12). The finalized
+numeric specification is in §13 (written before implementation). The original policy stays as the
+automatic fallback whenever cache or paging counters are unavailable or unreliable.
 
 This document keeps five kinds of statement apart, and labels each:
 - **[doc]** verified against Microsoft documentation;
@@ -394,14 +393,19 @@ during a session (§7.5), so the budget announced must still come from A or B.
 
 ### 10.7 Expected behaviour on 16, 32 and 64 MiB machines [calc, hyp]
 
-Thresholds of the current formula (IMAGES.md §4.1, nominal P; O = 3,631,104 B, W_max = 384 KiB,
-H = P/16, A_min = 128 KiB):
+Thresholds of the current formula (`IMAGES.md` §4.1, §4.5, `client-win32/src/caps.c`: `W_max =
+384 KiB`, `H = max(2 MiB, P/16)`, `A_min = 128 KiB`; profile 4 for `P < 24 MiB` has `O = 1,665,024 B`
+≈ `1.59 MiB`, profile 8 for `P ≥ 24 MiB` has `O = 3,631,104 B` ≈ `3.46 MiB`):
 
-| RAM | O + W_max + H | 0.30 P | Tier 1 needs V ≥ |
-|---|---:|---:|---:|
-| 16 MiB | 4.84 MiB | 4.80 MiB | 4.96 MiB |
-| 32 MiB | 5.84 MiB | 9.60 MiB | 5.96 MiB |
-| 64 MiB | 7.84 MiB | 19.2 MiB | 7.96 MiB |
+| RAM (OS-reported `P`) | Profile, `O` | `H` | `O + W_max + H` | `0.30 P` | Tier 1 needs `V ≥` |
+|---|---|---:|---:|---:|---:|
+| 16 MiB (`15.6 MiB`) | 4, `1.59 MiB` | `2.00 MiB` | `3.96 MiB` | `4.68 MiB` | `4.09 MiB` |
+| 32 MiB (`31.6 MiB`) | 8, `3.46 MiB` | `2.00 MiB` | `5.84 MiB` | `9.48 MiB` | `5.96 MiB` |
+| 64 MiB (`63.5 MiB` measured) | 8, `3.46 MiB` | `3.97 MiB` | `7.81 MiB` | `19.05 MiB` | `7.93 MiB` |
+
+*(Correction 2026-12-12: an earlier version of this table mistakenly plugged profile 8's `O = 3.46 MiB`
+and `H = P/16 = 1 MiB` into 16 MiB, printing `4.84 MiB` / `4.96 MiB`; `caps.c` selects profile 4 and
+`H = 2.00 MiB`, giving `3.96 MiB` / `4.09 MiB`, matching §2 and `IMAGES.md` §4.7.)*
 
 - 64 MiB: measured (§5.2). Policy A gives tier 0 once the cache has grown; B would give about
   18 MiB if the cache is reclaimable as hypothesised. The experiment tests exactly this case.
@@ -585,12 +589,13 @@ Computed offline from `TOUCH.TXT` (`P = 63.50 MiB`, `free0 = 7.23 MiB`, `cache0 
   usable tier-1 budget if VCache holds several MiB of reclaimable RAM, while `cpgSwapfileInUse`
   monitoring and L1 LRU eviction guard against swapfile thrashing. Physical measurement on a
   32 MiB configuration is still required.
-- **16 MiB (`[calc]`/`[hyp]`, unmeasured):** `O + W_max + H = 4.84 MiB`, `0.30 P = 4.80 MiB`
-  (profile 4). Because fixed overhead already approaches total usable RAM after Win98 boots,
-  Strategy E prevents false starvation when VCache holds reclaimable RAM, but a 16 MiB Win98
-  system may still legitimately yield a small budget (or require a smaller `O`/profile-2
-  tuning rather than raising `κ`). Calculated behaviour on 16 and 32 MiB hardware is **not**
-  physical validation.
+- **16 MiB (`[calc]`/`[hyp]`, unmeasured):** Profile 4 (`O = 1.59 MiB`, `H = 2.00 MiB`,
+  `O + W_max + H = 3.96 MiB`, `0.30 P = 4.68 MiB` at `15.6 MiB` OS-reported `P`; tier 1 needs
+  `V_eff ≥ 4.09 MiB`). Under the approved D5.2 policy (`κ(P) = 1.0` for `P ≤ 32 MiB`, §13),
+  Strategy E counts all verified reclaimable VCache toward `V_eff` so functional browsing is
+  prioritized over OS disk-cache retention while `0.30 P` (`4.68 MiB`), `H`, and the runtime
+  pressure controller remain hard bounds. Calculated behaviour on 16 and 32 MiB hardware is
+  **not** physical validation.
 - **Extended OS uptime:** Measured at ~19.5 h (D5 job 1) and ~22.0 h (D5.1 job 1): VCache grew
   from 38.0 to 39.1 MiB (`free` 8.33 → 7.23 MiB) and still reclaimed cleanly on demand. Multi-day
   uptime and post-reboot fresh-boot baselines remain unmeasured `[hyp]`.
@@ -599,3 +604,124 @@ Computed offline from `TOUCH.TXT` (`P = 63.50 MiB`, `free0 = 7.23 MiB`, `cache0 
   bug reports `[hist]`) are untested. Under Strategy E, missing/inconsistent counters safely fall
   back to `dwAvailPhys`, and if VCache fails to shrink under pressure, the runtime swap-in-use
   signal triggers L1 eviction and backoff rather than thrashing swap.
+
+## 13. Approved Strategy E numeric specification (D5.2)
+
+Status: approved engineering policy (2026-12-12, finalized before implementation; supersedes the
+fixed `κ = 0.25` draft of §12.2). No protocol change.
+
+### 13.1 RAM-dependent cache factor `κ(P)` and initial `V_eff`
+
+Prioritizes functional browsing on memory-constrained hardware (≤ 32 MiB) over preserving the OS
+disk cache, while leaving half of reclaimable VCache untouched on 64 MiB+ machines. These factors
+are engineering policy choices, not experimentally established optimal values.
+
+- Fixed-point integer scale `SW_KAPPA_SCALE = 1024` (pure integer C89, zero floating-point
+  dependencies, overflow-safe in 32-bit unsigned arithmetic).
+- Nominal vs OS-reported physical RAM: PC BIOS/UMA reservations typically reduce `dwTotalPhys`
+  by `0.4–1.0 MiB` below nominal RAM (e.g. 64 MiB P233 reports `65,020 KiB` = `63.50 MiB`;
+  32 MiB reports `~31.5–31.6 MiB`). Therefore:
+  - Lower knee: `P_LO = 32,768 KiB` (`32 MiB`) → `κ = 1.000` (`1024 / 1024`). Covers all 8, 16,
+    24 and 32 MiB machines (whether reported as `31.5` or `32.0 MiB`).
+  - Upper knee: `P_HI = 64,512 KiB` (`63 MiB`, allowing `1 MiB` BIOS/UMA slack for nominal
+    64 MiB hardware) → `κ = 0.500` (`512 / 1024`). Covers `63.50 MiB` (P233), `64.0 MiB` and
+    larger machines.
+  - Between `P_LO` and `P_HI` (`32,768 < p_kib < 64,512`, span `31,744 KiB`):
+    ```text
+    above      = p_kib - 32768                     (1 .. 31743; above * 512 < 1.63e7 << 2^32)
+    kappa_1024 = 1024 - (above * 512 + 15872) / 31744
+    ```
+    Example mid-point: nominal 48 MiB (`47.5 MiB` = `48,640 KiB`) gives `kappa_1024 = 768` (`0.750`).
+- Reclaimable cache and effective availability (saturating 32-bit unsigned arithmetic):
+  ```text
+  R_cache = (cache_current > cache_min) ? (cache_current - cache_min) : 0
+  credit  = (R_cache / 1024) * kappa_1024 + ((R_cache % 1024) * kappa_1024) / 1024
+  V_eff   = (cache_reliable && paging_reliable) ? add_sat(phys_free, credit) : phys_free
+  ```
+- **Dual-reliability gate:** Cache-aware budgeting is enabled **only** when **both**
+  `cache_reliable == 1` and `paging_reliable == 1`. Otherwise `V_eff = phys_free` (original
+  Policy A).
+- `κ(P) · R_cache` is potentially reclaimable cache considered for budgeting, never preallocated
+  memory or a guarantee of physical availability.
+- All existing budget invariants remain unchanged: `0.30 P` cap, `H = max(2 MiB, P/16)`, `O`,
+  `W_max`, `A_min = 128 KiB`, tiers 0–3, `R = A/6`, `max_encoded = A − R`,
+  `max_decoded ≤ min(16 MiB, 15/16 A)`, `caps_mem_limit`, and `[images]` lowering-only overrides.
+- At session start the client computes and logs both Strategy E (`V_eff`, `κ`, `R_cache`, `A`,
+  `tier`) and the counterfactual original-policy budget (`V = phys_free`, `A_orig`, `tier_orig`).
+
+### 13.2 Platform memory advisor (`client-win32/src/memadv.c`, outside `libsplitweb`)
+
+- Uses only Win95-compatible imports (`GlobalMemoryStatus`, `RegOpenKeyExA`, `RegQueryValueExA`,
+  `RegCloseKey`, `RegEnumKeyA` on `ADVAPI32.DLL` / `KERNEL32.DLL`, already on the checked Win95
+  lists). No background threads, no `VirtualQuery` address-space walks, no polling timers.
+- Probes `HKEY_DYN_DATA\PerfStats` (`StartStat` at session open, `StatData` on demand, `StopStat`
+  at session close) for the 6 required counters (`VMM\cpgFree`, `VMM\cpgDiskcache`,
+  `VMM\cpgDiskcacheMin`, `VMM\cpgSwapfileInUse`, `VMM\cPageOuts`, `VMM\cpgSwapfile`) plus
+  optional `VCACHE\cCurPages` and `VCACHE\cMinPages` cross-checks.
+- **Validation on startup and every sample:**
+  - Every required counter must return `ERROR_SUCCESS` with length `sizeof(DWORD)` (`4` bytes).
+  - Range/unit checks: `phys_total > 0`, `cpgFree <= phys_total`,
+    `|cpgFree − dwAvailPhys| ≤ 256 KiB`, `cpgDiskcache >= cpgDiskcacheMin`,
+    `cpgDiskcache <= phys_total`, `cpgSwapfileInUse <= cpgSwapfile` (when `cpgSwapfile > 0`, and
+    `cpgSwapfile` page-aligned `(cpgSwapfile & 4095) == 0`), and `cpgSwapfileInUse <= 2 GiB`.
+  - Optional VCACHE unit cross-check: `|cCurPages × 4096 − cpgDiskcache| ≤ 64 KiB` and
+    `|cMinPages × 4096 − cpgDiskcacheMin| ≤ 64 KiB`.
+  - Records advisor query count and cumulative QPC microseconds (`µs`) for overhead reporting.
+
+### 13.3 Adaptive pressure controller state machine (`client-win32/src/memctrl.c`, portable C89)
+
+Pure integer C89 module (no `<windows.h>`), driven by snapshots and timestamps (`sw_u32 now_ms`,
+wraparound-safe unsigned subtraction `(sw_u32)(now_ms - prev_ms)`).
+
+| Parameter | Value | Purpose |
+|---|---:|---|
+| `MC_SAMPLE_INTERVAL_MS` | `500 ms` | Minimum interval between periodic paint-boundary samples |
+| `MC_SWAP_GROWTH_THRESH` | `256 KiB` (`262,144 B`) | Primary signal: `swap_in_use − swap_ref > 256 KiB` |
+| `MC_PAGEOUT_GROWTH_THRESH` | `64` pages | Secondary signal: `(sw_u32)(page_outs − po_ref) > 64` (reset-safe) |
+| `MC_LOW_FREE_BYTES` | `512 KiB` | Near-zero free RAM threshold |
+| `MC_LOW_FREE_DWELL_MS` | `1,000 ms` | Minimum dwell at `phys_free < 512 KiB` with non-shrinking VCache |
+| `MC_LOW_FREE_STREAK` | `2` samples | Consecutive low-free non-shrinking samples required |
+| `MC_CACHE_SHRINK_MIN` | `64 KiB` | VCache drop below this is treated as non-shrinking |
+| `MC_COOLDOWN_MS` | `2,000 ms` | Minimum time between pressure escalations (absorbs in-flight swap bursts) |
+| `MC_STABLE_SAMPLES_TO_RECOVER` | `4` samples | Consecutive calm samples needed before recovery / each recovery step |
+| `MC_RECOVER_WINDOW_MS` | `2,000 ms` | Minimum calm wall time per recovery step |
+| `MC_RECOVER_MIN_FREE` | `1,024 KiB` | Minimum `phys_free` (or cache-backed headroom) required to step `L_soft` up |
+| `MC_L1_FLOOR` | `64 KiB` | Below this, escalation drops `L_soft` to `0` |
+| `MC_RECOVER_STEP_MIN` | `256 KiB` | Additive recovery step = `max(256 KiB, A / 8)` |
+| `MC_MAX_MONITOR_ERRORS` | `2` consecutive | Invalid/failed reads trigger conservative `DEGRADED` mode |
+
+**States and transitions:**
+- **`NORMAL` (`L_soft = A`):** Effective L1 ceiling is `min(L_soft, A − U) = A − U`.
+- **`NORMAL / RECOVERING → PRESSURED`:** Triggered by any of:
+  1. `swap_in_use > swap_ref` and `swap_in_use − swap_ref > 256 KiB` (primary);
+  2. `page_outs` forward delta `> 64` (ignoring backward resets where unsigned delta `> 0x10000000`, which re-anchor `po_ref = page_outs`);
+  3. `phys_free < 512 KiB` for `≥ 2` consecutive samples spanning `≥ 1,000 ms` while `cache_current` shrank by `≤ 64 KiB`;
+  4. Actual OS allocation failure (`memctrl_on_alloc_fail`, bypasses the 500 ms sampling gate).
+  - **Escalation action (when outside `2,000 ms` cooldown, or on first transition from `NORMAL`):**
+    - `base = (l1_used > 0 && l1_used < L_soft) ? l1_used : L_soft`
+    - `L_soft_new = base / 2`; if `L_soft_new < 64 KiB` (or `L_soft_new == L_soft` while `L_soft > 0`), set `L_soft_new = 0`.
+    - Advance watermarks: `swap_ref = swap_in_use`, `po_ref = page_outs`; reset `stable_count = 0`; arm `cooldown_until = now_ms + 2000`.
+    - Request `sw_store_set_l1_cap(s, L_soft)` (trims unpinned L1 immediately outside paint, or defers safely to `sw_paint_end`).
+- **Historical & stabilized elevated swap occupancy:**
+  - `swap_ref` starts at initial `swap_in_use` (historical swap before session start produces delta `0`).
+  - Whenever `swap_in_use < swap_ref`, lower `swap_ref = swap_in_use` immediately.
+  - During cooldown, if `swap_in_use` rises in flight (as in §11 Phase 4) and then stops rising, `swap_ref` tracks the settled plateau at cooldown expiry so stabilized elevated swap neither re-triggers escalation nor blocks recovery. Continued growth `> 256 KiB` *after* cooldown triggers the next escalation.
+- **`PRESSURED → RECOVERING → NORMAL`:**
+  - A sample is **calm** iff no pressure trigger is active, `swap_in_use <= swap_ref` (not growing), and `(phys_free >= 1,024 KiB || (cache_reliable && V_eff_now >= H + 1,024 KiB))`.
+  - After `4` consecutive calm samples spanning `≥ 2,000 ms` since the last state/cap change:
+    - Enter `RECOVERING`, raise `L_soft = min(A, L_soft + max(256 KiB, A / 8))`, reset `stable_count = 0`, call `sw_store_set_l1_cap(s, L_soft)` (advancing `l1_soft_gen` so soft-refused images become eligible for retry).
+    - When `L_soft >= A`, clamp `L_soft = A` and return to `NORMAL`.
+- **`ANY → DEGRADED`:**
+  - After `2` consecutive invalid/failed snapshots (or sudden loss of counter reliability), enter `DEGRADED`: stop trusting cache credit in the large-copy guard (`V_eff_now = phys_free`), cap `L_soft = min(L_soft, A / 2)` if currently `PRESSURED`, log once, and rely on `phys_free` + allocation failures for the rest of the session.
+
+### 13.4 Resource guarantees, retry semantics and large-copy guard
+
+- **Hard invariant preserved:** `U + L <= A` and negotiated `LIMITS` (`A`, `R`, `max_encoded`, `max_decoded`, `max_images`) are never altered mid-session. `L_soft` is an independent byte ceiling (`0 ≤ L_soft ≤ A`); changing `U` never resets `L_soft`. Effective decoded ceiling is `L <= min(L_soft, A − U)`.
+- **Four distinct refusal cases in `libsplitweb` (`sw_store.c`):**
+  1. *Hard-budget exhaustion* (`U + dc > A`): `SF_MEMFAIL`, `DECODE_NO_MEMORY` once per revision, retried only on actual `released` growth or new `END_DOCUMENT`.
+  2. *Temporary soft-limit refusal* (`U + dc <= A`, `dc > L_soft`): `SF_MEMFAIL | SF_SOFTFAIL`, `s->stats.soft_refusals++`, `DECODE_NO_MEMORY` once per revision, retried on actual `released` growth, new `END_DOCUMENT`, **or** `s->l1_soft_gen != im->mf_soft_gen && s->l1_soft_cap >= dc` (never fabricating `s->released`, never retrying continuously while `L_soft < dc`).
+  3. *Allocation / guard failure* (`copy.create` returns `NULL` or `SW_DEC_NOMEM`): `SF_MEMFAIL` (plus `SF_SOFTFAIL` when refused under active pressure so recovery unlocks retry once `l1_soft_gen` advances).
+  4. *Pinning constraint* (`U + dc <= A` and `dc <= L_soft`, but pinned images in the active paint leave `< dc` room): `SF_BLOCKED`, `s->stats.pressure++`, no `DECODE_NO_MEMORY`, retried next paint.
+- **Large-copy guard (`img_guard`, `size >= 1 MiB`):** takes a fresh advisor snapshot, runs the pressure controller update, refuses if active pressure is detected, and otherwise checks `caps_guard_ok(avail_now, size, H)` where `avail_now = V_eff_now` (when `cache_reliable && paging_reliable && state != DEGRADED`) else `phys_free_now`. Because fresh OS counters already reflect resident client pages, client `O`, `U`, and `L` are never subtracted a second time (no double-counting).
+- **Known scope limit (L2-heavy and RAW-only workloads):** L1 eviction (`L_soft`) frees only decoded copies of compressed images. In a RAW-only session (`L = 0`) or an L2-heavy session where `U` approaches `A − R`, L1 eviction cannot free encoded blocks owned by the server (`L2`). Broader encoded-cache pressure management (e.g., protocol-level budget hints or server-side L2 eviction) remains a separate D7 investigation.
+- **Note on swap occupancy:** Non-zero or rising `cpgSwapfileInUse` indicates swap-file backing reservation/activity by the OS, and does not by itself establish physical page eviction or synchronous disk I/O (`§11.3`).
