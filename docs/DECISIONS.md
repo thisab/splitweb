@@ -968,6 +968,14 @@ requires a license compatible with MIT for that use, kept notices, and an entry 
 MIT-licensed files. Stating the difference explicitly prevents "it's OSI-approved" from
 being read as permission to vendor code.
 
+**Correction (2026-12-12, LIC-1, D-157).** "Incorporated code … none" was true when this decision
+was taken and is no longer: the repository now holds vendored zlib, IJG libjpeg 9f and
+libjpeg-turbo subsets (D-129, D-148, D-149) and one module derived from libjpeg-turbo
+(`sw_pal8_inverse.c`, D-156), all listed under "Incorporated code" in `THIRD_PARTY.md`. The rule
+of this decision is unchanged and applies to all of them: incorporation, including selective
+reuse and adaptation, needs a licence compatible with MIT for that use, kept notices and an
+inventory entry. Copying or adapting GPL or LGPL source remains prohibited (D-018, D-025).
+
 ## D-038 · 2026-12-05 · Native clients in three components
 
 **Decision.** Every native client is built from three components (`docs/ARCHITECTURE.md`):
@@ -5966,3 +5974,65 @@ offloading and approximate palette mapping.
 conversion acceleration (mature libraries / optional MMX) stays deferred to D7 alongside network,
 codec/quality policy, and Strategy E refinements, after D6 (greyscale and adaptive resizing).
 Acceptance remains pending user review and an independent licensing/provenance audit.
+
+## D-157 · 2026-12-12 · Licensing and provenance remediation (LIC-1)
+
+**Decision.** After an independent retrospective licensing and provenance audit (no evidence
+of copied GPL/LGPL code, nor of unattributed third-party source, within the inspected scope),
+the project corrects the gaps it found and adopts lightweight permanent controls:
+
+- **Derived code keeps its upstream licence, stated once and in full.** `sw_pal8_inverse.c`
+  carries the upstream jquant2.c notice and a Splitweb Modifications copyright line (the
+  project's copyright holder, as in `LICENSE`). It declares that the whole file, Splitweb
+  modifications included, is under the IJG License (SPDX `IJG`). Its header holds no upstream
+  code and is MIT. The local `third_party/libjpeg/jconfig.h` carries the notice of the IJG
+  template it is derived from. `CONFIG.sha256` (local files) is updated; `UPSTREAM.sha256`
+  (upstream files) is not.
+- **The repository-level MIT statement is scoped.** `LICENSE` keeps the standard MIT text.
+  The README, `THIRD_PARTY.md` and a machine-readable manifest state that MIT covers
+  Splitweb's own material only. The manifest follows the REUSE Specification 3.3:
+  `REUSE.toml`, SPDX texts in `LICENSES/`, SPDX headers on non-MIT project files only, and
+  vendored files annotated instead of edited.
+- **Historical development binaries** (protocols 0.1 and 0.2, 0.3-M2 and the
+  hardware-validated 0.3-B) lack the OWPL notice and are not to be published. They are
+  identified by SHA-256 and source commit in `THIRD_PARTY.md`, because two different binaries
+  carry the label "0.3-B". The client's version label changes whenever notice content changes.
+- **Release packaging is implemented, not only described.** `make release` derives the
+  required notices from the link map and assembles them. `check_package.py` verifies the
+  produced zip and rejects defective copies (`docs/RELEASING.md` §4). The notices of the
+  derived IJG module go with every JPEG configuration.
+- **Self-contained server distribution is gated** on an inventory of the bundled native
+  dependencies (`THIRD_PARTY.md`, "Server distribution").
+- **Tracked contribution policy.** `CONTRIBUTING.md` holds the library-first order, the
+  licensing and provenance review before incorporation (AI-assisted work included), the
+  same-commit and commit-message requirements, and the release requirements. Agent
+  instructions only point to it.
+- **Tools.** REUSE (`reuse lint`) and ScanCode Toolkit are used locally and optionally, never
+  as build or run-time dependencies, and never through online services.
+- **Unpublished history corrected at its source.** The D5.4 commits had not been published
+  when the audit ran. Before publication they were rewritten so that `sw_pal8_inverse.c`, its
+  `THIRD_PARTY.md` entry, D-156 and the D5.4 investigation record enter the history with the
+  corrected notices and descriptions. The original commits are preserved locally. Published
+  history is unchanged, so the `jconfig.h` correction, to a file already published, is a
+  separate commit. The D5.4 measurements used an executable built from the original source
+  snapshot. The rewritten source differs from it only in comments and documentation, and an
+  executable rebuilt from it differs only in its PE time stamp.
+
+**Alternatives.**
+- Appending a scope note to `LICENSE`: rejected, because it alters the standard text that
+  tools and readers recognise.
+- Adding SPDX headers to every file: rejected as churn; the manifest covers them.
+- Licensing the Splitweb modifications of `sw_pal8_inverse.c` under MIT, making a mixed-licence
+  file: rejected as needless ambiguity.
+- Rewriting the derived module to avoid attribution: rejected; the library-first strategy
+  stands.
+
+**Rationale.** The findings were documentation, attribution and packaging gaps, not
+incompatible material. The corrections keep upstream obligations visible in source and in
+binaries, make them checkable by tools, and put the rules where every contributor sees them.
+The comment-only source changes leave the client's code unchanged (the rebuilt executable
+differs only in its PE time stamp), so the D5.4 measurements stand. This is an engineering
+record, not legal advice. The questions left for qualified review are listed in the LIC-1
+report: the OWPL §2.2(d) "prominent" notice, IJG "accompanying documentation" for an
+executable published alone, the status and ownership of AI-assisted contributions, and the
+copyright notice for the modifications.

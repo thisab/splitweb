@@ -142,10 +142,56 @@ scheduled workflow "Release Build (daily and monthly)" ran on it on 2026-12-05, 
 UTC, and the compiler and linker build times above fall inside that run). It is not confirmed
 by an independent rebuild of the toolchain.
 
-### Client 0.3-M2
+### Historical development binaries (not to be published)
 
-The validated 0.3-M2 executable (SHA-256 `d4fcd3af3ff43ce82da51dcc17427841a9de770d2851ba517495eedaf69d137e`,
-182 784 bytes) was built from commit `7da14cf` with this toolchain. It has no About box and no
-OWPL notice (only the runtime's own string). Its link map and objects were not preserved and are
-not reconstructed. It is not to be published (D-118, D-132). Help, About exists from `a351ac2`
-(client 0.3-B); it is host-validated and not yet hardware-validated.
+Executables were built during development and validated on the project's own test machines.
+None of them has been released. The Git hosting shows no release or tag (checked 2026-12-12),
+but that does not prove that no copy was ever passed on by other means; that part of the
+distribution history is not established. The label shown in a binary is not enough to
+identify it: two different executables are labelled "0.3-B". Each is identified by its SHA-256.
+
+| Label shown | SHA-256 | Size | Source commit | Build | Validation | Notices in the executable | Status |
+|---|---|---|---|---|---|---|---|
+| none (protocol 0.1) | `86170323666d7d6e31711631d5efaf721daf96b8af08046d08affc1f7f84ad93` | 163 840 | `94b692a`, probable (PE time stamp one minute before the commit; not rebuilt) | Open Watcom 2.0 beta (toolchain above), no codecs | one P233 job, 2026-12-08 | Open Watcom runtime copyright string only; no About box, no OWPL source notice, no MIT notice | local development artefact; not to be published |
+| none (protocol 0.2) | `130d396ac7bed77eed793676af2965657203a98de959f60b6619500838fd64ff` | 165 888 | `4ec309d`, probable (as above) | as above | one P233 job, 2026-12-08 | as above | as above |
+| 0.3-M2 | `d4fcd3af3ff43ce82da51dcc17427841a9de770d2851ba517495eedaf69d137e` | 182 784 | `7da14cf` | as above | M2 hardware validation, 2026-12-09 | as above | as above (D-118, D-132) |
+| 0.3-B (hardware-validated) | `e2203550eb1b0e6d9b096937340c77b9d5b91d61f1c53e98d219f75e757660e3` | 184 832 | `64c3674` (PE time stamp 14 s before the commit) | as above | checkpoint B hardware run, 2026-12-09 | as above: it predates Help, About (`a351ac2`) | as above |
+| 0.3-B (later builds) | various | — | `a351ac2` to before `c6b7296` | as above | host only | Help, About with the MIT, OWPL and runtime notices | not hardware-validated; not released |
+
+The link maps and objects of these builds were not preserved and are not reconstructed. They
+contain the Open Watcom C runtime (OWPL 1.0) and Splitweb's MIT code only. A binary without
+the OWPL §2.2(d) notice must not be Deployed, so none of them may be published. Building,
+keeping and running them on the project's own machines for development is internal research
+and development use under the OWPL's definition of Deploy (§1.4); this is an engineering
+reading, not legal advice. Any historical binary considered for publication needs its own
+verification against the requirements of `docs/RELEASING.md` first. The hardware-validated
+0.3-B package is kept unchanged as the validation record, and so are the others.
+
+Help, About exists from `a351ac2`. Executables built since then carry the notices, which
+`client-win32/tests/check_exe.py` checks. The client's version label changes whenever the notice content
+changes (`CONTRIBUTING.md`, D-157), so that a label identifies one notice state.
+
+## Server distribution
+
+The servers are distributed as source only. Their Python dependencies are installed by the
+user from the Python Package Index (`server/requirements.txt`). What each form of distribution
+would involve:
+
+| Form | Project's obligations for the dependencies |
+|---|---|
+| Server source in this repository, dependencies installed from PyPI by the user | none beyond the inventory above: the project redistributes no dependency |
+| Redistributing Python wheels (for example an offline wheel set) | each wheel's licence files and notices go with it, including those of the native libraries it bundles |
+| A self-contained server bundle (virtual environment, installer, frozen executable) | as for wheels, plus Python and its standard library (Python-2.0), and Chromium's licence notices if the browser is bundled |
+| A container image | everything in the image that is redistributed: the above, plus the base system's packages |
+
+The Pillow 13.0.0 wheel bundles native libraries besides libjpeg-turbo: on the development
+host, `pillow.libs/` holds freetype, harfbuzz, libpng, libtiff, libwebp (with demux and mux),
+libsharpyuv, OpenJPEG, Little CMS, libavif, brotli, zstd, liblzma, libxcb and libXau. The
+wheel carries their licences under `licenses/` and an SBOM under `sboms/` in its
+`.dist-info`. Playwright's wheel bundles a Node.js driver. These components are used, not
+redistributed, by the project today.
+
+**Release gate.** No wheel set, server bundle or container image is published until its
+bundled native and Python dependencies have been inventoried from the artefact itself (the
+wheels' licence and SBOM files, a local licence scan) and their notices are included. This
+inventory is not drawn up in advance for hypothetical forms of distribution.
