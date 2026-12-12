@@ -2790,3 +2790,46 @@ stall; client heap identical); one control scroll measured 337 ms. Kept in the r
   in the 37→25 shrink's first column; 0 unexpected.
 - Host: client `make check` OK (caps 278/0, imgmem 560/0, test_memctrl 278/0, mask suites),
   Windows 95 imports unchanged, 486/387 allow-list.
+
+### D6.1 review follow-up (2026-12-12): edge cases, 24 bpp, 8 bpp
+
+Same machine (`phys_kib=65020`); the operator switched the display mode for the 24 bpp and 8 bpp
+parts. Full report: `docs/d/D6.1-NATIVE-RENDERING.md` §7.1.1, §7.4, §10.1.
+
+**16 bpp edge cases.** 680 edge cases with the whole band scanned after each of 4 draws
+(1,426,063,360 pixels read): 0 failed; the compensation forced on the 5-5-5 and 5-6-5 paths
+changes nothing; of 64,240 visible edge pixels 848 (non-integer ratios only) differ between the
+two paths beyond the green LSB, and 0 are none of the source pixels around their place (±1). Scene suite with RGB565 scenes: `T1` 39
+compares identical, `TR` 16 identical.
+
+**24 bpp (1024×768, band 24-bit BGR), microbenchmark** (µs per destination pixel, 960×640
+destination unless stated, minimum):
+
+| Source | 5-5-5 StretchDIBits | 24-bit StretchDIBits | 24-bit DIB section StretchBlt | device bitmap StretchBlt | transient strips |
+|---|---:|---:|---:|---:|---:|
+| 640×427 | 0.434 | 0.418 | 0.407 | 0.378 | 0.233 |
+| 480×320 | 0.371 | 0.359 | 0.354 | 0.335 | 0.207 |
+| 320×213 | 0.314 | 0.310 | 0.299 | 0.291 | 0.180 |
+| 240×160 | 0.292 | 0.290 | 0.282 | 0.274 | 0.167 |
+| 320×240 → 640×480 | 0.374 | 0.362 | 0.350 | 0.331 | 0.202 |
+
+1:1 960×640: `SetDIBitsToDevice` 98.0 ms from 5-5-5, 47.8 ms from 24-bit. One-time 5-5-5 → 24-bit
+conversion 0.25 µs per source pixel. The transient-strip method changes the pixel mapping on
+non-integer ratios (12,736 and 12,885 of 61,440 pixels differ by more than 8 in a channel in the two
+such cases) and has a 92,160-byte workspace per draw.
+
+**24 bpp integrated** (RGB555 production session against the measurement-only RGB888 session, 2 runs
+per cell, CRCs equal, heap and GDI 0), median ms:
+
+| Cell | Cached repaint 555 / 888 | Scroll 555 / 888 | Heap after first paint 555 / 888 |
+|---|---:|---:|---:|
+| 960×640 f=1 | 248.1 / 196.8 | 30.5 / 30.3 | 1,393,698 / 2,008,114 |
+| 960×640 f=2 | 393.8 / 390.1 | 33.5 / 33.1 | 454,273 / 607,873 |
+| 960×640 f=3 | 362.4 / 355.5 | 32.0 / 31.9 | 275,901 / 344,028 |
+| grid f=2 | 411.6 / 406.7 | 29.1 / 26.6 | 145,553 / 154,193 |
+
+**8 bpp PAL8 regression** (1024×768, identity palette): `T1` 39 compares identical, `TP` palette
+tables error 0, seams 0, `TI` ok, new pixel check 1,672 cases / 5,589,196 pixels / 0 wrong. Cached
+repaint D6 baseline → D6.1 build (ms): 960×640 1:1 70.6 → 74.8; f=2 62.3 → 61.6; f=3 61.1 → 64.8; grid
+f=2 63.0 → 62.8; 320×240 f=2 62.4 → 58.0; scroll 6–8 ms in both (one 14.4 ms run); heap +4 bytes.
+

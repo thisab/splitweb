@@ -929,12 +929,18 @@ controller no longer treats low free memory as pressure. A capacity target and q
 evidence now drive `L_soft`, and sampling continues while nothing paints
 (`docs/d/D7.1-MEMORY-CONTROLLER.md`). The 94 logged D6 escalations replay with 0 reductions. On the
 P233, 17 jobs at 16 bpp showed no false step and unattended recovery after genuine swap growth.
-**D6.1 implemented and P233-validated (2026-12-12, D-159; awaiting review):** on a verified native
-5-6-5 display the client negotiates `RGB565`, removing GDI's per-pixel 5-5-5 → 5-6-5 conversion. Cached
-repaint of stretched images 195–386 → 113–131 ms, memory and cache accounting unchanged, with a
-workaround for an odd-column stretch defect in the display driver measured
-(`docs/d/D6.1-NATIVE-RENDERING.md`). 24, 32 and physical 8 bpp, Windows 95 and other drivers are not
-validated. Next: D6.2.
+**D6.1 implemented and P233-validated at 16, 24 and 8 bpp (2026-12-12, D-159, D-160; awaiting final
+acceptance):** on a verified native 5-6-5 display the client negotiates `RGB565`, removing GDI's
+per-pixel 5-5-5 → 5-6-5 conversion. Cached repaint of stretched images 195–386 → 113–131 ms, memory
+and cache accounting unchanged. An odd-column stretch behaviour of the display driver is
+compensated only where a start-up test finds it (cause not established). RGB565 is in the
+generated scene suite. At 24 bpp the RGB555 session stays: a native 24-bit source stretches only 1–4 %
+faster and an RGB888 session costs 25–50 % more image memory; software stretching into transient
+strips (about 1.7–1.9× faster than GDI there) is recorded as a D7 candidate, not implemented. The
+refactored `blit_dib` is regression-tested at 8 bpp. 15 bpp is not offered by the P233 driver;
+32 bpp is deferred to D8; Windows 95 and other drivers are not validated
+(`docs/d/D6.1-NATIVE-RENDERING.md`). The D6.2 resizing policy stays conservative and
+availability-oriented at 24 bpp. Next: D6.2, after acceptance.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:
 `docs/d/D-READINESS.md` §6 (summary: responsiveness, speed and low memory first; 486DX/x87

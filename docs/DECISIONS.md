@@ -6134,3 +6134,54 @@ documented difference classes, not bit identity.
 **Limits.** One display driver, Windows 98 only. Documentation on 5-6-5 bit fields in original
 Windows 95 conflicts; Windows 95, 24, 32 and physical 8 bpp are not validated. The init-time tests
 are the safeguard, not a proof. Details: `docs/d/D6.1-NATIVE-RENDERING.md`.
+
+*Amended by D-160: the odd-column compensation is enabled only where the start-up test detects the
+need; the 24 bpp and 8 bpp parts were measured afterwards.*
+
+## D-160 · 2026-12-12 · D6.1 closure: RGB555 stays the 24 bpp session, detection-gated workaround, RGB565 scene coverage
+
+**Decision.**
+- **24 bpp keeps the `RGB555` session.** No persistent `RGB888` storage and no `RGB888` setting are
+  introduced. 15 bpp is not offered by the test machine's driver and was not forced; 32 bpp
+  keeps `RGB555` and its physical validation is deferred to D8.
+- **The odd-column compensation (`stretch565_odd`) is applied only where the start-up test shows
+  it is needed** (`G.odd565`), only to `RGB565` stretches that start at an odd band column. The
+  production blit is first tested without it; a driver that draws odd columns exactly keeps the
+  plain path; a driver that still fails with it keeps the `RGB555` session. Its saved-column
+  accesses are bounds-checked. The cause of the behaviour inside the driver is not established
+  and is recorded only as observed.
+- **`RGB565` is part of the generated scene suite** (image scenes and a RAW/DEFLATE/JPEG codec
+  scene) and the host capability fixtures offer it.
+- **An 8 bpp pixel-geometry check** (`dibcheck` at 8 bpp, script `TB8`) joins the 16 bpp one.
+- **D6.2 input.** Resizing policy at 24 bpp stays conservative and availability-oriented, unless
+  later evidence shows an acceptable recurring rendering cost that favours a different choice.
+- **Candidate for D7, not implemented:** software stretching into transient 24-bit strips drawn 1:1.
+
+**Alternatives.** An `RGB888` session at 24 bpp (3 bytes per pixel, +50 % persistent memory, new
+accounting and limits); persistent converted copies as 24-bit DIB sections or device bitmaps
+(+50 % memory, one GDI object per image, driver memory unaccounted for bitmaps); keeping the
+compensation unconditional (simpler, but a cost and a risk on drivers that do not need it).
+
+**Rationale.** [P233, 1024×768×24] Native-format matching does not eliminate the GDI stretch
+cost at 24 bpp: a 24-bit source stretches 1–4 % faster than the 5-5-5 source (0.418 against
+0.434 µs per destination pixel at 960×640 from 640×427; 0.290 against 0.292 from 240×160); only
+1:1 draws gain (98.0 against 47.8 ms for 960×640 by `SetDIBitsToDevice`). Integrated, an
+`RGB888` session shortened 1:1 cached repaints by about 50 ms (248 → 197 ms) and changed
+stretched repaints and scrolls by under 2 %, while the heap after the first paint grew by 25–44 %
+(6 % for a 12-image grid). The conversion penalty is therefore not recurring in the way the
+5-5-5 → 5-6-5 one was. Reduced-resolution `RGB888` could use less memory than full-resolution
+`RGB555` (3/f² against 2 bytes per display pixel, break-even f ≈ 1.22), which belongs to the D6.2
+review together with the negotiated limits, admission and cache accounting. Software stretching
+into transient strips measured 1.7–1.9× faster than GDI's stretch in a microbenchmark; it changes
+the pixel mapping on non-integer ratios (exact reproduction of GDI's sampling is not required for
+photographic content; geometry, clipping, visual correctness and consistent rendering are), uses
+a transient workspace the controller must count, and needs integrated validation. [P233, 8 bpp] The
+refactored `blit_dib`: 39 scene compares identical, palette tables exact, seams 0, image-store
+suite ok, 5,589,196 pixels checked with 0 wrong, cached repaint and scroll equal to the D6 PAL8
+baseline within its spread. [16 bpp] 680 edge cases with a whole-band scan of 1.43 billion pixels:
+0 failed; RGB565 scenes: 39 and 16 shadow compares identical.
+
+**Limits.** One driver per depth, Windows 98 only; Windows 95, 15 and 32 bpp, other drivers,
+486 and low-memory machines are not validated. Pixel checks at non-integer ratios compare with the
+source (and the 5-5-5 path), not with a model of GDI's stepping. The scene compares are against a
+shadow copy, not an independent oracle. Details: `docs/d/D6.1-NATIVE-RENDERING.md`.
