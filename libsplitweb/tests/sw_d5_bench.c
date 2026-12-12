@@ -62,6 +62,11 @@ static unsigned long timer_us(ts_t t0, ts_t t1)
 }
 #endif
 
+#ifdef D5_CC
+#define CC 1
+#else
+#define CC 0
+#endif
 #ifdef SW_SIMD_NOCOUNT
 #define PERF 1
 #else
@@ -88,7 +93,8 @@ typedef struct d5_case {
     char name[16];
     sw_u16 w, h;
     sw_u32 len;
-    unsigned nset;            /* settings that can change this stream's pixels: 4 or 2 */
+    unsigned nset;            /* settings measured for this stream */
+    sw_u8 set[4];             /* their jpeg_opts values */
     sw_u8 tur_555[32];
     sw_u8 *jpg;
 } d5_case;
@@ -257,8 +263,8 @@ int main(int argc, char **argv)
     caps = sw_simd_caps();
     want_simd = (caps & SW_SIMD_CAP_BUILD) && (caps & SW_SIMD_CAP_MMX) ? 1U : 0U;
 
-    oprintf("# Splitweb D5 libjpeg-turbo decoder settings benchmark (%s build)\n",
-            PERF ? "performance" : "diagnostic");
+    oprintf("# Splitweb D5 libjpeg-turbo decoder settings benchmark (%s build%s)\n",
+            PERF ? "performance" : "diagnostic", CC ? ", compiler comparison: RGB555, settings 0 and 3" : "");
     oprintf("backend=turbo-mmx simd_build=%u cpu_mmx=%u counting=%u\n", (caps & SW_SIMD_CAP_BUILD) != 0,
             (caps & SW_SIMD_CAP_MMX) != 0, (caps & SW_SIMD_CAP_COUNT) != 0);
 #ifdef _WIN32
@@ -303,6 +309,14 @@ int main(int argc, char **argv)
         nl = strlen(c->name);
         c->nset = nl >= 4 && (strcmp(c->name + nl - 4, "_420") == 0 || strcmp(c->name + nl - 4, "_422") == 0)
                   ? 4U : 2U;
+        c->set[0] = 0; c->set[1] = 1; c->set[2] = 2; c->set[3] = 3;
+#ifdef D5_CC
+        /* the compiler comparison: the default and the fastest setting only */
+        if (c->nset == 4) {
+            c->set[1] = 3;
+            c->nset = 2;
+        }
+#endif
         c->jpg = (sw_u8 *)malloc(c->len);
         if (!c->jpg || fread(c->jpg, 1, c->len, f) != c->len) { fclose(f); return 2; }
     }
@@ -342,7 +356,6 @@ int main(int argc, char **argv)
     }
 #else
     {
-        sw_pal8_map smap;
         unsigned long sum[4][2];
         memset(sum, 0, sizeof(sum));
         oprintf("\n[rgb555] stream setting med_us off,auto ratio ws off,auto eq fnv\n");
@@ -358,7 +371,7 @@ int main(int argc, char **argv)
                 wp[s][0] = wp[s][1] = 0;
                 for (k = 0; k < 2; k++) {
                     h[s][k] = 0;
-                    if (run_one(c, SW_PF_RGB555, 0, 0, mode_of(k), (sw_u8)s, dst, &o)) {
+                    if (run_one(c, SW_PF_RGB555, 0, 0, mode_of(k), c->set[s], dst, &o)) {
                         h[s][k] = o.fnv;
                         wp[s][k] = o.ws_peak;
                     }
@@ -377,7 +390,7 @@ int main(int argc, char **argv)
                         unsigned m = (j + r + ss) & 1U;
                         outcome o;
                         t[ss][m][r] = 0;
-                        if (run_one(c, SW_PF_RGB555, 0, 0, mode_of(m), (sw_u8)ss, dst, &o)) {
+                        if (run_one(c, SW_PF_RGB555, 0, 0, mode_of(m), c->set[ss], dst, &o)) {
                             t[ss][m][r] = o.us;
                             if (o.fnv != h[ss][m]) {
                                 eq[ss] = 0;
@@ -390,7 +403,7 @@ int main(int argc, char **argv)
                 unsigned long a = med3(t[s][0]), b = med3(t[s][1]);
                 sum[s][0] += a;
                 sum[s][1] += b;
-                oprintf("  %-10s s%u %lu,%lu ratio=%lu ws=%lu,%lu eq=%d fnv=%08lx\n", c->name, s, a, b,
+                oprintf("  %-10s s%u %lu,%lu ratio=%lu ws=%lu,%lu eq=%d fnv=%08lx\n", c->name, c->set[s], a, b,
                         permil(a, b), (unsigned long)wp[s][0], (unsigned long)wp[s][1], eq[s],
                         (unsigned long)h[s][0]);
             }
@@ -398,6 +411,9 @@ int main(int argc, char **argv)
         oprintf("  sum s0 %lu,%lu s1 %lu,%lu (all 12); s2 %lu,%lu s3 %lu,%lu (the 6 subsampled)\n",
                 sum[0][0], sum[0][1], sum[1][0], sum[1][1], sum[2][0], sum[2][1], sum[3][0], sum[3][1]);
 
+#ifndef D5_CC
+        {
+        sw_pal8_map smap;
         sw_pal8_map_init(&smap);
         if (!sw_pal8_map_prepare(&smap, 0, standin, 256, SW_PAL8_MAP_AUTO))
             failures++;
@@ -440,6 +456,8 @@ int main(int argc, char **argv)
         oprintf("  sum s0 %lu,%lu s1 %lu,%lu; s2 %lu,%lu s3 %lu,%lu\n", sum[0][0], sum[0][1], sum[1][0],
                 sum[1][1], sum[2][0], sum[2][1], sum[3][0], sum[3][1]);
         sw_pal8_map_free(&smap, 0);
+        }
+#endif
     }
 #endif
 

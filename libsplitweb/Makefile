@@ -141,17 +141,19 @@ d4-bench-owl: owlinux
 # D5 (JPEG=turbo-mmx only): decoder settings x scalar/MMX on the D3 streams
 # (tests/sw_d5_bench.c). The default build is the diagnostic one (d5_diag.exe: equality,
 # reference, MMX routines); COUNT=0 builds the performance one (d5_perf.exe: timings).
-D5NAME = $(if $(filter 0,$(COUNT)),d5_perf,d5_diag)
+# D5CC=1 (with COUNT=0): the compiler-flag comparison build d5_cc.exe (RGB555, settings 0 and 3).
+D5NAME = $(if $(D5CC),d5_cc,$(if $(filter 0,$(COUNT)),d5_perf,d5_diag))
+D5DEF  = $(if $(D5CC),-DD5_CC)
 d5-bench-w32: watcom
 	test "$(JPEG)" = turbo-mmx
-	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWBENCH) $(JPEG_DEF) -fo=$(B)/ow/sw_d5_bench.obj tests/sw_d5_bench.c
+	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 $(OWBENCH) $(JPEG_DEF) $(D5DEF) -fo=$(B)/ow/sw_d5_bench.obj tests/sw_d5_bench.c
 	cd $(B)/ow && wlink option quiet system nt option verbose option map=$(D5NAME).map name $(D5NAME).exe \
 	    file { $(addsuffix .obj,$(OWLIB)) testalloc.obj sha256.obj sw_d5_bench.obj $(OWTPOBJ) }
 
 d5-bench-owl: owlinux
 	test "$(JPEG)" = turbo-mmx
 	test -n "$(D3BENCH)"
-	INCLUDE=$(WATCOM)/lh wcc386 $(OWLX) $(JPEG_DEF) -fo=$(B)/owl/sw_d5_bench.obj tests/sw_d5_bench.c
+	INCLUDE=$(WATCOM)/lh wcc386 $(OWLX) $(JPEG_DEF) $(D5DEF) -fo=$(B)/owl/sw_d5_bench.obj tests/sw_d5_bench.c
 	cd $(B)/owl && wlink option quiet system linux name sw_d5_bench file { $(addsuffix .obj,$(OWLIB) testalloc sha256 sw_d5_bench) $(OWTPOBJ) }
 	$(B)/owl/sw_d5_bench $(D3BENCH) $(B)/owl/d5bench.txt
 
