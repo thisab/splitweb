@@ -264,6 +264,9 @@ int sw_session_init(sw_session *s, const sw_allocator *mem, const sw_session_par
         return SW_E_PARAM;
     s->lru_head = s->lru_tail = SW_NIL;
     s->paint_head = s->paint_tail = s->report_at = SW_NIL;
+    s->l1_soft_cap = 0xFFFFFFFFUL;
+    s->l1_soft_gen = 0;
+    s->l1_trim_pending = 0;
     sw_mem_init(&s->mem, mem, p->mem_limit, p->mem_granule, p->mem_overhead);
     sw_mem_allocator(&s->mem, &s->alloc);
     if (p->store && p->palette_rgb) {

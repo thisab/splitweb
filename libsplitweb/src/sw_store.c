@@ -26,6 +26,7 @@
 #define SF_Q_NOMEM   0x0020   /* DECODE_NO_MEMORY queued */
 #define SF_NOMEM_SENT 0x0040  /* nomem_rev is meaningful */
 #define SF_LISTED    0x0080   /* on the paint list */
+#define SF_SOFTFAIL  0x0100   /* soft-limit / pressure refusal: eligible on soft recovery */
 
 static sw_u16 slot(const sw_session *s, const sw_image *im)
 {
@@ -59,6 +60,16 @@ static int fits(const sw_session *s, sw_wide need)
 {
     sw_wide t = add_w(add_w(s->image_used, sw_wide_from(s->l1_used)), need);
     return sw_wide_cmp(t, sw_wide_from(s->prm.image_budget)) <= 0;
+}
+
+/* U + L + need <= A  AND  L + need <= l1_soft_cap */
+static int fits_l1(const sw_session *s, sw_wide need)
+{
+    sw_wide lnew;
+    if (!fits(s, need))
+        return 0;
+    lnew = add_w(sw_wide_from(s->l1_used), need);
+    return sw_wide_cmp(lnew, sw_wide_from(s->l1_soft_cap)) <= 0;
 }
 
 static int store_on(const sw_session *s)
@@ -127,6 +138,57 @@ static int evict_for(sw_session *s, sw_wide need)
         s->stats.evictions++;
     }
     return fits(s, need);
+}
+
+/* Same for L1 decodes: enforces L <= min(l1_soft_cap, A - U). */
+static int evict_for_l1(sw_session *s, sw_wide need)
+{
+    while (!fits_l1(s, need) && s->lru_tail != SW_NIL) {
+        sw_store_drop(s, &s->images[s->lru_tail]);
+        s->stats.evictions++;
+    }
+    return fits_l1(s, need);
+}
+
+static sw_u32 trim_l1_now(sw_session *s, sw_u32 target_l1)
+{
+    sw_u32 n = 0;
+    while (s->l1_used > target_l1 && s->lru_tail != SW_NIL) {
+        sw_store_drop(s, &s->images[s->lru_tail]);
+        s->stats.evictions++;
+        s->stats.soft_evictions++;
+        n++;
+    }
+    return n;
+}
+
+void sw_store_set_l1_cap(sw_session *s, sw_u32 cap)
+{
+    sw_u32 prev;
+    if (!s || !store_on(s))
+        return;
+    prev = s->l1_soft_cap;
+    s->l1_soft_cap = cap;
+    if (cap > prev)
+        s->l1_soft_gen++;
+    if (s->l1_used > s->l1_soft_cap) {
+        if (s->painting)
+            s->l1_trim_pending = 1;
+        else
+            trim_l1_now(s, s->l1_soft_cap);
+    }
+}
+
+sw_u32 sw_store_trim_l1(sw_session *s, sw_u32 target_l1)
+{
+    if (!s || !store_on(s))
+        return 0;
+    if (s->painting) {
+        if (s->l1_used > target_l1)
+            s->l1_trim_pending = 1;
+        return 0;
+    }
+    return trim_l1_now(s, target_l1);
 }
 
 /* Registration (T1): room for a new encoded form of cost need. */
@@ -252,10 +314,18 @@ static sw_u8 *st_row(void *user, sw_u16 y)
 }
 
 /* Memory failure (T7): the stamps of the retry rule, and DECODE_NO_MEMORY
- * once per image per painted revision (10.5). */
-static void mem_failed(sw_session *s, sw_image *im)
+ * once per image per painted revision (10.5). soft != 0 marks a temporary
+ * soft-limit / pressure refusal eligible for retry upon soft-cap recovery. */
+static void mem_failed_ex(sw_session *s, sw_image *im, int soft)
 {
     im->sflags |= SF_MEMFAIL;
+    if (soft) {
+        im->sflags |= SF_SOFTFAIL;
+        im->mf_soft_gen = s->l1_soft_gen;
+        s->stats.soft_refusals++;
+    } else {
+        im->sflags &= (sw_u16)~SF_SOFTFAIL;
+    }
     im->mf_released = s->released;
     im->mf_docs = s->docs_ended;
     s->stats.memfail++;
@@ -266,24 +336,36 @@ static void mem_failed(sw_session *s, sw_image *im)
     }
 }
 
+static void mem_failed(sw_session *s, sw_image *im)
+{
+    mem_failed_ex(s, im, 0);
+}
+
 /* Data failure (T6): sticky FAILED, DECODE_FAILED once. */
 static void data_failed(sw_session *s, sw_image *im, sw_u8 reason)
 {
     im->status = SW_IS_FAILED;
     im->fail_reason = reason;
-    im->sflags &= (sw_u16)~SF_MEMFAIL;
+    im->sflags &= (sw_u16)~(SF_MEMFAIL | SF_SOFTFAIL);
     im->sflags |= SF_Q_FAILED;
     s->stats.failed++;
 }
 
-/* The retry rule (IMAGES.md 4.8). */
+/* The retry rule (IMAGES.md 4.8, extended for D5.2 soft-budget recovery without
+ * fabricating released-byte counts). */
 static int may_retry(const sw_session *s, const sw_image *im)
 {
+    sw_wide dc = dcost(im);
     sw_wide grown;
     if (s->docs_ended != im->mf_docs)
         return 1;
     grown = sub_w(s->released, im->mf_released);
-    return sw_wide_cmp(grown, dcost(im)) >= 0;
+    if (sw_wide_cmp(grown, dc) >= 0)
+        return 1;
+    if ((im->sflags & SF_SOFTFAIL) && s->l1_soft_gen != im->mf_soft_gen
+        && sw_wide_cmp(sw_wide_from(s->l1_soft_cap), dc) >= 0)
+        return 1;
+    return 0;
 }
 
 /* Step 3 for one image: fit, copy, decode (IMAGES.md 5; plan 4.4). */
@@ -308,13 +390,18 @@ static void decode_one(sw_session *s, sw_image *im)
         data_failed(s, im, SW_DR_NONE);
         return;
     }
-    /* 3b: cannot fit even with every copy discarded */
+    /* 3b: hard budget exhaustion: cannot fit even with every copy discarded */
     if (sw_wide_cmp(add_w(s->image_used, dc), sw_wide_from(s->prm.image_budget)) > 0) {
         mem_failed(s, im);
         return;
     }
+    /* 3b2: temporary soft-limit refusal (D5.2): exceeds current adaptive L1 ceiling */
+    if (sw_wide_cmp(dc, sw_wide_from(s->l1_soft_cap)) > 0) {
+        mem_failed_ex(s, im, 1);
+        return;
+    }
     /* 3c: evict unpinned copies; only pins left in the way: pin-blocked */
-    if (!evict_for(s, dc)) {
+    if (!evict_for_l1(s, dc)) {
         im->sflags |= SF_BLOCKED;
         s->stats.pressure++;
         return;
@@ -327,7 +414,7 @@ static void decode_one(sw_session *s, sw_image *im)
     im->copy = s->prm.copy.create(s->prm.copy.user, &s->alloc, &info);
     if (!im->copy) {
         s->l1_used -= dc.lo;
-        mem_failed(s, im);
+        mem_failed_ex(s, im, s->l1_soft_cap < s->prm.image_budget);
         return;
     }
     /* 3e: decode into the copy's rows, with a workspace capped at W_max */
@@ -374,7 +461,7 @@ static void decode_one(sw_session *s, sw_image *im)
         s->stats.simd_calls += res.simd_calls;
     }
     if (res.status == SW_DEC_OK) {
-        im->sflags &= (sw_u16)~SF_MEMFAIL;
+        im->sflags &= (sw_u16)~(SF_MEMFAIL | SF_SOFTFAIL);
         pin(s, im);                        /* not on the LRU list yet */
         return;
     }
@@ -461,6 +548,11 @@ void sw_paint_end(sw_session *s)
     s->painting = 0;
     s->prepared = 0;
     s->report_at = s->paint_head;
+    /* complete any L1 trim deferred while pins were held (D5.2) */
+    if (s->l1_trim_pending) {
+        s->l1_trim_pending = 0;
+        trim_l1_now(s, s->l1_soft_cap);
+    }
 }
 
 int sw_paint_report(sw_session *s, sw_response *out)
@@ -514,7 +606,7 @@ int sw_store_check(const sw_session *s)
         }
         if ((im->sflags & (SF_PINNED | SF_WANTED | SF_BLOCKED)) && !s->painting)
             return 4;
-        if (im->status == SW_IS_FAILED && (im->copy || (im->sflags & SF_MEMFAIL)))
+        if (im->status == SW_IS_FAILED && (im->copy || (im->sflags & (SF_MEMFAIL | SF_SOFTFAIL))))
             return 6;
     }
     if (sw_wide_cmp(u, s->image_used) != 0 || l != s->l1_used)

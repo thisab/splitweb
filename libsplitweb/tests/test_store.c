@@ -2404,11 +2404,115 @@ static void test_jpeg_opts_store(void)
         free(ref[opts]);
 }
 
+/* D5.2: adaptive local L1 soft ceiling, deferred trimming at paint boundaries,
+   retry eligibility on soft-budget recovery without fabricating s->released,
+   L2 independence and RAW-only behaviour. */
+static void test_l1_soft_cap(void)
+{
+    env e;
+    pres r;
+    static const sw_u32 ids3[] = { 1, 2, 3 };
+    static const sw_u32 ids4[] = { 1, 2, 3, 4 };
+    sw_u32 dc1, ev0;
+    sw_wide rel0;
+    sw_draw dr;
+    sw_response rp;
+
+    /* 1. Immediate trim outside paint, deferred trim during paint (never evicts pins),
+          soft refusal + retry on soft-cap recovery without fabricating s->released. */
+    env_params(&e, SW_PF_RGB888, 100000, 0, 0);
+    env_start(&e);
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    add_img(&e, 2, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    add_img(&e, 3, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    put_doc(&e, ids3, 3);
+    feed(&e);
+    dc1 = dc(&e, 1);
+    paint(&e, 0, 3 * YSTEP, &r);
+    CHECK(PIX(&r, 1) && PIX(&r, 2) && PIX(&r, 3) && e.s.l1_used == 3 * dc1,
+          "soft cap: all 3 copies resident initially");
+
+    /* Trim outside paint down to 1 copy */
+    sw_store_set_l1_cap(&e.s, dc1);
+    CHECK(e.s.l1_used == dc1 && e.s.stats.soft_evictions == 2,
+          "soft cap: immediate LRU trim outside paint leaves 1 copy");
+    inv(&e, "soft_trim_outside");
+
+    /* Deferred trim during active paint: pinned image must NOT be evicted until sw_paint_end */
+    CHECK(sw_paint_begin(&e.s) == SW_OK, "soft cap: begin paint for deferred trim");
+    sw_paint_want(&e.s, 3);
+    sw_paint_prepare(&e.s);
+    sw_paint_get(&e.s, 3, &dr);
+    CHECK(dr.kind == SW_DRAW_PIXELS && e.s.l1_used == dc1, "soft cap: image 3 pinned");
+    sw_store_set_l1_cap(&e.s, 0);
+    CHECK(e.s.l1_used == dc1 && e.s.l1_trim_pending == 1,
+          "soft cap: trim deferred while image 3 is pinned");
+    sw_paint_end(&e.s);
+    while (sw_paint_report(&e.s, &rp))
+        ;
+    CHECK(e.s.l1_used == 0 && e.s.l1_trim_pending == 0 && e.s.stats.soft_evictions == 3,
+          "soft cap: deferred trim completes at sw_paint_end");
+    inv(&e, "soft_trim_deferred");
+
+    /* Temporary soft-limit refusal at L_soft = 0: DECODE_NO_MEMORY once, no continuous retry */
+    rel0 = e.s.released;
+    paint(&e, 0, YSTEP, &r);
+    CHECK(PH(&r, 1, SW_PH_CACHE_FULL) && e.s.stats.soft_refusals == 1
+          && reports(&r, SW_ERR_DECODE_NO_MEMORY, 1) == 1 && r.decodes == 0,
+          "soft cap: L_soft=0 produces soft refusal and DECODE_NO_MEMORY once");
+    paint(&e, 0, YSTEP, &r);
+    CHECK(PH(&r, 1, SW_PH_CACHE_FULL) && r.decodes == 0 && r.nrep == 0
+          && e.s.stats.skipped == 1,
+          "soft cap: no continuous retry and no duplicate report while L_soft unchanged");
+
+    /* Raising L_soft below dc1 does not trigger futile decode */
+    sw_store_set_l1_cap(&e.s, dc1 - 1);
+    paint(&e, 0, YSTEP, &r);
+    CHECK(PH(&r, 1, SW_PH_CACHE_FULL) && r.decodes == 0 && e.s.stats.skipped == 2,
+          "soft cap: partial recovery below dc does not retry");
+
+    /* Raising L_soft >= dc1 makes soft-refused image eligible EVEN WITH ZERO released growth */
+    CHECK(sw_wide_cmp(e.s.released, rel0) == 0, "soft cap: s->released was not fabricated");
+    sw_store_set_l1_cap(&e.s, dc1);
+    paint(&e, 0, YSTEP, &r);
+    CHECK(PIX(&r, 1) && r.decodes == 1 && e.s.l1_used == dc1,
+          "soft cap: retry succeeds on soft-budget recovery without released bytes");
+
+    /* Pinning constraint under L_soft = dc1: image 1 pinned, image 2 pin-blocked (not memfail) */
+    ev0 = e.s.stats.memfail;
+    paint(&e, 0, 2 * YSTEP, &r);
+    CHECK(PIX(&r, 1) && PH(&r, 2, SW_PH_CACHE_FULL) && e.s.stats.pressure == 1
+          && e.s.stats.memfail == ev0 && r.nrep == 0,
+          "soft cap: pinned image 1 blocks image 2 without DECODE_NO_MEMORY");
+
+    /* Changes in U (new L2 registration) must NOT reset L_soft and must succeed within A */
+    sw_store_set_l1_cap(&e.s, 0);
+    CHECK(e.s.l1_used == 0 && e.s.l1_soft_cap == 0, "soft cap: trimmed to 0");
+    add_img(&e, 4, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    put_doc(&e, ids4, 4);
+    feed(&e);
+    CHECK(img(&e, 4) != 0 && img(&e, 4)->state == SW_IMG_LIVE && e.s.l1_soft_cap == 0,
+          "soft cap: L2 registration succeeds at L_soft=0 and does not reset L_soft");
+    env_close(&e, 0, "soft cap: clean release");
+
+    /* 2. RAW-only workload: L_soft = 0 leaves RAW drawing intact (L = 0) */
+    env_params(&e, SW_PF_RGB888, 100000, 0, 0);
+    env_start(&e);
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    put_doc(&e, ids3, 1);
+    feed(&e);
+    sw_store_set_l1_cap(&e.s, 0);
+    paint(&e, 0, YSTEP, &r);
+    CHECK(PIX(&r, 1) && e.s.l1_used == 0, "soft cap: RAW draws directly even with L_soft=0");
+    env_close(&e, 0, "soft cap: RAW clean release");
+}
+
 void test_store(codec_check_fn check)
 {
     chk = check;
     test_params();
     test_jpeg_opts_store();
+    test_l1_soft_cap();
     test_register_evict();
     test_release_points();
     test_collect();

@@ -1289,6 +1289,7 @@ typedef struct sw_image {
     void *copy;               /* the decoded copy (L1), or NULL */
     sw_wide mf_released;      /* released-bytes counter at the memory failure */
     sw_u32 mf_docs;           /* ended-documents counter at the memory failure */
+    sw_u32 mf_soft_gen;       /* l1_soft_gen at a soft-limit memory failure (D5.2) */
     sw_u32 nomem_rev;         /* revision of the last DECODE_NO_MEMORY */
     sw_u16 lru_prev, lru_next;/* least-recently-used list (slot indices) */
     sw_u16 paint_next;        /* paint list (slot index) */
@@ -1522,6 +1523,8 @@ typedef struct sw_store_stats {
     sw_u32 simd_decodes;      /* decodes in which MMX routines ran (D4) */
     sw_u32 simd_calls;        /* calls into the MMX routines, all decodes */
     sw_u32 last_simd_calls;   /* calls into the MMX routines in the latest decode */
+    sw_u32 soft_refusals;     /* temporary L1 soft-limit refusals (D5.2) */
+    sw_u32 soft_evictions;    /* unpinned copies evicted by soft-cap trim (D5.2) */
 } sw_store_stats;
 
 typedef struct sw_session {
@@ -1554,6 +1557,9 @@ typedef struct sw_session {
     sw_wide after_stop;
     /* image store (C2e, D-134) */
     sw_u32 l1_used;           /* L: decoded_cost of the resident copies */
+    sw_u32 l1_soft_cap;       /* adaptive local L1 soft ceiling (0xFFFFFFFFUL = unconstrained) */
+    sw_u32 l1_soft_gen;       /* increments when l1_soft_cap increases (soft-refusal retry) */
+    sw_u8 l1_trim_pending;    /* deferred L1 trim requested during an active paint */
     sw_wide released;         /* cost released by frees and evictions */
     sw_u32 docs_ended;        /* END_DOCUMENT count (retry rule) */
     sw_u16 lru_head, lru_tail;      /* most recent first; SW_NIL when empty */
@@ -1585,6 +1591,18 @@ void sw_session_release(sw_session *s);
 const sw_doc *sw_session_document(const sw_session *s);
 /* A live image, or NULL (not registered, refused or freed). */
 const sw_image *sw_session_image(const sw_session *s, sw_u32 image_id);
+
+/* Adaptive local L1 decoded-cache ceiling (D5.2 Strategy E): client-local,
+ * never alters negotiated LIMITS or L2 (U). Enforces L <= min(cap, A - U).
+ * Outside a paint, evicts unpinned LRU copies down to cap immediately; during
+ * a paint, defers trimming safely to sw_paint_end(). Raising cap increments
+ * l1_soft_gen so soft-refused images become eligible for retry without
+ * fabricating released-byte counts. */
+void sw_store_set_l1_cap(sw_session *s, sw_u32 cap);
+/* Evicts unpinned LRU copies until s->l1_used <= target_l1 (returns copies
+ * evicted). During a paint, marks a deferred trim for sw_paint_end() and
+ * returns 0 without touching pinned images. */
+sw_u32 sw_store_trim_l1(sw_session *s, sw_u32 target_l1);
 
 /* Painting with the image store (C2e, IMAGES.md 5, D-134). One paint:
  *   sw_paint_begin;
