@@ -183,6 +183,7 @@ def main():
     ap.add_argument("--formats", default="rgb555,pal8")
     ap.add_argument("--profiles", default="ram16,ram32,ram64")
     ap.add_argument("--save-crops", default=None, metavar="DIR")
+    ap.add_argument("--first-index", type=int, default=1, help="number of the first URL (file name)")
     ap.add_argument("--max-crops", type=int, default=40, help="crops saved per page")
     ap.add_argument("--fixtures", action="store_true",
                     help="serve server/tests/pages on 127.0.0.1 and list its address")
@@ -205,7 +206,7 @@ def main():
     fonts = Fonts()
     b = Browser(Policy(origins), a.width, a.height)
     try:
-        for i, url in enumerate(a.urls, 1):
+        for i, url in enumerate(a.urls, a.first_index):
             if base and url.startswith("fixture:"):
                 url = base + url[len("fixture:"):]
             try:
