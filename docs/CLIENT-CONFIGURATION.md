@@ -27,8 +27,9 @@ Command-line switches (`client-win32/src/main.c`):
   `DecodeReserveKiB`, `MaxEncodedKiB`, `MaxDecodedKiB`, and `Codecs` alter the image budget,
   `LIMITS`, or `IMAGE_DEFLATE` / `IMAGE_JPEG` feature bits sent in `HELLO` when a new session opens.
 - **Local-only runtime behaviour:** `[images] JpegIdct`, `JpegUpsampling`, `JpegMmx`,
-  `[downloads] autoclose`, and `[network]` endpoint settings do not change `HELLO` pixel-format or
-  `LIMITS` values (note: `[network]` changes close the active session and reconnect to the new server).
+  `Pal8Map`, `[downloads] autoclose`, and `[network]` endpoint settings do not change `HELLO`
+  pixel-format or `LIMITS` values (note: `[network]` changes close the active session and
+  reconnect to the new server).
 
 ## 3. `[network]` options
 
@@ -224,6 +225,21 @@ invalid values, and fall back predictably to their defaults (`s2` + `auto`). The
   and ~0–1.2 KiB higher workspace alignment (`ALIGN_SIZE=32`).
 - **Restart required:** New session required.
 - **Intended role:** Diagnostics, benchmarking, and safe scalar fallback.
+
+### `[images] Pal8Map`
+- **Type:** Token string (case-insensitive, trimmed).
+- **Accepted values & syntax:**
+  - Automatic (`SW_PAL8_MAP_AUTO`): empty, `auto`, `default`
+  - Eager 32 KiB inverse-colormap LUT (`SW_PAL8_MAP_COMPLETE`): `complete`
+  - Lazy 36 KiB per-colour cache (`SW_PAL8_MAP_LAZY`): `lazy`
+- **Default / omitted:** `auto` (`SW_PAL8_MAP_AUTO`).
+- **Valid range & clamping:** Tokens longer than 23 bytes or unrecognised strings are rejected as invalid.
+- **Invalid-value behaviour:** Logs `"images: [images] Pal8Map \"...\" invalid; using default (auto)"` and selects `auto`.
+- **Runtime effect:** Sets `sw_session_params.pal8_mode` for `PAL8` JPEG sessions (no effect on `RGB555` or non-JPEG decodes). `auto` uses the `0 B` build-time static LUT if the display palette matches `sw_pal8_standin_rgb` byte-for-byte, or else allocates `32,768 B` (`32 KiB`) and populates all 32,768 RGB555→PAL8 entries eagerly on first JPEG decode via the box-pruned inverse-colormap builder (`sw_pal8_inverse_fill`). `complete` behaves identically to `auto`. `lazy` allocates `36,864 B` (`32 KiB` LUT + `4 KiB` bitset) and fills unseen entries on demand via linear `sw_pal8_nearest` scan.
+- **Interactions:** `caps_meta_bytes` always reserves `36,864 B` (charged) when `PAL8` + JPEG is active so switching between `auto`/`complete` and `lazy` stays within `sw_mem.limit`. Only affects JPEG→PAL8 row conversion; `DEFLATE`/`RAW` and lossless UI rendering are untouched.
+- **Performance / memory / compatibility / visual quality:** Identical output (exact `PROTOCOL.md` §4.7 nearest-colour mapping, `0` visual difference). `auto`/`complete` uses `4 KiB` less persistent heap (`32,768 B` vs `36,864 B`), eliminates cold-image nearest-colour stalls, and enables the branchless warm conversion path; `lazy` is preserved for diagnostics and before/after benchmarking. Works on all 486DX+ CPUs (scalar integer, no MMX required).
+- **Restart required:** New session required.
+- **Intended role:** Diagnostics and experimental comparison (`auto` recommended for normal operation).
 
 ## 6. `[downloads]` and `[fixtures]` sections
 

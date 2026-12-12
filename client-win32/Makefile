@@ -49,7 +49,7 @@ CODEC   = -dNO_GZIP -dZ_SOLO -dz_off_t=long -I$(TP)/zlib $(JPEG_INC) $(JPEG_DEF)
 PYTHON ?= python3
 SW_SERVER ?= 127.0.0.1
 SW_REPLAY_PORT ?= 8096
-LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_inflate \
+LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_pal8_inverse sw_inflate \
           sw_jpeg sw_jmem sw_store sw_jsimd sw_cpu
 APPSRC  = main doc view draw test perf net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
           imgmem caps prepass memctrl memadv
@@ -67,7 +67,7 @@ all: $(B)/SPLITWEB.EXE
 
 $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/uitext.h src/pal.h src/palcore.h \
                    src/imgmem.h src/caps.h src/prepass.h src/memctrl.h src/memadv.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
-                   $(LIBDIR)/include/splitweb.h $(LIBDIR)/src/sw_codec.h $(CODEC_INPUTS) Makefile
+                   $(LIBDIR)/include/splitweb.h $(LIBDIR)/src/sw_codec.h $(LIBDIR)/src/sw_pal8_inverse.h $(CODEC_INPUTS) Makefile
 	mkdir -p $(B)/obj
 	for f in $(CODECSRC); do \
 	    $(OWINC) wcc386 $(TPFL) -fo=$(B)/obj/$$(basename $$f .c).obj $$f || exit 1; \

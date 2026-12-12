@@ -341,27 +341,34 @@ static int session_new(sw_u16 viewport_width)
         /* JPEG decoder settings (D4, D5/D5.1): default is s2 (accurate integer IDCT,
            non-fancy/merged upsampling) with automatic MMX dispatch (scalar fallback).
            Invalid INI values fall back predictably to their defaults with a log note. */
-        char idct_s[32], up_s[32], mmx_s[32];
-        int idct_ok = 1, up_ok = 1, mmx_ok = 1;
-        sw_u8 idct_opt, up_opt, simd_opt;
+        char idct_s[32], up_s[32], mmx_s[32], pal8_s[32];
+        int idct_ok = 1, up_ok = 1, mmx_ok = 1, pal8_ok = 1;
+        sw_u8 idct_opt, up_opt, simd_opt, pal8_opt;
         unsigned simd = sw_simd_caps();
         GetPrivateProfileStringA("images", "JpegIdct", "", idct_s, sizeof(idct_s), G.ini);
         GetPrivateProfileStringA("images", "JpegUpsampling", "", up_s, sizeof(up_s), G.ini);
         GetPrivateProfileStringA("images", "JpegMmx", "", mmx_s, sizeof(mmx_s), G.ini);
+        GetPrivateProfileStringA("images", "Pal8Map", "", pal8_s, sizeof(pal8_s), G.ini);
         idct_opt = caps_parse_jpeg_idct(idct_s, &idct_ok);
         up_opt = caps_parse_jpeg_upsampling(up_s, &up_ok);
         simd_opt = caps_parse_jpeg_mmx(mmx_s, &mmx_ok);
+        pal8_opt = caps_parse_pal8_map(pal8_s, &pal8_ok);
         if (!idct_ok)
             log_line("images: [images] JpegIdct \"%s\" invalid; using default (accurate)", idct_s);
         if (!up_ok)
             log_line("images: [images] JpegUpsampling \"%s\" invalid; using default (merged)", up_s);
         if (!mmx_ok)
             log_line("images: [images] JpegMmx \"%s\" invalid; using default (auto)", mmx_s);
+        if (!pal8_ok)
+            log_line("images: [images] Pal8Map \"%s\" invalid; using default (auto)", pal8_s);
         p.jpeg_opts = (sw_u8)(idct_opt | up_opt);
         p.simd = simd_opt;
-        log_line("images: JPEG options: idct=%s upsampling=%s (jpeg_opts=%u)",
+        p.pal8_mode = pal8_opt;
+        log_line("images: JPEG options: idct=%s upsampling=%s pal8_map=%s (jpeg_opts=%u)",
                  (p.jpeg_opts & SW_JPEG_FAST_IDCT) ? "fast" : "accurate",
                  (p.jpeg_opts & SW_JPEG_NO_FANCY) ? "merged" : "fancy",
+                 pal8_opt == SW_PAL8_MAP_LAZY ? "lazy"
+                 : (pal8_opt == SW_PAL8_MAP_COMPLETE ? "complete" : "auto"),
                  (unsigned)p.jpeg_opts);
         if (simd & SW_SIMD_CAP_BUILD) {
             int on = (simd_opt == SW_SIMD_AUTO);

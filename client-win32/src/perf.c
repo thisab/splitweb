@@ -29,7 +29,7 @@ typedef struct { unsigned long n, us, max_us; } perf_acc;
 
 typedef struct {
     unsigned long session, image_id;
-    unsigned width, height, format, codec, ok;
+    unsigned width, height, format, codec, ok, pal8_kind;
     unsigned long total_us, copy_us, lut_us, codec_us, setup_us, scan_us, conv_us;
     unsigned long scan_max_us, conv_max_us;
     unsigned scan_max_y, conv_max_y;
@@ -318,6 +318,7 @@ void perf_decode_phase_done(void *user, const sw_image_info *info, const sw_deco
         r->format = P.dec_cur.format;
         r->codec = P.dec_cur.codec;
         r->ok = ph->ok;
+        r->pal8_kind = ph->pal8_kind;
         r->total_us = us;
         r->copy_us = clock_ticks_to_us(ph->t_copy);
         r->lut_us = clock_ticks_to_us(ph->t_lut);
@@ -497,9 +498,9 @@ void perf_report(const char *label)
     line_acc("scroll ScrollWindowEx", &P.scroll_swex);
     for (k = 0; k < P.dec_log_n; k++) {
         const perf_dec_rec *r = &P.dec_log[k];
-        log_line("perf-dec: s=%lu id=%lu %ux%u f=%u c=%u ok=%u total=%lu copy=%lu lut=%lu codec=%lu "
+        log_line("perf-dec: s=%lu id=%lu %ux%u f=%u c=%u ok=%u pk=%u total=%lu copy=%lu lut=%lu codec=%lu "
                  "setup=%lu scan=%lu conv=%lu smax=%lu@%u cmax=%lu@%u pal_new=%lu mmx=%lu clk=%lu",
-                 r->session, r->image_id, r->width, r->height, r->format, r->codec, r->ok,
+                 r->session, r->image_id, r->width, r->height, r->format, r->codec, r->ok, r->pal8_kind,
                  r->total_us, r->copy_us, r->lut_us, r->codec_us, r->setup_us, r->scan_us,
                  r->conv_us, r->scan_max_us, r->scan_max_y, r->conv_max_us, r->conv_max_y,
                  r->pal8_new, r->simd_calls, r->clock_calls);

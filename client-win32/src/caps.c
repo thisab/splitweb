@@ -337,6 +337,27 @@ sw_u8 caps_parse_jpeg_mmx(const char *s, int *valid)
     return SW_SIMD_AUTO;
 }
 
+sw_u8 caps_parse_pal8_map(const char *s, int *valid)
+{
+    char t[24];
+    if (valid)
+        *valid = 1;
+    if (!norm_tok(s, t, sizeof(t))) {
+        if (valid)
+            *valid = 0;
+        return SW_PAL8_MAP_AUTO;
+    }
+    if (t[0] == 0 || tok_eq(t, "auto") || tok_eq(t, "default"))
+        return SW_PAL8_MAP_AUTO;
+    if (tok_eq(t, "lazy"))
+        return SW_PAL8_MAP_LAZY;
+    if (tok_eq(t, "complete"))
+        return SW_PAL8_MAP_COMPLETE;
+    if (valid)
+        *valid = 0;
+    return SW_PAL8_MAP_AUTO;
+}
+
 /* LIMITS (5.6, 10.5) of a session with this profile and budget. The document
    budget is in cost units: what the profile's byte cap holds at about 1.25
    bytes per unit (as in 2.5b). */

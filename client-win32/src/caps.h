@@ -58,6 +58,9 @@ int caps_codecs_setting(const char *read_a, const char *read_b);
 sw_u8 caps_parse_jpeg_idct(const char *s, int *valid);
 sw_u8 caps_parse_jpeg_upsampling(const char *s, int *valid);
 sw_u8 caps_parse_jpeg_mmx(const char *s, int *valid);
+/* PAL8 inverse-colormap mode ([images] Pal8Map; D5.4): "" / "auto" -> SW_PAL8_MAP_AUTO,
+   "lazy" -> SW_PAL8_MAP_LAZY, "complete" -> SW_PAL8_MAP_COMPLETE. Invalid falls back to auto (*valid = 0). */
+sw_u8 caps_parse_pal8_map(const char *s, int *valid);
 
 typedef struct caps_budget {
     /* inputs, as used */

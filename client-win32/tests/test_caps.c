@@ -1004,7 +1004,7 @@ static void test_pressure(int jpeg)
     static sw_u8 rgb[768];
     unsigned long nomem = 0, overflow = 0, other = 0, k1 = 2000, k, k3, per_rec, nsmall, i;
     sw_u32 limit0, meta, small_cost, big_cost, room, frame, d_shown, d_building, u_ch = 0, l_ch = 0,
-           u_cost = 0, l_cost = 0, cats, copies = 0, wanted = 0, drawn = 0, blocked = 0, j, map;
+           u_cost = 0, l_cost = 0, cats, copies = 0, wanted = 0, drawn = 0, blocked = 0, j, map_res, map;
     int ev;
     if (!s)
         exit(3);
@@ -1031,8 +1031,8 @@ static void test_pressure(int jpeg)
     fail_at = 0;
     CHECK(sw_session_init(s, &A, &p) == SW_OK, "pressure: session");
     meta = s->mem.live;
-    map = jpeg ? sw_mem_charge(&s->mem, SW_PAL8_MAP_BYTES_LAZY) : 0;
-    CHECK(meta + map == caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image), jpeg) - CAPS_SLACK
+    map_res = jpeg ? sw_mem_charge(&s->mem, SW_PAL8_MAP_BYTES_LAZY) : 0;
+    CHECK(meta + map_res == caps_meta_bytes(pf->max_images, pf->max_message, (sw_u32)sizeof(sw_image), jpeg) - CAPS_SLACK
                       - sw_mem_charge(&s->mem, pf->max_message),
           "pressure: metadata = table + palette and reserve for PAL8 map");
     /* document 1: the images, up to A - R, and k1 records */
@@ -1103,9 +1103,9 @@ static void test_pressure(int jpeg)
     if (jpeg) {
         sw_draw dr;
         sw_paint_get(s, 1, &dr);
-        CHECK(dr.kind == SW_DRAW_PIXELS && s->pal8_map.kind == SW_PAL8_KIND_LAZY
-              && s->pal8_map.owned_bytes == SW_PAL8_MAP_BYTES_LAZY,
-              "pressure: JPEG decoded with a live charged PAL8 map");
+        CHECK(dr.kind == SW_DRAW_PIXELS && s->pal8_map.kind == SW_PAL8_KIND_COMPLETE
+              && s->pal8_map.owned_bytes == SW_PAL8_MAP_BYTES_COMPLETE,
+              "pressure: JPEG decoded with a live charged 32 KiB COMPLETE PAL8 map");
     }
     for (j = 1; j <= 1 + nsmall; j++) {
         sw_draw dr;
@@ -1128,6 +1128,7 @@ static void test_pressure(int jpeg)
             l_cost += im->decoded_size + 64;
         }
     }
+    map = (jpeg && s->pal8_map.owned_bytes) ? sw_mem_charge(&s->mem, s->pal8_map.owned_bytes) : 0;
     cats = meta + map + frame + d_shown + d_building + u_ch + l_ch;
     CHECK(s->mem.live == cats, "pressure: live = metadata + map + frame + documents + U + L");
     CHECK(drawn == copies && drawn >= 1 && drawn + blocked == wanted && s->stats.memfail == 0,
@@ -1301,10 +1302,10 @@ static void test_d2_pal8_accounting(void)
                       && s->pal8_map.owned == 0 && s->mem.live <= s->mem.limit,
                       "D2 2 MiB stand-in: static LUT, 0 B heap");
             } else if (mode == 1) {
-                CHECK(dr.kind == SW_DRAW_PIXELS && s->pal8_map.kind == SW_PAL8_KIND_LAZY
-                      && s->pal8_map.owned_bytes == SW_PAL8_MAP_BYTES_LAZY
+                CHECK(dr.kind == SW_DRAW_PIXELS && s->pal8_map.kind == SW_PAL8_KIND_COMPLETE
+                      && s->pal8_map.owned_bytes == SW_PAL8_MAP_BYTES_COMPLETE
                       && s->mem.live <= s->mem.limit && s->stats.ws_peak < 45000UL,
-                      "D2 2 MiB dynamic: persistent lazy within limit, no duplicate W table");
+                      "D2 2 MiB dynamic: persistent complete within limit, no duplicate W table");
             } else {
                 int reps = 0;
                 CHECK(dr.kind == SW_DRAW_PLACEHOLDER && dr.placeholder == SW_PH_CACHE_FULL
@@ -1327,7 +1328,7 @@ static void test_d2_pal8_accounting(void)
                 sw_paint_want(s, 1);
                 sw_paint_prepare(s);
                 sw_paint_get(s, 1, &dr);
-                CHECK(dr.kind == SW_DRAW_PIXELS && s->pal8_map.kind == SW_PAL8_KIND_LAZY,
+                CHECK(dr.kind == SW_DRAW_PIXELS && s->pal8_map.kind == SW_PAL8_KIND_COMPLETE,
                       "D2 2 MiB retry succeeds after map alloc failure");
             }
             sw_paint_end(s);
@@ -1394,6 +1395,16 @@ static void test_jpeg_settings(void)
     CHECK(caps_parse_jpeg_mmx(" scalar ", &ok) == SW_SIMD_OFF && ok == 1, "JpegMmx scalar");
     CHECK(caps_parse_jpeg_mmx("sse", &ok) == SW_SIMD_AUTO && ok == 0,
           "JpegMmx invalid -> fallback auto");
+
+    /* Pal8Map: default auto, lazy -> SW_PAL8_MAP_LAZY, complete -> SW_PAL8_MAP_COMPLETE, invalid -> auto */
+    CHECK(caps_parse_pal8_map(NULL, &ok) == SW_PAL8_MAP_AUTO && ok == 1, "Pal8Map NULL -> auto");
+    CHECK(caps_parse_pal8_map("", &ok) == SW_PAL8_MAP_AUTO && ok == 1, "Pal8Map empty -> auto");
+    CHECK(caps_parse_pal8_map("auto", &ok) == SW_PAL8_MAP_AUTO && ok == 1, "Pal8Map auto");
+    CHECK(caps_parse_pal8_map(" DEFAULT ", &ok) == SW_PAL8_MAP_AUTO && ok == 1, "Pal8Map default");
+    CHECK(caps_parse_pal8_map("LAZY", &ok) == SW_PAL8_MAP_LAZY && ok == 1, "Pal8Map LAZY -> lazy");
+    CHECK(caps_parse_pal8_map("complete", &ok) == SW_PAL8_MAP_COMPLETE && ok == 1, "Pal8Map complete");
+    CHECK(caps_parse_pal8_map("approx", &ok) == SW_PAL8_MAP_AUTO && ok == 0,
+          "Pal8Map invalid -> fallback auto");
 
     /* Combined default matches D5 recommendation s2 */
     idct = caps_parse_jpeg_idct("", NULL);
