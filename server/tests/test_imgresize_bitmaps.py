@@ -222,8 +222,29 @@ class Option(unittest.TestCase):
         the server cannot tell apart from a slow display stays availability-oriented."""
         got = {name: R.resolve_mode("auto", f) for name, f in (("pal8", E.PAL8), ("rgb555", E.RGB555),
                                                                 ("rgb565", E.RGB565), ("rgb888", E.RGB888))}
-        self.assertEqual(got, {"pal8": "availability", "rgb555": "availability", "rgb565": "balanced",
+        self.assertEqual(got, {"pal8": "balanced", "rgb555": "availability", "rgb565": "balanced",
                                "rgb888": "availability"})
+
+    def test_the_five_settings_are_distinct(self):
+        """One photograph, roomy limits and then tight ones: what each setting does."""
+        def out(mode, limits):
+            _, images, _, _, _ = run([(0, 0, photo(800, 600))], limits, mode=mode)
+            (im,) = images.values()
+            return None if im.candidate is None else im.candidate.width * im.candidate.height
+        roomy_px = {m: out(m, roomy()) for m in ("off", "availability", "balanced", "speed")}
+        self.assertEqual(roomy_px["off"], 480_000)
+        self.assertEqual(roomy_px["availability"], 480_000)          # nothing needs reducing
+        self.assertLessEqual(roomy_px["balanced"], 250_000)
+        self.assertLessEqual(roomy_px["speed"], 100_000)
+        self.assertGreater(roomy_px["balanced"], roomy_px["speed"])
+        tight = {m: out(m, roomy(**TIGHT)) for m in ("off", "availability", "balanced", "speed")}
+        self.assertIsNone(tight["off"])                              # TOO_LARGE
+        for m in ("availability", "balanced", "speed"):
+            self.assertIsNotNone(tight[m], m)
+        self.assertLess(tight["availability"], 480_000)
+        # auto is the mode its format resolves to
+        for fmt, mode in ((E.RGB565, "balanced"), (E.PAL8, "balanced"), (E.RGB555, "availability")):
+            self.assertEqual(R.resolve_mode("auto", fmt), mode)
 
 
 if __name__ == "__main__":

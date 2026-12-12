@@ -928,8 +928,8 @@ def add_common_args(ap):
     ap.add_argument("--image-resize", choices=R.SETTINGS, default="auto",
                     help="adaptive image resolution (D6.2): off; availability (reduce photographs only "
                          "so that an image can be shown at all); balanced or speed (also reduce them "
-                         "to bound decode and paint work; speed more); auto (default): balanced on a "
-                         "native 5-6-5 session (RGB565), availability otherwise. Needs IMAGE_STRETCH")
+                         "to bound decode and paint work; speed more); auto (default): balanced on "
+                         "PAL8 and RGB565 sessions, availability for RGB555 and RGB888. Needs IMAGE_STRETCH")
     ap.add_argument("--log-images", action="store_true",
                     help="log the record of every image of every document (forms, sizes, choice)")
 

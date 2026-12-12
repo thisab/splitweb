@@ -73,17 +73,18 @@ class Config:
 
 
 def resolve_mode(setting, fmt):
-    """The concrete mode of a session. `auto` uses only what the HELLO tells the server: RGB565
-    is offered only by a client that verified its display draws 5-6-5 sources exactly (D-159), so
-    stretching it is cheap and the balanced policy applies; every other format keeps the
-    availability policy, because PAL8 (an 8 bpp display, or a very small memory profile on any
-    display), RGB555 (native, fallback, 24 and 32 bpp) and RGB888 do not say how expensive a
-    stretched draw is. An explicit value applies to every session of the server."""
+    """The concrete mode of a session. `auto` uses only what the HELLO tells the server.
+    RGB565 is offered only by a client that verified its display draws 5-6-5 sources exactly
+    (D-159), and PAL8 is offered on an 8 bpp display (and on a memory profile of 2 MiB or less on
+    any display): a stretched draw is cheap on both where measured (P233, D6, D6.1, D6.2), so the
+    balanced policy applies. RGB555 (native, a 5-6-5 fallback, 24 and 32 bpp) and RGB888 do not
+    say how expensive a stretched draw is (240-340 ms against 20-25 ms for 960x640 on the P233),
+    so they keep the availability policy. An explicit value applies to every session."""
     if setting not in SETTINGS:
         raise ValueError(f"--image-resize {setting!r}")
     if setting != "auto":
         return setting
-    return "balanced" if fmt == E.RGB565 else "availability"
+    return "balanced" if fmt in (E.RGB565, E.PAL8) else "availability"
 
 
 # ------------------------------------------------------------------ geometry

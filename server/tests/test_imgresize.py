@@ -88,7 +88,9 @@ def stretched(a, red):
 class ModesTest(unittest.TestCase):
     def test_auto_uses_only_the_negotiated_format(self):
         self.assertEqual(R.resolve_mode("auto", E.RGB565), "balanced")
-        for fmt in (E.PAL8, E.RGB555, E.RGB888):
+        for fmt in (E.PAL8, E.RGB565):
+            self.assertEqual(R.resolve_mode("auto", fmt), "balanced")
+        for fmt in (E.RGB555, E.RGB888):
             self.assertEqual(R.resolve_mode("auto", fmt), "availability")
 
     def test_explicit_modes_apply_to_every_format(self):
@@ -194,6 +196,45 @@ class SsimTest(unittest.TestCase):
         for f in (1.5, 2.0, 4.0):
             red = np.asarray(R.reduce_image(im, f))
             self.assertAlmostEqual(R.ssim_y(a, red), ssim_reference(a, stretched(a, red)), places=4)
+
+    def test_bands_equal_the_reference_across_sizes_and_band_boundaries(self):
+        """Heights around the band (48 rows + 10 overlap) and window edges, narrow and wide
+        images, odd sizes, every ladder factor and several band heights: the banded value is the
+        float64 whole-image value to 1e-4 (float32 rounding: 3e-5 at worst, on 11-column images
+        with a x4 reduction), and the banding itself changes nothing (equal to the unbanded float32
+        value to 1e-6)."""
+        worst = split = 0.0
+        for h in (11, 12, 21, 47, 48, 49, 57, 58, 59, 96, 97, 106, 107, 144, 145, 200):
+            for w in (11, 12, 31, 64, 129):
+                im = photo(w, h, seed=h + w)
+                a = np.asarray(im)
+                for f in R.LADDER:
+                    red = R.reduce_image(im, f)
+                    ref = ssim_reference(a, stretched(a, red))
+                    for band in (48, 17):
+                        v = R.ssim_y(a, np.asarray(red), band=band)
+                        worst = max(worst, abs(v - ref))
+                        split = max(split, abs(v - R.ssim_y(a, np.asarray(red), band=10 ** 6)))
+        self.assertLess(worst, 1e-4)
+        self.assertLess(split, 1e-6)
+
+    def test_bands_edge_cases(self):
+        im = photo(64, 64)
+        a = np.asarray(im)
+        flat = np.full((60, 60, 3), 90, np.uint8)
+        self.assertAlmostEqual(R.ssim_y(flat, flat), 1.0, places=6)           # no variance
+        self.assertAlmostEqual(R.ssim_y(a[:10], a[:10]), 1.0)                 # smaller than the window: identical
+        self.assertEqual(R.ssim_y(a[:10], np.zeros((10, 64, 3), np.uint8)), 0.0)
+        black, white = np.zeros((40, 40, 3), np.uint8), np.full((40, 40, 3), 255, np.uint8)
+        self.assertLess(R.ssim_y(black, white), 0.01)
+        one = np.asarray(R.reduce_image(im, 4.0))
+        self.assertTrue(0.0 <= R.ssim_y(a, one) <= 1.0)
+
+    def test_sampling_applies_only_above_the_cap(self):
+        im = photo(200, 150, seed=9)
+        a = np.asarray(im)
+        red = np.asarray(R.reduce_image(im, 2.0))
+        self.assertEqual(R.ssim_y(a, red, max_px=10 ** 9), R.ssim_y(a, red, max_px=a.shape[0] * a.shape[1]))
 
     def test_fidelity_falls_with_the_reduction(self):
         im = photo(300, 210)
