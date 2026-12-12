@@ -346,6 +346,7 @@ static void decode_one(sw_session *s, sw_image *im)
     q.row_user = &rows;
     q.ws = &w;
     q.simd = s->prm.simd;
+    q.jpeg_opts = s->prm.jpeg_opts;
     if (info.format == SW_PF_PAL8) {
         q.palette = s->palette_rgb;
         q.palette_n = s->prm.palette;

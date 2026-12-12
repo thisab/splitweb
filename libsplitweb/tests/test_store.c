@@ -706,6 +706,14 @@ static void test_params(void)
     CHECK(env_start(&e) == SW_E_PARAM, "session: invalid SIMD mode");
     env_close(&e, 0, "session: invalid SIMD mode: nothing allocated");
     env_params(&e, SW_PF_RGB888, 100000, 0, 0);
+    e.sp.jpeg_opts = SW_JPEG_OPTS_ALL + 1;
+    CHECK(env_start(&e) == SW_E_PARAM, "session: invalid jpeg_opts (bit 2)");
+    env_close(&e, 0, "session: invalid jpeg_opts: nothing allocated");
+    env_params(&e, SW_PF_RGB888, 100000, 0, 0);
+    e.sp.jpeg_opts = 0xFF;
+    CHECK(env_start(&e) == SW_E_PARAM, "session: invalid jpeg_opts (0xFF)");
+    env_close(&e, 0, "session: invalid jpeg_opts 0xFF: nothing allocated");
+    env_params(&e, SW_PF_RGB888, 100000, 0, 0);
     e.sp.copy.row = 0;
     CHECK(env_start(&e) == SW_E_PARAM, "store: copy ops required");
     env_close(&e, 0, "store: copy ops required: nothing allocated");
@@ -2308,10 +2316,99 @@ void store_measure(void)
            us / (reps / 1000UL));
 }
 
+/* D5.1: session jpeg_opts propagation (s0..s3), exact scalar/MMX equivalence
+   through the image store, workspace bounds and malformed-input handling. */
+static void test_jpeg_opts_store(void)
+{
+    static const sw_u32 ids[] = { 1 };
+    sw_u8 *ref[4];
+    sw_u32 ref_sz[4];
+    unsigned opts, simd_i;
+    unsigned has_mmx = (sw_simd_caps() & (SW_SIMD_CAP_BUILD | SW_SIMD_CAP_MMX))
+                       == (SW_SIMD_CAP_BUILD | SW_SIMD_CAP_MMX);
+    const jpeg_case *bad = jcase("huffman_all_ones");
+    memset(ref, 0, sizeof(ref));
+    memset(ref_sz, 0, sizeof(ref_sz));
+    for (opts = 0; opts <= SW_JPEG_OPTS_ALL; opts++) {
+        for (simd_i = 0; simd_i < 2; simd_i++) {
+            env e;
+            sw_draw dr;
+            fcopy *fc;
+            env_params(&e, SW_PF_RGB555, 1000000, 0, 0);
+            e.sp.jpeg_opts = (sw_u8)opts;
+            e.sp.simd = (sw_u8)(simd_i ? SW_SIMD_AUTO : SW_SIMD_OFF);
+            CHECK(env_start(&e) == SW_OK, "store jpeg_opts: start");
+            add_jpeg(&e, 1, "j420_q50_64x48");
+            put_doc(&e, ids, 1);
+            feed(&e);
+            CHECK(sw_paint_begin(&e.s) == SW_OK, "store jpeg_opts: paint begin");
+            sw_paint_want(&e.s, 1);
+            sw_paint_prepare(&e.s);
+            sw_paint_get(&e.s, 1, &dr);
+            CHECK(dr.kind == SW_DRAW_PIXELS && dr.pixels != 0, "store jpeg_opts: decoded");
+            fc = (fcopy *)dr.pixels;
+            if (dr.kind == SW_DRAW_PIXELS && fc) {
+                CHECK(fc_guards(fc), "store jpeg_opts: copy guards intact");
+                if (simd_i == 0) {
+                    ref_sz[opts] = fc->size;
+                    ref[opts] = (sw_u8 *)malloc((size_t)fc->size);
+                    if (ref[opts])
+                        memcpy(ref[opts], fc_body(fc), (size_t)fc->size);
+                } else {
+                    CHECK(ref[opts] && fc->size == ref_sz[opts]
+                          && memcmp(ref[opts], fc_body(fc), (size_t)fc->size) == 0,
+                          "store jpeg_opts: scalar/MMX exact equivalence");
+                }
+            }
+            CHECK(e.s.stats.ws_peak > 0 && e.s.stats.ws_peak <= e.sp.ws_max,
+                  "store jpeg_opts: workspace bounded");
+            if (simd_i == 0) {
+                CHECK(e.s.stats.simd_decodes == 0 && e.s.stats.simd_calls == 0,
+                      "store jpeg_opts: SW_SIMD_OFF runs scalar");
+            } else if (has_mmx) {
+                CHECK(e.s.stats.simd_decodes == 1 && e.s.stats.simd_calls > 0,
+                      "store jpeg_opts: SW_SIMD_AUTO executes MMX");
+            }
+            sw_paint_end(&e.s);
+            inv(&e, "jpeg_opts");
+            env_close(&e, 0, "store jpeg_opts: clean release");
+        }
+        /* Malformed JPEG input fails safely under every setting */
+        if (bad) {
+            env e;
+            pres r;
+            env_params(&e, SW_PF_RGB555, 1000000, 0, 0);
+            e.sp.jpeg_opts = (sw_u8)opts;
+            e.sp.simd = SW_SIMD_AUTO;
+            CHECK(env_start(&e) == SW_OK, "store jpeg_opts bad: start");
+            add_bytes(&e, 1, bad->width, bad->height, SW_PF_RGB555, SW_CODEC_JPEG,
+                      bad->data, (sw_u32)bad->size);
+            put_doc(&e, ids, 1);
+            feed(&e);
+            paint(&e, 0, YSTEP, &r);
+            CHECK(PH(&r, 1, SW_PH_DECODING_FAILED) && img(&e, 1)->status == SW_IS_FAILED
+                  && reports(&r, SW_ERR_DECODE_FAILED, 1) == 1 && e.s.l1_used == 0
+                  && e.fk.live == 0, "store jpeg_opts: malformed JPEG fails safely");
+            env_close(&e, 0, "store jpeg_opts bad: clean release");
+        }
+    }
+    /* s2 (SW_JPEG_NO_FANCY) must actually change decoded pixels vs s0 on 4:2:0 */
+    CHECK(ref[0] && ref[SW_JPEG_NO_FANCY] && ref_sz[0] == ref_sz[SW_JPEG_NO_FANCY]
+          && memcmp(ref[0], ref[SW_JPEG_NO_FANCY], (size_t)ref_sz[0]) != 0,
+          "store jpeg_opts: s2 differs from s0 on 4:2:0");
+    /* s1 (SW_JPEG_FAST_IDCT) must also differ from s0 */
+    CHECK(ref[0] && ref[SW_JPEG_FAST_IDCT] && ref_sz[0] == ref_sz[SW_JPEG_FAST_IDCT]
+          && memcmp(ref[0], ref[SW_JPEG_FAST_IDCT], (size_t)ref_sz[0]) != 0,
+          "store jpeg_opts: s1 differs from s0 on 4:2:0");
+    for (opts = 0; opts <= SW_JPEG_OPTS_ALL; opts++)
+        free(ref[opts]);
+}
+
 void test_store(codec_check_fn check)
 {
     chk = check;
     test_params();
+    test_jpeg_opts_store();
     test_register_evict();
     test_release_points();
     test_collect();

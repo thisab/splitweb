@@ -248,12 +248,33 @@ static int session_new(sw_u16 viewport_width)
                         c->pal8 ? c->rgb : 0);
     p.dec.viewport_width = viewport_width;
     {
-        /* the MMX JPEG routines (D4): [images] JpegMmx = 0 forces the scalar code,
-           otherwise the library uses them when CPUID reports MMX */
+        /* JPEG decoder settings (D4, D5/D5.1): default is s2 (accurate integer IDCT,
+           non-fancy/merged upsampling) with automatic MMX dispatch (scalar fallback).
+           Invalid INI values fall back predictably to their defaults with a log note. */
+        char idct_s[32], up_s[32], mmx_s[32];
+        int idct_ok = 1, up_ok = 1, mmx_ok = 1;
+        sw_u8 idct_opt, up_opt, simd_opt;
         unsigned simd = sw_simd_caps();
+        GetPrivateProfileStringA("images", "JpegIdct", "", idct_s, sizeof(idct_s), G.ini);
+        GetPrivateProfileStringA("images", "JpegUpsampling", "", up_s, sizeof(up_s), G.ini);
+        GetPrivateProfileStringA("images", "JpegMmx", "", mmx_s, sizeof(mmx_s), G.ini);
+        idct_opt = caps_parse_jpeg_idct(idct_s, &idct_ok);
+        up_opt = caps_parse_jpeg_upsampling(up_s, &up_ok);
+        simd_opt = caps_parse_jpeg_mmx(mmx_s, &mmx_ok);
+        if (!idct_ok)
+            log_line("images: [images] JpegIdct \"%s\" invalid; using default (accurate)", idct_s);
+        if (!up_ok)
+            log_line("images: [images] JpegUpsampling \"%s\" invalid; using default (merged)", up_s);
+        if (!mmx_ok)
+            log_line("images: [images] JpegMmx \"%s\" invalid; using default (auto)", mmx_s);
+        p.jpeg_opts = (sw_u8)(idct_opt | up_opt);
+        p.simd = simd_opt;
+        log_line("images: JPEG options: idct=%s upsampling=%s (jpeg_opts=%u)",
+                 (p.jpeg_opts & SW_JPEG_FAST_IDCT) ? "fast" : "accurate",
+                 (p.jpeg_opts & SW_JPEG_NO_FANCY) ? "merged" : "fancy",
+                 (unsigned)p.jpeg_opts);
         if (simd & SW_SIMD_CAP_BUILD) {
-            int on = GetPrivateProfileIntA("images", "JpegMmx", 1, G.ini) != 0;
-            p.simd = (sw_u8)(on ? SW_SIMD_AUTO : SW_SIMD_OFF);
+            int on = (simd_opt == SW_SIMD_AUTO);
             log_line("images: JPEG MMX routines built in; CPU MMX %s; [images] JpegMmx %s: %s",
                      simd & SW_SIMD_CAP_MMX ? "yes" : "no", on ? "auto" : "0",
                      on && (simd & SW_SIMD_CAP_MMX) ? "MMX" : "scalar");

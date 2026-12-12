@@ -1495,6 +1495,7 @@ typedef struct sw_session_params {
     sw_u8 report_nomem;
     sw_u8 pal8_mode;          /* SW_PAL8_MAP_* (default 0: SW_PAL8_MAP_AUTO) */
     sw_u8 simd;               /* JPEG decodes: SW_SIMD_AUTO (default 0) or SW_SIMD_OFF */
+    sw_u8 jpeg_opts;          /* JPEG decodes: SW_JPEG_* bitmask (default 0: accurate IDCT, fancy upsampling) */
 } sw_session_params;
 
 #define SW_REFUSED_SLOTS 16

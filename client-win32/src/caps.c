@@ -235,6 +235,108 @@ int caps_codecs_setting(const char *read_a, const char *read_b)
     return caps_parse_codecs(read_a);
 }
 
+/* Normalise a short INI setting token: trim ASCII whitespace, lowercase.
+   Returns 0 if too long (never matches any known name). */
+static int norm_tok(const char *s, char *out, unsigned cap)
+{
+    unsigned n = 0;
+    if (!s) {
+        out[0] = 0;
+        return 1;
+    }
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+        s++;
+    while (*s) {
+        char c = *s++;
+        if (n + 1 >= cap) {
+            /* allow trailing whitespace after a valid token */
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+                    s++;
+                break;
+            }
+            out[0] = 0;
+            return 0;
+        }
+        out[n++] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    }
+    while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '\t'
+                     || out[n - 1] == '\r' || out[n - 1] == '\n'))
+        n--;
+    out[n] = 0;
+    return *s == 0;
+}
+
+static int tok_eq(const char *a, const char *b)
+{
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+sw_u8 caps_parse_jpeg_idct(const char *s, int *valid)
+{
+    char t[24];
+    if (valid)
+        *valid = 1;
+    if (!norm_tok(s, t, sizeof(t))) {
+        if (valid)
+            *valid = 0;
+        return 0;
+    }
+    if (t[0] == 0 || tok_eq(t, "accurate") || tok_eq(t, "islow")
+        || tok_eq(t, "slow") || tok_eq(t, "default"))
+        return 0;
+    if (tok_eq(t, "fast") || tok_eq(t, "ifast"))
+        return SW_JPEG_FAST_IDCT;
+    if (valid)
+        *valid = 0;
+    return 0;
+}
+
+sw_u8 caps_parse_jpeg_upsampling(const char *s, int *valid)
+{
+    char t[24];
+    if (valid)
+        *valid = 1;
+    if (!norm_tok(s, t, sizeof(t))) {
+        if (valid)
+            *valid = 0;
+        return SW_JPEG_NO_FANCY;
+    }
+    if (t[0] == 0 || tok_eq(t, "merged") || tok_eq(t, "no-fancy")
+        || tok_eq(t, "nofancy") || tok_eq(t, "fast") || tok_eq(t, "0")
+        || tok_eq(t, "default"))
+        return SW_JPEG_NO_FANCY;
+    if (tok_eq(t, "fancy") || tok_eq(t, "1"))
+        return 0;
+    if (valid)
+        *valid = 0;
+    return SW_JPEG_NO_FANCY;
+}
+
+sw_u8 caps_parse_jpeg_mmx(const char *s, int *valid)
+{
+    char t[24];
+    if (valid)
+        *valid = 1;
+    if (!norm_tok(s, t, sizeof(t))) {
+        if (valid)
+            *valid = 0;
+        return SW_SIMD_AUTO;
+    }
+    if (t[0] == 0 || tok_eq(t, "auto") || tok_eq(t, "1")
+        || tok_eq(t, "yes") || tok_eq(t, "on") || tok_eq(t, "default"))
+        return SW_SIMD_AUTO;
+    if (tok_eq(t, "0") || tok_eq(t, "off") || tok_eq(t, "no") || tok_eq(t, "scalar"))
+        return SW_SIMD_OFF;
+    if (valid)
+        *valid = 0;
+    return SW_SIMD_AUTO;
+}
+
 /* LIMITS (5.6, 10.5) of a session with this profile and budget. The document
    budget is in cost units: what the profile's byte cap holds at about 1.25
    bytes per unit (as in 2.5b). */
@@ -279,6 +381,7 @@ void caps_session_params(sw_session_params *p, const caps_profile *pf, const cap
             || (formats & SW_FORMAT_BIT(SW_PF_PAL8)) != 0);
     p->store = 1;
     p->ws_max = b->ws_max;
+    p->jpeg_opts = CAPS_JPEG_OPTS_DEFAULT;
 }
 
 sw_u16 caps_codec_features(const caps_budget *b)

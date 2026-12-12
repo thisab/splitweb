@@ -49,6 +49,16 @@ int caps_parse_codecs(const char *s);
 #define CAPS_CODECS_DEFAULT_B "b"
 int caps_codecs_setting(const char *read_a, const char *read_b);
 
+/* Client JPEG decoder settings ([images] JpegIdct, JpegUpsampling, JpegMmx; D5/D5.1).
+   Default is s2: accurate integer IDCT and non-fancy/merged upsampling, with automatic
+   MMX dispatch (scalar fallback on non-MMX CPUs or non-MMX builds).
+   Empty or whitespace-only input uses the default (*valid = 1). Unrecognised values fall
+   back predictably to the default with *valid = 0 so the caller can log a warning. */
+#define CAPS_JPEG_OPTS_DEFAULT SW_JPEG_NO_FANCY
+sw_u8 caps_parse_jpeg_idct(const char *s, int *valid);
+sw_u8 caps_parse_jpeg_upsampling(const char *s, int *valid);
+sw_u8 caps_parse_jpeg_mmx(const char *s, int *valid);
+
 typedef struct caps_budget {
     /* inputs, as used */
     sw_u32 phys, avail;       /* P, V */

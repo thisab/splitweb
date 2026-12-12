@@ -1340,12 +1340,89 @@ static void test_d2_pal8_accounting(void)
     }
 }
 
+static void test_jpeg_settings(void)
+{
+    int ok = 0;
+    const caps_profile *pf = caps_profile_for(8, 0);
+    caps_over o;
+    caps_budget b;
+    sw_limits l;
+    sw_session_params p;
+    sw_u8 idct, up;
+
+    /* JpegIdct: default accurate (0), optional fast (SW_JPEG_FAST_IDCT), invalid -> accurate */
+    CHECK(caps_parse_jpeg_idct(NULL, &ok) == 0 && ok == 1, "JpegIdct NULL -> accurate");
+    CHECK(caps_parse_jpeg_idct("", &ok) == 0 && ok == 1, "JpegIdct empty -> accurate");
+    CHECK(caps_parse_jpeg_idct("  \t ", &ok) == 0 && ok == 1, "JpegIdct blank -> accurate");
+    CHECK(caps_parse_jpeg_idct("accurate", &ok) == 0 && ok == 1, "JpegIdct accurate");
+    CHECK(caps_parse_jpeg_idct("ISLOW", &ok) == 0 && ok == 1, "JpegIdct ISLOW");
+    CHECK(caps_parse_jpeg_idct(" slow ", &ok) == 0 && ok == 1, "JpegIdct slow");
+    CHECK(caps_parse_jpeg_idct("default", &ok) == 0 && ok == 1, "JpegIdct default");
+    CHECK(caps_parse_jpeg_idct("fast", &ok) == SW_JPEG_FAST_IDCT && ok == 1, "JpegIdct fast");
+    CHECK(caps_parse_jpeg_idct(" IFAST\t", &ok) == SW_JPEG_FAST_IDCT && ok == 1, "JpegIdct IFAST");
+    CHECK(caps_parse_jpeg_idct("float", &ok) == 0 && ok == 0, "JpegIdct float invalid -> fallback accurate");
+    CHECK(caps_parse_jpeg_idct("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", &ok) == 0 && ok == 0,
+          "JpegIdct overlong invalid -> fallback accurate");
+
+    /* JpegUpsampling: default merged (SW_JPEG_NO_FANCY), optional fancy (0), invalid -> merged */
+    CHECK(caps_parse_jpeg_upsampling(NULL, &ok) == SW_JPEG_NO_FANCY && ok == 1, "JpegUpsampling NULL -> merged");
+    CHECK(caps_parse_jpeg_upsampling("", &ok) == SW_JPEG_NO_FANCY && ok == 1, "JpegUpsampling empty -> merged");
+    CHECK(caps_parse_jpeg_upsampling("  ", &ok) == SW_JPEG_NO_FANCY && ok == 1, "JpegUpsampling blank -> merged");
+    CHECK(caps_parse_jpeg_upsampling("merged", &ok) == SW_JPEG_NO_FANCY && ok == 1, "JpegUpsampling merged");
+    CHECK(caps_parse_jpeg_upsampling("NO-FANCY", &ok) == SW_JPEG_NO_FANCY && ok == 1, "JpegUpsampling NO-FANCY");
+    CHECK(caps_parse_jpeg_upsampling("nofancy", &ok) == SW_JPEG_NO_FANCY && ok == 1, "JpegUpsampling nofancy");
+    CHECK(caps_parse_jpeg_upsampling("fast", &ok) == SW_JPEG_NO_FANCY && ok == 1, "JpegUpsampling fast");
+    CHECK(caps_parse_jpeg_upsampling("0", &ok) == SW_JPEG_NO_FANCY && ok == 1, "JpegUpsampling 0");
+    CHECK(caps_parse_jpeg_upsampling("default", &ok) == SW_JPEG_NO_FANCY && ok == 1, "JpegUpsampling default");
+    CHECK(caps_parse_jpeg_upsampling("fancy", &ok) == 0 && ok == 1, "JpegUpsampling fancy");
+    CHECK(caps_parse_jpeg_upsampling(" 1 ", &ok) == 0 && ok == 1, "JpegUpsampling 1");
+    CHECK(caps_parse_jpeg_upsampling("bilinear", &ok) == SW_JPEG_NO_FANCY && ok == 0,
+          "JpegUpsampling invalid -> fallback merged");
+    CHECK(caps_parse_jpeg_upsampling("2", &ok) == SW_JPEG_NO_FANCY && ok == 0,
+          "JpegUpsampling 2 invalid -> fallback merged");
+
+    /* JpegMmx: default auto (SW_SIMD_AUTO), off/0/scalar -> SW_SIMD_OFF, invalid -> auto */
+    CHECK(caps_parse_jpeg_mmx(NULL, &ok) == SW_SIMD_AUTO && ok == 1, "JpegMmx NULL -> auto");
+    CHECK(caps_parse_jpeg_mmx("", &ok) == SW_SIMD_AUTO && ok == 1, "JpegMmx empty -> auto");
+    CHECK(caps_parse_jpeg_mmx("auto", &ok) == SW_SIMD_AUTO && ok == 1, "JpegMmx auto");
+    CHECK(caps_parse_jpeg_mmx("1", &ok) == SW_SIMD_AUTO && ok == 1, "JpegMmx 1");
+    CHECK(caps_parse_jpeg_mmx("YES", &ok) == SW_SIMD_AUTO && ok == 1, "JpegMmx YES");
+    CHECK(caps_parse_jpeg_mmx("on", &ok) == SW_SIMD_AUTO && ok == 1, "JpegMmx on");
+    CHECK(caps_parse_jpeg_mmx("0", &ok) == SW_SIMD_OFF && ok == 1, "JpegMmx 0 -> scalar");
+    CHECK(caps_parse_jpeg_mmx("OFF", &ok) == SW_SIMD_OFF && ok == 1, "JpegMmx OFF -> scalar");
+    CHECK(caps_parse_jpeg_mmx("no", &ok) == SW_SIMD_OFF && ok == 1, "JpegMmx no -> scalar");
+    CHECK(caps_parse_jpeg_mmx(" scalar ", &ok) == SW_SIMD_OFF && ok == 1, "JpegMmx scalar");
+    CHECK(caps_parse_jpeg_mmx("sse", &ok) == SW_SIMD_AUTO && ok == 0,
+          "JpegMmx invalid -> fallback auto");
+
+    /* Combined default matches D5 recommendation s2 */
+    idct = caps_parse_jpeg_idct("", NULL);
+    up = caps_parse_jpeg_upsampling("", NULL);
+    CHECK((idct | up) == SW_JPEG_NO_FANCY, "default INI -> s2 (SW_JPEG_NO_FANCY)");
+    CHECK((caps_parse_jpeg_idct("fast", NULL) | caps_parse_jpeg_upsampling("merged", NULL))
+          == SW_JPEG_OPTS_ALL, "fast + merged -> s3");
+    CHECK((caps_parse_jpeg_idct("accurate", NULL) | caps_parse_jpeg_upsampling("fancy", NULL))
+          == 0, "accurate + fancy -> s0");
+    CHECK((caps_parse_jpeg_idct("fast", NULL) | caps_parse_jpeg_upsampling("fancy", NULL))
+          == SW_JPEG_FAST_IDCT, "fast + fancy -> s1");
+
+    /* caps_session_params defaults to s2 and SW_SIMD_AUTO */
+    caps_over_none(&o);
+    caps_budget_compute(&b, mib(63.5), mib(40), caps_other(pf, MIB), &o);
+    caps_limits(&l, pf, &b);
+    caps_session_params(&p, pf, &b, &l, caps_codec_features(&b), SW_PF_RGB555,
+                        SW_FORMAT_BIT(SW_PF_RGB555), NULL);
+    CHECK(p.jpeg_opts == SW_JPEG_NO_FANCY && p.simd == SW_SIMD_AUTO,
+          "caps_session_params default: s2 + SW_SIMD_AUTO");
+}
+
 int main(void)
 {
     test_profiles();
     test_worked();
     test_tiers_and_settings();
     test_codecs_setting();
+    test_jpeg_settings();
     test_sweep();
     test_sessions();
     test_deflate();
