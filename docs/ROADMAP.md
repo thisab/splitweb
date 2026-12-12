@@ -885,9 +885,22 @@ jobs found too little available memory for any image budget; no further retry is
   `docs/d/D5-WIN9X-MEMORY.md` §11–§12) confirmed that Win98 VCache shrinks promptly under touched
   allocation pressure (7.73 MiB reclaimed at ~50 ms/MiB with 0 synchronous page-outs during grow),
   while also showing that holding `cpgFree = 0` triggers delayed background swap-backing
-  (`cpgSwapfileInUse` up to 1,856 KiB) that `VMM\cPageOuts` does not report. A hybrid
-  memory-budget policy (Strategy E, §12) is proposed for architectural review; no production
-  memory policy has been changed.
+  (`cpgSwapfileInUse` up to 1,856 KiB) that `VMM\cPageOuts` does not report. D5.1 accepted (2026-12-12).
+- In **D5.2** (2026-12-12, implemented and physically validated on P233; stopped for architectural
+  review and final decoder-default authorization):
+  - Strategy E RAM-dependent `κ(P)` memory budgeting (`κ=1.0` ≤ 32 MiB, linear to `κ=0.5` ≥ 63 MiB)
+    and adaptive L1 pressure control (`L <= min(L_soft, A - U)`, immutable `LIMITS`, dynamic
+    `ADVAPI32.DLL` advisor) implemented in `libsplitweb` (`128552a`) and `client-win32` (`dd38b7e`,
+    `55f8eac`; D-153, `docs/d/D5-WIN9X-MEMORY.md` §13–§14), verified by synthetic traces
+    (`test_memctrl` 231/0) and full host suites.
+  - Six physical P233 production-client jobs (`JPEG=turbo-mmx`, `529,920 B`, `s2` default) passed
+    with `RESULT: ok`, 0 heap/GDI live, and 30/30 decoded-buffer CRCs equal (`d1_verify.py`):
+    confirmed actual production MMX execution (`6,704` MMX calls/JPEG, warm 600×450 PAL8 `129–134 ms`),
+    forced scalar bit-for-bit equivalence (`JpegMmx=0`), optional fast IDCT (`s3`), advisor overhead
+    `~0.20 ms`/sample, Strategy E `A = 19.05 MiB` vs Policy A `4.99–5.70 MiB`, and live bounded
+    16 MiB pressure transitions `NORMAL → PRESSURED` (2 L1 soft evictions) `→ RECOVERING` across
+    stabilized elevated swap (`docs/d/D5-DECODER.md` §8, `docs/BENCHMARKS.md`). `JPEG=ijg` remains
+    the default build pending explicit authorization.
 D6–D8 are pending. See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 

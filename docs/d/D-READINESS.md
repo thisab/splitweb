@@ -1,13 +1,12 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-**D0 is closed (D-145). D1, D-146, D2, D3 (D-148) and D4 (D-149) are accepted (D-146 placeholder rendering physically verified in D3 Job 3; MMX decoding inside the production client on hardware remains unshown because two smoke jobs found too little available memory for images). D5 decoder evaluation and configuration are accepted (D-151, D-152: `JPEG=turbo-mmx`, `s2` default, `-4r` baseline). D5.1 is complete and stopped for architectural review (2026-12-12): the authorised P233 VCache reclamation experiment (`job 20261212-070956-083cd965`) and hybrid memory-budget proposal (Strategy E, `docs/d/D5-WIN9X-MEMORY.md` §11–§12; not implemented) are complete, and client `s2` decoder integration (`fa03dba`) with the `JPEG=turbo-mmx` candidate is host-validated (`JPEG=ijg` remains the default build until physical production-client verification). D6–D8 are pending.**
+**D0 is closed (D-145). D1, D-146, D2, D3 (D-148), D4 (D-149), D5 (D-151, D-152) and D5.1 are accepted. D5.2 is implemented and physically validated on the P233 (2026-12-12, stopped for architectural review and final decoder-default authorization): Strategy E RAM-dependent `κ(P)` memory budgeting and adaptive L1 pressure control (D-153, `docs/d/D5-WIN9X-MEMORY.md` §13–§14) plus production `JPEG=turbo-mmx` (`s2` default, auto MMX, forced scalar fallback, opt-in fast IDCT, `docs/d/D5-DECODER.md` §8) passed full bounded host validation (`test_memctrl` 231/0, `sw_test` 265,076/0, `client-win32 check`/`fixturecheck` 412,637/0) and 6 physical P233 jobs (30/30 CRCs equal, 0 heap/GDI live, live `NORMAL→PRESSURED→RECOVERING` verified under bounded 16 MiB pressure, warm MMX `s2` 600×450 PAL8 129–134 ms). `JPEG=ijg` remains the default build in `third_party/codecs.mk` until explicitly authorized. D6–D8 are pending.**
 
 **Remaining / next tasks:**
-1. D5.1 architectural review: review and decide on the recommended hybrid Win9x memory-budget
-   policy (Strategy E, `docs/d/D5-WIN9X-MEMORY.md` §12; no policy change implemented yet) and
-   authorise the next checkpoint (memory-policy implementation and/or physical production-client
-   validation of the `JPEG=turbo-mmx` `s2` candidate before switching the default build from
-   `JPEG=ijg`).
+1. D5.2 architectural review: review Strategy E host/P233 results (`docs/d/D5-WIN9X-MEMORY.md`
+   §13–§14, D-153) and production `JPEG=turbo-mmx` (`s2`) P233 results (`docs/d/D5-DECODER.md` §8),
+   and authorize switching the default build in `third_party/codecs.mk` from `JPEG=ijg` to
+   `JPEG=turbo-mmx` (and/or next checkpoint D6).
 
 Objectives (D-139, D-145): client responsiveness, computational speed and low memory use first;
 additional visual fidelity is secondary while meaningful visual information stays usable.

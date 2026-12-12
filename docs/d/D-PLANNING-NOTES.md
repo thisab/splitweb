@@ -398,28 +398,37 @@ otherwise, preserving exact pixel output and `W_max` (384 KiB).
   searches and incremental idle-time filling. Preserve the palette identity and tie-breaking
   rules, memory guarantees and responsiveness. See `D-READINESS.md` §5.
 
-### 6.8 D5 / D5.1 outcomes and deferred options (2026-12-12)
+### 6.8 D5 / D5.1 / D5.2 outcomes and preserved investigations (2026-12-12)
 
-- **Decoder configuration accepted (D-152, `docs/d/D5-DECODER.md`):** `JPEG=turbo-mmx` single
-  executable with runtime MMX and scalar fallback, accurate integer IDCT and non-fancy/merged
-  upsampling (`s2`) by default, fast integer IDCT optional (`[images] JpegIdct = fast`). Client
-  integration (`fa03dba`) and bounded host validation of the `JPEG=turbo-mmx` candidate completed
-  in D5.1; `JPEG=ijg` stays the build default until physical production-client validation runs
-  under a separate authorisation.
+- **Decoder configuration accepted (D-152, `docs/d/D5-DECODER.md` §7–§8):** `JPEG=turbo-mmx`
+  single executable (`529,920 B` with D5.2) with runtime MMX and scalar fallback, accurate
+  integer IDCT and non-fancy/merged upsampling (`s2`) by default, fast integer IDCT optional
+  (`JpegIdct=fast`). Physically validated on the P233 across 6 production-client jobs in D5.2
+  (30/30 CRCs equal, 6,704 MMX calls/JPEG, bit-for-bit scalar/MMX equivalence, warm MMX `s2`
+  129–134 ms on 600×450 PAL8). `JPEG=ijg` stays the build default in `third_party/codecs.mk`
+  pending architectural review and explicit default-switch authorization.
 - **Compiler:** `-4r` kept (D-151; `-5r` within 0.4% on the P233). Deferred, each needing a
   measured gain: `-ot`, `-oh`, `-ol+`, `-6r` and combinations.
-- **Windows 9x memory (D5.1, `docs/d/D5-WIN9X-MEMORY.md` §11–§12):** The authorised P233 VCache
-  reclamation experiment (`job 20261212-070956-083cd965`) proved VCache shrinks promptly on
-  touched allocations (7.73 MiB reclaimed at ~50 ms/MiB, 0 synchronous page-outs during growth),
-  and discovered that holding `cpgFree = 0` triggers delayed background swap-backing
-  (`cpgSwapfileInUse` up to 1,856 KiB) missed by `VMM\cPageOuts`. A hybrid policy (Strategy E:
-  portable platform memory advisor, conservative `κ = 0.25` cache-aware `V_eff` with validated
-  PerfStats and `dwAvailPhys` fallback, lazy allocation, and `cpgSwapfileInUse`-driven L1 LRU
-  eviction / adaptive cap) is proposed for architectural review; no policy change is implemented.
-- **Still separate and not started:** executable-page residency, the PAL8 first-use mapping cost,
-  the client-context timing excess, removal of the scalar turbo build's unused 64 KiB encoder
-  table, common-palette static LUTs, exact nearest-colour search improvements, direct
-  RGB555/PAL8 SIMD conversion, adaptive server-side resizing.
+- **Windows 9x memory (D5.1–D5.2, D-153, `docs/d/D5-WIN9X-MEMORY.md` §11–§14):** Strategy E
+  implemented with RAM-dependent `κ(P)` (`1.0` ≤ 32 MiB, linear to `0.5` ≥ 63 MiB), dual
+  cache+paging reliability gate, portable adaptive local L1 soft ceiling (`L <= min(L_soft, A - U)`,
+  immutable `LIMITS`), dynamic `ADVAPI32.DLL` advisor (~0.20 ms/sample on P233), and cache-aware
+  large-copy guard. Verified by synthetic host traces (`test_memctrl` 231/0) and 6 physical P233
+  jobs including bounded 16 MiB live pressure (`NORMAL → PRESSURED → RECOVERING`, 2 soft L1
+  evictions, stabilized elevated swap handled without blocking recovery, 0 heap/GDI live).
+- **Preserved outstanding investigations (not started / still open):**
+  - Dynamic PAL8 first-use cost (16,904 distinct 15-bit colours on `d1a.html` `image 5` → ~980 ms
+    lazy search; exact common-palette LUTs, pruned search, or idle filling);
+  - Client-context timing variance (~900 ms excess observed on `image 6` in `j1`/`j2b`/`j2c`/`j3`
+    versus 229 ms in `j2d` and 326 ms scalar in `j2a`);
+  - Direct RGB555/PAL8 MMX conversion;
+  - Executable-page residency (`529,920 B` vs `380,416 B`) and unused decoder data (12/16-bit
+    wrappers / 64 KiB encoder table);
+  - Encoded-cache (`L2`) pressure management (D7 investigation; L1 eviction does not relieve
+    L2-heavy or RAW-only pressure);
+  - Adaptive server-side resizing (D6);
+  - Physical non-MMX (486DX/Pentium), Windows 95, and low-memory (16/32 MiB) validation;
+  - Actual on-screen visual validation (PAL8 presentation beyond decoded-buffer CRCs).
 
 ## 7. Outstanding validation
 
