@@ -136,10 +136,13 @@ RAW, DEFLATE or JPEG per image (policy in `docs/IMAGES.md` §11).
 - **Placeholders.** An image that cannot be stored or decoded within the limits is shown
   as a visible placeholder ("Image too large", "Image cache full", "Image unavailable",
   "Image decoding failed"), not omitted silently.
-- **Codecs.** JPEG (IJG libjpeg 9f decompression subset) for suitable colour images,
-  DEFLATE (zlib 1.3.2 inflate subset) for lossless resources such as masks and icons, and
-  RAW when compression does not help. The codecs are vendored in `third_party/` and linked
-  into libsplitweb and, since C2f, the Win32 client.
+- **Codecs.** JPEG for suitable colour images, DEFLATE (zlib 1.3.2 inflate subset) for
+  lossless resources such as masks and icons, and RAW when compression does not help. JPEG
+  decoding uses the libjpeg-turbo 3.2.1 decompression subset with run-time original-MMX
+  routines and a scalar fallback (`JPEG=turbo-mmx`, the default since D5, D-154); scalar
+  libjpeg-turbo (`JPEG=turbo`) and IJG libjpeg 9f (`JPEG=ijg`, the default until D5) are
+  build-time alternatives. The codecs are vendored in `third_party/` and linked into
+  libsplitweb and, since C2f, the Win32 client.
 
 ### Memory management principles
 
@@ -466,7 +469,7 @@ compiler emitted; it is not a test on a 486.
 - `server/`: browsing server;
 - `refclient/`: Python reference decoder;
 - `libsplitweb/`: portable C89 protocol library;
-- `third_party/`: vendored zlib and libjpeg decoder subsets;
+- `third_party/`: vendored zlib, IJG libjpeg 9f and libjpeg-turbo 3.2.1 decoder subsets;
 - `client-win32/`: Windows client;
 - `tools/`: synthetic server and checker;
 - `spikes/`: experiments.
@@ -474,11 +477,19 @@ compiler emitted; it is not a test on a 486.
 ## Licensing
 
 Splitweb's own original source code and documentation are released under the
-[MIT License](LICENSE). Incorporated third-party code (`third_party/` and
-`libsplitweb/src/sw_pal8_inverse.c`) and dependencies retain their own upstream licenses
-and copyright notices as recorded in [`THIRD_PARTY.md`](THIRD_PARTY.md) (including the
-Zlib license for zlib, the IJG License for IJG libjpeg and libjpeg-turbo API/inverse-colormap
-routines, and Zlib for libjpeg-turbo MMX SIMD routines).
+[MIT License](LICENSE). The MIT License does not cover every file of the repository:
+
+- vendored third-party code under `third_party/` keeps its upstream licence (zlib: Zlib;
+  IJG libjpeg 9f: IJG; libjpeg-turbo: IJG for the libjpeg API code, Zlib for the SIMD
+  source), including the local configuration headers derived from it;
+- derived modules adapted from third-party code keep the upstream licence: today
+  `libsplitweb/src/sw_pal8_inverse.c` (from libjpeg-turbo's `jquant2.c`, IJG License);
+- dependencies and tools that are not part of the repository have their own terms.
+
+[`THIRD_PARTY.md`](THIRD_PARTY.md) is the inventory. [`REUSE.toml`](REUSE.toml), the files'
+own SPDX headers and [`LICENSES/`](LICENSES) give the same information in machine-readable
+form ([REUSE Specification 3.3](https://reuse.software/spec-3.3/)). Contribution and
+source-reuse rules: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 Windows binaries of the client contain the unmodified Open Watcom C runtime, which remains
 under the Sybase Open Watcom Public License 1.0; its source is available at the pinned upstream

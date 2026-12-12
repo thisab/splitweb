@@ -1,0 +1,81 @@
+# Machine-readable licensing manifest (REUSE Specification 3.3; D-157, LIC-1).
+#
+# Splitweb's own material is MIT (LICENSE). Third-party code keeps its own licence: the
+# vendored subsets under third_party/ and the derived files that carry their own
+# SPDX-License-Identifier (for example libsplitweb/src/sw_pal8_inverse.c, IJG).
+# THIRD_PARTY.md is the human-readable inventory and wins in case of doubt. Licence texts:
+# LICENSES/ (SPDX canonical texts); the upstream notice files stay in third_party/.
+# Vendored upstream files are not edited to add headers: they are annotated here.
+# When several annotations match a file, the last one applies.
+version = 1
+
+# Splitweb's own material. "closest": a file's own SPDX header, if any, takes precedence.
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Thiago Silva"
+SPDX-License-Identifier = "MIT"
+
+# zlib 1.3.2 inflate subset, unchanged (third_party/zlib/PROVENANCE).
+[[annotations]]
+path = "third_party/zlib/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "1995-2026 Jean-loup Gailly and Mark Adler"
+SPDX-License-Identifier = "Zlib"
+
+# IJG libjpeg 9f decompressor subset, unchanged, and the local jconfig.h derived from it
+# (third_party/libjpeg/PROVENANCE).
+[[annotations]]
+path = "third_party/libjpeg/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "1991-2024 Thomas G. Lane, Guido Vollbeding"
+SPDX-License-Identifier = "IJG"
+
+# libjpeg-turbo 3.2.1: libjpeg API code (IJG; LICENSE.md and README.ijg). The files carry
+# their own copyright notices; the line below names the IJG holders of README.ijg.
+[[annotations]]
+path = ["third_party/libjpeg-turbo/src/**", "third_party/libjpeg-turbo/README.ijg"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "1991-2020 Thomas G. Lane, Guido Vollbeding"
+SPDX-License-Identifier = "IJG"
+
+# libjpeg-turbo 3.2.1 SIMD source: Zlib (LICENSE.md; the notice in simd/nasm/jsimdext.inc,
+# to which the .asm files refer).
+[[annotations]]
+path = "third_party/libjpeg-turbo/simd/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2009-2026 D. R. Commander and the libjpeg-turbo contributors named in each file"
+SPDX-License-Identifier = "Zlib"
+
+# Project-written build configuration for libjpeg-turbo, from upstream's jconfig.h.in and
+# jconfigint.h.in templates (which carry no notice). Distributed under the IJG terms of the
+# library it configures (third_party/libjpeg-turbo/PROVENANCE).
+[[annotations]]
+path = "third_party/libjpeg-turbo/config/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Thiago Silva"
+SPDX-License-Identifier = "IJG"
+
+# Splitweb's provenance records and build files inside third_party/.
+[[annotations]]
+path = ["third_party/*/PROVENANCE", "third_party/*/UPSTREAM.sha256", "third_party/*/CONFIG.sha256"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Thiago Silva"
+SPDX-License-Identifier = "MIT"
+
+# Splitweb files that quote third-party copyright notices as data (the program's notice
+# strings, the checks that look for them, documentation of the notices, test byte strings).
+# A scanner reads those quotations as copyright lines; the files themselves are Splitweb's.
+[[annotations]]
+path = [
+    "THIRD_PARTY.md",
+    "client-win32/src/main.c",
+    "client-win32/tests/check_exe.py",
+    "client-win32/tests/test_isa486.py",
+    "docs/c2/C2D-CODEC-INTEGRATION.md",
+    "docs/c2/C2F-WIN32-INTEGRATION.md",
+    "server/tests/test_chars.py",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Thiago Silva"
+SPDX-License-Identifier = "MIT"

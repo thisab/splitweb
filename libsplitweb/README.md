@@ -354,3 +354,18 @@ Audit: [`docs/d/D-UPSTREAM-REUSE.md`](../docs/d/D-UPSTREAM-REUSE.md) §5.
 - The `on_problem` callback runs on the decoder's stack and must not call `sw_feed` for
   the same decoder.
 - Checker mode is for tests and tools; a client uses strict mode.
+
+## Licence
+
+libsplitweb's own code is MIT ([`LICENSE`](../LICENSE)). It also compiles code under other
+licences, which a copy of the library must carry with it:
+
+- `src/sw_pal8_inverse.c` is derived from libjpeg-turbo 3.2.1 `src/jquant2.c` and is under
+  the IJG License (its header; `../third_party/libjpeg-turbo/README.ijg`). It is built in every
+  JPEG configuration;
+- the vendored decoders in `../third_party/` (zlib: Zlib; IJG libjpeg 9f: IJG; libjpeg-turbo:
+  IJG and, for the MMX routines, Zlib), with their notice files.
+
+A binary that links the library needs the IJG acknowledgement in its documentation ("This
+software is based in part on the work of the Independent JPEG Group."). See
+[`THIRD_PARTY.md`](../THIRD_PARTY.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md).

@@ -1,0 +1,127 @@
+# Contributing to Splitweb
+
+These rules apply to every contribution, whoever or whatever writes it: people, scripts and
+AI-assisted tools alike. The normative documents are `docs/PROTOCOL.md` and
+`docs/DECISIONS.md`; licensing decisions are D-018, D-025, D-037 and D-157.
+
+## 1. Library-first engineering
+
+For client and server work alike, prefer in this order:
+
+1. direct use of an existing mature library through its public interface;
+2. selective reuse of appropriately licensed existing routines;
+3. minimal, maintainable adaptation of them;
+4. a custom implementation, only when the options above are unsuitable for a recorded reason.
+
+## 2. Licensing and provenance review before incorporation
+
+Before external material enters the repository or a distributed artefact, verify:
+
+- the applicable licence or licences, and that the material is under them;
+- the copyright notices that must be kept;
+- the upstream provenance: project, exact version or commit, file, functions;
+- compatibility with the project's policy (below);
+- whether the intended integration is permitted: linking, vendoring, extracting, adapting;
+- the obligations that a modification creates;
+- the obligations for source distribution and for binary distribution.
+
+The review covers dependencies, vendored source, statically linked libraries, extracted and
+adapted routines, snippets and examples, test code and fixtures, generated tables (and the data
+they are generated from), documentation, images and other assets.
+
+**AI-assisted work is not exempt.** Code produced with AI assistance is not automatically
+original. When it is derived from identifiable external material, it is that material's
+derivative and follows these rules. When its origin cannot be established, the contribution
+stops for review.
+
+**Stop for review** when provenance or licensing is materially uncertain, or when it conflicts
+with an existing decision. Do not commit the material in the meantime.
+
+### Policy
+
+- Splitweb's own material is MIT (`LICENSE`).
+- Dependencies need an OSI-approved licence, or a well-known permissive FSF-free licence
+  compatible with MIT (D-025). Non-free licences are rejected.
+- A licence that permits use does not by itself permit copying source into the repository
+  (D-037). Incorporated code needs a licence compatible with MIT for that use, keeps its
+  notices, and is listed under "Incorporated code" in `THIRD_PARTY.md`.
+- Nothing is copied or adapted from GPL or LGPL projects (for example Wine, ReactOS, DOSEMU,
+  QEMU, 86Box). Reading their documentation, observing or interoperating with them, and
+  running them as tools is allowed; copying their code is not.
+- Third-party code is never relicensed as Splitweb's MIT code and its origin is never
+  obscured. A derived file keeps the upstream licence and notices and adds its own
+  modification notice.
+
+### What is not incorporation
+
+Consulting documentation, observing an external program's behaviour, interoperating with it,
+running a tool, and implementing a published specification or algorithm from its description
+do not incorporate code. When upstream source was studied before an independent
+implementation, say so in the commit message (`Reference:` below), so the boundary stays
+reviewable. Matching only the function signatures that an interface requires does not by
+itself establish independent authorship, and is not treated as proof.
+
+## 3. Same-commit requirements for third-party code
+
+When third-party code is introduced or adapted, the same commit:
+
+- updates `THIRD_PARTY.md` (component, version, licence, use, category);
+- keeps the required notices, and adds a modification notice to each modified or derived file;
+- identifies the upstream project, version, file and functions;
+- describes significant modifications;
+- makes the licence texts available: upstream notice files next to vendored code, SPDX texts
+  in `LICENSES/`, machine-readable data in the file's own SPDX header or in `REUSE.toml`;
+- states the reuse in its message body:
+
+```
+Source: <upstream project> <exact version>
+Origin: <upstream file> (<functions or line range>)
+License: <SPDX identifier>
+Adaptations: <short description>
+Provenance: THIRD_PARTY.md
+```
+
+For an independent implementation after reading upstream code, one line is enough:
+`Reference: <project> <version> <file> (studied, not copied)`.
+
+These lines are needed when external code is actually incorporated or studied as above, not
+for every consultation of documentation. Commit messages carry no AI attribution and no
+private or machine-specific details (paths, user names, addresses, host names).
+
+Vendored upstream files stay byte-identical. They are recorded in `third_party/*/PROVENANCE`
+and `UPSTREAM.sha256`, and annotated in `REUSE.toml` instead of being edited. Local files
+derived from them are listed in `CONFIG.sha256`. `make -C third_party verify` checks both.
+
+## 4. Machine-readable licensing
+
+<!-- REUSE-IgnoreStart -->
+The repository follows the REUSE Specification 3.3. `REUSE.toml` assigns MIT to Splitweb's
+own files and the upstream licences to `third_party/`. A non-MIT file outside `third_party/`
+carries its own `SPDX-License-Identifier` header (for example `IJG` in
+`libsplitweb/src/sw_pal8_inverse.c`). Identifiers must exist in the SPDX License List;
+`LicenseRef-` identifiers need a decision. Headers are not added to every MIT file: the
+manifest covers them.
+<!-- REUSE-IgnoreEnd -->
+
+Check before a commit that changes licensing data (the tool is optional, never a build
+dependency):
+
+```
+reuse lint
+```
+
+## 5. Releases
+
+Publishing anything (pushing, tagging, releases, packages) needs the maintainer's explicit
+approval. Before a public source publication or binary release:
+
+- `make -C third_party verify` passes, and `reuse lint` reports compliance;
+- a licence scan (ScanCode Toolkit or equivalent, run locally, never through an online
+  service) of the tree and of the release package is reviewed; its findings are investigated,
+  not accepted blindly;
+- binary packages are built by the release target and checked from the produced archive, not
+  from documentation (`docs/RELEASING.md`);
+- no historical development binary is published unless it has been verified on its own
+  against the distribution requirements (`THIRD_PARTY.md`, "Historical development binaries");
+- a self-contained server bundle, wheel redistribution or container image needs the review of
+  bundled native dependencies described in `THIRD_PARTY.md` ("Server distribution").
