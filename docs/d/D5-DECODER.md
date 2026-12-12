@@ -1,10 +1,13 @@
 # D5: JPEG decoder configurations and the recommended default
 
-Status: evaluation complete on the host and on the Pentium MMX 233 (2026-12-12). **The
-recommendation in §7 is for review; IJG 9f stays the production default until it is accepted.**
+Status: evaluation complete on the host and on the Pentium MMX 233 (2026-12-12); **the
+recommended configuration in §7 is accepted (D-152).** Client integration of the `s2` default
+and `[images]` decoder settings is implemented and host-validated in D5.1 (`fa03dba`); the
+production build default stays `JPEG=ijg` until physical production-client validation of the
+`JPEG=turbo-mmx` candidate completes under a separate hardware authorisation.
 Labels: **[hw]** measured on the P233, **[host]** measured on the development host, **[calc]**
-calculated, **[hyp]** not yet shown. The Windows 9x memory investigation is separate
-(`docs/d/D5-WIN9X-MEMORY.md`).
+calculated, **[hyp]** not yet shown. The Windows 9x memory investigation and D5.1 VCache
+experiment are separate (`docs/d/D5-WIN9X-MEMORY.md`).
 
 ## 1. What was compared
 
@@ -34,8 +37,9 @@ on every machine.
 
 ## 3. Decoding speed [hw]
 
-P233, D3 benchmark streams, medians of three, paired order (BENCHMARKS "D5 decoder settings").
-Largest 4:2:0 stream (640×420), RGB555, ms:
+P233, D3 benchmark streams (`D3BENCH.DAT`), medians of three, paired order (BENCHMARKS "D5
+decoder settings"). Largest 4:2:0 stream (`l_640_420`, **640×480**; `_420` denotes 4:2:0
+subsampling), RGB555, ms:
 
 | Decoder | s0 | s1 | s2 | s3 |
 |---|---:|---:|---:|---:|
@@ -52,8 +56,8 @@ Total over the six 4:2:0 and 4:2:2 streams, change against s0:
 | PAL8 | scalar | −1.9% | −27.5% | −29.1% |
 | PAL8 | MMX | −8.6% | −11.9% | −19.9% |
 
-Greyscale (640×420): turbo scalar 144.6 → 143.0 ms with s1, MMX 89.0 → 82.9 ms; IJG 139.2 ms,
-so turbo scalar is about 4% slower than IJG on greyscale (D3 finding, unchanged).
+Greyscale (`l_640_grey`, **640×480**): turbo scalar 144.6 → 143.0 ms with s1, MMX 89.0 → 82.9 ms;
+IJG 139.2 ms, so turbo scalar is about 4% slower than IJG on greyscale (D3 finding, unchanged).
 
 Reading: on processors without MMX (486, Pentium, the slowest targets) almost all of the
 available gain comes from s2; the fast IDCT gives 1–2%. With MMX the two gains are similar in
@@ -82,10 +86,21 @@ No threshold is applied (D-145).
 | PAL8 | turbo s3 | −0.11 / −0.50 | −0.0027 / −0.0379 |
 
 Against IJG s0 (the current default): turbo s0 +0.14 dB (RGB555) and +0.03 dB (PAL8); turbo s2
-−0.15 and −0.04 dB; turbo s3 −0.37 and −0.08 dB. At s2 the two libraries give identical pixels
-on 64 of 94 crops in RGB555 and 80 of 94 in PAL8, and never differ by more than 0.001 dB; at s0
-they are identical on only 6 crops (up to 0.31 dB apart), and at s3 on none (their fast IDCTs
-differ). Greyscale, turbo s1 against s0:
+−0.15 and −0.04 dB; turbo s3 −0.37 and −0.08 dB. Distinguishing **exact bit-for-bit pixel
+equality** (identical SHA-256) from **near-equivalence** between IJG 9f and libjpeg-turbo at the
+same setting (94 crops):
+- **4:2:0 at s2:** bit-identical on 64/94 crops in RGB555, 80/94 in PAL8 and 52/94 in RGB888;
+  the remaining 30/94 (RGB555), 14/94 (PAL8) and 42/94 (RGB888) crops are **near-equivalent**,
+  not pixel-identical, differing by at most 0.0009 dB (RGB555), 0.0004 dB (PAL8) and 0.0005 dB
+  (RGB888) in `|ΔPSNR|`.
+- **4:2:0 at s0:** bit-identical on only 6/94 crops; 88/94 differ (up to 0.307 dB RGB555,
+  0.135 dB PAL8, 0.441 dB RGB888).
+- **4:2:0 at s1 and s3:** bit-identical on 0/94 crops (all 94 differ because the two libraries'
+  fast IDCT implementations differ; up to 0.98–1.02 dB RGB555 and 2.01–2.03 dB PAL8).
+- **Greyscale at s0:** bit-identical on 94/94 crops across RGB555, PAL8 and RGB888 (`|ΔPSNR|`
+  0.0000 dB). **Greyscale at s1:** 0/94 bit-identical (up to 1.54 dB RGB555, 0.65 dB PAL8).
+Within libjpeg-turbo itself, scalar and MMX remain 100% bit-identical at every setting (§2).
+Greyscale, turbo s1 against s0:
 −0.18 dB mean, −1.61 dB worst (RGB555); −0.19 / −0.67 dB (PAL8); IJG's fast IDCT changes
 greyscale by only −0.02 dB mean. By crop size (4:2:0, RGB555, s3): −0.69 dB at 180 px,
 −0.52 at 360, −0.33 at 724: small images lose most.
@@ -123,16 +138,40 @@ Meaningful image content stayed understandable in every case for every setting.
 
 ## 5. Workspace and footprint
 
-- Charged decoder workspace (P233, diagnostic build, identical for scalar and MMX) **[hw]**:
-  s1 changes nothing; s2/s3 reduce it for subsampled streams, 640×420 4:2:0 43,904 → 39,368 B
-  (−10%), 360×360 34,360 → 31,552 B.
-- Host fixture workspace peak (D3 record) **[host]**: IJG 233,928 B, libjpeg-turbo 178,062 B.
-- Client executable, OpenWatcom, 2026-12-12 tree **[host]**: IJG 371,200 B; turbo scalar
-  566,272 B; turbo-mmx 520,192 B (it drops the scalar build's unused 64 KiB encoder table;
-  removing that table from the scalar build is a recorded footprint opportunity). The settings
-  are run-time flags: every routine they select is already linked and audited (D4), so no
-  setting changes the executable.
-- turbo-mmx against IJG: +148,992 B of executable, −55,866 B of fixture workspace.
+Workspace comparisons are kept strictly within equivalent workloads, settings and accounting
+models:
+
+- **P233 `D3BENCH.DAT` (`granule=8, overhead=8`, OpenWatcom Win32, RGB555; identical for scalar
+  and MMX in `turbo-mmx`) [hw]:**
+
+  | Stream (`w×h`) | IJG `s0` (B) | `turbo` `s0` (B) | `turbo-mmx` `s0` (B) | `turbo-mmx` `s2` (B) | `turbo-mmx` `s2` vs IJG `s0` |
+  |---|---:|---:|---:|---:|---:|
+  | `l_640_420` (640×480) | 50,896 | 43,344 | 43,904 | 39,368 | −11,528 (−22.7%) |
+  | `l_640_422` (640×480) | 35,536 | 33,104 | 33,664 | 32,272 | −3,264 (−9.2%) |
+  | `m_360_420` (360×360) | 36,872 | 33,416 | 34,360 | 31,552 | −5,320 (−14.4%) |
+  | `m_360_422` (360×360) | 28,104 | 27,496 | 28,216 | 27,336 | −768 (−2.7%) |
+
+  `s1` leaves `W` unchanged; `s2`/`s3` reduce `W` on subsampled streams (640×480 4:2:0: 43,904 →
+  39,368 B, −10.3%). `turbo-mmx` `s0` is 0–1,200 B above scalar `turbo` `s0` because `WITH_SIMD`
+  raises `ALIGN_SIZE` to 32.
+- **Host codec fixture suite (`test_codec.c`, peak on `j420_4096x8` 4096×8 RGB888, 64-bit GCC,
+  `granule=1, overhead=0`, `s0`) [host]:** IJG 233,928 B; `turbo` 178,062 B (−55,866 B vs IJG);
+  `turbo-mmx` 178,358 B (−55,570 B vs IJG, +296 B vs scalar `turbo`). On 32-bit OpenWatcom Linux
+  (`owl/sw_test`, same workload and `granule=1, overhead=0`, `s0`), `turbo-mmx` peaks at
+  171,639 B. (With `s2` on `j420_4096x8` via `sw_jpegdec`, 64-bit `granule=8, overhead=8`:
+  IJG 148,008 B vs `turbo` 143,096 B.)
+- **Client executable (`SPLITWEB.EXE`, OpenWatcom `-4r`) [host]:**
+  - D5 tree (before D5.1 settings integration): IJG 371,200 B; `turbo` scalar 566,272 B;
+    `turbo-mmx` 520,192 B (+148,992 B vs IJG; −46,080 B vs `turbo` scalar because `turbo-mmx`
+    omits the unused 64 KiB `jpeg_nbits_table` encoder table).
+  - D5.1 tree (with `sw_session_params.jpeg_opts` and `[images]` decoder settings, `fa03dba`):
+    IJG 372,736 B; `turbo-mmx` 521,728 B (+148,992 B vs IJG). Every routine selectable by
+    `jpeg_opts` was already linked and audited in D4; only the small INI parser/logging helpers
+    were added. Reproducible across clean builds once the PE timestamp is zeroed.
+- **Persistent memory and profile headroom (`test_caps` pressure test, `granule=8, overhead=8`,
+  `s2` default) [host]:** `turbo-mmx` keeps 717,856 B of headroom (+ 16,384 B slack) in the
+  profile 4 pressure test (2 documents + PAL8 map + JPEG, `W_max` 384 KiB), against 714,968 B
+  for IJG. Win98 executable page residency remains unmeasured.
 
 ## 6. Compiler options [hw]
 
@@ -142,32 +181,51 @@ mismatches 0. Host sizes of the performance benchmark: `-4r` 393,216 B, `-5r` 39
 `-3r`/`-6r` 391,168 B, `-ox -ot` 413,184 B, `-ox -oh -ol+` 393,728 B. `-4r` stays the baseline
 (D-151); other options remain deferred until a measurement justifies them.
 
-## 7. Recommendation (for review; not applied)
+## 7. Accepted production configuration and D5.1 integration (D-152)
+
+Accepted on 2026-12-12 as the intended production decoder configuration (D-152):
 
 1. **Build: `JPEG=turbo-mmx`** as the single production decoder. One executable serves every
    target: the original-MMX routines on MMX processors (Pentium MMX, Pentium II/III, Celeron,
    K6 family) and libjpeg-turbo's scalar code on the 486 and the original Pentium, with
-   identical output. It is 1.9× (scalar, s2) to 3.7× (MMX, s2) faster than IJG on the largest
-   4:2:0 stream, smaller than the scalar turbo build, and uses less workspace than IJG. Cost:
-   about 146 KiB more executable than IJG.
-2. **Setting: s2 (no fancy upsampling; merged upsampling for 4:2:0) by default.** It gives
-   nearly all of the gain available without MMX (−26% to −29%) and −10% to −12% with MMX, and
-   10% less workspace. It leaves luma untouched (luma SSIM unchanged), and in the visual
-   comparisons it was indistinguishable from s0 except for slightly more stair-stepping on
-   saturated diagonals. The cost is −0.29 dB mean (−0.15 dB against today's IJG default),
-   −1.0 dB worst, concentrated on saturated chroma edges in small images. Greyscale images are
-   unaffected.
-3. **Fast IDCT (s1) not by default.** Without MMX it gains only 1–2%, so the slowest machines,
-   which need speed most, gain nothing. Its fidelity cost falls on luma, at lettering and strong
-   edges (worst SSIM −0.022 RGB555, −0.036 PAL8; greyscale −1.6 dB worst). With MMX it gains a
-   further ~8% (s3: −18% to −20% against s0). It could be offered as an opt-in client setting,
-   to be decided separately.
-4. Implementation, after acceptance and in its own checkpoint: a client setting that maps to
-   `jpeg_opts` (default s2), the default build switched to `turbo-mmx`, a decision record, and
-   physical verification (§8).
+   bit-identical output, `-4r` OpenWatcom baseline (D-151) and full 486DX/x87 compatibility. It
+   is 1.9× (scalar, s2) to 3.7× (MMX, s2) faster than IJG on the largest 4:2:0 stream (640×480),
+   smaller than the scalar turbo build, and uses less workspace than IJG (−22.7% on 640×480
+   4:2:0 on the P233; −55,570 B on the 64-bit host fixture peak at s0). Cost: about 146 KiB
+   more executable than IJG.
+2. **Setting: s2 (accurate integer IDCT, no fancy upsampling / merged upsampling for 4:2:0 and
+   4:2:2) by default.** It gives nearly all of the gain available without MMX (−26% to −29%)
+   and −10% to −12% with MMX, and 10% less workspace. It leaves luma untouched (luma SSIM
+   unchanged), and in the visual comparisons it was indistinguishable from s0 except for
+   slightly more stair-stepping on saturated diagonals. The cost is −0.29 dB mean (−0.15 dB
+   against today's IJG default), −1.0 dB worst, concentrated on saturated chroma edges in small
+   images. Greyscale images are unaffected.
+3. **Fast IDCT (s1) optional, not default.** Without MMX it gains only 1–2%, so the slowest
+   machines, which need speed most, gain almost nothing. Its fidelity cost falls on luma, at
+   lettering and strong edges (worst SSIM −0.022 RGB555, −0.036 PAL8; greyscale −1.6 dB worst).
+   With MMX it gains a further ~8% (s3: −18% to −20% against s0). Available as an opt-in
+   client INI setting (`[images] JpegIdct = fast`).
+4. **D5.1 client integration (`fa03dba`, host-validated; build default still `JPEG=ijg`):**
+   - `libsplitweb`: `sw_session_params.jpeg_opts` (validated in `sw_session_init`, forwarded to
+     `sw_image_decode` in `sw_store.c` and `sw_session.c`; library default remains `0` for
+     backward compatibility with existing callers and tests).
+   - `client-win32`: documented `[images]` INI settings (`docs/RUNNING.md`, `docs/clients/win32.md`)
+     parsed and validated by `caps_parse_jpeg_idct`, `caps_parse_jpeg_upsampling`,
+     `caps_parse_jpeg_mmx`:
+     - `JpegIdct`: `accurate` (default; also `islow`/`slow`/`default`) or `fast` (`ifast`);
+     - `JpegUpsampling`: `merged` (default; also `no-fancy`/`nofancy`/`fast`/`0`/`default`) or
+       `fancy` (`1`);
+     - `JpegMmx`: `auto` (default; also `1`/`yes`/`on`/`default`) or `0` (`off`/`no`/`scalar`).
+     - Invalid values fall back predictably to their defaults (`accurate`, `merged`, `auto` →
+       `s2` + automatic MMX) and log a warning; active options are logged once per session.
+   - `JPEG=turbo-mmx` production candidate (`521,728 B`, reproducible) passed full bounded host
+     validation (`test`, `sanitize`, `differential`, `owlinux` with actual MMX execution across
+     `s0..s3`, `owlinux-trace`, `watcom`, `client-win32 check` + `fixturecheck`, `third_party
+     verify`). `JPEG=ijg` remains the default in `third_party/codecs.mk` until physical
+     production-client verification completes (§8).
 
 Calculated estimate **[calc]**: a machine about four times slower than the P233 without MMX
-would take about 0.7 s for the 640×420 4:2:0 stream with s2, against about 1.3 s with IJG today.
+would take about 0.7 s for the 640×480 4:2:0 stream with s2, against about 1.3 s with IJG today.
 No such machine has been measured.
 
 ## 8. Not yet shown

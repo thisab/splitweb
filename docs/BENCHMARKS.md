@@ -2512,5 +2512,60 @@ setting, RGB555 and PAL8. Sequential run in a 2 GiB memory scope: 852 s, peak 38
 no failed or skipped inputs apart from the two crops. 4:2:0 against libjpeg-turbo s0, mean / worst:
 RGB555 s1 −0.24 / −1.00 dB, s2 −0.29 / −1.01 dB, s3 −0.52 / −1.41 dB; PAL8 s1 −0.04 / −0.38,
 s2 −0.07 / −0.45, s3 −0.11 / −0.50 dB. Luma SSIM: s2 unchanged; s1 and s3 worst −0.022 (RGB555)
-and −0.036 to −0.038 (PAL8), on signs with lettering. Full tables, visual comparisons and the
-recommendation: `docs/d/D5-DECODER.md`.
+and −0.036 to −0.038 (PAL8), on signs with lettering. Note: `l_640_420` and `l_640_grey` in
+`D3BENCH.DAT` are 640×480 streams (`_420` denotes 4:2:0 subsampling). Exact vs near-equivalent
+IJG/turbo tables, equivalent-workload workspace tables and the accepted decoder configuration
+(D-152) are in `docs/d/D5-DECODER.md`.
+
+## D5.1 VCache reclamation experiment and decoder candidate validation (2026-12-12)
+
+### Physical VCache reclamation experiment on Pentium MMX 233 (`MEMDIAG.EXE --touch`, job `20261212-070956-083cd965`) [hw]
+
+Single separately authorised lightweight W9xRunner job on the Pentium MMX 233 (`phys_kib=65020`,
+Windows 98 Lite 4.10.2222 A, uptime 79,025 s ≈ 22.0 h, QPC 1,193,180 Hz). Payload `MEMDIAG.EXE`
+40,960 B (`check_diag.py` ok: Win95 imports only, 9,790 instructions decoded, 0 outside 486/387);
+exec 15,640 ms, exit 0, output `TOUCH.TXT` 14,228 B, no screenshots, no OS changes, no retries.
+Full report and policy comparison: `docs/d/D5-WIN9X-MEMORY.md` §11–§12.
+
+- **Verified baseline counters:** `VMM\cpgFree` = `dwAvailPhys` = `7,577,600 B` (7.23 MiB);
+  `VMM\cpgDiskcache` = `VCACHE\cCurPages × 4096` = `40,984,576 B` (39.09 MiB);
+  `VMM\cpgDiskcacheMin` = `VCACHE\cMinPages × 4096` = `2,592,768 B` (2.47 MiB); reclaimable cache
+  `R = 38,391,808 B` (36.61 MiB); `cpgSwapfile = 16.0 MiB`; `cpgSwapfileInUse = 0`;
+  `cPageOuts = 39`. Target `T = 15,966,208 B` → 30 steps × 512 KiB (`15.00 MiB`).
+- **Grow phase (0 → 15.00 MiB in 745 ms, `stop=target_reached`):**
+  - Steps 1–14 (0–7.0 MiB, from free RAM): 10.1–11.0 ms per 512 KiB (~20.5 ms/MiB; spikes 56.4
+    and 40.4 ms); `cpgDiskcache` unchanged.
+  - Step 15 (7.5 MiB): `cpgFree` reached 0; VCache began shrinking (17.0 ms).
+  - Steps 16–30 (8.0–15.0 MiB, from VCache): every 512 KiB step shrank `cpgDiskcache` by 512 KiB
+    (total **7.73 MiB** reclaimed, `vcur` 10,006 → 8,026, `FailedRecycles = 0`) at 24.0–25.8 ms per
+    512 KiB (~50 ms/MiB; spikes 48.1 ms at step 21 and 103.5 ms at step 29). During all 30 steps,
+    `cPageOuts` stayed 39 (+0) and `cpgSwapfileInUse` stayed 0 (+0).
+- **Hold and partial-release swap observation:** By `hold0`, `cpgSwapfile` doubled from 16 to
+  32 MiB. Starting ~1.5 s into hold with `cpgFree = 0`, `cpgSwapfileInUse` rose asynchronously to
+  192 KiB, peaking at **1,856 KiB** (464 pages) during early Phase 4 before settling once partial
+  release restored `cpgFree = 7.51 MiB`, while **`VMM\cPageOuts` stayed 39 (+0)** throughout.
+- **Full release and responsiveness:** Full release immediately dropped `cpgSwapfileInUse` from
+  1,856 to 256 KiB (releasing 400 pages) and left `cpgFree = 15.01 MiB` (stable for 10 s; VCache
+  stayed 31.35 MiB). `50 × Sleep(1)` median wakeup latency: **4.995 ms** (max 7.29 ms) during
+  hold vs **4.990 ms** (max 5.17 ms) post-release; 1 MiB re-touch took **20.48 ms**.
+
+### Production decoder candidate host validation (`JPEG=turbo-mmx`, `s2` default, `fa03dba`) [host]
+
+Bounded sequential host validation (`make -j1`, 2 GiB user cgroup memory scope; production build
+default remains `JPEG=ijg` pending physical production-client verification):
+
+- `libsplitweb` `JPEG=turbo-mmx`: GCC `test` 265,055/0 (peak RSS 77.6 MiB); Clang ASan/UBSan
+  `sanitize` 265,055/0 (peak RSS 907 MiB); `differential` 12,864/12,864 equal × 2 (`describe_memory`
+  9.2 MiB, peak RSS 52.3 MiB); `owlinux` 264,942/0 (actual MMX execution across settings `s0..s3`,
+  exact scalar/MMX equivalence in `test_codec` and `test_store`, peak RSS 20.5 MiB);
+  `owlinux-trace` (`486` 0 MMX; `pentium`/`pentium2` 1,108 original MMX, 3 `EMMS`); `watcom`
+  Win32 and 16-bit (`ms`/`mc`/`ml`) clean.
+- `client-win32` `JPEG=turbo-mmx`: `SPLITWEB.EXE` 521,728 B (reproducible across clean builds
+  ignoring PE timestamp, normalized SHA-256 `4b05fd8c6713c1dbcdca43cab1059e2740bd47aa231075adaf92f2c5c3055b47`);
+  `check` ok (`caps` 258/0, `prepass` 53/0, `hello` 12/0, `test_isa486` 17/17, `audit_mmx` ok,
+  `check_exe --jpeg turbo-mmx` RESULT ok: 122,663 instructions, 57/57 reviewed ambiguities, 6 MMX
+  regions / 2 `CPUID` / `EMMS` verified, all notices present); `fixturecheck` 412,637/0 (peak RSS
+  146.1 MiB); profile-4 pressure headroom 717,856 B (+ 16,384 B slack).
+- Unchanged `JPEG=ijg` default and `JPEG=turbo`: `libsplitweb` `test` 264,551/0 (`ijg`, peak RSS
+  78.2 MiB) and 264,577/0 (`turbo`, peak RSS 77.9 MiB); `client-win32` `ijg` `check` ok
+  (`SPLITWEB.EXE` 372,736 B, peak RSS 166.4 MiB); `third_party verify` ok.

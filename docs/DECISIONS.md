@@ -5722,3 +5722,52 @@ distribute, with no measured benefit.
 **Rationale.** The measured difference is within run-to-run noise. `-4r` code runs on every
 target, keeps the instruction checker's baseline unchanged, and costs nothing measurable on the
 Pentium MMX for this workload.
+
+## D-152 · 2026-12-12 · Accepted production JPEG decoder configuration (`JPEG=turbo-mmx`, `s2` default) and client settings (D5 / D5.1)
+
+**Status.** Architecturally accepted on 2026-12-12 from the D5 experimental evidence
+(`docs/d/D5-DECODER.md`). Client configuration and `s2` default integrated and host-validated
+in D5.1 (`fa03dba`). `JPEG=ijg` remains the default build target in `third_party/codecs.mk`
+until the `JPEG=turbo-mmx` production build candidate completes physical production-client
+validation under a separate hardware authorisation. No protocol or wire change.
+
+**Decision.**
+- **Intended production decoder build:** `JPEG=turbo-mmx` (libjpeg-turbo 3.2.1 with its audited
+  original-MMX i386 decompression routines and automatic run-time CPUID dispatch, D-149) in a
+  single Win32 executable compiled with OpenWatcom `-4r` (D-151), preserving the 486DX/x87
+  compatibility baseline (D-064) and scalar integer fallback with exact bit-for-bit scalar/MMX
+  equivalence for equivalent settings.
+- **Default decoder setting (`s2`):** accurate integer IDCT (`JDCT_ISLOW`) with non-fancy chroma
+  upsampling (`do_fancy_upsampling = FALSE`, selecting merged upsampling and colour conversion
+  for 4:2:0 and 4:2:2; greyscale and 4:4:4 unaffected). Fast integer IDCT (`JDCT_IFAST`) is
+  opt-in only, not default.
+- **Library and client configuration (`fa03dba`):**
+  - `libsplitweb` adds `sw_session_params.jpeg_opts` (bitmask of `SW_JPEG_FAST_IDCT` and
+    `SW_JPEG_NO_FANCY`, validated in `sw_session_init` against `~SW_JPEG_OPTS_ALL`, forwarded
+    to `sw_image_decode` by `sw_store.c` and `sw_session.c`; `sw_session_params_default` keeps
+    `0` for existing library callers).
+  - `client-win32` sets `CAPS_JPEG_OPTS_DEFAULT = SW_JPEG_NO_FANCY` (`s2`) in
+    `caps_session_params` and exposes three validated `[images]` INI keys (`docs/RUNNING.md`,
+    `docs/clients/win32.md`):
+    - `JpegIdct`: `accurate` (default; aliases `islow`, `slow`, `default`) or `fast` (`ifast`);
+    - `JpegUpsampling`: `merged` (default; aliases `no-fancy`, `nofancy`, `fast`, `0`, `default`)
+      or `fancy` (`1`);
+    - `JpegMmx`: `auto` (default; aliases `1`, `yes`, `on`, `default`) or `0` (`off`, `no`,
+      `scalar`).
+    Empty/missing values select defaults; invalid values fall back predictably to their defaults
+    and log a warning. Active options are logged once per session.
+
+**Alternatives and rationale.**
+- *Keep `s0` (fancy upsampling) as default:* rejected because `s2` saves 26–29% decode time on
+  non-MMX scalar paths (the slowest targets) and 10–12% with MMX, cuts 640×480 4:2:0 workspace
+  by 10.3% (43,904 → 39,368 B on P233), preserves luma SSIM unchanged, and had visually
+  acceptable trade-offs in the 32-image corpus and 4× visual comparisons (−0.29 dB mean vs turbo
+  `s0`, −0.15 dB vs IJG `s0`, concentrated on saturated chroma edges in small images).
+- *Make fast integer IDCT (`s1`/`s3`) default:* rejected because it gains only 1–2% without
+  MMX while degrading luma detail at lettering and strong edges (worst luma SSIM −0.022 RGB555,
+  −0.036 PAL8; greyscale −1.61 dB worst). Keeping it opt-in preserves the extra ~8% MMX speed
+  option for users who want it without making it the general default.
+- *Switch `third_party/codecs.mk` default to `JPEG=turbo-mmx` immediately:* deferred until
+  physical production-client verification of the `turbo-mmx` candidate runs with a positive image
+  budget (blocked on hardware in D4/D5 by the Windows 9x memory-budget issue investigated in
+  `docs/d/D5-WIN9X-MEMORY.md`).
