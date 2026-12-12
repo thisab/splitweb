@@ -1,7 +1,7 @@
 """Host check of the decoded copies the Win32 client reported (D1, docs/d/D1-BASELINE.md).
 
-Usage: python3 d1_verify.py RECDIR SPLITWEB.LOG SW_JPEGDEC
-       python3 d1_verify.py RECDIR --list SW_JPEGDEC   (the expected lines, in the log's form)
+Usage: python3 d1_verify.py RECDIR SPLITWEB.LOG SW_JPEGDEC [--jpeg-opts N]
+       python3 d1_verify.py RECDIR --list SW_JPEGDEC [--jpeg-opts N]   (the expected lines, in the log's form)
 
 RECDIR holds the recordings of tests/d1_proxy.py (connN.c2s, connN.s2c). The log holds
 the client's "crc:" lines (script command "perf crc on"): for each decoded copy, the
@@ -74,7 +74,7 @@ def rows_crc(decoded, w, h, fmt):
     return c
 
 
-def expected(m, data, palette, jpegdec, tmp):
+def expected(m, data, palette, jpegdec, tmp, jpeg_opts=0):
     w, h, fmt, codec = m["width"], m["height"], m["format"], m["codec"]
     if codec == IMG.DEFLATE:
         out, why = IMG.inflate_bounded(data, m["decoded_size"])
@@ -85,6 +85,8 @@ def expected(m, data, palette, jpegdec, tmp):
         src, dst, pal = tmp / "in.jpg", tmp / "out.bin", tmp / "pal.bin"
         src.write_bytes(data)
         cmd = [jpegdec, "-f", FMT_NAME[fmt], "-o", str(dst)]
+        if jpeg_opts:
+            cmd += ["-j", str(jpeg_opts)]
         if fmt == P.PAL8:
             if palette is None or len(palette) != 768:
                 return None, "the session palette does not have 256 entries (sw_jpegdec -p needs 256)"
@@ -98,7 +100,13 @@ def expected(m, data, palette, jpegdec, tmp):
 
 
 def main():
-    rec, log, jpegdec = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+    args = sys.argv[1:]
+    jpeg_opts = 0
+    if "--jpeg-opts" in args:
+        idx = args.index("--jpeg-opts")
+        jpeg_opts = int(args[idx + 1])
+        del args[idx:idx + 2]
+    rec, log, jpegdec = Path(args[0]), Path(args[1]), args[2]
     conns = sorted(rec.glob("conn*.c2s"), key=lambda p: int(p.stem[4:]))
     sessions = []
     for c in conns:
@@ -110,7 +118,7 @@ def main():
             for k, (name, (palette, imgs)) in enumerate(sessions, 1):
                 for i, (m, data) in sorted(imgs.items()):
                     if m["codec"] in (IMG.DEFLATE, IMG.JPEG):
-                        want, why = expected(m, data, palette, jpegdec, Path(td))
+                        want, why = expected(m, data, palette, jpegdec, Path(td), jpeg_opts)
                         print(f"crc: session {k} image {i} {m['width']}x{m['height']} format {m['format']} "
                               f"codec {m['codec']} crc " + (f"{want:08x}" if want is not None else f"? ({why})"))
         return 0
@@ -136,7 +144,7 @@ def main():
                 continue
             key = (k, i)
             if key not in cache:
-                cache[key] = expected(im[0], im[1], palette, jpegdec, tmp)
+                cache[key] = expected(im[0], im[1], palette, jpegdec, tmp, jpeg_opts)
             want, why = cache[key]
             if want is None:
                 print(f"{where}: cannot compute ({why})")
