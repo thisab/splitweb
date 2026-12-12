@@ -5879,3 +5879,42 @@ resizing.
 Windows 98 at 1024×768 with 8 bpp (PAL8, system-dependent palette). They do not carry over to
 direct-colour display modes. Original non-MMX processors, Windows 95 and 16/32 MiB machines
 remain physically untested.
+
+---
+
+### D-155 — D5.3 timing attribution, revised D5.4 library-first strategy, and client INI reference (2026-12-12)
+
+**Decision.** Accept D5.3 (`docs/d/D5.3-TIMING-ATTRIBUTION.md`) as complete (measurement only, no
+optimization), keep its diagnostic instruments in `libsplitweb` and `client-win32`, establish
+`docs/CLIENT-CONFIGURATION.md` as the authoritative client configuration reference (must be updated
+in the same commit as any client INI change), and revise the D5.4 optimization strategy
+(`docs/d/D-PLANNING-NOTES.md` §6.9) to prioritize mature external libraries and server-side LUT
+generation ahead of custom algorithms or approximate mapping.
+
+**Findings recorded.**
+- *Phase-level attribution on P233 (`600×450` `q=50` JPEG, identical payloads across 8 and 16 bpp,
+  `n=3` × 4 cells × 2 modes):* MMX JPEG scanline processing takes `50–58 ms` (~3× faster than scalar
+  `143–194 ms`); cold `PAL8` nearest-colour search adds `~985 ms` (`16,904` misses on `img5`,
+  `~1,056 ms` conversion, `~1,117 ms` total cold MMX decode); warm `PAL8` conversion takes
+  `71–72 ms` (`~55%` of `129 ms` warm MMX decode); `RGB555` conversion takes `51–52 ms` (`~50%` of
+  `104 ms` MMX decode). Both warm conversions justify later library-first + optional MMX
+  investigation (noting `RGB555` bit-packing vectorizes differently from `PAL8` LUT lookups, as
+  original MMX lacks arbitrary indexed gathers).
+- *Display-mode trade-off and `image 6` anomaly:* 8 bpp retains ~2× L1 copy memory, 1 MiB band-fit,
+  `SetDIBitsToDevice`, `BitBlt`, and cached-paint advantages over 16 bpp. The historical ~920 ms
+  `image 6` excess was **not reproduced** in 24 randomized replay runs (`0/24`); its root cause
+  remains unknown.
+- *Server encoding policy finding (deferred to D6/D7):* `server/swcore/imgenc.py` dropped 600×450
+  `RGB555` from `q=50` to `q=30` (`540,000 B > 512 KiB`) and switched `id=1,2,4` from DEFLATE to
+  JPEG (`K_DEFAULT=2` vs `K_PAL8=4`). Lowering JPEG quality reduces encoded size without reducing
+  decoded memory or conversion/blit cost; future D6/D7 policy must separate encoded memory, decoded
+  memory, transfer, client decode, client conversion, display rendering, and visual quality.
+
+**Alternatives and rationale.**
+- *D5.4 custom pruned search first vs library-first + parallel server-side LUT evaluation:* revised to
+  evaluate (1) direct integration of mature libraries (starting with `jquant2.c`, Pillow `Palette.c`,
+  and other fixed-palette inverse-colormap libraries) and (2) server-side 32 KiB LUT generation
+  (with exact client palette identity, bounded cache reuse, wire/decompression cost, and no
+  unapproved changes to frozen protocol 0.4) before writing custom search/SIMD code or relaxing
+  exact 32,768-entry mapping semantics. This minimizes legacy-client complexity, maintenance risk,
+  and non-MMX CPU cost while keeping exact verification across all 32,768 inputs.

@@ -907,9 +907,15 @@ jobs found too little available memory for any image budget; no further retry is
   new physical job; `JPEG=turbo` and `JPEG=ijg` remain alternatives. All production timings are
   from the P233 at 8 bpp (PAL8); direct-colour modes, non-MMX processors, Windows 95 and 16/32 MiB
   machines are physically untested.
-Proposed next (not yet authorised): D5.3 timing attribution and an 8 vs 16 bpp comparison
-(measurement only), D5.4 exact first-use PAL8 mapping, then D6–D8 (`docs/d/D-PLANNING-NOTES.md`
-§6.9). See `docs/d/D-READINESS.md`.
+Proposed next (not yet authorised): **D5.3 closed (2026-12-12, D-155):** phase-level attribution
+and controlled 8 vs 16 bpp P233 comparison (`docs/d/D5.3-TIMING-ATTRIBUTION.md`, 24/24 runs ok,
+~920 ms anomaly not reproduced; cold PAL8 search `~985 ms`, warm PAL8 conv `71–72 ms`, RGB555 conv
+`51–52 ms`, MMX scan `50–56 ms`). Next: **D5.4** library-first exact PAL8 first-use acceleration and
+parallel server-side LUT generation study (`docs/d/D-PLANNING-NOTES.md` §6.9; conditional
+approximation only if exact/offload unsatisfactory), then D6 (greyscale, adaptive resizing), D7
+(network, codec/quality policy, warm `sw_conv_row` conversion optimization, L2/RAW pressure,
+executable residency, Strategy E refinements), and D8 (integrated validation). Client INI reference:
+`docs/CLIENT-CONFIGURATION.md`. See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:

@@ -444,61 +444,82 @@ flexible latency objectives. Lossless exactness and the deterministic JPEG regre
 
 | Step | Content | Kind | Why here |
 |---|---|---|---|
-| **D5.3** | Client-context timing attribution and the 8 vs 16 bpp physical comparison | measurement and diagnostic instrumentation only | Its baselines are needed to judge D5.4 and D6; it explains or bounds the ~920 ms excess before anything is optimized against it |
-| **D5.4** | Exact acceleration of the first-use dynamic PAL8 mapping | client-local implementation, no protocol change | Largest known first-use cost on 256-colour systems (≈ 980 ms vs ≈ 116 ms decode); about 4 s on a machine four times slower. If left until after D6, it would hide D6's PAL8 measurements |
+| **D5.3** | Client-context timing attribution and 8 vs 16 bpp physical comparison | **complete & accepted (2026-12-12, D-155)** | Attributed ~1,056 ms cold PAL8 conversion (~985 ms search / ~71 ms LUT conversion), ~50–56 ms MMX scan, ~51–52 ms RGB555 conversion; historical ~920 ms excess not reproduced (`0/24` runs); `docs/d/D5.3-TIMING-ATTRIBUTION.md` |
+| **D5.4** | Library-first exact PAL8 first-use acceleration & server-side LUT generation study (conditional approximation only if exact/offload unsatisfactory) | research → client or server implementation | Largest remaining 8 bpp cost (~985 ms first-use search on 16,904 colours; ~4 s on 4× slower CPUs). Evaluate mature external libraries (`jquant2.c`, Pillow `Palette.c`, etc.) and server-side LUT generation in parallel before custom code or approximation |
 | **D6** | Server greyscale selection (exact achromatic detection) and adaptive resizing | as planned | Biggest general lever (pixels drive decode time, memory and transfer); measured with the D5.3 instruments |
-| **D7** | Network and receive CPU, codec selection, decode-cost-aware cache; plus L2/RAW pressure, executable residency and unused decoder data, Strategy E sampling refinements | as planned, extended | Needs D6's image sizes; L2/RAW pressure is the open Strategy E limit |
+| **D7** | Network and receive CPU, codec/quality selection (`q(S)` and `PAL8` vs `RGB555` review), warm PAL8/RGB555 `sw_conv_row` acceleration (library-first + optional MMX), decode-cost-aware cache, L2/RAW pressure, executable residency, Strategy E sampling refinements | as planned, extended | Needs D6's image sizes; incorporates D5.3 server encoding policy and warm-conversion findings |
 | **D8** | Integrated physical validation, on-screen visual validation, the C2f carry-overs | as planned | Last |
 
-**D5.3: timing attribution and colour depth (measurement only)**
+**D5.3: timing attribution and colour depth (complete, accepted 2026-12-12, D-155)**
 
-- *Instruments* (diagnostic, buffered, compact; written once at exit): per decode, QPC time for
-  copy creation (including first page touches), libjpeg scanlines (IDCT, upsampling, colour
-  conversion), RGB→RGB555/PAL8 conversion, and LUT preparation. Also the number of **new** PAL8 LUT
-  entries filled, heap growth, `cpgFree`/VCache before and after, GDI conversion and blit time per
-  paint, cached repaint and scroll times. Counters stay outside the decoder's inner loops, or are
-  compiled only into the diagnostic build, as with `SW_SIMD_NOCOUNT`.
-- *Matrix for the excess:* MMX/scalar × small/large `ImageBudgetKiB`, at least three runs per cell,
-  the same recorded stream (`d1_proxy` replay), job order randomized. This breaks the D5.2
-  confound (one job per cell). Report the effect and the between-run spread separately.
-- *8 vs 16 bpp (operator coordination required):* the display mode is the operator's. The agent
-  never changes it; it asks the operator to switch between runs and verifies the mode in each log.
-  Keep identical: encoded streams and browsing script, `s2` settings, MMX and forced-scalar runs,
-  1024×768, a comparable memory and VCache state (same uptime pattern, same advisor baseline
-  check). Measure each phase listed above separately. At 16 bpp the PAL8 search disappears, but
-  the driver and GDI paths change too. The comparison is therefore **not** a perfect isolation of
-  PAL8 costs, and it is reported as such. It also answers whether the excess appears in
-  direct-colour mode. 24/32 bpp only later, if useful.
-- *Exit:* a per-phase cost table for each display mode, an attribution (or a bounded negative
-  result) for the excess, and a list of the instruments to keep. No optimization in D5.3.
+- Complete report: `docs/d/D5.3-TIMING-ATTRIBUTION.md`.
+- Instruments kept in `libsplitweb` and `client-win32` (`sw_decode_phase`, `pal8_new`, `perf-dec:`,
+  `perf-dec-mem:`, `perf-paint:`, GDI `SetDIBitsToDevice`/`StretchDIBits`/`BitBlt`, `scroll`).
+- 24 controlled randomized runs (`n=3` × 4 cells × 8/16 bpp) on P233: historical ~920 ms `image 6`
+  excess **not reproduced** (`0/24`); MMX JPEG scan `50–58 ms` (~3× faster than scalar); cold PAL8
+  search `~985 ms` (`16,904` misses on `img5`); warm PAL8 conversion `71–72 ms` (`55%` of warm MMX
+  decode); RGB555 conversion `51–52 ms` (`50%` of 16 bpp MMX decode); 8 bpp retains 2× L1 memory,
+  band-fit, and GDI `BitBlt`/cached-paint advantages.
 
-**D5.4: exact first-use PAL8 mapping (candidates, in order of preference)**
+**D5.4: revised strategy — library-first exact PAL8 mapping and server-side LUT generation**
 
-The exact D2 semantics are kept: identical nearest-colour result and deterministic tie-breaking for
-all 32,768 15-bit inputs, the palette identity check, the memory guarantees. A palette is never
-assumed common to all Win9x systems.
-1. *Exact pruned search:* a per-palette structure (for example, entries sorted along one axis with
-   distance bounds, or a coarse 3-D cell grid listing the candidate entries for each cell), with
-   early exit. It is built once per session in a few KiB and amortized over the session. This is
-   algorithmic, portable C89 and helps every CPU. The cost of building it and the worst-case
-   lookup must be measured.
-2. *Precomputed LUTs for verified palettes:* the stand-in LUT exists. A palette verified
-   byte-for-byte as a known Win9x palette (for example the halftone palette seen on the P233)
-   could use a build-time 32 KiB table. It costs executable size and page residency and needs
-   exact identity verification; anything else falls back to (1).
-3. *Incremental idle-time filling:* fill LUT slices from the message loop when idle, in bounded
-   slices so input stays responsive. It must not hold memory beyond the existing 36 KiB lazy map.
-4. *Original MMX:* only if (1)–(3) leave a measured hotspot.
-Evaluate the initialization cost, worst-case latency, persistent memory and workspace, and the
-cumulative cost while browsing, for the 16/32 MiB profiles and non-MMX Pentium-class CPUs. Prefer
-existing compatible implementations to custom code (D-037 rules for reuse).
+Primary objective: minimize processing costs on legacy clients (both MMX-capable and non-MMX,
+including CPUs ~4× slower than the P233) while preserving acceptable visual quality, low memory
+consumption, 486DX/x87 + Win95 compatibility, and maintainability.
 
-**Other preserved optimizations (priority after D5.4):** adaptive server-side resizing (D6); exact
-greyscale detection (D6); direct RGB555/PAL8 conversion acceleration, once D5.3 shows its share;
-encoded-cache and RAW pressure management (D7, the Strategy E limit); executable residency and
-unused decoder data (D7: 529,920 B vs 380,416 B; the 12/16-bit wrappers); network receive cost,
-codec selection and cache policy (D7); integrated browsing performance and on-screen visual
-validation (D8).
+D5.3 baseline (`600×450` `q=50` JPEG on P233): cold PAL8 conversion `~1,056 ms` (`16,904` new
+entries, `~985 ms` search overhead, `~1,117 ms` total cold MMX decode); warm PAL8 conversion
+`71–72 ms` (`~129 ms` total warm MMX decode); RGB555 conversion `51–52 ms` (`~104 ms` total MMX
+decode); MMX JPEG scan `50–56 ms`.
+
+1. **Library-first investigation (client-side, before any custom algorithm):**
+   - Prefer in order: (1) direct integration of an existing library (especially already-integrated
+     dependencies), (2) selective reuse of mature permissively licensed routines, (3) minimal
+     maintainable adaptation, (4) custom implementation only if existing solutions are demonstrably
+     unsuitable.
+   - Initial candidates (starting points, not exhaustive): IJG/libjpeg-turbo inverse-colormap and
+     palette-mapping routines (`jquant2.c`), Pillow/libImaging `Palette.c`, and other mature
+     permissively licensed fixed-palette nearest-neighbour/inverse-colormap implementations.
+   - Distinguish palette generation from mapping to an existing **fixed** palette. Inspect actual
+     source code for license compatibility, OpenWatcom/C89/486DX/x87 compatibility, integer vs
+     float arithmetic, dependencies/binary size, persistent/temporary memory, initialization cost,
+     cold/warm performance, and maintenance cost.
+2. **Server-side LUT generation (first-class architectural alternative, evaluated in parallel):**
+   - Evaluate generating the 32,768-byte RGB555→PAL8 inverse-colormap LUT on the server (using
+     mature libraries/routines on the server too, considering concurrent server workloads and cache
+     reuse across identical palettes) vs optimized client generation.
+   - Evaluate exact client palette availability, existing vs new protocol capabilities (do **not**
+     modify the frozen 0.4 protocol without explicit approval), cache policies, LUT compression and
+     wire overhead, session-establishment / first-image latency, client decompression cost, client
+     memory accounting and allocation-failure fallback, and non-MMX client benefits.
+   - Also evaluate build-time LUTs for verified palettes (never assuming palette identity across
+     Win9x machines), session reuse, and persistent client caching only if justified by data.
+3. **Exactness vs conditional approximation:**
+   - Prioritize exact preservation of current RGB555→PAL8 semantics (nearest expanded 5-bit entry,
+     deterministic lowest-index tie-breaking), exhaustively verified across all 32,768 inputs for
+     representative palettes (including duplicates, equal-distance ties, non-uniform distributions).
+   - Relaxing JPEG mapping exactness (e.g., lower-resolution inverse tables or mature approximate
+     fixed-palette mappers) is evaluated **only** if exact library reuse and server-side generation
+     do not satisfy engineering requirements, and requires visual inspection across photos,
+     gradients, skin tones, text, and UI content (never PSNR/SSIM alone) plus explicit approval.
+   - Preserve lossless-image (`DEFLATE`/`RAW`) and UI-rendering exactness.
+4. **Methodology & decision criteria:** inexpensive host feasibility tests first, then bounded P233
+   campaigns using the D5.3 harness (`8 bpp`, requesting operator switch back from 16 bpp before PAL8
+   runs); select on measured performance, memory, compatibility, visual quality, server scalability,
+   licensing, integration complexity, and maintenance.
+
+**Other deferred and subsequent optimizations (priority after D5.4):**
+- *Warm `PAL8` and `RGB555` `sw_conv_row` acceleration (D7 candidate, library-first + optional MMX):*
+  both take ~50% of warm MMX decode (`71–72 ms` PAL8, `51–52 ms` RGB555). Note distinct
+  vectorization properties: `RGB555` packing can use parallel MMX shifts/masks, whereas `PAL8` LUT
+  lookup requires arbitrary indexed gathers absent in original MMX.
+- *D6:* adaptive server-side resizing and exact greyscale detection.
+- *D7:* server encoding policy (`q(S)` threshold at 512 KiB and `PAL8` vs `RGB555` codec selection
+  found in D5.3: separate encoded/decoded memory, transmission, decode, conversion, display blit,
+  and visual quality), encoded-cache and RAW pressure management (Strategy E limit), executable
+  residency and unused decoder data (`529,920 B` vs `380,416 B`; 12/16-bit wrappers), network
+  receive cost, and Strategy E idle/soft-cap refinements.
+- *D8:* integrated browsing performance and on-screen visual validation.
 
 **Strategy E follow-ups (D7 candidates; from the review):** the controller samples only when
 painting (an idle client does not recover, and soft-refused images are retried at the next paint);

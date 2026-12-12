@@ -2658,3 +2658,37 @@ scope, `make -j1`): default `JPEG=turbo-mmx` libsplitweb `test`/`sanitize` 265,0
 (MMX running); client `check` ok for `turbo-mmx`, `turbo` and `ijg` (144/144/138 MiB), `fixturecheck`
 412,637/0 (150 MiB). Default `SPLITWEB.EXE` 529,920 B, 124,566 instructions, reproducible apart from
 the PE timestamp. No physical job was run for the default switch.
+
+## D5.3: phase-level timing attribution and 8 vs 16 bpp comparison (2026-12-12)
+
+Full analysis: [`docs/d/D5.3-TIMING-ATTRIBUTION.md`](d/D5.3-TIMING-ATTRIBUTION.md).
+
+**Evidence & stream control.** P233, Windows 98 (4.10.2222 A), `1024×768` at 8 bpp (`PAL8`,
+halftone identity palette) and 16 bpp (`RGB555`), default `JPEG=turbo-mmx` (`s2`, SHA-256 prefix
+`8f6fad064da3b5e5`), `n = 3` repetitions × 4 cells (`mmx/scalar × large/small` `ImageBudgetKiB`) in
+seeded randomized order per depth (24 runs total, 24/24 `RESULT: ok`, 0 heap/GDI leaks, 100%
+`d1_verify` CRC equality). Live 16 bpp `browse.py` naturally chose `q=30` (`540,000 B > 512 KiB`)
+for `600×450` and switched `id=1,2,4` to JPEG (`U = 43,107 B` vs `83,783 B`); the 16 bpp campaign
+replayed a controlled `RGB555` stream (`d64b3ac5036dc7a0`, `U = 56,236 B`) with identical `q=50`
+JPEG payloads for `image 5` and `image 6`, and recalculated `small` `ImageBudgetKiB` from `450` (8 bpp)
+to `900` (16 bpp) to preserve single-copy eviction and warm re-decode. Instrumented runs add ~909 QPC
+readings (~6.5 ms) inside `decode_all` (no QPC calls when logging is off; branch/counter checks
+remain).
+
+**Physical P233 phase medians (`600×450` `q=50` JPEG, `n=3`) [hw]:**
+
+| Depth & Path | Decode | Total ms | Scan ms | Conv ms | PAL8 new | Cached paint / `BitBlt` |
+|---|---|---:|---:|---:|---:|---|
+| 8 bpp MMX (`large`) | `img5` cold | 1117.2 | 56.7 | 1056.0 | 16904 | 232.0 ms (`n=9`) / 249.1 ms (`n=13`) |
+| 8 bpp MMX (`large`) | `img6` | 223.9 | 55.3 | 166.4 | 1635 | — |
+| 8 bpp MMX (`small`) | `img5` warm | 129.3 | 55.7 | 71.2 | 0 | — |
+| 8 bpp scalar (`small`) | `img5` warm | 237.9 | 163.1 | 72.3 | 0 | — |
+| 16 bpp MMX (`large`) | `img5` cold | 104.3 | 50.1 | 51.7 | 0 | 449.2 ms (`n=9`) / 468.4 ms (`n=13`) |
+| 16 bpp MMX (`small`) | `img5` warm | 103.1 | 49.8 | 51.6 | 0 | — |
+| 16 bpp scalar (`small`) | `img5` warm | 199.0 | 145.2 | 51.3 | 0 | — |
+
+The historical ~920 ms `image 6` excess was **not reproduced** (`0/24` runs; root cause unknown).
+8 vs 16 bpp is not a pure PAL8 isolation: 16 bpp doubles L1 copy memory (`540 KB` vs `270 KB`),
+shrinks the band bitmap (`1024×512` vs `1024×768` under the 1 MiB cap), and nearly doubles
+`SetDIBitsToDevice` and `BitBlt` costs. **Host validation [host]:** `libsplitweb` `test` 265,098/0;
+client `check` (`turbo-mmx`, 125,264 decoded instructions, `RESULT: ok`); `fixturecheck` 412,637/0.
