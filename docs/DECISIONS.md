@@ -6185,3 +6185,50 @@ baseline within its spread. [16 bpp] 680 edge cases with a whole-band scan of 1.
 486 and low-memory machines are not validated. Pixel checks at non-integer ratios compare with the
 source (and the 5-5-5 path), not with a model of GDI's stepping. The scene compares are against a
 shadow copy, not an independent oracle. Details: `docs/d/D6.1-NATIVE-RENDERING.md`.
+
+## D-161 · 2026-12-12 · D6.2: adaptive server-side image resolution (availability and performance policies)
+
+**Decision.**
+- **Mechanism.** The server may send a photograph at 1/1.5, 1/2, 1/3 or 1/4 linear size and draw it into the
+  box it was cut from (`DRAW_IMAGE` with `IMAGE_STRETCH`). The reduced pixels are an ordinary image with
+  their own content key. No protocol, client, libsplitweb, cache-semantics or D7.1 change; nothing is
+  reduced without `IMAGE_STRETCH`.
+- **Stage 1, classification.** Both sides ≥ 64 px, `zlib(RGB888)/JPEG q75` ratio ≥ 4, top-16 colours
+  ≤ 40 %, at least 256 colours; large images are analysed on 25 % of their rows. Only `img`, `video` and
+  `canvas` crops are eligible. Text, UI, line art, sprites, masks and small images keep their resolution.
+  No tolerance-based grey conversion; exact-grey JPEG selection is unchanged.
+- **Stage 2, resolution.** Smallest ladder factor whose SSIM_y against the original (stretched back by
+  nearest sample) is ≥ 0.80. SSIM is computed by an exact banded NumPy implementation; no dependency is
+  added. P1 (availability): conditional admission of boxes the per-image limit or rule C2 would refuse,
+  and a document fit that reduces the largest encoded cost one step at a time until the planner's own
+  demand formulas fit; when no accepted reduction satisfies the limits the placeholder stays. Count
+  exhaustion is not helped by reduction. P2 (performance): soft targets per image and per viewport-high
+  window, decided before encoding, transactional per window, independent of scroll position.
+- **Stage 3, codec.** No rule changes.
+- **Option.** `--image-resize {auto,off,availability,balanced,speed}`, default `auto`. `balanced`
+  250 000 / 500 000 px, `speed` 100 000 / 250 000 px. `auto`: `balanced` for `PAL8` and `RGB565`,
+  `availability` for `RGB555` and `RGB888`.
+- **Residual item.** `PAL8` on a high-colour display (≤ 2 MiB profile) is unvalidated under `balanced`;
+  `--image-resize availability` is the override. Reporting the display depth in `HELLO` would need
+  architectural review and is not proposed here.
+- **Not decided.** Budgets independent of negotiated memory (constants), fidelity floor 0.80 (validated
+  starting value), a grey-photograph gate relaxation (no data).
+
+**Alternatives.** OpenCV or scikit-image for SSIM (54 and 94 ms/Mpx against 73 for the banded NumPy
+code; compiled dependencies needing architectural and licensing review); PAL8 on `availability` under
+`auto` (rejected: the 8 bpp measurements and the server saving favour `balanced`, the unmeasured case is
+rare); `RGB555` on `balanced` (rejected: reducing there doubled the repaint); budgets scaled by the
+negotiated memory (rejected: conflates capacity with work); resizing inside the planner (rejected:
+prediction before encoding avoids encoding the original); a lower floor (rejected after visual check:
+stair-stepping already visible at 0.826).
+
+**Rationale.** [host] 4 of 112 images reduced on the captured pages cut decoded memory by 23 %; three of four
+`TOO_LARGE` placeholders were rescued under a 0.75 MiB budget; the classifier accepted 0 of 21 protected
+items; the PAL8 encode path fell from 1.83 s to 0.71 s per photograph in total; banded SSIM equals the
+whole-image value (≤ 1e-6, 2.8e-5 against float64). [P233] PAL8 at 8 bpp: first paint −29…−32 %, heap
+−48…−56 %, repaint within ±6 %; RGB565 at 16 bpp: first paint −25…−52 %, heap −50…−59 %, repaint equal; RGB555
+fallback: repaint +97…+130 %. 32 jobs, all `RESULT: ok`, CRCs equal.
+
+**Limits.** One machine, one driver per depth, Windows 98 only; two workload pages and a no-photograph control;
+Windows 95, 15/24/32 bpp, the 486 and low-memory profiles are unvalidated. The availability fit predicts
+against an empty client. Details: `docs/d/D6.2-ADAPTIVE-RESIZING.md`.

@@ -2833,3 +2833,37 @@ tables error 0, seams 0, `TI` ok, new pixel check 1,672 cases / 5,589,196 pixels
 repaint D6 baseline → D6.1 build (ms): 960×640 1:1 70.6 → 74.8; f=2 62.3 → 61.6; f=3 61.1 → 64.8; grid
 f=2 63.0 → 62.8; 320×240 f=2 62.4 → 58.0; scroll 6–8 ms in both (one 14.4 ms run); heap +4 bytes.
 
+
+## D6.2: adaptive image resolution (2026-12-12)
+
+Host: the development notebook only (8 cores; every memory-heavy run in a 2 GiB cgroup, peak RSS
+749 MiB). P233: 64 MiB, Windows 98 Lite 4.10.2222 A, 1024×768, `JPEG=turbo-mmx`, unmodified D6.1 client,
+deterministic replay of the policy's own output. Full report: `docs/d/D6.2-ADAPTIVE-RESIZING.md`.
+
+### Host (`[host]`)
+
+| Measurement | Result |
+|---|---|
+| SSIM_y implementations, 256 pairs, ms/Mpx | float64 581; NumPy float32 252; scikit-image 94; OpenCV 54; **banded NumPy float32 73** (exact; no dependency) |
+| Banded vs whole-image SSIM | ≤ 1e-6 (same arithmetic); ≤ 2.8e-5 against float64, 16 heights × 5 widths × 4 factors × 2 band heights |
+| Classifier, 273 images | protected passing 0/21; sampled vs full decision disagreements 0; 25 % sampling median 17 ms vs 70 ms |
+| Captured pages, 112 images, `balanced` | 4 reduced; decoded −23 % (all formats); encoded −23 % PAL8, −6 % RGB565/RGB555 |
+| Same, `speed` | 12 reduced; decoded −30 %; encoded −32 % PAL8, −12 % RGB565 |
+| 0.75 MiB image budget, RGB565 | `TOO_LARGE` 4 → 1 under `availability` |
+| Per 960×640 photograph, PAL8, total server work | 1 829 ms full size → 705 ms reduced ×2 (classify 20, fidelity 52, reduce 3, encode 628) |
+| Same, RGB565 | 105 → 102 ms |
+| Failing the floor / protected image | +62 ms / +4–5 ms |
+| Throughput, 1/2/4 threads | RGB565 8.9/15.7/18.8 images/s; PAL8 1.1/1.6/2.0 |
+
+### P233 (`[hw]`), median of 2 runs, 32 jobs `RESULT: ok`, CRCs equal, 0 heap/GDI live
+
+| Display, session | Cell | First paint ms | Cached repaint ms | Heap B |
+|---|---|---:|---:|---:|
+| 8 bpp PAL8 | page 12 `off` → `balanced` | 608 → 413 | 69.9 → 65.5 | 1 081 579 → 471 691 |
+| 8 bpp PAL8 | page 14 `off` → `balanced` | 535 → 379 | 61.7 → 60.6 | 951 298 → 495 760 |
+| 16 bpp RGB565 | page 12 `off` → `balanced` | 834 → 621 | 188 (140) → 138 | 1 647 805 → 669 016 |
+| 16 bpp RGB565 | page 14 `off` → `balanced` | 976 → 473 | 126 → 127 | 1 422 773 → 713 940 |
+| 16 bpp RGB555 fallback | page 12 `off` → `balanced` | 846 → 835 | 146 → **336** | 1 627 379 → 645 790 |
+| 16 bpp RGB555 fallback | page 14 `off` → `balanced` | 730 → 738 | 124 → **244** | 1 422 773 → 713 940 |
+
+Limits: two photograph pages and a control page; 2 runs per cell; one driver per depth.

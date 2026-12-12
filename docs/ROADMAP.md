@@ -941,6 +941,13 @@ refactored `blit_dib` is regression-tested at 8 bpp. 15 bpp is not offered by th
 32 bpp is deferred to D8; Windows 95 and other drivers are not validated
 (`docs/d/D6.1-NATIVE-RENDERING.md`). The D6.2 resizing policy stays conservative and
 availability-oriented at 24 bpp. Next: D6.2, after acceptance.
+**D6.2 implemented, host- and P233-validated at 8 and 16 bpp (2026-12-12, D-161; awaiting acceptance):**
+the server reduces photographs (classified conservatively, SSIM_y ≥ 0.80) by 1.5–4× and draws them into
+their original boxes, so that images the client could not hold are shown (availability) and decode,
+decoded memory and server encoding cost less (performance). `--image-resize
+{auto,off,availability,balanced,speed}`; `auto` is `balanced` for `PAL8` and `RGB565` and availability-only
+for `RGB555`/`RGB888`, where a reduced image doubled the repaint on the P233. No protocol or client change
+(`docs/d/D6.2-ADAPTIVE-RESIZING.md`). Next, after acceptance: the rest of D7, then D8.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:
 `docs/d/D-READINESS.md` §6 (summary: responsiveness, speed and low memory first; 486DX/x87
