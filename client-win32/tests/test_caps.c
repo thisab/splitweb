@@ -1406,6 +1406,25 @@ static void test_jpeg_settings(void)
     CHECK(caps_parse_pal8_map("approx", &ok) == SW_PAL8_MAP_AUTO && ok == 0,
           "Pal8Map invalid -> fallback auto");
 
+    /* PixelFormat (D6.1): default auto, rgb555 forces the canonical format, invalid -> auto */
+    CHECK(caps_parse_pixel_format(NULL, &ok) == CAPS_PIXFMT_AUTO && ok == 1, "PixelFormat NULL -> auto");
+    CHECK(caps_parse_pixel_format("", &ok) == CAPS_PIXFMT_AUTO && ok == 1, "PixelFormat empty -> auto");
+    CHECK(caps_parse_pixel_format(" Auto ", &ok) == CAPS_PIXFMT_AUTO && ok == 1, "PixelFormat Auto");
+    CHECK(caps_parse_pixel_format("default", &ok) == CAPS_PIXFMT_AUTO && ok == 1, "PixelFormat default");
+    CHECK(caps_parse_pixel_format("RGB555", &ok) == CAPS_PIXFMT_RGB555 && ok == 1, "PixelFormat RGB555");
+    CHECK(caps_parse_pixel_format("555", &ok) == CAPS_PIXFMT_RGB555 && ok == 1, "PixelFormat 555");
+    CHECK(caps_parse_pixel_format("rgb565", &ok) == CAPS_PIXFMT_AUTO && ok == 0,
+          "PixelFormat rgb565 is not a setting (it is chosen from the display)");
+    CHECK(caps_parse_pixel_format("0123456789012345678901234", &ok) == CAPS_PIXFMT_AUTO && ok == 0,
+          "PixelFormat over-long token rejected");
+    /* the session format: palette first, then the verified native layout, else the canonical one */
+    CHECK(caps_choose_format(1, 1, CAPS_PIXFMT_AUTO) == SW_PF_PAL8 && caps_choose_format(1, 0, CAPS_PIXFMT_AUTO) == SW_PF_PAL8,
+          "format: palette display or 2 MiB profile stays PAL8");
+    CHECK(caps_choose_format(0, 1, CAPS_PIXFMT_AUTO) == SW_PF_RGB565, "format: verified 5-6-5 display, auto -> RGB565");
+    CHECK(caps_choose_format(0, 1, CAPS_PIXFMT_RGB555) == SW_PF_RGB555, "format: rgb555 setting overrides");
+    CHECK(caps_choose_format(0, 0, CAPS_PIXFMT_AUTO) == SW_PF_RGB555, "format: unverified or other display -> RGB555");
+    CHECK(caps_choose_format(0, 0, CAPS_PIXFMT_RGB555) == SW_PF_RGB555, "format: unverified, rgb555 -> RGB555");
+
     /* Combined default matches D5 recommendation s2 */
     idct = caps_parse_jpeg_idct("", NULL);
     up = caps_parse_jpeg_upsampling("", NULL);

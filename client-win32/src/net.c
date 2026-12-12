@@ -528,7 +528,8 @@ static void send_hello(void)
                "splitweb-win32 " SWW_VERSION, plat, offer);
     log_line("network: protocol %u.%u; HELLO, viewport %ux%u, %s, max_message %lu, document_budget %lu, image_budget %lu, decode_reserve %lu, max_encoded %lu, max_decoded %lu, max_images %lu, %d faces, features 0x%x",
              (unsigned)SW_VERSION_MAJOR, (unsigned)SW_VERSION_MINOR, (unsigned)hello_w, (unsigned)hello_h,
-             c->pal8 ? (c->ident ? "PAL8 (identity palette)" : "PAL8 (stand-in palette)") : "RGB555",
+             c->pal8 ? (c->ident ? "PAL8 (identity palette)" : "PAL8 (stand-in palette)")
+                           : c->format == SW_PF_RGB565 ? "RGB565" : "RGB555",
              (unsigned long)c->lim.max_message, (unsigned long)c->lim.document_budget, (unsigned long)c->lim.image_budget,
              (unsigned long)c->lim.decode_reserve, (unsigned long)c->lim.max_encoded, (unsigned long)c->lim.max_decoded,
              (unsigned long)c->lim.max_images, G.faces, (unsigned)offer);

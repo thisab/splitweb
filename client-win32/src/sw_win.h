@@ -170,6 +170,7 @@ typedef struct sww_app {
     HDC memdc;
     HBITMAP band, band_old;
     int band_w, band_h, bpp;
+    int native565;              /* 1: the band is a 5-6-5 DIB section and 16-bit BI_BITFIELDS 5-6-5 sources drew exactly (D6.1) */
     mp_u8 *band_bits;           /* the band's pixels if it is a DIB section (D-117) */
     long band_stride;
     int mask_off;               /* test: masks not drawn (mask verify) */
@@ -332,6 +333,8 @@ int draw_declare_palette(sw_u8 *rgb, int identity);
 int draw_pal8_table(void);
 void draw_session_colours(pc_rgb *out);
 int draw_display_changed(const char *why);
+int draw_dibmap(void);        /* D6.1: report only */
+int draw_dibcheck(void);      /* D6.1: RGB555 via BI_RGB vs RGB565 via BI_BITFIELDS, read back; failures */
 int draw_mask_place(const sw_rec *rec, const RECT *area, sw_drect *d, sw_drect *v);
 void draw_test_fill(int x0, int y0, int x1, int y1, int r, int g, int b);
 HGDIOBJ gdi_new(HGDIOBJ o);

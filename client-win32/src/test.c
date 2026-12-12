@@ -21,6 +21,8 @@
  *   shadow            keep a shadow of the window: every copy to it, and
  *                     every scroll, mirrored in a bitmap (D-083)
  *   scrollmode full|copy  scroll by full repaint, or by ScrollWindowEx
+ *   dibcheck          the image blit as 5-5-5 BI_RGB and as 5-6-5 BI_BITFIELDS (D6.1):
+ *                     both read back over a window, equal, clipped, exact at integer ratios
  *   compare           the window (screen or shadow) against an offscreen
  *                     rendering, pixel by pixel; a difference is a failure
  *   paint N           time N full repaints of the viewport
@@ -2484,6 +2486,12 @@ static void run(char *line)
                  (unsigned long)sn.cache_min, (unsigned long)sn.swap_in_use,
                  (unsigned long)sn.swap_size, (unsigned long)sn.page_outs);
         doc_mem_log_stats(w ? w : "script");
+    } else if (!lstrcmpA(cmd, "dibmap")) {
+        draw_dibmap();                      /* D6.1 diagnosis, report only */
+    } else if (!lstrcmpA(cmd, "dibcheck")) {
+        /* D6.1: the production image blit, 5-5-5 BI_RGB against 5-6-5 BI_BITFIELDS, whole window read back */
+        if (draw_dibcheck())
+            fail("dibcheck: the 5-6-5 path differs from the 5-5-5 path, or a control failed");
     } else if (!lstrcmpA(cmd, "memadv")) {
         /* memadv off | on: test scripts only. Off samples as without PerfStats
            (GlobalMemoryStatus alone), to check the controller's telemetry modes

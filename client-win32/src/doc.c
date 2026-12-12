@@ -185,8 +185,20 @@ static void caps_compute(int net)
     memset(c, 0, sizeof(*c));
     if (net) {
         /* one pixel format, as in 0.3 (D-086, D-135 F2) */
+        char pfs[32];
+        int pfok = 1;
+        sw_u8 pfset;
         c->pal8 = pf->mib <= 2 || G.bpp <= 8;
-        c->format = (sw_u8)(c->pal8 ? SW_PF_PAL8 : SW_PF_RGB555);
+        GetPrivateProfileStringA("images", "PixelFormat", "", pfs, sizeof(pfs), G.ini);
+        pfset = caps_parse_pixel_format(pfs, &pfok);
+        if (!pfok)
+            log_line("images: [images] PixelFormat \"%s\" invalid; using default (auto)", pfs);
+        /* the display's own 5-6-5 layout when verified (D6.1), else the canonical RGB555 */
+        c->format = caps_choose_format(c->pal8, G.native565, pfset);
+        if (!c->pal8)
+            log_line("images: session pixel format %s (display %d bits, native 5-6-5 path %s, [images] PixelFormat %s)",
+                     c->format == SW_PF_RGB565 ? "RGB565" : "RGB555", G.bpp, G.native565 ? "verified" : "not available",
+                     pfset == CAPS_PIXFMT_RGB555 ? "rgb555" : "auto");
         c->formats = SW_FORMAT_BIT(c->format);
         c->features = net_offered_features(0);
         if (c->pal8)

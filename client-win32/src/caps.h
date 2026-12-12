@@ -61,6 +61,16 @@ sw_u8 caps_parse_jpeg_mmx(const char *s, int *valid);
 /* PAL8 inverse-colormap mode ([images] Pal8Map; D5.4): "" / "auto" -> SW_PAL8_MAP_AUTO,
    "lazy" -> SW_PAL8_MAP_LAZY, "complete" -> SW_PAL8_MAP_COMPLETE. Invalid falls back to auto (*valid = 0). */
 sw_u8 caps_parse_pal8_map(const char *s, int *valid);
+/* Pixel format of a direct-colour network session ([images] PixelFormat; D6.1): "" / "auto" /
+   "default" -> CAPS_PIXFMT_AUTO (the display's own 16-bit layout when it is verified), "rgb555" ->
+   CAPS_PIXFMT_RGB555 (the canonical format on every display). Invalid falls back to auto (*valid = 0). */
+#define CAPS_PIXFMT_AUTO   0
+#define CAPS_PIXFMT_RGB555 1
+sw_u8 caps_parse_pixel_format(const char *s, int *valid);
+/* The pixel format a network session asks for: PAL8 on a palette display or a 2 MiB profile; else
+   RGB565 when the display's band is a verified native 5-6-5 layout (native565) and the setting is
+   auto, else RGB555. Images then decode into the layout the display draws, with no conversion. */
+sw_u8 caps_choose_format(int pal8, int native565, sw_u8 setting);
 
 typedef struct caps_budget {
     /* inputs, as used */

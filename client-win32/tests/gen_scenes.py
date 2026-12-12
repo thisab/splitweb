@@ -992,6 +992,11 @@ def main():
         "go http://scene.invalid/page", "paint 3", "scrolltime 10 300", "compare", "palette",
         "mem scenes", "cycle 10 http://scene.invalid/images-pal8", "cycle 10 http://scene.invalid/page",
         "palette", "mem end", "quit"]
+    # TB: the 5-6-5 DIB drawing path (D6.1), in-memory checks only (no screenshots): the production blit
+    # drawn as RGB555 through BI_RGB and as RGB565 through BI_BITFIELDS into the band and read back
+    # from the band's bits (dibcheck), and the driver's stretch geometry and colour mapping (dibmap,
+    # report only). Both report "skipped" on a display whose band is not a 5-6-5 DIB section.
+    scripts["TB.TXT"] = ["timeout 120", "info", "dibcheck", "dibmap", "mem end", "quit"]
     # TM: coverage masks (D-117), in-memory checks only (no screenshots): each
     # visible mask against the same paint without masks, band by band, at
     # several scroll positions; the synthetic self-test; drawing time with and

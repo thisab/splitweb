@@ -358,6 +358,32 @@ sw_u8 caps_parse_pal8_map(const char *s, int *valid)
     return SW_PAL8_MAP_AUTO;
 }
 
+sw_u8 caps_parse_pixel_format(const char *s, int *valid)
+{
+    char t[24];
+    if (valid)
+        *valid = 1;
+    if (!norm_tok(s, t, sizeof(t))) {
+        if (valid)
+            *valid = 0;
+        return CAPS_PIXFMT_AUTO;
+    }
+    if (t[0] == 0 || tok_eq(t, "auto") || tok_eq(t, "default"))
+        return CAPS_PIXFMT_AUTO;
+    if (tok_eq(t, "rgb555") || tok_eq(t, "555"))
+        return CAPS_PIXFMT_RGB555;
+    if (valid)
+        *valid = 0;
+    return CAPS_PIXFMT_AUTO;
+}
+
+sw_u8 caps_choose_format(int pal8, int native565, sw_u8 setting)
+{
+    if (pal8)
+        return SW_PF_PAL8;
+    return (native565 && setting == CAPS_PIXFMT_AUTO) ? SW_PF_RGB565 : SW_PF_RGB555;
+}
+
 /* LIMITS (5.6, 10.5) of a session with this profile and budget. The document
    budget is in cost units: what the profile's byte cap holds at about 1.25
    bytes per unit (as in 2.5b). */
