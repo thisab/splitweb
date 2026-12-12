@@ -33,6 +33,13 @@ include ../third_party/codecs.mk
 ifneq ($(JPEG),ijg)
 override B := $(B)/$(JPEG)
 endif
+# COUNT=0: performance build without the MMX call counting (SW_SIMD_NOCOUNT, D4 closure),
+# in its own build directory; the default (COUNT=1) is the diagnostic build.
+COUNT   ?= 1
+ifeq ($(COUNT),0)
+override B := $(B)/nocount
+JPEG_DEF += -DSW_SIMD_NOCOUNT
+endif
 CODECDEF = -DNO_GZIP -DZ_SOLO -Dz_off_t=long $(JPEG_DEF)
 CODECINC = -I$(TP)/zlib $(JPEG_INC)
 TPWARN   = -std=c89 -pedantic -Wall

@@ -95,7 +95,12 @@ int sw_jsimd_select(void *cinfo, sw_u8 mode)
 
 unsigned sw_simd_caps(void)
 {
-    return SW_JSIMD_ASM ? SW_SIMD_CAP_BUILD | (sw_cpu_mmx() ? SW_SIMD_CAP_MMX : 0U) : 0U;
+#ifdef SW_SIMD_NOCOUNT
+#define CAP_COUNT 0U
+#else
+#define CAP_COUNT SW_SIMD_CAP_COUNT
+#endif
+    return SW_JSIMD_ASM ? SW_SIMD_CAP_BUILD | CAP_COUNT | (sw_cpu_mmx() ? SW_SIMD_CAP_MMX : 0U) : 0U;
 }
 
 /* The common conditions of upstream's 8-bit decoder routines, and the decision. */
@@ -140,7 +145,7 @@ void jsimd_color_deconvert(j_decompress_ptr cinfo, JSAMPIMAGE input_buf, JDIMENS
                            JSAMPARRAY output_buf, int num_rows)
 {
 #if SW_JSIMD_ASM
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_ycc_rgb_convert_mmx(cinfo->output_width, input_buf, input_row, output_buf, num_rows);
 #else
@@ -166,7 +171,7 @@ void jsimd_h2v1_upsample(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
     (void)compptr;
 #if SW_JSIMD_ASM
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_h2v1_upsample_mmx(cinfo->max_v_samp_factor, cinfo->output_width, input_data,
                             output_data_ptr);
@@ -181,7 +186,7 @@ void jsimd_h2v2_upsample(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
     (void)compptr;
 #if SW_JSIMD_ASM
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_h2v2_upsample_mmx(cinfo->max_v_samp_factor, cinfo->output_width, input_data,
                             output_data_ptr);
@@ -195,7 +200,7 @@ void jsimd_h2v1_fancy_upsample(j_decompress_ptr cinfo, jpeg_component_info *comp
                                JSAMPARRAY input_data, JSAMPARRAY *output_data_ptr)
 {
 #if SW_JSIMD_ASM
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_h2v1_fancy_upsample_mmx(cinfo->max_v_samp_factor, compptr->downsampled_width,
                                   input_data, output_data_ptr);
@@ -209,7 +214,7 @@ void jsimd_h2v2_fancy_upsample(j_decompress_ptr cinfo, jpeg_component_info *comp
                                JSAMPARRAY input_data, JSAMPARRAY *output_data_ptr)
 {
 #if SW_JSIMD_ASM
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_h2v2_fancy_upsample_mmx(cinfo->max_v_samp_factor, compptr->downsampled_width,
                                   input_data, output_data_ptr);
@@ -233,7 +238,7 @@ void jsimd_h2v1_merged_upsample(j_decompress_ptr cinfo, JSAMPIMAGE input_buf,
                                 JDIMENSION in_row_group_ctr, JSAMPARRAY output_buf)
 {
 #if SW_JSIMD_ASM
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_h2v1_merged_upsample_mmx(cinfo->output_width, input_buf, in_row_group_ctr,
                                    output_buf);
@@ -247,7 +252,7 @@ void jsimd_h2v2_merged_upsample(j_decompress_ptr cinfo, JSAMPIMAGE input_buf,
                                 JDIMENSION in_row_group_ctr, JSAMPARRAY output_buf)
 {
 #if SW_JSIMD_ASM
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_h2v2_merged_upsample_mmx(cinfo->output_width, input_buf, in_row_group_ctr,
                                    output_buf);
@@ -286,7 +291,7 @@ void jsimd_idct_islow(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
 #if SW_JSIMD_ASM
     (void)cinfo;
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_idct_islow_mmx(compptr->dct_table, coef_block, output_buf, output_col);
 #else
@@ -300,7 +305,7 @@ void jsimd_idct_ifast(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
 #if SW_JSIMD_ASM
     (void)cinfo;
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_idct_ifast_mmx(compptr->dct_table, coef_block, output_buf, output_col);
 #else
@@ -314,7 +319,7 @@ void jsimd_idct_2x2(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
 #if SW_JSIMD_ASM
     (void)cinfo;
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_idct_2x2_mmx(compptr->dct_table, coef_block, output_buf, output_col);
 #else
@@ -328,7 +333,7 @@ void jsimd_idct_4x4(j_decompress_ptr cinfo, jpeg_component_info *compptr,
 {
 #if SW_JSIMD_ASM
     (void)cinfo;
-    sw_jsimd_count(cinfo);
+    SW_JSIMD_COUNT(cinfo);
 
     jsimd_idct_4x4_mmx(compptr->dct_table, coef_block, output_buf, output_col);
 #else

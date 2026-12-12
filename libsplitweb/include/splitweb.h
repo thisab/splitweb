@@ -1200,6 +1200,9 @@ int sw_pal8_is_standin(const sw_u8 *palette, sw_u16 palette_n);
  * CPUID used only after the EFLAGS ID test). Computed at each call: no state is kept. */
 #define SW_SIMD_CAP_BUILD 1U
 #define SW_SIMD_CAP_MMX   2U
+/* SW_SIMD_CAP_COUNT: a diagnostic build that counts calls into the MMX routines
+ * (sw_decode_result.simd_calls); absent in a performance build (SW_SIMD_NOCOUNT). */
+#define SW_SIMD_CAP_COUNT 4U
 unsigned sw_simd_caps(void);
 
 typedef struct sw_decode_req {

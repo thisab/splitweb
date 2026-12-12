@@ -692,8 +692,12 @@ static void test_jpeg_cases(unsigned *emax_all, sw_u32 *wpeak)
             CHECK(guards_ok(&r.d) && clean(&r), "JPEG: nothing outside the copy; workspace 0");
             if (st == SW_DEC_OK) {
                 CHECK(r.res.simd == jsimd_expected(), "JPEG: SIMD dispatch as the mode and CPU say");
+#ifndef SW_SIMD_NOCOUNT
                 CHECK((r.res.simd_calls != 0) == (r.res.simd != 0),
                       "JPEG: the MMX routines ran exactly when enabled");
+#else
+                CHECK(r.res.simd_calls == 0, "JPEG: no MMX call counting in a performance build");
+#endif
             }
             if (r.w.peak > *wpeak)
                 *wpeak = r.w.peak;
@@ -937,6 +941,12 @@ static void test_jsimd(void)
 #endif
     CHECK((caps & SW_SIMD_CAP_MMX) == 0 || (caps & SW_SIMD_CAP_BUILD) != 0,
           "SIMD caps: CPU checked only with the routines built in");
+#ifdef SW_SIMD_NOCOUNT
+    CHECK((caps & SW_SIMD_CAP_COUNT) == 0, "SIMD caps: no call counting in a performance build");
+#else
+    CHECK(((caps & SW_SIMD_CAP_COUNT) != 0) == ((caps & SW_SIMD_CAP_BUILD) != 0),
+          "SIMD caps: call counting exactly when the routines are built in");
+#endif
     /* an invalid mode is a parameter error, in every configuration */
     jsimd = SW_SIMD_OFF + 1;
     CHECK(jrun_case(&r, jfind(names[0]), SW_PF_RGB555, RD_WHOLE, 0, 0, 0, 0, 64, 48)

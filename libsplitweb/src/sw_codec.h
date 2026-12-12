@@ -62,6 +62,15 @@ int sw_cpu_mmx(void);
 /* Counts one call into an MMX routine for the decode of cinfo (sw_jpeg.c; sw_decode_result
  * .simd_calls): evidence that the MMX code ran, not only that it was enabled. */
 void sw_jsimd_count(void *cinfo);
+/* Diagnostic and performance builds (D4 closure): by default every MMX wrapper counts its
+ * call (diagnostic build: the client's "mmx N" evidence). A performance build defines
+ * SW_SIMD_NOCOUNT (make COUNT=0): the wrappers then call the routines with no counting and
+ * simd_calls stays 0; sw_simd_caps() reports SW_SIMD_CAP_COUNT only when counting is built. */
+#ifdef SW_SIMD_NOCOUNT
+#define SW_JSIMD_COUNT(cinfo) ((void)(cinfo))
+#else
+#define SW_JSIMD_COUNT(cinfo) sw_jsimd_count(cinfo)
+#endif
 
 /* The adapters: called by sw_image_decode with a valid request. */
 void sw_inflate_decode(const sw_decode_req *q, sw_ws *ws, sw_decode_result *r);
