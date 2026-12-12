@@ -208,6 +208,52 @@ class BitmapsTest(unittest.TestCase):
         self.assertEqual(list(images)[:2], [got["g"]["image_id"], got["a"]["image_id"]])
         self.assertEqual(bm.stats["bitmap_reused"], 1)
 
+    def test_box_log_p0(self):
+        """D6 P0: stats["boxes"] lists every request with its outcome; the first-screen
+        population and the intrinsic sizes are logged; nothing changes for the result."""
+        from browsing.bitmaps import Bitmaps
+        img = photo(600, 900, 8)
+        pol = E.Policy(E.RGB555, deflate=True, jpeg=True)
+        # a 100 x 50 image at (200, 100): intrinsic 400 x 200; a 60 x 60 one at (10, 700): below the
+        # 400-row viewport; a 50 x 500 one at (0, 350): cut by the viewport edge
+        nat = [[200, 100, 100, 50, 400, 200, "I"], [10, 700, 60, 60, 60, 60, "C"]]
+        bm = Bitmaps(FakeSource(img), pol, lim(1 << 20, 1 << 18), S.CandidateStore(pol, lim(1 << 20, 1 << 18)),
+                     page_area=10 ** 9, viewport={"width": 640, "height": 400}, natural=nat)
+        got, images = self.run_requests(bm, [("a", "img", (200, 100, 300, 150)),
+                                             ("b", "img", (10, 700, 70, 760)),
+                                             ("c", "img", (0, 350, 50, 850)),
+                                             ("g", "glyph", (100, 5, 110, 15))])
+        st = bm.stats
+        boxes = {tuple(b["box"]): b for b in st["boxes"]}
+        self.assertEqual(len(st["boxes"]), 4)
+        a = boxes[(200, 100, 300, 150)]
+        self.assertEqual((a["kind"], a["w"], a["h"], a["reason"], a["natural"]), ("img", 100, 50, None, [400, 200, "I"]))
+        self.assertEqual(len(a["key"]), 12)
+        self.assertEqual(boxes[(10, 700, 70, 760)]["natural"], [60, 60, "C"])
+        self.assertIsNone(boxes[(0, 350, 50, 850)]["natural"])
+        # first screen (640 x 400): a (100 x 50) and c (50 x 50 of its 50 x 500); the glyph is no image
+        self.assertEqual((st["vp_images"], st["vp_px"]), (2, 5000 + 2500))
+        self.assertEqual(st["box_px"], 5000 + 3600 + 25000)
+        self.assertEqual(st["boxes_dropped"], 0)
+        self.assertIsNotNone(images[got["a"]["image_id"]].candidate)
+
+    def test_box_log_reasons_and_bound(self):
+        """A refused box is listed with its placeholder reason; the list is bounded."""
+        import browsing.bitmaps as BM
+        src = FakeSource(photo(200, 100, 9))
+        bm = self.bitmaps(src, lim(0))                                   # no room: C1, TOO_LARGE
+        self.run_requests(bm, [("a", "img", (0, 0, 50, 50))])
+        self.assertEqual([b["reason"] for b in bm.stats["boxes"]], ["TOO_LARGE"])
+        self.assertIsNone(bm.stats["boxes"][0]["key"])
+        old = BM.BOX_LOG_MAX
+        BM.BOX_LOG_MAX = 2
+        try:
+            bm = self.bitmaps(FakeSource(photo(200, 100, 9)), lim(1 << 20, 1 << 18))
+            self.run_requests(bm, [(str(i), "img", (i * 10, 0, i * 10 + 8, 8)) for i in range(5)])
+        finally:
+            BM.BOX_LOG_MAX = old
+        self.assertEqual((len(bm.stats["boxes"]), bm.stats["boxes_dropped"]), (2, 3))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -322,5 +322,76 @@ class Preference(unittest.TestCase):
         self.assertEqual(r["preferred"], c.preferred(BIG))
 
 
+class P0Instrumentation(unittest.TestCase):
+    """D6 P0: log-only fields. They add information to the records and never change a form,
+    a size or a decision."""
+
+    def test_chroma_stats(self):
+        g = E.chroma_stats(grey_img(40, 30))
+        self.assertEqual((g["max"], g["p999"], g["nonzero"], g["grey"]), (0, 0, 0.0, True))
+        a = np.zeros((10, 10, 3), np.uint8)
+        a[..., 0] = 7                                     # every pixel has spread 7
+        c = E.chroma_stats(Image.fromarray(a))
+        self.assertEqual((c["max"], c["p999"], c["nonzero"], c["grey"]), (7, 7, 1.0, False))
+        a = np.full((100, 100, 3), 90, np.uint8)
+        a[0, :5, 0] = 200                                 # 5 of 10 000 pixels (0.05 %): spread 110
+        c = E.chroma_stats(Image.fromarray(a))
+        self.assertEqual((c["max"], c["p999"], c["nonzero"]), (110, 0, 0.0005))
+        a[0, :30, 0] = 200                                # 0.3 %: above the 99.9th percentile
+        c = E.chroma_stats(Image.fromarray(a))
+        self.assertEqual((c["max"], c["p999"]), (110, 110))
+        # the statistics agree with the decision function on every kind of image
+        for img in (grey_img(33, 17), photo(64, 48, 3), flat(8, 8)):
+            self.assertEqual(E.chroma_stats(img)["grey"], E.achromatic(img))
+
+    def test_estimate(self):
+        self.assertEqual(E.est_jpeg_ms(640, 480), {"mmx": 89.0, "scalar": 175.0})
+        e = E.est_jpeg_ms(1280, 960)                      # four times the pixels
+        self.assertEqual((e["mmx"], e["scalar"]), (356.0, 700.0))
+
+    def test_preference_reason_matches_preferred(self):
+        """preference() is the one rule: preferred() is its form, over every combination."""
+        lim = E.Limits(10 ** 6, 10 ** 6)
+        for s in (4000, 100000):
+            for sizes in ({E.RAW: s}, {E.RAW: s, E.DEFLATE: s // 3}, {E.RAW: s, E.JPEG: s // 10},
+                          {E.RAW: s, E.DEFLATE: s // 3, E.JPEG: s // 10},
+                          {E.RAW: s, E.DEFLATE: s // 3, E.JPEG: s // 2},
+                          {E.RAW: s, E.DEFLATE: s * 95 // 100, E.JPEG: s * 96 // 100},
+                          {E.RAW: s, E.DEFLATE: s * 2, E.JPEG: s * 2}):
+                for k in (2, 4):
+                    for kind in ("pixel", "mask"):
+                        c = cand(kind, s, sizes, k)
+                        form, why = c.preference(lim)
+                        self.assertEqual(form, c.preferred(lim))
+                        self.assertTrue(why)
+        c = cand("pixel", 100000, {E.RAW: 100000, E.DEFLATE: 30000, E.JPEG: 9000}, 4)
+        self.assertEqual(c.preference(lim), (E.DEFLATE, "L <= 4 x J"))
+        c = cand("pixel", 100000, {E.RAW: 100000, E.DEFLATE: 30000, E.JPEG: 9000}, 2)
+        self.assertEqual(c.preference(lim), (E.JPEG, "L > 2 x J"))
+        self.assertEqual(c.preference(E.Limits(100, 100))[0], None)
+
+    def test_forms_unchanged_and_record_fields(self):
+        """The forms are the ones the encoder functions make by themselves, and the record
+        carries the P0 fields."""
+        img = photo(96, 64, 4)
+        pol = E.Policy(P.RGB555, deflate=True, jpeg=True)
+        c = E.pixel_candidate(img, pol)
+        self.assertEqual(c.forms[IMG.JPEG], E.encode_jpeg(img, E.quality(c.s), grey=False))
+        self.assertEqual(c.forms[IMG.DEFLATE], zlib.compress(E.pack(img, P.RGB555), E.L_LEVEL))
+        self.assertEqual(c.chroma, E.chroma_stats(img))
+        lim = E.Limits(10 ** 6, 10 ** 6)
+        r = E.record(c, lim, IMG.JPEG, "new")
+        for k in ("why", "decoded_cost", "px", "k", "eligible", "chroma", "est_j_ms"):
+            self.assertIn(k, r)
+        self.assertEqual((r["px"], r["decoded_cost"], r["k"]), (96 * 64, 64 + c.s, 2))
+        self.assertEqual(r["eligible"], sorted(c.eligible(lim)))
+        self.assertEqual(r["est_j_ms"], E.est_jpeg_ms(96, 64))
+        self.assertEqual(r["preferred"], c.preferred(lim))
+        gc = E.pixel_candidate(grey_img(64, 48), pol)
+        self.assertTrue(gc.grey and gc.chroma["grey"])
+        m = E.mask_candidate(16, 8, P.MASK1, bytes(E.decoded_size(16, 8, P.MASK1)), pol)
+        self.assertIsNone(E.record(m, lim)["est_j_ms"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -817,11 +817,16 @@ class Session:
             if r.get("kind") is None:
                 log(self.sid, f"image {r['key']!r}: {r['placeholder']} (not captured)")
                 continue
+            ch = r.get("chroma")
             log(self.sid, f"image {r['image_id'] or '-'} {r['kind']} {r['w']}x{r['h']} S {r['s']}: "
                           f"L {r['l']} J {r['j']} q {r['q']} {r['sampling']} {r['j_note']}; preferred "
-                          f"{r['preferred']}, chosen {r['chosen']}, {r['reason']}"
+                          f"{r['preferred']} ({r['why']}), chosen {r['chosen']}, {r['reason']}"
                           + (f", {r['placeholder']}" if r["placeholder"] else "")
-                          + (" glyph" if r["glyph"] else "") + f", {r['encode_ms']} ms")
+                          + (" glyph" if r["glyph"] else "") + f", {r['encode_ms']} ms"
+                          + (f"; chroma max {ch['max']} p99.9 {ch['p999']} nonzero {ch['nonzero']}"
+                             if ch else "")
+                          + (f"; est J {r['est_j_ms']['mmx']}/{r['est_j_ms']['scalar']} ms (P233 MMX/scalar)"
+                             if r.get("est_j_ms") else ""))
 
     def frame_or_none(self, o):
         b = P.encode_frame(o)

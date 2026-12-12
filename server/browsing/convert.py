@@ -94,6 +94,22 @@ LAYOUT_JS = r"""() => {
   }
   return [d.scrollWidth, d.scrollHeight, n, h];
 }"""
+# Log only (D6 P0): the intrinsic size of each img, video and canvas, beside its rendered box, in
+# document coordinates: [x, y, w, h, natural_w, natural_h, tag]. No URLs are read.
+NATURAL_JS = r"""() => {
+  const sx = scrollX, sy = scrollY, out = [];
+  for (const e of document.querySelectorAll('img,video,canvas')) {
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const t = e.tagName;
+    const nw = t === 'IMG' ? e.naturalWidth : t === 'VIDEO' ? e.videoWidth : e.width;
+    const nh = t === 'IMG' ? e.naturalHeight : t === 'VIDEO' ? e.videoHeight : e.height;
+    out.push([Math.round(r.left + sx), Math.round(r.top + sy), Math.round(r.width),
+              Math.round(r.height), nw | 0, nh | 0, t[0]]);
+    if (out.length >= 2000) break;
+  }
+  return out;
+}"""
 FONTS_READY_JS = """(ms) => Promise.race([document.fonts.ready.then(() => 'ready'),
   new Promise(r => setTimeout(() => r('timeout'), ms))])"""
 
@@ -286,11 +302,12 @@ def over_white(c):
     return tuple(int(round(v * a + 255 * (1 - a))) for v in (r, g, b))
 
 
-def capture(page, cdp, full_shot=False):
+def capture(page, cdp, full_shot=False, natural=False):
     """Snapshot of the loaded page: dict for to_page(), plus timings in ms. With
     full_shot, also a screenshot of the whole page (up to SCREENSHOT_MAX_HEIGHT) when it
     has content for bitmaps, for converting the capture later without the page;
-    otherwise the converter takes the pixels it needs from the live page (prepare())."""
+    otherwise the converter takes the pixels it needs from the live page (prepare()). With
+    `natural`, the intrinsic sizes of the images are read too (log only, D6 P0)."""
     from .worker import settle
     t = {}
     t0 = time.monotonic()
@@ -305,6 +322,12 @@ def capture(page, cdp, full_shot=False):
     t["fonts_ready"] = page.evaluate(FONTS_READY_JS, FONTS_READY_MS)
     t["fonts_ms"] = int((time.monotonic() - t0) * 1000)
     layout = page.evaluate(LAYOUT_JS)
+    nat = []
+    if natural:
+        try:
+            nat = page.evaluate(NATURAL_JS)
+        except Exception:               # log only: never fail a capture for it
+            nat = []
     t0 = time.monotonic()
     snap = cdp.send("DOMSnapshot.captureSnapshot", {"computedStyles": STYLE_PROPS,
                                                     "includePaintOrder": True})
@@ -341,7 +364,8 @@ def capture(page, cdp, full_shot=False):
                                    type="png", animations="disabled", caret="hide")
         t["screenshot_ms"] = int((time.monotonic() - t0) * 1000)
     return {"snapshot": snap, "screenshot": shot, "mapped": mapped, "colors": colors,
-            "revealed": revealed, "title": page.title(), "url": page.url, "layout": layout}, t
+            "revealed": revealed, "title": page.title(), "url": page.url, "layout": layout,
+            "viewport": page.viewport_size, "natural": nat}, t
 
 
 ANCHOR_SCAN = 64     # nodes after a target without a box searched for one
@@ -452,7 +476,8 @@ class Converter:
         doc_w, doc_h = doc.get("contentWidth", 0), doc.get("contentHeight", 0)
         from .bitmaps import Bitmaps
         bm = Bitmaps(self.source, self.policy, self.limits, self.store,
-                     page_area=max(1.0, doc_w * doc_h))
+                     page_area=max(1.0, doc_w * doc_h), viewport=cap.get("viewport"),
+                     natural=cap.get("natural"))
         replaced_memo = {}          # node -> the node or one of its ancestors is replaced
 
         def replaced_or_inside(n):

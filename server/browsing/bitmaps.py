@@ -42,6 +42,7 @@ from swcore import imgplan as G
 from swcore.imgsrc import CaptureLimits, pixel_key
 
 MAX_DIM = 65535             # protocol limit of an image side
+BOX_LOG_MAX = 1000          # log only: the most boxes listed in stats["boxes"] (D6 P0)
 MAX_PAGE_SHARE = 0.5        # a bitmap never covers more than half the page's area
 # Band merging (D-097). One Page.captureScreenshot call costs about as much as capturing
 # one million more pixels in a call (host measurements on G1 and Wikipedia: about
@@ -128,14 +129,21 @@ class BandSource:
 
 
 class Bitmaps:
-    def __init__(self, source, policy, limits, store, page_area=None):
+    def __init__(self, source, policy, limits, store, page_area=None, viewport=None, natural=None):
         self.source, self.policy, self.limits, self.store = source, policy, limits, store
         self.page_area = page_area
+        # Log-only inputs (D6 P0): the client's drawing area {"width", "height"} and the
+        # elements' intrinsic sizes [[x, y, w, h, natural_w, natural_h, tag], ...] (convert.NATURAL_JS)
+        self.viewport = viewport
+        self.natural = {}
+        for e in natural or ():
+            self.natural.setdefault((e[0], e[1]), []).append(e)
         self.requests = []          # (top, left, seq, kind, box, over_page_share, target)
         self.images = {}            # key -> imgplan.ImageIn, in planner order
         self.kinds = {}             # key -> kind of the first request that made it
         self.stats = {"bitmaps": 0, "bitmap_kinds": {}, "bitmap_reused": 0, "bitmap_refused": 0,
-                      "bitmap_bytes": 0, "not_captured": {}, "capture_failed": 0}
+                      "bitmap_bytes": 0, "not_captured": {}, "capture_failed": 0,
+                      "boxes": [], "boxes_dropped": 0}
 
     def request(self, kind, x, y, w, h, clip, target):
         """Asks for the page's pixels of box (x, y, w, h) px, cut by clip. target receives
@@ -167,6 +175,38 @@ class Bitmaps:
         if x1 - x0 < 1 or y1 - y0 < 1 or x1 - x0 > MAX_DIM or y1 - y0 > MAX_DIM:
             return None
         return x0, y0, x1, y1
+
+    def natural_of(self, box):
+        """[natural_w, natural_h, tag] of the element whose box starts at this box's corner and
+        has its width (within a pixel; a clipped box has none), or None. Log only."""
+        x0, y0, x1, y1 = box
+        for e in self.natural.get((x0, y0), ()):
+            if abs(e[2] - (x1 - x0)) <= 1 and abs(e[3] - (y1 - y0)) <= 1:
+                return [e[4], e[5], e[6]]
+        return None
+
+    def log_box(self, kind, box, why, key, over_page_share):
+        """One entry of stats["boxes"] (D6 P0): what was asked for and what became of it.
+        Bounded: past BOX_LOG_MAX entries only the count is kept."""
+        st = self.stats
+        x0, y0, x1, y1 = box
+        w, h = x1 - x0, y1 - y0
+        vp = self.viewport
+        if vp:
+            vw, vh = vp.get("width", 0), vp.get("height", 0)
+            iw, ih = max(0, min(x1, vw) - x0), max(0, min(y1, vh) - y0)
+            if iw and ih and kind != "glyph":
+                st["vp_images"] = st.get("vp_images", 0) + 1
+                st["vp_px"] = st.get("vp_px", 0) + iw * ih
+        if kind != "glyph":
+            st["box_px"] = st.get("box_px", 0) + w * h
+        if len(st["boxes"]) >= BOX_LOG_MAX:
+            st["boxes_dropped"] += 1
+            return
+        st["boxes"].append({"kind": kind, "box": [x0, y0, x1, y1], "w": w, "h": h,
+                            "key": key[3][:12] if isinstance(key, tuple) and len(key) == 4 else None,
+                            "reason": G.REASONS[why] if why is not None else None,
+                            "page_share": over_page_share, "natural": self.natural_of(box)})
 
     def resolve(self):
         """Captures and encodes the admitted boxes in planner order and calls each request's
@@ -211,10 +251,12 @@ class Bitmaps:
                     why = G.UNAVAILABLE
                 name = G.REASONS[why]
                 st["not_captured"][name] = st["not_captured"].get(name, 0) + 1
+                self.log_box(kind, box, why, None, over_page_share)
                 key = ("box", why) + box
                 if key not in self.images:
                     self.images[key] = G.ImageIn(key, None, glyph, why)
             else:
+                self.log_box(kind, box, None, key, over_page_share)
                 im = self.images[key]
                 if self.kinds.get(key) is None:
                     self.kinds[key] = kind

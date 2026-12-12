@@ -283,7 +283,7 @@ class Worker(threading.Thread):
         while True:
             t1 = time.monotonic()
             with self.stage(job, "capture"):
-                cap, tm = capture(b.page, b.cdp)
+                cap, tm = capture(b.page, b.cdp, natural=getattr(self.a, "log_images", False))
             t2 = time.monotonic()
             with self.stage(job, "convert"):
                 fonts, face_info, policy, limits = self.convert_args

@@ -46,6 +46,11 @@ K_DEFAULT, K_PAL8 = 2, 4                 # §11.3: L if L <= k x J
 # Pillow's subsampling argument for each mode (the policy uses 4:2:0; the others are for tests
 # and the fidelity study)
 SUBSAMPLING = {"4:4:4": 0, "4:2:2": 1, "4:2:0": 2}
+# Log-only decode-time estimates (D6 P0), microseconds per decoded pixel of a 4:2:0 JPEG to RGB555
+# with the production decoder settings (s2) on the Pentium MMX 233, from the 640 x 480 measurements
+# of docs/d/D5-DECODER.md section 3 (89.0 ms with MMX, 175.0 ms scalar). They scale linearly with
+# the pixel count, which is a model, not a guarantee; no decision uses them.
+EST_J_US_PER_PX = {"mmx": 89.0 * 1000 / 307200, "scalar": 175.0 * 1000 / 307200}
 
 
 class EncodeError(Exception):
@@ -117,6 +122,7 @@ class Candidate:
     q: int = 0                      # J's quality, 0 when no J was attempted
     grey: bool = False              # J is greyscale (Nf = 1)
     j_note: str = ""                # why there is no J ("" when there is one or none was due)
+    chroma: dict = None             # colour-spread statistics of the source (log only, D6 P0)
     encode_ms: float = 0.0
     record: dict = field(default_factory=dict)
     sizes: dict = None              # codec -> encoded size of every form made (default: forms)
@@ -160,26 +166,34 @@ class Candidate:
             out[codec] = size
         return out
 
-    def preferred(self, limits):
-        """The preferred form (IMAGES.md §11.3), or None when no form is eligible (TOO_LARGE)."""
+    def preference(self, limits):
+        """(form, reason): the preferred form (IMAGES.md section 11.3), or None when no form is
+        eligible (TOO_LARGE), with a short statement of the rule that decided it."""
         el = self.eligible(limits)
         if not el:
-            return None
+            return None, "no eligible form"
         if self.kind == "mask":
-            first = DEFLATE if DEFLATE in el else None
+            first, why = (DEFLATE, "mask: lossless") if DEFLATE in el else (None, "mask: RAW only")
         elif DEFLATE in el and JPEG in el:
-            first = DEFLATE if el[DEFLATE] <= self.k * el[JPEG] else JPEG
+            if el[DEFLATE] <= self.k * el[JPEG]:
+                first, why = DEFLATE, f"L <= {self.k} x J"
+            else:
+                first, why = JPEG, f"L > {self.k} x J"
         elif DEFLATE in el:
-            first = DEFLATE
+            first, why = DEFLATE, "no J eligible"
         elif JPEG in el:
-            first = JPEG
+            first, why = JPEG, "no L eligible"
         else:
-            first = None
+            first, why = None, "no codec eligible"
         if first is None:
-            return RAW
+            return RAW, why
         if not saves(el[first], self.s) and RAW in el:
-            return RAW
-        return first
+            return RAW, why + "; saving under 10 %"
+        return first, why
+
+    def preferred(self, limits):
+        """The preferred form (IMAGES.md section 11.3), or None when no form is eligible."""
+        return self.preference(limits)[0]
 
     def pressure_form(self, limits):
         """The form under the pressure rule (IMAGES.md §11.4): an image with an eligible J
@@ -240,6 +254,30 @@ def achromatic(img):
     import numpy as np
     a = np.asarray(img)
     return bool((a[..., 0] == a[..., 1]).all() and (a[..., 1] == a[..., 2]).all())
+
+
+def chroma_stats(img):
+    """Log-only colour-spread statistics of an 8-bit RGB image (D6 P0), where the spread of a
+    pixel is max(R, G, B) - min(R, G, B): `max` and `p999` (the smallest spread that covers 99.9 %
+    of the pixels), `nonzero` (the fraction of pixels with a spread above 0) and `grey` (R = G = B
+    everywhere, the test of `achromatic`). Decisions use `achromatic`, never these figures."""
+    import numpy as np
+    a = np.asarray(img)
+    spread = a.max(axis=2) - a.min(axis=2)
+    hist = np.bincount(spread.ravel(), minlength=256)
+    n = int(hist.sum())
+    cum = np.cumsum(hist)
+    p999 = int(np.searchsorted(cum, 0.999 * n, side="left"))
+    mx = int(np.flatnonzero(hist)[-1]) if n else 0
+    return {"max": mx, "p999": p999, "nonzero": round(float(1.0 - hist[0] / n), 4) if n else 0.0,
+            "grey": mx == 0}
+
+
+def est_jpeg_ms(width, height):
+    """Estimated P233 decode time of a width x height JPEG to RGB555, in ms, with the MMX
+    routines and scalar (log only; see EST_J_US_PER_PX)."""
+    px = width * height
+    return {k: round(px * v / 1000, 1) for k, v in EST_J_US_PER_PX.items()}
 
 
 def encode_jpeg(img, q, mode="4:2:0", grey=False):
@@ -316,7 +354,7 @@ def pixel_candidate(img, policy, limits=None):
     del raw
     sizes.update((codec, len(data)) for codec, data in forms.items())
     c = Candidate("pixel", w, h, fmt, s, forms, k=policy.k, q=q, grey=grey, j_note=note,
-                  sizes=sizes)
+                  chroma=chroma_stats(img), sizes=sizes)
     c.encode_ms = (time.perf_counter() - t0) * 1000
     return c
 
@@ -360,9 +398,15 @@ def prune(c, limits):
 
 
 def record(c, limits, chosen=None, reason=""):
-    """The per-image record (C2g plan §5.4; logged by the session)."""
+    """The per-image record (C2g plan section 5.4; logged by the session). The fields after
+    `encode_ms` are log-only (D6 P0): the selection rule, the decoded cost, the pixel count, the
+    source's colour-spread statistics and the estimated P233 JPEG decode time."""
+    pref, why = c.preference(limits)
     return {"kind": c.kind, "w": c.width, "h": c.height, "fmt": c.fmt, "s": c.s,
             "raw": c.s, "l": c.sizes.get(DEFLATE), "j": c.sizes.get(JPEG),
             "q": c.q, "sampling": ("grey" if c.grey else "4:2:0") if JPEG in c.sizes else "",
-            "j_note": c.j_note, "preferred": c.preferred(limits), "chosen": chosen,
-            "reason": reason, "encode_ms": round(c.encode_ms, 3)}
+            "j_note": c.j_note, "preferred": pref, "chosen": chosen,
+            "reason": reason, "encode_ms": round(c.encode_ms, 3),
+            "why": why, "decoded_cost": c.decoded_cost, "px": c.width * c.height, "k": c.k,
+            "eligible": sorted(c.eligible(limits)), "chroma": c.chroma,
+            "est_j_ms": est_jpeg_ms(c.width, c.height) if c.kind == "pixel" else None}
