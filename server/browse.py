@@ -61,7 +61,7 @@ class BrowseSession(Session):
         from browsing.worker import Worker
         # the encoding policy and image limits fixed at HELLO (D-137 U7): candidates are
         # encoded in the worker thread, into the worker's candidate store
-        args = (self.fonts_db(), self.face_info, self.policy, self.limits)
+        args = (self.fonts_db(), self.face_info, self.policy, self.limits, self.strategy)
         self.worker = Worker(self.sid, self.a, lambda: (self.vw, self.vh), args,
                              lambda: self.gen, lambda s: log(self.sid, s))
         self.worker.start()

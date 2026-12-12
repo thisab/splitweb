@@ -40,6 +40,7 @@ import time
 
 from swcore import imgplan as G
 from swcore.imgsrc import CaptureLimits, pixel_key
+from swcore.imgresize import RESIZABLE_KINDS
 
 MAX_DIM = 65535             # protocol limit of an image side
 BOX_LOG_MAX = 1000          # log only: the most boxes listed in stats["boxes"] (D6 P0)
@@ -129,8 +130,10 @@ class BandSource:
 
 
 class Bitmaps:
-    def __init__(self, source, policy, limits, store, page_area=None, viewport=None, natural=None):
+    def __init__(self, source, policy, limits, store, page_area=None, viewport=None, natural=None,
+                 strategy=None):
         self.source, self.policy, self.limits, self.store = source, policy, limits, store
+        self.strategy = strategy    # imgresize.Strategy of the session (D6.2) or None
         self.page_area = page_area
         # Log-only inputs (D6 P0): the client's drawing area {"width", "height"} and the
         # elements' intrinsic sizes [[x, y, w, h, natural_w, natural_h, tag], ...] (convert.NATURAL_JS)
@@ -208,6 +211,91 @@ class Bitmaps:
                             "reason": G.REASONS[why] if why is not None else None,
                             "page_share": over_page_share, "natural": self.natural_of(box)})
 
+    def adapt(self, strat, boxes, pixels, kinds_of, limits, reason):
+        """D6.2: the crops of `boxes` become images, some of them reduced (the drawn box is the
+        original one; the client stretches, IMAGE_STRETCH having been negotiated). Returns
+        {box: content key of the image sent}. A box admitted only to be reduced, whose crop cannot
+        be (not a photograph, or the fidelity floor), gets the reason it would have had and is
+        not encoded. Server cost is added to stats["resize"]."""
+        st, fmt = self.stats, self.policy.fmt
+        per = None if self.limits is None else self.limits.per_image
+        before = dict(strat.stats)
+        held, box_key, rects, res_k = {}, {}, {}, {}
+        for b in boxes:
+            img = pixels.pop(b, None)
+            if img is None:
+                continue
+            k = pixel_key(img)
+            held.setdefault(k, img)
+            box_key[b] = k
+            rects.setdefault(k, []).append(b)
+            res_k[k] = res_k.get(k, True) and kinds_of[b] <= RESIZABLE_KINDS
+        forced = {}
+        for b in boxes:
+            if b not in limits.conditional or b not in box_key:
+                continue
+            k = box_key[b]
+            f = strat.admit_factor(k, held[k], fmt, per) if res_k[k] else None
+            if f is None:
+                reason[b] = limits.conditional[b]
+                del box_key[b]
+                rects[k].remove(b)
+                if not rects[k]:
+                    del held[k], rects[k]
+            else:
+                forced[k] = max(forced.get(k, 1.0), f)
+        why = {k: "admission" for k in forced}
+        plan = {k: {"img": held[k], "rects": rects[k], "resizable": res_k[k]} for k in held}
+        vh = (self.viewport or {}).get("height") or 768
+        factors = strat.plan_performance(plan, vh, floor=forced)
+        for k in factors:
+            why.setdefault(k, "performance")
+        slots = {}
+        for k, img in held.items():
+            f = factors.get(k, 1.0)
+            cur = strat.reduce(img, f) if f > 1.0 else img
+            ckey = pixel_key(cur) if f > 1.0 else k
+            slots[k] = {"img": cur, "orig": img, "f": f, "key": ckey, "cand": self.store.pixel(ckey, cur),
+                        "resizable": res_k[k]}
+            if not res_k[k]:
+                slots[k]["orig"] = None
+                slots[k]["img"] = None
+        def encode(red):
+            ckey = pixel_key(red)
+            return ckey, self.store.pixel(ckey, red)
+        n = strat.fit(slots, self.limits, fmt, encode)
+        rs = st.setdefault("resize", {"images": 0, "px_in": 0, "px_out": 0, "availability": 0,
+                                      "performance": 0, "admission": 0})
+        made = {}
+        for b in boxes:
+            k = box_key.get(b)
+            if k is None:
+                continue
+            s = slots[k]
+            made[b] = s["key"]
+            if s["key"] not in self.images:
+                c = s["cand"]
+                self.images[s["key"]] = G.ImageIn(s["key"], c)
+                st["bitmap_bytes"] += c.stored_bytes
+                if s["f"] > 1.0:
+                    w, h = s["orig"].size
+                    rw, rh = s["img"].size
+                    cause = why.get(k, "availability")
+                    if c.resized is None:
+                        c.resized = {"factor": s["f"], "orig": [w, h], "why": cause,
+                                     "ssim": (strat.fid.get(k) or {}).get(s["f"])}
+                    rs["images"] += 1
+                    rs[cause] += 1
+                    rs["px_in"] += w * h
+                    rs["px_out"] += rw * rh
+        rs["fit_steps"] = rs.get("fit_steps", 0) + n
+        for name, v in strat.stats.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                d = v - before.get(name, 0)
+                if d:
+                    rs[name] = round(rs.get(name, 0) + d, 3)
+        return made
+
     def resolve(self):
         """Captures and encodes the admitted boxes in planner order and calls each request's
         target; returns {key: imgplan.ImageIn} in planner order."""
@@ -215,17 +303,25 @@ class Bitmaps:
         st = self.stats
         reqs = sorted(self.requests, key=lambda r: (r[3] != "glyph", r[0], r[1], r[2]))
         limits = CaptureLimits(self.limits, self.policy.fmt)
+        strat = self.strategy if self.strategy is not None and self.strategy.active else None
+        kinds_of = {}
+        for r in reqs:
+            kinds_of.setdefault(r[4], set()).add(r[3])
         reason, order = {}, []
         for _, _, _, _, box, over_page_share, _ in reqs:
             if box not in reason:
                 if over_page_share and limits.room != 0:
                     reason[box] = G.UNAVAILABLE
                 else:  # C1 takes precedence when the client has no image room.
-                    reason[box] = limits.admit(box, box[2] - box[0], box[3] - box[1])
+                    reason[box] = limits.admit(box, box[2] - box[0], box[3] - box[1],
+                                               shrink=strat is not None and kinds_of[box] <= RESIZABLE_KINDS)
                 order.append(box)
         boxes = [b for b in order if reason[b] is None]
         pixels = self.source.grab(set(boxes)) if boxes else {}
         made = {}                   # box -> content key
+        if strat is not None and pixels:
+            made = self.adapt(strat, boxes, pixels, kinds_of, limits, reason)
+            boxes = ()
         for b in boxes:             # one crop at a time, in planner order (D-137 U7)
             img = pixels.pop(b, None)
             if img is None:

@@ -1,0 +1,206 @@
+"""D6.2: the adaptive resolution inside the capture pipeline (browsing/bitmaps.py with a fake page
+source), the conditional admission of imgsrc.CaptureLimits and the cause of a planner refusal.
+No Chromium, no sockets. Run from server/."""
+import os
+import sys
+import unittest
+
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+
+from browsing.bitmaps import Bitmaps  # noqa: E402
+from swcore import imgenc as E  # noqa: E402
+from swcore import imgplan as G  # noqa: E402
+from swcore import imgresize as R  # noqa: E402
+from swcore import imgsrc as S  # noqa: E402
+from test_imgplan import fake, img, lim  # noqa: E402
+from test_imgresize import noisy_photo, photo, text_image  # noqa: E402
+from test_imgsrc import FakeSource  # noqa: E402
+
+FMT = E.RGB555
+POLICY = E.Policy(FMT, deflate=True, jpeg=True)
+
+
+def page_of(*items):
+    """A page image with each (x, y, Image) pasted; returns (page, [box of each])."""
+    w = max(x + i.width for x, y, i in items) + 10
+    h = max(y + i.height for x, y, i in items) + 10
+    page = Image.new("RGB", (w, h), (255, 255, 255))
+    boxes = []
+    for x, y, i in items:
+        page.paste(i, (x, y))
+        boxes.append((x, y, x + i.width, y + i.height))
+    return page, boxes
+
+
+def run(items, limits, mode="availability", stretch=True, kinds=None, viewport=None):
+    page, boxes = page_of(*items)
+    store = S.CandidateStore(POLICY, limits)
+    strat = R.Strategy(R.Config(R.resolve_mode(mode, FMT) if mode == "auto" else mode), FMT, stretch)
+    bm = Bitmaps(FakeSource(page), POLICY, limits, store, page_area=10 ** 9, viewport=viewport, strategy=strat)
+    objs = []
+    for n, b in enumerate(boxes):
+        bm.request((kinds or {}).get(n, "img"), b[0], b[1], b[2] - b[0], b[3] - b[1], None, objs.append)
+    images = bm.resolve()
+    return bm, images, objs, boxes, strat
+
+
+def roomy(**kw):
+    a = dict(max_images=100, image_budget=8_000_000, decode_reserve=1_000_000, max_encoded=2_000_000,
+             max_decoded=4_000_000)
+    a.update(kw)
+    room = a["image_budget"] - a["decode_reserve"]
+    a["max_encoded"] = min(a["max_encoded"], room)
+    a["max_decoded"] = min(a["max_decoded"], a["image_budget"])
+    return G.Limits(**a)
+
+
+# an image 600 x 400 is 480 kB decoded at 16 bpp: over max_encoded and over max_decoded below
+TIGHT = dict(max_encoded=150_000, max_decoded=300_000, image_budget=600_000, decode_reserve=300_000)
+
+
+class Availability(unittest.TestCase):
+    def test_too_large_photograph_is_reduced_and_drawn_into_its_box(self):
+        bm, images, objs, boxes, strat = run([(10, 10, photo(600, 400))], roomy(**TIGHT))
+        (key, im), = images.items()
+        self.assertIsNotNone(im.candidate)
+        self.assertIsNotNone(im.candidate.preferred(roomy(**TIGHT).per_image))
+        self.assertGreater(im.candidate.resized["factor"], 1.0)
+        self.assertEqual(im.candidate.resized["orig"], [600, 400])
+        x0, y0, x1, y1 = boxes[0]
+        self.assertEqual(objs[0]["dest"], (x0 * 64, y0 * 64, (x1 - x0) * 64, (y1 - y0) * 64))   # geometry kept
+        self.assertEqual(objs[0]["image_id"], key)
+        self.assertLess(im.candidate.width * im.candidate.height, 600 * 400)
+        self.assertEqual(bm.stats["resize"]["admission"], 1)
+        self.assertEqual(bm.stats["resize"]["images"], 1)
+
+    def test_without_stretch_or_off_it_stays_a_placeholder(self):
+        for kw in ({"stretch": False}, {"mode": "off"}):
+            bm, images, objs, _, _ = run([(10, 10, photo(600, 400))], roomy(**TIGHT), **kw)
+            (im,) = images.values()
+            self.assertEqual(im.reason, G.TOO_LARGE, kw)
+            self.assertIsNone(im.candidate)
+            self.assertNotIn("resize", bm.stats)
+
+    def test_protected_content_keeps_its_placeholder_and_is_never_encoded(self):
+        for crop in (text_image(600, 400), noisy_photo(600, 400)):
+            bm, images, _, _, strat = run([(10, 10, crop)], roomy(**TIGHT))
+            (im,) = images.values()
+            self.assertEqual(im.reason, G.TOO_LARGE)
+            self.assertIsNone(im.candidate)
+            self.assertEqual(len(bm.store.entries) if hasattr(bm.store, "entries") else 0, 0)
+
+    def test_kinds_that_may_not_be_reduced(self):
+        for kind in ("svg", "mask", "glyph", "effect"):
+            _, images, _, _, _ = run([(10, 10, photo(600, 400))], roomy(**TIGHT), kinds={0: kind})
+            self.assertTrue(all(im.reason == G.TOO_LARGE or im.candidate is None for im in images.values()), kind)
+        _, images, _, _, _ = run([(10, 10, photo(600, 400))], roomy(**TIGHT), kinds={0: "canvas"})
+        self.assertIsNotNone(next(iter(images.values())).candidate)
+
+    def test_a_fitting_image_is_untouched(self):
+        im0 = photo(300, 200)
+        bm, images, _, _, _ = run([(10, 10, im0)], roomy())
+        (key, im), = images.items()
+        self.assertIsNone(im.candidate.resized)
+        self.assertEqual(im.candidate.width, 300)
+        self.assertEqual(bm.stats.get("resize", {}).get("images", 0), 0)
+
+    def test_document_demand_is_fitted_with_the_smallest_reductions(self):
+        items = [(10, 10 + 230 * n, photo(300, 200, seed=n + 3)) for n in range(4)]
+        free = roomy()
+        _, base, _, _, _ = run(items, free)
+        demand, _, _ = R.doc_demand([i.candidate for i in base.values()], free)
+        # the decoded cost of the largest image takes most of the room: the room left (A - D)
+        # holds 80% of the encoded demand, and only smaller images lower D
+        d0 = max(i.candidate.decoded_cost for i in base.values())
+        tight = roomy(image_budget=d0 + int(demand * 0.8), decode_reserve=0)
+        self.assertGreater(demand, R.doc_demand([i.candidate for i in base.values()], tight)[1])
+        bm, images, _, _, strat = run(items, tight)
+        d2, room2, _ = R.doc_demand([i.candidate for i in images.values()], tight)
+        self.assertLessEqual(d2, room2)
+        self.assertTrue(all(im.candidate is not None for im in images.values()))
+        self.assertGreater(bm.stats["resize"]["availability"], 0)
+        self.assertLessEqual(max(im.candidate.resized["factor"] for im in images.values() if im.candidate.resized), 2.0)
+
+    def test_limit_not_helped_by_reduction_is_not_reduced(self):
+        items = [(10, 10 + 230 * n, photo(300, 200, seed=n + 3)) for n in range(3)]
+        bm, images, _, _, _ = run(items, roomy(max_images=2))
+        self.assertEqual(sum(1 for im in images.values() if im.candidate.resized), 0)
+
+    def test_c2_failure_is_conditional_on_a_reduction(self):
+        # C2: the crops' decoded sizes may not exceed 16 x room. A huge photograph would fail it.
+        limits = roomy(image_budget=4_000_000, decode_reserve=3_900_000, max_encoded=2_000_000, max_decoded=4_000_000)
+        cap = S.CaptureLimits(limits, FMT)
+        self.assertEqual(cap.admit((0, 0, 1200, 1200), 1200, 1200), G.CACHE_FULL)
+        cap = S.CaptureLimits(limits, FMT)
+        self.assertIsNone(cap.admit((0, 0, 1200, 1200), 1200, 1200, shrink=True))
+        self.assertEqual(cap.conditional[(0, 0, 1200, 1200)], G.CACHE_FULL)
+
+    def test_c1_and_c3_are_never_conditional(self):
+        cap = S.CaptureLimits(roomy(image_budget=100_000, decode_reserve=100_000), FMT)
+        self.assertEqual(cap.admit((0, 0, 10, 10), 10, 10, shrink=True), G.TOO_LARGE)
+        cap = S.CaptureLimits(roomy(), FMT)
+        cap.px_total = S.C3_PIXELS
+        self.assertEqual(cap.admit((0, 0, 100, 100), 100, 100, shrink=True), G.UNAVAILABLE)
+
+
+class Performance(unittest.TestCase):
+    def test_balanced_reduces_before_encoding_and_keeps_the_box(self):
+        bm, images, objs, boxes, _ = run([(0, 0, photo(800, 600))], roomy(), mode="balanced")
+        (key, im), = images.items()
+        self.assertEqual(im.candidate.resized["why"], "performance")
+        self.assertLessEqual(im.candidate.width * im.candidate.height, 250_000)
+        self.assertNotEqual(key, S.pixel_key(photo(800, 600)))                # the original was not the image
+        self.assertEqual(objs[0]["dest"], (0, 0, 800 * 64, 600 * 64))
+        self.assertEqual(bm.stats["resize"]["performance"], 1)
+        self.assertEqual(len(bm.store.entries), 1)                            # only the reduced image was encoded
+
+    def test_availability_never_reduces_for_speed(self):
+        _, images, _, _, _ = run([(0, 0, photo(800, 600))], roomy(), mode="availability")
+        self.assertIsNone(next(iter(images.values())).candidate.resized)
+
+    def test_aggregate_viewport_budget(self):
+        items = [(0, 200 * n, photo(450, 190, seed=n + 1)) for n in range(5)]    # 85.5 kpx each, 427 kpx in view
+        bm, images, _, _, _ = run(items, roomy(), mode="speed", viewport={"width": 800, "height": 600})
+        sent = sum(im.candidate.width * im.candidate.height for im in images.values())
+        self.assertLessEqual(sent, 500_000)
+        _, base, _, _, _ = run(items, roomy(), mode="balanced", viewport={"width": 800, "height": 600})
+        self.assertTrue(all(im.candidate.resized is None for im in base.values()))
+
+    def test_stable_across_documents(self):
+        items = [(0, 0, photo(800, 600))]
+        _, a, _, _, _ = run(items, roomy(), mode="balanced")
+        _, b, _, _, _ = run(items, roomy(), mode="balanced")
+        self.assertEqual(list(a), list(b))
+
+    def test_protected_images_are_left_at_full_size_in_balanced_mode(self):
+        bm, images, _, _, _ = run([(0, 0, text_image(800, 600))], roomy(), mode="balanced")
+        self.assertIsNone(next(iter(images.values())).candidate.resized)
+
+    def test_codec_after_reduction_is_chosen_on_the_reduced_image(self):
+        _, images, _, _, _ = run([(0, 0, photo(800, 600))], roomy(), mode="balanced")
+        c = next(iter(images.values())).candidate
+        self.assertEqual(c.kind, "pixel")
+        self.assertTrue(set(c.forms) & {E.DEFLATE, E.JPEG, E.RAW})
+        self.assertIsNotNone(c.preferred(roomy().per_image))
+
+
+class Causes(unittest.TestCase):
+    def test_count_exhaustion_is_named(self):
+        pl = G.Planner(lim(100000, max_images=2))
+        plan = pl.document(1, [img(k, fake(10)) for k in "abc"])
+        self.assertEqual(plan.decisions["c"], ("placeholder", G.CACHE_FULL))
+        self.assertEqual(pl.stats.get("no_room_count"), 1)
+
+    def test_bytes_exhaustion_is_named(self):
+        pl = G.Planner(lim(100000))
+        plan = pl.document(1, [img("a", fake(60000)), img("b", fake(60000))])
+        self.assertEqual(plan.decisions["b"], ("placeholder", G.CACHE_FULL))
+        self.assertEqual(pl.stats.get("no_room_bytes"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

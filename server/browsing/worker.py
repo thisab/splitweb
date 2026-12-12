@@ -286,11 +286,11 @@ class Worker(threading.Thread):
                 cap, tm = capture(b.page, b.cdp, natural=getattr(self.a, "log_images", False))
             t2 = time.monotonic()
             with self.stage(job, "convert"):
-                fonts, face_info, policy, limits = self.convert_args
+                fonts, face_info, policy, limits, *rest = self.convert_args
                 if self.store is None:
                     from swcore.imgsrc import CandidateStore
                     self.store = CandidateStore(policy, limits)
-                conv = Converter(fonts, face_info, policy, limits, self.store)
+                conv = Converter(fonts, face_info, policy, limits, self.store, rest[0] if rest else None)
                 conv.prepare(cap, page=b.page, cdp=b.cdp)
                 page, st = conv.to_page(cap, cap["url"])
                 self.store.page_done()

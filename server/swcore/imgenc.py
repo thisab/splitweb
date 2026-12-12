@@ -126,6 +126,7 @@ class Candidate:
     encode_ms: float = 0.0
     record: dict = field(default_factory=dict)
     sizes: dict = None              # codec -> encoded size of every form made (default: forms)
+    resized: dict = None            # D6.2, log only: {"factor", "orig", "ssim", "why"} of a reduced crop
 
     def __post_init__(self):
         if self.sizes is None:
@@ -409,4 +410,5 @@ def record(c, limits, chosen=None, reason=""):
             "reason": reason, "encode_ms": round(c.encode_ms, 3),
             "why": why, "decoded_cost": c.decoded_cost, "px": c.width * c.height, "k": c.k,
             "eligible": sorted(c.eligible(limits)), "chroma": c.chroma,
-            "est_j_ms": est_jpeg_ms(c.width, c.height) if c.kind == "pixel" else None}
+            "est_j_ms": est_jpeg_ms(c.width, c.height) if c.kind == "pixel" else None,
+            "resized": c.resized}

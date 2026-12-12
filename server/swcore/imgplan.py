@@ -198,6 +198,22 @@ class Planner:
         return [e.image_id for e in sorted(a, key=order) + (sorted(b, key=order) if previous else [])
                 if e.image_id not in exclude]
 
+    def why_not(self, add_cost, add_d, add_count, exclude=(), previous=True):
+        """Why an image of this cost does not fit even when every allowed free is made (D6.2):
+        "count" (max_images: no reduction of the image helps), "decoded" (the image's own decoded
+        cost raises D so that what is kept no longer fits), or "bytes" (the encoded cost of what
+        is kept and of this image exceeds the room: a smaller image can help)."""
+        gone = self._freeable(exclude, previous)
+        refs = self.paintable_refs()
+        n = self.count() - len(gone) + add_count
+        if n > self.lim.max_images:
+            return "count"
+        u = self.used() - sum(self.entries[i].encoded_cost for i in gone)
+        d_kept = self.d(refs, without=gone)
+        if u + add_cost > self.room(max(d_kept, add_d)):
+            return "decoded" if add_d > d_kept and u + add_cost <= self.room(d_kept) else "bytes"
+        return "other"
+
     def _make_room(self, add_cost, add_d, add_count, out, exclude=(), previous=True):
         """Frees the shortest prefix of `_freeable()` after which an image adding `add_cost` to
         U, `add_count` to the count and `add_d` to D fits. Returns False, freeing nothing, when
@@ -321,7 +337,9 @@ class Planner:
                 decide(im, ("placeholder", CACHE_FULL), "glyph share")
                 continue
             if not self._make_room(cost, dc, 1, out):
-                decide(im, ("placeholder", CACHE_FULL), "does not fit")
+                cause = self.why_not(cost, dc, 1)
+                self.stats["no_room_" + cause] = self.stats.get("no_room_" + cause, 0) + 1
+                decide(im, ("placeholder", CACHE_FULL), "does not fit (" + cause + ")")
                 continue
             iid = self.next_id
             self.next_id += 1

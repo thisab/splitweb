@@ -30,6 +30,7 @@ from urllib.parse import unquote, urldefrag, urljoin, urlsplit, urlunsplit
 
 from . import imgenc as E
 from . import imgplan as G
+from . import imgresize as R
 from .ref04 import P
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -363,6 +364,10 @@ class Session:
         self.policy = E.Policy(self.fmt, tuple(self.palette) if self.fmt == P.PAL8 else (),
                                deflate=P.F_DEFLATE in self.features, jpeg=P.F_JPEG in self.features)
         self.planner = G.Planner(self.limits, start_id=getattr(self.a, "first_image_id", 1))
+        # adaptive image resolution (D6.2): needs IMAGE_STRETCH, since a reduced crop is drawn
+        # into the box it was cut from
+        mode = R.resolve_mode(getattr(self.a, "image_resize", "auto"), self.fmt)
+        self.strategy = R.Strategy(R.Config(mode), self.fmt, P.F_STRETCH in self.features)
         self.ping = self.a.ping_interval
         peer = caps.get(P.T_PEER_INFO, [{"name": b"?", "platform": b"?"}])[0]
         log(self.sid, f"protocol {P.VERSION[0]}.{P.VERSION[1]}; HELLO from {peer['name'].decode('ascii', 'replace')} "
@@ -920,6 +925,11 @@ def add_common_args(ap):
                     help="seconds an unanswered download offer stays open (default 300)")
     ap.add_argument("--no-jpeg", action="store_true",
                     help="never enable IMAGE_JPEG (feature 12): no JPEG image is negotiated or sent")
+    ap.add_argument("--image-resize", choices=R.SETTINGS, default="auto",
+                    help="adaptive image resolution (D6.2): off; availability (reduce photographs only "
+                         "so that an image can be shown at all); balanced or speed (also reduce them "
+                         "to bound decode and paint work; speed more); auto (default): balanced on a "
+                         "native 5-6-5 session (RGB565), availability otherwise. Needs IMAGE_STRETCH")
     ap.add_argument("--log-images", action="store_true",
                     help="log the record of every image of every document (forms, sizes, choice)")
 

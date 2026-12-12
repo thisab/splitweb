@@ -396,7 +396,7 @@ def fragment_targets(names, attrs, strings, layout_of, bounds):
 
 
 class Converter:
-    def __init__(self, fonts, face_info, policy, limits=None, store=None):
+    def __init__(self, fonts, face_info, policy, limits=None, store=None, strategy=None):
         """policy: the session's imgenc.Policy (format, palette, enabled codecs); limits: its
         imgplan.Limits, which decide the capture limits (D-137 U6), None for none (tools);
         store: the session's imgsrc.CandidateStore (D-137 U7), a private one when None."""
@@ -404,6 +404,7 @@ class Converter:
         self.fonts, self.face_info, self.policy, self.limits = fonts, face_info, policy, limits
         self.fmt, self.palette = policy.fmt, policy.palette
         self.store = store if store is not None else CandidateStore(policy, limits)
+        self.strategy = strategy    # imgresize.Strategy of the session, or None (D6.2)
 
     def to_page(self, cap, announced):
         """(Page, statistics) for a capture."""
@@ -477,7 +478,7 @@ class Converter:
         from .bitmaps import Bitmaps
         bm = Bitmaps(self.source, self.policy, self.limits, self.store,
                      page_area=max(1.0, doc_w * doc_h), viewport=cap.get("viewport"),
-                     natural=cap.get("natural"))
+                     natural=cap.get("natural"), strategy=self.strategy)
         replaced_memo = {}          # node -> the node or one of its ancestors is replaced
 
         def replaced_or_inside(n):
