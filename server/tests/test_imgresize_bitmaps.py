@@ -202,5 +202,29 @@ class Causes(unittest.TestCase):
         self.assertEqual(pl.stats.get("no_room_bytes"), 1)
 
 
+class Option(unittest.TestCase):
+    def parse(self, *argv):
+        import argparse
+        from swcore import session as SS
+        ap = argparse.ArgumentParser()
+        SS.add_common_args(ap)
+        return ap.parse_args(list(argv))
+
+    def test_default_is_auto_and_values_are_checked(self):
+        self.assertEqual(self.parse().image_resize, "auto")
+        for v in R.SETTINGS:
+            self.assertEqual(self.parse("--image-resize", v).image_resize, v)
+        with self.assertRaises(SystemExit):
+            self.parse("--image-resize", "aggressive")
+
+    def test_session_defaults_by_negotiated_format(self):
+        """auto: only a verified native 5-6-5 session (RGB565) is performance-oriented; every format
+        the server cannot tell apart from a slow display stays availability-oriented."""
+        got = {name: R.resolve_mode("auto", f) for name, f in (("pal8", E.PAL8), ("rgb555", E.RGB555),
+                                                                ("rgb565", E.RGB565), ("rgb888", E.RGB888))}
+        self.assertEqual(got, {"pal8": "availability", "rgb555": "availability", "rgb565": "balanced",
+                               "rgb888": "availability"})
+
+
 if __name__ == "__main__":
     unittest.main()
