@@ -235,9 +235,10 @@ class Bitmaps:
             if b not in limits.conditional or b not in box_key:
                 continue
             k = box_key[b]
-            f = strat.admit_factor(k, held[k], fmt, per) if res_k[k] else None
+            why_c, f_min = limits.conditional[b]
+            f = strat.admit_factor(k, held[k], fmt, per, f_min) if res_k[k] else None
             if f is None:
-                reason[b] = limits.conditional[b]
+                reason[b] = why_c
                 del box_key[b]
                 rects[k].remove(b)
                 if not rects[k]:
@@ -260,8 +261,13 @@ class Bitmaps:
             if not res_k[k]:
                 slots[k]["orig"] = None
                 slots[k]["img"] = None
+        held.clear()                # only the slots of resizable images keep their crops now
+        plan = None
+        encoded = {s["key"] for s in slots.values()}
+
         def encode(red):
             ckey = pixel_key(red)
+            encoded.add(ckey)
             return ckey, self.store.pixel(ckey, red)
         n = strat.fit(slots, self.limits, fmt, encode)
         rs = st.setdefault("resize", {"images": 0, "px_in": 0, "px_out": 0, "availability": 0,
@@ -288,6 +294,8 @@ class Bitmaps:
                     rs[cause] += 1
                     rs["px_in"] += w * h
                     rs["px_out"] += rw * rh
+        for ckey in encoded - set(made.values()):    # replaced by a smaller image: not pinned with the page
+            self.store.unpin(ckey)
         rs["fit_steps"] = rs.get("fit_steps", 0) + n
         for name, v in strat.stats.items():
             if isinstance(v, (int, float)) and not isinstance(v, bool):

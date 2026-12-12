@@ -91,15 +91,16 @@ class CaptureLimits:
         self.limits, self.fmt = limits, fmt
         self.room = None if limits is None else limits.image_budget - limits.decode_reserve
         self.admitted = set()
-        self.conditional = {}               # box -> TOO_LARGE or CACHE_FULL: admitted only to be reduced (D6.2)
+        self.conditional = {}               # box -> (TOO_LARGE or CACHE_FULL, smallest factor counted): admitted only to be reduced (D6.2)
         self.s_total = self.px_total = 0
         self.stats = {"c1": 0, "too_large": 0, "c2": 0, "c3": 0}
 
     def admit(self, box, width, height, shrink=False):
         """`shrink`: the crop may be reduced (D6.2: IMAGE_STRETCH negotiated, a kind that may be
         reduced). A box that would be TOO_LARGE or CACHE_FULL at its own size is then captured
-        when its largest reduction would not be, and listed in `conditional` with the reason it
-        gets if no reduction is accepted; the room it uses is counted at that largest reduction."""
+        when some ladder reduction would not be, and listed in `conditional` with the reason it
+        gets if no reduction is accepted and the smallest such factor; its S is counted at that
+        factor, and the crop is never sent at a smaller one, so C2 holds for what is sent."""
         if box in self.admitted:
             return None
         if self.room == 0:
@@ -113,16 +114,16 @@ class CaptureLimits:
             why = CACHE_FULL
         if why is not None:
             if shrink and self.px_total + width * height <= C3_PIXELS:
-                from .imgresize import LADDER, reduced_size
-                rw, rh = reduced_size(width, height, LADDER[-1])
-                s4 = E.decoded_size(rw, rh, self.fmt)
-                if (min(rw, rh) >= 1 and not (self.limits is not None and E.hopeless(rw, rh, self.fmt, self.limits.per_image))
-                        and (self.room is None or self.s_total + s4 <= C2_FACTOR * self.room)):
-                    self.admitted.add(box)
-                    self.conditional[box] = why
-                    self.s_total += s4
-                    self.px_total += width * height
-                    return None
+                from .imgresize import ladder_for
+                for f, (rw, rh) in ladder_for(width, height):
+                    sf = E.decoded_size(rw, rh, self.fmt)
+                    if (not (self.limits is not None and E.hopeless(rw, rh, self.fmt, self.limits.per_image))
+                            and (self.room is None or self.s_total + sf <= C2_FACTOR * self.room)):
+                        self.admitted.add(box)
+                        self.conditional[box] = (why, f)
+                        self.s_total += sf
+                        self.px_total += width * height
+                        return None
             self.stats["too_large" if why == TOO_LARGE else "c2"] += 1
             return why
         if self.px_total + width * height > C3_PIXELS:
@@ -188,6 +189,12 @@ class CandidateStore:
 
     def stored_bytes(self):
         return sum(c.stored_bytes for c in self.entries.values())
+
+    def unpin(self, ckey):
+        """The page being built does not use this candidate after all (D6.2: an original or an
+        intermediate reduction that a smaller image replaced): it is not pinned with the page and
+        falls under the LRU bound like any other entry."""
+        self.current.discard(self.full_key(ckey))
 
     def page_done(self):
         """The page being built is complete: it becomes the most recent page, and the entries

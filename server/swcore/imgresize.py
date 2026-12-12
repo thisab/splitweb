@@ -46,6 +46,7 @@ class Config:
     ratio_min: float = 4.0         # zlib(RGB888) / JPEG(q75) of the analysis image
     top16_max: float = 0.4         # share of pixels in the 16 most common colours
     colours_min: int = 256
+    grey_levels_min: int = 128     # an exactly grey crop has at most 256 values: half of them (D6.2 review)
     min_side: int = 64             # no image with a smaller side is reduced
     ssim_min: float = 0.80         # SSIM on luma of reduce + nearest stretch against the crop
     analysis_px: int = 262_144     # classification looks at strips of this many pixels at most
@@ -75,16 +76,17 @@ class Config:
 def resolve_mode(setting, fmt):
     """The concrete mode of a session. `auto` uses only what the HELLO tells the server.
     RGB565 is offered only by a client that verified its display draws 5-6-5 sources exactly
-    (D-159), and PAL8 is offered on an 8 bpp display (and on a memory profile of 2 MiB or less on
-    any display): a stretched draw is cheap on both where measured (P233, D6, D6.1, D6.2), so the
-    balanced policy applies. RGB555 (native, a 5-6-5 fallback, 24 and 32 bpp) and RGB888 do not
-    say how expensive a stretched draw is (240-340 ms against 20-25 ms for 960x640 on the P233),
-    so they keep the availability policy. An explicit value applies to every session."""
+    (D-159): a stretched draw costs what a 1:1 draw does, so the balanced policy applies. Every
+    other format keeps the availability policy, because it does not say how expensive a stretched
+    draw is: PAL8 is offered on an 8 bpp display (stretch cheap) and also by the 2 MiB memory
+    profile on a high-colour display, where reducing doubled the cached repaint on the P233
+    (D6.2 section 11.2); RGB555 is native, a 5-6-5 fallback, or 24/32 bpp (likewise); RGB888 is not
+    offered by the production client. An explicit value applies to every session."""
     if setting not in SETTINGS:
         raise ValueError(f"--image-resize {setting!r}")
     if setting != "auto":
         return setting
-    return "balanced" if fmt in (E.RGB565, E.PAL8) else "availability"
+    return "balanced" if fmt == E.RGB565 else "availability"
 
 
 # ------------------------------------------------------------------ geometry
@@ -138,8 +140,10 @@ def classify(img, cfg):
     it is large enough, RGB888 compresses at least `ratio_min` times worse with zlib than with
     JPEG q75, it has at least `colours_min` colours and no flat-colour concentration (top16).
     Text, user-interface graphics, line art, sprites and gradients fail it. Independent of the
-    codec the session will choose, and of exact-grey detection (`imgenc.achromatic`), which only
-    selects the JPEG mode used for the ratio."""
+    codec the session will choose. Exact grey (every pixel R = G = B, the same exact test as
+    `imgenc.achromatic`; no tolerance, no conversion) changes two things only: the JPEG mode used
+    for the ratio, and the colour gate, which for such a crop counts its grey levels against
+    `grey_levels_min` (a grey image cannot have 256 colours unless it uses every level)."""
     t0 = time.perf_counter()
     w, h = img.size
     if min(w, h) < cfg.min_side:
@@ -147,8 +151,10 @@ def classify(img, cfg):
     a = analysis_array(np.asarray(img), cfg.analysis_px)
     a = np.ascontiguousarray(a)
     zl = len(zlib.compress(a.tobytes(), 6))
+    full = np.asarray(img)
+    grey = bool((full[..., 0] == full[..., 1]).all() and (full[..., 1] == full[..., 2]).all())
     pil = Image.fromarray(a)
-    jb = len(E.encode_jpeg(pil, 75, "4:2:0", grey=E.achromatic(pil)))
+    jb = len(E.encode_jpeg(pil, 75, "4:2:0", grey=grey))
     ratio = zl / max(1, jb)
     if ratio < cfg.ratio_min:
         return Class(False, f"compression ratio {ratio:.1f} below {cfg.ratio_min}", ratio,
@@ -157,8 +163,8 @@ def classify(img, cfg):
     _, counts = np.unique(packed, return_counts=True)
     top16 = float(np.sort(counts)[-16:].sum()) / packed.size
     ms = (time.perf_counter() - t0) * 1000
-    if len(counts) < cfg.colours_min:
-        return Class(False, f"{len(counts)} colours", ratio, top16, len(counts), ms)
+    if len(counts) < (cfg.grey_levels_min if grey else cfg.colours_min):
+        return Class(False, f"{len(counts)} {'grey levels' if grey else 'colours'}", ratio, top16, len(counts), ms)
     if top16 > cfg.top16_max:
         return Class(False, f"flat colours {top16:.2f}", ratio, top16, len(counts), ms)
     return Class(True, "photograph", ratio, top16, len(counts), ms)
@@ -298,22 +304,28 @@ class Strategy:
 
     def passes(self, key, img, f):
         """The crop may be reduced by f: it is a photograph and the reduction keeps SSIM_y at or
-        above the floor. Fidelity falls as f grows: a failure at a smaller factor is a failure at
-        f, and a pass at a larger one is a pass at f, so the cached results decide before any
-        measurement is made."""
+        above the floor. A factor is measured once (cached). SSIM is not monotone between x1.5 and
+        x2: the nearest stretch back from x1.5 duplicates rows and columns unevenly, and on the D6
+        corpus 15 of 64 images score lower at x1.5 than at x2 (by up to 0.016). So no pass is ever
+        inferred, and x1.5 is always measured. Only the conservative inference is made: a failure
+        at a factor of 2 or more is a failure at every larger factor (0 of 64 exceptions among 2,
+        3 and 4); at worst it forgoes a reduction, never fidelity."""
         if f <= 1.0:
             return True
         if not self.classify(key, img).photo:
             return False
         floor = self.cfg.ssim_min
         for g, v in (self.fid.get(key) or {}).items():
-            if g == f:
-                return v >= floor
-            if g < f and v < floor:
-                return False                # failed at a smaller reduction
-            if g > f and v >= floor:
-                return True                 # passed at a larger one
+            if 2.0 <= g < f and v < floor:
+                return False
         return self.ssim(key, img, f) >= floor
+
+    def first_passing(self, key, img, factors):
+        """The first of `factors` (in the order given) that passes, or None."""
+        for f in factors:
+            if self.passes(key, img, f):
+                return f
+        return None
 
     def reduce(self, img, f):
         t0 = time.perf_counter()
@@ -323,26 +335,31 @@ class Strategy:
         return red
 
     def largest_ok(self, key, img, up_to):
-        """The largest ladder factor not above `up_to` that passes, or 1.0."""
+        """The largest ladder factor not above `up_to` that passes, or 1.0. The factors of 2 and
+        more are tried upwards (a failure ends them, see `passes`), x1.5 only when none passes: a
+        photograph that fails the floor costs two measurements, not four."""
         w, h = img.size
         steps = [f for f, _ in ladder_for(w, h) if f <= up_to]
-        for f in reversed(steps):
-            if self.passes(key, img, f):
-                return f
-        return 1.0
+        best = None
+        for f in (f for f in steps if f >= 2.0):
+            if not self.passes(key, img, f):
+                break
+            best = f
+        if best is not None:
+            return best
+        return 1.5 if 1.5 in steps and self.passes(key, img, 1.5) else 1.0
 
     # ------------------------------------------------- availability policy (P1)
 
-    def admit_factor(self, key, img, fmt, per_image):
-        """The smallest ladder factor at which this crop could be encoded at all (some form
-        eligible under `per_image`) and that the fidelity floor accepts, or None: the crop is not a
-        photograph, or no accepted reduction is small enough (it stays a placeholder)."""
+    def admit_factor(self, key, img, fmt, per_image, f_min=1.0):
+        """The smallest ladder factor, at least `f_min` (what capture admission counted), at which
+        this crop could be encoded at all (some form eligible under `per_image`) and that the
+        fidelity floor accepts, or None: the crop is not a photograph, or no accepted reduction is
+        small enough (it stays a placeholder)."""
         w, h = img.size
-        for f, (rw, rh) in ladder_for(w, h):
-            if per_image is not None and E.hopeless(rw, rh, fmt, per_image):
-                continue
-            return f if self.passes(key, img, f) else None
-        return None
+        ok = [f for f, (rw, rh) in ladder_for(w, h)
+              if f >= f_min and not (per_image is not None and E.hopeless(rw, rh, fmt, per_image))]
+        return self.first_passing(key, img, ok)
 
     def fit(self, slots, lim, fmt, encode):
         """Reduces photographs until the document's encoded demand fits what the client can hold
@@ -363,22 +380,26 @@ class Strategy:
             unfit = [k for k, s in slots.items() if s["cand"] is not None and s["cand"].preferred(per) is None]
             if demand <= room and not unfit:
                 return steps
-            pool = unfit or sorted(
-                (k for k, s in slots.items() if s["cand"] is not None),
-                key=lambda k: (-(slots[k]["cand"].size(slots[k]["cand"].preferred(per)) if slots[k]["cand"].preferred(per) is not None else 0),
+            fitting = sorted(
+                (k for k, s in slots.items() if s["cand"] is not None and k not in unfit),
+                key=lambda k: (-slots[k]["cand"].size(slots[k]["cand"].preferred(per)),
                                -slots[k]["cand"].decoded_cost, repr(k)))
+            # an image with no eligible form first; one that cannot be reduced does not stop the
+            # others from being reduced while the demand exceeds the room
+            pool = unfit + (fitting if demand > room else [])
             moved = False
             for k in pool:
                 s = slots[k]
                 if not s["resizable"]:
                     continue
                 nxt = [f for f, _ in ladder_for(*s["orig"].size) if f > s["f"]]
-                if unfit:
+                if k in unfit:
                     nxt = [f for f in nxt if not E.hopeless(*reduced_size(*s["orig"].size, f), fmt, per)] or nxt
-                if not nxt or not self.passes(k, s["orig"], nxt[0]):
+                f = self.first_passing(k, s["orig"], nxt)
+                if f is None:
                     continue
-                red = self.reduce(s["orig"], nxt[0])
-                s["img"], s["f"] = red, nxt[0]
+                red = self.reduce(s["orig"], f)
+                s["img"], s["f"] = red, f
                 s["key"], s["cand"] = encode(red)
                 steps += 1
                 moved = True
@@ -422,12 +443,18 @@ class Strategy:
             want = next((f for f, (rw, rh) in ladder_for(w, h) if rw * rh <= cfg.image_px), LADDER[-1])
             cur[k] = self.largest_ok(k, e["img"], want)
         rects = sorted(((r, k) for k, e in images.items() for r in e["rects"]), key=lambda t: (t[0][1], t[0][0]))
-        changed = True
-        while changed:
-            changed = False
-            for top in sorted({r[1] for r, _ in rects}):
-                bottom = top + view_h
-                inside = [k for r, k in rects if r[1] < bottom and r[3] > top]
+        windows = []                    # the images each window touches, computed once
+        for top in sorted({r[1] for r, _ in rects}):
+            bottom = top + view_h
+            windows.append([k for r, k in rects if r[1] < bottom and r[3] > top])
+        # Reductions only lower a window's sum: a window once under its target stays under it, so
+        # later passes revisit only the windows still over it (an earlier unmet window may become
+        # reachable after a later window reduced an image they share).
+        pending = list(range(len(windows)))
+        while pending:
+            again, changed = [], False
+            for wi in pending:
+                inside = windows[wi]
                 if sum(sent(k) for k in inside) <= cfg.view_px:
                     continue
                 before = dict(cur)             # a window that cannot be brought under budget is left as it was:
@@ -437,15 +464,20 @@ class Strategy:
                         if not images[k]["resizable"]:
                             continue
                         steps = [f for f, _ in ladder_for(*images[k]["img"].size) if f > cur[k]]
-                        if steps and self.passes(k, images[k]["img"], steps[0]):
-                            cands.append((sent(k), k, steps[0]))
+                        f = self.first_passing(k, images[k]["img"], steps)
+                        if f is not None:
+                            cands.append((sent(k), k, f))
                     if not cands:
                         break
                     _, k, f = max(cands, key=lambda t: (t[0], repr(t[1])))
                     cur[k] = f
                 if sum(sent(k) for k in inside) > cfg.view_px:
                     cur = before
-                    self.stats["unmet_view"] += 1
+                    again.append(wi)
                 else:
                     changed = changed or cur != before
+            if not changed:
+                self.stats["unmet_view"] += len(again)
+                break
+            pending = again
         return {k: f for k, f in cur.items() if f > 1.0}

@@ -88,9 +88,8 @@ def stretched(a, red):
 class ModesTest(unittest.TestCase):
     def test_auto_uses_only_the_negotiated_format(self):
         self.assertEqual(R.resolve_mode("auto", E.RGB565), "balanced")
-        for fmt in (E.PAL8, E.RGB565):
-            self.assertEqual(R.resolve_mode("auto", fmt), "balanced")
-        for fmt in (E.RGB555, E.RGB888):
+        self.assertEqual(R.resolve_mode("auto", E.RGB565), "balanced")
+        for fmt in (E.PAL8, E.RGB555, E.RGB888):
             self.assertEqual(R.resolve_mode("auto", fmt), "availability")
 
     def test_explicit_modes_apply_to_every_format(self):
@@ -172,17 +171,34 @@ class ClassifyTest(unittest.TestCase):
         for im in (text_image(1200, 800), sprite_sheet(1200, 800), gradient(1200, 800)):
             self.assertFalse(R.classify(im, self.cfg).photo)
 
-    def test_classification_does_not_treat_exact_grey_specially(self):
+    def test_exact_grey_photograph_counts_grey_levels(self):
+        """A grey crop has at most 256 values, so the 256-colour gate excluded every grey photograph
+        that does not use all of them. For exactly grey crops the gate counts grey levels (at least
+        128); the ratio and flat-colour tests are unchanged and still protect grey text, UI and line art."""
         g = np.asarray(photo(320, 240).convert("L"))
         im = Image.fromarray(np.stack([g, g, g], -1), "RGB")
         self.assertTrue(E.achromatic(im))                         # exact-grey detection is unchanged
         self.assertFalse(E.achromatic(photo(320, 240)))
-        # the same tests decide for it as for colour: here only the 256-colour gate rejects it (a
-        # grey crop has at most 256 tones), with no tolerance rule and no grey exception
-        c = R.classify(im, self.cfg)
+        self.assertLess(len(np.unique(g)), 256)
+        self.assertTrue(R.classify(im, self.cfg).photo)
+        # few levels: posterized grey stays protected by the level gate
+        post = Image.fromarray(np.stack([(g // 32) * 32] * 3, -1), "RGB")
+        c = R.classify(post, self.cfg)
         self.assertFalse(c.photo)
-        self.assertIn("colours", c.why)
-        self.assertTrue(R.classify(im, R.Config("balanced", colours_min=64)).photo)
+        # a colour image with the same number of colours is still judged by the 256-colour gate
+        near = np.stack([g, g, g], -1).copy()
+        near[0, 0, 0] ^= 1                                        # one pixel off grey: not exactly grey
+        self.assertFalse(R.classify(Image.fromarray(near, "RGB"), self.cfg).photo)
+
+    def test_grey_protected_content_stays_protected(self):
+        def grey(im):
+            a = np.asarray(im.convert("L"))
+            return Image.fromarray(np.stack([a, a, a], -1), "RGB")
+        for im in (text_image(600, 400), sprite_sheet(), gradient(600, 400)):
+            self.assertFalse(R.classify(grey(im), self.cfg).photo)
+        rng = np.random.default_rng(1)
+        dither = (rng.random((400, 600)) > 0.5).astype(np.uint8) * 255
+        self.assertFalse(R.classify(Image.fromarray(np.stack([dither] * 3, -1), "RGB"), self.cfg).photo)
 
 
 class SsimTest(unittest.TestCase):
@@ -274,21 +290,50 @@ class StrategyTest(unittest.TestCase):
         self.assertTrue(s.classify("n", noisy_photo(320, 240)).photo)
         self.assertEqual(s.largest_ok("n", noisy_photo(320, 240), 4.0), 1.0 if not s.passes("n", noisy_photo(320, 240), 1.5) else 1.5)
 
-    def test_monotone_inference_avoids_measurements(self):
+    def test_each_factor_is_measured_once(self):
         s = self.make()
         im = photo(320, 240)
         s.passes("p", im, 2.0)
         s.passes("p", im, 2.0)
         self.assertEqual(s.stats["ssim_runs"], 1)
-        # a failure at 2 is a failure at 3 and 4 without measuring; a pass at 4 is a pass at 1.5
-        s2 = self.make()
-        s2.classes["k"] = R.Class(True, "photograph")
-        s2.fid["k"] = {2.0: 0.5}
-        self.assertFalse(s2.passes("k", im, 3.0))
-        self.assertEqual(s2.stats["ssim_runs"], 0)
-        s2.fid["k"] = {4.0: 0.9}
-        self.assertTrue(s2.passes("k", im, 1.5))
-        self.assertEqual(s2.stats["ssim_runs"], 0)
+        s.passes("p", im, 1.5)
+        self.assertEqual(s.stats["ssim_runs"], 2)
+
+    def test_no_inference_across_factors(self):
+        """SSIM is not monotone in f (x1.5 often scores below x2): a pass at 2 must not imply a
+        pass at 1.5, and a failure at 1.5 must not hide a pass at 2."""
+        s = self.make()
+        s.classes["k"] = R.Class(True, "photograph")
+        s.fid["k"] = {1.5: 0.79, 2.0: 0.81}
+        im = photo(320, 240)
+        self.assertFalse(s.passes("k", im, 1.5))
+        self.assertTrue(s.passes("k", im, 2.0))
+        self.assertEqual(s.first_passing("k", im, [1.5, 2.0, 3.0]), 2.0)
+        self.assertEqual(s.admit_factor("k", im, E.RGB555, None), 2.0)
+        self.assertEqual(s.stats["ssim_runs"], 0)
+        # a pass at 2 says nothing about 1.5 either way: 1.5 is measured
+        s.fid["k"] = {2.0: 0.95}
+        s.passes("k", im, 1.5)
+        self.assertEqual(s.stats["ssim_runs"], 1)
+
+    def test_conservative_inference_from_two_upwards(self):
+        """A failure at 2 or more is a failure above it (no measurement); never a pass inferred."""
+        s = self.make()
+        s.classes["k"] = R.Class(True, "photograph")
+        s.fid["k"] = {2.0: 0.70}
+        im = photo(320, 240)
+        self.assertFalse(s.passes("k", im, 3.0))
+        self.assertFalse(s.passes("k", im, 4.0))
+        self.assertEqual(s.stats["ssim_runs"], 0)
+        s.fid["k"] = {1.5: 0.70}                                  # a failure at 1.5 implies nothing
+        s.passes("k", im, 2.0)
+        self.assertEqual(s.stats["ssim_runs"], 1)
+
+    def test_a_failing_photograph_costs_two_measurements(self):
+        s = self.make()
+        im = noisy_photo(640, 480)
+        self.assertEqual(s.largest_ok("n", im, 4.0), 1.0 if not s.passes("n", im, 1.5) else 1.5)
+        self.assertLessEqual(s.stats["ssim_runs"], 2)
 
     def test_caches_are_bounded(self):
         s = self.make()

@@ -125,6 +125,53 @@ class Availability(unittest.TestCase):
         self.assertGreater(bm.stats["resize"]["availability"], 0)
         self.assertLessEqual(max(im.candidate.resized["factor"] for im in images.values() if im.candidate.resized), 2.0)
 
+    def test_an_image_that_cannot_be_reduced_does_not_stop_the_fit(self):
+        """A protected crop with no eligible form (it will be TOO_LARGE at send time) and
+        photographs over the room: the photographs are still reduced until the demand fits."""
+        cands = {}
+
+        class Fake:
+            def __init__(self, kind_ok, size):
+                self.size_ = size
+                self.decoded_cost = 64 + size
+                self.ok = kind_ok
+
+            def preferred(self, per):
+                return E.DEFLATE if self.ok else None
+
+            def size(self, form):
+                return self.size_
+
+            def pressure_form(self, per):
+                return E.DEFLATE
+
+        strat = R.Strategy(R.Config("availability"), FMT, True)
+        big = photo(300, 200, seed=4)
+        slots = {"text": {"img": None, "orig": None, "f": 1.0, "key": "text", "cand": Fake(False, 10), "resizable": False},
+                 "p": {"img": big, "orig": big, "f": 1.0, "key": "p", "cand": Fake(True, 90_000), "resizable": True}}
+
+        def encode(red):
+            return ("r", red.size), Fake(True, red.width * red.height // 2)
+        lim = roomy(image_budget=150_000, decode_reserve=0)     # room 150 000 - D: the photograph does not fit
+        n = strat.fit(slots, lim, FMT, encode)
+        self.assertGreater(n, 0)
+        self.assertGreater(slots["p"]["f"], 1.0)
+        self.assertEqual(slots["text"]["f"], 1.0)
+        d, room, _ = R.doc_demand([s["cand"] for s in slots.values()], lim)
+        self.assertLessEqual(d, room)
+
+    def test_replaced_candidates_are_not_pinned_with_the_page(self):
+        """The fit encodes the original and possibly intermediate reductions; only what the page
+        sends stays pinned in the candidate store, the rest is ordinary LRU."""
+        items = [(10, 10 + 230 * n, photo(300, 200, seed=n + 3)) for n in range(4)]
+        _, base, _, _, _ = run(items, roomy())
+        demand, _, _ = R.doc_demand([i.candidate for i in base.values()], roomy())
+        d0 = max(i.candidate.decoded_cost for i in base.values())
+        bm, images, _, _, _ = run(items, roomy(image_budget=d0 + int(demand * 0.8), decode_reserve=0))
+        self.assertGreater(bm.stats["resize"]["fit_steps"], 0)
+        self.assertEqual(bm.store.current, {bm.store.full_key(k) for k in images})
+        self.assertGreater(len(bm.store.entries), len(images))       # the replaced ones still exist, unpinned
+
     def test_limit_not_helped_by_reduction_is_not_reduced(self):
         items = [(10, 10 + 230 * n, photo(300, 200, seed=n + 3)) for n in range(3)]
         bm, images, _, _, _ = run(items, roomy(max_images=2))
@@ -137,7 +184,15 @@ class Availability(unittest.TestCase):
         self.assertEqual(cap.admit((0, 0, 1200, 1200), 1200, 1200), G.CACHE_FULL)
         cap = S.CaptureLimits(limits, FMT)
         self.assertIsNone(cap.admit((0, 0, 1200, 1200), 1200, 1200, shrink=True))
-        self.assertEqual(cap.conditional[(0, 0, 1200, 1200)], G.CACHE_FULL)
+        why, f = cap.conditional[(0, 0, 1200, 1200)]
+        self.assertEqual(why, G.CACHE_FULL)
+        # S is counted at the smallest factor that fits C2, and nothing smaller is ever sent
+        rw, rh = R.reduced_size(1200, 1200, f)
+        self.assertEqual(cap.s_total, E.decoded_size(rw, rh, FMT))
+        self.assertLessEqual(cap.s_total, S.C2_FACTOR * cap.room)
+        smaller = [g for g, _ in R.ladder_for(1200, 1200) if g < f]
+        for g in smaller:
+            self.assertGreater(E.decoded_size(*R.reduced_size(1200, 1200, g), FMT), S.C2_FACTOR * cap.room)
 
     def test_c1_and_c3_are_never_conditional(self):
         cap = S.CaptureLimits(roomy(image_budget=100_000, decode_reserve=100_000), FMT)
@@ -218,11 +273,11 @@ class Option(unittest.TestCase):
             self.parse("--image-resize", "aggressive")
 
     def test_session_defaults_by_negotiated_format(self):
-        """auto: only a verified native 5-6-5 session (RGB565) is performance-oriented; every format
-        the server cannot tell apart from a slow display stays availability-oriented."""
+        """auto: only a verified native 5-6-5 session (RGB565) is performance-oriented; PAL8 (an 8 bpp
+        display or the 2 MiB profile on a high-colour one), RGB555 and RGB888 stay availability-oriented."""
         got = {name: R.resolve_mode("auto", f) for name, f in (("pal8", E.PAL8), ("rgb555", E.RGB555),
                                                                 ("rgb565", E.RGB565), ("rgb888", E.RGB888))}
-        self.assertEqual(got, {"pal8": "balanced", "rgb555": "availability", "rgb565": "balanced",
+        self.assertEqual(got, {"pal8": "availability", "rgb555": "availability", "rgb565": "balanced",
                                "rgb888": "availability"})
 
     def test_the_five_settings_are_distinct(self):
@@ -243,7 +298,7 @@ class Option(unittest.TestCase):
             self.assertIsNotNone(tight[m], m)
         self.assertLess(tight["availability"], 480_000)
         # auto is the mode its format resolves to
-        for fmt, mode in ((E.RGB565, "balanced"), (E.PAL8, "balanced"), (E.RGB555, "availability")):
+        for fmt, mode in ((E.RGB565, "balanced"), (E.PAL8, "availability"), (E.RGB555, "availability")):
             self.assertEqual(R.resolve_mode("auto", fmt), mode)
 
 
