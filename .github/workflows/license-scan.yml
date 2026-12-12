@@ -1,0 +1,59 @@
+name: License and copyright scan
+
+# Informational: the report is uploaded for review and the job does not fail on
+# findings or scan errors. REUSE (reuse.yml) enforces the licensing metadata.
+# Only tracked files are scanned (git archive of the checked-out commit).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scancode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+
+      - name: Install ScanCode Toolkit
+        run: |
+          python -m pip install 'scancode-toolkit[licenses,full]==33.0.0'
+          scancode --version
+
+      - name: Prepare tracked source snapshot
+        run: |
+          mkdir -p "$RUNNER_TEMP/source"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
+
+      - name: Scan licenses and copyrights
+        continue-on-error: true
+        run: |
+          scancode \
+            --license \
+            --copyright \
+            --package \
+            --processes 2 \
+            --json-pp "$RUNNER_TEMP/scancode-report.json" \
+            "$RUNNER_TEMP/source"
+
+      - name: Upload scan report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: scancode-report
+          path: ${{ runner.temp }}/scancode-report.json
+          retention-days: 7

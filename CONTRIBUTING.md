@@ -110,6 +110,38 @@ dependency):
 reuse lint
 ```
 
+### Continuous integration
+
+Two GitHub Actions workflows run on pushes to `main`, on pull requests and on demand. Both use
+standard GitHub-hosted runners, read-only repository permissions and action references pinned
+to full commit hashes.
+
+- `.github/workflows/reuse.yml` runs `reuse lint` (REUSE 6.3.0). It **enforces** the licensing
+  metadata: a non-compliant file fails the check.
+- `.github/workflows/license-scan.yml` runs ScanCode Toolkit 33.0.0 (licences, copyrights,
+  package manifests) over a `git archive` of the checked-out commit, so only tracked files are
+  scanned. It is **informational**: it does not fail on findings, and its JSON report is kept
+  as a workflow artifact for 7 days. Findings are reviewed by a person; a detection is
+  evidence, not a licence decision, and correct declarations are not changed to satisfy a
+  scanner.
+
+These workflows see only what has been pushed to GitHub. Unpublished work is checked locally
+before it is pushed.
+
+To reproduce them locally (tools in their own virtual environments, never build
+dependencies):
+
+```
+reuse lint
+git archive HEAD | tar -x -C <empty scratch directory>
+scancode --license --copyright --package -n 0 --json-pp <report.json> <scratch directory>
+```
+
+`-n 0` (single process) keeps ScanCode's memory to about 1.5 GiB. Each extra process loads the
+licence index again, so on a memory-limited machine run it alone. The hosted workflow uses
+two processes. Validate a workflow change with
+[actionlint](https://github.com/rhysd/actionlint) (`actionlint` from the repository root).
+
 ## 5. Releases
 
 Publishing anything (pushing, tagging, releases, packages) needs the maintainer's explicit

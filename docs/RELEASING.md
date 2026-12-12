@@ -110,7 +110,11 @@ its respective upstream licenses in `THIRD_PARTY.md`; the runtime under the OWPL
 location; the provenance level; with the codecs linked, zlib under the Zlib licence and the IJG
 acknowledgement covering libjpeg-turbo and `sw_pal8_inverse.c` under the IJG License). Check
 `make -C third_party verify` and `reuse lint` before building, and review a local licence scan of
-the tree and of the package (ScanCode Toolkit or equivalent; never an online service). While a release has no encrypted transport, the notes state
+the tree and of the package (ScanCode Toolkit or equivalent; never an online service; the
+commands are in `CONTRIBUTING.md`, "Continuous integration"). After the source is published, the
+REUSE workflow must pass on the release commit. Review the ScanCode workflow report for that
+commit as well: it is informational and does not cover the package, so the local package scan is
+still needed. While a release has no encrypted transport, the notes state
 that its plaintext connection has no confidentiality, authentication or integrity, is for a trusted
 network isolated by the operator, must never be exposed to the Internet or other untrusted
 networks, and is not for credentials or sensitive browsing (D-140, D-142). A public preview
