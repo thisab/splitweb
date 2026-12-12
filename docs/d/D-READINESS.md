@@ -1,9 +1,11 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-**D0 is closed (D-145). D1, D-146 and D2 are accepted. D3 (scalar host integration and P233 physical validation, D-148) is accepted; D-146 placeholder rendering was physically verified in D3 Job 3. D4 (original-MMX integration, D-149, `docs/d/D4-MMX.md`): implementation, host validation and isolated P233 benchmark accepted; awaiting final acceptance; MMX decoding inside the production client on hardware remains unshown (two smoke jobs found too little available memory for images). D5–D8 are pending.**
+**D0 is closed (D-145). D1, D-146 and D2 are accepted. D3 (scalar host integration and P233 physical validation, D-148) is accepted; D-146 placeholder rendering was physically verified in D3 Job 3. D4 (original-MMX integration, D-149, `docs/d/D4-MMX.md`) is accepted; MMX decoding inside the production client on hardware remains unshown (two smoke jobs found too little available memory for images). D5 is in progress (Windows 9x memory: `docs/d/D5-WIN9X-MEMORY.md`; its three P233 jobs are used). D6–D8 are pending.**
 
 **Remaining / next tasks:**
-1. Review of D4 (`docs/d/D4-MMX.md`), then explicit authorization before starting D5.
+1. D5: review of the Windows 9x memory findings and budget proposal (D5-WIN9X-MEMORY.md §7-§8);
+   the corpus fidelity evaluation of the decoder settings; the decoder recommendation. The
+   production-client MMX verification needs a separately authorised P233 job.
 
 Objectives (D-139, D-145): client responsiveness, computational speed and low memory use first;
 additional visual fidelity is secondary while meaningful visual information stays usable.

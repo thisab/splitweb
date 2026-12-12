@@ -2468,3 +2468,38 @@ ratios must not be extrapolated to other processor families. Deferred (not in D4
 cost, the ~920 ms client-context excess, faster IDCT and merged upsampling, adaptive server-side
 resizing, nearest-colour search optimisations, static common-palette LUTs, memory residency and
 binary footprint, project RGB555/PAL8 SIMD.
+
+## D5 decoder settings on Pentium MMX 233 (2026-12-12)
+
+Hardware: the Pentium MMX 233 (Windows 98 4.10.2222 A, 65 020 KiB), the D3 benchmark streams
+(`D3BENCH.DAT`), paired runs with order alternation and medians of three. Settings
+(`sw_decode_req.jpeg_opts`): s0 accurate IDCT with fancy upsampling (the default), s1 fast
+integer IDCT, s2 no fancy upsampling (merged upsampling and colour conversion for 4:2:0 and
+4:2:2), s3 both. 4:4:4 and greyscale streams have only s0 and s1. Fidelity of these settings is
+not yet measured (corpus evaluation pending); nothing here is a recommendation.
+
+### Settings benchmark (`D5_DIAG.EXE`, `D5_PERF.EXE`, job `20261212-050041-bd81bd95`) [hw]
+
+The diagnostic build verified, for every stream and setting, MMX against scalar equality, the
+host reference hashes and the MMX routines selected: mismatches 0, failures 0. The performance
+build (COUNT=0) timed the six 4:2:0 and 4:2:2 streams, total decode time against s0:
+
+| Output | Path | s1 fast IDCT | s2 no fancy | s3 both |
+|---|---|---|---|---|
+| RGB555 | turbo scalar | −1.7% | −26.4% | −28.2% |
+| RGB555 | turbo MMX | −8.0% | −10.3% | −18.2% |
+| PAL8 (static map) | turbo scalar | −1.9% | −27.5% | −29.1% |
+| PAL8 (static map) | turbo MMX | −8.6% | −11.9% | −19.9% |
+
+Largest stream `l_640_420`, MMX: RGB555 100.2 / 93.0 / 89.0 / 82.2 ms (s0..s3); PAL8 92.1 /
+85.1 / 80.0 / 73.5 ms. Over all 12 streams, s1 saves 2.1% (scalar) and 8.5% (MMX) in RGB555.
+In scalar code the merged upsampling gives most of the gain and the fast IDCT little; the cause
+of the small IDCT gain is not measured.
+
+### OpenWatcom target option (`D5_4R.EXE`, `D5_5R.EXE`, job `20261212-051520-e30dcc01`) [hw]
+
+The same compiler-comparison benchmark (`make COUNT=0 D5CC=1 d5-bench-w32`: RGB555, s0 and the
+fastest setting) built with `-4r` (the project baseline) and `-5r` (Pentium scheduling), run
+back to back: total s0 times 1 455 841 vs 1 456 909 µs (forced scalar) and 674 568 vs
+671 676 µs (MMX), within 0.4%; mismatches 0 in both. `-5r` gives no measurable gain on this
+workload, so the 486 baseline costs nothing measurable on the Pentium MMX here.

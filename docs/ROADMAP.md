@@ -872,12 +872,16 @@ rendering physically verified on Pentium MMX 233 / Windows 98 Lite during D3 smo
 accepted; D2 (`docs/d/D2-PAL8-MAPPING.md`) was accepted on 2026-12-11 after P233 measurements.
 D3 scalar integration (`docs/d/D3-LIBJPEG-TURBO.md`, D-148) is accepted, including its P233 physical
 validation of 2026-12-11 (`docs/BENCHMARKS.md`).
-D4 (`docs/d/D4-MMX.md`, D-149): implementation, host validation and isolated P233 benchmark accepted; awaiting final acceptance. `JPEG=turbo-mmx` selects
+D4 (`docs/d/D4-MMX.md`, D-149) is accepted (2026-12-12). `JPEG=turbo-mmx` selects
 libjpeg-turbo's original-MMX decoder routines at run time (CPUID-gated, scalar fallback). On the
 Pentium MMX 233 it decodes 2.16x faster than its forced-scalar mode over the 12 benchmark streams
 (RGB555); MMX decoding inside the production client on hardware is not shown (both authorised smoke
-jobs found too little available memory for any image budget; no further retry is authorised). No non-MMX processor has run it. D5 has not started; IJG 9f remains the default
-until D5. D5–D8 are pending. See `docs/d/D-READINESS.md`.
+jobs found too little available memory for any image budget; no further retry is authorised). No non-MMX processor has run it. D5 is in progress (2026-12-12): Windows 9x memory availability
+(`docs/d/D5-WIN9X-MEMORY.md`: `dwAvailPhys` excludes the disk cache, which explains the tier-0
+smoke runs; a cache-aware budget is proposed for review, no policy is changed), JPEG decoder
+settings (`jpeg_opts`: fast IDCT, non-fancy and merged upsampling) with P233 timings, and an
+OpenWatcom option comparison; all three D5 P233 jobs are used; the corpus fidelity evaluation
+is pending. IJG 9f remains the default until a D5 recommendation is accepted. D6–D8 are pending. See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:

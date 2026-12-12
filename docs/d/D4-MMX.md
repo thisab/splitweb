@@ -5,8 +5,9 @@ with its original-MMX i386 routines, chosen at run time when the processor repor
 scalar code otherwise (D-149). `JPEG=ijg` (IJG 9f, the default until D5) and `JPEG=turbo` (D3
 scalar) are unchanged; each build links exactly one JPEG decoder. Host integration and
 validation were completed on 2026-12-11; physical validation on the Pentium MMX 233 is
-recorded below. Implementation, host validation and the isolated P233 benchmark were accepted
-on 2026-12-11; awaiting final acceptance. One gap remains: MMX decoding inside the production
+recorded below. D4 was accepted on 2026-12-12 on its implementation, host validation, ISA audit,
+scalar/MMX equivalence and isolated P233 benchmarks; its measurements predate the MMX call
+counting (`c340855`) and the COUNT=0 performance build (`8fffbbc`). One gap remains: MMX decoding inside the production
 client on hardware is not shown, because both smoke jobs found too little available memory for
 any image budget.
 
