@@ -161,5 +161,15 @@ hosttest: $(B)/host/tp.a
 	    tests/maskmock/maskmock.c $(LIBDIR)/src/sw_util.c tests/test_mask.c
 	$(B)/test_mask
 
+# The Windows 9x memory diagnostic (diag/memdiag.c, docs/d/D5-WIN9X-MEMORY.md): independent of
+# the client and the library; Windows 95 imports and the 486/387 baseline are checked.
+memdiag: $(B)/MEMDIAG.EXE
+$(B)/MEMDIAG.EXE: diag/memdiag.c tests/check_diag.py
+	mkdir -p $(B)/diag
+	INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt wcc386 -q -bt=nt -4r -fpc -ox -wx -we -fo=$(B)/diag/memdiag.obj diag/memdiag.c
+	cd $(B)/diag && wlink option quiet system win95 option verbose option map=memdiag.map name MEMDIAG.EXE file { memdiag.obj }
+	$(PYTHON) tests/check_diag.py $(B)/diag/MEMDIAG.EXE $(B)/diag/memdiag.map
+	cp $(B)/diag/MEMDIAG.EXE $@
+
 clean:
 	rm -rf $(B)
