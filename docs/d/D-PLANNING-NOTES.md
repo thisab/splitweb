@@ -398,18 +398,28 @@ otherwise, preserving exact pixel output and `W_max` (384 KiB).
   searches and incremental idle-time filling. Preserve the palette identity and tie-breaking
   rules, memory guarantees and responsiveness. See `D-READINESS.md` §5.
 
-### 6.8 D5 outcomes and deferred options (2026-12-12)
+### 6.8 D5 / D5.1 outcomes and deferred options (2026-12-12)
 
-- Decoder recommendation for review: `docs/d/D5-DECODER.md` §7 (turbo-mmx, setting s2 by
-  default; fast IDCT opt-in only). IJG stays the default until it is accepted.
-- Compiler: `-4r` kept (D-151; `-5r` within 0.4% on the P233). Deferred, each needing a measured
-  gain: `-ot`, `-oh`, `-ol+`, `-6r` and combinations.
-- Still separate and not started: executable-page residency, the PAL8 first-use mapping cost,
+- **Decoder configuration accepted (D-152, `docs/d/D5-DECODER.md`):** `JPEG=turbo-mmx` single
+  executable with runtime MMX and scalar fallback, accurate integer IDCT and non-fancy/merged
+  upsampling (`s2`) by default, fast integer IDCT optional (`[images] JpegIdct = fast`). Client
+  integration (`fa03dba`) and bounded host validation of the `JPEG=turbo-mmx` candidate completed
+  in D5.1; `JPEG=ijg` stays the build default until physical production-client validation runs
+  under a separate authorisation.
+- **Compiler:** `-4r` kept (D-151; `-5r` within 0.4% on the P233). Deferred, each needing a
+  measured gain: `-ot`, `-oh`, `-ol+`, `-6r` and combinations.
+- **Windows 9x memory (D5.1, `docs/d/D5-WIN9X-MEMORY.md` §11–§12):** The authorised P233 VCache
+  reclamation experiment (`job 20261212-070956-083cd965`) proved VCache shrinks promptly on
+  touched allocations (7.73 MiB reclaimed at ~50 ms/MiB, 0 synchronous page-outs during growth),
+  and discovered that holding `cpgFree = 0` triggers delayed background swap-backing
+  (`cpgSwapfileInUse` up to 1,856 KiB) missed by `VMM\cPageOuts`. A hybrid policy (Strategy E:
+  portable platform memory advisor, conservative `κ = 0.25` cache-aware `V_eff` with validated
+  PerfStats and `dwAvailPhys` fallback, lazy allocation, and `cpgSwapfileInUse`-driven L1 LRU
+  eviction / adaptive cap) is proposed for architectural review; no policy change is implemented.
+- **Still separate and not started:** executable-page residency, the PAL8 first-use mapping cost,
   the client-context timing excess, removal of the scalar turbo build's unused 64 KiB encoder
   table, common-palette static LUTs, exact nearest-colour search improvements, direct
   RGB555/PAL8 SIMD conversion, adaptive server-side resizing.
-- Windows 9x memory: findings and the proposed physical experiment in
-  `docs/d/D5-WIN9X-MEMORY.md` §7 and §10 (not authorised; the policy is unchanged).
 
 ## 7. Outstanding validation
 

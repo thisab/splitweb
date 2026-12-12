@@ -876,14 +876,19 @@ D4 (`docs/d/D4-MMX.md`, D-149) is accepted (2026-12-12). `JPEG=turbo-mmx` select
 libjpeg-turbo's original-MMX decoder routines at run time (CPUID-gated, scalar fallback). On the
 Pentium MMX 233 it decodes 2.16x faster than its forced-scalar mode over the 12 benchmark streams
 (RGB555); MMX decoding inside the production client on hardware is not shown (both authorised smoke
-jobs found too little available memory for any image budget; no further retry is authorised). No non-MMX processor has run it. D5 is in progress (2026-12-12): Windows 9x memory availability
-(`docs/d/D5-WIN9X-MEMORY.md`: `dwAvailPhys` excludes the disk cache, which explains the tier-0
-smoke runs; a cache-aware budget is proposed for review, no policy is changed), JPEG decoder
-settings (`jpeg_opts`: fast IDCT, non-fancy and merged upsampling) with P233 timings, and an
-OpenWatcom option comparison (`-4r` kept, D-151); all three D5 P233 jobs are used. The corpus
-fidelity evaluation and the recommendation (`docs/d/D5-DECODER.md`: `turbo-mmx`, setting s2 by
-default) await review; a bounded VCache experiment is proposed (D5-WIN9X-MEMORY.md §10, not
-authorised). IJG 9f remains the default until a D5 recommendation is accepted. D6–D8 are pending. See `docs/d/D-READINESS.md`.
+jobs found too little available memory for any image budget; no further retry is authorised). No non-MMX processor has run it. D5 decoder evaluation and recommendation (`docs/d/D5-DECODER.md`, D-151 keep `-4r`, D-152) are **accepted (2026-12-12)**: `JPEG=turbo-mmx` single executable with runtime MMX / scalar fallback, accurate integer IDCT and non-fancy/merged upsampling (`s2`) by default, fast IDCT opt-in. In **D5.1** (2026-12-12, stopped for architectural review):
+- Client decoder settings integration (`sw_session_params.jpeg_opts`, `[images]` `JpegIdct` /
+  `JpegUpsampling` / `JpegMmx`, default `s2`) and the `JPEG=turbo-mmx` production build candidate
+  passed bounded host validation (`fa03dba`); `JPEG=ijg` stays the default build until physical
+  production-client verification completes under a separate authorisation.
+- The single separately authorised P233 VCache reclamation experiment (`job 20261212-070956-083cd965`,
+  `docs/d/D5-WIN9X-MEMORY.md` §11–§12) confirmed that Win98 VCache shrinks promptly under touched
+  allocation pressure (7.73 MiB reclaimed at ~50 ms/MiB with 0 synchronous page-outs during grow),
+  while also showing that holding `cpgFree = 0` triggers delayed background swap-backing
+  (`cpgSwapfileInUse` up to 1,856 KiB) that `VMM\cPageOuts` does not report. A hybrid
+  memory-budget policy (Strategy E, §12) is proposed for architectural review; no production
+  memory policy has been changed.
+D6–D8 are pending. See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:

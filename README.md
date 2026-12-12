@@ -45,9 +45,10 @@ philosophy); details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §2.5 and
   accelerated.
 - **Compatibility baseline (unchanged):** 486DX with x87, and the Windows 95/98 API set
   (D-064).
-- **Performance target (future):** Pentium MMX and later. MMX is a strategic optimization
-  target under investigation; it is **not implemented**. Requiring MMX would be a
-  separate decision.
+- **Performance target (future):** Pentium MMX and later. Original MMX for JPEG decoding
+  (`JPEG=turbo-mmx`, D-149, D-152) is architecturally accepted and host-validated with a scalar
+  486DX/x87 fallback; `JPEG=ijg` remains the default build until physical production-client
+  verification completes. Requiring MMX would be a separate decision.
 
 ## Project status at a glance
 
@@ -61,7 +62,7 @@ below are kept separate on purpose.
 |---|---|---|
 | **1. Implemented and physically validated** | Protocol 0.3 (history): the Win32 client 0.3 and the browsing server: navigation, text and bitmap rendering, local scrolling, 8-bit palette, coverage masks, the transport indicator. Protocol 0.4 (2026-12-11, one machine): the Win32 client's RAW image path, and DEFLATE and JPEG decoding to RGB555 and PAL8, against the 0.4 synthetic server | Runs on real Windows 98 machines; see "Tested hardware" |
 | **2. Implemented and host-validated** | libsplitweb with protocol 0.4 (C2b to C2e); the Win32 client 0.4-A (C2f); the 0.4 servers: encoder candidates, quality steps and greyscale detection (g1), the planner (g2), the wire switch (g3), the network test scripts (g4), removal of the frozen 0.3 copies (g5) and the JPEG fidelity study (g6); the C2h refclient and libsplitweb placeholder checks; the 0.4 browsing server with real websites | Host tests; C2b to C2f and C2g g1 to g7 accepted; C2h (placeholder diagnostics, D-143, D-144) complete and accepted 2026-12-11; the browsing server has run with the 0.4 client on hardware only with local test pages (D1–D3), not with real websites |
-| **3. Pending review or implementation** | C2i and later phases. D0–D2 and D-146 are accepted (D-146 placeholder rendering physically verified on P233/Win98 Lite). D3 (scalar libjpeg-turbo 3.2.1 build-time alternative, D-148) is accepted, including P233/Win98 Lite physical validation (IJG 9f remains default). D4 (original-MMX libjpeg-turbo, `JPEG=turbo-mmx`, D-149) is accepted; MMX decoding inside the production client on hardware remains unverified (too little reported available memory for images). D5 (decoder configurations, Windows 9x memory availability) is evaluated and awaits review: the [decoder recommendation](docs/d/D5-DECODER.md) (`turbo-mmx` with non-fancy upsampling by default; IJG 9f remains the default until it is accepted) and the [memory findings and proposed experiment](docs/d/D5-WIN9X-MEMORY.md) (no policy change). D6–D8 are pending. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
+| **3. Pending review or implementation** | C2i and later phases. D0–D4 and D-146 are accepted (D-146 placeholder rendering physically verified on P233/Win98 Lite; MMX decoding inside the production client on hardware remains unverified because of low reported available memory). D5 decoder evaluation and configuration are **accepted (D-152)**: `JPEG=turbo-mmx` single executable with runtime MMX / scalar fallback, accurate integer IDCT and non-fancy/merged upsampling (`s2`) by default, fast IDCT opt-in, `-4r` baseline (D-151). In D5.1, the client `s2` settings integration (`fa03dba`) and `JPEG=turbo-mmx` candidate are host-validated (`JPEG=ijg` stays build default until physical production-client verification), and the authorised P233 VCache reclamation experiment (`docs/d/D5-WIN9X-MEMORY.md` §11–§12) is complete with a recommended hybrid memory-budget policy (Strategy E) awaiting architectural review (no memory-policy change applied). D6–D8 are pending. See [checkpoint D](docs/d/D-READINESS.md) for remaining validation, including real websites, Windows 95, the 486 and low-memory hardware. | No binary release |
 | **4. Future directions** | Incremental decoding (only after measurements), MMX acceleration, removal of redundant client work, other legacy platforms | Not started; no commitments |
 
 Details for each category follow. The authoritative status is in

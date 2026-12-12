@@ -74,9 +74,19 @@ missed, for example, `pmaddwd` and the MMX extensions):
   the link (`tests/audit_mmx.py`). That the regions run only after `CPUID` reports MMX rests on the
   library's dispatch and its tests (`docs/d/D4-MMX.md`), not on this static check. The P6
   multi-byte `NOP` is reported as beyond the 486 set in every build.
-- **JPEG SIMD setting.** In a `JPEG=turbo-mmx` build, `[images] JpegMmx = 0` forces the scalar
-  JPEG code; otherwise the MMX routines are used when the processor reports MMX. The log records
-  the capability and the choice at each session (`images: JPEG MMX routines built in; ...`).
+- **JPEG decoder settings (`[images]`, D4/D5/D5.1, D-149, D-152).** Local client settings (no
+  protocol change), parsed with whitespace trimming, case-insensitive matching and predictable
+  fallback to defaults on missing, empty or unrecognised values (with a warning logged on invalid
+  values):
+  - `JpegIdct`: `accurate` (default; aliases `islow`, `slow`, `default`) or `fast` (`ifast`,
+    opt-in).
+  - `JpegUpsampling`: `merged` (default, setting `s2`: non-fancy / merged upsampling for 4:2:0
+    and 4:2:2; aliases `no-fancy`, `nofancy`, `fast`, `0`, `default`) or `fancy` (`1`).
+  - `JpegMmx`: `auto` (default; aliases `1`, `yes`, `on`, `default` — uses original MMX in a
+    `JPEG=turbo-mmx` build when `CPUID` reports MMX, scalar otherwise) or `0` (`off`, `no`,
+    `scalar` — forces scalar JPEG code).
+  The log records the active decoder options once per session (`images: JPEG options: ...`, plus
+  `images: JPEG MMX routines built in; ...` in `JPEG=turbo-mmx` builds).
 
 ## Capabilities sent in HELLO
 

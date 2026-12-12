@@ -144,6 +144,14 @@ Codecs=deflate,jpeg
 - `MaxDecodedKiB`: upper bound of the largest decoded image accepted.
 - `Codecs`: the codecs offered, a list of `deflate` and/or `jpeg`; an empty value offers
   none (RAW images only, no decoder workspace).
+- `JpegIdct` (optional, default `accurate`): JPEG integer IDCT method: `accurate` (`islow`,
+  default) or `fast` (`ifast`, opt-in). Invalid values fall back to `accurate` and log a warning.
+- `JpegUpsampling` (optional, default `merged`): JPEG chroma upsampling: `merged` (`no-fancy`,
+  `0`, default — D5 setting `s2`) or `fancy` (`1`). Invalid values fall back to `merged` and log
+  a warning.
+- `JpegMmx` (optional, default `auto`): in `JPEG=turbo-mmx` builds, `auto` (`1`, `yes`, `on`,
+  default) enables run-time MMX when the CPU supports it, and `0` (`off`, `no`, `scalar`) forces
+  the scalar fallback. Invalid values fall back to `auto` and log a warning.
 
 When A is 0 (very little memory) the status strip adds "Insufficient memory for images." and
 every image is shown as a placeholder.

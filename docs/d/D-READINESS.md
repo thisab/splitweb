@@ -1,12 +1,13 @@
 # Checkpoint D: readiness and execution plan (planning, revised 2026-12-11)
 
-**D0 is closed (D-145). D1, D-146 and D2 are accepted. D3 (scalar host integration and P233 physical validation, D-148) is accepted; D-146 placeholder rendering was physically verified in D3 Job 3. D4 (original-MMX integration, D-149, `docs/d/D4-MMX.md`) is accepted; MMX decoding inside the production client on hardware remains unshown (two smoke jobs found too little available memory for images). D5 is in progress (Windows 9x memory: `docs/d/D5-WIN9X-MEMORY.md`; its three P233 jobs are used). D6–D8 are pending.**
+**D0 is closed (D-145). D1, D-146, D2, D3 (D-148) and D4 (D-149) are accepted (D-146 placeholder rendering physically verified in D3 Job 3; MMX decoding inside the production client on hardware remains unshown because two smoke jobs found too little available memory for images). D5 decoder evaluation and configuration are accepted (D-151, D-152: `JPEG=turbo-mmx`, `s2` default, `-4r` baseline). D5.1 is complete and stopped for architectural review (2026-12-12): the authorised P233 VCache reclamation experiment (`job 20261212-070956-083cd965`) and hybrid memory-budget proposal (Strategy E, `docs/d/D5-WIN9X-MEMORY.md` §11–§12; not implemented) are complete, and client `s2` decoder integration (`fa03dba`) with the `JPEG=turbo-mmx` candidate is host-validated (`JPEG=ijg` remains the default build until physical production-client verification). D6–D8 are pending.**
 
 **Remaining / next tasks:**
-1. D5 review: the decoder recommendation (`docs/d/D5-DECODER.md` §7) and the Windows 9x memory
-   findings with the proposed VCache experiment (D5-WIN9X-MEMORY.md §7, §10). The
-   production-client MMX verification and the memory experiment each need a separately
-   authorised P233 job.
+1. D5.1 architectural review: review and decide on the recommended hybrid Win9x memory-budget
+   policy (Strategy E, `docs/d/D5-WIN9X-MEMORY.md` §12; no policy change implemented yet) and
+   authorise the next checkpoint (memory-policy implementation and/or physical production-client
+   validation of the `JPEG=turbo-mmx` `s2` candidate before switching the default build from
+   `JPEG=ijg`).
 
 Objectives (D-139, D-145): client responsiveness, computational speed and low memory use first;
 additional visual fidelity is secondary while meaningful visual information stays usable.
