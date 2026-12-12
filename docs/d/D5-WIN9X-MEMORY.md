@@ -2,7 +2,9 @@
 
 Status: D5.1 accepted and Strategy E approved with D5.2 refinements (2026-12-12). The finalized
 numeric specification is in §13 (written before implementation). The original policy stays as the
-automatic fallback whenever cache or paging counters are unavailable or unreliable.
+automatic fallback whenever cache or paging counters are unavailable or unreliable. D5.2 was
+implemented and validated (§14), independently reviewed and corrected (§15, D-154), and D5 closed
+on 2026-12-12.
 
 This document keeps five kinds of statement apart, and labels each:
 - **[doc]** verified against Microsoft documentation;
@@ -655,12 +657,15 @@ are engineering policy choices, not experimentally established optimal values.
   `RegQueryValueExA`, `RegCloseKey` dynamically resolved from `ADVAPI32.DLL` via
   `LoadLibraryA`/`GetProcAddress`, preserving the three static DLL imports). No background threads,
   no `VirtualQuery` address-space walks, no polling timers.
-- Probes `HKEY_DYN_DATA\PerfStats` (`StartStat` at session open, `StatData` on demand, `StopStat`
-  at session close) for the 6 required counters (`VMM\cpgFree`, `VMM\cpgDiskcache`,
+- Probes `HKEY_DYN_DATA\PerfStats` (`StartStat` when the client starts, `StatData` on demand,
+  `StopStat` at exit, whenever `StartStat` was queried; the advisor stays open for the process
+  lifetime and serves every session; §15) for the 6 counters (`VMM\cpgFree`, `VMM\cpgDiskcache`,
   `VMM\cpgDiskcacheMin`, `VMM\cpgSwapfileInUse`, `VMM\cPageOuts`, `VMM\cpgSwapfile`) plus
   optional `VCACHE\cCurPages` and `VCACHE\cMinPages` cross-checks.
 - **Validation on startup and every sample:**
-  - Every required counter must return `ERROR_SUCCESS` with length `sizeof(DWORD)` (`4` bytes).
+  - Every counter read must return `ERROR_SUCCESS` with length `sizeof(DWORD)` (`4` bytes). The
+    advisor opens `StatData` when at least five of the six answer at `StartStat`: `cpgSwapfile`
+    serves only the optional `cpgSwapfileInUse <= cpgSwapfile` range check (§15).
   - Range/unit checks: `phys_total > 0`, `cpgFree <= phys_total`,
     `|cpgFree − dwAvailPhys| ≤ 256 KiB`, `cpgDiskcache >= cpgDiskcacheMin`,
     `cpgDiskcache <= phys_total`, `cpgSwapfileInUse <= cpgSwapfile` (when `cpgSwapfile > 0`, and
@@ -713,7 +718,7 @@ wraparound-safe unsigned subtraction `(sw_u32)(now_ms - prev_ms)`).
     - Enter `RECOVERING`, raise `L_soft = min(A, L_soft + max(256 KiB, A / 8))`, reset `stable_count = 0`, call `sw_store_set_l1_cap(s, L_soft)` (advancing `l1_soft_gen` so soft-refused images become eligible for retry).
     - When `L_soft >= A`, clamp `L_soft = A` and return to `NORMAL`.
 - **`ANY → DEGRADED`:**
-  - After `2` consecutive invalid/failed snapshots (or sudden loss of counter reliability), enter `DEGRADED`: stop trusting cache credit in the large-copy guard (`V_eff_now = phys_free`), cap `L_soft = min(L_soft, A / 2)` if currently `PRESSURED`, log once, and rely on `phys_free` + allocation failures for the rest of the session.
+  - After `2` consecutive invalid/failed snapshots (or sudden loss of counter reliability), enter `DEGRADED`: stop trusting cache credit in the large-copy guard (`V_eff_now = phys_free`), cap `L_soft = min(L_soft, A / 2)` from any state (`A` was computed with cache credit that can no longer be verified; recovery in `DEGRADED` is bounded by the same `A / 2`; §15), log once, and rely on `phys_free` + allocation failures for the rest of the session.
 
 ### 13.4 Resource guarantees, retry semantics and large-copy guard
 
@@ -721,7 +726,7 @@ wraparound-safe unsigned subtraction `(sw_u32)(now_ms - prev_ms)`).
 - **Four distinct refusal cases in `libsplitweb` (`sw_store.c`):**
   1. *Hard-budget exhaustion* (`U + dc > A`): `SF_MEMFAIL`, `DECODE_NO_MEMORY` once per revision, retried only on actual `released` growth or new `END_DOCUMENT`.
   2. *Temporary soft-limit refusal* (`U + dc <= A`, `dc > L_soft`): `SF_MEMFAIL | SF_SOFTFAIL`, `s->stats.soft_refusals++`, `DECODE_NO_MEMORY` once per revision, retried on actual `released` growth, new `END_DOCUMENT`, **or** `s->l1_soft_gen != im->mf_soft_gen && s->l1_soft_cap >= dc` (never fabricating `s->released`, never retrying continuously while `L_soft < dc`).
-  3. *Allocation / guard failure* (`copy.create` returns `NULL` or `SW_DEC_NOMEM`): `SF_MEMFAIL` (plus `SF_SOFTFAIL` when refused under active pressure so recovery unlocks retry once `l1_soft_gen` advances).
+  3. *Allocation / guard failure* (`copy.create` returns `NULL`, the decoder returns `SW_DEC_NOMEM`, or the persistent PAL8 map cannot be prepared): `SF_MEMFAIL`, plus `SF_SOFTFAIL` when `L_soft < A` at that moment, so recovery unlocks retry once `l1_soft_gen` advances (implemented for all three paths in `4fa621e`, §15).
   4. *Pinning constraint* (`U + dc <= A` and `dc <= L_soft`, but pinned images in the active paint leave `< dc` room): `SF_BLOCKED`, `s->stats.pressure++`, no `DECODE_NO_MEMORY`, retried next paint.
 - **Large-copy guard (`img_guard`, `size >= 1 MiB`):** takes a fresh advisor snapshot, runs the pressure controller update, refuses if active pressure is detected, and otherwise checks `caps_guard_ok(avail_now, size, H)` where `avail_now = V_eff_now` (when `cache_reliable && paging_reliable && state != DEGRADED`) else `phys_free_now`. Because fresh OS counters already reflect resident client pages, client `O`, `U`, and `L` are never subtracted a second time (no double-counting).
 - **Known scope limit (L2-heavy and RAW-only workloads):** L1 eviction (`L_soft`) frees only decoded copies of compressed images. In a RAW-only session (`L = 0`) or an L2-heavy session where `U` approaches `A − R`, L1 eviction cannot free encoded blocks owned by the server (`L2`). Broader encoded-cache pressure management (e.g., protocol-level budget hints or server-side L2 eviction) remains a separate D7 investigation.
@@ -844,3 +849,107 @@ via `d1_verify.py`.
 - **Reminder:** Non-zero or rising `cpgSwapfileInUse` indicates Win98 swapfile backing activity,
   not necessarily physical page eviction or synchronous disk I/O. Broader encoded-cache (`L2`)
   pressure management remains deferred to D7.
+
+## 15. Independent review of the D5.2 implementation (2026-12-12)
+
+A different model from the one that wrote D5.2 read the six D5.2 commits against §13 and
+re-read the existing physical logs (`j1`–`j3`). It ran no new physical job. The host validation
+after the corrections is listed in §15.4.
+
+### 15.1 Verified as specified
+
+- **`κ(P)`:** `1024` up to `32,768 KiB`, integer interpolation with rounding up to `64,511 KiB`
+  (continuous: `512` at `64,511`), `512` from `64,512 KiB`; the P233's `65,020 KiB` gives `0.5`.
+  `κ(P)` uses OS-reported RAM. A nominal 64 MiB machine that reserves several MiB for shared
+  video memory reports less and gets a slightly larger `κ` (about `0.56` at 60 MiB). This is the
+  intended conservative direction for smaller effective RAM. [calc]
+- **Arithmetic and units:** byte-valued VMM counters cross-checked against `dwAvailPhys`, page-
+  valued VCACHE counters scaled by 4096. The credit `(R/1024)·κ + ((R mod 1024)·κ)/1024`
+  reaches at most `0xFFFFFFFF` without overflow; `V_eff` saturates and is clamped to `P`.
+  `GetTickCount` and `cPageOuts` wraparound are handled by unsigned differences, and backward
+  `cPageOuts` jumps (`> 0x10000000`) re-anchor without a trigger.
+- **Controller:** triggers, the 2 s cooldown (in-flight swap absorbed only once it has stopped
+  rising), halving from `min(L, L_soft)`, the 64 KiB floor, additive recovery after four calm
+  samples spanning at least 2 s, and `DEGRADED` after two consecutive monitoring errors all
+  match §13.3. `test_memctrl` (231 checks) covers each transition.
+- **Store invariants:** negotiated `LIMITS` are never written. `U + L ≤ A` holds, and
+  `L ≤ min(L_soft, A − U)` is enforced for each new copy (`fits_l1`). Pinned copies are not on
+  the LRU list and are never trimmed; a trim requested during a paint completes in
+  `sw_paint_end`. A change in `U` never resets `L_soft`.
+- **Retry and reports:** a soft refusal is retried only when `l1_soft_gen` has advanced **and**
+  `L_soft ≥ dc` (no futile retry loop); `DECODE_NO_MEMORY` stays once per revision; image
+  registration zeroes the slot, so no stale `SF_SOFTFAIL` survives reuse.
+- **Allocator re-entrancy:** the controller hook in `mem_alloc` may trim L1 synchronously outside
+  a paint. The charged allocator charges only after a successful base allocation, so a nested
+  free keeps the accounting exact. No non-paint allocation site holds LRU pointers across the
+  allocation, and every decode runs with `painting = 1`, which defers the trim.
+- **ADVAPI32 and Windows 95:** registry functions are resolved through
+  `LoadLibraryA`/`GetProcAddress` and released with `FreeLibrary`. The executable keeps three
+  static DLLs (KERNEL32, USER32, GDI32); `check_exe.py` confirms ADVAPI32 is loaded at run time
+  only. `HKEY_DYN_DATA\PerfStats` exists on Windows 95, but its counter set there is unverified.
+  The advisor falls back cleanly to `phys_free` (Policy A) when it is absent.
+- **Diagnostic isolation:** `memctrl` and `mempress` exist only in the `-t` script interpreter.
+  `mempress` is bounded to `32 × 512 KiB` (16 MiB) and frees its chunks at teardown.
+
+### 15.2 Defects corrected (each with regression coverage or a build check)
+
+1. **Workspace and PAL8-map memory failures under pressure were hard failures** (`4fa621e`).
+   §13.4 case 3 requires `SF_SOFTFAIL` when the soft cap is active. Only the `copy.create` path
+   set it. A decode that ran out of workspace (`SW_DEC_NOMEM`), or whose PAL8 map could not be
+   prepared, during pressure was then retried only after enough bytes were really released or on
+   a new document, not after recovery. The three paths now share one rule (`L_soft < A`). New
+   checks in `test_store.c` cover the soft case (retried after recovery, `released` unchanged)
+   and the hard case (not retried by a cap change).
+2. **PerfStats `StartStat` without `StopStat`** (`520e02b`). When `StartStat` was queried but
+   fewer than five counters answered, the advisor returned without recording the start, so
+   `memadv_close` skipped `StopStat`. This was only reachable on systems lacking counters (not on
+   the P233); the fix is checked by the OpenWatcom build and `check_exe.py`.
+3. **Pre-existing, outside D5.2: the `JPEG=turbo` executable failed the instruction check**
+   (`42f7087`). OpenWatcom stored the initializer template of an automatic `const char *[4]` array
+   at the start of `main.obj`'s code segment. Its DGROUP pointers decoded as two `BOUND`
+   instructions that were not on the reviewed list. Whether such data decodes as an unlisted
+   instruction depends on link addresses, so any configuration could hit it. The array is now a
+   static constant in the data segment; all three JPEG configurations pass `make check`.
+
+### 15.3 Specification text aligned, limitations and risks recorded
+
+- **Text aligned with the implementation (§13.2–§13.4):** `DEGRADED` caps `L_soft` at `A/2` from
+  any state; five of six counters suffice, with `cpgSwapfile` optional; the advisor lives for the
+  process, not per session.
+- **Reporting:** the `j3` escalation was triggered by swap growth **and** sustained low free RAM
+  (`reason 0x5`), not by swap growth alone. The in-cooldown swap peak was 1,940 KiB; 1,976 KiB is
+  the value after the cooldown, with `free` restored. §14.3 was already correct; the
+  `BENCHMARKS.md` summary is corrected.
+- **Limitation: sampling follows painting.** Samples are taken only at paint boundaries (at most
+  every 500 ms), before large copies, and on allocation failure. With no painting there is no
+  recovery: about four paints over two seconds are needed per step, and from `L_soft = 334 KiB`
+  to `A = 19 MiB` takes eight steps. A soft-refused visible image is retried only at the next
+  paint after a step. The physical recovery in `j3` was driven by scripted `memctrl check`
+  samples, not by natural paints. Recovery with ordinary browsing is untested [hyp]. Any idle-time
+  sampling or repaint-on-recovery refinement is a D7 candidate.
+- **Risk: repeated low-free escalation on small machines [hyp].** After an escalation the low-free
+  streak is kept. If `phys_free < 512 KiB` persists while VCache is at its minimum (so it cannot
+  shrink), each cooldown expiry escalates again until `L_soft = 0`. Recovery then needs
+  `phys_free ≥ 1 MiB` or cache-backed headroom (`V_eff ≥ H + 1 MiB`), which is unavailable with
+  VCache at its minimum. If a 16 MiB Windows 9x machine idles in that state, decoded images could
+  stay disabled for the whole session. This behaviour follows §13.3, so it is not a defect. It is
+  the first item to observe on low-memory hardware, before any threshold changes.
+- **Observation:** `j3` showed Windows 98 letting `cpgFree` reach 0 while VCache was still
+  27.9 MiB (ten times its minimum), which is the situation the non-shrinking low-free trigger is
+  designed for. [hw]
+- **Tolerance note:** the `|cpgFree − dwAvailPhys| ≤ 256 KiB` check compares two non-atomic
+  reads; under very fast allocation it could flag a false error, and two in a row make
+  `DEGRADED` permanent. None occurred in 74 samples during the 16 MiB `j3` pressure run. [hw]
+- **Unchanged scope limit:** L1 eviction cannot relieve L2-heavy or RAW-only pressure (D7).
+
+### 15.4 Validation after the corrections [host]
+
+`libsplitweb` (`JPEG=turbo-mmx`, the new default): `test` and Clang `sanitize` 265,090/0,
+`differential` 12,864/12,864 in both modes, `watcom` Win32 and 16-bit (`ms`/`mc`/`ml`) clean,
+`owlinux` 264,983/0 with the MMX routines running; `third_party verify` ok. `client-win32`:
+`make check` for `turbo-mmx`, `turbo` and `ijg` (each `test_memctrl` 231/0 and `check_exe.py`
+ok: 486/387 allow-list, 57/57 reviewed ambiguities), `fixturecheck` 412,637/0. Default executable
+529,920 B, 124,566 instructions; MMX regions are original MMX only, with `EMMS` before every
+`RET`. Two clean builds are byte-identical except for the PE `TimeDateStamp` (SHA-256 with that
+field zeroed: `a6f81dfd505997fe99a2a4a11e1f68a2cd3cb7b92b36774121f3b4ca66fae1ee`). Every suite ran
+alone in a 2 GiB scope with `make -j1`; peak RSS was at most 849 MiB (Clang sanitize).
