@@ -6036,3 +6036,60 @@ record, not legal advice. The questions left for qualified review are listed in 
 report: the OWPL §2.2(d) "prominent" notice, IJG "accompanying documentation" for an
 executable published alone, the status and ownership of AI-assisted contributions, and the
 copyright notice for the modifications.
+
+## D-158 · 2026-12-12 · D7.1 memory-pressure controller correction: capacity separated from pressure evidence
+
+**Status.** Accepted design (2026-12-12) with the refinements of its independent review;
+implemented, host-validated and validated on the Pentium MMX 233 (`docs/d/D7.1-MEMORY-CONTROLLER.md`
+§14–§18). Supersedes the controller rules of D-153 (`docs/d/D5-WIN9X-MEMORY.md` §13.3); the
+Strategy E budget, the advisor and the refusal and retry rules of D-153 stand. No protocol, wire or
+`LIMITS` change.
+
+**Context.** In the D6 hardware campaigns 93 of 426 jobs escalated, 92 of them on the `LOW_FREE`
+trigger alone, with 46–54 MB of reclaimable VCache, no page-outs and no allocation failure. On
+Windows 98, free physical memory near zero with a large VCache is the idle steady state, and VCache
+does not shrink because nothing asks it to. Each false escalation halved the occupancy rather than
+the cap, repeated at every cooldown expiry and could not recover, because the low-free condition
+persisted and samples were taken only at paints. `L_soft` fell from 14–18 MB to 0 in 41 jobs.
+
+**Decision.**
+- Low free memory is not pressure evidence. A capacity target
+  `T = min(C_max, max(0, L1 + V_eff − H/2))`, with full cache and paging telemetry only, lowers
+  `L_soft` after a dwell of 2 samples over 1 s when `T + B < L_soft` (`B = max(512 KiB, A/16)`).
+  It sheds at most half the occupancy per step, and a deficit only once per fall of `V_eff` by
+  more than `B`.
+- Evidence is qualified swap growth (more than 256 KiB, and depleted cache, at least 1 MiB, or a
+  further 256 KiB at least 1 s later), more than 64 page-outs, or an allocation failure. A swap or
+  page-out step halves `L_soft` (a limit) and trims the occupancy once to half (a target). An
+  allocation failure keeps the D5.2 emergency step. Swap and page-out references settle after 2
+  samples without growth, in every state.
+- Recovery needs 4 calm samples and 2 s per step of `max(256 KiB, A/8)`, bounded by `T`, and
+  completes when the gap to `C_max` is below `B`. Without full telemetry the D5.2 gate
+  (`phys_free ≥ 1 MiB`) stays. `DEGRADED` is unchanged and permanent.
+- Paint-independent sampling at most once a second from `TIMER_NET`. One repaint when a recovery
+  step makes a soft-refused image eligible.
+- The store keeps the lowest one-shot trim target deferred during a paint and offers a read-only
+  query for eligible soft-refused images.
+- Test scripts gain `memadv off | on`. It simulates absent counters and is not reachable from
+  the network.
+
+**Alternatives.** Disabling `LOW_FREE` without a capacity target leaves no response to scarcity
+when swap counters lag. A fixed minimum `L_soft` floor is unsafe on 16 MiB machines. Gating
+`LOW_FREE` on depleted cache keeps the occupancy halving and stationary repetition.
+`dwMemoryLoad` shares the free-memory defect. A dedicated timer is unnecessary. From the
+reviewed proposal: applying `T` inside evidence steps (counts a deficit twice), exponential
+recovery back-off (no supporting evidence; recovery would take minutes), and a reversible
+`DEGRADED` (no observed transient failures).
+
+**Rationale.** The 94 logged D6 trigger snapshots replayed through the corrected controller give
+0 reductions (minimum `(V_eff − H)/A = 1.175`); 278 synthetic-trace checks pass. On the P233, 17
+jobs at 1024×768×16 showed:
+- no change in the D6 state (free 36 KiB, VCache 50.6 MB) or on six D6 cells that had collapsed;
+- two evidence steps under genuine swap growth;
+- a soft-refused image redrawn by an unattended recovery repaint, and recovery to `NORMAL`;
+- an advisor cost under 0.07 % of the CPU at one sample per second.
+
+Thresholds stay provisional: two D6 swap events, one D5.2 run and the D7.1 campaign support them.
+Untested physically: the allocation-failure step, 16/32 MiB machines, Windows 95, 486 and
+non-MMX processors, and display depths other than 16 bpp.
+

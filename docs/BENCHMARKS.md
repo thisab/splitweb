@@ -2723,3 +2723,39 @@ Full session decoding paints on the large stream dropped **`1,917.2 → 883.6 ms
 [host]:** `libsplitweb` `test` 265,112/0, `sanitize` 265,112/0, `differential` 12,864/12,864 ×2,
 `watcom` + `owlinux` 265,005/0; `client-win32` `check` (`125,735` instructions, `RESULT: ok`),
 `fixturecheck` 412,637/0; `third_party verify` ok.
+
+## D7.1: memory-pressure controller correction on Pentium MMX 233 (2026-12-12)
+
+Hardware: Pentium MMX 233 (`phys_kib=65020`, Windows 98 Lite 4.10.2222 A, 1024×768 at 16 bpp,
+unchanged). Client: `JPEG=turbo-mmx`, `SPLITWEB.EXE` sha256 `8d9c4fd0…`, D-158 controller. Server:
+deterministic replay of recorded D6 RGB555 streams (keepalive answered); 960×640 photograph
+(1,228,800 B decoded) unless noted. Full report: `docs/d/D7.1-MEMORY-CONTROLLER.md` §16–§18.
+
+### Physical P233 jobs (`[hw]`, 17 jobs, `RESULT: ok`, 0 heap/GDI live, CRCs equal where decoded)
+
+| Jobs | Scenario | Evidence steps | Capacity clamps | Recovery steps | Idle samples | Soft refusals / evictions | Unattended repaints |
+|---|---|---:|---:|---:|---:|---:|---:|
+| V1 ×3 | 60 s idle, 12 repaints | 0 | 0 | 0 | 51–52 | 0 / 0 | 0 |
+| V2 ×6 | D6 cells that collapsed under D5.2 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
+| V3a | `mempress grow 16`, hold, release, 40 s idle | 0 | 1 | 2 | 40 | 0 / 0 | 0 |
+| V3b | same (swap +1.15 MB, then +1.4 MB) | 2 | 0 | 6 | 39 | 1 / 1 | 1 |
+| V4 ×2 | `imgfail 1` | 0 | 0 | 0 | 2 | 0 / 0 (hard failure, not retried) | 0 |
+| V5a | 4 × `grow 8` / release | 0 | 0 | 0 | 61 | 0 / 0 | 0 |
+| V5b | 3 × `grow 16` / release | 0 | 3 | 4 | 69 | 0 / 0 | 0 |
+| V7a | `memadv off` mid-session | `DEGRADED` (2 invalid samples, `L_soft = A/2`) | — | — | 8 | 0 / 0 | 0 |
+| V7b | `memadv off` before the session | Policy A budget, no change | — | — | 4 | 0 / 0 | 0 |
+
+- Advisor: 206–323 µs average, 642 µs maximum per query (under 0.07 % CPU at 1 Hz).
+- Invalid samples: 0 outside the 2 forced in V7a.
+- The D6 trigger state (free 36 KiB, VCache 50.6 MB; free 0 during every hold) produced no step.
+  A background swap rise of 872 KiB with 0 page-outs during V1a's idle minute was not evidence
+  (D5.2 would have escalated).
+
+### Host validation (`[host]`, sequential `make -j1`, 2 GiB cgroup scope)
+
+- `test_memctrl` 278/0 (ASan/UBSan). The replay of the 94 D6 escalation snapshots gives 0
+  reductions (minimum `(V_eff − H)/A = 1.175`). Idle recovery at 1 Hz takes 17 s from `A/2` to
+  `A` and 32 s from 0 to `A` (P233 `A`).
+- libsplitweb `test`/`sanitize` 265,120/0 (sanitize peak 915 MB); OpenWatcom-Linux 265,013/0;
+  `differential` 12,864 equal; client `make check` `OK`; `check_exe.py`: imports unchanged,
+  486/387 allow-list.

@@ -922,6 +922,14 @@ executable residency, Strategy E refinements), and **D8** (integrated physical v
 INI reference: `docs/CLIENT-CONFIGURATION.md`. See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
+**Revised order after the D6 review (2026-12-12):** D7.1 → D6.1 (native display-format rendering) →
+D6.2 (adaptive resizing and codec selection) → the rest of D7 → D8 → checkpoint E. D6 remains open.
+**D7.1 implemented and P233-validated (2026-12-12, D-158; awaiting review):** the memory-pressure
+controller no longer treats low free memory as pressure. A capacity target and qualified paging
+evidence now drive `L_soft`, and sampling continues while nothing paints
+(`docs/d/D7.1-MEMORY-CONTROLLER.md`). The 94 logged D6 escalations replay with 0 reductions. On the
+P233, 17 jobs at 16 bpp showed no false step and unattended recovery after genuine swap growth.
+
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:
 `docs/d/D-READINESS.md` §6 (summary: responsiveness, speed and low memory first; 486DX/x87
 minimum compatibility baseline preserved; primary targets Pentium through Pentium II/Celeron

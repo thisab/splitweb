@@ -676,6 +676,11 @@ are engineering policy choices, not experimentally established optimal values.
 
 ### 13.3 Adaptive pressure controller state machine (`client-win32/src/memctrl.c`, portable C89)
 
+> **Superseded in D7.1 (2026-12-12, D-158).** The trigger, escalation and recovery rules below are
+> replaced by `docs/d/D7.1-MEMORY-CONTROLLER.md` §15: low free memory is no longer evidence, a
+> capacity target limits `L_soft`, evidence halves the cap with a separate one-shot trim, references
+> settle in every state, and sampling continues while nothing paints. §13.1, §13.2 and §13.4 stand.
+
 Pure integer C89 module (no `<windows.h>`), driven by snapshots and timestamps (`sw_u32 now_ms`,
 wraparound-safe unsigned subtraction `(sw_u32)(now_ms - prev_ms)`).
 
