@@ -880,8 +880,10 @@ jobs found too little available memory for any image budget; no further retry is
 (`docs/d/D5-WIN9X-MEMORY.md`: `dwAvailPhys` excludes the disk cache, which explains the tier-0
 smoke runs; a cache-aware budget is proposed for review, no policy is changed), JPEG decoder
 settings (`jpeg_opts`: fast IDCT, non-fancy and merged upsampling) with P233 timings, and an
-OpenWatcom option comparison; all three D5 P233 jobs are used; the corpus fidelity evaluation
-is pending. IJG 9f remains the default until a D5 recommendation is accepted. D6–D8 are pending. See `docs/d/D-READINESS.md`.
+OpenWatcom option comparison (`-4r` kept, D-151); all three D5 P233 jobs are used. The corpus
+fidelity evaluation and the recommendation (`docs/d/D5-DECODER.md`: `turbo-mmx`, setting s2 by
+default) await review; a bounded VCache experiment is proposed (D5-WIN9X-MEMORY.md §10, not
+authorised). IJG 9f remains the default until a D5 recommendation is accepted. D6–D8 are pending. See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:

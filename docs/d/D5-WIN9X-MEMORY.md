@@ -276,7 +276,7 @@ trusted, and is not proposed now.
 4. Before adoption, run the bounded experiment of §8.
 5. Log V, V_eff, the cache counters and their source at session start.
 
-## 8. Experiment needed before adoption (needs separate approval)
+## 8. Experiment needed before adoption (needs separate approval; detailed plan in §10)
 
 The question is whether touching memory on Windows 98 takes pages from VCache before paging, and
 how fast. A bounded run of memdiag with a new `--touch N` mode would answer it:
@@ -298,3 +298,110 @@ range.
 - 16 and 32 MiB machines: unmeasured V and cache sizes.
 - `dwMemoryLoad`'s formula on 9x; not needed by the proposals.
 - Executable-page residency and the client-context timing excess: separate investigations.
+
+## 10. Proposed physical experiment: VCache reclamation under touched allocations [prop, not authorised]
+
+Status: plan for review (2026-12-12). No job is authorised, no code for it exists yet, and the
+production memory policy is unchanged. The experiment is separate from the decoder work and
+from the host-side test tooling.
+
+### 10.1 Questions
+
+1. When a process commits and **touches** new pages beyond `cpgFree`, does Windows 98 take them
+   from VCache (`cpgDiskcache` falls) before it pages anything out (`cPageOuts`,
+   `cpgSwapfileInUse` rise)?
+2. How fast: time per touched MiB while pages come from free memory, and while they come
+   from the cache.
+3. After the pages are released, do free memory and responsiveness recover, and does the cache
+   grow back (and how fast)?
+4. Which of four budget policies would have been safe and useful in the measured state (§10.5)?
+
+### 10.2 Tool and workload
+
+A `--touch` mode in the existing `memdiag` (C89, Windows 95 imports, 486/387 baseline checked
+by `check_diag.py`; the current tool allocates nothing). One process, no child:
+
+| Phase | Action | Sampling |
+|---|---|---|
+| 0. Baseline | 5 samples, 200 ms apart | every VMM/VCACHE counter (§5.1), `GlobalMemoryStatus`, uptime |
+| 1. Pre-check | compute the ceilings (§10.3); if the reclaimable cache is under 8 MiB, **touch nothing**, record the state and end | |
+| 2. Grow | in steps of 512 KiB: `VirtualAlloc(MEM_COMMIT)` of one block, then write one byte in each 4 KiB page; stop at the target or at the first stop condition (§10.4) | after each step: `cpgFree`, `cpgDiskcache`, `cpgCommit`, `cPageOuts`, `cpgSwapfileInUse`, step time (QPC) |
+| 3. Hold | 2 s, no further allocation | 4 samples |
+| 4. Adaptive reduction | release blocks back to the last step at which no stop signal had appeared, or half the total when none did | samples for 2 s |
+| 5. Release | `VirtualFree(MEM_RELEASE)` of every block | samples 0, 0.5, 1, 2, 5 and 10 s after |
+| 6. Responsiveness | 50 × `Sleep(1)` with QPC timing, during phase 3 and after phase 5; and re-touching 1 MiB after phase 5 (fault-in cost) | latency median and maximum |
+
+The output is buffered in memory (about 8 KiB expected) and written once at exit.
+
+### 10.3 Allocation ceilings
+
+- reclaimable cache R = `cpgDiskcache` − cache minimum (the minimum is fixed, §5.2);
+- target T = min(**16 MiB**, `cpgFree` + min(8 MiB, R / 4)): free memory exhausted, then at most
+  a quarter of the reclaimable cache, never more than 16 MiB (a quarter of the P233's RAM);
+- on the state measured in §5.2 (free 8.3 MiB, R 35.5 MiB): T = min(16, 8.3 + 8) = 16 MiB, of
+  which about 7.7 MiB must come from the cache;
+- the step is 512 KiB, so at most 32 steps; nothing else is allocated.
+
+### 10.4 Stop conditions (any one ends phase 2 at once)
+
+- the target is reached;
+- `cPageOuts` rises by more than 64 pages (256 KiB) since phase 0: paging has begun;
+- `cpgSwapfileInUse` rises by more than 256 KiB;
+- one step takes more than 250 ms (512 KiB from the cache should take a few ms of zero-fill;
+  longer means disk activity or a stall);
+- `VirtualAlloc` fails;
+- phase 2 has lasted 20 s.
+Every stop is logged with its reason. Phases 3 to 5 always run, so the memory is always given
+back before exit; process exit releases it as well if the program fails.
+
+### 10.5 Policies compared (computed offline from the same samples)
+
+| Policy | Budget input | What the experiment shows |
+|---|---|---|
+| A. Current: free memory | V = `dwAvailPhys` at start | V against the memory that was in fact obtainable without paging |
+| B. Cache-aware (§7.1) | V_eff = free + κ·R, κ = ½ | whether V_eff stayed below the point where paging or slow steps began (safe), and by what margin |
+| C. Empirical allocation | memory touched before the first stop signal | the upper bound a probe would find; its time cost and its effect on the cache (why it is not proposed as policy, §7.3) |
+| D. Incremental with adaptive reduction | grow while no paging signal; release on a signal (phases 2 and 4) | whether a paging signal comes early enough to back off, and whether paging stops after the reduction |
+
+D applies to the client's decoded copies (L1) only: A is announced at HELLO and cannot shrink
+during a session (§7.5), so the budget announced must still come from A or B.
+
+### 10.6 Safety constraints
+
+- One lightweight job within D-READINESS §1.1: expected about 35 s, timeout 120 s, payload one
+  executable (about 35 KiB), output under 32 KiB; target identity checked first; no retry.
+- Allocation: at most 16 MiB, at most a quarter of the reclaimable cache beyond free memory,
+  stopped at the first sign of paging (at most 256 KiB written to the swap file); nothing is
+  locked, no driver, VxD or privileged interface, no registry writes (PerfStats is read-only
+  apart from its documented start/stop keys, already used by memdiag).
+- Disk: one output file written at exit. Cache pages that the system discards are clean or
+  written back by the system as in normal use.
+- No reboot, no change to SYSTEM.INI, VCache limits, the swap file or display settings; no
+  screenshots. The test machine's Z: drive and network shares are not touched.
+- The operator is told before the job that it deliberately takes memory from the disk cache
+  (the machine may be briefly slower) and when it ends.
+- Stop and report on any unexpected result: a failed start, an unresponsive runner, a stop
+  for paging or slow steps, or a storage error.
+
+### 10.7 Expected behaviour on 16, 32 and 64 MiB machines [calc, hyp]
+
+Thresholds of the current formula (IMAGES.md §4.1, nominal P; O = 3,631,104 B, W_max = 384 KiB,
+H = P/16, A_min = 128 KiB):
+
+| RAM | O + W_max + H | 0.30 P | Tier 1 needs V ≥ |
+|---|---:|---:|---:|
+| 16 MiB | 4.84 MiB | 4.80 MiB | 4.96 MiB |
+| 32 MiB | 5.84 MiB | 9.60 MiB | 5.96 MiB |
+| 64 MiB | 7.84 MiB | 19.2 MiB | 7.96 MiB |
+
+- 64 MiB: measured (§5.2). Policy A gives tier 0 once the cache has grown; B would give about
+  18 MiB if the cache is reclaimable as hypothesised. The experiment tests exactly this case.
+- 32 MiB: unmeasured. Windows 98 and its resident drivers typically leave much less free memory
+  here, and VCache grows into the same free memory, so A is expected to reach tier 0 after
+  ordinary file activity; B depends on the cache minimum and on R, both unknown here.
+- 16 MiB: unmeasured. The fixed overheads alone (4.84 MiB) are close to what Windows 98 leaves
+  free on such a machine, so neither A nor B is expected to give more than a minimal tier
+  without paging; a 16 MiB profile may need a smaller O or a text-only mode, not a different
+  availability estimate. **[hyp]**
+- The P233 run cannot stand in for 16 and 32 MiB machines; those need their own measurement
+  (an operator-configured memory limit or another machine), which is not proposed here.

@@ -398,6 +398,19 @@ otherwise, preserving exact pixel output and `W_max` (384 KiB).
   searches and incremental idle-time filling. Preserve the palette identity and tie-breaking
   rules, memory guarantees and responsiveness. See `D-READINESS.md` §5.
 
+### 6.8 D5 outcomes and deferred options (2026-12-12)
+
+- Decoder recommendation for review: `docs/d/D5-DECODER.md` §7 (turbo-mmx, setting s2 by
+  default; fast IDCT opt-in only). IJG stays the default until it is accepted.
+- Compiler: `-4r` kept (D-151; `-5r` within 0.4% on the P233). Deferred, each needing a measured
+  gain: `-ot`, `-oh`, `-ol+`, `-6r` and combinations.
+- Still separate and not started: executable-page residency, the PAL8 first-use mapping cost,
+  the client-context timing excess, removal of the scalar turbo build's unused 64 KiB encoder
+  table, common-palette static LUTs, exact nearest-colour search improvements, direct
+  RGB555/PAL8 SIMD conversion, adaptive server-side resizing.
+- Windows 9x memory: findings and the proposed physical experiment in
+  `docs/d/D5-WIN9X-MEMORY.md` §7 and §10 (not authorised; the policy is unchanged).
+
 ## 7. Outstanding validation
 
 - PAL8 physical pixel fidelity (§5).

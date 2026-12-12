@@ -5702,3 +5702,23 @@ uninitialised reads.
 resource behaviour: memory proportional to the data decoded. The change is confined to test code
 on the path where the defect is, keeps every description identical, and the regression input
 fails a build that reintroduces the defect while touching at most 300 MiB.
+
+## D-151 · 2026-12-12 · OpenWatcom target option: keep -4r
+
+**Context.** The client and library are compiled with `-4r` (486 instruction set, register
+calling convention). D5 asked whether Pentium scheduling (`-5r`) or other OpenWatcom options
+would speed up decoding on the primary performance target, the Pentium MMX 233.
+
+**Decision.** Keep `-4r` as the baseline for all OpenWatcom builds. Spend no further physical
+jobs on Pentium scheduling alone. Other options (`-ot`, `-oh`, `-ol+`, `-6r` and combinations)
+remain deferred opportunities, each needing a measured gain before adoption.
+
+**Alternatives.** `-5r`: measured on the P233 in one paired run of the D5 compiler-comparison
+benchmark: RGB555 decode totals within 0.4% of `-4r` (scalar 1,455,841 against 1,456,909 µs,
+MMX 674,568 against 671,676 µs), with identical output. `-ox -ot`: about 20 KiB larger on the
+host benchmark, not measured on hardware. A per-processor build: more executables to test and
+distribute, with no measured benefit.
+
+**Rationale.** The measured difference is within run-to-run noise. `-4r` code runs on every
+target, keeps the instruction checker's baseline unchanged, and costs nothing measurable on the
+Pentium MMX for this workload.

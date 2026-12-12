@@ -2503,3 +2503,14 @@ fastest setting) built with `-4r` (the project baseline) and `-5r` (Pentium sche
 back to back: total s0 times 1 455 841 vs 1 456 909 µs (forced scalar) and 674 568 vs
 671 676 µs (MMX), within 0.4%; mismatches 0 in both. `-5r` gives no measurable gain on this
 workload, so the 486 baseline costs nothing measurable on the Pentium MMX here.
+
+### Corpus fidelity of the settings (host, 2026-12-12)
+
+`libsplitweb/tests/jpeg_corpus/d5_fidelity.py` over the 32-photograph g6 corpus: 94 crops (two
+724 px crops do not fit their images), 6,768 decodes, IJG and libjpeg-turbo at every applicable
+setting, RGB555 and PAL8. Sequential run in a 2 GiB memory scope: 852 s, peak 388 MB resident,
+no failed or skipped inputs apart from the two crops. 4:2:0 against libjpeg-turbo s0, mean / worst:
+RGB555 s1 −0.24 / −1.00 dB, s2 −0.29 / −1.01 dB, s3 −0.52 / −1.41 dB; PAL8 s1 −0.04 / −0.38,
+s2 −0.07 / −0.45, s3 −0.11 / −0.50 dB. Luma SSIM: s2 unchanged; s1 and s3 worst −0.022 (RGB555)
+and −0.036 to −0.038 (PAL8), on signs with lettering. Full tables, visual comparisons and the
+recommendation: `docs/d/D5-DECODER.md`.
