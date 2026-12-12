@@ -1,10 +1,21 @@
 # Releasing the Win32 client (binary release checklist)
 
-**Status (2026-12-11).** No binary release exists, and there is no 0.4 release. Every component in the tree speaks protocol 0.4 (the servers since C2g step g3); the Win32 client 0.4-A has run on one physical machine against the synthetic server (Pentium MMX 233, 2026-12-11), and the physical validation of checkpoint D and E is still to come. The manual package remains the validated 0.3-B package (protocol 0.3, not compatible with the current servers) and is not a release. The validated client 0.3-M2 is not to be
-published: it has no About box and no OWPL notice (D-132), and the release gate of D-118 stands.
-The public binary release waits for checkpoint E (protocol 0.4). This checklist is a technical
-procedure, not legal advice, and completing it is not a claim of compliance. Decisions: D-018,
-D-118, D-132. Component records: `THIRD_PARTY.md`.
+**Status (2026-12-12, LIC-1).** No binary release exists, and there is no 0.4 release. Every
+component in the tree speaks protocol 0.4 (the servers since C2g step g3). The Win32 client
+0.4-A has run on one physical machine against the synthetic server (Pentium MMX 233), and the
+physical validation of checkpoints D and E is still to come. The public binary release waits
+for checkpoint E (protocol 0.4); the release gate of D-118 stands.
+
+**Historical development binaries are not to be published.** The executables of protocols
+0.1 and 0.2, client 0.3-M2 and the hardware-validated client 0.3-B (the local manual package)
+predate Help, About (`a351ac2`). They have no OWPL source notice and no MIT notice.
+`THIRD_PARTY.md` ("Historical development binaries") identifies each one by SHA-256 and
+source commit; a label such as "0.3-B" does not identify a binary. Any of them would need its
+own verification against this checklist before publication; none is planned.
+
+This checklist is a technical procedure, not legal advice, and completing it is not a claim
+of compliance. Decisions: D-018, D-118, D-132, D-157. Component records: `THIRD_PARTY.md`.
+Contribution and licensing rules: `CONTRIBUTING.md`.
 
 ## 1. Toolchain identity
 
@@ -49,30 +60,57 @@ Rules:
 
 ## 4. Release package
 
-Text files use CRLF line endings.
+`make release` in `client-win32` (for the `JPEG` configuration built; the default is
+`turbo-mmx`) builds the package below `build/<configuration>/release/` as a directory and a
+zip. It checks the result from the zip itself. It never writes into `build/manual-net` and
+never publishes anything. The steps:
 
-| File | Content |
-|---|---|
-| `LICENSE.TXT` | the MIT license |
-| `OWPL.TXT` | the toolchain's `license.txt`, identical apart from line endings |
-| `NOTICE.TXT` | OWPL scope, the §2.2(e) statement, the runtime copyright notices, the pinned source location with its provenance qualification; once the codecs are linked (C2d), the zlib licence and copyright notice and the IJG README "LEGAL ISSUES" text with the acknowledgement "This software is based in part on the work of the Independent JPEG Group." |
-| `README` / `INSTALL` | what the program is, how to start it |
-| `SPLITWEB.INI` | a clean copy of `client-win32/release/SPLITWEB.INI` |
-| `SHA256SUMS.txt` | hashes of every file above and of the executable |
+1. `tests/check_exe.py`: imports, 486/387 baseline, MMX regions and the notices in the
+   executable.
+2. `release/mkpkg.py`: reads the third-party components from the link map (the Open Watcom
+   runtime, zlib, the JPEG decoder actually linked, the MMX objects, `sw_pal8_inverse.obj`).
+   It stops if they disagree with `JPEG`, or if the map names a library that was not
+   reviewed (section 3). It assembles the files from the tracked and vendored sources.
+   `OWPL.TXT` must be the pinned toolchain's `license.txt` (its SHA-256 is checked).
+3. `tests/check_package.py --selftest`: checks every required file and its content against
+   its source, CRLF line endings, `SHA256SUMS.TXT`, `BUILD.TXT` against the executable, the
+   executable's notices, and private data in every file. It then confirms that defective
+   copies (each file missing, notices removed, wrong line endings or hashes, an extra file, a
+   private path) are rejected.
 
-If the executable is also published alone, `NOTICE.TXT` and `OWPL.TXT` are published as separate
-assets next to it.
+| File | Content | When |
+|---|---|---|
+| `SPLITWEB.EXE` | the program (Help, About carries the MIT, OWPL, runtime, IJG and zlib notices) | always |
+| `SPLITWEB.INI` | a clean copy of `client-win32/release/SPLITWEB.INI` | always |
+| `README.TXT` | what the program is, how to start it, the trusted-network warning, the IJG acknowledgement, the file list (`client-win32/release/README.TXT`) | always |
+| `LICENSE.TXT` | the MIT license (Splitweb's own code) | always |
+| `OWPL.TXT` | the toolchain's `license.txt`, identical apart from line endings | always |
+| `NOTICE.TXT` | Splitweb's MIT scope; OWPL scope, the §2.2(e) statement, the runtime copyright notices, the pinned source location with its provenance qualification, the §2.1(c) acceptance statement; the IJG acknowledgement "This software is based in part on the work of the Independent JPEG Group." with the README "LEGAL ISSUES" text of each IJG library linked; the libjpeg-turbo decoder and the `sw_pal8_inverse.c` statement (IJG, not MIT); the zlib License for the SIMD routines; the zlib licence and copyright notice | always; sections follow the link map |
+| `JPEG-IJG.TXT`, `JPEG-LIC.TXT` | libjpeg-turbo 3.2.1 `README.ijg` and `LICENSE.md` | every configuration: `sw_pal8_inverse.c`, derived from libjpeg-turbo, is linked in all of them, and the decoder too in `turbo` and `turbo-mmx` |
+| `IJG-9F.TXT` | IJG libjpeg 9f `README` | `JPEG=ijg` |
+| `BUILD.TXT` | version label, source revision (`-dirty` if the tree differed from it), JPEG configuration, compiler banner, executable size, SHA-256 and PE time stamp, third-party code linked | always |
+| `SHA256SUMS.TXT` | hashes of every file above | always |
 
-For the scalar libjpeg-turbo build, identify version 3.2.1 and carry its upstream `README.ijg`
-and `LICENSE.md` as `JPEG-IJG.TXT` and `JPEG-LIC.TXT`. The developer package targets copy and
-hash both files. See `third_party/libjpeg-turbo/PROVENANCE` for the verified source archive.
+Text files use CRLF line endings. If the executable is also published alone, `NOTICE.TXT` and
+`OWPL.TXT` are published as separate assets next to it. A release is built from a clean tree:
+`BUILD.TXT` must not show `-dirty`. `make package` remains a developer package (fixtures and
+test scripts, the JPEG notice files) and is not a release.
+
+The program itself is a related document of its own: its notices stay in Help, About
+(`check_exe.py`). Whether a notice reachable from Help, About is "prominent" under OWPL
+§2.2(d) is an open interpretation (D-132). The package therefore repeats the notice in
+`NOTICE.TXT` and `README.TXT` points to it. Showing it at startup is a further, more cautious
+option that would change the program's behaviour, so it is left for review before the first
+release.
 
 ## 5. Release notes
 
 Include a Licenses section (MIT for Splitweb's original code; incorporated third-party code under
 its respective upstream licenses in `THIRD_PARTY.md`; the runtime under the OWPL 1.0; the source
 location; the provenance level; with the codecs linked, zlib under the Zlib licence and the IJG
-acknowledgement covering libjpeg-turbo and `sw_pal8_inverse.c` under the IJG License). Check `make -C third_party verify` before building. While a release has no encrypted transport, the notes state
+acknowledgement covering libjpeg-turbo and `sw_pal8_inverse.c` under the IJG License). Check
+`make -C third_party verify` and `reuse lint` before building, and review a local licence scan of
+the tree and of the package (ScanCode Toolkit or equivalent; never an online service). While a release has no encrypted transport, the notes state
 that its plaintext connection has no confidentiality, authentication or integrity, is for a trusted
 network isolated by the operator, must never be exposed to the Internet or other untrusted
 networks, and is not for credentials or sensitive browsing (D-140, D-142). A public preview

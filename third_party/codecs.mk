@@ -34,9 +34,6 @@ JSRC = $(addprefix $(JPEG_DIR)/src/,$(addsuffix .c,$(JPEG_COMMON))) \
        $(addsuffix -12.c,$(JPEG_8_12) $(JPEG_8_12_16)) \
        $(addsuffix -16.c,$(JPEG_8_12_16)))
 JPEG_DEF = -DSW_JPEG_TURBO
-JPEG_NOTICE_FILES = JPEG-IJG.TXT JPEG-LIC.TXT
-jpeg_notices = cp $(JPEG_DIR)/README.ijg $(1)/JPEG-IJG.TXT && \
-               cp $(JPEG_DIR)/LICENSE.md $(1)/JPEG-LIC.TXT
 ifeq ($(JPEG),turbo-mmx)
 JPEG_DEF += -DSW_JPEG_MMX
 # jpeg_nbits.c holds only the encoders' 64 KiB bit-count table, which upstream leaves out of
@@ -62,7 +59,18 @@ else
 $(error JPEG must be ijg, turbo or turbo-mmx)
 endif
 
+# Notice files for developer packages (the release package: client-win32/release/mkpkg.py).
+# libsplitweb/src/sw_pal8_inverse.c, derived from libjpeg-turbo's jquant2.c (IJG), is built in
+# every configuration, so libjpeg-turbo's README.ijg and LICENSE.md always go with a binary;
+# the IJG 9f configuration adds that library's README (D-157).
+JPEG_NOTICE_FILES = JPEG-IJG.TXT JPEG-LIC.TXT
+jpeg_notices = cp $(TP)/libjpeg-turbo/README.ijg $(1)/JPEG-IJG.TXT && \
+               cp $(TP)/libjpeg-turbo/LICENSE.md $(1)/JPEG-LIC.TXT
+ifeq ($(JPEG),ijg)
+JPEG_NOTICE_FILES += IJG-9F.TXT
+jpeg_notices += && cp $(TP)/libjpeg/README $(1)/IJG-9F.TXT
+endif
+
 CODECSRC = $(ZSRC) $(JSRC)
 CODEC_INPUTS = $(CODECSRC) $(JPEG_INPUTS) $(wildcard $(TP)/zlib/*.h) $(TP)/codecs.mk
-jpeg_notices ?= :
 JPEG_MMX_OBJ ?=

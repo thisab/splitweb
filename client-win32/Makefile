@@ -19,7 +19,10 @@
 #                   the fixtures through libsplitweb with the client's
 #                   fixture-mode parameters for 8, 16 and 64 MiB machines
 #                   (test_fixtures: budget accounts, allocator limit, release)
-#   make package    build/pkg: the program, its INI, fixtures and scripts
+#   make package    build/pkg: the program, its INI, fixtures and scripts (developer use)
+#   make release    build/release: a release-candidate package with every licence and
+#                   notice file, checked from the produced zip (docs/RELEASING.md 4, D-157);
+#                   never published by the build
 #   make check      import and instruction checks of the executable, and the
 #                   host tests of the download file-name rules, the
 #                   connection settings checks and the 8-bit palette module
@@ -61,7 +64,7 @@ TPFL    = -q -bt=nt -4r -fpc -ox -za -fr $(CODEC)
 APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc $(JPEG_DEF)
 OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 
-.PHONY: all fixtures fixtures-net netcheck fixturecheck package check hosttest clean
+.PHONY: all fixtures fixtures-net netcheck fixturecheck package release check hosttest clean
 
 all: $(B)/SPLITWEB.EXE
 
@@ -108,6 +111,18 @@ package: all fixtures
 	cp $(B)/SPLITWEB.EXE $(B)/fix/* $(B)/pkg/
 	$(call jpeg_notices,$(B)/pkg)
 	cd $(B)/pkg && sha256sum * > ../SHA256.TXT
+
+# A release candidate: the executable's notices (check_exe.py), the package assembled from the
+# link map's components (release/mkpkg.py) and checked from the zip, defective copies included
+# (tests/check_package.py). Never written into build/manual-net; nothing is published.
+release: all
+	$(PYTHON) tests/check_exe.py $(B)/SPLITWEB.EXE --map $(B)/splitweb.map --jpeg $(JPEG)
+	$(PYTHON) release/mkpkg.py --exe $(B)/SPLITWEB.EXE --map $(B)/splitweb.map --jpeg $(JPEG) \
+	    --owpl $(WATCOM)/license.txt --banner "$$(wcc386 -? 2>&1 | head -2 | tr '\n' ' ')" \
+	    --out $(B)/release > $(B)/release.out
+	head -1 $(B)/release.out
+	$(PYTHON) tests/check_package.py "$$(tail -1 $(B)/release.out)" --exe $(B)/SPLITWEB.EXE \
+	    --map $(B)/splitweb.map --jpeg $(JPEG) --owpl $(WATCOM)/license.txt --selftest
 
 check: all hosttest
 	$(PYTHON) tests/test_isa486.py
