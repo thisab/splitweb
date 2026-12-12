@@ -355,7 +355,7 @@ void sww_layout(void)
     RECT rc;
     int x = 4, y = 3, h, wgo, cw, ch, i;
     HWND btn[4];
-    const char *lbl[4] = { "Back", "Forward", "Reload", "Stop" };
+    static const char *const lbl[4] = { "Back", "Forward", "Reload", "Stop" };
     GetClientRect(G.frame, &rc);
     cw = rc.right;
     ch = rc.bottom;
