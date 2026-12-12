@@ -5664,3 +5664,41 @@ and use only the original MMX set, which the audit confirms instruction by instr
 part to a small C dispatcher and a 68-byte detection routine keeps maintenance low, keeps the
 generic code at the 486DX/x87 baseline, and makes the MMX code unreachable unless `CPUID`
 reports MMX. Exact equality lets the existing turbo regression hashes cover both paths.
+
+## D-150 · 2026-12-12 · Checker decode buffers follow the decoded bytes; bounded differential runs
+
+**Context.** In checker mode (D-133) the session decodes each DEFLATE image at completion into a
+block from `decoded_open`, of the declared `decoded_size`. The test describer (`tests/describe.c`)
+took that block from the test allocator, which writes a pattern over every byte it returns, so
+the whole declared size became resident. A mutated stream can declare up to 4 GiB with a few
+encoded bytes: the differential test's deterministic mutations include four session-mode inputs
+that request 0.92 to 3.67 GB (for example 3 170 893 840 bytes from 24 encoded bytes). Earlier
+runs passed only because the host had that much free memory at the time; on 2026-12-12 one of
+them reached 2.67 GiB resident and was killed by a host-wide out-of-memory event. The Python
+reference (`inflate_bounded`) grows its output with the bytes decoded and never allocates the
+declared size. The production client does not use checker mode: its decoded copies are charged
+against the image budget before they are allocated (IMAGES.md §4), and the session rejects
+checker mode together with the client image store.
+
+**Decision.** In the describer, a checker block above 16 MiB comes from `calloc`, whose
+untouched pages the host C library leaves unmapped, so resident memory follows the bytes the
+decoder writes; blocks up to 16 MiB keep the test allocator's pattern, which exposes a decode
+that reports success without writing every byte. The library, the protocol and the descriptions
+are unchanged. `differential.py` runs each `sw_describe` with an address-space limit of 4.5 GiB
+(above the largest legitimate block) and a CPU limit of 60 s. `tests/regress/` keeps a
+derived input declaring 300 MiB; `tests/describe_memory.py`, run first by `make differential`,
+requires each describer run on it to stay below 64 MiB resident, and the input is also compared
+with the reference by the differential test.
+
+**Alternatives.** Returning no block above a size cap: the checker would report out of memory
+where the reference reports the decode's real outcome, a false mismatch. Bounding the block by
+the largest output DEFLATE can produce from the encoded size: memory safety would then rest on
+that bound inside the library's checker path. A row callback that hashes without a block: an
+API change to the session's checker interface, larger than the defect. Disabling the pattern for
+all large blocks in the test allocator: it would weaken every other test's check of
+uninitialised reads.
+
+**Rationale.** The checker must match the reference's results and, to be safe to run, its
+resource behaviour: memory proportional to the data decoded. The change is confined to test code
+on the path where the defect is, keeps every description identical, and the regression input
+fails a build that reintroduces the defect while touching at most 300 MiB.

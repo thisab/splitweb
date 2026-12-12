@@ -14,6 +14,7 @@ the reference.
 """
 import argparse
 import random
+import resource
 import subprocess
 import sys
 import tempfile
@@ -63,12 +64,24 @@ def mutate(data, rng):
     return bytes(b)
 
 
+# Each sw_describe run gets bounded address space and CPU time, so a defect that allocates
+# without bound fails that run instead of exhausting the host (the checker's largest
+# legitimate block is one decoded_size, below 4 GiB, which it maps lazily: describe.c).
+AS_CAP = 9 << 29            # 4.5 GiB
+CPU_CAP = 60
+
+
+def limits():
+    resource.setrlimit(resource.RLIMIT_AS, (AS_CAP, AS_CAP))
+    resource.setrlimit(resource.RLIMIT_CPU, (CPU_CAP, CPU_CAP))
+
+
 def run_c(exe, data, session):
     with tempfile.NamedTemporaryFile(suffix=".in") as f:
         f.write(data)
         f.flush()
         r = subprocess.run([exe] + (["--session"] if session else []) + [f.name],
-                           capture_output=True, timeout=30)
+                           capture_output=True, timeout=30, preexec_fn=limits)
     if r.returncode != 0:
         raise RuntimeError(f"sw_describe exit {r.returncode}")
     return r.stdout.decode("utf-8", "surrogateescape")
@@ -79,7 +92,7 @@ def run_py(exe, data, session):
     if session:
         return text
     r = subprocess.run([exe, "--filter"], input=text.encode("utf-8", "surrogateescape"),
-                       capture_output=True, timeout=30)
+                       capture_output=True, timeout=30, preexec_fn=limits)
     if r.returncode != 0:
         raise RuntimeError("filter failed")
     return r.stdout.decode("utf-8", "surrogateescape")

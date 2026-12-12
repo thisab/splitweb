@@ -2265,12 +2265,23 @@ static void chk_destroy(void *user, const sw_allocator *mem, void *image,
 }
 
 /* Checker decoding at completion: one block per decode, hashed when it is
- * given back. */
+ * given back. The block has the declared decoded_size, which a hostile stream
+ * sets up to 4 GiB with a few encoded bytes. The reference (inflate_bounded)
+ * uses memory only for the bytes it decodes, so this checker must too: a
+ * block above DEC_FILL_MAX comes from calloc, whose untouched pages a host
+ * libc leaves unmapped, and not from the session allocator, which writes a
+ * pattern over every byte (testalloc.c) and so makes the whole declared size
+ * resident. Blocks up to DEC_FILL_MAX keep the pattern, which shows a decode
+ * that reports success without writing every byte. */
+#define DEC_FILL_MAX (16UL << 20)
+
 static sw_u8 *dec_open(void *user, const sw_allocator *mem, const sw_image_info *info)
 {
     (void)user;
     if ((sw_u32)(sw_size)info->decoded_size != info->decoded_size)
         return 0;
+    if (info->decoded_size > DEC_FILL_MAX)
+        return (sw_u8 *)calloc((size_t)info->decoded_size, 1);
     return (sw_u8 *)mem->alloc(mem->user, (sw_size)info->decoded_size);
 }
 
@@ -2287,7 +2298,10 @@ static void dec_close(void *user, const sw_allocator *mem, sw_u8 *buf,
         sha256_hex(buf, info->decoded_size, dec_hash[dec_next].hex);
         dec_next = (dec_next + 1) % DEC_HASHES;
     }
-    mem->free(mem->user, buf, (sw_size)info->decoded_size);
+    if (info->decoded_size > DEC_FILL_MAX)
+        free(buf);
+    else
+        mem->free(mem->user, buf, (sw_size)info->decoded_size);
 }
 
 void sw_check_decoding(sw_session_params *p)

@@ -179,6 +179,13 @@ After the reference corrections of D-063, with no normalization:
 | 15 seeds and 200 seeded mutations each | 3 015 | 3 015 | 0 | 0 |
 | fuzz corpus and 30 mutations each | 42 997 | 42 997 | 0 | 0 |
 
+Memory of the differential test (D-150, 2026-12-12). Four of the seeded session-mode mutations
+declare images of 0.92 to 3.67 GB with a few encoded bytes; the describer made the declared size
+resident, up to 3.17 GB in one process, until D-150. After the correction those four runs peak
+at about 2 MiB resident each, and a whole `make differential` run peaks at 66 MiB in its largest
+process (the Python harness). The input set is now the seeds
+plus `tests/regress/` (12 864 inputs per pass), all equal.
+
 ## libsplitweb session (milestone 2.5b), 2026-12-06
 
 Library sources: `libsplitweb/src` (decoder, session, document store, rendering helpers,

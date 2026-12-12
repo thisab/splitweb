@@ -236,10 +236,14 @@ memory: $(B)/sw_mem $(W)/stamp
 	    $(B)/sw_mem $$p -p $(W)/SITES$$p.BIN; \
 	done
 
+# tests/regress: inputs kept for a past defect (describe_memory.py: the checker's memory
+# must follow the bytes decoded, not a declared decoded_size). They sort after the seeds,
+# so the seeds' mutations are unchanged.
 differential: $(B)/sw_describe
+	$(PYTHON) tests/describe_memory.py $(B)/sw_describe
 	$(PYTHON) tests/make_seeds.py $(B)/seeds
-	$(PYTHON) tests/differential.py $(B)/sw_describe $(B)/seeds --mutations 200 --decoder
-	$(PYTHON) tests/differential.py $(B)/sw_describe $(B)/seeds --mutations 200
+	$(PYTHON) tests/differential.py $(B)/sw_describe $(B)/seeds tests/regress --mutations 200 --decoder
+	$(PYTHON) tests/differential.py $(B)/sw_describe $(B)/seeds tests/regress --mutations 200
 
 s390x: $(B)/vectors_data.c $(B)/codec_data.c
 	$(call tpobj,s390x-linux-gnu-gcc,-O2,$(B)/tp/s390x)
