@@ -590,7 +590,7 @@ the D-007 reference pages.
 |---|---|---|---|---|---|---|
 | 800x600, 8 bpp | `86560c2` (`0a7a5f6663323dad`), before D-175 | ok | ok | ok | ok | ok (5 of 5) |
 | 800x600, 16 bpp | `dfa536b` (`26ec47faac766814`), with D-175 | ok | ok | ok | ok | ok (5 of 5) |
-| 640x480, 8 bpp | | pending | pending | pending | pending | pending |
+| 640x480, 8 bpp | `dfa536b` (`26ec47faac766814`), with D-175 | ok | ok | ok | ok | ok (5 of 5); operator visual assessment pending |
 | 640x480, 16 bpp | | pending | pending | pending | pending | pending |
 | a 16-colour mode, if the driver offers one | | `TC16` pending | not run | not run | not run | not run |
 
@@ -641,6 +641,37 @@ the matrix continued (D-175).
 - **`TR`, `TM`.** RESULT ok. All 23 compares identical (16 in TR, 7 in TM). All 7 mask checks: 0 wrong pixels.
 - **Reference pages.** 5 of 5 loaded through the address bar (31-150 images held, 0 refused). Each was laid out at
   612 px and scrolled. The server peaked at 304 MB, inside a 2 GiB scope.
+
+**640x480, 8 bpp [hw] (2026-12-13, `dfa536b`).** Identity as above, at 640x480, 8 bits, 256-entry palette device.
+Every job reported RESULT ok with 0 errors, 0 skipped checks, and heap and GDI 0 at exit.
+- **Initial window.** Windows chose 640x480 at (0,0). The frame was fitted to the 640x452 work area at (0,0), so the
+  whole window is above the taskbar.
+- **Navigation controls and address bar.**
+  - Back, Forward, Reload, Stop and Go keep their widths (41, 54, 50, 38 and 34 px, all 21 high).
+  - The address bar is 391 px wide, 399 maximized.
+  - The menu bar stays on one line. No control overlaps another or lies outside the frame.
+  - All five reference pages were typed into the address bar and loaded.
+- **Connection dialog.** 405x298 at (0,38), inside the 640x452 work area, with all 8 identified controls inside it.
+- **Document viewport.**
+  - 612x338 at the initial window and 620x346 maximized (client 640x414).
+  - The minimum tracking size (report only) leaves 292x86.
+  - `TR` and `TM` ask for 640x400, and the screen allows 624x378; their checks ran there.
+- **Scrolling.**
+  - Both bars are shown when the document exceeds the viewport.
+  - On the 800x100,000 fixture the far corner was reached (sx 188, sy 99,662; horizontal range 0-799, page 612).
+  - Each reference page scrolled to 1,500 px or to its end.
+  - The `window fit` cases repeat the 800x600x16 results (D-175).
+- **Indexed colour.** The identity palette came from the halftone palette, and its 256 system entries were verified
+  at realization. TR's display-class palette expectation holds. All 23 compares are identical (16 in TR, 7 in TM),
+  and all 7 mask checks have 0 wrong pixels.
+- **Resource cleanup.** Heap and GDI were 0 at exit in all five jobs (GDI peak 9-58 objects). TR's 10-cycle and TM's
+  5-cycle open/release loops completed.
+- **Reference pages.** 5 of 5 (31-141 images held, 0 refused). Each was laid out at 612 px. The server peaked at
+  304 MB, inside a 2 GiB scope.
+- **Not established by these measurements.** Human usability at 640x480: legibility, whether the 338-px viewport
+  is comfortable, how keyboard and mouse use of the menus and dialog feels. This waits for the operator's visual
+  assessment with the production client. The start-up warning box cannot appear in a supported mode; it waits for a
+  16-colour mode, if the driver offers one.
 
 **640x480 usability assessment.** Automated rendering checks alone do not establish usability. At 640x480 each point
 below is assessed from `TL` geometry and recorded with its evidence:
