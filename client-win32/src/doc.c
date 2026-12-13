@@ -935,10 +935,21 @@ void doc_net_input(void)
             G.net_recv += (unsigned long)n;
             done += (unsigned long)n;
         }
-        if (decode_input() != 1)
-            break;
+        {
+            LONGLONG pt = perf_rx_begin();
+            int more = decode_input();
+            perf_rx_phase(pt, 0);
+            if (more != 1)
+                break;
+        }
     }
-    after_input();
+    if (done >= NET_SLICE_BYTES)
+        perf_rx_phase(0, 2);
+    {
+        LONGLONG at = perf_rx_begin();
+        after_input();
+        perf_rx_phase(at, 1);
+    }
     perf_rx_slice(t0);
     perf_input_done();
     us = clock_us(t0);

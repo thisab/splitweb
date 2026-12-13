@@ -55,6 +55,8 @@ static struct {
     /* receive */
     unsigned long rx_bytes, rx_reads, rx_read_us;
     perf_acc slice;                 /* one input call: read and protocol decode */
+    unsigned long rx_wb, rx_hist[5];   /* D7: empty reads; read sizes <=512, <=1460, <=2920, <4096, full */
+    unsigned long rx_dec_us, rx_after_us, rx_full_slices;   /* D7: protocol decode, after_input, slices cut by the byte limit */
     LONGLONG rx_first, rx_last;
     int rx_any;
     /* image decodes, by codec (RAW, DEFLATE, JPEG, other) */
@@ -179,6 +181,10 @@ void perf_rx_read(LONGLONG t, long n)
         return;
     P.rx_read_us += since(t);
     P.rx_reads++;
+    if (n == 0)
+        P.rx_wb++;
+    else if (n > 0)
+        P.rx_hist[n <= 512 ? 0 : n <= 1460 ? 1 : n <= 2920 ? 2 : n < 4096 ? 3 : 4]++;
     if (n > 0) {
         P.rx_bytes += (unsigned long)n;
         P.rx_last = now();
@@ -187,6 +193,17 @@ void perf_rx_read(LONGLONG t, long n)
             P.rx_any = 1;
         }
     }
+}
+
+/* D7: which 0 = protocol decode of one buffer, 1 = after_input, 2 = a slice ended at the byte limit */
+void perf_rx_phase(LONGLONG t, int which)
+{
+    if (!P.on)
+        return;
+    if (which == 2)
+        P.rx_full_slices++;
+    else if (t)
+        (which ? &P.rx_after_us : &P.rx_dec_us)[0] += since(t);
 }
 
 void perf_rx_slice(LONGLONG t)
@@ -479,6 +496,10 @@ void perf_report(const char *label)
              P.rx_bytes, P.rx_reads, P.rx_read_us,
              P.rx_any ? (unsigned long)((clock_us(P.rx_first) - clock_us(P.rx_last)) / 1000) : 0UL);
     line_acc("input calls (read + protocol decode)", &P.slice);
+    log_line("perf: rx empty reads %lu, read sizes <=512 %lu, <=1460 %lu, <=2920 %lu, <4096 %lu, full %lu; "
+             "decode_input %lu us, after_input %lu us, slices cut at the limit %lu",
+             P.rx_wb, P.rx_hist[0], P.rx_hist[1], P.rx_hist[2], P.rx_hist[3], P.rx_hist[4],
+             P.rx_dec_us, P.rx_after_us, P.rx_full_slices);
     for (k = 0; k < 4; k++)
         if (P.dec[k].n)
             line_acc(codec[k], &P.dec[k]);

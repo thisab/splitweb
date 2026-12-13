@@ -376,6 +376,7 @@ void perf_msg_end(LONGLONG t, UINT id);
 LONGLONG perf_rx_begin(void);
 void perf_rx_read(LONGLONG t, long n);
 void perf_rx_slice(LONGLONG t);
+void perf_rx_phase(LONGLONG t, int which);
 void perf_decode_begin(const sw_image_info *info);
 void perf_decode_end(void);
 sw_u32 perf_clock_fn(void *user);
