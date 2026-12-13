@@ -4,7 +4,8 @@ Status: **investigation and prioritisation (2026-12-12), E3 and E2 measured, E1 
 E2 adopted with two instruction-verifier corrections and a build-separation feasibility study (2026-12-13), accepted;
 1a (allocation on use of the remaining test-mode, log and diagnostic statics) implemented (2026-12-13), accepted;
 E1 (confirmatory `recv`) measured: the existing receive loop is retained (2026-12-13, D-165), accepted;
-E4 (8-bit-only libjpeg-turbo link) validated, then adopted in `turbo` and `turbo-mmx` (2026-12-13, D-166), accepted.**
+E4 (8-bit-only libjpeg-turbo link) validated, then adopted in `turbo` and `turbo-mmx` (2026-12-13, D-166), accepted;
+E6 (RAW and mixed-codec workloads) evaluated on the host: no defect, current implementation retained (2026-12-13, section 5).**
 Production code changes: receive-path instrumentation (`perf` counters; no effect unless `perf` is on) and the
 E2 on-demand diagnostic workspace and the 1a follow-up (section 6), which touch no production path except that the
 log buffer of `-l` is committed when the log opens; the E4 8-bit-only libjpeg-turbo link (section 6.1); for E1, the receive slice moved unchanged into a portable
@@ -24,7 +25,7 @@ from the sources, **[hyp]** hypothesis not yet measured. Nothing here is a 486, 
 | E1 confirmatory `recv` (measured) | A "would block" `recv` costs about 155 µs on the P233, not the cost of a data read: 11.6 ms per 259 KB page (3 % of that load's handler time); stopping after a short read saves that but no end-to-end time is measurable, small documents cost more slices, and the margin against a missing re-enable goes | Existing loop retained (D-165); no recovery probe |
 | Cache-aware fit | Persistent planner over 522 page visits produced **no** placeholder that an isolated page did not | Defer; keep as a D8 check |
 | Codec policy (E3, measured) | `k=2` confirmed: for images with `L/J` in 1-2 JPEG is no faster on MMX (+2 %) and 41 % slower on scalar code, and costs fidelity | Keep `k=2` / PAL8 `k=4`; no change |
-| RAW | Never chosen in the photographic corpus; accounted at its full size, no decoded copy, never evictable by the client | No defect; analysis only (E6, optional) |
+| RAW | Never chosen in the photographic corpus; accounted at its full size, no decoded copy, never evictable by the client | E6 (host, section 5): 90 mixed runs, no accounting or ownership defect, no placeholder except `max_images` exhaustion; policy unchanged |
 | Executable residency (E2, adopted) | 258 KB of static buffers belong to the `dibcheck`/`dibmap` diagnostics, never touched in a session; on-demand memory cuts the image by 258,048 B and process commit by 252 KiB | Adopted; physical gain not demonstrable on Win98. Two latent verifier defects found and corrected on the way |
 | Build separation (feasibility) | A narrow `SW_NODIAG` fence removes up to 209 KB of image (F2); most of its data part is static data that allocation on use removes without a second build | One shipped and tested executable kept (accepted); revisit only at release packaging |
 | Test-mode statics (1a, implemented) | 166,328 B of zero-initialised data (script engine 95 KB, log buffer 32 KB, D6.1 sources 38 KB) move to blocks committed on use | Image 901,120 → 741,376 B; an ordinary session commits 2,152 KiB at start instead of 2,308 (test mode 2,280, blocks included) |
@@ -334,17 +335,59 @@ loses fidelity; in d DEFLATE wins by 17-33 %. **Keep `k=2` (PAL8 `k=4`).** No th
 Limits: 28 photographs of at most 960x650 from 11 captured pages, one display and link, no 486 or non-MMX
 Pentium result (forced scalar on a P233 is not a 486 measurement).
 
-## 5. RAW images and memory pressure
+## 5. RAW images and memory pressure (E6 evaluated, 2026-12-13)
 
-[code] RAW is chosen only when compression saves under 10 % or the image is tiny (masks fall back
-to RAW when DEFLATE does not save). It is stored in L2 as a bottom-up DIB at its decoded size,
-counts in `U` at `64 + size`, adds nothing to `D` (no decoded copy), is drawn directly and is
-pinned for the paint. The D7.1 controller changes `L_soft` (L1) only, so RAW residency is unaffected
-by pressure and cannot be relieved by the client: only the planner's frees (and D6.2 reductions of
-photographs) release it. In the corpus no image chose RAW, so no workload evidence exists; large
-noisy RAW images, many small images against `max_images`, and mixed codecs are untested here.
-Proposal E6 (host, optional): planner simulation of those mixes against the tiny/small/mid
-profiles, checking `U`, `count`, placeholders and `no_room_*` causes; no client change expected.
+**Architecture [code, verified].** RAW is chosen when the best compressed form saves under 10 % (masks fall back
+to RAW when DEFLATE does not save; tiny images). It is stored in L2 as a bottom-up DIB at its decoded size,
+counts in `U` at `64 + size`, adds nothing to `D` (the planner's `needs_decode` is false), is drawn directly from
+L2 (`sw_store.c`: `SW_CODEC_RAW` is pinned and drawn without a copy and never enters the L1 LRU list) and is
+released only by the planner's frees (and D6.2 reductions). The D7.1 controller changes `L_soft` (L1) only; client
+eviction (`evict_for`, `trim_l1_now`) walks the LRU list of copies, which RAW images are never on. RAW is therefore
+not "unreleasable by the client" through a defect but by design: L2 ownership is the server's (PROTOCOL.md §10.5).
+
+**RAW cost against compressed forms [model, arithmetic on the rule].** RAW needs `S` bytes of L2 and no L1. A form
+chosen instead needs `L` (or `J`) of L2 plus, while painted, `S + 64` of L1 (on a 16 MiB client the L1 is further
+limited by `L_soft`). Because RAW is chosen only when the codec form saves under 10 %, `RAW = S <= L/0.9` while the
+compressed alternative costs `L + S` when decoded: RAW is the smaller combined residency whenever the image is
+painted, and the larger one only for images that are resident but not painted. It also needs no decode (no
+registration decode cost, no workspace, no `DECODE_NO_MEMORY` path). The price is the larger transfer when the
+codec form would have saved under 10 % (bounded by that threshold) and no server encoding saving (the codec
+forms are tried anyway). No physical measurement is inferred from these host runs; E3's measured decode and input
+costs apply unchanged to the DEFLATE and JPEG images in the mixes.
+
+**Host evaluation [host].** `.local-records/d7e6/e6_mix.py` (local, untracked; deterministic seeds): real
+`pixel_candidate` encodings of synthetic classes (16x16 noise icons and 24x24 flat icons, 48x20 buttons, 300x200
+diagrams, 400x300 and 960x650 photographs, 256x256 and 512x384 noise) through the production `Planner`, with the
+planner test's independent `Model` checking after every document that `U <= A - max(R, D)`, `count <= max_images`,
+free-before-use rules, id monotonicity and that its own table equals the planner's. Five workloads (many small RAW
+graphics; large noisy images; one RAW set repeated on 8 pages; mixed RAW/DEFLATE/JPEG pages; 10-visit image-heavy
+navigation with revisits), profiles `ram16`/`ram32`/`ram64` (the design table's A, R, max_decoded), formats RGB555,
+RGB565 and PAL8, `max_images` 1024 and a constrained 48: 90 runs, 0 invariant failures.
+
+| Finding | Result |
+|---|---|
+| Placeholders with `max_images` 1024 | 0 in all 45 runs, including `mixed/ram16` where `U + D` peaked at 96.6 % of A (RGB) and 97.2 % (PAL8) |
+| Placeholders with `max_images` 48 | only `does not fit (count)`: 72 in the 360-icon workload, 24 in the mixed workload; no other cause (`bytes`, `decoded`) in any run. This is the expected exhaustion of an explicit image-count limit, not a policy defect |
+| Largest RAW residency | PAL8 noise 256x256 + 512x384 on `ram16`: RAW 82.8 % of A (17 of 20 resident), 0 placeholders, older images freed LRU-first; RGB555/RGB565 noise chooses JPEG, so RAW stays under 1 % there. 360 small RAW icons: 17.6 % (`ram16`, RGB), 9.3 % (PAL8) |
+| Repeated RAW images | 280 reuse decisions per 8-page run, no re-registration, RAW share 0.1-1.7 % |
+| Navigation with revisits | 195 reuses in 10 visits, 0 placeholders; with `max_images` 48 the planner frees LRU entries and re-registers (113 reuses) rather than refusing |
+| Pressure rule | not engaged in any of the 90 runs (the preferred forms always fitted; the count limit, not bytes, was the binding one). Its RAW behaviour is covered by the planner's existing unit cases (a RAW preference is never inflated by the switch). Untested here: a byte-limited mix that forces the switch |
+
+**Client store [host, C].** `test_raw_mixed_pressure` (`libsplitweb/tests/test_store.c`, permanent) holds 3 RAW and
+3 DEFLATE images in one document and moves `L_soft` through `A`, one copy, 0 and back: RAW images are drawn at every
+step, `L` counts copies only, `U` (`image_used`) is unchanged by every soft trim, copies are refused with
+`CACHE_FULL` at `L_soft = 0` and redecoded after recovery, and the store's invariant audit passes after each step.
+The existing `soft cap` RAW-only case and the `RAW drawn from L2` case cover the sink side. Suite: 265,456 passed,
+0 failed (turbo-mmx host).
+
+**Classification of the observations.** Expected resource exhaustion: `max_images` refusals. Conservative admission
+decision: none observed beyond the planner's documented pressure rule. Missed optimisation: none shown that would pay
+(a reduction of many tiny RAW images to fewer objects would need a protocol or capture change; not proposed).
+Accounting or ownership defect: none. **Verdict: no RAW policy, threshold, ownership or accounting change is
+justified; E6 is closed with the implementation unchanged.** Limits: synthetic images (noise and flat classes bound
+the cases; real images are in the D6 corpus where RAW never occurred), host only, no 486, Win95, 16/32 MiB client
+or physical L1 evidence (D8). The D7.1 controller was exercised only in the C store test (planner and controller
+act on disjoint quantities).
 
 ## 6. Executable and runtime memory residency (E2 measured, E4 assessed, 2026-12-13)
 
@@ -825,7 +868,7 @@ can be reused there.
 | 5 | Software stretch (24 bpp) | reconsider after 1-3 | about 124 ms per large stretched repaint | operator 24 bpp session |
 | 6 | E3 codec thresholds | **closed: keep `k=2`/PAL8 `k=4`** | none | none |
 | 7 | Cache-aware fit | deferred to D8 | none shown (522 simulated visits, host only, 7 pages) | D8 re-check |
-| 8 | E6 RAW mixes | optional, low priority | evidence only | none |
+| 8 | E6 RAW mixes | **closed: no change** (section 5; host planner and client-store evidence) | none | none |
 
 Recommended sequence: the build split only at
 release packaging, if distribution size calls for it; then decide the stretch candidate. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
