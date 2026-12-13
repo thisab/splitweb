@@ -47,9 +47,7 @@ void ss_lut_set(sw_u8 *lut, int kind, unsigned i, unsigned r, unsigned g, unsign
     if (kind == SS_PAL_565) {
         ((sw_u16 *)lut)[i] = (sw_u16)(((r & 0xF8U) << 8) | ((g & 0xFCU) << 3) | ((b & 0xFFU) >> 3));
     } else {
-        lut[3U * i] = (sw_u8)b;
-        lut[3U * i + 1U] = (sw_u8)g;
-        lut[3U * i + 2U] = (sw_u8)r;
+        ((sw_u32 *)lut)[i] = (sw_u32)(b & 255U) | ((sw_u32)(g & 255U) << 8) | ((sw_u32)(r & 255U) << 16);
     }
 }
 
@@ -97,11 +95,23 @@ void ss_row(const sw_u8 *srow, sw_u8 *drow, const sw_u16 *xmap, sw_u32 n, int ki
             *drow++ = (sw_u8)R5(p);
         }
     } else {
+        /* the same packing from 32-bit table entries B G R 0 */
+        const sw_u32 *q = (const sw_u32 *)lut;
+        sw_u32 *w = (sw_u32 *)drow;
+        for (; i + 4UL <= n; i += 4UL) {
+            sw_u32 c0 = q[srow[xmap[i]]], c1 = q[srow[xmap[i + 1UL]]];
+            sw_u32 c2 = q[srow[xmap[i + 2UL]]], c3 = q[srow[xmap[i + 3UL]]];
+            w[0] = c0 | (c1 << 24);
+            w[1] = (c1 >> 8) | (c2 << 16);
+            w[2] = (c2 >> 16) | (c3 << 8);
+            w += 3;
+        }
+        drow += 3UL * i;
         for (; i < n; i++) {
-            const sw_u8 *e = lut + 3U * (unsigned)srow[xmap[i]];
-            *drow++ = e[0];
-            *drow++ = e[1];
-            *drow++ = e[2];
+            sw_u32 c = q[srow[xmap[i]]];
+            *drow++ = (sw_u8)(c & 255U);
+            *drow++ = (sw_u8)((c >> 8) & 255U);
+            *drow++ = (sw_u8)((c >> 16) & 255U);
         }
     }
 }

@@ -27,7 +27,7 @@
 #define SS_MAXDIM       32767UL   /* source and destination width and height */
 #define SS_MAXCOLS      4096UL    /* visible columns (the band's width) */
 #define SS_STRIP_BYTES  8192UL    /* the strip (raised to one row of the band at 24 bits if wider) */
-#define SS_LUT_BYTES    768UL     /* 256 x 3 bytes, or 256 x 2 for the 5-6-5 kinds */
+#define SS_LUT_BYTES    1024UL    /* 256 x 32-bit B G R 0, or 256 x 16-bit 5-6-5 */
 
 /* source format to band format */
 #define SS_555_565 1
@@ -57,7 +57,8 @@ sw_u32 ss_dst_bytes(int kind);                 /* 2 or 3 */
 sw_u32 ss_stride(sw_u32 n, sw_u32 bytes);      /* DWORD-aligned row of n pixels of 'bytes' bytes */
 
 /* Entry i of a palette table for kind (SS_PAL_565: a 5-6-5 word by truncation, as the display's own
-   conversion of solid colours; SS_PAL_888: B, G, R bytes). lut holds SS_LUT_BYTES, aligned for sw_u16. */
+   conversion of solid colours; SS_PAL_888: a 32-bit word B | G << 8 | R << 16). lut holds SS_LUT_BYTES,
+   aligned for sw_u32. */
 void ss_lut_set(sw_u8 *lut, int kind, unsigned i, unsigned r, unsigned g, unsigned b);
 
 /* One destination row of n pixels from the source row srow through xmap. drow must be 4-byte aligned

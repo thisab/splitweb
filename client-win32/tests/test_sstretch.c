@@ -426,7 +426,8 @@ static void ref_row(int kind, const unsigned char *srow, unsigned char *out, con
 static void test_rows(void)
 {
     sw_u32 *rowbuf = (sw_u32 *)malloc(4 * 80 + 16);
-    unsigned char *out = (unsigned char *)rowbuf, ref[4 * 80 + 16], src[2 * 64], lut[SS_LUT_BYTES], pal[768];
+    unsigned char *out = (unsigned char *)rowbuf, ref[4 * 80 + 16], src[2 * 64], pal[768];
+    sw_u8 *lut = (sw_u8 *)malloc(SS_LUT_BYTES);
     sw_u16 xm[80], *lut16 = (sw_u16 *)malloc(SS_LUT_BYTES);
     unsigned long n, v, i, bad = 0, padbad = 0, caught[4] = { 0, 0, 0, 0 }, tried[4] = { 0, 0, 0, 0 };
     int ki, mut;
@@ -457,6 +458,30 @@ static void test_rows(void)
         }
     }
     CHECK(bad == 0, "555 rows (packed and tails) equal the scalar reference for every value and position");
+    /* every palette index at every position of rows of 1 to 8 pixels, both palette kinds */
+    for (ki = 1; ki < 4; ki += 2) {
+        int kind = kinds[ki];
+        sw_u8 *l = kind == SS_PAL_565 ? (sw_u8 *)lut16 : lut;
+        unsigned long rb;
+        for (i = 0; i < 256; i++)
+            ss_lut_set(l, kind, (unsigned)i, pal[3 * i], pal[3 * i + 1], pal[3 * i + 2]);
+        for (n = 1; n <= 8; n++) {
+            rb = n * ss_dst_bytes(kind);
+            for (i = 0; i < n; i++)
+                xm[i] = (sw_u16)i;
+            for (v = 0; v < 256; v++) {
+                for (i = 0; i < n; i++)
+                    src[i] = (unsigned char)((v + i * 97UL) & 255UL);
+                memset(out, 0xA5, rb + 8);
+                ss_row(src, out, xm, n, kind, l);
+                ref_row(kind, src, ref, xm, n, pal, 0);
+                bad += memcmp(out, ref, rb) != 0;
+                for (i = rb; i < rb + 8; i++)
+                    padbad += out[i] != 0xA5;
+            }
+        }
+    }
+    CHECK(bad == 0, "PAL8 rows (packed and tails) equal the scalar reference for every index and position");
     CHECK(padbad == 0, "row builders write exactly n pixels");
     /* random rows 0..67 pixels, random column maps, every kind; and the mutated references must be caught */
     for (ki = 0; ki < 4; ki++) {
@@ -502,6 +527,7 @@ static void test_rows(void)
     ss_row(src, out, xm, 1, SS_555_888, 0);
     CHECK(out[0] == 255 && out[1] == 255 && out[2] == 255, "5-5-5 white is 24-bit white");
     free(rowbuf);
+    free(lut);
     free(lut16);
 }
 
@@ -539,8 +565,8 @@ static void test_workspace(void)
     int i;
     memset(&w, 0, sizeof(w));
     CHECK(ss_ws_size(0, 8192) == 0 && ss_ws_size(4097, 8192) == 0, "size bounds");
-    CHECK(ss_ws_size(1024, 8192) == 11008UL, "1024 columns: 11,008 bytes");
-    CHECK(ss_ws_size(4096, 8192) == 768UL + 8192UL + 12288UL, "4096 columns: one 24-bit row");
+    CHECK(ss_ws_size(1024, 8192) == 11264UL, "1024 columns: 11,264 bytes");
+    CHECK(ss_ws_size(4096, 8192) == 1024UL + 8192UL + 12288UL, "4096 columns: one 24-bit row");
     al_calls = al_frees = al_live = 0;
     /* lazily: nothing until the first acquire; a failure is tried once */
     CHECK(w.state == SS_WS_NONE && al_calls == 0, "nothing allocated before use");
@@ -556,8 +582,8 @@ static void test_workspace(void)
     CHECK(ss_ws_acquire(&w, 1024, SS_STRIP_BYTES, t_alloc, 0) == 1 && w.state == SS_WS_READY, "acquired");
     for (i = 0; i < 100; i++)
         CHECK(ss_ws_acquire(&w, 1024, SS_STRIP_BYTES, t_alloc, 0) == 1, "reused");
-    CHECK(al_calls == 2 && al_live == 11008UL && w.bytes == 11008UL, "one block of 11,008 bytes");
-    CHECK(w.lut == w.block && (sw_u8 *)w.xmap == w.block + 768 && w.strip == w.block + 768 + 2048 &&
+    CHECK(al_calls == 2 && al_live == 11264UL && w.bytes == 11264UL, "one block of 11,264 bytes");
+    CHECK(w.lut == w.block && (sw_u8 *)w.xmap == w.block + 1024 && w.strip == w.block + 1024 + 2048 &&
           w.strip_bytes == 8192 && w.cols == 1024, "layout");
     CHECK(((unsigned long)w.strip & 3UL) == 0 && ((unsigned long)w.xmap & 1UL) == 0, "alignment");
     CHECK(w.strip + w.strip_bytes == w.block + w.bytes, "the strip ends the block");
