@@ -1,8 +1,9 @@
 # D7 investigation: system-level performance and resource management
 
-Status: **investigation and prioritisation (2026-12-12); awaiting review.** No production behaviour
-changed. The only code change is receive-path instrumentation (`perf` counters; no effect unless
-`perf` is on). Decisions D-001..D-162 are untouched; this document proposes, it does not decide.
+Status: **investigation and prioritisation (2026-12-12), E3 and E2 measured, E1 reviewed, E4 assessed (2026-12-13); awaiting review.**
+No production behaviour changed. The only code change is receive-path instrumentation (`perf` counters; no
+effect unless `perf` is on). Sections 4 and 6 supersede the first version of this document: the 224 KB
+buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; this document proposes, it does not decide.
 
 Evidence tags: **[hw]** Pentium MMX 233 (64 MB, Windows 98 Lite, 1024x768, 16 bpp), **[host]**
 notebook measurement or simulation, **[model]** arithmetic on recorded measurements, **[code]** read
@@ -15,9 +16,10 @@ from the sources, **[hyp]** hypothesis not yet measured. Nothing here is a 486, 
 |---|---|---|
 | Receive path | Input handling is 17-19 % of busy time on a 259 KB image-heavy page; `recv` calls alone 7-9 %; half of all `recv` calls return nothing | One small change worth an experiment (E1); no restructuring |
 | Cache-aware fit | Persistent planner over 522 page visits produced **no** placeholder that an isolated page did not | Defer; keep as a D8 check |
-| Codec policy | PAL8 policy equals the model optimum; RGB16 on MMX could save about 10-15 % of modelled receive+decode with `k=1`, parity on scalar | Keep; one validation measurement (E3) |
+| Codec policy (E3, measured) | `k=2` confirmed: for images with `L/J` in 1-2 JPEG is no faster on MMX (+2 %) and 41 % slower on scalar code, and costs fidelity | Keep `k=2` / PAL8 `k=4`; no change |
 | RAW | Never chosen in the photographic corpus; accounted at its full size, no decoded copy, never evictable by the client | No defect; analysis only (E6, optional) |
-| Executable residency | 585 KB zero-initialised data and 445 KB code behind a 560 KB file; 224 KB of start-up probe buffers are written once | Two bounded experiments (E2, E4) |
+| Executable residency (E2, measured) | 258 KB of static buffers belong to the `dibcheck`/`dibmap` diagnostics, never touched in a session; moving them to on-demand memory cuts the image by 258,048 B and process commit by 252 KiB | Small change recommended, after review; physical gain not demonstrable on Win98 |
+| Unused JPEG objects (E4) | 12/16-bit and lossless objects are 111 KB of the file; a link without them needs 19 stub symbols | Candidate; needs equivalence jobs |
 | Software stretch | A 24 bpp candidate only; 16 bpp already costs 9-26 ms after D6.1 | Defer until after E1-E4; needs a 24 bpp session |
 | Controller | No new evidence of a defect | No change |
 
@@ -62,13 +64,66 @@ Pooled over 442 earlier logs with more than 20 KB received: 0.81 ms per KiB of i
 **Not recommended:** a larger receive buffer, a second thread or queue (Win9x message-loop model,
 extra memory, no measured queueing), or any change to frame handling.
 
-**E1 (proposed).** After a read that returned fewer bytes than requested, do not issue the
-confirmatory read; rely on the next `FD_READ`. Expected: about 35-45 ms (3-4 % of busy time) per
-259 KB on the P233, more on slower processors where each Winsock call costs more. Risk: a lost
-wake-up (stall). Mitigation: `FD_READ` is re-armed by `recv` itself, the `TIMER_NET` tick and the
-EOF path exist; validate with a fake transport on the host (short reads, EOF with queued data, 1-byte
-reads) and three paired P233 jobs with equal decoded-buffer CRCs. Acceptance: CRCs equal, no stall,
-empty reads below 5 % of reads, busy time not higher.
+**E1 review (2026-12-13; not implemented).**
+
+*Current behaviour [code].* `doc_net_input` reads while its 4 KiB buffer is consumed and the slice has not
+reached 16 KiB; a read returning 0 ("would block") ends the slice, a read below the buffer size does not.
+`FD_READ` is posted by `WSAAsyncSelect`; `FD_CLOSE` sets `peer_eof` and keeps reading until `recv` itself reports the
+end (bounded by 5 s); a slice cut at the limit, or with bytes left in the buffer, is resumed by a 1 ms
+`TIMER_INPUT`; the 250 ms `TIMER_NET` tick runs `doc_net_tick` (no read) and checks keep-alive silence
+(three intervals closes the session). So **no timer re-reads the socket today**: the empty read at the end of
+every slice is the only thing that guarantees the socket was drained and `FD_READ` re-armed.
+
+*What the documentation says, and what is not established.* The current Winsock reference for
+`WSAAsyncSelect` (checked 2026-12-13, learn.microsoft.com, with the `WSPAsyncSelect` and `WSAEventSelect` pages)
+states: `FD_READ` is re-enabled by a call to `recv`/`recvfrom`/`WSARecv`/`WSARecvFrom`, even one that fails or peeks;
+posting is level-triggered (if the condition still holds after the call, a message is posted; data arriving later
+post one); one `recv` per `FD_READ` message is "appropriate"; several `recv` calls for one message can yield
+further `FD_READ` messages (so the confirmatory read may itself cause a duplicate message); a graceful close is
+signalled by `FD_CLOSE` only after all received data have been read. On these texts a short `recv` is not proof of
+an empty queue, but it re-enables the notification, so omitting the confirmatory call is safe by the documentation.
+That is modern documentation. The behaviour of the Windows 95/98 `WSOCK32`/`AFD` stack is established only by test;
+**equivalence on the actual runtime is therefore a hypothesis to be tested, not a premise.**
+
+*Cases the change must keep correct.*
+1. Partial frames and several frames in one buffer: unchanged; decoding is per buffer and `sw_feed` keeps its state.
+2. Data arriving just after a short read: needs the re-armed `FD_READ`; the case at risk.
+3. Duplicate or already-pending `FD_READ`: harmless today and after (a read returns 0 and the slice ends).
+4. `FD_CLOSE` with unread data: the rule is not applied once `peer_eof` is set (the loop keeps reading until the
+   `recv` that reports the end); no loss.
+5. Slice limit (16 KiB): unchanged; the 1 ms timer continues a cut slice. Latency per call stays bounded
+   (max 31-34 ms measured).
+6. Output buffer full / user input waiting: the existing guards stay; the extra read was never what
+   resumed them.
+7. Event-loop overhead: if data arrive between the last read and the return to the loop, one `FD_READ`
+   message is posted, as today when data arrive after the empty read; no additional messages otherwise.
+
+*Proposed change (for review).* After a read that returned fewer bytes than the buffer and once that buffer is
+consumed, end the slice without another `recv`, unless `peer_eof` is set. In addition, a stall guard that costs
+nothing on the normal path: in `net_tick` (every 250 ms), when a session is `NET_READY`, the last receive is
+older than one tick and a probe `recv` returns data, process it and count a "tick recovery" in `perf`. A lost
+notification then costs at most 250 ms and is visible as a counter, never a silent stall.
+
+*Latency and throughput.* The change saves the work of the empty reads, estimated at 35-45 ms per 259 KB on the
+P233 (3-4 % of busy time); it does not change the bytes per slice, the 4 KiB buffer, the limit or the order of
+processing. Expected effect on first-byte-to-paint latency: none beyond the saving.
+
+*Deterministic test strategy.* (a) Host: a fake transport in a unit test that returns scripted read sizes
+(short, 1 byte, exactly the buffer, 0, error) with scripted "arrival after read k" and `FD_CLOSE` positions,
+driving the slice loop; assert that all bytes are consumed and that an arrival after a short read is
+discovered only through a posted `FD_READ` (the fake re-arms only on a read call, as documented), so an
+implementation that relied on a missing re-arm fails. (b) Hardware: the replay server sends a fixed stream in
+bursts from a seeded schedule (burst sizes 1, 1460, 2920, 4095, 4096, 4097 bytes; gaps 0, 1, 5, 20, 100 ms,
+including a gap that falls right after the client's read) over at least 2,000 bursts; the client logs total
+bytes, the tick-recovery counter and per-burst completion. Pass: decoded-buffer CRCs equal, the tick-recovery
+counter 0, total completion time not above the baseline build for the same schedule. A stall is detected even
+though all bytes eventually arrive, because recovery by the tick is counted and a stall without recovery
+exceeds the job's completion deadline. (c) The tick guard is turned off in one run to show that the
+schedule would expose a lost notification.
+
+*Acceptance.* CRCs equal; recoveries 0 in all seeded schedules; empty reads below 5 % of reads; busy time
+not above baseline in three paired jobs; no change to hostile-input validation or error paths (the change is in
+`doc_net_input` only). Win95 and other stacks stay D8.
 
 ## 3. Cache-aware availability prediction
 
@@ -94,34 +149,54 @@ image has a new key, so an image resident at full size is replaced instead of re
 reduces it: a bandwidth cost, not an availability one. (d) Real client capacity below the negotiated
 limits (not visible to the server).
 
+**Evidence limits.** Host-only simulation of the planner on 7 captured pages (the other 4 had no usable crops), one image set per site, no image shared between different sites, no real client; it shows that the planner copes with navigation under these workloads, not that every workload is covered.
+
 **Proposal.** Do not implement a cache-aware fit now. If E-nav grows to image-sharing sites, the
 only candidate is an ordering tweak (reduce non-resident images first) with a read-only snapshot of
 the planner's bound keys. Add no speculative client-state tracking. Re-run the experiment in D8 with
 the rejected-candidate gallery and a real 16 MiB client. Acceptance for any change: no more
 placeholders than the baseline in the sequence experiment, identical for first visits.
 
-## 4. Codec, quality and cache policy
+## 4. Codec, quality and cache policy (E3 measured, 2026-12-13)
 
-**Policy [code].** `L <= k x J` selects DEFLATE else JPEG (`k=2`, PAL8 `k=4`); RAW when the chosen
-form saves under 10 %; quality `q(S)` by decoded size. **Model [model]** over 336 corpus images
-(56 RGB565 and 27 PAL8 above 64 KiB decoded), P233 costs from `D-DECODER-BENCHMARK` (DEFLATE
-0.54 / 0.27 us per pixel for RGB16 / PAL8), D5 (JPEG MMX 0.29 us per pixel RGB16, about 0.49 PAL8
-warm, scalar about 2x), receive plus store 0.4-3 ms per KiB:
+**Policy [code].** `L <= k x J` selects DEFLATE else JPEG (`k=2`, PAL8 `k=4`); RAW when the chosen form
+saves under 10 %; quality `q(S)` by decoded size. The first version of this section used a cost model
+over historical numbers; it is replaced by the measurement below.
 
-- PAL8: the current policy equals the cost-optimal choice at every receive cost and on scalar code;
-  no alternative beats it by more than 9 % (the best case, `k=2` at 3 ms per KiB, 2.9 against 3.2 s); all-JPEG is 16-170 % slower, `k=1` up to 100 % slower on scalar code. Keep.
-- RGB565, MMX: `k=1` (or always JPEG) saves 10-15 % of modelled time (2.8 -> 2.4 s over 56 large
-  images, about 7 ms per image); scalar: parity (3.9 vs 4.0 s). Encoded bytes do not rise.
-- JPEG is lossy and DEFLATE exact for the same photograph; the model ignores fidelity, and the
-  server does not know whether the client has MMX. The gain is small and costs fidelity on machines
-  that gain nothing.
-- Quality steps do not change decoded size or decode memory; resolution reduction (D6.2) does, and
-  stays the memory lever.
+**Method [hw].** P233, 1024x768, 16 bpp, native RGB565 session, production `JPEG=turbo-mmx` build, decoder
+settings `JpegIdct=accurate`, `JpegUpsampling=merged`. Photographs of 64 KiB decoded or more were taken from
+the captured pages, each made both ways from the same pixels (`pixel_candidate`: JPEG at `q(S)`, 4:2:0, and
+DEFLATE level 6 of the exact RGB565 words), at the original size (no resizing), and packed into the first
+viewport at identical positions for both codecs. Four strata by `L/J`: a (>= 4), b (2-4), c (1-2), d (< 1);
+7 images each (payloads 11-257 KB). Per stratum: DEFLATE and JPEG, MMX and forced scalar (`JpegMmx=0`), 3
+repetitions, 48 jobs, one at a time, all `RESULT: ok`, all 336 decoded-buffer CRCs equal to the host decoder,
+no contaminated block. Medians in ms (range over 3 runs about +-5 % for decode, +-15 % for input and
+presentation):
 
-**Verdict.** Keep thresholds. E3: one P233 measurement of decode time for the same photographs
-as DEFLATE RGB565 and JPEG (MMX and forced scalar) in the production client, to replace the
-model inputs (the DEFLATE figure is from an older build); revisit `k` for RGB16 only if the gain
-exceeds 10 % end to end.
+| stratum (policy now) | payload D / J (KB) | decode D | decode J MMX / scalar | input calls D / J (MMX run) | decode+input D | decode+input J MMX / scalar |
+|---|---|---|---|---|---|---|
+| a, L/J >= 4 (JPEG) | 256.6 / 53.4 | 224-228 | 156 / 252 | 115 / 61 | 339 | **217** / 301 |
+| b, 2-4 (JPEG) | 111.6 / 38.2 | 142 | 136 / 197 | 67 / 56 | 209 | **192** / 237 |
+| c, 1-2 (DEFLATE; `k=1` would pick JPEG) | 59.2 / 42.8 | 227-228 | 216 / 333 | 48 / 66 | **275** | 282 / 389 |
+| d, < 1 (DEFLATE) | 11.2 / 20.0 | 114-116 | 132 / 172 | 21 / 31 | **135** | 163 / 200 |
+
+(Input calls = `recv`, protocol decode and storage; the time between the first and last byte was
+arrival-limited and equal for the two codecs at the same payload.)
+
+- **Decoded memory** is identical (2 B per pixel, same L1 copy, same 39,904-byte decoder workspace, D5);
+  cached repaint 108-118 ms in every cell. **Encoded-cache occupancy** differs by the payload column:
+  JPEG needs 5x less in stratum a, 1.4x less in c, and more in d.
+- **First presentation** (busy time of the first load, 400-800 ms) is dominated by painting and its run-to-run
+  range (up to 15 %) exceeds the codec difference except in stratum a (MMX 602 against 731 ms).
+- **Fidelity (host, same decoded words)**: JPEG against the exact DEFLATE result, PSNR median / SSIM_y median
+  (minimum): a 31.9 dB / 0.950 (0.772), b 31.8 / 0.978 (0.934), c 34.8 / 0.970 (0.969), d 47.9 / 0.999 (0.962).
+
+**Result.** Where the current policy picks JPEG (a, b) JPEG is the cheaper total on MMX (36 % and 8 %) and
+about equal on scalar code (a: 15 % cheaper, b: 7 % dearer, inside the run-to-run range). In stratum c, the only
+one `k=1` would change, JPEG costs 2.5 % more on MMX and 41 % more on scalar code, uses 28 % less cache and
+loses fidelity; in d DEFLATE wins by 17-33 %. **Keep `k=2` (PAL8 `k=4`).** No threshold change is proposed.
+Limits: 28 photographs of at most 960x650 from 11 captured pages, one display and link, no 486 or non-MMX
+Pentium result (forced scalar on a P233 is not a 486 measurement).
 
 ## 5. RAW images and memory pressure
 
@@ -135,36 +210,69 @@ noisy RAW images, many small images against `max_images`, and mixed codecs are u
 Proposal E6 (host, optional): planner simulation of those mixes against the tiny/small/mid
 profiles, checking `U`, `count`, placeholders and `no_room_*` causes; no client change expected.
 
-## 6. Executable and runtime memory residency
+## 6. Executable and runtime memory residency (E2 measured, E4 assessed, 2026-12-13)
 
-[hw/host] The default executable (`turbo-mmx`): 560,640 bytes on disk; image 1,159,168 bytes mapped.
+**Layout [host, link map].** `turbo-mmx` before any change: 560,640 bytes on disk (baseline with counters
+561,152), image 1,159,168 bytes mapped.
 
 | Part | Bytes | Note |
 |---|---:|---|
-| Code (`AUTO`) | 444,852 | file-backed; only touched pages become resident [hyp, Win9x pager] |
-| Initialised data | 93,184 on disk | |
-| Zero-initialised data (`_BSS`) | 583,585 | private, swap-backed once touched |
-| of which `draw` | 337,186 | 224 KB are the four 5-6-5 start-up probe windows |
-| of which `test` | 128,599 | script engine, linked into the production executable |
-| of which `main`, `net`, `pal` | 45,706 / 15,481 / 13,028 | |
-| Read-only tables | 33,536 | PAL8 inverse LUT constants |
+| Code | 423,170 in modules (444,852 with runtime) | file-backed; only touched pages become resident [hyp, Win9x pager] |
+| Initialised data | 92,908 | |
+| Zero-initialised data | 583,604 | private, committed at load |
+| `draw` | 337,186 | **261 KB are diagnostic buffers** (`dibcheck`, `dibmap`, `dibedge`: four 56,000-byte read-back windows and 32,768 bytes of edge tables) |
+| `test` (script engine) | code 29,740, data 11,672, zero-init 128,599 | includes the 32 KiB log buffer and 16 KiB script buffer |
+| 12-bit objects | code 85,287, data 4,844 | precision-specific libjpeg-turbo variants, not used |
+| 16-bit objects | code 15,265, data 1,920 | not used |
+| lossless objects | 8-bit set plus 12/16 | not used (baseline JPEG only) |
 
-The 12-bit, 16-bit and lossless JPEG objects of libjpeg-turbo 3 (about 180 KB of object files, not of code) are linked although only the 8-bit baseline path runs: their pages are never touched. File
-size is therefore a poor predictor of physical use; the file size (disk, load time) and the
-dirty private pages (physical memory and swap backing) must be measured separately. Heap, decoder
-workspace and GDI objects are already accounted by the D5/D7.1 controller and are not part of this
-table.
+**Correction.** The first version attributed the 224 KB buffers to the RGB565 start-up probe. The probe
+(`native565_blit_check`) uses 18-word stack arrays; the buffers belong to the diagnostics called only from
+the test script engine. No ordinary session touches them.
 
-- **E2 (proposed):** reuse one probe window and free or share it, saving about 168-224 KB of dirty
-  private pages after start-up on a 16 bpp session; measure free physical memory after start-up
-  before and after (3 paired jobs). Acceptance: probe verdict and CRCs unchanged, saving at least
-  150 KB.
-- **E4 (proposed):** a build without the 12/16-bit and lossless objects (library configuration,
-  no source change to upstream), measured by file size, load time and physical free memory at idle.
-  Adopt only if physical free memory differs by more than 64 KB; otherwise record "no meaningful
-  gain" and keep the single accepted decoder. `check_exe.py` and the Windows 95 import list must stay
-  clean.
-- Test engine in the production executable: leave unless E2/E4 show a measurable cost.
+**E2 measurement [hw].** Experimental build B (unchanged logic; the diagnostic workspace is `VirtualAlloc`ed
+on entry to `dibcheck`/`dibmap` and freed on exit, `VirtualAlloc`/`VirtualFree` already in the import list) against
+the baseline A, 5 paired start-up jobs in alternating order and one full `dibcheck` job each:
+
+| | A (static) | B (on demand) |
+|---|---:|---:|
+| `SizeOfImage` (bytes) | 1,159,168 | 901,120 (-258,048) |
+| file size (bytes) | 561,152 | 561,664 (+512) |
+| process committed pages, `VirtualQuery`, at start (5 of 5 jobs) | 2,560 KiB | 2,308 KiB (**-252 KiB**) |
+| same after `dibcheck` | 2,560 KiB | 2,308 KiB (released again) |
+| `dibcheck` output | 824 cases, 23,072,000 px, 680 edge cases, negative control found | identical in every figure |
+
+System-wide available physical memory read 0-880 KiB in all jobs (Windows 98 keeps free RAM in its file cache),
+so physical residency cannot be read this way; an untouched zero-initialised page is expected to cost
+commit charge and image size but no physical page [hyp]. The measurable, deterministic gains are the image
+size, address-space and commit charge (swap-backing capacity), 252 KiB on every session; touched pages
+(only when a diagnostic runs) are now released afterwards.
+
+**Recommendation (bounded, for review).** Adopt the on-demand diagnostic workspace in `draw.c` (patch kept
+locally; about 40 lines, no change to any production path or self-test). Failure of the allocation only skips
+the diagnostic. It does not touch `native565_blit_check`, `G.native565`, `G.odd565`, repeated `draw_init` or
+the RGB555 fallback. One cost: `check_exe.py` rejects the build because a jump table inside
+`mc_guard_allow_` decodes as an `insb` when an address changes its low byte to 0x6c (a layout-dependent false
+positive of the ambiguous-instruction review, already latent); the reviewed list needs that site recognised
+(for example by table symbol) before the change can be committed. Expected benefit on 16/32 MiB machines:
+252 KiB less commit charge per session and a 22 % smaller mapped image; physical effect not shown. Before and
+after plan for D8: the same paired start-up jobs plus `memctrl` swap-in-use on a real 16 MiB machine.
+
+**Test engine.** In the production executable it adds 29.7 KB of code, 11.7 KB of data and 128.6 KB of
+zero-initialised data (together with the draw diagnostics about 390 KB of the 584 KB zero-initialised data).
+A separate production/diagnostic build is a sound future candidate (the log buffer would stay); not started.
+
+**E4, unused JPEG objects [host].** libjpeg-turbo 3 links precision-specific variants. The link map shows the
+12-bit objects (85 KB code), 16-bit objects (15 KB) and the lossless modules; the 8-bit baseline, MMX and
+scalar paths do not use them. Linking without the `-12`, `-16`, `jdlossls-8` and `jddiffct-8` objects leaves
+exactly 19 undefined `jinit`/`j12init`/`j16init` initialiser symbols (reached from the precision dispatch in
+`jdmaster`). A local test link with stubs for those 19 names, no vendored source change, gives 450,048
+bytes (-111,104, -19.8 %) and an image of 1,044,480 (-114,688). Not yet shown: that every 8-bit decode is
+bit-identical (needs the decoded-buffer CRC jobs), that a lossless or 12-bit stream is rejected by structure
+checks before the decoder is entered, the instruction check and the licence package. Code pages that never run
+are not expected to be resident, so the physical gain is unproven; the file and image-size gain is real.
+Verdict: candidate, after E2 review; do not adopt without those checks and a decision on adding stub
+objects to the build.
 
 ## 7. Software stretching
 
@@ -186,21 +294,22 @@ No new evidence of a defect; D7.1 stays as accepted. Long-session cache and reco
 is a D8 case (many large images, repeated pressure and recovery); the receive counters of section 2
 can be reused there.
 
-## 9. Prioritised plan
+## 9. Prioritised plan (updated 2026-12-13)
 
-| # | Item | Expected gain | Cost / risk | Needs |
+| # | Item | Status | Expected gain | Needs |
 |---|---|---|---|---|
-| 1 | E1 skip confirmatory `recv` | 3-4 % busy on P233, more on slower CPUs | small change, lost-wake-up risk | review of the change |
-| 2 | E2 probe-window memory | 170-224 KB dirty pages | small | measurement |
-| 3 | E4 unused decoder variants | unknown, likely small physical | build change | measurement |
-| 4 | E3 RGB16 codec validation | up to 10-15 % of RGB16 photo cost on MMX | one job | none |
-| 5 | Software stretch (24 bpp) | about 124 ms per large stretched repaint | integrated prototype | 24 bpp session |
-| 6 | Cache-aware fit | none shown | complexity | D8 re-check |
-| 7 | E6 RAW mixes | evidence only | host only | none |
+| 1 | E2 on-demand diagnostic workspace | measured, patch kept locally | -252 KiB commit, -258 KB image; physical not shown | review; `check_exe` ambiguous-site handling |
+| 2 | E1 skip confirmatory `recv` + tick guard | reviewed, not implemented | 3-4 % busy on P233 | review of the argument above; host fake-transport test; seeded hardware schedule |
+| 3 | E4 drop 12/16-bit and lossless objects | link tested, not validated | -111 KB file, -115 KB image | CRC equivalence jobs, structure-check review, build decision |
+| 4 | Separate production and diagnostic builds | candidate | up to about 170 KB of image, 130 KB commit | decision after 1 and 3 |
+| 5 | Software stretch (24 bpp) | reconsider after 1-3 | about 124 ms per large stretched repaint | operator 24 bpp session |
+| 6 | E3 codec thresholds | **closed: keep `k=2`/PAL8 `k=4`** | none | none |
+| 7 | Cache-aware fit | deferred to D8 | none shown (522 simulated visits, host only, 7 pages) | D8 re-check |
+| 8 | E6 RAW mixes | optional, low priority | evidence only | none |
 
-Recommended sequence: E3 and E2 (measurement only), then E1 after review, then E4; decide the
-stretch candidate afterwards. Rejected for now: larger receive buffers, concurrency, replacing
-codec heuristics, cache-aware fit.
+Recommended sequence: review E2 and E1; then E4 validation and the build-split decision; then decide the
+stretch candidate. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
+cache-aware fit, any memory-controller change.
 
 ## 10. Preserved D8 requirements
 
