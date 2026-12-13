@@ -2929,7 +2929,7 @@ CRCs equal, received bytes equal to the stream. Full report and workloads: `docs
 A would-block `recv` costs about 155 µs and a data read about 390 µs on this machine. Not a 486, Windows 95 or other-stack
 result.
 
-## D7 E4: 8-bit-only libjpeg-turbo link on Pentium MMX 233 (2026-12-13, experimental, not adopted)
+## D7 E4: 8-bit-only libjpeg-turbo link on Pentium MMX 233 (2026-12-13, adopted, D-166)
 
 `turbo-mmx` production (HEAD `e6416f2`) against the same sources linked without the 12-bit, 16-bit and 8-bit
 lossless objects plus a compatibility unit (D-166); 1024×768, 16 bpp; `[hw]` unless marked. Full report:
@@ -2950,3 +2950,15 @@ Decoded output: 56 of 56 client CRCs equal (pages e3ja-e3jd, 7 images each, RGB5
 95 valid inputs in every format and option identical on the host and the P233; 131 invalid inputs rejected
 identically. 16 client jobs and 2 harness jobs `RESULT: ok`, heap and GDI 0. Commit counts image pages as
 Windows 98's `VirtualQuery` reports them; physical residency not measured. Not a 486 or Windows 95 result.
+
+Adopted build (the `turbo-mmx` executable equals the candidate above except for its PE time stamp):
+
+| Configuration | File B before → after | `SizeOfImage` B before → after | Commit at start, test mode KiB | Ordinary session KiB (derived) |
+|---|---:|---:|---:|---:|
+| `turbo-mmx` | 564,736 → 454,144 | 741,376 → 630,784 | 2,280 → 2,172 | 2,152 → 2,044 |
+| `turbo` (5 jobs on the adopted build) | 611,840 → 500,224 `[host]` | 786,432 → 675,840 `[host]` | 2,216 | 2,088 |
+| `ijg` | 415,744 (sources unchanged) | 589,824 | not run | |
+
+`turbo` on the P233: 14 of 14 decoded CRCs equal to production, 12-bit and lossless streams stopped with
+problem 152 and 0 decodes, heap and GDI 0. The ordinary-session figures subtract the 128 KiB of test-mode
+blocks from the measured commit, as for 1a. No physical-memory or start-up time claim.

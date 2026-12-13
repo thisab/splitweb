@@ -4,10 +4,10 @@ Status: **investigation and prioritisation (2026-12-12), E3 and E2 measured, E1 
 E2 adopted with two instruction-verifier corrections and a build-separation feasibility study (2026-12-13), accepted;
 1a (allocation on use of the remaining test-mode, log and diagnostic statics) implemented (2026-12-13), accepted;
 E1 (confirmatory `recv`) measured: the existing receive loop is retained (2026-12-13, D-165), accepted;
-E4 (8-bit-only libjpeg-turbo link) validated as an experiment, not adopted (2026-12-13, D-166); awaiting review.**
+E4 (8-bit-only libjpeg-turbo link) validated, then adopted in `turbo` and `turbo-mmx` (2026-12-13, D-166), accepted.**
 Production code changes: receive-path instrumentation (`perf` counters; no effect unless `perf` is on) and the
 E2 on-demand diagnostic workspace and the 1a follow-up (section 6), which touch no production path except that the
-log buffer of `-l` is committed when the log opens; for E1, the receive slice moved unchanged into a portable
+log buffer of `-l` is committed when the log opens; the E4 8-bit-only libjpeg-turbo link (section 6.1); for E1, the receive slice moved unchanged into a portable
 function (`rxloop.c`) with a test-script-only experimental rule (section 2). Sections 4 and 6 supersede the first version of this document: the 224 KB
 buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; the changes adopted from this document are recorded in D-163 (E2, verifier) and D-164 (1a); the E1 decision in D-165; the E4 assessment in D-166.
 
@@ -28,7 +28,7 @@ from the sources, **[hyp]** hypothesis not yet measured. Nothing here is a 486, 
 | Executable residency (E2, adopted) | 258 KB of static buffers belong to the `dibcheck`/`dibmap` diagnostics, never touched in a session; on-demand memory cuts the image by 258,048 B and process commit by 252 KiB | Adopted; physical gain not demonstrable on Win98. Two latent verifier defects found and corrected on the way |
 | Build separation (feasibility) | A narrow `SW_NODIAG` fence removes up to 209 KB of image (F2); most of its data part is static data that allocation on use removes without a second build | One shipped and tested executable kept (accepted); revisit only at release packaging |
 | Test-mode statics (1a, implemented) | 166,328 B of zero-initialised data (script engine 95 KB, log buffer 32 KB, D6.1 sources 38 KB) move to blocks committed on use | Image 901,120 → 741,376 B; an ordinary session commits 2,152 KiB at start instead of 2,308 (test mode 2,280, blocks included) |
-| Unused JPEG objects (E4, validated) | No upstream option or linker setting removes the 12/16-bit and lossless code; leaving the objects out plus one unit that makes the 19 initialisers fail with `JERR_NOT_COMPILED` gives identical 8-bit output and rejections, -110,592 B file and image, -108 KiB commit as counted by Windows 98 | Experimental only (D-166); adoption is the review's decision |
+| Unused JPEG objects (E4, adopted) | No upstream option or linker setting removes the 12/16-bit and lossless code; leaving the objects out plus one unit that makes the 19 initialisers fail with `JERR_NOT_COMPILED` gives identical 8-bit output and rejections, -110,592 B file and image, -108 KiB commit as counted by Windows 98 | Adopted in `turbo`/`turbo-mmx` (D-166); `ijg` unchanged; physical gain not shown |
 | Software stretch | A 24 bpp candidate only; 16 bpp already costs 9-26 ms after D6.1 | Defer until after E1-E4; needs a 24 bpp session |
 | Controller | No new evidence of a defect | No change |
 
@@ -574,12 +574,13 @@ verifier.
 `jdlossls-8` and `jddiffct-8` objects left 19 undefined initialiser symbols; with placeholder definitions it
 gave 450,048 bytes (-111,104) on the pre-1a layout. Validation follows.
 
-### 6.1 E4 validation: an 8-bit-only libjpeg-turbo link (2026-12-13, experimental, not adopted)
+### 6.1 E4: an 8-bit-only libjpeg-turbo link (2026-12-13, validated, adopted)
 
 Question: can the 12-bit, 16-bit and lossless parts of the vendored libjpeg-turbo 3.2.1 be left out of the
 `turbo` and `turbo-mmx` links without a less capable decoder, without changing vendored sources, and without
-changing any supported decode? Retaining the production build was an accepted outcome. All work ran on a
-scratch copy of the tree; nothing below is in the repository's build.
+changing any supported decode? Retaining the production build was an accepted outcome. The validation below ran
+on a scratch copy of the tree with an experimental build switch; the adopted form (end of this section) has no
+switch, and its `turbo-mmx` executable is byte-identical to the validated candidate except for the PE time stamp.
 
 **Upstream alternatives, in the order required [code, upstream 3.2.1 archive, hashes as `PROVENANCE`].**
 
@@ -736,6 +737,62 @@ is a link error or a closed decode error, with no vendored change and identical 
 link remains a sound choice if the reviewer weighs the coupling to 19 upstream-internal names, or the unproven
 physical gain, above the footprint: through Splitweb the omitted code is unreachable either way.
 
+**Adoption (2026-12-13, D-166, accepted).** Implemented as reviewed, without extension:
+- `third_party/codecs.mk` lists only the 8-bit lossy modules for `turbo` and `turbo-mmx` and adds
+  `libsplitweb/src/sw_jprec.c`; no build switch or configuration option; `ijg` unchanged. The unit includes
+  `jpegint.h`, so every definition is checked against upstream's prototype; each body is
+  `ERREXIT(cinfo, JERR_NOT_COMPILED)` and writes nothing to the decompressor.
+- Permanent host tests, `test_jpeg_precision` in `libsplitweb/tests/test_codec.c`, in every configuration and,
+  in `turbo-mmx`, in both SIMD modes: 14 synthetic frames (an 8-bit baseline control; 12-bit SOF1 and SOF0 in
+  colour, grey, merged, quantized and raw output; 12-bit, 16-bit, 8-bit and 2-bit lossless, and lossless with
+  baseline-looking scan parameters) through the structure walk (all 13 unsupported refused), the adapter (all
+  refused, workspace 0) and direct libjpeg calls (all refused at `jpeg_start_decompress` with
+  `JERR_NOT_COMPILED` in libjpeg-turbo builds, before any output in `ijg`; pools released); each of the 19
+  initialisers called directly (fails with `JERR_NOT_COMPILED`, never returns, installs no module, nothing
+  left); 39 rounds on one workspace (26 refused frames, 13 decodes of a valid fixture with its recorded
+  output hash). The existing recorded hashes (25 fixtures × 4 formats × 3 readings, both SIMD modes) show identical
+  supported output. Negative controls: a definition that returns silently and one that raises another error
+  each fail the suite; the old production link map fails the release check.
+- Release link-map check: `mkpkg.py` requires `sw_jprec.obj` and no 12-bit, 16-bit or lossless module in a
+  libjpeg-turbo build (D-166), and rejects the pre-adoption map.
+- Upstream maintenance contract: `third_party/libjpeg-turbo/PROVENANCE` lists the revalidation every
+  libjpeg-turbo update requires (signatures and calling convention, initialisation contracts, dispatch and
+  reachability with the exact undefined-symbol list, supported-input equivalence, rejection and cleanup,
+  build and executable checks); `CONTRIBUTING.md` points to it.
+
+Distinction kept: the protocol-level guarantee is the structure walk of PROTOCOL.md §4.6.1, which admits only
+SOF0, P=8 and baseline scan parameters and stops a strict session before any decode. The adapter's own checks
+are narrower in purpose (geometry, precision 8, Huffman sequential, baseline scan parameters): with the walk
+deliberately bypassed it still decodes five 8-bit lossy streams outside the profile (SOF1 at P8, Pq=1, DRI,
+DNL, data after EOI). That is pre-existing, unchanged by E4, and not an adapter-level guarantee; no change.
+
+**Final build validation [host].**
+
+| Configuration | Library suite (gcc / sanitizer / OpenWatcom Linux) | `make check` (client) | File B | `SizeOfImage` B |
+|---|---|---|---:|---:|
+| `turbo-mmx` | 265,448 / 265,448 / 265,341 | ok: 54/54 sites, 11/11 jump tables, imports unchanged, MMX original-only | 454,144 (was 564,736) | 630,784 (was 741,376) |
+| `turbo` | 264,806 / 264,806 / 264,690 | ok: 54/54, 11/11 | 500,224 (was 611,840) | 675,840 (was 786,432) |
+| `ijg` | 264,704 / 264,704 / 264,594 | ok: 54/54, 10/10 | 415,744 (unchanged sources) | 589,824 |
+
+Also: `make watcom` (Win32 library tests and the 16-bit library compile), `make differential` (12,864 inputs
+against the Python reference, 0 mismatches, both modes), `make memdiag` (no JPEG code; unchanged), `reuse lint`
+clean, `make -C third_party verify`. No instruction-verifier change or exclusion.
+
+**Final physical checks [hw, P233, 1024×768×16].** The `turbo-mmx` production executable equals the validated
+candidate except for the two time-stamp bytes, so the E4 campaign above stands for it. The standalone `turbo`
+executable, a different layout, ran five jobs: start-up commit 2,216 KiB (test mode); a 12-bit stream and an
+8-bit lossless stream each stopped with problem 152, 0 decodes, heap and GDI 0; two client decode jobs (e3jb,
+e3jc) with 14 of 14 CRCs equal to production and to the host decoder, `RESULT: ok`. One of these was first
+flagged by the campaign script, which expects MMX in `auto` mode; the job itself was clean, and the second page
+ran with `JpegMmx=0`.
+
+**Footprint of the adopted build.** File and mapped image -110,592 B (`turbo-mmx`; `turbo` -111,616 B file,
+-110,592 B image). Commit as Windows 98's `VirtualQuery` reports it, test mode, at start: `turbo-mmx` 2,172 KiB
+(was 2,280); after decoding a page -108 KiB. Estimated ordinary-session commit at start, `turbo-mmx`:
+2,044 KiB (2,152 before; the test-mode blocks of 128 KiB subtracted, as for 1a; derived, not measured
+separately). Physical-memory residency: not measured; no equivalent physical saving is claimed. Start-up
+time: no claim (the earlier first-image setup difference was confounded by job order).
+
 ## 7. Software stretching
 
 D6.1 measured 0.234-0.434 us per destination pixel for GDI against 0.17-0.23 for transient strips
@@ -763,14 +820,14 @@ can be reused there.
 | 1 | E2 on-demand diagnostic workspace | **accepted** (`2158e34`); verifier corrected (`c759ddd`, `42f9286`) | -252 KiB commit, -258 KB image; physical not shown | done |
 | 1a | E2 follow-up: test-mode, log and remaining D6.1 statics on use | **accepted** (`9689b8e`) | -159,744 B image; ordinary-session commit 2,308 → 2,152 KiB [hw, exact subtraction] | review; 8 bpp `dibcheck` at the next 8 bpp session |
 | 2 | E1 skip confirmatory `recv` (B) / with a recovery probe (C) | **accepted: existing loop retained** (D-165, `c9c399b`, `e6416f2`) | measured 11.6 ms per 259 KB (≈3 % of load handler time), no end-to-end gain | review; repeat with `netrx short` on 486/Win95 in D8 if wanted |
-| 3 | E4 drop 12/16-bit and lossless objects | **validated as an experiment, not adopted** (D-166, §6.1) | -110,592 B file and image; -108 KiB `VirtualQuery` commit; physical not shown | review: adopt (unconditional in `turbo`/`turbo-mmx`, host refusal test, provenance wording) or keep the production link |
+| 3 | E4 drop 12/16-bit and lossless objects | **accepted, adopted** in `turbo`/`turbo-mmx` (D-166, §6.1) | -110,592 B file and image; -108 KiB `VirtualQuery` commit; physical not shown | revalidate `sw_jprec.c` on any libjpeg-turbo update (`PROVENANCE`) |
 | 4 | Separate production and diagnostic builds | feasibility measured (F1, F2); single executable kept (accepted) | after 1a mainly file size (F2 -72 KB file) and about 50 KB of code that never runs | revisit at release packaging (E) only if distribution size or measured cost justifies it |
 | 5 | Software stretch (24 bpp) | reconsider after 1-3 | about 124 ms per large stretched repaint | operator 24 bpp session |
 | 6 | E3 codec thresholds | **closed: keep `k=2`/PAL8 `k=4`** | none | none |
 | 7 | Cache-aware fit | deferred to D8 | none shown (522 simulated visits, host only, 7 pages) | D8 re-check |
 | 8 | E6 RAW mixes | optional, low priority | evidence only | none |
 
-Recommended sequence: review E4; the build split only at
+Recommended sequence: the build split only at
 release packaging, if distribution size calls for it; then decide the stretch candidate. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
 cache-aware fit, any memory-controller change.
 

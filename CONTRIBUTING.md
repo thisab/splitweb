@@ -91,6 +91,9 @@ private or machine-specific details (paths, user names, addresses, host names).
 Vendored upstream files stay byte-identical. They are recorded in `third_party/*/PROVENANCE`
 and `UPSTREAM.sha256`, and annotated in `REUSE.toml` instead of being edited. Local files
 derived from them are listed in `CONFIG.sha256`. `make -C third_party verify` checks both.
+Updating a vendored component repeats this review for the new version; a component's
+`PROVENANCE` lists any further checks it needs (libjpeg-turbo: the revalidation of
+`libsplitweb/src/sw_jprec.c`, D-166).
 
 ## 4. Machine-readable licensing
 

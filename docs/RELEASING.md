@@ -69,8 +69,9 @@ never publishes anything. The steps:
    executable.
 2. `release/mkpkg.py`: reads the third-party components from the link map (the Open Watcom
    runtime, zlib, the JPEG decoder actually linked, the MMX objects, `sw_pal8_inverse.obj`).
-   It stops if they disagree with `JPEG`, or if the map names a library that was not
-   reviewed (section 3). It assembles the files from the tracked and vendored sources.
+   It stops if they disagree with `JPEG`, if a libjpeg-turbo build does not show the
+   8-bit-only link (`sw_jprec.obj` present, no 12-bit, 16-bit or lossless module; D-166),
+   or if the map names a library that was not reviewed (section 3). It assembles the files from the tracked and vendored sources.
    `OWPL.TXT` must be the pinned toolchain's `license.txt` (its SHA-256 is checked).
 3. `tests/check_package.py --selftest`: checks every required file and its content against
    its source, CRLF line endings, `SHA256SUMS.TXT`, `BUILD.TXT` against the executable, the

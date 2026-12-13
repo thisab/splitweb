@@ -961,12 +961,16 @@ corrected: switch tables placed before their jump, and the sweep entering a modu
 A production/diagnostic build split was measured for feasibility only; one executable is kept (E2
 and the corrections accepted). 1a (D-164): the script engine's storage, the log buffer
 and the remaining D6.1 sources are committed on use, so the image falls to 741,376 bytes and an
-ordinary session commits 2,152 KiB at start instead of 2,308 on the P233 (1a accepted). E1, pending
-review (D-165): ending a receive slice after a short read instead of a confirmatory `recv` was measured
+ordinary session commits 2,152 KiB at start instead of 2,308 on the P233 (1a accepted). E1, accepted
+(D-165): ending a receive slice after a short read instead of a confirmatory `recv` was measured
 on the P233 (6 paired jobs, CRCs and bytes equal, no stall): it saves 11.6 ms per 259 KB page (about
 3 % of the load's handler time) with no measurable end-to-end gain, so the existing loop is kept; the
-slice is now a host-tested portable function and the variant stays a test-script experiment. E4 is a
-candidate.
+slice is now a host-tested portable function and the variant stays a test-script experiment. E4,
+accepted (D-166): `turbo` and `turbo-mmx` no longer link libjpeg-turbo's 12-bit, 16-bit and lossless
+modules; a project-owned unit makes the 19 initialisers the dispatcher still names fail with
+`JERR_NOT_COMPILED`, and the vendored sources are unchanged. Output and rejections are unchanged; the
+executable and its image are 110,592 bytes smaller (image 741,376 → 630,784) and the process commits
+108 KiB less as Windows 98 counts it (physical residency not measured).
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:
 `docs/d/D-READINESS.md` §6 (summary: responsiveness, speed and low memory first; 486DX/x87
