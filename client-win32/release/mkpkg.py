@@ -78,6 +78,11 @@ def map_components(map_path):
         "ijg9f": IJG9F_OBJS <= objs,
         "mmx": MMX_OBJS <= objs,
         "pal8inv": "sw_pal8_inverse.obj" in objs,
+        # the 8-bit-only libjpeg-turbo link (D-166): the compatibility unit, and any 12-bit,
+        # 16-bit or lossless module that must not be linked with it
+        "jprec": "sw_jprec.obj" in objs,
+        "wide": sorted(o for o in objs if re.search(r"-1[26]\.obj$", o)
+                       or o in ("jdlossls-8.obj", "jddiffct-8.obj")),
     }
     comp["libs"] = sorted(libs)
     return comp
@@ -89,6 +94,9 @@ def check_config(comp, jpeg):
     got = (comp["turbo"], comp["ijg9f"], comp["mmx"])
     if got != want:
         die("link map does not match JPEG=%s (turbo, ijg9f, mmx = %s)" % (jpeg, got))
+    if comp["jprec"] != comp["turbo"] or comp["wide"]:
+        die("link map does not show the 8-bit-only libjpeg-turbo link (D-166): sw_jprec %s, "
+            "12/16-bit or lossless modules %s" % (comp["jprec"], comp["wide"]))
     if not comp["owrt"]:
         die("link map shows no Open Watcom runtime (clib3r.lib); notices would be wrong")
     unexpected = [l for l in comp["libs"] if l not in ("clib3r.lib", "kernel32.lib", "user32.lib",

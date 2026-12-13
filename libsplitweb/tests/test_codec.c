@@ -1,5 +1,8 @@
 /* Codec adapter tests (C2d, D-133): decoding, fragmentation, failures,
- * workspace accounting, allocation failure, cleanup and repetition. */
+ * workspace accounting, allocation failure, cleanup and repetition; the refusal of
+ * 12-bit, 16-bit and lossless JPEG input, past every check (D-166). */
+#include <setjmp.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +12,8 @@
 #include "sha256.h"
 #include "sw_codec.h"
 #include "sw_pal8_inverse.h"
+#include "jpeglib.h"
+#include "jerror.h"
 
 static codec_check_fn chk;
 #define CHECK(cond, what) chk((cond) ? 1 : 0, (what), __LINE__)
@@ -858,6 +863,457 @@ static void test_jpeg_repetition(void)
     CHECK(m.peak == peak && ta.live == 0 && ta.errors == 0, "JPEG repetition: the peak stays");
 }
 
+/* ------------------------------------- 8-bit-only libjpeg-turbo link (D7 E4, D-166) */
+
+/* Synthetic frames written byte by byte: one quantization table of ones, one-code Huffman
+ * tables (symbol 0: every coefficient, or every lossless difference, is zero), 16 x 16. */
+typedef struct jsyn {
+    sw_u8 b[256];
+    unsigned n;
+} jsyn;
+
+static void js_put(jsyn *j, unsigned v)
+{
+    if (j->n < sizeof(j->b))
+        j->b[j->n++] = (sw_u8)v;
+}
+
+static void js_dht(jsyn *j, unsigned tc)
+{
+    unsigned i;
+    js_put(j, 0xFF); js_put(j, 0xC4); js_put(j, 0); js_put(j, 20); js_put(j, tc << 4);
+    js_put(j, 1);
+    for (i = 1; i < 16; i++)
+        js_put(j, 0);
+    js_put(j, 0);
+}
+
+/* sof: the frame marker; p: precision; nc 1 (grey), 3 (4:2:0) or 4 (three 1x1 components:
+ * written as nc 3); ss, se: the scan's Ss and Se (lossless: predictor 1, Se 0). */
+static void js_make(jsyn *j, unsigned sof, unsigned p, unsigned nc, unsigned ss, unsigned se,
+                    int lossless)
+{
+    static const sw_u8 samp420[3] = { 0x22, 0x11, 0x11 };
+    unsigned i, nbits, comps = nc == 4 ? 3 : nc;
+    j->n = 0;
+    js_put(j, 0xFF); js_put(j, 0xD8);
+    js_put(j, 0xFF); js_put(j, 0xDB); js_put(j, 0); js_put(j, 67); js_put(j, 0);
+    for (i = 0; i < 64; i++)
+        js_put(j, 1);
+    js_dht(j, 0);
+    js_dht(j, 1);
+    js_put(j, 0xFF); js_put(j, sof); js_put(j, 0); js_put(j, 8 + 3 * comps); js_put(j, p);
+    js_put(j, 0); js_put(j, 16); js_put(j, 0); js_put(j, 16); js_put(j, comps);
+    for (i = 0; i < comps; i++) {
+        js_put(j, i + 1);
+        js_put(j, nc == 3 ? samp420[i] : 0x11);
+        js_put(j, 0);
+    }
+    js_put(j, 0xFF); js_put(j, 0xDA); js_put(j, 0); js_put(j, 6 + 2 * comps); js_put(j, comps);
+    for (i = 0; i < comps; i++) {
+        js_put(j, i + 1);
+        js_put(j, 0);
+    }
+    js_put(j, ss); js_put(j, se); js_put(j, 0);
+    /* one '0' bit per DC and per AC block (lossy) or per sample (lossless), padded with 1s */
+    nbits = lossless ? 256 * comps : nc == 3 ? 2 * 6 : nc == 1 ? 2 * 4 : 2 * 12;
+    for (i = 0; i < nbits / 8; i++)
+        js_put(j, 0);
+    if (nbits % 8)
+        js_put(j, (1U << (8 - nbits % 8)) - 1);
+    js_put(j, 0xFF); js_put(j, 0xD9);
+}
+
+typedef struct jsyncase {
+    const char *name;
+    unsigned sof, p, nc, ss, se;
+    int lossless;
+    int cs;                   /* out_color_space for the direct calls: -1 = jpeg_color_space */
+    int merged, quant, raw;   /* direct calls: merged upsampling, colour quantization, raw data */
+} jsyncase;
+
+/* The first is the 8-bit baseline control; the rest are unsupported. */
+static const jsyncase jsyn_cases[] = {
+    { "baseline 8-bit 4:2:0",      0xC0, 8, 3, 0, 63, 0, JCS_RGB, 0, 0, 0 },
+    { "12-bit SOF1 4:2:0",         0xC1, 12, 3, 0, 63, 0, JCS_RGB, 0, 0, 0 },
+    { "12-bit SOF1, merged",       0xC1, 12, 3, 0, 63, 0, JCS_RGB, 1, 0, 0 },
+    { "12-bit SOF1, quantized",    0xC1, 12, 3, 0, 63, 0, JCS_RGB, 0, 1, 0 },
+    { "12-bit SOF1, raw data",     0xC1, 12, 3, 0, 63, 0, -1, 0, 0, 1 },
+    { "12-bit SOF1 grey",          0xC1, 12, 1, 0, 63, 0, JCS_GRAYSCALE, 0, 0, 0 },
+    { "12-bit SOF0",               0xC0, 12, 3, 0, 63, 0, JCS_RGB, 0, 0, 0 },
+    { "12-bit lossless grey",      0xC3, 12, 1, 1, 0, 1, -1, 0, 0, 0 },
+    { "16-bit lossless grey",      0xC3, 16, 1, 1, 0, 1, -1, 0, 0, 0 },
+    { "16-bit lossless 3 comp.",   0xC3, 16, 4, 1, 0, 1, -1, 0, 0, 0 },
+    { "8-bit lossless grey",       0xC3, 8, 1, 1, 0, 1, -1, 0, 0, 0 },
+    { "8-bit lossless 3 comp.",    0xC3, 8, 4, 1, 0, 1, -1, 0, 0, 0 },
+    { "8-bit lossless, Ss 0 Se 63", 0xC3, 8, 3, 0, 63, 1, -1, 0, 0, 0 },
+    { "2-bit lossless grey",       0xC3, 2, 1, 1, 0, 1, -1, 0, 0, 0 }
+};
+#define JSYN_N (sizeof(jsyn_cases) / sizeof(jsyn_cases[0]))
+
+static void js_count(void *user, sw_u16 what, sw_u32 a, sw_u32 b, sw_u32 c, sw_u32 d)
+{
+    (void)what; (void)a; (void)b; (void)c; (void)d;
+    ++*(unsigned *)user;
+}
+
+/* A direct libjpeg decoder past the adapter's checks. As in the adapter (sw_jpeg.c),
+ * everything that must survive a longjmp is in *x, and the only setjmp is in a function of
+ * its own (jx_guard), whose frame stays active while jx_body runs. */
+typedef struct jx {
+    struct jpeg_decompress_struct ci;
+    struct jpeg_error_mgr err;
+    struct jpeg_source_mgr src;
+    jmp_buf jb;
+    const jsyncase *k;
+    const jsyn *s;
+    int phase;                /* 1 read_header, 2 start_decompress, 3 read_scanlines, 4 done */
+    int code;
+    sw_u8 rowbuf[16 * 3 + 16];
+    JSAMPROW rp;
+    unsigned long sum;        /* of the output samples */
+} jx;
+
+/* client_data is the workspace (sw_jmem.c), so the probe is found from its error manager. */
+#define JX_OF(e) ((jx *)(void *)((char *)(e) - offsetof(jx, err)))
+
+static void jx_exit(j_common_ptr ci)
+{
+    jx *x = JX_OF(ci->err);
+    x->code = ci->err->msg_code;
+    longjmp(x->jb, 1);
+}
+
+static void jx_emit(j_common_ptr ci, int level)
+{
+    if (level < 0)
+        jx_exit(ci);
+}
+
+static void jx_out(j_common_ptr ci) { (void)ci; }
+static void jx_fmt(j_common_ptr ci, char *b) { (void)ci; b[0] = 0; }
+static void jx_reset(j_common_ptr ci) { ci->err->msg_code = 0; }
+static void jx_init(j_decompress_ptr ci) { (void)ci; }
+static void jx_term(j_decompress_ptr ci) { (void)ci; }
+static boolean jx_fill(j_decompress_ptr ci)
+{
+    ERREXIT(ci, JERR_INPUT_EOF);
+    return FALSE;
+}
+static void jx_skip(j_decompress_ptr ci, long n)
+{
+    if (n > 0 && (unsigned long)n <= (unsigned long)ci->src->bytes_in_buffer) {
+        ci->src->next_input_byte += n;
+        ci->src->bytes_in_buffer -= (size_t)n;
+    } else if (n > 0) {
+        ERREXIT(ci, JERR_INPUT_EOF);
+    }
+}
+
+static void jx_setup(jx *x)
+{
+    memset(&x->err, 0, sizeof(x->err));
+    x->err.error_exit = jx_exit;
+    x->err.emit_message = jx_emit;
+    x->err.output_message = jx_out;
+    x->err.format_message = jx_fmt;
+    x->err.reset_error_mgr = jx_reset;
+    x->ci.err = &x->err;
+    x->src.init_source = jx_init;
+    x->src.fill_input_buffer = jx_fill;
+    x->src.skip_input_data = jx_skip;
+    x->src.resync_to_restart = jpeg_resync_to_restart;
+    x->src.term_source = jx_term;
+}
+
+static void jx_body(jx *x, sw_ws *ws)
+{
+    x->phase = 0;
+    x->ci.client_data = (void *)ws;   /* kept by jpeg_create_decompress, read by sw_jmem.c */
+    jpeg_create_decompress(&x->ci);
+    x->ci.src = &x->src;
+    x->src.next_input_byte = x->s->b;
+    x->src.bytes_in_buffer = x->s->n;
+    x->phase = 1;
+    jpeg_read_header(&x->ci, TRUE);
+    x->ci.out_color_space = x->k->cs >= 0 ? (J_COLOR_SPACE)x->k->cs : x->ci.jpeg_color_space;
+    x->ci.do_fancy_upsampling = x->k->merged ? FALSE : TRUE;
+    x->ci.quantize_colors = x->k->quant ? TRUE : FALSE;
+    x->ci.raw_data_out = x->k->raw ? TRUE : FALSE;
+    x->phase = 2;
+    jpeg_start_decompress(&x->ci);
+    x->phase = 3;
+    if (!x->k->raw) {
+        if ((unsigned long)x->ci.output_width * (unsigned long)x->ci.output_components > 16 * 3)
+            ERREXIT(&x->ci, JERR_WIDTH_OVERFLOW);
+        while (x->ci.output_scanline < x->ci.output_height) {
+            unsigned i;
+            x->rp = (JSAMPROW)x->rowbuf;
+            if (jpeg_read_scanlines(&x->ci, &x->rp, 1) != 1)
+                return;
+            for (i = 0; i < x->ci.output_width * (unsigned)x->ci.output_components; i++)
+                x->sum += x->rowbuf[i];
+        }
+        jpeg_finish_decompress(&x->ci);
+    }
+    x->phase = 4;
+}
+
+static int jx_guard(jx *x, sw_ws *ws)
+{
+    if (setjmp(x->jb))
+        return 0;
+    jx_body(x, ws);
+    return 1;
+}
+
+/* Direct call of a precision initialiser past jdmaster.c (for the 8-bit-only link). */
+#ifdef SW_JPEG_TURBO
+typedef void (*jinit_fn)(j_decompress_ptr);
+typedef void (*jinit_b_fn)(j_decompress_ptr, boolean);
+/* The 19 initialisers of libsplitweb/src/sw_jprec.c, with upstream's signatures
+ * (libjpeg-turbo 3.2.1 src/jpegint.h). */
+extern void j12init_inverse_dct(j_decompress_ptr);
+extern void j12init_upsampler(j_decompress_ptr);
+extern void j12init_color_deconverter(j_decompress_ptr);
+extern void j12init_1pass_quantizer(j_decompress_ptr);
+extern void j12init_2pass_quantizer(j_decompress_ptr);
+extern void j12init_merged_upsampler(j_decompress_ptr);
+extern void j12init_lossless_decompressor(j_decompress_ptr);
+extern void j16init_upsampler(j_decompress_ptr);
+extern void j16init_color_deconverter(j_decompress_ptr);
+extern void j16init_lossless_decompressor(j_decompress_ptr);
+extern void jinit_lossless_decompressor(j_decompress_ptr);
+extern void j12init_d_main_controller(j_decompress_ptr, boolean);
+extern void j12init_d_coef_controller(j_decompress_ptr, boolean);
+extern void j12init_d_post_controller(j_decompress_ptr, boolean);
+extern void j12init_d_diff_controller(j_decompress_ptr, boolean);
+extern void j16init_d_main_controller(j_decompress_ptr, boolean);
+extern void j16init_d_post_controller(j_decompress_ptr, boolean);
+extern void j16init_d_diff_controller(j_decompress_ptr, boolean);
+extern void jinit_d_diff_controller(j_decompress_ptr, boolean);
+
+static const jinit_fn jinit1[11] = {
+    j12init_inverse_dct, j12init_upsampler, j12init_color_deconverter, j12init_1pass_quantizer,
+    j12init_2pass_quantizer, j12init_merged_upsampler, j12init_lossless_decompressor,
+    j16init_upsampler, j16init_color_deconverter, j16init_lossless_decompressor,
+    jinit_lossless_decompressor
+};
+static const jinit_b_fn jinit2[8] = {
+    j12init_d_main_controller, j12init_d_coef_controller, j12init_d_post_controller,
+    j12init_d_diff_controller, j16init_d_main_controller, j16init_d_post_controller,
+    j16init_d_diff_controller, jinit_d_diff_controller
+};
+
+static void jx_call_body(jx *x, sw_ws *ws, unsigned i, boolean b)
+{
+    x->ci.client_data = (void *)ws;
+    jpeg_create_decompress(&x->ci);
+    x->sum = (unsigned long)x->ci.global_state;   /* the state after creation */
+    x->phase = 2;
+    if (i < 11)
+        jinit1[i](&x->ci);
+    else
+        jinit2[i - 11](&x->ci, b);
+    x->phase = 4;             /* returned: never, for a definition that fails closed */
+}
+
+static int jx_call_guard(jx *x, sw_ws *ws, unsigned i, boolean b)
+{
+    if (setjmp(x->jb))
+        return 0;
+    jx_call_body(x, ws, i, b);
+    return 1;
+}
+#endif
+
+static void jprec_ws(sw_testalloc *ta, sw_allocator *base, sw_mem *m, sw_ws *ws)
+{
+    sw_testalloc_init(ta, base);
+    sw_mem_init(m, base, 0, 1, 0);
+    sw_ws_init(ws, m);
+}
+
+/* Supported 8-bit baseline input decodes; 12-bit, 16-bit and lossless input is refused by
+ * the structure walk (protocol level), by the adapter (sw_image_decode) and, in the
+ * libjpeg-turbo builds, by the decoder itself when a caller goes past both: every precision
+ * initialiser the link leaves out fails with JERR_NOT_COMPILED, returns nothing, writes no
+ * module into the decompressor, and the pools are released. Repeated refusals leave a
+ * valid decode on the same workspace exact. */
+static void test_jpeg_precision(void)
+{
+    const jpeg_case *fix = jfind("j420_q50_64x48");
+    unsigned i, round;
+    jsyn s;
+    CHECK(fix != 0, "precision: fixture exists");
+    for (i = 0; i < JSYN_N; i++) {
+        const jsyncase *k = &jsyn_cases[i];
+        reader rr;
+        unsigned problems = 0;
+        sw_jpeg_info info;
+        jrun r;
+        jpeg_case jc;
+        int st;
+        js_make(&s, k->sof, k->p, k->nc, k->ss, k->se, k->lossless);
+        rr.p = s.b;
+        rr.n = s.n;
+        rr.mode = RD_WHOLE;
+        rr.seed = 1;
+        sw_jpeg_structure(rd, &rr, s.n, 16, 16, js_count, &problems, &info);
+        memset(&jc, 0, sizeof(jc));
+        jc.name = k->name;
+        jc.width = jc.height = 16;
+        jc.data = s.b;
+        jc.size = s.n;
+        jc.ref = -1;
+        st = jrun_case(&r, &jc, SW_PF_RGB888, RD_RANDOM, 0, 0, 0, 0, 16, 16);
+        if (st != (i == 0 ? SW_DEC_OK : SW_DEC_FAILED) || (i == 0) != (problems == 0))
+            printf("  %s: walk problems %u, adapter status %d reason %d detail %d\n", k->name,
+                   problems, st, r.res.reason, r.res.detail);
+        if (i == 0) {
+            unsigned y, x, odd = 0;
+            CHECK(problems == 0, "precision: the 8-bit baseline control passes the structure walk");
+            CHECK(st == SW_DEC_OK, "precision: the 8-bit baseline control decodes");
+            for (y = 0; st == SW_DEC_OK && y < 16; y++)
+                for (x = 0; x < 48; x++)
+                    odd += row(&r.d, (sw_u16)y)[x] != 128;
+            CHECK(st == SW_DEC_OK && odd == 0, "precision: the control decodes to mid-grey");
+        } else {
+            CHECK(problems > 0, "precision: unsupported frame refused by the structure walk");
+            CHECK(st == SW_DEC_FAILED && (r.res.reason == SW_DR_JPEG_ERROR || r.res.reason == SW_DR_GEOMETRY),
+                  "precision: unsupported frame refused by the adapter");
+        }
+        CHECK(guards_ok(&r.d) && clean(&r), "precision: adapter leaves nothing behind");
+        free(r.d.buf);
+    }
+
+    /* Direct libjpeg calls past the walk and the adapter's checks. */
+    for (i = 0; i < JSYN_N; i++) {
+        const jsyncase *k = &jsyn_cases[i];
+        sw_testalloc ta;
+        sw_allocator base;
+        sw_mem m;
+        sw_ws ws;
+        jx *x = (jx *)calloc(1, sizeof(jx));
+        int done;
+        CHECK(x != 0, "precision: probe allocated");
+        if (!x)
+            return;
+        js_make(&s, k->sof, k->p, k->nc, k->ss, k->se, k->lossless);
+        jprec_ws(&ta, &base, &m, &ws);
+        jx_setup(x);
+        x->k = k;
+        x->s = &s;
+        done = jx_guard(x, &ws);
+        if (i == 0) {
+            CHECK(done && x->phase == 4 && x->sum == 16UL * 16 * 3 * 128,
+                  "precision: direct control decode completes, mid-grey");
+        } else {
+#ifdef SW_JPEG_TURBO
+            CHECK(!done && x->phase == 2 && x->code == JERR_NOT_COMPILED,
+                  "precision: direct decode refused at jpeg_start_decompress with JERR_NOT_COMPILED");
+            if (done || x->phase != 2 || x->code != JERR_NOT_COMPILED)
+                printf("  %s: direct decode done %d phase %d code %d\n", k->name, done, x->phase,
+                       x->code);
+#else
+            CHECK(!done && x->phase <= 2 && x->code != 0,
+                  "precision: direct decode refused before any output (IJG 9f)");
+#endif
+        }
+        jpeg_destroy_decompress(&x->ci);
+        CHECK(m.live == 0 && m.blocks == 0 && ta.live == 0 && ta.errors == 0,
+              "precision: direct decode releases every pool");
+        free(x);
+    }
+
+#ifdef SW_JPEG_TURBO
+    /* Each omitted initialiser, called directly on a fresh decompressor. */
+    for (i = 0; i < 19; i++) {
+        sw_testalloc ta;
+        sw_allocator base;
+        sw_mem m;
+        sw_ws ws;
+        jx *x = (jx *)calloc(1, sizeof(jx));
+        int done, untouched;
+        CHECK(x != 0, "precision: probe allocated");
+        if (!x)
+            return;
+        jprec_ws(&ta, &base, &m, &ws);
+        jx_setup(x);
+        done = jx_call_guard(x, &ws, i, (boolean)(i & 1));
+        untouched = x->ci.main == 0 && x->ci.coef == 0 && x->ci.post == 0 && x->ci.idct == 0
+                    && x->ci.upsample == 0 && x->ci.cconvert == 0 && x->ci.cquantize == 0
+                    && x->ci.entropy == 0 && (unsigned long)x->ci.global_state == x->sum;
+        CHECK(!done && x->phase == 2 && x->code == JERR_NOT_COMPILED,
+              "precision: every omitted initialiser fails with JERR_NOT_COMPILED, never returns");
+        CHECK(untouched, "precision: an omitted initialiser installs no module");
+        if (done || x->code != JERR_NOT_COMPILED || !untouched)
+            printf("  initialiser %u: returned %d code %d untouched %d\n", i, done, x->code,
+                   untouched);
+        jpeg_destroy_decompress(&x->ci);
+        CHECK(m.live == 0 && ta.live == 0 && ta.errors == 0,
+              "precision: nothing left after an omitted initialiser");
+        free(x);
+    }
+#endif
+
+    /* Repeated refusals, then a valid decode on the same workspace: the recorded output. */
+    if (fix) {
+        sw_testalloc ta;
+        sw_allocator base;
+        sw_mem m;
+        unsigned wrong = 0;
+        sw_testalloc_init(&ta, &base);
+        sw_mem_init(&m, &base, 0, 1, 0);
+        for (round = 0; round < 3 * (JSYN_N - 1); round++) {
+            const jsyncase *k = &jsyn_cases[1 + round % (JSYN_N - 1)];
+            sw_decode_req q;
+            sw_decode_result res;
+            sw_image_info in;
+            codec_case cc;
+            reader rr;
+            dest d;
+            int bad = round % 3 != 2, st;
+            if (bad)
+                js_make(&s, k->sof, k->p, k->nc, k->ss, k->se, k->lossless);
+            memset(&cc, 0, sizeof(cc));
+            cc.width = bad ? 16 : fix->width;
+            cc.height = bad ? 16 : fix->height;
+            cc.format = SW_PF_RGB888;
+            cc.size = bad ? s.n : fix->size;
+            info_of(&cc, &in, SW_CODEC_JPEG);
+            if (!dest_open(&d, in.stride, in.height, 1))
+                return;
+            rr.p = bad ? s.b : fix->data;
+            rr.n = bad ? s.n : (sw_u32)fix->size;
+            rr.mode = RD_RANDOM;
+            rr.seed = round;
+            memset(&q, 0, sizeof(q));
+            q.info = &in;
+            q.read = rd;
+            q.read_user = &rr;
+            q.row = row;
+            q.row_user = &d;
+            q.ws = &m;
+            q.simd = jsimd;
+            st = sw_image_decode(&q, &res);
+            if (st != (bad ? SW_DEC_FAILED : SW_DEC_OK) || m.live || m.blocks || !guards_ok(&d))
+                wrong++;
+            if (!bad && st == SW_DEC_OK) {
+                char hex[65];
+                int listed;
+                const char *want = expected_hash(fix, &listed);
+                rgb_hash(&d, fix->width, fix->height, hex);
+                if (listed != 1 || !want || strcmp(want, hex) != 0)
+                    wrong++;
+            }
+            free(d.buf);
+        }
+        CHECK(!wrong, "precision: refusals then valid decodes, recorded output, workspace 0 each time");
+        CHECK(ta.live == 0 && ta.errors == 0, "precision: repetition leaves nothing behind");
+    }
+}
+
 /* ------------------------------------------------------- SIMD dispatch (D4) */
 
 #if defined(SW_JPEG_MMX) && defined(__WATCOMC__) && defined(__386__)
@@ -1567,6 +2023,7 @@ void test_codec(codec_check_fn check)
         test_jpeg_colour_rules();
         test_jpeg_memory(&jpoints);
         test_jpeg_repetition();
+        test_jpeg_precision();
         printf("codec JPEG: %u fixtures x 3 readings, 4 session formats; E_max %u; "
                "%lu injected failures; workspace peak %lu bytes\n", jpeg_ncases, emax, jpoints,
                (unsigned long)jpeak);
@@ -1578,6 +2035,7 @@ void test_codec(codec_check_fn check)
         test_jpeg_colour_rules();
         test_jpeg_memory(&jpoints);
         test_jpeg_repetition();
+        test_jpeg_precision();
         jsimd = SW_SIMD_AUTO;
         printf("codec JPEG, SIMD off: the same fixtures, hashes and checks; %lu injected "
                "failures; workspace peak %lu bytes\n", jpoints, (unsigned long)jpeak);

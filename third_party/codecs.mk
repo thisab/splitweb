@@ -25,14 +25,16 @@ else ifneq ($(filter $(JPEG),turbo turbo-mmx),)
 JPEG_DIR = $(TP)/libjpeg-turbo
 JPEG_INC = -I$(JPEG_DIR)/config -I$(JPEG_DIR)/src
 JPEG_INPUTS = $(wildcard $(JPEG_DIR)/config/*.h $(JPEG_DIR)/src/*.h $(JPEG_DIR)/src/*.c)
+# 8-bit lossy decoding only (D7 E4, D-166): the 12-bit and 16-bit wrappers and the 8-bit
+# lossless modules (jddiffct-8, jdlossls-8) stay vendored but are not linked; the 19 module
+# initialisers jdmaster.c still names are defined in libsplitweb/src/sw_jprec.c, each failing
+# with JERR_NOT_COMPILED. A libjpeg-turbo update must revalidate it (libjpeg-turbo/PROVENANCE).
 JPEG_COMMON = jcomapi jdapimin jdhuff jdinput jdlhuff jdmarker jdmaster jdphuff jmemmgr jpeg_nbits
-JPEG_8_12 = jdcoefct jddctmgr jdmerge jidctflt jidctfst jidctint jidctred jquant1 jquant2
-JPEG_8_12_16 = jdcolor jddiffct jdlossls jdmainct jdpostct jdsample jutils
+JPEG_8 = jdcoefct jddctmgr jdmerge jidctflt jidctfst jidctint jidctred jquant1 jquant2 \
+         jdcolor jdmainct jdpostct jdsample jutils
 JSRC = $(addprefix $(JPEG_DIR)/src/,$(addsuffix .c,$(JPEG_COMMON))) \
-       $(addprefix $(JPEG_DIR)/src/wrapper/,jdapistd-8.c \
-       $(addsuffix -8.c,$(JPEG_8_12) $(JPEG_8_12_16)) \
-       $(addsuffix -12.c,$(JPEG_8_12) $(JPEG_8_12_16)) \
-       $(addsuffix -16.c,$(JPEG_8_12_16)))
+       $(addprefix $(JPEG_DIR)/src/wrapper/,jdapistd-8.c $(addsuffix -8.c,$(JPEG_8))) \
+       $(TP)/../libsplitweb/src/sw_jprec.c
 JPEG_DEF = -DSW_JPEG_TURBO
 ifeq ($(JPEG),turbo-mmx)
 JPEG_DEF += -DSW_JPEG_MMX

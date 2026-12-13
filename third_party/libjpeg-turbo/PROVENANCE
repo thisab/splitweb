@@ -16,9 +16,37 @@ License       IJG for the libjpeg API code (README.ijg); Zlib for the SIMD sourc
 The files named in UPSTREAM.sha256 are byte-identical to files in the release archive.
 They include the libjpeg decompressor, the precision wrappers and their included C
 fragments, the required headers, and the unchanged upstream notices. The shared list
-in ../codecs.mk names the translation units. The 12-bit and 16-bit internal wrappers
-resolve direct references in the shared controllers. Splitweb's JPEG profile validation
-restricts the supported input to 8-bit baseline.
+in ../codecs.mk names the translation units. Splitweb's JPEG profile validation restricts
+the supported input to 8-bit baseline.
+
+8-bit-only link (D7 E4, D-166): JPEG=turbo and JPEG=turbo-mmx link the 8-bit lossy
+decoder only. The 12-bit and 16-bit wrappers (src/wrapper/*-12.c, *-16.c) and the 8-bit
+lossless modules (jddiffct-8.c, jdlossls-8.c) stay vendored and hashed, unchanged, but are
+not compiled. jdmaster.c still names 19 of their module initialisers; Splitweb's
+../../libsplitweb/src/sw_jprec.c (MIT, interface names only) defines each of them to raise
+JERR_NOT_COMPILED through the caller's error manager, so a 12-bit, 16-bit or lossless frame
+that reaches jpeg_start_decompress() is refused there. The release link-map check
+(client-win32/release/mkpkg.py) requires sw_jprec.obj and no such module.
+
+Updating libjpeg-turbo: a clean link does not show that sw_jprec.c still fits. The link
+fails if an initialiser is added or renamed, but not if a name stays and its contract
+changes. Any change of the vendored version therefore revalidates sw_jprec.c against the
+new release, as one review:
+  1. signatures and calling convention: every definition against src/jpegint.h (the unit
+     includes it, so the compiler checks the types), with the release's EXTERN/GLOBAL macros;
+  2. initialisation contracts: what master_selection() and its callers expect of each
+     initialiser, and that failing with ERREXIT before any allocation stays valid there;
+  3. dispatch and reachability: the 12-bit, 16-bit and lossless selection in jdmaster.c,
+     and that no 8-bit lossy path (including jdapistd-8.c and the SIMD dispatch) reaches a
+     replaced name; the list of undefined symbols after leaving the modules out must match
+     the 19 names exactly;
+  4. supported-input equivalence: the recorded JPEG hashes of libsplitweb's test suite, in
+     every configuration and SIMD mode, and a client decode campaign on hardware;
+  5. unsupported-input rejection and resource cleanup: test_jpeg_precision in
+     ../../libsplitweb/tests/test_codec.c (structure walk, adapter, direct calls of each
+     replaced initialiser, pools released, repeated failures then a valid decode);
+  6. build and executable checks: `make check` in client-win32 (486/387 instruction
+     verifier, Windows 95 imports, notices) and `make release` with check_package.
 
 SIMD subset (D4, used only by JPEG=turbo-mmx): the original-MMX i386 decoder routines
 (simd/i386/jdcolor-mmx.asm, jdsample-mmx.asm, jdmerge-mmx.asm, jidctint-mmx.asm,
