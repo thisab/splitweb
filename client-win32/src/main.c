@@ -395,6 +395,11 @@ void sww_layout(void)
 
 static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+    if (m >= WM_APP_SOCKET0 && m < WM_APP_NET_END) {
+        if (G.net)
+            net_event(m, w, l);
+        return 0;
+    }
     switch (m) {
     case WM_CREATE:
         G.frame = h;
@@ -504,11 +509,6 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     case WM_APP_REPORTS:
         doc_reports_flush();    /* what does not fit waits for FD_WRITE */
-        return 0;
-    case WM_APP_SOCKET:
-    case WM_APP_LOOKUP:
-        if (G.net)
-            net_event(m, w, l);
         return 0;
     case WM_TIMER:
         if (w == TIMER_NET) {

@@ -54,6 +54,14 @@
  *   rxstats LABEL     the receive counters since "perf reset": busy time,
  *                     recv calls (empty ones and their time), read sizes,
  *                     slices by what started them and by how they ended
+ *   netid gen|legacy  socket messages of the connection: gen (the default and
+ *                     the production rule: the attempt's message number and
+ *                     the handle) or legacy (the handle alone, the rule before
+ *                     D-171: negative control of the D8.2 test only)
+ *   netreuse MS URL   with a connection ready: wait at most MS ms, without
+ *                     dispatching, for an FD_CLOSE of its socket to be queued;
+ *                     close the connection; open the next one for URL in the
+ *                     same command; log both socket handles (D8.2)
  *   netrx confirm|short  the receive slice's read rule: confirm (the
  *                     default and the production rule) reads until a read
  *                     finds nothing; short also ends the slice after a read
@@ -2849,9 +2857,33 @@ static void run(char *line)
             fail("netrx: expected confirm or short");
         log_line("netrx: %s", G.rx_mode == RX_SHORT_STOP ? "short (a short read ends the slice)"
                  : "confirm (read until a read finds nothing)");
+    } else if (!lstrcmpA(cmd, "netid")) {
+        /* netid gen | legacy: which socket messages are the current connection's: gen (the
+           production rule, D-171) or legacy, the handle alone (the rule before D-171; negative
+           control of the D8.2 test only) */
+        if (!lstrcmpA(p, "gen"))
+            G.net_legacy_id = 0;
+        else if (!lstrcmpA(p, "legacy"))
+            G.net_legacy_id = 1;
+        else
+            fail("netid: expected gen or legacy");
+        log_line("netid: %s", G.net_legacy_id ? "legacy (test: socket messages matched by handle alone)"
+                 : "gen (message number of the attempt and handle)");
+    } else if (!lstrcmpA(cmd, "netreuse")) {
+        /* netreuse MS URL: see net_test_reuse; then waits like a request of URL */
+        long ms = num(&p);
+        char *u = word(&p);
+        if (ms <= 0 || ms > 30000 || !u) {
+            fail("netreuse: expected a time limit of 1 to 30000 ms and an address");
+        } else {
+            net_test_reuse(ms, u);
+            mark = G.net_events;   /* its own close is not awaited */
+        }
     } else if (!lstrcmpA(cmd, "netstats")) {
         log_line("netstats: sent %lu, received %lu bytes; %lu input calls, %lu yields to user input, longest input call %lu us; message-loop gap at most %lu us over %lu probes",
                  G.net_sent, G.net_recv, G.net_calls, G.net_yields, G.net_max_us, gap_max, probes);
+        log_line("netstats: messages of earlier connection attempts ignored %lu, of them with a reused handle %lu",
+                 G.net_stale, G.net_stale_reused);
         if (input_n)
             log_line("netstats: pointer input latency: %lu moves, mean %lu us, max %lu us",
                      input_n, input_sum / input_n, input_max);

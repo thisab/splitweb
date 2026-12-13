@@ -56,7 +56,7 @@ SW_REPLAY_PORT ?= 8096
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_pal8_inverse sw_inflate \
           sw_jpeg sw_jmem sw_store sw_jsimd sw_cpu
 APPSRC  = main doc view draw test perf net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
-          imgmem caps prepass memctrl memadv rxloop sstretch
+          imgmem caps prepass memctrl memadv rxloop netid sstretch
 HOSTCC ?= cc
 # the palette host tests run with the sanitizers where the host compiler has them
 SANFL  ?= -g -fsanitize=address,undefined
@@ -70,7 +70,7 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 all: $(B)/SPLITWEB.EXE
 
 $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/uitext.h src/pal.h src/palcore.h \
-                   src/imgmem.h src/caps.h src/prepass.h src/memctrl.h src/memadv.h src/rxloop.h src/sstretch.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
+                   src/imgmem.h src/caps.h src/prepass.h src/memctrl.h src/memadv.h src/rxloop.h src/netid.h src/sstretch.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
                    $(LIBDIR)/include/splitweb.h $(LIBDIR)/src/sw_codec.h $(LIBDIR)/src/sw_pal8_inverse.h $(CODEC_INPUTS) Makefile
 	mkdir -p $(B)/obj
 	for f in $(CODECSRC); do \
@@ -128,7 +128,7 @@ release: all
 # The network receive slice against a model of Windows Sockets 1.1 notification (D7 E1), on the fixture streams.
 rxcheck: $(B)/host/tp.a fixtures
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
-	    -o $(B)/test_rxloop src/rxloop.c src/caps.c src/imgmem.c src/palcore.c $(HOSTLIB) tests/test_rxloop.c $(B)/host/tp.a
+	    -o $(B)/test_rxloop src/rxloop.c src/netid.c src/caps.c src/imgmem.c src/palcore.c $(HOSTLIB) tests/test_rxloop.c $(B)/host/tp.a
 	cd $(B)/fix && ../test_rxloop . S01.BIN S02.BIN S06.BIN S10.BIN S11.BIN > ../test_rxloop.log || { cat ../test_rxloop.log; exit 1; }
 	cat $(B)/test_rxloop.log
 

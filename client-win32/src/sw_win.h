@@ -14,16 +14,22 @@
 #include "caps.h"
 #include "prepass.h"
 #include "memadv.h"
+#include "netid.h"
 
 #define SWW_NAME    "Splitweb"
 #define SWW_VERSION "0.4-A"
 
 #define WM_APP_FEED   (WM_APP + 1)   /* read and decode the next piece of input */
 #define WM_APP_SCRIPT (WM_APP + 2)   /* run the next test-script command */
-#define WM_APP_SOCKET (WM_APP + 3)   /* WSAAsyncSelect: a socket event */
-#define WM_APP_LOOKUP (WM_APP + 4)   /* WSAAsyncGetHostByName: the server's address */
+/* WM_APP + 3 and + 4: no longer used (the socket and lookup messages below, D-171) */
 #define WM_APP_DLOFFER (WM_APP + 5)  /* a download offer waits for the user's choice */
 #define WM_APP_REPORTS (WM_APP + 6)  /* image reports of a paint wait to be sent */
+/* one message number per connection attempt, NETID_SLOTS of each kind used in
+   turn, so that a message queued for an earlier socket or lookup is never
+   taken for the current one's, even with the same handle (netid.h, D-171) */
+#define WM_APP_SOCKET0 (WM_APP + 0x100)  /* WSAAsyncSelect: a socket event */
+#define WM_APP_LOOKUP0 (WM_APP_SOCKET0 + NETID_SLOTS)  /* WSAAsyncGetHostByName: the server's address */
+#define WM_APP_NET_END (WM_APP_LOOKUP0 + NETID_SLOTS)
 
 /* timers of the frame window */
 #define TIMER_WATCHDOG 1   /* test mode: the script's time limit */
@@ -120,6 +126,7 @@ typedef struct sww_app {
     char script[MAX_PATH];
     int test;
     int rx_mode;                /* RX_CONFIRM (0, production) or RX_SHORT_STOP: test scripts only (D-165) */
+    int net_legacy_id;          /* test scripts only: socket messages matched by handle alone (the rule before D-171) */
 
     /* heap: every allocation, the library's included */
     HANDLE heap;
@@ -161,6 +168,8 @@ typedef struct sww_app {
     unsigned long session_serial; /* sessions started: a download belongs to one */
     sw_u16 declared_w;          /* widest VIEWPORT width declared (D-086) */
     unsigned long net_events;   /* documents ended, errors, closes: test waits */
+    unsigned long net_stale;        /* socket and lookup messages of earlier attempts, ignored */
+    unsigned long net_stale_reused; /* of them: with the current socket's handle (reused) */
     unsigned long net_sent, net_recv;
     unsigned long net_calls, net_yields, net_max_us; /* input handling */
 
@@ -270,6 +279,7 @@ unsigned long net_out_free(void);
 unsigned long net_static_bytes(void);
 void net_tick(void);
 void net_event(UINT msg, WPARAM w, LPARAM l);
+void net_test_reuse(long ms, const char *url);
 void net_transport_connected(void);
 void net_transport_readable(void);
 void net_transport_writable(void);

@@ -15,6 +15,11 @@
 #include "uitext.h"
 #include "sw_win.h"
 #include "cfgcheck.h"
+#include "netid.h"
+
+/* netid.c uses the Windows Sockets 1.1 event bits without winsock.h */
+typedef char netid_fd_bits_agree[(FD_READ == NETID_FD_READ && FD_WRITE == NETID_FD_WRITE
+                                  && FD_CONNECT == NETID_FD_CONNECT && FD_CLOSE == NETID_FD_CLOSE) ? 1 : -1];
 
 /* Winsock 1.1 is loaded at run time, in network mode only: local fixture
  * mode keeps working on a Windows 95 installation without TCP/IP, where
@@ -99,21 +104,32 @@ static int ws_load(void)
 
 static SOCKET sock = INVALID_SOCKET;
 static HANDLE lookup;
+static netid nid;           /* the current attempt's generation, socket and lookup (D-171) */
 static char hostent_buf[MAXGETHOSTSTRUCT];
 static unsigned short tr_port;
 static int wsa_ok;
+
+/* Messages already queued for the socket are still delivered after this
+   (Windows Sockets 1.1, 4.3.7), possibly once its handle has been given to
+   the next socket: pt_event tells them apart by their message number. */
+static void pt_drop_socket(void)
+{
+    if (sock != INVALID_SOCKET) {
+        WSAAsyncSelect(sock, G.frame, 0, 0);
+        closesocket(sock);
+        sock = INVALID_SOCKET;
+    }
+    netid_drop_socket(&nid);
+}
 
 static void pt_close(void)
 {
     if (lookup) {
         WSACancelAsyncRequest(lookup);
         lookup = 0;
+        netid_set_lookup(&nid, 0);
     }
-    if (sock != INVALID_SOCKET) {
-        WSAAsyncSelect(sock, G.frame, 0, 0);
-        closesocket(sock);
-        sock = INVALID_SOCKET;
-    }
+    pt_drop_socket();
 }
 
 static int pt_connect(unsigned long addr)
@@ -123,17 +139,25 @@ static int pt_connect(unsigned long addr)
     sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock == INVALID_SOCKET)
         return 0;
+    netid_set_socket(&nid, (unsigned long)sock);
+    log_line("network: connection attempt %u, socket handle 0x%lx", nid.gen, (unsigned long)sock);
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
-    if (WSAAsyncSelect(sock, G.frame, WM_APP_SOCKET, FD_CONNECT | FD_READ | FD_WRITE | FD_CLOSE)
-        == SOCKET_ERROR)
+    /* the attempt's own message number (D-171) */
+    if (WSAAsyncSelect(sock, G.frame, WM_APP_SOCKET0 + netid_slot(&nid), FD_CONNECT | FD_READ | FD_WRITE | FD_CLOSE)
+        == SOCKET_ERROR) {
+        pt_drop_socket();
         return 0;
+    }
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
     sa.sin_port = htons(tr_port);
     sa.sin_addr.s_addr = addr;
     if (connect(sock, (struct sockaddr *)&sa, sizeof(sa)) == SOCKET_ERROR
-        && WSAGetLastError() != WSAEWOULDBLOCK)
+        && WSAGetLastError() != WSAEWOULDBLOCK) {
+        log_line("network: connect failed at once, Winsock error %d", WSAGetLastError());
+        pt_drop_socket();   /* not left open (nor its notification) when no connection follows */
         return 0;
+    }
     return 1;
 }
 
@@ -144,11 +168,15 @@ static int pt_open(const char *host, unsigned short port)
     unsigned long a;
     if (!wsa_ok)
         return 0;
+    pt_close();             /* nothing of an earlier attempt stays */
+    netid_begin(&nid);
     tr_port = port;
     a = inet_addr(host);
     if (a != INADDR_NONE)
         return pt_connect(a);
-    lookup = WSAAsyncGetHostByName(G.frame, WM_APP_LOOKUP, host, hostent_buf, sizeof(hostent_buf));
+    lookup = WSAAsyncGetHostByName(G.frame, WM_APP_LOOKUP0 + netid_slot(&nid), host, hostent_buf,
+                                   sizeof(hostent_buf));
+    netid_set_lookup(&nid, (unsigned long)lookup);
     return lookup != 0;
 }
 
@@ -199,16 +227,30 @@ static const char *sock_reason(int err, int connecting)
     return connecting ? "the connection failed" : "the connection was lost";
 }
 
+static const char *fd_name(unsigned ev)
+{
+    return ev == FD_CONNECT ? "FD_CONNECT" : ev == FD_READ ? "FD_READ" : ev == FD_WRITE ? "FD_WRITE"
+         : ev == FD_CLOSE ? "FD_CLOSE" : "event";
+}
+
+/* A message of the current attempt only: its message number and its handle
+   both match (D-171). Anything else was queued before an earlier socket or
+   lookup was closed or cancelled, and is ignored. */
 static void pt_event(UINT msg, WPARAM w, LPARAM l)
 {
     int err = WSAGETSELECTERROR(l);
-    if (err)
-        log_line("network: Winsock error %d on event 0x%x", err, (unsigned)WSAGETSELECTEVENT(l));
-    if (msg == WM_APP_LOOKUP) {
+    unsigned ev = WSAGETSELECTEVENT(l);
+    unsigned slot;
+    int mine;
+    if (msg >= WM_APP_LOOKUP0) {
         const struct hostent *he = (const struct hostent *)hostent_buf;
-        if ((HANDLE)w != lookup)
+        slot = msg - WM_APP_LOOKUP0;
+        if (!netid_lookup_msg(&nid, slot, (unsigned long)(HANDLE)w)) {
+            G.net_stale++;
             return;
+        }
         lookup = 0;
+        netid_set_lookup(&nid, 0);
         if (WSAGETASYNCERROR(l) || !he->h_addr_list || !he->h_addr_list[0]) {
             log_line("network: name lookup failed, Winsock error %d", (int)WSAGETASYNCERROR(l));
             net_transport_closed("the server's name could not be resolved. Check the name, or give an IP "
@@ -219,26 +261,43 @@ static void pt_event(UINT msg, WPARAM w, LPARAM l)
             net_transport_closed("the connection could not be started");
         return;
     }
-    if ((SOCKET)w != sock)
-        return;     /* an event of a socket already closed */
-    switch (WSAGETSELECTEVENT(l)) {
-    case FD_CONNECT:
-        if (err)
-            net_transport_closed(sock_reason(err, 1));
-        else
-            net_transport_connected();
+    slot = msg - WM_APP_SOCKET0;
+    mine = netid_socket_msg(&nid, slot, (unsigned long)w);
+    if (!mine && nid.has_sock && (unsigned long)w == nid.sock) {
+        /* the handle of an earlier attempt's socket, given again to the current one */
+        G.net_stale_reused++;
+        log_line("network: %s %s of attempt slot %u (error %d) with handle 0x%lx, now the socket of slot %u",
+                 G.net_legacy_id ? "accepted (test: handle-only rule)" : "ignored stale", fd_name(ev), slot, err,
+                 (unsigned long)w, netid_slot(&nid));
+        mine = G.net_legacy_id;
+    } else if (!mine) {
+        G.net_stale++;
+    }
+    if (!mine)
+        return;
+    if (err)
+        log_line("network: Winsock error %d on event 0x%x", err, ev);
+    switch (netid_action(ev, err, G.net_state == NET_CONNECTING)) {
+    case NE_CONNECTED:
+        net_transport_connected();
         break;
-    case FD_READ:
+    case NE_CONNECT_FAILED:
+        net_transport_closed(sock_reason(err, 1));
+        break;
+    case NE_READ:
         net_transport_readable();
         break;
-    case FD_WRITE:
+    case NE_WRITE:
         net_transport_writable();
         break;
-    case FD_CLOSE:
-        if (err)
-            net_transport_closed(sock_reason(err, 0));
-        else
-            net_transport_eof();    /* what arrived before is still read */
+    case NE_PEER_CLOSED:
+        net_transport_eof();    /* what arrived before is still read */
+        break;
+    case NE_FAILED:
+        net_transport_closed(sock_reason(err, 0));
+        break;
+    default:
+        log_line("network: %s (0x%x) ignored: FD_CONNECT comes once per attempt", fd_name(ev), ev);
         break;
     }
 }
@@ -826,8 +885,9 @@ void net_transport_writable(void)
  * (doc.c then closes), bounded by EOF_MS in case reading cannot finish. */
 void net_transport_eof(void)
 {
+    if (!peer_eof)          /* a repeated FD_CLOSE does not extend the bound */
+        t_eof = GetTickCount();
     peer_eof = 1;
-    t_eof = GetTickCount();
     perf_rx_source(PERF_RX_FDCLOSE);
     doc_net_input();
 }
@@ -875,6 +935,48 @@ void net_tick(void)
         sw_enc_ping(&w, ++ping_token);
         out_end(&w, "PING");
     }
+}
+
+/* Test scripts only (netreuse, D8.2): the sequence in which a message of a
+ * closed socket can meet a reused handle, made deterministic. Without
+ * dispatching anything, waits at most ms for an FD_CLOSE of the current socket
+ * to be the first of its messages in the queue (the server closes the
+ * connection after a document); closes the connection while that message
+ * stays queued; and starts the next connection to url in the same handler,
+ * so the message is dispatched once the new socket exists. Logs both handles
+ * and whether the message was still queued after closesocket. */
+void net_test_reuse(long ms, const char *url)
+{
+    MSG m;
+    UINT old_msg;
+    unsigned long old_h;
+    DWORD t0 = GetTickCount();
+    int seen = 0, after;
+    if (G.net_state != NET_READY || sock == INVALID_SOCKET) {
+        log_line("netreuse: no connection ready");
+        return;
+    }
+    old_msg = WM_APP_SOCKET0 + netid_slot(&nid);
+    old_h = (unsigned long)sock;
+    for (;;) {
+        if (PeekMessageA(&m, G.frame, old_msg, old_msg, PM_NOREMOVE | PM_NOYIELD)) {
+            seen = WSAGETSELECTEVENT(m.lParam) == FD_CLOSE ? 1 : 2;
+            if (seen == 1 || GetTickCount() - t0 >= (DWORD)ms)
+                break;
+        } else if (GetTickCount() - t0 >= (DWORD)ms) {
+            break;
+        }
+        Sleep(10);
+    }
+    log_line("netreuse: first queued message of handle 0x%lx after %lu ms: %s (error %d)", old_h,
+             (unsigned long)(GetTickCount() - t0), !seen ? "none" : fd_name(WSAGETSELECTEVENT(m.lParam)),
+             seen ? WSAGETSELECTERROR(m.lParam) : 0);
+    net_close("closed by the test script (netreuse)");
+    after = PeekMessageA(&m, G.frame, old_msg, old_msg, PM_NOREMOVE | PM_NOYIELD);
+    sww_navigate(url);
+    log_line("netreuse: still queued after closesocket: %s; old handle 0x%lx, new handle 0x%lx: %s", after ? "yes" : "no",
+             old_h, (unsigned long)sock, sock == INVALID_SOCKET ? "no socket" : (unsigned long)sock == old_h
+             ? "reused" : "different");
 }
 
 void net_event(UINT msg, WPARAM w, LPARAM l)

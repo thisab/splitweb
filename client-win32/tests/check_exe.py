@@ -87,7 +87,7 @@ WIN95 = {
         HeapCreate HeapDestroy HeapFree HeapReAlloc HeapSize HeapValidate LoadLibraryA
         LocalAlloc LocalFree MoveFileA MulDiv MultiByteToWideChar QueryPerformanceCounter
         QueryPerformanceFrequency ReadFile RtlUnwind SetConsoleCtrlHandler SetEnvironmentVariableA
-        SetFilePointer SetHandleCount SetLastError SetStdHandle SetUnhandledExceptionFilter
+        SetFilePointer SetHandleCount SetLastError SetStdHandle SetUnhandledExceptionFilter Sleep
         UnhandledExceptionFilter VirtualAlloc VirtualFree VirtualQuery WideCharToMultiByte
         WriteConsoleA WriteFile WritePrivateProfileStringA lstrcatA lstrcpynA lstrcmpA lstrcmpiA lstrcpyA lstrlenA
     """,
@@ -99,7 +99,7 @@ WIN95 = {
         EndDialog GetDlgItemTextA MessageBeep SendDlgItemMessageA SetDlgItemTextA
         EndPaint GetClientRect GetDC GetDlgItem GetForegroundWindow GetLastActivePopup GetMessageA GetQueueStatus GetUpdateRect GetUpdateRgn GetScrollInfo
         GetSysColor GetSystemMetrics SetRect SystemParametersInfoA GetWindowRect GetFocus GetWindowTextA GetWindowTextLengthA IntersectRect InvalidateRect IsDialogMessageA IsIconic IsWindowEnabled IsWindowVisible KillTimer
-        LoadCursorA LoadIconA MessageBoxA MoveWindow PostMessageA PostQuitMessage
+        LoadCursorA LoadIconA MessageBoxA MoveWindow PeekMessageA PostMessageA PostQuitMessage
         RegisterClassA ReleaseDC ScrollDC ScrollWindowEx SendMessageA SetFocus SetCursorPos SetScrollInfo SetTimer
         SetForegroundWindow SetWindowLongA SetWindowPos SetWindowTextA ShowWindow TranslateAcceleratorA
         TranslateMessage UpdateWindow wvsprintfA wsprintfA
