@@ -396,8 +396,9 @@ void sww_layout(void)
 static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     if (m >= WM_APP_SOCKET0 && m < WM_APP_NET_END) {
-        if (G.net)
-            net_event(m, w, l);
+        /* in every mode: a retirement marker must come back even after a switch
+           to local fixture mode (D-171); nothing else is accepted without an attempt */
+        net_event(m, w, l);
         return 0;
     }
     switch (m) {

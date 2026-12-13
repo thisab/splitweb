@@ -2882,8 +2882,14 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "netstats")) {
         log_line("netstats: sent %lu, received %lu bytes; %lu input calls, %lu yields to user input, longest input call %lu us; message-loop gap at most %lu us over %lu probes",
                  G.net_sent, G.net_recv, G.net_calls, G.net_yields, G.net_max_us, gap_max, probes);
-        log_line("netstats: messages of earlier connection attempts ignored %lu, of them with a reused handle %lu",
-                 G.net_stale, G.net_stale_reused);
+        {
+            unsigned waiting;
+            unsigned long refused;
+            net_id_stats(&waiting, &refused);
+            log_line("netstats: messages of earlier connection attempts ignored %lu, of them with a reused handle %lu; "
+                     "slots waiting for retirement markers %u, attempts refused %lu",
+                     G.net_stale, G.net_stale_reused, waiting, refused);
+        }
         if (input_n)
             log_line("netstats: pointer input latency: %lu moves, mean %lu us, max %lu us",
                      input_n, input_sum / input_n, input_max);

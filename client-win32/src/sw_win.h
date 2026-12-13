@@ -280,6 +280,7 @@ unsigned long net_static_bytes(void);
 void net_tick(void);
 void net_event(UINT msg, WPARAM w, LPARAM l);
 void net_test_reuse(long ms, const char *url);
+void net_id_stats(unsigned *waiting, unsigned long *refused);
 void net_transport_connected(void);
 void net_transport_readable(void);
 void net_transport_writable(void);

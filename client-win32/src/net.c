@@ -108,6 +108,7 @@ static netid nid;           /* the current attempt's generation, socket and look
 static char hostent_buf[MAXGETHOSTSTRUCT];
 static unsigned short tr_port;
 static int wsa_ok;
+static int net_down;         /* net_shutdown: after the message loop, the frame destroyed */
 
 /* Messages already queued for the socket are still delivered after this
    (Windows Sockets 1.1, 4.3.7), possibly once its handle has been given to
@@ -122,14 +123,27 @@ static void pt_drop_socket(void)
     netid_drop_socket(&nid);
 }
 
+/* Ends the attempt: notification cancelled first, then a retirement marker
+   posted on each message number it registered (netid.h, D-171). PostMessage
+   dispatches nothing, so this never re-enters the window procedure. */
 static void pt_close(void)
 {
+    unsigned slot = netid_slot(&nid), marks;
     if (lookup) {
-        WSACancelAsyncRequest(lookup);
+        WSACancelAsyncRequest(lookup);  /* its message may still be queued (WSAEALREADY) */
         lookup = 0;
         netid_set_lookup(&nid, 0);
     }
     pt_drop_socket();
+    marks = netid_retire(&nid);
+    if (net_down)
+        return;             /* the window is gone and no attempt follows */
+    if ((marks & NETID_MARK_SOCKET)
+        && !PostMessageA(G.frame, WM_APP_SOCKET0 + slot, (WPARAM)NETID_SOCKET_MARKER, 0))
+        log_line("network: the retirement marker of slot %u could not be posted; the slot stays unused", slot);
+    if ((marks & NETID_MARK_LOOKUP)
+        && !PostMessageA(G.frame, WM_APP_LOOKUP0 + slot, (WPARAM)NETID_LOOKUP_MARKER, 0))
+        log_line("network: the lookup retirement marker of slot %u could not be posted; the slot stays unused", slot);
 }
 
 static int pt_connect(unsigned long addr)
@@ -139,8 +153,9 @@ static int pt_connect(unsigned long addr)
     sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock == INVALID_SOCKET)
         return 0;
-    netid_set_socket(&nid, (unsigned long)sock);
-    log_line("network: connection attempt %u, socket handle 0x%lx", nid.gen, (unsigned long)sock);
+    netid_set_socket(&nid, (unsigned long)sock, 0);
+    log_line("network: connection attempt %lu, slot %u, socket handle 0x%lx", nid.attempts, netid_slot(&nid),
+             (unsigned long)sock);
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
     /* the attempt's own message number (D-171) */
     if (WSAAsyncSelect(sock, G.frame, WM_APP_SOCKET0 + netid_slot(&nid), FD_CONNECT | FD_READ | FD_WRITE | FD_CLOSE)
@@ -148,6 +163,7 @@ static int pt_connect(unsigned long addr)
         pt_drop_socket();
         return 0;
     }
+    netid_set_socket(&nid, (unsigned long)sock, 1);
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
     sa.sin_port = htons(tr_port);
@@ -169,15 +185,26 @@ static int pt_open(const char *host, unsigned short port)
     if (!wsa_ok)
         return 0;
     pt_close();             /* nothing of an earlier attempt stays */
-    netid_begin(&nid);
+    if (!netid_begin(&nid)) {
+        /* every slot still waits for its marker: never reused early (D-171) */
+        log_line("network: no connection slot free (%u attempts' messages still queued); attempt refused",
+                 NETID_SLOTS);
+        return 0;
+    }
     tr_port = port;
     a = inet_addr(host);
-    if (a != INADDR_NONE)
-        return pt_connect(a);
-    lookup = WSAAsyncGetHostByName(G.frame, WM_APP_LOOKUP0 + netid_slot(&nid), host, hostent_buf,
-                                   sizeof(hostent_buf));
-    netid_set_lookup(&nid, (unsigned long)lookup);
-    return lookup != 0;
+    if (a != INADDR_NONE) {
+        if (pt_connect(a))
+            return 1;
+    } else {
+        lookup = WSAAsyncGetHostByName(G.frame, WM_APP_LOOKUP0 + netid_slot(&nid), host, hostent_buf,
+                                       sizeof(hostent_buf));
+        netid_set_lookup(&nid, (unsigned long)lookup);
+        if (lookup)
+            return 1;
+    }
+    pt_close();             /* failed at once: the slot is retired like any other */
+    return 0;
 }
 
 static long pt_read(sw_u8 *p, long cap)
@@ -245,6 +272,10 @@ static void pt_event(UINT msg, WPARAM w, LPARAM l)
     if (msg >= WM_APP_LOOKUP0) {
         const struct hostent *he = (const struct hostent *)hostent_buf;
         slot = msg - WM_APP_LOOKUP0;
+        if ((unsigned long)w == NETID_LOOKUP_MARKER) {
+            netid_marker(&nid, slot);   /* every earlier message of this number is behind us */
+            return;
+        }
         if (!netid_lookup_msg(&nid, slot, (unsigned long)(HANDLE)w)) {
             G.net_stale++;
             return;
@@ -262,6 +293,10 @@ static void pt_event(UINT msg, WPARAM w, LPARAM l)
         return;
     }
     slot = msg - WM_APP_SOCKET0;
+    if ((unsigned long)w == NETID_SOCKET_MARKER) {
+        netid_marker(&nid, slot);
+        return;
+    }
     mine = netid_socket_msg(&nid, slot, (unsigned long)w);
     if (!mine && nid.has_sock && (unsigned long)w == nid.sock) {
         /* the handle of an earlier attempt's socket, given again to the current one */
@@ -381,6 +416,7 @@ static void config_load(void)
 int net_init(void)
 {
     G.tr = &plaintext;
+    netid_init(&nid);
     config_load();
     if (G.net)
         ws_ready();
@@ -434,6 +470,7 @@ int net_apply_settings(int plaintext_on, const char *server, unsigned port, cons
 
 void net_shutdown(void)
 {
+    net_down = 1;
     if (G.net_state != NET_IDLE)
         net_close(0);
     if (wsa_ok)
@@ -979,7 +1016,19 @@ void net_test_reuse(long ms, const char *url)
              ? "reused" : "different");
 }
 
+/* slots still waiting for retirement markers; attempts refused for want of a slot */
+void net_id_stats(unsigned *waiting, unsigned long *refused)
+{
+    unsigned i, n = 0;
+    for (i = 0; i < NETID_SLOTS; i++)
+        if (nid.state[i] != NETID_FREE && nid.state[i] != NETID_ACTIVE)
+            n++;
+    *waiting = n;
+    *refused = nid.refused;
+}
+
 void net_event(UINT msg, WPARAM w, LPARAM l)
 {
-    G.tr->event(msg, w, l);
+    if (G.tr)
+        G.tr->event(msg, w, l);
 }
