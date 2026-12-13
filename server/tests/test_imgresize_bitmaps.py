@@ -4,6 +4,7 @@ No Chromium, no sockets. Run from server/."""
 import os
 import sys
 import unittest
+from unittest import mock
 
 from PIL import Image
 
@@ -17,7 +18,7 @@ from swcore import imgplan as G  # noqa: E402
 from swcore import imgresize as R  # noqa: E402
 from swcore import imgsrc as S  # noqa: E402
 from test_imgplan import fake, img, lim  # noqa: E402
-from test_imgresize import noisy_photo, photo, text_image  # noqa: E402
+from test_imgresize import fake_fidelity, noisy_photo, photo, text_image  # noqa: E402
 from test_imgsrc import FakeSource  # noqa: E402
 
 FMT = E.RGB555
@@ -193,6 +194,53 @@ class Availability(unittest.TestCase):
         smaller = [g for g, _ in R.ladder_for(1200, 1200) if g < f]
         for g in smaller:
             self.assertGreater(E.decoded_size(*R.reduced_size(1200, 1200, g), FMT), S.C2_FACTOR * cap.room)
+
+    def test_reserved_c2_size_holds_with_non_monotone_fidelity(self):
+        """A crop admitted under C2 at x2 whose fidelity fails at 2 but passes at 1.5 and 3 is sent
+        at 3: never at 1.5 (over the size reserved at capture), never a placeholder; in `balanced`
+        too, whose performance plan starts from that factor."""
+        table = {1.5: 0.95, 2.0: 0.70, 3.0: 0.90, 4.0: 0.90}
+        limits = roomy(image_budget=4_000_000, decode_reserve=3_950_000, max_encoded=2_000_000, max_decoded=4_000_000)
+        cap = S.CaptureLimits(limits, FMT)
+        self.assertIsNone(cap.admit((0, 0, 1200, 1200), 1200, 1200, shrink=True))
+        self.assertEqual(cap.conditional[(0, 0, 1200, 1200)][1], 2.0)
+        for mode in ("availability", "balanced"):
+            with mock.patch.object(R, "ssim_y", fake_fidelity(table)):
+                _, images, _, _, _ = run([(0, 0, photo(1200, 1200, seed=6))], limits, mode=mode)
+            sent = [im.candidate for im in images.values()]
+            self.assertEqual(len(sent), 1, mode)
+            self.assertIsNotNone(sent[0], f"{mode}: left as a placeholder")
+            self.assertEqual(sent[0].resized["factor"], 3.0, mode)
+            rw, rh = R.reduced_size(1200, 1200, 3.0)
+            self.assertLessEqual(E.decoded_size(rw, rh, FMT), cap.s_total)
+
+    def test_fit_measures_past_a_non_monotone_failure(self):
+        """An image with no eligible form whose fidelity fails at 1.5 and 2 but passes at 3 is
+        reduced to 3 instead of being left to a placeholder."""
+        class Fake:
+            def __init__(self, ok, size):
+                self.ok, self.size_, self.decoded_cost = ok, size, size
+
+            def preferred(self, per):
+                return E.DEFLATE if self.ok else None
+
+            def size(self, form):
+                return self.size_
+
+            def pressure_form(self, per):
+                return E.DEFLATE
+        strat = R.Strategy(R.Config("availability"), FMT, True)
+        big = photo(300, 300, seed=5)
+        strat.classes["p"] = R.Class(True, "photograph")
+        slots = {"p": {"img": big, "orig": big, "f": 1.0, "key": "p", "cand": Fake(False, 1), "resizable": True}}
+
+        def encode(red):                                   # eligible from x3 (100 x 100) down
+            return ("r", red.size), Fake(red.width <= 100, red.width * red.height)
+        table = {1.5: 0.70, 2.0: 0.75, 3.0: 0.85, 4.0: 0.90}
+        with mock.patch.object(R, "ssim_y", fake_fidelity(table)):
+            strat.fit(slots, roomy(), FMT, encode)
+        self.assertEqual(slots["p"]["f"], 3.0)
+        self.assertIsNotNone(slots["p"]["cand"].preferred(None))
 
     def test_c1_and_c3_are_never_conditional(self):
         cap = S.CaptureLimits(roomy(image_budget=100_000, decode_reserve=100_000), FMT)

@@ -302,28 +302,30 @@ class Strategy:
         d[f] = v
         return v
 
-    def passes(self, key, img, f):
-        """The crop may be reduced by f: it is a photograph and the reduction keeps SSIM_y at or
-        above the floor. A factor is measured once (cached). SSIM is not monotone between x1.5 and
-        x2: the nearest stretch back from x1.5 duplicates rows and columns unevenly, and on the D6
-        corpus 15 of 64 images score lower at x1.5 than at x2 (by up to 0.016). So no pass is ever
-        inferred, and x1.5 is always measured. Only the conservative inference is made: a failure
-        at a factor of 2 or more is a failure at every larger factor (0 of 64 exceptions among 2,
-        3 and 4); at worst it forgoes a reduction, never fidelity."""
+    def passes(self, key, img, f, skip=True):
+        """The crop may be reduced by f: it is a photograph and the measured SSIM_y of the reduction
+        is at or above the floor. A factor is measured once (cached); a pass is never inferred.
+        SSIM is not monotone in the factor (on the D6 corpus 15 of 64 images score lower at x1.5
+        than at x2, by up to 0.016), and the absence of counterexamples among 2, 3 and 4 proves
+        nothing. `skip` (the performance policy): a factor above a measured failure at 2 or more
+        is skipped without a measurement, a conservative saving that may forgo a valid reduction
+        but never fidelity. The availability policy passes skip=False: there the alternative is a
+        placeholder, so every admissible factor is measured."""
         if f <= 1.0:
             return True
         if not self.classify(key, img).photo:
             return False
         floor = self.cfg.ssim_min
-        for g, v in (self.fid.get(key) or {}).items():
-            if 2.0 <= g < f and v < floor:
-                return False
+        if skip:
+            for g, v in (self.fid.get(key) or {}).items():
+                if 2.0 <= g < f and v < floor:
+                    return False
         return self.ssim(key, img, f) >= floor
 
-    def first_passing(self, key, img, factors):
+    def first_passing(self, key, img, factors, skip=True):
         """The first of `factors` (in the order given) that passes, or None."""
         for f in factors:
-            if self.passes(key, img, f):
+            if self.passes(key, img, f, skip):
                 return f
         return None
 
@@ -335,9 +337,10 @@ class Strategy:
         return red
 
     def largest_ok(self, key, img, up_to):
-        """The largest ladder factor not above `up_to` that passes, or 1.0. The factors of 2 and
-        more are tried upwards (a failure ends them, see `passes`), x1.5 only when none passes: a
-        photograph that fails the floor costs two measurements, not four."""
+        """The largest ladder factor not above `up_to` that passes, or 1.0 (performance policy).
+        The factors of 2 and more are tried upwards and the first failure ends them (a larger
+        factor that would pass is forgone: conservative early termination, see `passes`); x1.5 is
+        tried only when none passes. A photograph that fails the floor costs two measurements."""
         w, h = img.size
         steps = [f for f, _ in ladder_for(w, h) if f <= up_to]
         best = None
@@ -355,11 +358,13 @@ class Strategy:
         """The smallest ladder factor, at least `f_min` (what capture admission counted), at which
         this crop could be encoded at all (some form eligible under `per_image`) and that the
         fidelity floor accepts, or None: the crop is not a photograph, or no accepted reduction is
-        small enough (it stays a placeholder)."""
+        small enough (it stays a placeholder). Every admissible factor is measured until one
+        passes (no skipping: the alternative is a placeholder). The result is never below `f_min`,
+        so the decoded size reserved at capture (rule C2) is never exceeded."""
         w, h = img.size
         ok = [f for f, (rw, rh) in ladder_for(w, h)
               if f >= f_min and not (per_image is not None and E.hopeless(rw, rh, fmt, per_image))]
-        return self.first_passing(key, img, ok)
+        return self.first_passing(key, img, ok, skip=False)
 
     def fit(self, slots, lim, fmt, encode):
         """Reduces photographs until the document's encoded demand fits what the client can hold
@@ -369,7 +374,9 @@ class Strategy:
         the (key, candidate) of a crop. A crop with no eligible form is reduced first; otherwise
         the largest reducible encoded cost goes one step down the ladder at a time, so each image
         gets the smallest reduction that suffices. Count exhaustion (`max_images`) is not helped
-        by this. Returns the number of steps made. Slots are updated in place."""
+        by this. Factors only grow (what capture admission reserved stays an upper bound), and
+        every larger factor is measured before an image is given up (no skipping, as in
+        `admit_factor`). Returns the number of steps made. Slots are updated in place."""
         if not self.active or lim is None:
             return 0
         per = lim.per_image
@@ -395,7 +402,7 @@ class Strategy:
                 nxt = [f for f, _ in ladder_for(*s["orig"].size) if f > s["f"]]
                 if k in unfit:
                     nxt = [f for f in nxt if not E.hopeless(*reduced_size(*s["orig"].size, f), fmt, per)] or nxt
-                f = self.first_passing(k, s["orig"], nxt)
+                f = self.first_passing(k, s["orig"], nxt, skip=False)
                 if f is None:
                     continue
                 red = self.reduce(s["orig"], f)

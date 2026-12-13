@@ -3,6 +3,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -77,6 +78,16 @@ def ssim_reference(x, y):
     mx, my = filt(x), filt(y)
     sxx, syy, sxy = filt(x * x) - mx * mx, filt(y * y) - my * my, filt(x * y) - mx * my
     return float((((2 * mx * my + c1) * (2 * sxy + c2)) / ((mx * mx + my * my + c1) * (sxx + syy + c2))).mean())
+
+
+def fake_fidelity(table):
+    """A deterministic stand-in for imgresize.ssim_y: the score of each ladder factor from `table`
+    (factor -> SSIM_y), so that non-monotone results can be tested; caching and the measurement
+    count stay the real ones."""
+    def f(orig, red, max_px=None, band=48):
+        g = orig.shape[1] / red.shape[1]
+        return table[min(R.LADDER, key=lambda x: abs(x - g))]
+    return f
 
 
 def stretched(a, red):
@@ -315,6 +326,32 @@ class StrategyTest(unittest.TestCase):
         s.fid["k"] = {2.0: 0.95}
         s.passes("k", im, 1.5)
         self.assertEqual(s.stats["ssim_runs"], 1)
+
+    NONMONO = {1.5: 0.70, 2.0: 0.75, 3.0: 0.85, 4.0: 0.90}    # fails at 1.5 and 2, passes at 3 and 4
+
+    def test_availability_measures_past_a_non_monotone_failure(self):
+        """Availability: the alternative is a placeholder, so a failure at 2 does not skip 3."""
+        s = self.make("availability")
+        im = photo(320, 240)
+        s.classes["k"] = R.Class(True, "photograph")
+        with mock.patch.object(R, "ssim_y", fake_fidelity(self.NONMONO)):
+            self.assertEqual(s.admit_factor("k", im, E.RGB555, None), 3.0)
+            self.assertEqual(s.stats["ssim_runs"], 3)              # 1.5, 2 and 3 measured; 4 not needed
+            self.assertEqual(s.admit_factor("k", im, E.RGB555, None, f_min=2.0), 3.0)
+            self.assertEqual(s.stats["ssim_runs"], 3)              # cached
+            self.assertIsNone(s.admit_factor("k", im, E.RGB555, None, f_min=5.0))
+
+    def test_performance_stops_at_the_first_failure_from_two(self):
+        """Performance: conservative early termination, documented: 3 would pass but is not
+        measured once 2 failed; the fallback is the full-size image, never a lower fidelity."""
+        s = self.make("balanced")
+        im = photo(320, 240)
+        s.classes["k"] = R.Class(True, "photograph")
+        with mock.patch.object(R, "ssim_y", fake_fidelity(self.NONMONO)):
+            self.assertEqual(s.largest_ok("k", im, 4.0), 1.0)
+            self.assertEqual(sorted(s.fid["k"]), [1.5, 2.0])       # 3 and 4 never measured
+            self.assertIsNone(s.first_passing("k", im, [3.0, 4.0]))
+            self.assertEqual(s.first_passing("k", im, [3.0, 4.0], skip=False), 3.0)
 
     def test_conservative_inference_from_two_upwards(self):
         """A failure at 2 or more is a failure above it (no measurement); never a pass inferred."""
