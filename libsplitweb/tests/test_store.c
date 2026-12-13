@@ -2584,12 +2584,64 @@ static void test_l1_soft_cap(void)
     }
 }
 
+/* E6: RAW images stay resident and drawable while L1 copies of DEFLATE images come
+   and go under the soft cap; client decoded-cache eviction never touches L2 or RAW. */
+static void test_raw_mixed_pressure(void)
+{
+    env e;
+    pres r;
+    static const sw_u32 ids[] = { 1, 10, 2, 11, 3, 12 };
+    sw_u32 dc1;
+    sw_wide u0;
+
+    env_params(&e, SW_PF_RGB888, 1000000, 0, 0);
+    env_start(&e);
+    add_img(&e, 1, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    add_img(&e, 2, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    add_img(&e, 3, 16, 16, SW_PF_RGB888, SW_CODEC_DEFLATE, 0, 0);
+    add_img(&e, 10, 16, 16, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    add_img(&e, 11, 16, 16, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    add_img(&e, 12, 16, 16, SW_PF_RGB888, SW_CODEC_RAW, 0, 0);
+    put_doc(&e, ids, 6);
+    feed(&e);
+    dc1 = dc(&e, 1);
+    u0 = e.s.image_used;
+    paint(&e, 0, 6 * YSTEP, &r);
+    CHECK(PIX(&r, 1) && PIX(&r, 2) && PIX(&r, 3) && PIX(&r, 10) && PIX(&r, 11) && PIX(&r, 12)
+          && e.s.l1_used == 3 * dc1 && r.decodes == 3,
+          "RAW mix: 3 copies, RAW drawn from L2 (no decoded copy)");
+    inv(&e, "raw_mix_all");
+
+    sw_store_set_l1_cap(&e.s, dc1);
+    CHECK(e.s.l1_used == dc1 && sw_wide_cmp(e.s.image_used, u0) == 0,
+          "RAW mix: soft trim drops copies only; L2 (U) is unchanged");
+    paint(&e, 0, 6 * YSTEP, &r);
+    CHECK(PIX(&r, 10) && PIX(&r, 11) && PIX(&r, 12) && e.s.l1_used <= dc1
+          && sw_wide_cmp(e.s.image_used, u0) == 0, "RAW mix: RAW drawn while copies compete for one slot");
+    inv(&e, "raw_mix_one_slot");
+
+    sw_store_set_l1_cap(&e.s, 0);
+    paint(&e, 0, 6 * YSTEP, &r);
+    CHECK(PIX(&r, 10) && PIX(&r, 11) && PIX(&r, 12) && PH(&r, 1, SW_PH_CACHE_FULL)
+          && e.s.l1_used == 0 && sw_wide_cmp(e.s.image_used, u0) == 0,
+          "RAW mix: L_soft=0 leaves every RAW image drawn, copies refused");
+    inv(&e, "raw_mix_zero");
+
+    sw_store_set_l1_cap(&e.s, 1000000);
+    paint(&e, 0, 6 * YSTEP, &r);
+    CHECK(PIX(&r, 1) && PIX(&r, 2) && PIX(&r, 3) && PIX(&r, 10) && e.s.l1_used == 3 * dc1
+          && sw_wide_cmp(e.s.image_used, u0) == 0, "RAW mix: recovery redecodes the copies, RAW untouched");
+    inv(&e, "raw_mix_recovered");
+    env_close(&e, 0, "RAW mix: clean release");
+}
+
 void test_store(codec_check_fn check)
 {
     chk = check;
     test_params();
     test_jpeg_opts_store();
     test_l1_soft_cap();
+    test_raw_mixed_pressure();
     test_register_evict();
     test_release_points();
     test_collect();
