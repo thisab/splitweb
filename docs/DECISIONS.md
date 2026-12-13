@@ -6233,19 +6233,24 @@ fallback: repaint +97…+130 %. 32 jobs, all `RESULT: ok`, CRCs equal.
 Windows 95, 15/24/32 bpp, the 486 and low-memory profiles are unvalidated. The availability fit predicts
 against an empty client. Details: `docs/d/D6.2-ADAPTIVE-RESIZING.md`.
 
-*Amended by D-162: `auto` is `balanced` only for `RGB565`; a pass at one factor is no longer inferred
-from another; exactly-grey images need 128 grey levels instead of 256 colours.*
+*Amended by D-162: `auto` is `balanced` only for `RGB565`; a pass at one factor is never inferred from
+another, and availability measures every admissible factor; exactly-grey images need 128 grey levels
+instead of 256 colours. D6.2 accepted and closed 2026-12-12.*
 
-## D-162 · 2026-12-12 · D6.2 review: per-factor fidelity, C2 accounting, grey-level gate, `auto` availability for PAL8
+## D-162 · 2026-12-12 · D6.2 review and closure: per-factor fidelity, C2 accounting, grey-level gate, `auto` availability for PAL8
 
 **Decision.**
 - **`auto`.** `balanced` for `RGB565` only; `availability` for `PAL8`, `RGB555` and `RGB888`. Operators
   whose `PAL8` clients run 8 bpp displays may pass `--image-resize balanced`.
-- **Fidelity.** Each factor used has its own SSIM_y measurement. A failure at ×2 or above implies failure at
-  larger factors; nothing else is inferred. The largest acceptable factor is searched upward from ×2;
-  ×1.5 is measured only if ×2 fails.
+- **Fidelity.** Each factor used has its own SSIM_y measurement; a pass is never inferred. Availability
+  (admission and fit) measures every admissible factor until one passes, since the alternative is a
+  placeholder. Performance (`balanced`, `speed`) keeps conservative early termination: factors above a
+  measured failure at ×2 or more are skipped, searching upward from ×2 and measuring ×1.5 only if ×2
+  fails; a skipped factor can only forgo a reduction, never lower fidelity. The absence of
+  counterexamples above ×2 is an observation, not monotonicity.
 - **Availability.** A conditionally admitted box counts towards C2 at the smallest factor that admits it
-  and is never sent smaller than that. An image that cannot be reduced keeps its placeholder without
+  and is never sent smaller than that: admission selects a factor ≥ that one, the performance plan and
+  the fit only raise factors. An image that cannot be reduced keeps its placeholder without
   stopping the fit of the others. Candidates replaced by a reduced form are unpinned from the page.
 - **Grey.** An image whose every pixel is exactly grey passes the colour test with 128 distinct levels;
   the ratio and flat-colour tests, exact-grey detection and the JPEG grey path are unchanged.
@@ -6257,7 +6262,9 @@ cached repaint rose 61–114 % for a 5–11 % shorter first paint, and the serve
 8 bpp display); a new client option or capability to report the display (rejected: frozen protocol, a
 production feature for an experiment); keep monotone inference (rejected: 15 of 64 corpus images score
 higher at ×2 than at ×1.5, so passes would be wrongly inferred); infer nothing (rejected: no violation was
-found from ×2 upwards, and the inference saves measurements on later questions); a lower grey threshold or
+found from ×2 upwards, and for the performance policy skipping saves measurements at no fidelity cost);
+skip in availability too (rejected at acceptance: it can leave a placeholder where a larger factor
+passes); a lower grey threshold or
 a tolerance-based grey test (rejected: no evidence below 153 levels; tolerance would weaken protection).
 
 **Rationale.** [P233, 1024×768 16 bpp, `-m 2`, PAL8 negotiated] page 12: repaint 134 → 288 ms, first
@@ -6270,3 +6277,11 @@ covered by tests that fail on the previous code.
 **Limits.** The high-colour PAL8 run is a 64 MiB P233 using the 2 MiB profile, not a 16 MiB machine; the
 grey threshold rests on one real and 64 synthetic photographs. Details: `docs/d/D6.2-ADAPTIVE-RESIZING.md`
 §11.2 and §14.
+
+**Closure.** Accepted 2026-12-12 with the final refinement (availability measures every admissible
+factor; deterministic non-monotone tests) and the SSIM memory baseline stated per part (image storage,
+band workspace, peak per call). Follow-up items, not blockers: empty-cache availability fit (remaining
+D7), fixed soft budgets, limited real grey coverage, extra cost on galleries where every candidate fails
+(kept as a D8 server-performance and concurrency case), real 16/32 MiB systems, Windows 95 and older
+processors, 32 bpp, transient software stretch for expensive direct-colour paths. No protocol change for
+display depth or stretch performance.

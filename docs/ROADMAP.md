@@ -923,14 +923,15 @@ INI reference: `docs/CLIENT-CONFIGURATION.md`. See `docs/d/D-READINESS.md`.
 JPEG fidelity review: `docs/d/D-JPEG-FIDELITY-REVIEW.md`.
 
 **Revised order after the D6 review (2026-12-12):** D7.1 → D6.1 (native display-format rendering) →
-D6.2 (adaptive resizing and codec selection) → the rest of D7 → D8 → checkpoint E. D6 remains open.
-**D7.1 implemented and P233-validated (2026-12-12, D-158; awaiting review):** the memory-pressure
+D6.2 (adaptive resizing and codec selection) → the rest of D7 → D8 → checkpoint E. D6 closed with D6.2
+(2026-12-12).
+**D7.1 implemented and P233-validated (2026-12-12, D-158; accepted):** the memory-pressure
 controller no longer treats low free memory as pressure. A capacity target and qualified paging
 evidence now drive `L_soft`, and sampling continues while nothing paints
 (`docs/d/D7.1-MEMORY-CONTROLLER.md`). The 94 logged D6 escalations replay with 0 reductions. On the
 P233, 17 jobs at 16 bpp showed no false step and unattended recovery after genuine swap growth.
-**D6.1 implemented and P233-validated at 16, 24 and 8 bpp (2026-12-12, D-159, D-160; awaiting final
-acceptance):** on a verified native 5-6-5 display the client negotiates `RGB565`, removing GDI's
+**D6.1 implemented and P233-validated at 16, 24 and 8 bpp (2026-12-12, D-159, D-160; accepted and
+closed):** on a verified native 5-6-5 display the client negotiates `RGB565`, removing GDI's
 per-pixel 5-5-5 → 5-6-5 conversion. Cached repaint of stretched images 195–386 → 113–131 ms, memory
 and cache accounting unchanged. An odd-column stretch behaviour of the display driver is
 compensated only where a start-up test finds it (cause not established). RGB565 is in the
@@ -940,16 +941,18 @@ strips (about 1.7–1.9× faster than GDI there) is recorded as a D7 candidate, 
 refactored `blit_dib` is regression-tested at 8 bpp. 15 bpp is not offered by the P233 driver;
 32 bpp is deferred to D8; Windows 95 and other drivers are not validated
 (`docs/d/D6.1-NATIVE-RENDERING.md`). The D6.2 resizing policy stays conservative and
-availability-oriented at 24 bpp. Next: D6.2, after acceptance.
+availability-oriented at 24 bpp.
 **D6.2 implemented, host- and P233-validated at 8 and 16 bpp, independently reviewed (2026-12-12, D-161,
-D-162; awaiting acceptance):**
+D-162; accepted and closed):**
 the server reduces photographs (classified conservatively, SSIM_y ≥ 0.80) by 1.5–4× and draws them into
 their original boxes, so that images the client could not hold are shown (availability) and decode,
 decoded memory and server encoding cost less (performance). `--image-resize
 {auto,off,availability,balanced,speed}`; `auto` is `balanced` for `RGB565` and availability-only
 for `PAL8`/`RGB555`/`RGB888`, where a reduced image doubled the repaint on the P233 (PAL8 on a high-colour
-display, the RGB555 fallback). No protocol or client change
-(`docs/d/D6.2-ADAPTIVE-RESIZING.md`). Next, after acceptance: the rest of D7, then D8.
+display, the RGB555 fallback); an explicit `balanced` remains for PAL8 clients known to render indexed
+colour efficiently. No protocol or client change (`docs/d/D6.2-ADAPTIVE-RESIZING.md`). Follow-up: a
+cache-aware availability fit (the rest of D7); the image-heavy rejected-candidate workload as a D8
+server-performance and concurrency case. Next: the rest of D7, then D8.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:
 `docs/d/D-READINESS.md` §6 (summary: responsiveness, speed and low memory first; 486DX/x87

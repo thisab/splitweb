@@ -2855,7 +2855,7 @@ deterministic replay of the policy's own output. Full report: `docs/d/D6.2-ADAPT
 | Failing the floor / protected image | +62 ms / +4–5 ms |
 | Throughput, 1/2/4 threads | RGB565 8.9/15.7/18.8 images/s; PAL8 1.1/1.6/2.0 |
 | Review: SSIM non-monotonicity, 64 corpus images | ×2 scores above ×1.5 for 15 (by ≤ 0.016); 0 violations among ×2/×3/×4 and ×1.5 vs ×3 |
-| Review: banded SSIM extra peak memory (whole image) | 2.8 / 4.6 / 8.7 MiB at 0.6 / 1.9 / 6 Mpx; 79–96 ms/Mpx |
+| Review: SSIM memory per measurement, 960×640 / 1600×1200 / 3000×2000 | uint8 RGB original 1.8 / 5.5 / 17.2 MiB; band workspace 2.8 / 4.6 / 8.7 MiB (∝ width, ~2.9 KiB per column); peak of one call 5.0 / 11.5 / 34.4 MiB; 79–96 ms/Mpx |
 | Review: gallery, 17 failing 800×600 photographs, `balanced` | 34 SSIM runs (was 68), analysis 1.28 s (was 2.5), `resolve` 2.59 s (was 3.84; `off` 1.10) |
 | Review: same, passing photographs | `balanced` 17 runs, `resolve` 1.52 s (`off` 1.28); `speed` 34 runs, 1.67 s |
 | Review: grey gate (128 levels for exact grey) | 1 decision changed in 252 (a 254-level grey photograph); grey protected controls all fail the ratio test |

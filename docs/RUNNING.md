@@ -59,7 +59,7 @@ Useful options (`--help` lists them all; the server's docstring lists every page
 | `--write-chunk N --write-delay MS` | send in small pieces, as over a slow link |
 
 | `--ping-interval S` | keepalive interval (default 30 s) |
-| `--image-resize MODE` | adaptive image resolution (D6.2): `auto` (default: `balanced` for `RGB565` sessions, `availability` for `PAL8`/`RGB555`/`RGB888`; pass `balanced` explicitly when the `PAL8` clients are known to run 8 bpp displays), `off`, `availability` (reduce photographs only so that they can be shown), `balanced` (also bound decode and paint work: ≤ 250 000 px per image, ≤ 500 000 per screen), `speed` (100 000 / 250 000). Needs `IMAGE_STRETCH`; text, UI, line art and small images are never reduced |
+| `--image-resize MODE` | adaptive image resolution (D6.2): `auto` (default: `balanced` for `RGB565` sessions, `availability` for `PAL8`/`RGB555`/`RGB888`; pass `balanced` explicitly when the `PAL8` clients are known to render indexed colour efficiently, i.e. 8 bpp displays), `off`, `availability` (reduce photographs only so that they can be shown), `balanced` (also bound decode and paint work: ≤ 250 000 px per image, ≤ 500 000 per screen), `speed` (100 000 / 250 000). Needs `IMAGE_STRETCH`; text, UI, line art and small images are never reduced |
 | `--offer-timeout S` | unanswered download offers expire (default 300 s) |
 
 The protocol is experimental (current version 0.4, spoken by every component in this tree; D-114 to D-116): the client, the synthetic server and
