@@ -618,7 +618,7 @@ prefix). Every job reported RESULT ok with 0 errors, 0 skipped checks, and heap 
 
 **Finding (usability, not a script failure).** The frame is created at 640x480 at the default position Windows chooses.
 At 800x600 that position was (110,110), so the frame ends 18 px below the 572-px work area, under the taskbar,
-which covers the lower status strip in ordinary use (test mode's window is topmost). At 640x480 a 640x480 frame
+which in ordinary use covers the lower part of the status strip and the frame (test mode's window is topmost). At 640x480 a 640x480 frame
 cannot fit the work area at all (452 px high with the default taskbar). Proposed correction, for review: limit the
 initial frame to the work area (`SystemParametersInfoA` `SPI_GETWORKAREA`, already imported) and keep it inside it.
 Not applied during the matrix, so all modes run the same build.
