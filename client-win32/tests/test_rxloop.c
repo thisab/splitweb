@@ -64,7 +64,6 @@
 #include "palcore.h"
 
 static int checks, failures;
-static unsigned long e1_dropped, e1_dropped_other;  /* E1 posts lost to the model's full queue */
 #define CHECK(c, what) do { checks++; if (!(c)) { failures++; printf("FAIL: %s (line %d)\n", what, __LINE__); } } while (0)
 
 /* ------------------------------------------------------------ session */
@@ -182,7 +181,11 @@ static const char *const rule_name[R_N] = {
 #define TICK_US 250000L                 /* TIMER_NET */
 #define ERR_RESET 10054                 /* WSAECONNRESET */
 #define ERR_REFUSED 10061               /* WSAECONNREFUSED */
-#define QMAX 8192
+/* The queue holds what PostMessage's documented per-queue limit allows (10,000 posted messages;
+   no figure is documented for Windows 95). A schedule needing more is not one Windows could deliver:
+   the run fails. Nothing is ever dropped silently; the one deliberate loss (drop_nth) is counted. */
+#define QMAX 10000
+#define RECV_US 200L                    /* model cost of a recv call */
 #define CAP 4096L
 #define LIMIT 16384UL
 #define NOTIME (-1L)
@@ -224,7 +227,10 @@ typedef struct {
     /* the thread */
     long now, timer;
     struct { long t; int type; unsigned slot, num; unsigned long h, owner; } q[QMAX];
-    int qh, qn, dmode, strict_queue;
+    int qh, qn, dmode, qhigh;
+    unsigned long posted, suppressed, injected_lost;    /* posts; FD_READ arrivals while disabled; drop_nth */
+    unsigned long in_n, in_max;         /* input messages retrieved, the longest wait (us) */
+    double in_sum;
     long posted_fdread, dispatch_limit, dispatched;
     /* the client */
     unsigned char buf[CAP];
@@ -258,12 +264,11 @@ static void post_full(sim *m, int type, unsigned slot, unsigned long h, unsigned
         m->q[i].h = h;
         m->q[i].owner = owner;
         m->qn++;
-    } else if (m->strict_queue) {
-        CHECK(0, "model queue full");   /* a lost message would hide what the lifecycle checks look for */
-    } else if (type == M_FDREAD || type == M_INPUT) {
-        e1_dropped++;                   /* E1 (before D8.2): the re-enable growth saturates the queue */
+        if (m->qn > m->qhigh)
+            m->qhigh = m->qn;
+        m->posted++;
     } else {
-        e1_dropped_other++;             /* the same saturation, losing a close or reset: a model limit */
+        CHECK(0, "model queue full: the schedule needs more than a Windows queue holds");
     }
 }
 
@@ -275,8 +280,10 @@ static void post_as(sim *m, int type, unsigned slot, unsigned long h)
 /* the current socket's message (or the client's own, for M_INPUT) */
 static void post(sim *m, int type)
 {
-    if (type == M_FDREAD && m->drop_nth && ++m->posted_fdread == m->drop_nth)
+    if (type == M_FDREAD && m->drop_nth && ++m->posted_fdread == m->drop_nth) {
+        m->injected_lost++;             /* fault injection: this notification is lost on purpose */
         return;
+    }
     post_full(m, type, netid_slot(&m->id), m->h, m->att);
 }
 
@@ -296,6 +303,8 @@ static void level(sim *m)
     if (m->armed && m->arrived > m->rd) {
         post(m, M_FDREAD);
         m->armed = 0;
+    } else if (m->arrived > m->rd) {
+        m->suppressed++;                /* no message until a recv re-enables it (4.3.7) */
     }
 }
 
@@ -353,9 +362,12 @@ static void deliver_due(sim *m)
     }
 }
 
-static void deliver_next_now(sim *m)    /* data arriving immediately before or after a recv */
+/* data arriving immediately before or after a recv: only an arrival that falls within the recv itself
+   moves to its edge (earlier, every next arrival was pulled forward from any distance, which compressed
+   the one-byte schedules to the client's own recv rate) */
+static void deliver_next_now(sim *m)
 {
-    if (m->ai < m->narr) {
+    if (m->ai < m->narr && m->arr[m->ai].t <= m->now + RECV_US) {
         m->arr[m->ai].t = m->now;
         deliver_due(m);
     }
@@ -378,7 +390,7 @@ static long o_read(void *u)
 {
     sim *m = (sim *)u;
     unsigned long avail, k;
-    m->now += 200;
+    m->now += RECV_US;
     deliver_due(m);
     if ((unsigned)rnd(m, 100) < (unsigned)m->race_pct)
         deliver_next_now(m);
@@ -573,8 +585,13 @@ static void dispatch(sim *m, int type, unsigned slot, unsigned long h, unsigned 
 static int pick(sim *m)
 {
     int cand[64], nc = 0, i, j;
-    if (m->dmode == D_FIFO)
+    if (m->dmode == D_FIFO) {
+        /* GetMessage: posted messages before input (sent, posted, input, paint, timer) */
+        for (i = 0; i < m->qn; i++)
+            if (m->q[(m->qh + i) % QMAX].type != M_INPUT)
+                return i;
         return 0;
+    }
     for (i = 0; i < m->qn && nc < 64; i++) {
         int at = (m->qh + i) % QMAX, first = 1;
         if (m->q[at].t > m->now)
@@ -604,6 +621,13 @@ static long run_loop(sim *m)
             unsigned long hh, owner;
             int at = (m->qh + k) % QMAX;
             type = m->q[at].type;
+            if (type == M_INPUT) {
+                unsigned long w = (unsigned long)(m->now - m->q[at].t);
+                m->in_n++;
+                m->in_sum += (double)w;
+                if (w > m->in_max)
+                    m->in_max = w;
+            }
             slot = m->q[at].slot;
             hh = m->q[at].h;
             owner = m->q[at].owner;
@@ -687,7 +711,7 @@ static int plan(sim *m, unsigned long seed, int shape)
         return 0;
     while (left) {
         unsigned long b = shape == 1 ? m->n                  /* everything at once */
-                        : shape == 2 ? 1                     /* one byte at a time */
+                        : shape == 2 || shape == 4 ? 1       /* one byte at a time */
                         : shape == 3 ? (unsigned long)CAP    /* exactly the buffer */
                         : rnd(m, 5) == 0 ? 1 + rnd(m, 20000)
                         : burst_sizes[rnd(m, sizeof(burst_sizes) / sizeof(burst_sizes[0]))];
@@ -697,7 +721,11 @@ static int plan(sim *m, unsigned long seed, int shape)
         m->arr[k].k = b;
         k++;
         left -= b;
-        t += shape == 2 ? (unsigned long)rnd(m, 3) * 100UL : (unsigned long)gaps[rnd(m, sizeof(gaps) / sizeof(gaps[0]))];
+        /* shape 2: one-byte segments 0-3 ms apart, as the physical E1 fragment workload; shape 4, the
+           overload experiment: 0-200 us apart, faster than the client's recv cycle */
+        t += shape == 2 ? (unsigned long)rnd(m, 31) * 100UL
+           : shape == 4 ? (unsigned long)rnd(m, 3) * 100UL
+           : (unsigned long)gaps[rnd(m, sizeof(gaps) / sizeof(gaps[0]))];
     }
     m->narr = k;
     (void)seed;
@@ -706,6 +734,8 @@ static int plan(sim *m, unsigned long seed, int shape)
 
 typedef struct {
     unsigned long runs, stalls, wrong, premature, recvs, empty, fdread, stale_reads, timer, fdwrite, why[RX_NWHY];
+    unsigned long qhigh, posted, suppressed, injected, in_n, in_max;
+    double in_sum;
 } tally;
 
 /* One run. tail: 0 silence, 1 graceful close (1.1: FD_CLOSE at once), 2 close after the drain, 3 reset. */
@@ -776,6 +806,15 @@ static void one(const unsigned char *d, unsigned long n, const ref *r, unsigned 
             CHECK(m->timer == NOTIME && m->qn == 0, "quiescent at the end");
         }
     }
+    if ((unsigned long)m->qhigh > t->qhigh)
+        t->qhigh = (unsigned long)m->qhigh;
+    t->posted += m->posted;
+    t->suppressed += m->suppressed;
+    t->injected += m->injected_lost;
+    t->in_n += m->in_n;
+    t->in_sum += m->in_sum;
+    if (m->in_max > t->in_max)
+        t->in_max = m->in_max;
     t->recvs += m->recvs;
     t->empty += m->empty;
     t->fdread += m->fdread_msgs;
@@ -797,7 +836,6 @@ static sim *lc_start(const unsigned char *d, unsigned long n, int rule, int dmod
     sim *m = (sim *)calloc(1, sizeof(sim));
     if (!m)
         return 0;
-    m->strict_queue = 1;
     m->d = d;
     m->n = n;
     m->rng = 77;
@@ -1351,6 +1389,9 @@ static void report(const char *what, const tally *t)
            "(first read empty %5lu) timer %5lu FD_WRITE %4lu | ends limit %lu empty %lu short %lu end %lu\n",
            what, t->runs, t->stalls, t->wrong, t->premature, t->recvs, t->empty, t->fdread, t->stale_reads,
            t->timer, t->fdwrite, t->why[RX_LIMIT], t->why[RX_EMPTY], t->why[RX_SHORT], t->why[RX_END]);
+    printf("  %-34s queue: high-water %5lu, posted %8lu, FD_READ arrivals while disabled %8lu, lost on purpose %lu"
+           " | input retrieved %5lu, wait mean %.0f us, max %lu us\n", "", t->qhigh, t->posted, t->suppressed,
+           t->injected, t->in_n, t->in_n ? t->in_sum / (double)t->in_n : 0.0, t->in_max);
 }
 
 static unsigned char *slurp(const char *path, unsigned long *n)
@@ -1518,6 +1559,17 @@ int main(int argc, char **argv)
                     for (seed = 1; seed <= (shape ? 3 : seeds); seed++)
                         one(d, n, &r, seed + 1000UL * (unsigned long)shape, mode, tail, shape, 0, 0, &t, 1);
             report(mode ? "short: documented socket" : "confirm: documented socket", &t);
+            if (n < 10000UL) {
+                /* overload: one-byte segments faster than the client's recv cycle (not a physical regime of
+                   this server); every recv finds new data and re-enables, so FD_READ messages pile up as
+                   documented. Larger streams would need more than a Windows queue holds. */
+                tally o;
+                memset(&o, 0, sizeof(o));
+                for (tail = 0; tail <= 3; tail++)
+                    for (seed = 1; seed <= 3; seed++)
+                        one(d, n, &r, seed + 4000UL, mode, tail, 4, 0, 0, &o, 1);
+                report(mode ? "short: overload, 1 B per 0-200 us" : "confirm: overload, 1 B per 0-200 us", &o);
+            }
             if (mode == RX_CONFIRM)
                 lifecycle(d, n, &r, seeds, n < 10000UL);
             /* negative controls */
@@ -1526,10 +1578,6 @@ int main(int argc, char **argv)
                 one(d, n, &r, seed, mode, 0, 0, 0, (long)(1 + seed % 6), &neg_drop[mode], 0);
             }
         }
-        if (e1_dropped || e1_dropped_other)     /* E1 runs only: the lifecycle runs fail on a full queue */
-            printf("  E1 model queue saturated (%d entries): %lu FD_READ or input posts lost, %lu other\n",
-                   QMAX, e1_dropped, e1_dropped_other);
-        e1_dropped = e1_dropped_other = 0;
         free(d);
     }
     printf("negative controls (all data arrived, then silence):\n");
