@@ -588,11 +588,40 @@ the D-007 reference pages.
 
 | Mode | TC | TL | TR | TM | Reference pages |
 |---|---|---|---|---|---|
-| 800x600, 8 bpp | pending | pending | pending | pending | pending |
+| 800x600, 8 bpp | ok | ok | ok | ok | ok (5 of 5) |
 | 800x600, 16 bpp | pending | pending | pending | pending | pending |
 | 640x480, 8 bpp | pending | pending | pending | pending | pending |
 | 640x480, 16 bpp | pending | pending | pending | pending | pending |
 | a 16-colour mode, if the driver offers one | `TC16` pending | not run | not run | not run | not run |
+
+**800x600, 8 bpp [hw] (2026-12-13).** Identity checked from each job's `info` line: Windows 98 4.10.2222,
+65,020 KiB physical, 800x600, 8 bits x 1 plane, 256-entry palette device. Client build `0a7a5f6663323dad` (sha256
+prefix). Every job reported RESULT ok with 0 errors, 0 skipped checks, and heap and GDI 0 at exit.
+- **`TC`.**
+  - The real mode is classified within the scope, and the indicator is hidden.
+  - The four simulated classes give the messages exactly as on the host.
+  - Pretended 4 bits, 320x200 and 1 bit at 640x400 each give the expected class, status text and indicator. The
+    indicator survives two navigations and a scroll.
+  - `display pretend off` clears it and shows "The display mode meets Splitweb's requirements again."
+- **`TL`.**
+  - Default window 640x480 (client 632x434): Back 41, Forward 54, Reload 50, Stop 38, address bar 391 and Go 34
+    pixels wide, all 21 high. Menu bar on one line (19 px). Viewport 612x366. No overlap and nothing outside the frame.
+  - Maximized: address bar 559 px, viewport 780x466.
+  - Tall fixture (800x100,000): both bars reach the far corner (sx 188, sy 99,634; the vertical bar is scaled 1:4
+    above 30,000 px).
+  - Connection dialog: 405x298 at (0,38), inside the 800x572 work area, with all 8 identified controls inside it.
+  - Minimum tracking size 320x200 (report only): address bar 71 px, viewport 292x86, no overlap.
+- **`TR`, `TM`.** Every compare identical. Mask checks: worst level error 0, 0 wrong pixels.
+- **Reference pages.** The five D-007 sites were typed into the address bar at the default window. Each loaded
+  (31-138 images held, 0 refused, 0 memory failures), was laid out at the viewport width (612 px), and scrolled to
+  1,500 px or to its end. Layout was unchanged throughout. The server peaked at 492 MB, inside a 2 GiB memory scope.
+
+**Finding (usability, not a script failure).** The frame is created at 640x480 at the default position Windows chooses.
+At 800x600 that position was (110,110), so the frame ends 18 px below the 572-px work area, under the taskbar,
+which covers the lower status strip in ordinary use (test mode's window is topmost). At 640x480 a 640x480 frame
+cannot fit the work area at all (452 px high with the default taskbar). Proposed correction, for review: limit the
+initial frame to the work area (`SystemParametersInfoA` `SPI_GETWORKAREA`, already imported) and keep it inside it.
+Not applied during the matrix, so all modes run the same build.
 
 **640x480 usability assessment.** Automated rendering checks alone do not establish usability. At 640x480 each point
 below is assessed from `TL` geometry and recorded with its evidence:
