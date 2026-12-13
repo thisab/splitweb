@@ -8,7 +8,7 @@ E4 (8-bit-only libjpeg-turbo link) validated, then adopted in `turbo` and `turbo
 E6 (RAW and mixed-codec workloads) evaluated on the host: no defect, current implementation retained (2026-12-13, section 5);
 E5 (software stretching for RGB555 and PAL8 on 16 and 24 bpp bands) implemented and validated at 24, 16 and 8 bpp,
 adopted (2026-12-13, D-167, section 7.10). Consolidated D7 review complete (2026-12-13, `docs/d/D7-CLOSURE.md`, D-169):
-no blocking defect; D7 recommended for closure, awaiting acceptance.**
+no blocking defect; D7 accepted and closed by the operator (2026-12-13).**
 Production code changes: receive-path instrumentation (`perf` counters; no effect unless `perf` is on) and the
 E2 on-demand diagnostic workspace and the 1a follow-up (section 6), which touch no production path except that the
 log buffer of `-l` is committed when the log opens; the E4 8-bit-only libjpeg-turbo link (section 6.1); for E1, the receive slice moved unchanged into a portable

@@ -964,14 +964,22 @@ faster. Native RGB565, 8 bpp PAL8, 1:1 draws, RGB888 and masks keep the GDI path
 workspace is 11,264 bytes, allocated at first use and released per session; on allocation failure GDI draws the whole
 session. The E2 8 bpp `dibcheck` regression passed in the same session. No protocol, store, codec-threshold or
 server-default change.
-**D7 consolidated review (2026-12-13, `docs/d/D7-CLOSURE.md`, D-169; D7 recommended for closure, awaiting
-acceptance):** no defect in production code; production defaults unchanged. The TR scene script's palette check now
+**D7 consolidated review (2026-12-13, `docs/d/D7-CLOSURE.md`, D-169; D7 accepted and closed by the operator (2026-12-13)):** no defect in production code; production defaults unchanged. The TR scene script's palette check now
 follows the display class and passes at 8 bpp (`6ee7c29`). The 8 bpp replays built for another palette keep valid
 timings and path selection but not colours; no measurement is withdrawn. The 11,264-byte stretch workspace lies
 within the budget's fixed overhead term, so the negotiated limits are unchanged. All three client configurations, the
 library suites, the vectors, the release-package checks, REUSE and a scoped ScanCode pass. **The prioritised D8 plan,
 with gates M1-M7, coverage items C1-C6, acceptance criteria and the hardware the operator must provide, is
 `docs/d/D7-CLOSURE.md` §8; it awaits approval and has not begun.**
+**D7 accepted and closed (2026-12-13). D8 begun: plan, gates and criteria in `docs/d/D8-VALIDATION.md` (reconciled with
+`docs/d/D7-CLOSURE.md` §8.2; Windows 95, 486DX, physical 16/32 MiB, other drivers and 15/32 bpp are conditional support
+requirements, documented as limitations when not validated).** D8.1 initial stage (host and P233 at 8 bpp): long
+byte-limited sessions through the real planner (18,000 documents, invariants held, pressure rule on 2,366), a
+104-document P233 session against the live synthetic server and the five reference sites through the browsing server,
+with the client's encoded total equal to the server's after all 206 documents and heap/GDI 0 at exit. Long-session
+stability, integrated accounting, the pressure rule and the reference sites meet their criteria; repeated genuine
+pressure and recovery does not yet (1 of 3 cycles), pending an operator-acknowledged heavier pressure job. Stopped for
+review.
 **D8 validation plan additions (from E5 and the display requirements, D-168, D-169):**
 - Display support classes (README, "Display requirements"):
   - intended: a functional driver with at least 256 colours (8, 15, 16, 24 or 32 bpp), 640x480 or more;

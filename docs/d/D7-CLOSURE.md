@@ -1,6 +1,6 @@
 # D7 closure: consolidated correctness, integration and readiness review
 
-Status: **review complete (2026-12-13); no blocking defect found; D7 recommended for closure, awaiting acceptance.**
+Status: **review complete (2026-12-13); no blocking defect found; D7 accepted and closed by the operator (2026-12-13).**
 D8 has not begun. This document consolidates D7. The detailed record stays in `docs/d/D7-INVESTIGATION.md`
 (E1-E6), `docs/d/D7.1-MEMORY-CONTROLLER.md`, D-158 and D-163 to D-168. The closure decisions are D-169 (closure,
 test correction, measurement validity, display classes) and D-170 (checkpoint F direction).
