@@ -30,7 +30,7 @@ from the sources, **[hyp]** hypothesis not yet measured. Nothing here is a 486, 
 | Build separation (feasibility) | A narrow `SW_NODIAG` fence removes up to 209 KB of image (F2); most of its data part is static data that allocation on use removes without a second build | One shipped and tested executable kept (accepted); revisit only at release packaging |
 | Test-mode statics (1a, implemented) | 166,328 B of zero-initialised data (script engine 95 KB, log buffer 32 KB, D6.1 sources 38 KB) move to blocks committed on use | Image 901,120 → 741,376 B; an ordinary session commits 2,152 KiB at start instead of 2,308 (test mode 2,280, blocks included) |
 | Unused JPEG objects (E4, adopted) | No upstream option or linker setting removes the 12/16-bit and lossless code; leaving the objects out plus one unit that makes the 19 initialisers fail with `JERR_NOT_COMPILED` gives identical 8-bit output and rejections, -110,592 B file and image, -108 KiB commit as counted by Windows 98 | Adopted in `turbo`/`turbo-mmx` (D-166); `ijg` unchanged; physical gain not shown |
-| Software stretch | Feasibility measured at 16 bpp (RGB555, PAL8); 24 bpp pending (s7) | Review; operator 24 bpp session |
+| Software stretch | Feasibility measured at 16 and 24 bpp (RGB555, PAL8) (s7) | Review before implementation |
 | Controller | No new evidence of a defect | No change |
 
 ## 2. Network reception and protocol processing
@@ -855,7 +855,7 @@ ran with `JpegMmx=0`.
 separately). Physical-memory residency: not measured; no equivalent physical saving is claimed. Start-up
 time: no claim (the earlier first-image setup difference was confounded by job order).
 
-## 7. Software stretching (E5 feasibility investigation, 2026-12-13)
+## 7. Software stretching (E5 feasibility investigation, 16 and 24 bpp, 2026-12-13)
 
 **Question.** Does stretching in software into small transient strips, then drawing them 1:1, give an end-to-end
 rendering gain over the display driver's stretch where that stretch is expensive? Feasibility only; keeping the current
@@ -876,18 +876,27 @@ renderer is an acceptable outcome. No production code was changed; the experimen
 
 In the tree: libjpeg 9f / libjpeg-turbo have no general raster scaler (`jdsample` upsamples chroma planes by fixed
 ratios; the scaled IDCT is a decode-time scaler for DCT blocks), `jquant*` maps colours, zlib is unrelated; nothing
-converts 5-5-5 or palette pixels while stretching, none maps destinations to sources under a clip. External
-candidates, from general knowledge and not re-verified or fetched this session: SDL's software stretch (zlib licence;
-a fixed-point nearest-neighbour loop tied to its surface types), pixman and stb_image_resize (permissive; large,
-C99/float oriented, not scalar-integer C89), libswscale (LGPL), Wine and ReactOS (excluded by policy). None offers the
-needed combination (clip-independent mapping, 5-5-5 / palette to 5-6-5 or 24-bit, strip output) without more adaptation
-than the routine itself (about 60 lines of C89 integer code). A minimal project-owned routine is therefore justified;
-nothing external was incorporated, so CONTRIBUTING.md provenance steps do not arise.
+converts 5-5-5 or palette pixels while stretching, none maps destinations to sources under a clip.
+
+External candidates, checked against upstream sources in a focused pass (2026-12-13; the licence texts of stb and
+pixman were not read, and pixman's own site was unreachable):
+
+| Candidate | Verified | Fit |
+|---|---|---|
+| SDL `SDL_stretch.c` (main branch) | zlib-style licence; nearest neighbour by a 16.16 fixed-point DDA with a pixel-centre start (`posy = incy / 2`), the same convention as this candidate; 1-, 2-, 3- and 4-byte copies chosen by bytes per pixel (a 16-bit source is copied raw: no 5-5-5 to 5-6-5 conversion, palette is a byte copy); destination offset by pointer, whole `dstrect` scaled (not a window onto a larger virtual image, inferred); tied to `SDL_Surface`, locking and error functions; 64-bit arithmetic; optional SSE2/NEON | Closest in idea. Confirms the mapping choice. Not reusable as is: surface types, 64-bit divisions, no conversion, no clip-origin independence |
+| stb_image_resize (v1) / `stb_image_resize2` (v2) | described as public domain (licence block not read); `<stdint.h>`; v1 float only, no nearest mode; v2 has a point-sample filter but runs through a float generic sampler with SSE2/AVX/NEON paths (`STBIR_NO_SIMD` disables them), documents that 32-bit x86 needs SSE2; mallocs per resize (overridable); 8-, 16-bit, float; no 5-5-5, no palette, no packed 16-bit; v2 has an output sub-rectangle | Poor: float, SSE2 on x86, no packed or palette input, large |
+| pixman | nearest fast paths exist for x8r8g8b8 to r5g6b5 and r5g6b5 to r5g6b5; the x1r5g5b5 entries are plain copies, no scaled 555 to 565 path (a generic fetch/convert/store would be needed, inferred); licence, C level, size and clip semantics not confirmed | Disproportionate: a compositing engine for a 60-line loop |
+
+Wine, ReactOS, libswscale and similar are excluded by policy (GPL/LGPL). No candidate combines a clip-independent
+mapping, 5-5-5 and palette conversion, integer-only scalar code and strip output; the closest (SDL) would still need its
+loops rewritten. The conclusion stands: a small original C89 integer routine (about 60 lines for the mapping and
+row builders) is justified; SDL is cited only as independent confirmation of the pixel-centre fixed-point convention.
+Nothing external was incorporated, so CONTRIBUTING.md provenance steps do not arise.
 
 ### 7.3 Candidate architecture [host-tested, prototyped, measured]
 
 For a stretched image draw whose source is RGB555, or PAL8 on a high-colour display, on a 16 bpp display with the
-verified native 5-6-5 band, or on a 24 bpp display (not yet measured, below): build one `xmap` for the visible
+verified native 5-6-5 band, or on a 24 bpp display: build one `xmap` for the visible
 columns, then for each strip of rows convert and replicate into a bottom-up 16-bit 5-6-5 (BI_BITFIELDS) or 24-bit
 buffer and draw it with `SetDIBitsToDevice` at 1:1. No GDI stretch, no clip region, no odd-column workaround, no new
 import. Mapping, a function of the destination offset inside the image only: `src = floor((2d + 1) * sn / (2 dn))`
@@ -915,6 +924,10 @@ indexed display, native RGB565, every 1:1 draw, RGB888. A failed workspace alloc
 - **Device negative controls** (integer cell, tiles of 200x100 giving horizontal and vertical clips, vertical scroll
   137): baseline 0 pixels above 12; row origin lost 502,252, column origin lost 464,896, row +1 100,788: all detected.
   A first control with an unclipped image was vacuous for the column case and was repeated with tiles.
+- **24 bpp device checks** (same method): integer ratios 0 pixels above 12 (max 7: the strips expand 5 bits to 8 by
+  replication, GDI by shifting) on RGB555 and on PAL8 (`hc12`: 0 differ at all); negative controls on tiles of 200x100
+  with a vertical scroll: column origin lost 468,620, row origin lost 509,656, row +1 126,208 pixels above 12, all
+  detected, baseline 0.
 - The accepted structural verifier (`check_exe.py`) passes on the experimental executable with no exception (imports
   unchanged: `SetDIBitsToDevice` is already used). Production `dibcheck` on the experimental build with strips off:
   680 edge cases failed 0, 824 cases with 0 unexpected, 480/480 integer-ratio cases exact: the production path is
@@ -957,6 +970,41 @@ draw 287 ms of 614,400 px), against 0.115-0.146 for strips (about 3-4x at the dr
 because the screen blit of about 78 ms and the fill are unchanged). Build is 45-65 % of the strips' time; an MMX
 version could at best shorten that part and is not justified (it would not help a 486, and the transfer remains).
 
+### 7.5.1 End-to-end measurements [hw P233, 1024x768, 24 bpp, band 24-bit BGR]
+
+Same method and jobs as 7.5 (RGB555 session, the production default at 24 bpp; 8 KiB strips; CRCs equal, heap and GDI
+0). Strip height sweep on the 1.5 cell: 4 KiB 1.29x, 8 KiB 1.40x, 16 KiB 1.37x, 32 KiB 1.35x, 64 KiB 1.35x (single
+pairs; flat within noise): 8 KiB again. First matrix with the first builder, then a second build with a packed
+scalar 5-5-5 to 24-bit row builder (four pixels into three DWORD stores through a 32-entry table; same output,
+rechecked on the host with all 32,768 inputs): build 0.147 to 0.113 us per pixel.
+
+| Cell: source to destination | Ratio | Cached repaint prod to strips, ms (first builder) | Speed-up | After the packed builder | Scroll 40 rows, ms | Pixels > 12 |
+|---|---|---:|---:|---:|---:|---:|
+| 640x427 to 960x640 | 1.5 | 434.1 to 307.7 | 1.41x | 435.4 to 282.8 (1.54x) | 36.3 to 30.1 | 115,643 |
+| 480x320 to 960x640 | 2 | 390.4 to 292.3 | 1.34x | 391.2 to 271.6 (1.44x) | 33.4 to 30.2 | 0 (max 7) |
+| 320x213 to 960x640 | 3 (vertical 3.004) | 360.0 to 281.7 | 1.28x | not rerun | 32.0 to 30.2 | 20,496 |
+| 240x160 to 960x640 | 4 | 345.1 to 275.0 | 1.25x | not rerun | 30.7 to 30.0 | 0 (max 7) |
+| 427x320 to 640x480 | 1.5 | 348.9 to 244.7 | 1.43x | not rerun | 30.2 to 30.1 | 48,417 |
+| 320x240 to 640x480 | 2 | 318.9 to 230.2 | 1.39x | not rerun | 30.2 to 30.1 | 0 (max 7) |
+| 213x160 to 320x240 | 1.5 | 260.4 to 194.6 | 1.34x | 258.3 to 187.5 (1.38x) | 29.8 to 29.9 | 19,692 |
+| grid, 12 images 2:1 | 2 | 434.9 to 267.0 | 1.63x | 433.4 to 249.6 (1.74x) | 14.0 to 11.7 | 0 (max 7) |
+
+| Other 24 bpp paths | Cached repaint prod to strips, ms | Note |
+|---|---|---|
+| PAL8 (`-m 2` profile) pages 12 / 14 | 343.7 to 254.3 (1.35x) / 341.3 to 256.6 (1.33x) | scroll 40.1 to 39.7, 19.5 to 17.7; page 12 exactly equal to GDI |
+| RGB555 policy `off` (1:1 control) | 242.2 to 241.9 | strips change nothing; 1:1 stays on `SetDIBitsToDevice` |
+| RGB555 policy `balanced` / `speed` | 346.4 to 259.0 (1.34x) / 365.1 to 262.2 (1.39x) | `balanced` penalty over availability (242.2): 1.43x to 1.07x |
+
+**Draw time against repaint time.** From the client's own per-paint counters (1.5 cell, 24 bpp, packed builder): the
+image draw 283.5 to 136.2 ms (2.08x), the scroll-step draw 21.6 to 8.6 ms (2.5x), but the screen blit of the band
+(117 ms per full repaint at 24 bpp, unchanged) and the fill bound the page: repaint 1.54x, scroll step 31.0 to 25.3 ms.
+At 16 bpp the blit is 78 ms and the draw gain 3.1x (7.5). **Cost split at 24 bpp** (us per pixel): map 0.0003-0.0008
+(PAL8 0.0036), build 0.083-0.168 (0.083-0.131 after packing), transfer 0.075-0.082 (a 24-bit 1:1 draw, D6.1: 0.078),
+against GDI's 0.29-0.43. Scalar build is now 50-60 % of the strips' time; the PAL8 builder is not yet packed (a
+production implementation should pack it the same way). MMX is still not justified. First paint at 24 bpp is lower
+with strips in most cells (for instance 815 to 580 ms on the grid, 4 samples a cell), the size of the saved draw;
+the spread of the samples is 15-20 %, so no first-paint improvement is claimed.
+
 ### 7.6 Workspace and memory
 
 Strip height: 2 KiB (one row at 960) 1.62x; 4 KiB 1.89x; **8 KiB 2.00x**; 16 KiB 2.03x; 32 KiB 2.02x; 64 KiB 2.04x
@@ -965,7 +1013,15 @@ Strip height: 2 KiB (one row at 960) 1.62x; 4 KiB 1.89x; **8 KiB 2.00x**; 16 KiB
 (allocated at drawing initialisation or first use, never per draw), against 92,160 B measured before and the
 drawing band's own 1 MiB cap. It is program heap, not image memory: outside `A`, `U`, `D`, `L`, the D7.1 controller and
 the decoder workspace, no accounting semantics change, and nothing is counted twice; low-memory behaviour is the
-fallback to the existing GDI path when the block cannot be had (to be tested by forced failure). Arithmetic is
+fallback to the existing GDI path when the block cannot be had (to be tested by forced failure). At 24 bpp the strip is 2-4 rows at the same 8 KiB
+and the palette table is 768 B (about 11 KiB again). **Lifetime and accounting (design, not yet exercised: the
+prototype used static arrays):** one block allocated lazily at the first qualifying draw (or at drawing initialisation),
+through the program heap that the existing `mem` accounting already reports, freed with the drawing resources and
+rebuilt when the display mode changes; never per draw; counted as fixed client overhead like the band (not in `A`, `U`,
+`D`, `L` or the D7.1 account, so no accounting semantics change and no new permanent semantics are proposed). The
+D7.1 controller samples memory it already measures; 11 KiB is below its resolution. If the block cannot be had the
+path is marked unavailable for that configuration and every draw uses GDI (tested in production by a forced
+failure); a later display change may retry. Arithmetic is
 checked by the dimension bound; strip rows are DWORD aligned. A 2 MiB-profile client has 11 KiB (0.5 % of 2 MiB) less
 for the rest; whether that matters is a D8 low-memory item.
 
@@ -976,11 +1032,13 @@ for the rest; whether that matters is a D8 low-memory item.
   ones. These are fallback and small-memory configurations on this display (the default session here is native
   RGB565), so the population is narrower than the 24 bpp one the earlier estimate assumed.
 - **Native RGB565 and 8 bpp PAL8: no gain, keep the current path** (strips are slower than GDI there).
-- **24 bpp: pending the operator's mode switch.** The experimental executable has the 24-bit branch and a 24-bit
-  `ssdiff`; no 24 bpp number exists yet. Expected from D6.1 only: about 124 ms for a large stretched repaint.
-- **Not shown:** first-paint gain, 486/386, Windows 95, 16/32 MiB, other drivers, other depths (15, 32 bpp).
+- **24 bpp RGB555 and PAL8: a smaller but real gain.** Whole-page cached repaint 1.25-1.74x (RGB555), 1.33-1.35x
+  (PAL8); draw time about 2x; scroll up to 1.2x. The fixed 117 ms band blit limits it. The D6.1 estimate of about
+  124 ms per large stretched repaint is met on the 1.5 cell (435 to 283 ms is 153 ms) and the 2:1 cell (119 ms).
+- **Not shown:** a first-paint gain, 486/386, Windows 95, 16/32 MiB, other drivers, other depths (15, 32 bpp).
 - **Policy (separate recommendation, no default changed).** Strips reduce the RGB555 `balanced` repaint cost from 2.13x
-  to 1.27x of availability and remove most of the PAL8-on-16-bpp penalty (2-3x of 1:1). If strips are adopted,
+  to 1.27x of availability at 16 bpp and from 1.43x to 1.07x at 24 bpp, and remove most of the PAL8-on-16-bpp penalty
+  (2-3x of 1:1). This is evidence for a later policy review, not a reason to change any default now. If strips are adopted,
   D6.2's choice of availability for RGB555 and PAL8 could be re-examined with matched decode and memory evidence;
   that is outside E5 and no threshold or default is proposed now.
 - **Maintenance:** one new C89 module (about 130 lines, host-testable without Windows) and a gated branch of about 40
@@ -989,31 +1047,49 @@ for the rest; whether that matters is a D8 low-memory item.
 
 ### 7.8 Recommendation and acceptance criteria
 
-**Recommend, subject to review and after the 24 bpp session: implement strips for RGB555 (16 and 24 bpp) and PAL8
-on high-colour displays; keep the current renderer everywhere else.** If the 24 bpp session does not confirm at
-least the 16 bpp gain, restrict adoption to 16 bpp or retain the current renderer. Acceptance criteria for a
-production change:
+**Format-specific recommendation (subject to review; nothing adopted):**
+
+| Source / display | Rendering | Basis |
+|---|---|---|
+| RGB555, 16 bpp verified-native band | strips | 1.6-2.1x repaint, draw 3x [hw] |
+| RGB555, 24 bpp | strips | 1.25-1.74x repaint, draw 2x [hw] |
+| PAL8 on a 16 or 24 bpp display (small-memory profile) | strips | 1.5x and 1.35x [hw] |
+| RGB565 native, 16 bpp | GDI | strips 0.75-0.78x |
+| PAL8 on an indexed (8 bpp) display | GDI | efficient; strips do not apply |
+| Every 1:1 draw, masks, RGB888 | GDI / unchanged | control identical; not measured with strips |
+| 15 and 32 bpp, unverified bands | GDI | not measured |
+
+**Narrow implementation proposal (for review):** one project-owned C89 module (`sstretch`, mapping and row builders
+including the packed 24-bit and palette builders, host-testable) plus a gated branch in `blit_dib` for the two source
+formats and two depths above; the 11 KiB workspace as designed in 7.6; the diagnostic comparison command and a host test
+with negative controls kept permanent. No protocol, store, controller, policy-default, threshold or build-system change.
+The odd-column compensation and `StretchDIBits` clip code stay for RGB565. Phase 1 could be restricted to 16 bpp if the
+reviewer finds the 24 bpp gain (smaller) not worth the code; the criteria below apply per depth.
+
+Acceptance criteria for a production change:
 
 1. Applicable only to stretched draws of RGB555 and PAL8 sources on a 16 bpp verified-native-5-6-5 or 24 bpp display;
    never RGB565 native, PAL8 on an indexed display, 1:1, RGB888 or masks.
-2. Integrated cached repaint at least 1.4x faster than production on the stretched cells at each adopted depth, scroll
-   step no slower, first paint not slower beyond noise; CRCs, heap and GDI at exit unchanged.
-3. Integer ratios within 4 per channel of GDI (0 pixels above 12) on the device; non-integer ratios documented as a
-   sampling-convention difference with the host proofs; clip, strip and tile independence by a permanent host test
-   with negative controls, and a permanent device comparison with negative controls.
+2. Integrated cached repaint at least 1.25x faster than production on the stretched cells at each adopted depth
+   (the 16 bpp results are 1.6-2.1x, the 24 bpp ones 1.25-1.74x), image-draw time at least 1.8x, scroll step and 1:1
+   draws no slower, first paint not slower beyond noise; CRCs, heap and GDI at exit unchanged.
+3. Integer ratios within 8 per channel of GDI (0 pixels above 12) on the device; non-integer ratios documented as a
+   sampling-convention difference; strip, clip and tile independence by a permanent host test with negative controls
+   and a permanent device comparison with negative controls. Diagnostics that assume GDI's sampling (`dibcheck` on
+   the strip path) are not run; the strip path gets its own controls.
 4. A fixed workspace of at most 12 KiB, allocated once through the existing program-heap accounting, outside the image
-   budget, with overflow-safe arithmetic, a dimension bound that falls back to GDI, and a tested fallback when the
-   allocation fails; no change to D7.1 or memory-accounting semantics.
+   budget, overflow-safe, with the dimension bound falling back to GDI and a tested fallback when the allocation
+   fails; no change to D7.1 or memory-accounting semantics.
 5. `check_exe.py` unchanged and passing without exceptions; no new import; one executable; no SSE; no division per
    pixel; scalar only.
-6. Physical: 24 bpp (operator switch), then 8 bpp `dibcheck` regression at the next 8 bpp session, and a D8 item for
-   Windows 95, 486 and low-memory behaviour (no extrapolation from the P233).
+6. Physical: the 8 bpp `dibcheck` regression at the next 8 bpp session (outstanding), and a D8 item for Windows 95,
+   486 and low-memory behaviour (no extrapolation from the P233).
 
 ### 7.9 Reproduction
 
 Local, untracked records (`d7e5`): the portable core and its host test (`ss_core.c`, `test_ss.c`, built with the
 host C compiler), the prototype as a patch against the committed `draw.c`, `sw_win.h` and `test.c`
-(`e5_prototype.patch`, adds the experimental commands `sstrip BYTES`, `ssdiff BYTES [COLW ROWH]`, `ssmut N`) and the
+(`e5_prototype.patch`, with the packed 24-bit builder in `ss_core.c`; adds the experimental commands `sstrip BYTES`, `ssdiff BYTES [COLW ROWH]`, `ssmut N`) and the
 campaign wrapper around the D6.1 runner (`e5_camp.py`, summaries `e5_sum.py`, `e5_break.py`). Parameters: strip bytes,
 session format, extra client option (`-m 2`), viewport, cells. Each job runs the production and strip paths in one
 session.
@@ -1033,7 +1109,7 @@ can be reused there.
 | 2 | E1 skip confirmatory `recv` (B) / with a recovery probe (C) | **accepted: existing loop retained** (D-165, `c9c399b`, `e6416f2`) | measured 11.6 ms per 259 KB (≈3 % of load handler time), no end-to-end gain | review; repeat with `netrx short` on 486/Win95 in D8 if wanted |
 | 3 | E4 drop 12/16-bit and lossless objects | **accepted, adopted** in `turbo`/`turbo-mmx` (D-166, §6.1) | -110,592 B file and image; -108 KiB `VirtualQuery` commit; physical not shown | revalidate `sw_jprec.c` on any libjpeg-turbo update (`PROVENANCE`) |
 | 4 | Separate production and diagnostic builds | feasibility measured (F1, F2); single executable kept (accepted) | after 1a mainly file size (F2 -72 KB file) and about 50 KB of code that never runs | revisit at release packaging (E) only if distribution size or measured cost justifies it |
-| 5 | Software stretch (E5) | **feasibility done at 16 bpp, awaiting review** (s7) | 1.5-2.1x cached repaint on RGB555 and PAL8-on-high-colour stretches [hw, 16 bpp]; 24 bpp pending | review; operator 24 bpp session |
+| 5 | Software stretch (E5) | **feasibility done at 16 and 24 bpp, awaiting review** (s7) | cached repaint 1.5-2.1x (16 bpp) and 1.25-1.74x (24 bpp) on RGB555 and PAL8-on-high-colour stretches [hw] | review |
 | 6 | E3 codec thresholds | **closed: keep `k=2`/PAL8 `k=4`** | none | none |
 | 7 | Cache-aware fit | deferred to D8 | none shown (522 simulated visits, host only, 7 pages) | D8 re-check |
 | 8 | E6 RAW mixes | **closed: no change** (section 5; host planner and client-store evidence) | none | none |

@@ -2990,3 +2990,27 @@ Strip workspace sweep (RGB555, 640x427 to 960x640, cached repaint ratio): 2 KiB 
 0.47. Host test of the strip core: 848,141 checks, 0 failures; device negative controls detected (465k, 502k and 101k
 pixels). First-paint wall time shows no difference outside a 15-20 % spread. Not a 24 bpp, 8 bpp, 486, Windows 95 or
 low-memory result.
+
+### D7 E5 at 24 bpp (Pentium MMX 233, 1024x768, 24 bpp 24-bit BGR band)
+
+Same method; RGB555 session unless stated; 8 KiB strips; median of 4 paired jobs. The first column is the first strip
+builder; the packed builder (four pixels into three DWORD stores) was run on four cells. Report: D7 §7.5.1.
+
+| Cell (source to destination) | Cached repaint prod to strips, ms | Packed builder | Scroll 40 rows, ms | Pixels > 12 (of 614,400) |
+|---|---:|---:|---:|---:|
+| 640x427 to 960x640 (1.5) | 434.1 to 307.7 (1.41x) | 435.4 to 282.8 (1.54x) | 36.3 to 30.1 | 115,643 |
+| 480x320 to 960x640 (2) | 390.4 to 292.3 (1.34x) | 391.2 to 271.6 (1.44x) | 33.4 to 30.2 | 0 (max 7) |
+| 320x213 to 960x640 | 360.0 to 281.7 (1.28x) | | 32.0 to 30.2 | 20,496 |
+| 240x160 to 960x640 (4) | 345.1 to 275.0 (1.25x) | | 30.7 to 30.0 | 0 (max 7) |
+| 427x320 to 640x480 (1.5) | 348.9 to 244.7 (1.43x) | | 30.2 to 30.1 | 48,417 |
+| 320x240 to 640x480 (2) | 318.9 to 230.2 (1.39x) | | 30.2 to 30.1 | 0 (max 7) |
+| 213x160 to 320x240 (1.5) | 260.4 to 194.6 (1.34x) | 258.3 to 187.5 (1.38x) | 29.8 to 29.9 | 19,692 |
+| grid of 12 at 2:1 | 434.9 to 267.0 (1.63x) | 433.4 to 249.6 (1.74x) | 14.0 to 11.7 | 0 (max 7) |
+| PAL8 (`-m 2`) pages 12 / 14 | 343.7 to 254.3 (1.35x) / 341.3 to 256.6 (1.33x) | | 40.1 to 39.7 / 19.5 to 17.7 | 0 / 78 of 671,328 |
+| RGB555 policy `off` (1:1 control) | 242.2 to 241.9 | | 41.7 to 41.9 | 0 |
+| RGB555 policy `balanced` / `speed` | 346.4 to 259.0 / 365.1 to 262.2 | | 42.1 to 41.8 / 37.6 to 36.2 | 0 (max 7) |
+
+Image draw (client per-paint counter, 1.5 cell, packed builder) 283.5 to 136.2 ms, scroll-step draw 21.6 to 8.6 ms; the
+band blit (117 ms) is unchanged. Strip sweep on the 1.5 cell: 4 KiB 1.29x, 8 KiB 1.40x, 16 KiB 1.37x, 32 KiB 1.35x,
+64 KiB 1.35x. Cost split, us per pixel: build 0.083-0.168 (packed 0.083-0.131), transfer 0.075-0.082. Device negative
+controls detected (469k, 510k and 126k pixels above 12; baseline 0). Not a 486, Windows 95, 8 bpp or low-memory result.
