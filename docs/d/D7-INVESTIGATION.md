@@ -1,8 +1,9 @@
 # D7 investigation: system-level performance and resource management
 
-Status: **investigation and prioritisation (2026-12-12), E3 and E2 measured, E1 reviewed, E4 assessed (2026-12-13); awaiting review.**
-No production behaviour changed. The only code change is receive-path instrumentation (`perf` counters; no
-effect unless `perf` is on). Sections 4 and 6 supersede the first version of this document: the 224 KB
+Status: **investigation and prioritisation (2026-12-12), E3 and E2 measured, E1 reviewed, E4 assessed (2026-12-13);
+E2 adopted with two instruction-verifier corrections and a build-separation feasibility study (2026-12-13); awaiting review.**
+Production code changes: receive-path instrumentation (`perf` counters; no effect unless `perf` is on) and the
+E2 on-demand diagnostic workspace (section 6), which touches no production path. Sections 4 and 6 supersede the first version of this document: the 224 KB
 buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; this document proposes, it does not decide.
 
 Evidence tags: **[hw]** Pentium MMX 233 (64 MB, Windows 98 Lite, 1024x768, 16 bpp), **[host]**
@@ -18,7 +19,8 @@ from the sources, **[hyp]** hypothesis not yet measured. Nothing here is a 486, 
 | Cache-aware fit | Persistent planner over 522 page visits produced **no** placeholder that an isolated page did not | Defer; keep as a D8 check |
 | Codec policy (E3, measured) | `k=2` confirmed: for images with `L/J` in 1-2 JPEG is no faster on MMX (+2 %) and 41 % slower on scalar code, and costs fidelity | Keep `k=2` / PAL8 `k=4`; no change |
 | RAW | Never chosen in the photographic corpus; accounted at its full size, no decoded copy, never evictable by the client | No defect; analysis only (E6, optional) |
-| Executable residency (E2, measured) | 258 KB of static buffers belong to the `dibcheck`/`dibmap` diagnostics, never touched in a session; moving them to on-demand memory cuts the image by 258,048 B and process commit by 252 KiB | Small change recommended, after review; physical gain not demonstrable on Win98 |
+| Executable residency (E2, adopted) | 258 KB of static buffers belong to the `dibcheck`/`dibmap` diagnostics, never touched in a session; on-demand memory cuts the image by 258,048 B and process commit by 252 KiB | Adopted; physical gain not demonstrable on Win98. Two latent verifier defects found and corrected on the way |
+| Build separation (feasibility) | A narrow `SW_NODIAG` fence removes up to 209 KB of image (F2); about 150 KB of that is test-mode static data that allocation on use would remove without a second build | Recommend allocation on use first; keep one shipped and tested executable |
 | Unused JPEG objects (E4) | 12/16-bit and lossless objects are 111 KB of the file; a link without them needs 19 stub symbols | Candidate; needs equivalence jobs |
 | Software stretch | A 24 bpp candidate only; 16 bpp already costs 9-26 ms after D6.1 | Defer until after E1-E4; needs a 24 bpp session |
 | Controller | No new evidence of a defect | No change |
@@ -248,19 +250,92 @@ commit charge and image size but no physical page [hyp]. The measurable, determi
 size, address-space and commit charge (swap-backing capacity), 252 KiB on every session; touched pages
 (only when a diagnostic runs) are now released afterwards.
 
-**Recommendation (bounded, for review).** Adopt the on-demand diagnostic workspace in `draw.c` (patch kept
-locally; about 40 lines, no change to any production path or self-test). Failure of the allocation only skips
-the diagnostic. It does not touch `native565_blit_check`, `G.native565`, `G.odd565`, repeated `draw_init` or
-the RGB555 fallback. One cost: `check_exe.py` rejects the build because a jump table inside
-`mc_guard_allow_` decodes as an `insb` when an address changes its low byte to 0x6c (a layout-dependent false
-positive of the ambiguous-instruction review, already latent); the reviewed list needs that site recognised
-(for example by table symbol) before the change can be committed. Expected benefit on 16/32 MiB machines:
-252 KiB less commit charge per session and a 22 % smaller mapped image; physical effect not shown. Before and
-after plan for D8: the same paired start-up jobs plus `memctrl` swap-in-use on a real 16 MiB machine.
+**Adoption (2026-12-13).** Independent review of the workspace before adoption [code]: the four read-back
+windows and the edge tables (`struct dws`, 256,768 bytes) are reached only from `draw_dibcheck_in`, `de_scan`
+and `dibedge` (called only from it) and `draw_dibmap_in`; the public entry points `draw_dibcheck` and
+`draw_dibmap` are called only by the `dibcheck` and `dibmap` script commands. Each entry point allocates
+(`VirtualAlloc`, commit and reserve), runs the diagnostic, which returns normally on every path, and releases
+(`VirtualFree`, `MEM_RELEASE`); the pointer is cleared, so a repeated command allocates afresh and no allocation
+persists. `VirtualAlloc` returns zeroed pages, which matches the first run of the static version; no code
+relies on contents left by an earlier run. On allocation failure the diagnostic is skipped with a log line and
+reports failure (`dibcheck` then fails the script, so a check that could not run never passes). The 8 bpp
+`dibcheck` uses its own buffers and now allocates nothing. The block is outside the program heap and the memory
+controller's account by design: it exists only while a test-script command runs, never in a session. The
+start-up probe (`native565_check`, `native565_blit_check`), `G.native565`, `G.odd565`, repeated `draw_init` and
+the RGB555 fallback are untouched; the smaller diagnostic statics (`dc_a`, `dc_b`, `p8_src`, `p8_sent`,
+`dm_*`, about 38 KB) stay static for now.
+
+Physical validation of the committed build [hw]: one start-up job (the long `dibcheck` job was not repeated: the
+committed build differs from the measured B only in the 8 bpp early exit, not reached at 16 bpp). Start-up
+probe as before (odd-column workaround), committed pages 2,308 KiB at start and at both idle points, as B;
+`RESULT: ok`. Host: `make check` for `turbo-mmx`, `turbo` and `ijg`, the MEMDIAG check, libsplitweb `test` and
+`sanitize` (265,120 checks each), 81 protocol vectors current, REUSE clean.
+
+**Instruction-verifier failure: root cause.** The E2 layout made `check_exe.py` report an unreviewed `insb` at the
+first dword of the five-entry switch table of `mc_state_name_` (memctrl): the first entry's low byte became 0x6c.
+It is data, not a false positive of the ambiguity review: OpenWatcom emits a switch table *before* the function
+that dispatches through it, the linear sweep ran through the table and desynchronised, and the resulting
+`and eax, imm32` swallowed the `jmp [eax*4+table]` (`FF 24 85 disp32`). The old rule only left out tables that
+the first decoding indexes, so this table was decoded as code. The same defect was latent in the accepted
+baseline (the memctrl table there decoded as harmless instructions by chance). The correction (commit
+`c759ddd`) is structural, without address exceptions or opcode exclusions:
+
+- the indexing jumps are also found in the bytes (`FF 24 SIB disp32`, index register scaled by 4, no base),
+  where the disp32 is a PE base relocation site naming a code address; the HIGHLOW relocations are read from
+  the file (OpenWatcom's `.reloc` has a virtual size of 0) and an image without them fails;
+- every dword of a table run must itself be a relocation site, so a run cannot extend into the following code
+  (an instruction never starts at a relocation site);
+- a table is left out only when an instruction of the final decoding indexes it; otherwise it is decoded as
+  code, and a relocated indexing site whose table is never confirmed fails the check.
+
+Baseline and E2 builds now confirm 15 of 15 relocated indexing sites (14 left-out regions, 604 bytes; one table
+adjoins another). Regression tests use the real bytes of the failing site, with negative controls: no
+relocations (the old behaviour, the `insb` reappears), a non-instruction after the table, an unconfirmable table
+(reported), and the jump pattern inside another instruction (not taken as a table).
+
+**Second verifier defect (found by the feasibility build).** The F2 build below produced an unreviewed `outs`
+inside the runtime banner of `_wstart_` (`cstrtwwt`). Cause: the 0x00 alignment byte after the preceding
+module's `RET` decodes as `add cl, ch` and swallows the `jmp rel32` that opens `_wstart_`; where the sweep
+resynchronises depends on the jump's displacement, that is, on the layout. Every build had this desync. The
+correction (commit `42f9286`) restarts decoding at the start of every module's code contribution from the
+verbose map; the data rules still use the segments, so a module start is not treated as a place execution cannot
+reach. Every build (three JPEG configurations, the pre-E2 baseline, F1, F2) now decodes the same 54 ambiguous
+runtime sites; three reviewed entries were artefacts of the sweep entering a module (`chipd32` +1,
+`wmainwnt` +2 and +4) and are removed, which narrows the review. A test shows an instruction the old sweep hid
+behind such an alignment byte.
+
+**Build separation: feasibility [host, link map].** Scratch builds outside the tree, no change to the build:
+
+| | file | `SizeOfImage` | code | data + zero-init |
+|---|---:|---:|---:|---:|
+| current (E2 adopted) | 561,664 | 901,120 | 445,460 | 421,072 |
+| F1: `SW_NODIAG` fences the D6.1 diagnostics in `draw.c` and their two script commands | 542,720 (-18,944) | 843,776 (-57,344) | -14,304 | -42,336 |
+| F2: F1, and the script engine (`test.c` without its log and clock) and `tmask.c` replaced by 17 no-op hooks | 489,984 (-71,680) | 692,224 (-208,896) | -50,172 | -156,344 |
+
+Both pass the instruction and import checks (F2 imports 6 USER32, 3 GDI32 and 1 KERNEL32 functions fewer).
+Expected commit reduction, by the E2 relation (image and commit fell by the same 252 KiB): about 56 KiB (F1) and
+204 KiB (F2) [model]; physical residency unknown, and code pages that never run are not expected to become
+resident [hyp]. The F2 data saving is almost all test-mode statics (`dg_img` 36,864 bytes, `script` 16,384,
+image and palette scratch, `tmask` buffers): about 114 KB, plus the 38 KB of D6.1 statics.
+
+Assessment. A second executable adds a build variant to verify on every change (instruction and import checks
+for both), raises the question of which binary the hardware scripts test (the scripts need the engine, so
+they could no longer run the shipped binary), adds packaging choices, and keeps the hooks spread over `main`,
+`view`, `doc`, `dl`, `draw`, `settings` and `tmask` in two forms. Licensing does not change (no third-party
+code is touched). The memory part of the gain does not need a second build: allocating the test-mode statics
+when a script starts (`script_start`) and the remaining D6.1 statics in the existing workspace would remove
+about 150 KB of image and commit from every session while the shipped binary stays the tested one; only the
+50 KB of code and some strings would remain, which cost file size but no residency unless run. The 32 KiB
+log buffer is needed with `-l` and could likewise be allocated by `log_open`.
+
+**Recommendation.** (1) Next, a small E2 follow-up: allocate test-mode and remaining diagnostic statics on use
+(one shared code path, no build variant), with one long `dibcheck` job and the start-up pair to validate.
+(2) Revisit a `SW_NODIAG` build only at release packaging (checkpoint E), if file size matters then; F2 shows it
+is a narrow fence plus a stub file, not a restructuring. Production self-tests, protocol validation, the
+memory controller and the normal log stay in every build either way.
 
 **Test engine.** In the production executable it adds 29.7 KB of code, 11.7 KB of data and 128.6 KB of
-zero-initialised data (together with the draw diagnostics about 390 KB of the 584 KB zero-initialised data).
-A separate production/diagnostic build is a sound future candidate (the log buffer would stay); not started.
+zero-initialised data (with the draw diagnostics, about 390 KB of the 584 KB zero-initialised data before E2).
 
 **E4, unused JPEG objects [host].** libjpeg-turbo 3 links precision-specific variants. The link map shows the
 12-bit objects (85 KB code), 16-bit objects (15 KB) and the lossless modules; the 8-bit baseline, MMX and
@@ -298,17 +373,18 @@ can be reused there.
 
 | # | Item | Status | Expected gain | Needs |
 |---|---|---|---|---|
-| 1 | E2 on-demand diagnostic workspace | measured, patch kept locally | -252 KiB commit, -258 KB image; physical not shown | review; `check_exe` ambiguous-site handling |
+| 1 | E2 on-demand diagnostic workspace | **adopted** (`2158e34`); verifier corrected (`c759ddd`, `42f9286`) | -252 KiB commit, -258 KB image; physical not shown | review |
+| 1a | E2 follow-up: test-mode and remaining D6.1 statics on use | proposed | about -150 KB image and commit [model] | review; one long `dibcheck` job |
 | 2 | E1 skip confirmatory `recv` + tick guard | reviewed, not implemented | 3-4 % busy on P233 | review of the argument above; host fake-transport test; seeded hardware schedule |
 | 3 | E4 drop 12/16-bit and lossless objects | link tested, not validated | -111 KB file, -115 KB image | CRC equivalence jobs, structure-check review, build decision |
-| 4 | Separate production and diagnostic builds | candidate | up to about 170 KB of image, 130 KB commit | decision after 1 and 3 |
+| 4 | Separate production and diagnostic builds | feasibility measured (F1, F2) | F2 -209 KB image, -72 KB file; most of it reachable by 1a without a second build | revisit at release packaging (E) |
 | 5 | Software stretch (24 bpp) | reconsider after 1-3 | about 124 ms per large stretched repaint | operator 24 bpp session |
 | 6 | E3 codec thresholds | **closed: keep `k=2`/PAL8 `k=4`** | none | none |
 | 7 | Cache-aware fit | deferred to D8 | none shown (522 simulated visits, host only, 7 pages) | D8 re-check |
 | 8 | E6 RAW mixes | optional, low priority | evidence only | none |
 
-Recommended sequence: review E2 and E1; then E4 validation and the build-split decision; then decide the
-stretch candidate. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
+Recommended sequence: review E2 (with the verifier corrections) and E1; then 1a and E4 validation; the build
+split at release packaging; then decide the stretch candidate. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
 cache-aware fit, any memory-controller change.
 
 ## 10. Preserved D8 requirements

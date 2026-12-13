@@ -6285,3 +6285,43 @@ D7), fixed soft budgets, limited real grey coverage, extra cost on galleries whe
 (kept as a D8 server-performance and concurrency case), real 16/32 MiB systems, Windows 95 and older
 processors, 32 bpp, transient software stretch for expensive direct-colour paths. No protocol change for
 display depth or stretch performance.
+
+## D-163 · 2026-12-13 · D7 E2: on-demand diagnostic workspace; instruction-verifier table and module rules
+
+**Decision.** The read-back windows and edge tables of the D6.1 `dibcheck`/`dibmap` diagnostics
+(256,768 bytes) are one `VirtualAlloc` block taken when either command starts and released when it
+ends, instead of static data in every process. Allocation failure skips the diagnostic with a log
+line and reports failure. The block is outside the program heap and the memory controller's
+account, since it exists only during a test-script command. The instruction verifier
+(`client-win32/tests/isa486.py`, `check_exe.py`) changes in two ways:
+- Indexed jump tables are also found in the bytes. A table qualifies when a `jmp [reg*4+disp32]`
+  has a disp32 that is a PE base relocation site naming code and every dword of the run is a
+  relocation site. It is left out only when an instruction of the final decoding indexes it. A
+  relocated indexing site whose table is never confirmed fails. An executable without base
+  relocations fails.
+- Decoding restarts at the start of every module's code contribution named by the verbose map.
+  The rules for leaving data out still use the code segments. The reviewed ambiguity list drops
+  the three entries that only arose from the sweep entering a module (57 → 54 sites).
+
+**Alternatives.** An exception for the failing address, or for `insb` in memctrl, would hide the
+cause and break at the next layout change. Recognising tables by symbol name was also rejected:
+OpenWatcom emits no symbol for switch tables. Excluding the ambiguous opcodes broadly would weaken
+the check everywhere. A separate production build without the diagnostics was measured as a
+feasibility study (D7-INVESTIGATION §6). It is deferred: most of its memory gain is reachable by
+allocation on use while the shipped binary stays the tested one.
+
+**Rationale.** [P233, 1024×768×16] The process commit (`VirtualQuery`) falls from 2,560 to 2,308 KiB
+at start in 5 of 5 paired jobs, and the image falls by 258,048 bytes. The `dibcheck` output is
+identical in every figure. The committed build was rechecked at start-up. The failing `insb` was
+the first entry of `mc_state_name_`'s switch table. OpenWatcom places such tables before the
+dispatching function, so the linear sweep can swallow the indexing jump; the accepted baseline
+had the same latent defect. The relocations cover every table entry and every indexing disp32 in
+all builds examined. A table run therefore cannot extend into code, because no instruction
+starts at a relocation site. Restarting at module starts removes a desync that every build had at
+`_wstart_` (an alignment byte swallowing its first jump). After the change, three JPEG
+configurations and two feasibility layouts decode the same 54 reviewed sites.
+
+**Limits.** Physical residency of the released pages is not measured: Windows 98 reports almost no
+free physical memory because of its file cache. The verifier still trusts `objdump`'s linear sweep
+for data that is neither a table nor text. Tables reached only through a load (not a jump) are found
+only from the decoding, as before. Details: `docs/d/D7-INVESTIGATION.md` §6.

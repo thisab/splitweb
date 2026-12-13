@@ -953,6 +953,13 @@ display, the RGB555 fallback); an explicit `balanced` remains for PAL8 clients k
 colour efficiently. No protocol or client change (`docs/d/D6.2-ADAPTIVE-RESIZING.md`). Follow-up: a
 cache-aware availability fit (the rest of D7); the image-heavy rejected-candidate workload as a D8
 server-performance and concurrency case. Next: the rest of D7, then D8.
+**Rest of D7, in progress (2026-12-12/13; `docs/d/D7-INVESTIGATION.md`):** E3 closed (codec thresholds
+unchanged). E2 adopted pending review (D-163): the D6.1 diagnostic workspace is committed only while
+`dibcheck`/`dibmap` run, giving 252 KiB less process commit and a 258 KB smaller image on the P233
+(physical residency not measurable on Windows 98). Two latent instruction-verifier defects were
+corrected: switch tables placed before their jump, and the sweep entering a module desynchronised.
+A production/diagnostic build split was measured for feasibility only. E1 is reviewed but not
+implemented; E4 is a candidate.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:
 `docs/d/D-READINESS.md` §6 (summary: responsiveness, speed and low memory first; 486DX/x87
