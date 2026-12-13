@@ -72,6 +72,9 @@
  *   palette session identity|standin  the palette the session's PAL8 images
  *                     use (local fixtures: standin; network: as declared)
  *   palette expect index|colours|off  the table PAL8 images use now
+ *   palette expect display  by the display class (D-168): off on a direct-
+ *                     colour display, an active palette (index or colours)
+ *                     on a palette display; checked on both
  *   palette check [auto|index|colours] MAX  indices 0-255 drawn with that
  *                     table and read back raw: the largest channel error of
  *                     the system colour shown against the session's colour
@@ -2075,7 +2078,13 @@ static void palette_cmd(char *p)
         char *k = word(&p);
         const char *now = !pal_active() ? "off" : table_name(draw_pal8_table());
         log_line("palette expect: %s, now %s", k ? k : "?", now);
-        if (!pal_active() && k && lstrcmpA(k, "off")) {
+        if (k && !lstrcmpA(k, "display")) {
+            /* scripts run on either display class: each class has its own expectation, neither is skipped */
+            log_line("palette expect: a %s display (%d bits), so %s", G.bpp > 8 ? "direct-colour" : "palette", G.bpp,
+                     G.bpp > 8 ? "off" : "an active palette");
+            if (G.bpp > 8 ? pal_active() : !pal_active())
+                fail("palette: not the expected PAL8 table for this display");
+        } else if (!pal_active() && k && lstrcmpA(k, "off")) {
             log_line("palette expect: skipped, no identity palette on this display");
             G.skipped++;
         } else if (!k || lstrcmpA(k, now))

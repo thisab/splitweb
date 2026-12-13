@@ -978,12 +978,14 @@ def main():
         "type https://scene.invalid/rects", "status No local fixture for https://scene.invalid/rects",
         "type scene.invalid/rects?a=1#b", "status No local fixture for scene.invalid/rects?a=1#b",
         "quit"]
-    # TR: a minimal direct-colour regression (no screenshots, small fixtures):
-    # rendering compared with the window's shadow, address-bar navigation, a
-    # broken stream, repaint and scroll timing, open/release cycles; the exit
-    # checks heap and GDI balance
+    # TR: a minimal regression (no screenshots, small fixtures): rendering
+    # compared with the window's shadow, address-bar navigation, a broken
+    # stream, repaint and scroll timing, open/release cycles; the exit checks
+    # heap and GDI balance. The palette expectation follows the display class
+    # (no palette on direct colour, an active one at 8 bpp); TP and TB8 hold
+    # the 8 bpp palette checks themselves
     scripts["TR.TXT"] = [
-        "info", f"size {VW} {VH}", "mem start", "palette expect off", "palette", "shadow",
+        "info", f"size {VW} {VH}", "mem start", "palette expect display", "palette", "shadow",
         "go http://scene.invalid/rects", "compare",
         "go http://scene.invalid/text", "compare", "scrollby 37", "compare",
         "go http://scene.invalid/images-rgb555", "compare",
