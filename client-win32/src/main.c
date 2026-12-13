@@ -733,8 +733,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     SetFocus(G.view);
 
     if (G.test) {
-        if (!script_start(G.script)) {
-            log_line("error: cannot read the script");
+        int started = script_start(G.script);
+        if (started <= 0) {
+            if (!started)
+                log_line("error: cannot read the script");
             G.errors++;
             DestroyWindow(G.frame);
         }

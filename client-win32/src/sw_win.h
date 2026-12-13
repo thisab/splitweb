@@ -334,7 +334,7 @@ int draw_declare_palette(sw_u8 *rgb, int identity);
 int draw_pal8_table(void);
 void draw_session_colours(pc_rgb *out);
 int draw_display_changed(const char *why);
-int draw_dibmap(void);        /* D6.1: report only */
+int draw_dibmap(void);        /* D6.1: report only; 1 when it could not run (no workspace) */
 int draw_dibcheck(void);      /* D6.1: RGB555 via BI_RGB vs RGB565 via BI_BITFIELDS, read back; failures */
 int draw_mask_place(const sw_rec *rec, const RECT *area, sw_drect *d, sw_drect *v);
 void draw_test_fill(int x0, int y0, int x1, int y1, int r, int g, int b);
@@ -345,7 +345,7 @@ void gdi_delete(HGDIOBJ o);
 void log_open(void);
 void log_close(void);
 void log_line(const char *fmt, ...);
-int script_start(const char *path);
+int script_start(const char *path);   /* 1, 0 unreadable, -1 no workspace (D-164) */
 void script_step(void);
 void test_info(void);
 void test_mem(const char *label);

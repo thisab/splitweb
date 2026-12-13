@@ -1316,14 +1316,16 @@ void draw_paint(HDC hdc, const RECT *rc)
 #define DC_WH 140
 #define DC_SENT 0x7BEDU
 
-static WORD dc_a[DC_PITCH * DC_H], dc_b[DC_PITCH * DC_H];     /* bottom-up 5-5-5 and 5-6-5 */
-/* The window read-backs and the edge tables of the diagnostics (dibcheck, dibmap): 4 x 56,000 + 32,768
-   bytes, needed only while one of them runs. They are committed on entry and released on exit (E2),
-   not kept as static data in the image. */
+/* The window read-backs, the edge tables and the sources of the diagnostics (dibcheck, dibmap): needed
+   only while one of them runs. They are committed on entry and released on exit (E2, D-164), not kept
+   as static data in the image; the pages come zeroed, as static storage started. */
 #define DE_MAX_W 4096
 struct dws {
     WORD ra[DC_WW * DC_WH], rb[DC_WW * DC_WH], rc[DC_WW * DC_WH], rd[DC_WW * DC_WH];
     WORD s[4][DE_MAX_W];
+    WORD a[DC_PITCH * DC_H], b[DC_PITCH * DC_H];         /* dibcheck sources, bottom-up 5-5-5 and 5-6-5 */
+    WORD ga[DC_PITCH * DC_H], gb[DC_PITCH * DC_H];       /* dibmap geometry sources */
+    WORD fa[8 * 8], fb[8 * 8];   /* dibmap: a 4 x 4 flat source, 4 words padded to 4 (stride 8 bytes) */
 };
 static struct dws *diagws;
 #define dc_ra (diagws->ra)
@@ -1331,19 +1333,36 @@ static struct dws *diagws;
 #define dc_rc (diagws->rc)
 #define dc_rd (diagws->rd)
 #define de_s (diagws->s)
+#define dc_a (diagws->a)
+#define dc_b (diagws->b)
+#define dm_ga (diagws->ga)
+#define dm_gb (diagws->gb)
+#define dm_fa (diagws->fa)
+#define dm_fb (diagws->fb)
+
+static void *ws_get(unsigned long size, const char *who)
+{
+    void *p = VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!p)
+        log_line("%s: skipped (no memory for the %lu-byte diagnostic workspace)", who, size);
+    return p;
+}
+
+static void ws_put(void *p)
+{
+    if (p)
+        VirtualFree(p, 0, MEM_RELEASE);
+}
 
 static int dws_get(const char *who)
 {
-    diagws = (struct dws *)VirtualAlloc(NULL, sizeof(struct dws), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!diagws)
-        log_line("%s: skipped (no memory for the %lu-byte diagnostic workspace)", who, (unsigned long)sizeof(struct dws));
+    diagws = (struct dws *)ws_get(sizeof(struct dws), who);
     return diagws != NULL;
 }
 
 static void dws_put(void)
 {
-    if (diagws)
-        VirtualFree(diagws, 0, MEM_RELEASE);
+    ws_put(diagws);
     diagws = NULL;
 }
 
@@ -1404,8 +1423,13 @@ static int dibedge(void);
    source index. */
 #define P8_SENT 250
 #define P8_PITCH 40                       /* bytes per source row: 37 padded to a 32-bit boundary */
-static sw_u8 p8_src[P8_PITCH * DC_H];     /* bottom-up */
-static sw_u8 p8_sent[DC_WW * DC_WH];      /* 1:1 fill of the window with the sentinel, bottom-up */
+struct p8ws {                             /* committed while the PAL8 check runs (D-164) */
+    sw_u8 src[P8_PITCH * DC_H];           /* bottom-up */
+    sw_u8 sent[DC_WW * DC_WH];            /* 1:1 fill of the window with the sentinel, bottom-up */
+};
+static struct p8ws *p8ws;
+#define p8_src (p8ws->src)
+#define p8_sent (p8ws->sent)
 
 static int p8_at(int x, int y)            /* the source pixel (x, y), y from the top */
 {
@@ -1470,7 +1494,28 @@ static long p8_verify(const sw_u8 *raw, unsigned long stride, int wx, int ax, in
     return bad;
 }
 
+static int dibcheck8_in(void);
 static int draw_dibcheck8(void)
+{
+    int r;
+    if (G.bpp != 8 || !G.band || draw_pal8_table() != PC_TABLE_INDEX) {
+        log_line("dibcheck: skipped (not a 256-colour display drawing through the index table)");
+        return 0;
+    }
+    if (G.band_w < DC_WW || G.band_h < DC_WH) {
+        log_line("dibcheck: skipped (the band is smaller than %d x %d)", DC_WW, DC_WH);
+        return 0;
+    }
+    p8ws = (struct p8ws *)ws_get(sizeof(struct p8ws), "dibcheck");
+    if (!p8ws)
+        return 1;
+    r = dibcheck8_in();
+    ws_put(p8ws);
+    p8ws = NULL;
+    return r;
+}
+
+static int dibcheck8_in(void)
 {
     static const int dims[][2] = {
         { 37, 29 }, { 74, 58 }, { 111, 87 }, { 148, 116 }, { 56, 44 }, { 25, 19 }, { 19, 15 }, { 74, 87 }, { 13, 9 }
@@ -1484,14 +1529,6 @@ static int draw_dibcheck8(void)
     int ai, wi, di, oi, ci, x, y, cases = 0, int_cases = 0, wrong_cases = 0, control = 0;
     long bad_px = 0, loose = 0, outside = 0, checked = 0, nonint_px = 0;
     const int ay = 24;
-    if (G.bpp != 8 || !G.band || draw_pal8_table() != PC_TABLE_INDEX) {
-        log_line("dibcheck: skipped (not a 256-colour display drawing through the index table)");
-        return 0;
-    }
-    if (G.band_w < DC_WW || G.band_h < DC_WH) {
-        log_line("dibcheck: skipped (the band is smaller than %d x %d)", DC_WW, DC_WH);
-        return 0;
-    }
     stride = ((unsigned long)G.band_w + 1UL) & ~1UL;           /* a device bitmap's rows are a whole number of words */
     rawsize = stride * DC_WH;
     raw = (sw_u8 *)mem_alloc(0, rawsize);
@@ -1586,7 +1623,7 @@ int draw_dibcheck(void)
 {
     int r;
     if (G.bpp == 8)
-        return draw_dibcheck8();        /* its own buffers; none of the workspace */
+        return draw_dibcheck8();        /* its own, smaller workspace */
     if (!dws_get("dibcheck"))
         return 1;
     r = draw_dibcheck_in();
@@ -1957,9 +1994,6 @@ static int dibedge(void)
 /* Diagnosis behind dibcheck (D6.1): which source pixel each destination pixel shows (geometry, from
    sources that encode their own x and y), and what the colour conversion does to each channel level
    (flat sources), for the 5-5-5 BI_RGB path and the 5-6-5 BITFIELDS path, at 1:1 and stretched. */
-static WORD dm_ga[DC_PITCH * DC_H], dm_gb[DC_PITCH * DC_H];
-static WORD dm_fa[8 * 8], dm_fb[8 * 8];        /* a 4 x 4 flat source, 4 words padded to 4 (stride 8 bytes) */
-
 static int draw_dibmap_in(void);
 int draw_dibmap(void)
 {

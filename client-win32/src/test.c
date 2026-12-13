@@ -112,8 +112,57 @@
 
 static int screen_readable(void);
 static void palette_state(void);
+
+/* The test-mode workspace (D-164): the script text and the larger buffers of the script commands.
+ * script_start commits it and test_release releases it at exit; a session without -t never has it,
+ * in its image or its commit charge. It is outside the program heap and the memory controller's
+ * account, as the static storage it replaces was. VirtualAlloc returns zeroed pages, as static
+ * storage started, and the block lives as long as the script, so values kept between commands
+ * (the CRC table) behave as before. Only the script engine reaches it: run() through script_step
+ * (which needs line_at, set by script_start after the allocation) and the download and settings
+ * hooks, which check for it. */
+#define DG_W 192
+#define DG_H 96
+#define SOLID_W 64
+#define SOLID_H 32
+struct ib256 {
+    BITMAPINFOHEADER h;
+    WORD idx[256];
+};
+struct cb256 {
+    BITMAPINFOHEADER h;
+    RGBQUAD c[256];
+};
+struct tws {
+    char script[16384];
+    char type_text[SWW_EDIT_MAX + 1], address_shown[SWW_EDIT_MAX + 1];  /* run: type, address */
+    char hover_shown[300], title_shown[300], dlwin_text[SWW_URL_MAX + 600];
+    char dl_name[MAX_PATH];
+    char set_server[256], set_port[16], set_home[SWW_URL_MAX + 1], set_err[256];
+    unsigned long crc_table[256];
+    unsigned char crc_buf[4096];
+    struct ib256 bench_ib;                  /* palette bench */
+    struct cb256 bench_cb;
+    sw_u8 bench_img[640 * 16];
+    PALETTEENTRY solid_pe[256];             /* palette solid */
+    sw_u8 solid_raw[SOLID_W * SOLID_H];
+    PALETTEENTRY near_pe[256];              /* palette rgbnear */
+    sw_u8 dg_img[DG_W * DG_H * 2];          /* palette rgbnear, rgbdiag */
+    PALETTEENTRY diag_pe[256];              /* palette rgbdiag */
+    sw_u8 diag_seen[256];
+    struct ib256 rm_ib;                     /* palette remap */
+    struct cb256 rm_cb;
+    sw_u8 rm_row[256], rm_raw[256], rm_map[256];
+    PALETTEENTRY rm_sys[256];
+    struct {
+        WORD ver, n;
+        PALETTEENTRY e[256];
+    } rm_lp;
+    PALETTEENTRY remap_pe[256];
+};
+static struct tws *tw;
+
 static HANDLE logf, out;
-static char script[16384];
 static char *line_at;
 static LARGE_INTEGER freq;
 static int have_qpc = -1;
@@ -128,8 +177,20 @@ static unsigned long input_max, input_sum, input_n;
 
 /* ------------------------------------------------------------------ log */
 
+/* The log is kept in memory and written when the buffer is nearly full, on a
+ * failure, and at exit: few, larger writes (the flash-storage test machine,
+ * D-108). A program killed by the runner loses what was not written yet. The
+ * buffer is committed by log_open (-l, -t) and released by log_close, so a
+ * session without a log has none (D-164); without it every line is written at
+ * once. */
+#define LOG_BUF 32768
+static char *logbuf;
+static DWORD log_n;
+
 void log_open(void)
 {
+    logbuf = (char *)VirtualAlloc(NULL, LOG_BUF, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    log_n = 0;
     logf = CreateFileA("SPLITWEB.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
                        FILE_ATTRIBUTE_NORMAL, NULL);
     if (logf == INVALID_HANDLE_VALUE)
@@ -137,14 +198,9 @@ void log_open(void)
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     if (out == INVALID_HANDLE_VALUE)
         out = 0;
+    if (!logbuf)
+        log_line("log: no memory for the %lu-byte buffer; every line is written at once", (unsigned long)LOG_BUF);
 }
-
-/* The log is kept in memory and written when the buffer is nearly full, on a
- * failure, and at exit: few, larger writes (the flash-storage test machine,
- * D-108). A program killed by the runner loses what was not written yet. */
-#define LOG_BUF 32768
-static char logbuf[LOG_BUF];
-static DWORD log_n;
 
 static void log_flush(void)
 {
@@ -162,6 +218,10 @@ void log_close(void)
     if (logf)
         CloseHandle(logf);
     logf = 0;
+    out = 0;
+    if (logbuf)
+        VirtualFree(logbuf, 0, MEM_RELEASE);
+    logbuf = NULL;
 }
 
 void log_line(const char *fmt, ...)
@@ -176,6 +236,14 @@ void log_line(const char *fmt, ...)
     va_end(ap);
     b[n++] = '\r';
     b[n++] = '\n';
+    if (!logbuf) {          /* no buffer: written at once */
+        DWORD done;
+        if (logf)
+            WriteFile(logf, b, n, &done, NULL);
+        if (out)
+            WriteFile(out, b, n, &done, NULL);
+        return;
+    }
     if (log_n + n > LOG_BUF)
         log_flush();
     memcpy(logbuf + log_n, b, n);
@@ -267,6 +335,15 @@ static void committed(unsigned long *priv, unsigned long *all)
     }
 }
 
+/* Committed bytes of the VirtualAlloc block at p (0 for none). */
+static unsigned long block_bytes(const void *p)
+{
+    MEMORY_BASIC_INFORMATION mb;
+    if (!p || VirtualQuery(p, &mb, sizeof(mb)) != sizeof(mb) || mb.State != MEM_COMMIT)
+        return 0;
+    return (unsigned long)mb.RegionSize;
+}
+
 /* The library's charged bytes by kind (D-135, C2f): the image blocks of the
  * platform (encoded and RAW blocks, decoded copies), documents, the decoder
  * workspace (only during a paint) and the rest, the library's metadata (image
@@ -335,6 +412,9 @@ void test_mem(const char *label)
     committed(&priv, &all);
     log_line("mem %s: committed below 2 GiB (VirtualQuery): private %lu KiB, all %lu KiB", label,
              priv / 1024, all / 1024);
+    log_line("mem %s: of which test-mode blocks (D-164): script workspace %lu KiB, log buffer %lu KiB; "
+             "a session without -t has neither, with -l only the log buffer", label,
+             block_bytes(tw) / 1024, block_bytes(logbuf) / 1024);
     ms.dwLength = sizeof(ms);
     GlobalMemoryStatus(&ms);
     log_line("mem %s: system available physical %lu KiB, load %lu%% (system-wide)", label,
@@ -513,6 +593,11 @@ void test_release(void)
 {
     mempress_release_n(mp_nchunks);
     shadow_free();
+    line_at = 0;            /* it points into the workspace */
+    waiting = 0;
+    if (tw)
+        VirtualFree(tw, 0, MEM_RELEASE);
+    tw = NULL;
 }
 
 /* A display change makes the drawing resources again (draw.c): the shadow,
@@ -753,6 +838,7 @@ static long compare(int src, int *fx, int *fy)
 
 /* ---------------------------------------------------------------- script */
 
+/* 1 started, 0 the script cannot be read, -1 no memory for the test-mode workspace */
 int script_start(const char *path)
 {
     HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
@@ -760,10 +846,16 @@ int script_start(const char *path)
     DWORD n = 0;
     if (f == INVALID_HANDLE_VALUE)
         return 0;
-    ReadFile(f, script, sizeof(script) - 1, &n, NULL);
+    tw = (struct tws *)VirtualAlloc(NULL, sizeof(struct tws), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!tw) {
+        CloseHandle(f);
+        log_line("error: no memory for the %lu-byte test-mode workspace", (unsigned long)sizeof(struct tws));
+        return -1;
+    }
+    ReadFile(f, tw->script, sizeof(tw->script) - 1, &n, NULL);
     CloseHandle(f);
-    script[n] = 0;
-    line_at = script;
+    tw->script[n] = 0;
+    line_at = tw->script;
     SetTimer(G.frame, 1, 300000UL, NULL);
     PostMessageA(G.frame, WM_APP_SCRIPT, 0, 0);
     return 1;
@@ -831,12 +923,13 @@ void test_fail(const char *what)
  * failure at byte N. */
 static int dl_mode;                 /* 0 none, 1 save, 2 decline, 3 dialog */
 static int dialog_tries;
-static char dl_name[MAX_PATH];
 static unsigned long dl_cancel_at, dl_fail_at;
 
 int test_dl_choice(char *path)
 {
     char *f;
+    if (!tw)
+        return -1;          /* no script running: no answer */
     if (dl_mode == 2)
         return 0;
     if (dl_mode == 3) {
@@ -846,9 +939,9 @@ int test_dl_choice(char *path)
     }
     if (dl_mode != 1)
         return -1;
-    if (!GetFullPathNameA(dl_name, MAX_PATH, path, &f))
+    if (!GetFullPathNameA(tw->dl_name, MAX_PATH, path, &f))
         return 0;
-    log_line("download: the script saves to %s", dl_name);
+    log_line("download: the script saves to %s", tw->dl_name);
     return 1;
 }
 
@@ -860,6 +953,8 @@ void test_dialog_timer(void)
     char full[MAX_PATH], *f;
     HWND d = GetLastActivePopup(G.frame), e;
     KillTimer(G.frame, TIMER_DIALOG);
+    if (!tw)
+        return;
     if (d == G.frame || !d) {
         if (++dialog_tries < 40)
             SetTimer(G.frame, TIMER_DIALOG, 300, NULL);
@@ -870,7 +965,7 @@ void test_dialog_timer(void)
     e = GetDlgItem(d, 0x47C);
     if (!e)
         e = GetDlgItem(d, 0x480);
-    if (!e || !GetFullPathNameA(dl_name, MAX_PATH, full, &f)) {
+    if (!e || !GetFullPathNameA(tw->dl_name, MAX_PATH, full, &f)) {
         fail("dialog: no file-name field");
         PostMessageA(d, WM_COMMAND, IDCANCEL, 0);
         return;
@@ -885,17 +980,18 @@ void test_dialog_timer(void)
    ok: it closes and the settings apply; bad: it stays open showing an
    error, and the script presses Cancel. */
 static int set_step, set_plain;
-static char set_server[256], set_port[16], set_home[SWW_URL_MAX + 1], set_err[256];
 
 void test_settings_tick(HWND d)
 {
+    if (!tw)
+        return;
     if (set_step == 0) {
-        settings_fill(d, set_plain, set_server, set_port, set_home);
+        settings_fill(d, set_plain, tw->set_server, tw->set_port, tw->set_home);
         set_step = 1;
         PostMessageA(d, WM_COMMAND, IDOK, 0);
     } else if (set_step == 1) {
-        settings_error(d, set_err, sizeof(set_err));
-        log_line("settings: the dialog stays open: %s", set_err);
+        settings_error(d, tw->set_err, sizeof(tw->set_err));
+        log_line("settings: the dialog stays open: %s", tw->set_err);
         set_step = 2;
         PostMessageA(d, WM_COMMAND, IDCANCEL, 0);
     }
@@ -924,32 +1020,31 @@ int test_dl_cancel_due(unsigned long written)
     return dl_cancel_at && written >= dl_cancel_at;
 }
 
-static unsigned long crc_table[256];
 
 /* CRC-32 (the zlib polynomial) and length of a file, read 4 KiB at a time:
    0 if it cannot be opened */
 static int file_crc(const char *name, unsigned long *len, unsigned long *crc)
 {
-    static unsigned char b[4096];
+    unsigned char *b = tw->crc_buf;
     HANDLE h;
     DWORD got;
     unsigned long c = 0xFFFFFFFFUL, i;
-    if (!crc_table[1]) {
+    if (!tw->crc_table[1]) {
         for (i = 0; i < 256; i++) {
             unsigned long v = i;
             int k;
             for (k = 0; k < 8; k++)
                 v = v & 1 ? 0xEDB88320UL ^ (v >> 1) : v >> 1;
-            crc_table[i] = v;
+            tw->crc_table[i] = v;
         }
     }
     h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return 0;
     *len = 0;
-    while (ReadFile(h, b, sizeof(b), &got, NULL) && got) {
+    while (ReadFile(h, b, sizeof(tw->crc_buf), &got, NULL) && got) {
         for (i = 0; i < got; i++)
-            c = crc_table[(c ^ b[i]) & 0xFF] ^ (c >> 8);
+            c = tw->crc_table[(c ^ b[i]) & 0xFF] ^ (c >> 8);
         *len += got;
     }
     CloseHandle(h);
@@ -1041,15 +1136,9 @@ static void palette_reinit(int fallback)
 
 static void palette_bench(long n)
 {
-    static struct {
-        BITMAPINFOHEADER h;
-        WORD idx[256];
-    } ib;
-    static struct {
-        BITMAPINFOHEADER h;
-        RGBQUAD c[256];
-    } cb;
-    static sw_u8 img[640 * 16];
+    struct ib256 *ib = &tw->bench_ib;
+    struct cb256 *cb = &tw->bench_cb;
+    sw_u8 *img = tw->bench_img;
     pc_rgb col[256];
     unsigned long us[2];
     LONGLONG t;
@@ -1059,28 +1148,28 @@ static void palette_bench(long n)
         for (x = 0; x < 640; x++)
             img[y * 640 + x] = (sw_u8)((x / 3 + y * 7) & 255);
     draw_session_colours(col);
-    memset(&ib, 0, sizeof(ib));
-    ib.h.biSize = sizeof(BITMAPINFOHEADER);
-    ib.h.biWidth = 640;
-    ib.h.biHeight = 16;
-    ib.h.biPlanes = 1;
-    ib.h.biBitCount = 8;
-    ib.h.biCompression = BI_RGB;
-    ib.h.biClrUsed = 256;
-    cb.h = ib.h;
+    memset(ib, 0, sizeof(*ib));
+    ib->h.biSize = sizeof(BITMAPINFOHEADER);
+    ib->h.biWidth = 640;
+    ib->h.biHeight = 16;
+    ib->h.biPlanes = 1;
+    ib->h.biBitCount = 8;
+    ib->h.biCompression = BI_RGB;
+    ib->h.biClrUsed = 256;
+    cb->h = ib->h;
     for (k = 0; k < 256; k++) {
-        ib.idx[k] = (WORD)k;
-        cb.c[k].rgbRed = col[k].r;
-        cb.c[k].rgbGreen = col[k].g;
-        cb.c[k].rgbBlue = col[k].b;
-        cb.c[k].rgbReserved = 0;
+        ib->idx[k] = (WORD)k;
+        cb->c[k].rgbRed = col[k].r;
+        cb->c[k].rgbGreen = col[k].g;
+        cb->c[k].rgbBlue = col[k].b;
+        cb->c[k].rgbReserved = 0;
     }
     SetViewportOrgEx(G.memdc, 0, 0, NULL);
     for (k = 0; k < 2; k++) {
         t = clock_now();
         for (i = 0; i < n; i++)
             SetDIBitsToDevice(G.memdc, 0, 0, 640, 16, 0, 0, 0, 16, img,
-                              k ? (BITMAPINFO *)&cb : (BITMAPINFO *)&ib, k ? DIB_RGB_COLORS : DIB_PAL_COLORS);
+                              k ? (BITMAPINFO *)cb : (BITMAPINFO *)ib, k ? DIB_RGB_COLORS : DIB_PAL_COLORS);
         us[k] = clock_us(t);
     }
     log_line("palette bench: %ld draws of 640x16 PAL8: index table %lu us each, colour table %lu us each",
@@ -1093,22 +1182,19 @@ static void palette_bench(long n)
  * image is sliced into calls, or on where it lands? Report only (2.5e
  * diagnosis): every count compares raw device pixels of the same image drawn
  * in two ways. */
-#define DG_W 192
-#define DG_H 96
 #define DG_BW 224              /* scratch bitmap: room for shifts */
 #define DG_BH 128
 static struct {
     BITMAPINFOHEADER h;
     DWORD pad[4];
 } dgh;
-static sw_u8 dg_img[DG_W * DG_H * 2];
 
 static void dg_draw(int x, int y, int r0, int r1)
 {
     /* rows r0..r1-1 of the top-down image, as draw_image slices them */
     dgh.h.biHeight = r1 - r0;
     SetDIBitsToDevice(G.memdc, x, y + r0, DG_W, (DWORD)(r1 - r0), 0, 0, 0, (UINT)(r1 - r0),
-                      dg_img + (unsigned long)(DG_H - r1) * DG_W * 2, (BITMAPINFO *)&dgh, DIB_RGB_COLORS);
+                      tw->dg_img + (unsigned long)(DG_H - r1) * DG_W * 2, (BITMAPINFO *)&dgh, DIB_RGB_COLORS);
 }
 
 static void dg_clear(void)
@@ -1145,7 +1231,7 @@ static void dg_init(void)
             unsigned r = (unsigned)(x * 31 / (DG_W - 1)), g = (unsigned)(y * 31 / (DG_H - 1)),
                      b = (unsigned)((x + y) * 31 / (DG_W + DG_H - 2));
             unsigned v = (r << 10) | (g << 5) | b;
-            sw_u8 *p = dg_img + ((unsigned long)(DG_H - 1 - y) * DG_W + x) * 2;   /* bottom-up */
+            sw_u8 *p = tw->dg_img + ((unsigned long)(DG_H - 1 - y) * DG_W + x) * 2;   /* bottom-up */
             p[0] = (sw_u8)(v & 255);
             p[1] = (sw_u8)(v >> 8);
         }
@@ -1186,8 +1272,6 @@ static void sys_entries(PALETTEENTRY *pe, pc_rgb *sys)
  * actually be in the bitmap: at least SOLID_MIN_GLYPH pixels of the text
  * colour per pair. The band's DC draws text at its baseline (TA_BASELINE,
  * draw.c), so the text is placed at the font's ascent below the top. */
-#define SOLID_W 64
-#define SOLID_H 32
 #define SOLID_MIN_GLYPH 20
 
 static void palette_solid(void)
@@ -1196,8 +1280,8 @@ static void palette_solid(void)
         { 0, 0, 0, 255, 255, 255 }, { 31, 58, 95, 238, 240, 244 }, { 0, 51, 153, 255, 255, 255 },
         { 200, 40, 40, 250, 240, 200 }, { 90, 90, 90, 220, 230, 210 }, { 10, 120, 60, 255, 250, 240 },
         { 128, 0, 128, 192, 192, 192 }, { 240, 200, 30, 20, 20, 90 } };
-    static PALETTEENTRY pe[256];
-    static sw_u8 raw[SOLID_W * SOLID_H];
+    PALETTEENTRY *pe = tw->solid_pe;
+    sw_u8 *raw = tw->solid_raw;
     pc_rgb sys[256];
     TEXTMETRICA tm;
     HDC screen;
@@ -1234,7 +1318,7 @@ static void palette_solid(void)
         SetBkColor(G.memdc, pal_color(c[3], c[4], c[5]));
         ExtTextOutA(G.memdc, 2, base, ETO_OPAQUE, &r, "MWMW", 4, NULL);
         SelectObject(G.memdc, old);
-        GetBitmapBits(bm, sizeof(raw), raw);
+        GetBitmapBits(bm, sizeof(tw->solid_raw), raw);
         SelectObject(G.memdc, bm);
         for (i = 0; i < SOLID_W * SOLID_H; i++) {
             const pc_rgb *s = &sys[raw[i]];
@@ -1278,7 +1362,7 @@ static int rgb_excess = -1;
 
 static void palette_rgbnear(const char *mode)
 {
-    static PALETTEENTRY pe[256];
+    PALETTEENTRY *pe = tw->near_pe;
     pc_rgb sys[256];
     unsigned long size = (unsigned long)DG_W * DG_H;
     sw_u8 *raw;
@@ -1305,14 +1389,14 @@ static void palette_rgbnear(const char *mode)
     old = (HBITMAP)SelectObject(G.memdc, bm);
     SetViewportOrgEx(G.memdc, 0, 0, &org);
     dgh.h.biHeight = DG_H;
-    SetDIBitsToDevice(G.memdc, 0, 0, DG_W, DG_H, 0, 0, 0, DG_H, dg_img, (BITMAPINFO *)&dgh, DIB_RGB_COLORS);
+    SetDIBitsToDevice(G.memdc, 0, 0, DG_W, DG_H, 0, 0, 0, DG_H, tw->dg_img, (BITMAPINFO *)&dgh, DIB_RGB_COLORS);
     SetViewportOrgEx(G.memdc, org.x, org.y, NULL);
     SelectObject(G.memdc, old);
     GetBitmapBits(bm, (LONG)size, raw);
     gdi_delete(bm);
     for (y = 0; y < DG_H; y++)
         for (x = 0; x < DG_W; x++) {
-            const sw_u8 *p = dg_img + ((unsigned long)(DG_H - 1 - y) * DG_W + x) * 2;
+            const sw_u8 *p = tw->dg_img + ((unsigned long)(DG_H - 1 - y) * DG_W + x) * 2;
             unsigned v = p[0] | (p[1] << 8);
             int r = (int)((v >> 10) & 31), g = (int)((v >> 5) & 31), b = (int)(v & 31), es, en, k;
             r = (r << 3) | (r >> 2);
@@ -1411,10 +1495,10 @@ static void palette_rgbdiag(void)
     log_line("%s", line);
     /* the mapping: is each pixel the nearest system colour of its source? */
     if (G.bpp == 8 && pal_active()) {
-        static PALETTEENTRY pe[256];
+        PALETTEENTRY *pe = tw->diag_pe;
         pc_rgb sys[256];
         long notnear = 0, distinct = 0;
-        static sw_u8 seen[256];
+        sw_u8 *seen = tw->diag_seen;
         HDC s2 = GetDC(NULL);
         GetSystemPaletteEntries(s2, 0, 256, pe);
         ReleaseDC(NULL, s2);
@@ -1426,7 +1510,7 @@ static void palette_rgbdiag(void)
         }
         for (y = 0; y < DG_H; y++)
             for (x = 0; x < DG_W; x++) {
-                const sw_u8 *p = dg_img + ((unsigned long)(DG_H - 1 - y) * DG_W + x) * 2;
+                const sw_u8 *p = tw->dg_img + ((unsigned long)(DG_H - 1 - y) * DG_W + x) * 2;
                 unsigned v = p[0] | (p[1] << 8);
                 int r = (int)((v >> 10) & 31), g = (int)((v >> 5) & 31), b = (int)(v & 31), k, got;
                 r = (r << 3) | (r >> 2);
@@ -1534,44 +1618,34 @@ static void palette_seams(void)
  * declared colours and the current system palette: exact colour, own entry,
  * nearest available colour, stale (own entry although a closer colour
  * exists), largest channel error. */
-static struct {
-    BITMAPINFOHEADER h;
-    WORD idx[256];
-} rm_ib;
-static struct {
-    BITMAPINFOHEADER h;
-    RGBQUAD c[256];
-} rm_cb;
-static sw_u8 rm_row[256], rm_raw[256], rm_map[256];
-static PALETTEENTRY rm_sys[256];
 static HBITMAP rm_bm;
 
 static void rm_system(void)
 {
     HDC s = GetDC(NULL);
-    GetSystemPaletteEntries(s, 0, 256, rm_sys);
+    GetSystemPaletteEntries(s, 0, 256, tw->rm_sys);
     ReleaseDC(NULL, s);
 }
 
 static void rm_tables(const pc_rgb *decl, const sw_u8 *map)
 {
     int i;
-    memset(&rm_ib, 0, sizeof(rm_ib));
-    rm_ib.h.biSize = sizeof(BITMAPINFOHEADER);
-    rm_ib.h.biWidth = 256;
-    rm_ib.h.biHeight = 1;
-    rm_ib.h.biPlanes = 1;
-    rm_ib.h.biBitCount = 8;
-    rm_ib.h.biCompression = BI_RGB;
-    rm_ib.h.biClrUsed = 256;
-    rm_cb.h = rm_ib.h;
+    memset(&tw->rm_ib, 0, sizeof(tw->rm_ib));
+    tw->rm_ib.h.biSize = sizeof(BITMAPINFOHEADER);
+    tw->rm_ib.h.biWidth = 256;
+    tw->rm_ib.h.biHeight = 1;
+    tw->rm_ib.h.biPlanes = 1;
+    tw->rm_ib.h.biBitCount = 8;
+    tw->rm_ib.h.biCompression = BI_RGB;
+    tw->rm_ib.h.biClrUsed = 256;
+    tw->rm_cb.h = tw->rm_ib.h;
     for (i = 0; i < 256; i++) {
-        rm_row[i] = (sw_u8)i;
-        rm_ib.idx[i] = (WORD)(map ? map[i] : i);
-        rm_cb.c[i].rgbRed = decl[i].r;
-        rm_cb.c[i].rgbGreen = decl[i].g;
-        rm_cb.c[i].rgbBlue = decl[i].b;
-        rm_cb.c[i].rgbReserved = 0;
+        tw->rm_row[i] = (sw_u8)i;
+        tw->rm_ib.idx[i] = (WORD)(map ? map[i] : i);
+        tw->rm_cb.c[i].rgbRed = decl[i].r;
+        tw->rm_cb.c[i].rgbGreen = decl[i].g;
+        tw->rm_cb.c[i].rgbBlue = decl[i].b;
+        tw->rm_cb.c[i].rgbReserved = 0;
     }
 }
 
@@ -1591,7 +1665,7 @@ static void rm_grade(const pc_rgb *decl, char *out)
 {
     int i, k, exact = 0, own = 0, nbest = 0, stale = 0, err = 0;
     for (i = 0; i < 256; i++) {
-        const PALETTEENTRY *s = &rm_sys[rm_raw[i]];
+        const PALETTEENTRY *s = &tw->rm_sys[tw->rm_raw[i]];
         long d = rm_sqd(s, &decl[i]), best = d;
         int e = rm_chan(s->peRed, decl[i].r);
         if (rm_chan(s->peGreen, decl[i].g) > e)
@@ -1599,12 +1673,12 @@ static void rm_grade(const pc_rgb *decl, char *out)
         if (rm_chan(s->peBlue, decl[i].b) > e)
             e = rm_chan(s->peBlue, decl[i].b);
         for (k = 0; k < 256; k++)
-            if (rm_sqd(&rm_sys[k], &decl[i]) < best)
-                best = rm_sqd(&rm_sys[k], &decl[i]);
+            if (rm_sqd(&tw->rm_sys[k], &decl[i]) < best)
+                best = rm_sqd(&tw->rm_sys[k], &decl[i]);
         exact += d == 0;
-        own += rm_raw[i] == i;
+        own += tw->rm_raw[i] == i;
         nbest += d == best;
-        stale += rm_raw[i] == i && d > best;
+        stale += tw->rm_raw[i] == i && d > best;
         if (e > err)
             err = e;
     }
@@ -1614,8 +1688,8 @@ static void rm_grade(const pc_rgb *decl, char *out)
 /* table 0: index table (rm_ib, DIB_PAL_COLORS), 1: colour table (rm_cb) */
 static void rm_draw(HDC dc, int x, int y, int table)
 {
-    SetDIBitsToDevice(dc, x, y, 256, 1, 0, 0, 0, 1, rm_row,
-                      table ? (BITMAPINFO *)&rm_cb : (BITMAPINFO *)&rm_ib, table ? DIB_RGB_COLORS : DIB_PAL_COLORS);
+    SetDIBitsToDevice(dc, x, y, 256, 1, 0, 0, 0, 1, tw->rm_row,
+                      table ? (BITMAPINFO *)&tw->rm_cb : (BITMAPINFO *)&tw->rm_ib, table ? DIB_RGB_COLORS : DIB_PAL_COLORS);
 }
 
 /* through a memory DC (its palette as it is) */
@@ -1627,8 +1701,8 @@ static void rm_memory(HDC dc, int table)
     rm_draw(dc, 0, 0, table);
     SetViewportOrgEx(dc, org.x, org.y, NULL);
     SelectObject(dc, old);
-    if (GetBitmapBits(rm_bm, 256, rm_raw) != 256)
-        memset(rm_raw, 0, sizeof(rm_raw));
+    if (GetBitmapBits(rm_bm, 256, tw->rm_raw) != 256)
+        memset(tw->rm_raw, 0, sizeof(tw->rm_raw));
 }
 
 /* through the window's DC with palette pal realized (background unless fg),
@@ -1646,8 +1720,8 @@ static void rm_window(HPALETTE pal, int fg, int table)
     DeleteDC(m);
     SelectPalette(w, op, TRUE);
     ReleaseDC(G.view, w);
-    if (GetBitmapBits(rm_bm, 256, rm_raw) != 256)
-        memset(rm_raw, 0, sizeof(rm_raw));
+    if (GetBitmapBits(rm_bm, 256, tw->rm_raw) != 256)
+        memset(tw->rm_raw, 0, sizeof(tw->rm_raw));
 }
 
 static void rm_line(const char *what, unsigned long us, HDC mem, HPALETTE wpal, int fg, const pc_rgb *decl,
@@ -1674,24 +1748,20 @@ static void rm_line(const char *what, unsigned long us, HDC mem, HPALETTE wpal, 
 
 static HPALETTE rm_palette(const PALETTEENTRY *pe, int keep_flags)
 {
-    static struct {
-        WORD ver, n;
-        PALETTEENTRY e[256];
-    } lp;
     int i;
-    lp.ver = 0x300;
-    lp.n = 256;
+    tw->rm_lp.ver = 0x300;
+    tw->rm_lp.n = 256;
     for (i = 0; i < 256; i++) {
-        lp.e[i] = pe[i];
+        tw->rm_lp.e[i] = pe[i];
         if (!keep_flags)
-            lp.e[i].peFlags = 0;
+            tw->rm_lp.e[i].peFlags = 0;
     }
-    return (HPALETTE)gdi_new(CreatePalette((LOGPALETTE *)&lp));
+    return (HPALETTE)gdi_new(CreatePalette((LOGPALETTE *)&tw->rm_lp));
 }
 
 static void palette_remap(void)
 {
-    static PALETTEENTRY pe[256];
+    PALETTEENTRY *pe = tw->remap_pe;
     const pc_rgb *decl = pal_entries();
     pc_rgb sys[256];
     HPALETTE h = pal_test_handle(), cp, mp, op;
@@ -1707,7 +1777,7 @@ static void palette_remap(void)
     rm_bm = (HBITMAP)gdi_new(CreateCompatibleBitmap(screen, 256, 1));
     rm_system();
     for (i = 0; i < 256; i++)
-        same += rm_sys[i].peRed == decl[i].r && rm_sys[i].peGreen == decl[i].g && rm_sys[i].peBlue == decl[i].b;
+        same += tw->rm_sys[i].peRed == decl[i].r && tw->rm_sys[i].peGreen == decl[i].g && tw->rm_sys[i].peBlue == decl[i].b;
     log_line("palette remap: %s; %d of 256 system entries equal to the identity palette", fg ? "foreground" : "background",
              same);
     rm_tables(decl, NULL);
@@ -1756,20 +1826,20 @@ static void palette_remap(void)
     t = clock_now();
     rm_system();
     for (i = 0; i < 256; i++) {
-        sys[i].r = rm_sys[i].peRed;
-        sys[i].g = rm_sys[i].peGreen;
-        sys[i].b = rm_sys[i].peBlue;
+        sys[i].r = tw->rm_sys[i].peRed;
+        sys[i].g = tw->rm_sys[i].peGreen;
+        sys[i].b = tw->rm_sys[i].peBlue;
     }
     for (i = 0; i < 256; i++)
-        rm_map[i] = (sw_u8)pc_nearest(sys, decl[i].r, decl[i].g, decl[i].b);
+        tw->rm_map[i] = (sw_u8)pc_nearest(sys, decl[i].r, decl[i].g, decl[i].b);
     u3 = clock_us(t);
-    rm_tables(decl, rm_map);
+    rm_tables(decl, tw->rm_map);
     log_line("palette remap: explicit map built in %lu us (system palette read, 256 nearest searches)", u3);
     rm_line("explicit map, band DC", u3, G.memdc, 0, 0, decl, 1);
     {
         int follows = 0;
         for (i = 0; i < 256; i++)
-            follows += rm_raw[i] == rm_map[i];
+            follows += tw->rm_raw[i] == tw->rm_map[i];
         log_line("palette remap: explicit map, band DC: %d of 256 indices landed on the chosen entry", follows);
     }
     rm_line("explicit map, window DC (shown)", u3, 0, h, fg, decl, 1);
@@ -1777,7 +1847,7 @@ static void palette_remap(void)
     /* a palette of the current system colours (flags 0): the colour table
        resolves to the nearest system colour, also for RGB images */
     t = clock_now();
-    mp = rm_palette(rm_sys, 0);
+    mp = rm_palette(tw->rm_sys, 0);
     op = SelectPalette(f, mp, TRUE);
     RealizePalette(f);
     u1 = clock_us(t);
@@ -1841,8 +1911,8 @@ static long rc_raw(const char *what)
                     if (p == q)
                         continue;
                     d++;
-                    if (rm_sys[p].peRed == rm_sys[q].peRed && rm_sys[p].peGreen == rm_sys[q].peGreen
-                        && rm_sys[p].peBlue == rm_sys[q].peBlue)
+                    if (tw->rm_sys[p].peRed == tw->rm_sys[q].peRed && tw->rm_sys[p].peGreen == tw->rm_sys[q].peGreen
+                        && tw->rm_sys[p].peBlue == tw->rm_sys[q].peBlue)
                         same++;
                     if (x0 + x < bx0)
                         bx0 = x0 + x;
@@ -1873,9 +1943,9 @@ static long rc_raw(const char *what)
     if (d)
         wsprintfA(line + lstrlenA(line), ", box %d,%d-%d,%d; pairs window->rendering:", bx0, by0, bx1, by1);
     for (k = 0; k < rc_npairs; k++)
-        wsprintfA(line + lstrlenA(line), " %u(%u,%u,%u)->%u(%u,%u,%u) %ld;", rc_pair[k].a, rm_sys[rc_pair[k].a].peRed,
-                  rm_sys[rc_pair[k].a].peGreen, rm_sys[rc_pair[k].a].peBlue, rc_pair[k].b, rm_sys[rc_pair[k].b].peRed,
-                  rm_sys[rc_pair[k].b].peGreen, rm_sys[rc_pair[k].b].peBlue, rc_pair[k].n);
+        wsprintfA(line + lstrlenA(line), " %u(%u,%u,%u)->%u(%u,%u,%u) %ld;", rc_pair[k].a, tw->rm_sys[rc_pair[k].a].peRed,
+                  tw->rm_sys[rc_pair[k].a].peGreen, tw->rm_sys[rc_pair[k].a].peBlue, rc_pair[k].b, tw->rm_sys[rc_pair[k].b].peRed,
+                  tw->rm_sys[rc_pair[k].b].peGreen, tw->rm_sys[rc_pair[k].b].peBlue, rc_pair[k].n);
     if (rc_other)
         wsprintfA(line + lstrlenA(line), " other pairs %ld", rc_other);
     log_line("%s", line);
@@ -2288,7 +2358,7 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "type") || !lstrcmpA(cmd, "typelen")) {
         /* the address bar, then Enter: type TEXT (\xHH escapes) or
          * typelen N (an address of N bytes) */
-        static char text[SWW_EDIT_MAX + 1];
+        char *text = tw->type_text;
         int k = 0;
         if (cmd[4] == 'l') {
             long len = num(&p);
@@ -2319,8 +2389,8 @@ static void run(char *line)
         }
     } else if (!lstrcmpA(cmd, "address")) {
         /* the address bar must show exactly TEXT */
-        static char shown[SWW_EDIT_MAX + 1];
-        GetWindowTextA(G.addr, shown, sizeof(shown));
+        char *shown = tw->address_shown;
+        GetWindowTextA(G.addr, shown, sizeof(tw->address_shown));
         if (lstrcmpA(shown, p)) {
             log_line("address: shows %s", shown);
             fail("address: the address bar does not show the expected address");
@@ -2348,16 +2418,16 @@ static void run(char *line)
         else
             view_cursor_builtin();
     } else if (!lstrcmpA(cmd, "hovertext")) {
-        static char shown[300];
-        GetWindowTextA(G.status, shown, sizeof(shown));
+        char *shown = tw->hover_shown;
+        GetWindowTextA(G.status, shown, sizeof(tw->hover_shown));
         log_line("hovertext: %s", shown);
         if (!strstr(shown, p))
             fail("hovertext: the status strip does not show the expected text");
     } else if (!lstrcmpA(cmd, "title") || !lstrcmpA(cmd, "notitle")) {
         /* the window title must (title) or must not (notitle) contain TEXT */
-        static char shown[300];
+        char *shown = tw->title_shown;
         int want = !lstrcmpA(cmd, "title");
-        GetWindowTextA(G.frame, shown, sizeof(shown));
+        GetWindowTextA(G.frame, shown, sizeof(tw->title_shown));
         log_line("%s: %s", cmd, shown);
         if ((strstr(shown, p) != 0) != want)
             fail(want ? "title: the window title does not show the expected text"
@@ -2487,7 +2557,8 @@ static void run(char *line)
                  (unsigned long)sn.swap_size, (unsigned long)sn.page_outs);
         doc_mem_log_stats(w ? w : "script");
     } else if (!lstrcmpA(cmd, "dibmap")) {
-        draw_dibmap();                      /* D6.1 diagnosis, report only */
+        if (draw_dibmap())                  /* D6.1 diagnosis, report only */
+            fail("dibmap: the diagnostic could not run");
     } else if (!lstrcmpA(cmd, "dibcheck")) {
         /* D6.1: the production image blit, 5-5-5 BI_RGB against 5-6-5 BI_BITFIELDS, whole window read back */
         if (draw_dibcheck())
@@ -2579,7 +2650,7 @@ static void run(char *line)
         dl_cancel_at = dl_fail_at = 0;
         if (dl_mode == 1 || dl_mode == 3) {
             w = word(&p);
-            lstrcpyA(dl_name, w ? w : "DL.BIN");
+            lstrcpyA(tw->dl_name, w ? w : "DL.BIN");
             while ((k = word(&p)) != 0) {
                 if (!lstrcmpA(k, "cancelat"))
                     dl_cancel_at = (unsigned long)num(&p);
@@ -2624,17 +2695,17 @@ static void run(char *line)
         } else {
             want = !lstrcmpA(e, "ok");
             set_plain = !lstrcmpA(t, "plaintext");
-            dash_copy(set_server, sv, sizeof(set_server));
-            dash_copy(set_port, pt, sizeof(set_port));
-            dash_copy(set_home, h, sizeof(set_home));
+            dash_copy(tw->set_server, sv, sizeof(tw->set_server));
+            dash_copy(tw->set_port, pt, sizeof(tw->set_port));
+            dash_copy(tw->set_home, h, sizeof(tw->set_home));
             set_step = 0;
-            set_err[0] = 0;
+            tw->set_err[0] = 0;
             r = settings_open();
             /* the old session's close is not awaited: the new one's answer is */
             mark = G.net_events;
             if (r != want)
                 fail(want ? "settings: not accepted" : "settings: accepted");
-            else if (!want && !set_err[0])
+            else if (!want && !tw->set_err[0])
                 fail("settings: rejected without a message");
         }
     } else if (!lstrcmpA(cmd, "inikey")) {
@@ -2653,8 +2724,8 @@ static void run(char *line)
         }
     } else if (!lstrcmpA(cmd, "dlwin")) {
         /* dlwin none | running | press (Cancel or Close) | autoclose on|off | focusdest on|off | layout | shot FILE | dlwin close yes|no | dlwin TEXT (in the window's texts) */
-        static char t[SWW_URL_MAX + 600];
-        dlw_text(t, sizeof(t));
+        char *t = tw->dlwin_text;
+        dlw_text(t, sizeof(tw->dlwin_text));
         log_line("dlwin: %s", t[0] ? t : "(no window)");
         if (!lstrcmpA(p, "none")) {
             if (t[0])
