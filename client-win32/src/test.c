@@ -2204,7 +2204,11 @@ static void window_cmd(char *p)
         wa.bottom = (int)num(&p);
         sww_fit_frame(&wa, 1);
         GetWindowRect(G.frame, &fr);
-        if (fr.left < wa.left || fr.top < wa.top || fr.right > wa.right || fr.bottom > wa.bottom)
+        /* below the minimum tracking size nothing fits: the minimum at the work area's corner (by design) */
+        if (wa.right - wa.left < SWW_MIN_W || wa.bottom - wa.top < SWW_MIN_H)
+            log_line("window fit: the work area is below the minimum %dx%d; the frame need not fit", SWW_MIN_W,
+                     SWW_MIN_H);
+        else if (fr.left < wa.left || fr.top < wa.top || fr.right > wa.right || fr.bottom > wa.bottom)
             fail("window fit: the frame is not inside the work area");
     } else {
         fail("window: maximize, restore, size W H or fit L T R B");
