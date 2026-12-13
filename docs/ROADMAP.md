@@ -956,10 +956,29 @@ server-performance and concurrency case. Next: the rest of D7, then D8.
 **E6 (RAW and mixed-codec workloads) closed (2026-12-13, `docs/d/D7-INVESTIGATION.md` §5):** 90 host runs of
 RAW/DEFLATE/JPEG mixes over the 16/32/64 MiB profiles and RGB555/RGB565/PAL8 found no accounting or ownership
 defect; the only refusals were `max_images` exhaustion. No RAW policy change; one permanent client-store test added.
-**E5 (software stretch into transient strips), feasibility measured (2026-12-13, `docs/d/D7-INVESTIGATION.md` §7), awaiting
-review:** on the P233 at 16 bpp a stretched RGB555 or PAL8 image repaints 1.5-2.1x faster through strips of an 8 KiB
-workspace than through GDI, with exact geometry at integer ratios and none on native RGB565 (slower there). At 24 bpp
-1.25-1.74x (RGB555) and 1.35x (PAL8). A narrow proposal awaits review; no production code changed.
+**E5 (software stretch into transient strips) implemented and P233-validated at 24, 16 and 8 bpp (2026-12-13, D-167,
+`docs/d/D7-INVESTIGATION.md` §7.10; awaiting the consolidated D7 review):** stretched RGB555 images, and PAL8 images
+on 16 and 24 bpp bands, are built in software a few rows at a time with a clip-independent pixel-centre mapping and
+drawn 1:1. Cached repaint is 1.60-2.23x faster at 16 bpp and 1.51-1.81x at 24 bpp; the image draw itself is 2.4-4.2x
+faster. Native RGB565, 8 bpp PAL8, 1:1 draws, RGB888 and masks keep the GDI path, with no regression measured. The
+workspace is 11,264 bytes, allocated at first use and released per session; on allocation failure GDI draws the whole
+session. The E2 8 bpp `dibcheck` regression passed in the same session. No protocol, store, codec-threshold or
+server-default change.
+**D8 validation plan additions (from E5 and the display requirements, D-168):**
+- Display support classes (README, "Display requirements"):
+  - supported: 8, 16 and 24 bpp at 1024x768, as validated;
+  - untested: 15 and 32 bpp (validation retained), other drivers, other resolutions;
+  - unsupported: the Windows Standard VGA driver in 16-colour mode, any display below 256 colours, resolutions below
+    640x480.
+- Determine the minimum supported resolution through usability and rendering validation; lower resolutions are not
+  assumed to work.
+- Evaluate whether unsupported display modes can be detected reliably and reported by a clear start-up message instead
+  of drawn incorrectly. No display compatibility path was added in E5.
+- Reassess the resizing policy: explicitly selected `balanced` now costs 1.23x (16 bpp) and 1.02x (24 bpp) of
+  `availability` on cached repaint, instead of 2.13x and 1.44x. D6.2's automatic defaults are unchanged.
+- Software stretching on a 486, Windows 95 and other drivers.
+- For checkpoint F, the visual reference material kept locally and one prerequisite: the 8 bpp `shot`/`wshot` readback
+  is not a faithful capture.
 **Rest of D7, in progress (2026-12-12/13; `docs/d/D7-INVESTIGATION.md`):** E3 closed (codec thresholds
 unchanged). E2 accepted (D-163): the D6.1 diagnostic workspace is committed only while
 `dibcheck`/`dibmap` run, giving 252 KiB less process commit and a 258 KB smaller image on the P233

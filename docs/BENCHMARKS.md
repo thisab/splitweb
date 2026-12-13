@@ -3014,3 +3014,54 @@ Image draw (client per-paint counter, 1.5 cell, packed builder) 283.5 to 136.2 m
 band blit (117 ms) is unchanged. Strip sweep on the 1.5 cell: 4 KiB 1.29x, 8 KiB 1.40x, 16 KiB 1.37x, 32 KiB 1.35x,
 64 KiB 1.35x. Cost split, us per pixel: build 0.083-0.168 (packed 0.083-0.131), transfer 0.075-0.082. Device negative
 controls detected (469k, 510k and 126k pixels above 12; baseline 0). Not a 486, Windows 95, 8 bpp or low-memory result.
+
+## D7 E5: software stretch in production on Pentium MMX 233 (2026-12-13, adopted, D-167)
+
+Committed executable `224f87a` (RGB555 rows at 24 bpp also on `a114345`, whose RGB555 path is identical), 1024x768,
+`[hw]`. Each job paints the same decoded images with GDI forced (`stretch gdi`) and in automatic mode (`stretch auto`) in
+one session, order alternated. Medians of 2 paired jobs per cell (RGB565 and 8 bpp controls) or 4 (PAL8, policy, and the
+24 bpp RGB555 cells of `a114345`). Every decoded CRC is equal, heap and GDI objects are 0 at exit, and no GDI fallback
+occurs in any automatic phase. "Draw" is the client's image-draw time per full repaint; the band blit is the remainder
+and does not change. Pixel counts compare the GDI and software results of the same page (2 tiles). Report:
+`docs/d/D7-INVESTIGATION.md` §7.10.
+
+**16 bpp (5-6-5 band, odd-column workaround engaged)**
+
+| Cell (source to destination) | Cached repaint GDI to software, ms | Draw per repaint, ms | Scroll 40 rows, ms | Pixels > 12 |
+|---|---:|---:|---:|---:|
+| RGB555, 640x427 to 960x640 (1.5) | 385.2 to 187.5 (2.05x) | 286.8 to 89.6 | 28.4 to 17.4 | 74,077 of 614,400 |
+| RGB555, 480x320 to 960x640 (2) | 341.5 to 163.7 (2.09x) | 242.9 to 65.8 | 25.5 to 17.3 | 0 (max 4) |
+| RGB555, 213x160 to 320x240 (1.5) | 204.5 to 128.1 (1.60x) | 106.0 to 26.9 | 17.3 to 17.3 | 6,007 |
+| RGB555, grid of 12 at 2:1 | 374.9 to 168.2 (2.23x) | 275.2 to 66.3 | 22.4 to 13.6 | 0 (max 4) |
+| PAL8 (`-m 2`), pages 12 / 14 | 248.5 to 157.2 (1.58x) / 257.3 to 156.1 (1.65x) | 140.3 to 50.3 / 149.1 to 49.2 | 26.3 to 26.2 / 22.5 to 19.2 | 0 (max 8) / 16,731 of 671,328 |
+| RGB565 native (GDI in both phases), 1.5 / 2 | 128.7 to 127.7 / 126.5 to 122.7 | 27.1 to 27.0 / 28.3 to 24.8 | 17.3 / 17.4 | 0 |
+
+**24 bpp (24-bit BGR band)**
+
+| Cell (source to destination) | Cached repaint GDI to software, ms | Draw per repaint, ms | Scroll 40 rows, ms | Pixels > 12 |
+|---|---:|---:|---:|---:|
+| RGB555, 640x427 to 960x640 (1.5) | 433.4 to 266.4 (1.63x) | 286.1 to 119.4 | 36.4 to 30.3 | 115,643 of 614,400 |
+| RGB555, 480x320 to 960x640 (2), `a114345` | 395.0 to 251.2 (1.57x) | 247.7 to 104.1 | 33.6 to 30.2 | 0 (max 7) |
+| RGB555, 213x160 to 320x240 (1.5), `a114345` | 262.9 to 182.5 (1.44x) | 114.1 to 35.4 | 29.9 to 29.9 | 19,692 |
+| RGB555, grid of 12 at 2:1 | 433.7 to 240.2 (1.81x) | 285.7 to 91.0 | 28.0 to 23.4 | 0 (max 7) |
+| PAL8 (`-m 2`), pages 12 / 14 | 342.6 to 226.0 (1.52x) / 343.0 to 226.9 (1.51x) | 181.2 to 66.3 / 177.9 to 64.7 | 40.3 to 40.1 / 38.9 to 34.5 | 0 / 78 of 671,328 |
+
+The packed PAL8 24-bit builder of `224f87a` replaced a byte-wise one (`a114345`): PAL8 draw 82-84 to 64-67 ms per
+repaint, repaint 1.38x/1.43x to 1.51x/1.52x.
+
+**8 bpp (palette display, compatible bitmap): PAL8 stays on GDI.** Workspace 0 and 0 software draws in every session.
+Pages 12 / 14: 70.8 to 68.4 / 73.5 to 67.0 ms, both phases GDI. The band blit, which no image touches, moves alike
+(43.4 to 42.3 / 46.1 to 42.5 ms), so the difference is phase order. Scroll is equal.
+
+**Explicitly selected server resizing modes** (RGB555 policy page; these modes are set in the test streams and are not the
+production automatic defaults, which keep native RGB565 on GDI and request availability for RGB555, PAL8 and RGB888, D6.2):
+
+| Display | `off` (1:1 control) | `balanced` GDI to software | `speed` GDI to software |
+|---|---:|---:|---:|
+| 16 bpp | 134.9 to 134.8 | 287.7 to 166.0 (vs `off`: 2.13x to 1.23x) | 308.7 to 168.7 (2.29x to 1.25x) |
+| 24 bpp | 242.1 to 241.7 | 348.0 to 246.5 (1.44x to 1.02x) | 364.4 to 249.8 (1.50x to 1.03x) |
+
+**Memory and footprint.** Workspace 11,264 B of program heap (1,024-pixel band) in sessions that stretch an eligible image,
+0 otherwise. Plus a transient 72-byte block for the start-up check. Code +2,409 B; file 454,144 to 463,360 B; image
++8,192 B. First paint: no claim, the spread is larger than the difference. Not a 486, Windows 95, 15/32 bpp or low-memory
+result.

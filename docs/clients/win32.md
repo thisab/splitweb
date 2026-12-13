@@ -182,6 +182,12 @@ scripts arrives as images until a protocol version adds them.
 
 ## Pixel formats and image storage
 
+Display modes (D-168; support classes in the README, "Display requirements"): the renderer needs at least an 8-bit,
+256-colour mode. Validated on the test machine at 1024x768: 8 bpp (palette display, compatible-bitmap band), 16 bpp
+(5-6-5 DIB-section band) and 24 bpp (24-bit BGR DIB-section band). 15 and 32 bpp are untested. The Windows Standard VGA
+driver in 16-colour mode and resolutions below 640x480 are unsupported. No start-up detection of unsupported modes exists
+yet (a D8 evaluation item).
+
 ### Choice of 16-bit format: RGB555 with `BI_RGB`
 
 At 15 and 16 bpp the client offers **RGB555 only**, stored as a `BI_RGB` 16-bit DIB.
@@ -216,6 +222,19 @@ is that of a 24-bit DIB.
   filled in before each draw.
 - Drawing: `SetDIBitsToDevice` at 1:1, `StretchDIBits` when the destination size differs
   (IMAGE_STRETCH). Both draw into the back buffer.
+- Software stretching (D-167, `src/sstretch.c`): a stretched RGB555 image, or a stretched
+  PAL8 image on a direct-colour display, is built a few rows at a time at its destination
+  size in the band's own format and drawn 1:1 with `SetDIBitsToDevice`, where the band is a
+  16-bit 5-6-5 DIB section with the native path verified (D6.1) or a 24-bit BGR DIB section,
+  and a check of the strip draw on that band passed at drawing setup. Nearest neighbour,
+  pixel centre, mapped from the offset inside the image's whole destination rectangle, so a
+  destination pixel shows the same source pixel through any clip, band, scroll position or
+  repaint. RGB565 on its native band, PAL8 on a palette display, 1:1 draws, RGB888, masks and
+  every other band keep the GDI path. The path is chosen before an image is drawn. The
+  workspace (11,264 bytes for a 1,024-pixel band: palette table, column map and an 8 KiB strip)
+  is one block of the program heap, allocated at the session's first such draw and released at
+  its end and with the drawing resources; if it cannot be allocated, GDI stretches every image
+  of that session. Test commands: `stretch [auto|gdi|report] [fail N]`, `ssdiff [COLW ROWH [MUT]]`.
 - Accounting: `image_cost` = 64 + `data_size` (§4.3). The 64 units cover the client's
   per-image record (id, size, pointer, LRU fields).
 

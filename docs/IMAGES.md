@@ -253,7 +253,9 @@ never under this rule.
 ## 5. Renderer integration (Win32) [C]
 
 The banded GDI renderer, palette handling, masks and `SetDIBitsToDevice` / `StretchDIBits`
-stay as they are. One step is added before the band loop.
+stay as they are (since D-167, stretched RGB555 images, and PAL8 images on a direct-colour display,
+are stretched in software into strips on verified 16 and 24 bpp bands; `docs/clients/win32.md`).
+One step is added before the band loop.
 
 1. **Collect.** One walk over the display records gathers the `DRAW_IMAGE` and `DRAW_MASK`
    records that intersect the paint rectangle after clipping. Each image appears once.

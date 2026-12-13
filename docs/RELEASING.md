@@ -121,6 +121,18 @@ network isolated by the operator, must never be exposed to the Internet or other
 networks, and is not for credentials or sensitive browsing (D-140, D-142). A public preview
 still needs explicit approval (D-132).
 
+The notes state the display requirements (D-168; README, "Display requirements"):
+- a functional graphics driver with at least an 8-bit, 256-colour mode and the GDI operations the renderer uses
+  (hardware acceleration not required if those operations are correct);
+- the supported configurations, which are the physically validated display modes of the release (at D7: 8, 16 and
+  24 bpp at 1024x768 on the test machine);
+- the untested ones: 15 and 32 bpp until validated, other drivers, resolutions other than the validated ones down to
+  640x480, with the minimum resolution as set by D8;
+- the explicitly unsupported ones: the Windows Standard VGA driver in 16-colour mode or any display below 256 colours,
+  and resolutions below 640x480.
+
+The notes do not describe an untested configuration as supported.
+
 ## 6. Documentation
 
 Update the `THIRD_PARTY.md` tables, record in `docs/DECISIONS.md` any change of interpretation,

@@ -5,12 +5,14 @@ E2 adopted with two instruction-verifier corrections and a build-separation feas
 1a (allocation on use of the remaining test-mode, log and diagnostic statics) implemented (2026-12-13), accepted;
 E1 (confirmatory `recv`) measured: the existing receive loop is retained (2026-12-13, D-165), accepted;
 E4 (8-bit-only libjpeg-turbo link) validated, then adopted in `turbo` and `turbo-mmx` (2026-12-13, D-166), accepted;
-E6 (RAW and mixed-codec workloads) evaluated on the host: no defect, current implementation retained (2026-12-13, section 5).**
+E6 (RAW and mixed-codec workloads) evaluated on the host: no defect, current implementation retained (2026-12-13, section 5);
+E5 (software stretching for RGB555 and PAL8 on 16 and 24 bpp bands) implemented and validated at 24, 16 and 8 bpp,
+adopted (2026-12-13, D-167, section 7.10), awaiting the consolidated D7 review.**
 Production code changes: receive-path instrumentation (`perf` counters; no effect unless `perf` is on) and the
 E2 on-demand diagnostic workspace and the 1a follow-up (section 6), which touch no production path except that the
 log buffer of `-l` is committed when the log opens; the E4 8-bit-only libjpeg-turbo link (section 6.1); for E1, the receive slice moved unchanged into a portable
 function (`rxloop.c`) with a test-script-only experimental rule (section 2). Sections 4 and 6 supersede the first version of this document: the 224 KB
-buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; the changes adopted from this document are recorded in D-163 (E2, verifier) and D-164 (1a); the E1 decision in D-165; the E4 assessment in D-166.
+buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; the changes adopted from this document are recorded in D-163 (E2, verifier) and D-164 (1a); the E1 decision in D-165; the E4 assessment in D-166; E5 in D-167; the display support classes in D-168.
 
 Evidence tags: **[hw]** Pentium MMX 233 (64 MB, Windows 98 Lite, 1024x768, 16 bpp), **[host]**
 notebook measurement or simulation, **[model]** arithmetic on recorded measurements, **[code]** read
@@ -30,7 +32,7 @@ from the sources, **[hyp]** hypothesis not yet measured. Nothing here is a 486, 
 | Build separation (feasibility) | A narrow `SW_NODIAG` fence removes up to 209 KB of image (F2); most of its data part is static data that allocation on use removes without a second build | One shipped and tested executable kept (accepted); revisit only at release packaging |
 | Test-mode statics (1a, implemented) | 166,328 B of zero-initialised data (script engine 95 KB, log buffer 32 KB, D6.1 sources 38 KB) move to blocks committed on use | Image 901,120 → 741,376 B; an ordinary session commits 2,152 KiB at start instead of 2,308 (test mode 2,280, blocks included) |
 | Unused JPEG objects (E4, adopted) | No upstream option or linker setting removes the 12/16-bit and lossless code; leaving the objects out plus one unit that makes the 19 initialisers fail with `JERR_NOT_COMPILED` gives identical 8-bit output and rejections, -110,592 B file and image, -108 KiB commit as counted by Windows 98 | Adopted in `turbo`/`turbo-mmx` (D-166); `ijg` unchanged; physical gain not shown |
-| Software stretch | Feasibility measured at 16 and 24 bpp (RGB555, PAL8) (s7) | Review before implementation |
+| Software stretch (E5, adopted) | Stretched RGB555 and PAL8-on-high-colour draws built in strips with a clip-independent pixel-centre map: cached repaint 1.6-2.2x (16 bpp), 1.5-1.8x (24 bpp); every GDI path unchanged; 11,264 B workspace on use (s7.10) | Adopted (D-167); native RGB565, 8 bpp, 1:1, RGB888 stay on GDI |
 | Controller | No new evidence of a defect | No change |
 
 ## 2. Network reception and protocol processing
@@ -619,8 +621,8 @@ by a failure each): no script workspace → the error line, `RESULT: FAILED`, ex
 diagnostic workspace → both diagnostics logged as skipped and failed, `RESULT: FAILED`; no log buffer → the whole
 log written line by line, `RESULT: ok`. Start-up probes unchanged (odd-column workaround detected). Host: `make
 check` for `turbo-mmx`, `turbo` and `ijg`, the MEMDIAG build and check, REUSE clean; libsplitweb is unchanged and was
-not rerun. The PAL8 `dibcheck` path (its new 8-page block) is not run at 16 bpp: **8 bpp physical regression item**,
-for the next 8 bpp session the operator sets.
+not rerun. The PAL8 `dibcheck` path (its new 8-page block) is not run at 16 bpp; it was run at the 8 bpp session of
+E5 (2026-12-13, §7.10): identical to D6.1, block committed and released. Item closed.
 
 Instruction verifier: unchanged. Six new layouts (N in `turbo-mmx`, `turbo` and `ijg`; the three fault-injection
 builds) decode the same 54 reviewed ambiguous sites, confirm every relocated jump table (15 of 15; `ijg` 10 of 10) and
@@ -1082,7 +1084,7 @@ Acceptance criteria for a production change:
    fails; no change to D7.1 or memory-accounting semantics.
 5. `check_exe.py` unchanged and passing without exceptions; no new import; one executable; no SSE; no division per
    pixel; scalar only.
-6. Physical: the 8 bpp `dibcheck` regression at the next 8 bpp session (outstanding), and a D8 item for Windows 95,
+6. Physical: the 8 bpp `dibcheck` regression at the next 8 bpp session (closed in §7.10), and a D8 item for Windows 95,
    486 and low-memory behaviour (no extrapolation from the P233).
 
 ### 7.9 Reproduction
@@ -1093,6 +1095,151 @@ host C compiler), the prototype as a patch against the committed `draw.c`, `sw_w
 campaign wrapper around the D6.1 runner (`e5_camp.py`, summaries `e5_sum.py`, `e5_break.py`). Parameters: strip bytes,
 session format, extra client option (`-m 2`), viewport, cells. Each job runs the production and strip paths in one
 session.
+
+### 7.10 Production implementation (2026-12-13, D-167)
+
+The operator accepted the feasibility results and authorized production for 16 and 24 bpp (RGB555 and PAL8
+sources). Implemented in `a114345` and `224f87a` (packed PAL8 builder); nothing in the protocol, the image store, the codec thresholds, the server's
+resizing defaults or the D7.1 controller changed.
+
+**Independent review of the prototype** (before reuse). The mapping, the strip loop and the conversions were sound;
+four points were changed:
+- The packed 5-5-5 to 24-bit builder stored through `unsigned long *`, 64 bits wide on the notebook, and the host test
+  only converted one-pixel rows (the byte tail): the packed loop had been verified on the device only. Production
+  stores `sw_u32` words (4 bytes on every compiler the project uses, checked by `splitweb.h`), and the host test
+  compares packed rows of 1 to 8 pixels against a scalar builder for every 16-bit value at every position, and random
+  rows of 0 to 67 pixels for every kind.
+- The prototype's integer arithmetic used `unsigned long`, which hides 32-bit overflow on the 64-bit host; production
+  uses `sw_u32`, so host and target compute alike, and the bound (every intermediate below 2^31 for sizes up to
+  32,767) is stated and tested at the extremes.
+- Its strip-size floor of one row could exceed a caller's small buffer; production sizes the strip from the band
+  (at least one 24-bit band row) and plans every draw (`ss_plan_make`) before drawing.
+- Its workspace was a 256 KiB static array and its gate depended on the clip's GDI rectangle; production allocates one
+  block lazily, and chooses the path from the image and display only.
+
+**Architecture.** One module, `client-win32/src/sstretch.c` (C89, integer only, no Windows; 2,409 bytes of code):
+`ss_map`/`ss_xmap` (mapping), `ss_row` (four row builders; both 24-bit builders store four pixels as three DWORDs, the PAL8 one through a
+256-entry table of 32-bit B, G, R words; little-endian, rows 4-byte aligned), `ss_plan_make` (validation: sizes 1-32,767, the visible part inside the
+destination, columns within the workspace, a strip row within the strip), `ss_ws_*` (the workspace and its states) and
+`ss_run` (the strip loop, rows reading the same source row copied). `draw.c` adds the eligibility (`ss_kind`), the
+device emit (`SetDIBitsToDevice` per strip, a 5-6-5 `BI_BITFIELDS` or 24-bit `BI_RGB` header), the per-band check
+`ss_check` at drawing setup, and one branch in `blit_dib`. No clipping, image ownership or memory management is
+duplicated: the visible part comes from the existing clip and band, the pixels stay the store's.
+
+**Eligibility** (decided from the band's actual representation, not the reported depth):
+
+| Band / source | Path |
+|---|---|
+| 16-bit 5-6-5 DIB section, native path verified (D6.1), `ss_check` passed: RGB555 / PAL8 stretched | software |
+| 24-bit BGR DIB section, `ss_check` passed: RGB555 / PAL8 stretched | software |
+| RGB565 on its band, PAL8 on a palette display, 1:1 draws, RGB888, masks | GDI (unchanged) |
+| 15- or 32-bit band, a compatible bitmap, a 5-6-5 band without the verified path, a failed or unrun check | GDI |
+| Workspace unavailable, a size above 32,767 | GDI for that draw (chosen before drawing) |
+
+**Workspace and accounting.** One block from the program heap (`G.heap`), through the same counters as every other
+program allocation (`heap_live`, `heap_peak`, `heap_count`, `heap_fail`), reported by `mem` ("software stretch
+workspace N bytes"). Layout: palette table 1,024 B, column map 2 B per band column, strip max(8 KiB, one 24-bit band row):
+11,264 B for a 1,024-pixel band. Lifetime: allocated at the session's first eligible draw; released at the session's
+end (`doc_release`), on a display change and at exit (`draw_free`). It is not image memory: outside `A`, `U`, `D`,
+`L`, the decoder workspace and the D7.1 controller, whose sampling measures available memory and so sees it like any
+other program memory (11 KiB is below its resolution). The image budget's fixed term `O` (IMAGES.md 4.5) already
+reserves 256 KiB of program overhead beyond the library, the band and two frames; the workspace is 4.3 % of it, so the
+negotiated budget and the hard image-memory invariants are unchanged and no accounting semantics change.
+
+**Fallback.** If the block cannot be allocated, the session's state becomes failed: every eligible draw of that session
+uses GDI and no further allocation is attempted; the next session (or a display change) tries once. The path is chosen
+before an image is drawn and, within a session, depends only on the image, its destination size and the display, so a
+partial repaint never mixes the two samplings inside one image, and the transition (a new session or a display change)
+always comes with a full repaint. `dibcheck` and `dibmap` force GDI (they check the GDI path, which remains the
+fallback).
+
+**Host verification [host].** `test_sstretch` (built with AddressSanitizer and UndefinedBehaviorSanitizer in `make check`):
+1,141,512 checks, 0 failures:
+- the mapping at the extremes (32,767 x 32,767, every offset) against a double-precision reference, and exhaustively
+  to 40 x 40 for the incremental column map at every start;
+- every 16-bit value at every position of packed rows of 1 to 8 pixels for both RGB555 builders, every palette index for
+  both PAL8 builders, random rows of 0 to 67 pixels, the row padding untouched;
+- plan rejections and boundaries; the workspace with a counting allocator (lazy acquire, fault injection, layout,
+  alignment, release, re-acquire, no leak, a canary);
+- whole-image geometry: random clips, band heights and phases (scroll), column tiles, strip sizes from 1 to 8,192 bytes and
+  three dirty repaints, all against a reference frame.
+
+Negative controls (R/B swap, missing tail pixel, widening by shift, origin and +1 mutants of each axis) are detected in
+at least 95 % (rows) and 80 % (geometry) of applicable cases. Separately, all source sizes 1-32,767 against destination
+sizes 32,766 and 32,767 and all pairs up to 1,024 (2,684,715,011 offsets) agree with 64-bit arithmetic. The instruction
+verifier passes on `turbo-mmx`, `turbo` and `ijg` without exceptions. The import sets are identical to `8c1d921`
+(GDI32 37, KERNEL32 58, USER32 79). REUSE is clean. File +9,216 B (454,144 to 463,360), image +8,192 B.
+
+**Physical validation [hw P233, Windows 98 Lite, 1024x768; operator set 24, then 16, then 8 bpp].** Final executable `224f87a`
+throughout; every job: RESULT ok (except as noted), decoded CRCs equal, heap and GDI objects 0 at exit.
+
+| Display | Rendering, masks, diagnostics | Fallback and lifecycle | Path selection |
+|---|---|---|---|
+| 24 bpp (24-bit BGR band) | scene compares identical; mask verify 0 errors; `dibcheck` not applicable | lazy workspace 11,264 B; injected failure: GDI for the whole session, one attempt, ssdiff soft 0 / GDI 13 / 0 px differ; next session recovers; display-change cycles reallocate; heap 0 after 3 failed sessions | RGB555, PAL8 software; 1:1 unchanged (policy `off` 1.00x) |
+| 16 bpp (5-6-5, odd-column workaround engaged) | as 24 bpp; strip check passes with the workaround active; `dibcheck` (forced GDI) and all 91 `dibmap` lines identical to the E2 reference | as 24 bpp | RGB555, PAL8 software; native RGB565 GDI, workspace 0, no attempt (4 sessions) |
+| 8 bpp (palette, compatible bitmap) | scene compares identical (raw indices); TP palette checks identical to the D6.1 run; PAL8 `dibcheck` identical to D6.1 (1,672 cases, 0 wrong) | none needed | software stretch "not used (a palette display)"; workspace 0, 0 soft draws in every session |
+
+Sampling independence on the device: at integer ratios the software result differs from GDI's by at most 7 (24 bpp) or 4
+(16 bpp) per channel and by the same pixel counts at 1, 2, 35 and 130 tiles; at non-integer ratios only GDI's own count
+moves with the tiling (96,394 to 115,643 px of 614,400 at 1.5x, 24 bpp). All six scroll-walk compares and every partial-repaint
+compare are identical in software mode, and the origin and +1 mutants are detected (99,880-515,485 px). With GDI forced, the
+offscreen `compare` of a 1.5x page reports up to 3,103 px; the unchanged `8c1d921` reports the same 3,103 px. This is GDI's
+clip-dependent source rectangle (`compare` renders 16-row pieces, the window 341- or 512-row bands; D6.1 §10.1), not a
+regression, and it is the property the clip-independent mapping removes.
+
+**The E2 8 bpp item is closed.** The PAL8 `dibcheck` commits its 29,160-byte block on use and releases it. Committed memory
+is 904 KiB before and after; the 143,360-byte heap peak is the D6.1 readback buffer. Its result is identical to D6.1.
+
+**Performance [hw, paired; GDI and software in one session, order alternated, 2-4 pairs per cell].** Cached full repaint,
+GDI to software:
+
+| Display | Source | Cells | Repaint | Image draw | Scroll (40 rows) |
+|---|---|---|---|---|---|
+| 16 bpp | RGB555 | 1.5x, 2x, grid 2x, small 1.5x | 2.05x, 2.09x, 2.23x, 1.60x | 3.2-4.2x | up to 1.64x |
+| 16 bpp | PAL8 | two pages (D6.2 streams, balanced) | 1.58x, 1.65x | 2.8-3.0x | 1.00-1.17x |
+| 24 bpp | RGB555 | 1.5x, grid 2x | 1.63x, 1.81x (first build: 1.44-1.83x over 4 cells) | 2.4-3.1x | 1.20x |
+| 24 bpp | PAL8 | two pages | 1.51x, 1.52x | 2.7x | 1.00-1.13x |
+| 16 bpp | RGB565 (native) | 1.5x, 2x | 1.01x, 1.03x (GDI both) | 1.00x | 1.00x |
+| 8 bpp | PAL8 | two pages | 1.04x, 1.10x (GDI both; the band blit, untouched by images, moves alike) | - | 1.00x |
+
+The band blit (78 ms per full repaint at 16 bpp, 117-128 ms at 24 bpp) is unchanged and bounds the whole-page gain. First
+paint is not claimed: it is within noise. The packed PAL8 24-bit builder (`224f87a`) cut the PAL8 image draw from 82-84 to
+64-67 ms (repaint 1.38/1.43x to 1.51/1.52x); it costs about 15 lines and 256 table bytes.
+
+**Explicitly selected resizing modes [hw].** These are server modes chosen in the test streams, not production defaults.
+With D6.2's automatic policy, native RGB565 stays on GDI (balanced) and RGB555/PAL8/RGB888 sessions request availability.
+
+| Display | `balanced` repaint vs `availability` (GDI to software) | `speed` |
+|---|---|---|
+| 16 bpp | 2.13x to 1.23x | 2.29x to 1.25x |
+| 24 bpp | 1.44x to 1.02x | 1.50x to 1.03x |
+
+This is a D8 policy-reassessment input (§10); D6.2's defaults are unchanged.
+
+**Memory [hw, host].** The workspace is 11,264 B (1,024-pixel band) in sessions that stretch an eligible image and 0 otherwise.
+The strip check at drawing setup holds a transient 72-byte workspace. Code +2,409 B (`sstretch.obj`). The negotiated image
+budget, the hard invariants and the D7.1 controller are unchanged.
+
+**Visual reference for checkpoint F [host, hw; local records only, third-party photographs not committed].** For one
+D6 corpus photograph through the D6 stream chain, measured against its presentation (PSNR):
+- resolution reduction 26.4-27.0 dB;
+- adding JPEG at the server's quality 24.5-24.8 dB (the largest single step);
+- adding 5-bit quantization 24.3-24.6 dB (max 7 per channel);
+- 16 bpp versus 24 bpp output 50 dB apart.
+
+The pixel-centre and GDI (left-edge) conventions are equal in PSNR at every ratio; their 17-18 % of pixels differing by more than 12 at
+1.5x is a half-pixel phase shift. On a palette display the halftone palette dominates (22.3 dB). The 8 bpp `wshot` is not a
+faithful capture: the readback converts the band through the screen DC's default palette. That is a capture-tool limit,
+and it is listed for checkpoint F. No quality or resizing policy follows from these figures.
+
+**Harness notes.** The high-colour TR scene script asserts `palette expect off` and fails by design on a palette display
+(TP/TB8 are the 8 bpp scripts). The recorded PAL8 deflate streams are quantized for the high-colour session palette,
+so replayed at 8 bpp they time correctly but show wrong colours. RGB888 cannot be exercised physically, because
+the client never offers it; its exclusion is host-tested.
+
+**Assessment.** Every acceptance criterion of §7.8 holds: correctness on both depths and both sources, deterministic
+fallback, no regression of the GDI paths (RGB565, 1:1, 8 bpp, masks, diagnostics), and a practical gain on every enabled
+path (repaint 1.5-2.2x, image draw 2.4-4.2x). E5 is adopted (D-167).
 
 ## 8. Controller and long sessions
 
@@ -1105,17 +1252,17 @@ can be reused there.
 | # | Item | Status | Expected gain | Needs |
 |---|---|---|---|---|
 | 1 | E2 on-demand diagnostic workspace | **accepted** (`2158e34`); verifier corrected (`c759ddd`, `42f9286`) | -252 KiB commit, -258 KB image; physical not shown | done |
-| 1a | E2 follow-up: test-mode, log and remaining D6.1 statics on use | **accepted** (`9689b8e`) | -159,744 B image; ordinary-session commit 2,308 → 2,152 KiB [hw, exact subtraction] | review; 8 bpp `dibcheck` at the next 8 bpp session |
+| 1a | E2 follow-up: test-mode, log and remaining D6.1 statics on use | **accepted** (`9689b8e`) | -159,744 B image; ordinary-session commit 2,308 → 2,152 KiB [hw, exact subtraction] | done; 8 bpp `dibcheck` regression passed (§7.10) |
 | 2 | E1 skip confirmatory `recv` (B) / with a recovery probe (C) | **accepted: existing loop retained** (D-165, `c9c399b`, `e6416f2`) | measured 11.6 ms per 259 KB (≈3 % of load handler time), no end-to-end gain | review; repeat with `netrx short` on 486/Win95 in D8 if wanted |
 | 3 | E4 drop 12/16-bit and lossless objects | **accepted, adopted** in `turbo`/`turbo-mmx` (D-166, §6.1) | -110,592 B file and image; -108 KiB `VirtualQuery` commit; physical not shown | revalidate `sw_jprec.c` on any libjpeg-turbo update (`PROVENANCE`) |
 | 4 | Separate production and diagnostic builds | feasibility measured (F1, F2); single executable kept (accepted) | after 1a mainly file size (F2 -72 KB file) and about 50 KB of code that never runs | revisit at release packaging (E) only if distribution size or measured cost justifies it |
-| 5 | Software stretch (E5) | **feasibility done at 16 and 24 bpp, awaiting review** (s7) | cached repaint 1.5-2.1x (16 bpp) and 1.25-1.74x (24 bpp) on RGB555 and PAL8-on-high-colour stretches [hw] | review |
+| 5 | Software stretch (E5) | **implemented and adopted** (D-167, `a114345`, `224f87a`; §7.10), awaiting consolidated D7 review | cached repaint 1.60-2.23x (16 bpp), 1.51-1.81x (24 bpp) on RGB555 and PAL8-on-high-colour stretches; image draw 2.4-4.2x [hw] | consolidated D7 review |
 | 6 | E3 codec thresholds | **closed: keep `k=2`/PAL8 `k=4`** | none | none |
 | 7 | Cache-aware fit | deferred to D8 | none shown (522 simulated visits, host only, 7 pages) | D8 re-check |
 | 8 | E6 RAW mixes | **closed: no change** (section 5; host planner and client-store evidence) | none | none |
 
 Recommended sequence: the build split only at
-release packaging, if distribution size calls for it; then decide the stretch candidate. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
+release packaging, if distribution size calls for it. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
 cache-aware fit, any memory-controller change.
 
 ## 10. Preserved D8 requirements
@@ -1124,5 +1271,13 @@ Real 16/32 MiB, Windows 95, scalar processors, other drivers, 15/32 bpp, long se
 images, server concurrency, the rejected-candidate gallery, SSIM full-size copies. Nothing here
 claims them. Also carried to D8 as explicit correctness and regression items: the possible stale `FD_CLOSE`
 attributed to a new connection after socket-handle reuse (§2; the connection architecture is unchanged in
-D7), and E1's `netrx short` measurement on a 486 and Windows 95. Outstanding before D8, at the next 8 bpp
-session the operator sets: the 1a PAL8 `dibcheck` physical regression (§6).
+D7), and E1's `netrx short` measurement on a 486 and Windows 95. The 1a PAL8 `dibcheck` physical regression passed
+(§7.10). From E5 (§7.10):
+- Reassess the resizing policy now that the explicitly selected `balanced` mode costs 1.23x (16 bpp) and 1.02x (24 bpp)
+  of `availability` on cached repaint, instead of 2.13x and 1.44x. This is a policy question, not a renderer defect; D6.2's
+  automatic defaults are unchanged.
+- Software stretching on a 486, Windows 95 and other drivers.
+- 15 and 32 bpp bands, which use GDI until validated.
+- The display requirements and the minimum resolution (README, `docs/RELEASING.md`; ROADMAP D8).
+- Checkpoint F prerequisite: the 8 bpp `shot`/`wshot` readback converts through the screen DC's default palette and
+  is not a faithful capture of what the screen shows.

@@ -6449,3 +6449,101 @@ release link-map check requires `sw_jprec.obj` and no 12-bit, 16-bit or lossless
 **Limits.** Pentium MMX 233, Windows 98 Lite; not a 486, Windows 95 or low-memory result (D8). The adapter
 alone accepts five non-profile 8-bit lossy streams when the structure walk is bypassed; that is pre-existing,
 the protocol-level guarantee is the walk (PROTOCOL.md §4.6.1), and E4 does not change it.
+
+## D-167 · 2026-12-13 · D7 E5: software stretching into strips for RGB555 and PAL8 on 16 and 24 bpp bands
+
+**Decision.** A stretched draw of an RGB555 source, or of a PAL8 source on a direct-colour display, is built in
+software a few rows at a time at its destination size and drawn 1:1 with `SetDIBitsToDevice`, when the band is a
+16-bit 5-6-5 DIB section with the native path verified (D6.1) or a 24-bit BGR DIB section, and a check of the strip
+draw on that band (`ss_check`: both sources, integer and non-integer ratios, both column parities, clips on every
+side, one column wide, over the band's edge, multi-row strips) passes at drawing setup. Every other case keeps the
+GDI path: RGB565 on its native band, PAL8 on a palette display, every 1:1 draw, RGB888, masks, 15- and 32-bit bands,
+compatible-bitmap bands, a failed check. The mapping is nearest neighbour at the pixel centre,
+`floor((2d + 1) sn / (2 dn))`, from the offset inside the image's whole destination rectangle, never inside a clip,
+band, strip or dirty rectangle; 5-bit channels widen by replication (PROTOCOL.md §4.2 intensity). The path is chosen
+before an image is drawn, from the image, its destination size, the display and the workspace only.
+One project-owned C89 module (`client-win32/src/sstretch.c`, integer only, host-tested) holds the mapping, the row
+builders (both 24-bit builders store four pixels as three 32-bit words), the plan and the strip loop;
+`blit_dib` gains one branch. The workspace is one block of the program heap (palette table 1,024 B, column map 2 B per
+band column, strip 8 KiB or one 24-bit band row if wider: 11,264 bytes at 1,024 columns), counted in the program-heap
+counters and reported by `mem`, outside the image budget and the D7.1 controller; allocated at the session's first
+such draw, released at the session's end and with the drawing resources (display change, exit). If it cannot be
+allocated, GDI stretches every image of that session, with no new attempt until the next session or display change.
+Diagnostics of the GDI path (`dibcheck`, `dibmap`) force GDI; the strip path has `ssdiff` and the test command
+`stretch`. No protocol, store, codec-threshold, server-default or controller change.
+
+**Alternatives.**
+- **Keep GDI everywhere.** Correct, but the stretched RGB555 and PAL8-on-high-colour draws stay 2-4x slower than
+  needed on the P233 (D7 §7).
+- **External scalers** (SDL `SDL_stretch.c`, stb_image_resize v1/v2, pixman; D7 §7.2, a focused pass, not an
+  exhaustive survey). None combines a clip-independent mapping, 5-5-5 and palette conversion, integer-only scalar code
+  and strip output; GPL/LGPL code is excluded by policy. SDL confirms the pixel-centre fixed-point convention.
+- **A static workspace** (the prototype's 256 KiB array) or one allocated at drawing setup. Not chosen: static storage
+  enlarges the image for every session; setup-time allocation charges sessions that never stretch such images.
+- **Workspace per draw or per strip.** Repeated allocation during repaint; rejected.
+- **Retrying a failed allocation on later paints.** Could switch paths inside a page (two sampling conventions on
+  one page) and costs an allocation attempt per paint under pressure; rejected for once per session.
+- **Strips for native RGB565** (0.75-0.78x, slower) **and for 8 bpp PAL8** (GDI efficient): not used.
+- **Matching GDI's 5-bit widening by shift.** Would make integer ratios bit-identical to GDI on this driver, but the
+  protocol defines intensity c/31; replication keeps white white. Differences at most 4 (16 bpp, green low bit) and
+  7 (24 bpp) per channel, documented.
+- **MMX row builders.** Not justified: no gain on a 486, and the transfer and the band blit remain.
+- **The byte-wise PAL8 24-bit builder** (the prototype's). Replaced: a packed builder through a 32-bit table cut the
+  image draw on the PAL8 pages by about 20 % (82-84 to 64-67 ms per repaint, P233 24 bpp, 4 paired jobs) for about 15
+  lines and 256 more table bytes.
+
+**Rationale.** [host; P233 1024×768 at 24, 16 and 8 bpp; `docs/d/D7-INVESTIGATION.md` §7.10]
+- **Gain.** Cached full repaint, GDI to software, paired in one session:
+  - 16 bpp: RGB555 1.60-2.23x (four cells), PAL8 1.58/1.65x;
+  - 24 bpp: RGB555 1.63/1.81x (1.44-1.83x over four cells on the first build), PAL8 1.51/1.52x;
+  - the image draw itself 2.4-4.2x faster, scroll up to 1.64x faster.
+
+  The band blit is unchanged and bounds the whole-page gain. No first-paint gain is claimed.
+- **No regression.** Native RGB565 1.01/1.03x, with no workspace and no attempt. 1:1 pages 1.00x. 8 bpp PAL8 stays on GDI,
+  with no workspace in any session. Masks: 0 errors. `dibcheck` and `dibmap` are identical to their earlier references,
+  with GDI forced at 16 bpp and on PAL8 at 8 bpp. The D6.1 odd-column workaround stays engaged and the strip check passes
+  with it.
+- **Correctness.** Host: 1,141,512 checks under sanitizers, including every 16-bit value and palette index through the
+  packed builders. 2,684,715,011 mapping offsets agree with 64-bit arithmetic. Device: integer ratios differ from GDI's
+  by at most 7 (24 bpp) or 4 (16 bpp) per channel, by the same counts at 1-130 tiles. Scroll-walk and partial-repaint
+  compares are identical, and the mapping mutants are detected. GDI's own result at non-integer ratios depends on the
+  tiling; with GDI forced, a 1.5x compare differs by 3,103 px, as on the unchanged executable.
+- **Fallback.** With injected allocation failures, the session draws everything through GDI with one attempt. The next
+  session recovers, display-change cycles reallocate, and the heap is 0 after every cycle.
+- **Cost.** About 2.4 KB of code (file +9,216 B), 11,264 B of heap in sessions that stretch such images, no new import.
+  The instruction verifier passes without exceptions.
+- **Resizing modes.** Explicitly selected `balanced` now costs 1.23x (16 bpp) and 1.02x (24 bpp) of `availability`,
+  instead of 2.13x and 1.44x. D6.2's automatic defaults are unchanged; reassessing them is a D8 item.
+
+**Limits.** Pentium MMX 233, Windows 98 Lite, one display driver; not a 486, Windows 95, 15/32 bpp or low-memory
+result (D8). 15 and 32 bpp bands use GDI until validated. First paint is not claimed. The whole-page gain is bounded by the band blit (117-128 ms per full repaint at
+24 bpp, 78 ms at 16 bpp), which does not change.
+
+## D-168 · 2026-12-13 · Display requirements and support classes
+
+**Decision.** Splitweb requires a functional graphics driver that provides at least an 8-bit, 256-colour display mode
+and the GDI operations the renderer uses. Hardware acceleration is not required, provided that the driver performs
+those operations correctly. Display configurations fall into three classes:
+- **Supported:** the physically validated modes, which at D7 are 8, 16 and 24 bpp at 1024x768 on the test machine.
+- **Untested:** 15 and 32 bpp (their validation stays pending), other drivers and graphics cards, and resolutions other
+  than the validated ones down to 640x480.
+- **Explicitly unsupported:** the generic Windows Standard VGA driver in 16-colour mode, any display with fewer than 256
+  colours, and resolutions below 640x480. These are outside the testing and compatibility scope.
+
+The minimum supported resolution is set by D8 usability and rendering validation, not assumed. D8 also evaluates
+whether unsupported modes can be detected reliably and reported by a clear start-up message instead of drawn
+incorrectly. E5 adds no display compatibility path. The classes are stated in the README, required in the release
+notes (`docs/RELEASING.md` §5) and carried in the D8 plan (ROADMAP).
+
+**Alternatives.**
+- **Support 16-colour displays.** Not chosen: every image and colour path assumes at least a 256-colour palette or
+  direct colour; a 4-bit path would be a new renderer with no target user identified.
+- **Declare every resolution supported.** Not chosen: layout, the band and the image budget were validated at 1024x768
+  only; lower resolutions are untested and may be unusable.
+- **Require hardware acceleration.** Not needed: the renderer uses only GDI operations that unaccelerated drivers implement.
+
+**Rationale.** Validated evidence exists for 8, 16 and 24 bpp at 1024x768 only (D6.1, D7 §7.10). Separating supported,
+untested and unsupported configurations keeps release notes from claiming untested modes and bounds the D8 matrix.
+
+**Limits.** One test machine and driver; the classes change only through physical validation or a new decision.
+
