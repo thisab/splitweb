@@ -131,6 +131,8 @@
  *                     another is a failure (report: logged only)
  *   window maximize|restore | window size W H  the frame maximized, restored,
  *                     or W x H outside (the minimum tracking size applies)
+ *   window fit L T R B  the initial placement (sww_fit_frame) for that work
+ *                     area: the default size where it fits, inside it
  *   settings measure  the real Connection dialog opened, measured (its frame
  *                     against the work area, each control inside the dialog),
  *                     then cancelled
@@ -2194,8 +2196,18 @@ static void window_cmd(char *p)
     else if (w && !lstrcmpA(w, "size")) {
         int cx = (int)num(&p), cy = (int)num(&p);
         SetWindowPos(G.frame, NULL, 0, 0, cx, cy, SWP_NOZORDER);
+    } else if (w && !lstrcmpA(w, "fit")) {
+        RECT wa, fr;
+        wa.left = (int)num(&p);
+        wa.top = (int)num(&p);
+        wa.right = (int)num(&p);
+        wa.bottom = (int)num(&p);
+        sww_fit_frame(&wa, 1);
+        GetWindowRect(G.frame, &fr);
+        if (fr.left < wa.left || fr.top < wa.top || fr.right > wa.right || fr.bottom > wa.bottom)
+            fail("window fit: the frame is not inside the work area");
     } else {
-        fail("window: maximize, restore or size W H");
+        fail("window: maximize, restore, size W H or fit L T R B");
         return;
     }
     UpdateWindow(G.frame);
@@ -2254,7 +2266,7 @@ static void display_cmd(char *p)
     } else if (w && !lstrcmpA(w, "simulate")) {
         int bits = (int)num(&p), sw = (int)num(&p), sh = (int)num(&p), flags = ui_display_class(bits, sw, sh);
         ui_display_message(msg, sizeof(msg), flags, bits, sw, sh);
-        log_line("display simulate: %d bits per pixel, %dx%d: flags %d: %s", bits, sw, sh, flags,
+        log_line("display simulate: %d %s per pixel, %dx%d: flags %d: %s", bits, ui_bits_unit(bits), sw, sh, flags,
                  flags ? msg : "within the intended display scope");
     } else if (w && !lstrcmpA(w, "pretend")) {
         char *k = word(&p);

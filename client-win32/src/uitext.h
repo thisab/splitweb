@@ -59,4 +59,16 @@ int ui_display_class(int bits, int width, int height);
    OUT holds CAP bytes (UI_DISP_MSG_MAX fits every message). */
 void ui_display_message(char *out, unsigned cap, int flags, int bits, int width, int height);
 
+/* "bit" for 1, else "bits" (messages and logs: "1 bit per pixel"). */
+const char *ui_bits_unit(int bits);
+
+/* The initial frame within the work area (D8.3): the preferred size where the
+   work area holds it, else the work area's size, never below the minimum
+   tracking size; moved only as far as needed to lie inside the work area,
+   and placed at its top-left corner when even the minimum does not fit (the
+   caption and menu stay reachable). WA is left, top, right, bottom (the
+   taskbar may be on any edge); X, Y the position Windows chose. OUT: x, y,
+   width, height. */
+void ui_fit_window(const long wa[4], long x, long y, long pref_w, long pref_h, long min_w, long min_h, long out[4]);
+
 #endif

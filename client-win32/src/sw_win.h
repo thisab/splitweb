@@ -18,6 +18,10 @@
 
 #define SWW_NAME    "Splitweb"
 #define SWW_VERSION "0.4-A"
+#define SWW_FRAME_W 640     /* the initial frame where the work area holds it (D8.3) */
+#define SWW_FRAME_H 480
+#define SWW_MIN_W   320     /* the minimum tracking size */
+#define SWW_MIN_H   200
 
 #define WM_APP_FEED   (WM_APP + 1)   /* read and decode the next piece of input */
 #define WM_APP_SCRIPT (WM_APP + 2)   /* run the next test-script command */
@@ -295,6 +299,7 @@ void net_transport_closed(const char *why);
 void sww_status(const char *fmt, ...);
 void sww_title(void);
 void sww_display_check(int startup);
+void sww_fit_frame(const RECT *wa, int initial);
 void sww_indicator(void);
 void sww_set_address(const char *url);
 int sww_navigate(const char *url);

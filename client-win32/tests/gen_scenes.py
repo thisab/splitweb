@@ -1032,13 +1032,22 @@ def main():
     # TL: window geometry for the D8.3 usability assessment (no screenshots): navigation controls,
     # menu bar, viewport and scroll bars at the default size, scrolled to the far corner, maximized
     # and restored; the Connection dialog measured against the work area; the minimum tracking size
-    # reported only.
+    # reported only; then the initial placement for pretended work areas (window fit).
     scripts["TL.TXT"] = ["info", "mem start", "layout default", "go http://scene.invalid/tall", "layout tall",
                          "scroll 1000000", "pan 1000000", "layout tall-corner", "scroll 0", "pan 0",
                          "window maximize", "layout maximized", "go http://scene.invalid/page",
                          "layout page-maximized", "settings measure", "window restore", "layout restored",
                          "window size 320 200", "layout minimum report", "window size 640 480",
-                         "layout default-again", "mem end", "quit"]
+                         "layout default-again",
+                         # the initial placement for pretended work areas (D8.3): 640x480 with the taskbar
+                         # at each edge, 800x600, smaller than 640x480, and below the minimum (report only)
+                         "window fit 0 0 640 452", "layout fit-640-bottom", "go http://scene.invalid/tall",
+                         "scroll 1000000", "pan 1000000", "layout fit-640-bottom-corner", "scroll 0", "pan 0",
+                         "window fit 0 28 640 480", "layout fit-640-top", "window fit 60 0 640 480",
+                         "layout fit-640-left", "window fit 0 0 580 480", "layout fit-640-right",
+                         "window fit 0 0 800 572", "layout fit-800-bottom", "window fit 0 0 400 300",
+                         "layout fit-400x300", "window size 320 200", "window fit 10 20 300 180",
+                         "layout fit-below-minimum report", "mem end", "quit"]
     scripts["TC16.TXT"] = (["info", "mem start", "display expect colours", ind] + tc_sim
                            + ["go http://scene.invalid/rects", "paint 3", ind, "go http://scene.invalid/images-pal8",
                               "paint 3", "go http://scene.invalid/text", "scrollby 40", "scroll 0",

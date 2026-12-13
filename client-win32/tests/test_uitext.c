@@ -127,7 +127,7 @@ int main(void)
         static const char small[] = "This display mode is not supported. The screen is 320x200, smaller than 640x480, "
             "so parts of the window may not fit. In Control Panel, Display, Settings, choose a screen size of 640 "
             "by 480 pixels or more.";
-        static const char both[] = "This display mode is not supported. It shows fewer than 256 colours (1 bits per "
+        static const char both[] = "This display mode is not supported. It shows fewer than 256 colours (1 bit per "
             "pixel), so pages may display incorrect colours. The screen is 640x400, smaller than 640x480, so parts of the "
             "window may not fit. In Control Panel, Display, Settings, choose 256 colours or more and a screen size "
             "of 640 by 480 pixels or more.";
@@ -186,6 +186,80 @@ int main(void)
         tiny[0] = 'y';
         ui_display_message(tiny, 0, UI_DISP_SMALL, 8, 1, 1);
         check(tiny[0] == 'y', "a zero-byte buffer is not written");
+    }
+
+    /* P11: the initial frame within the work area (D8.3). Screens 640x480, 800x600 and
+       1024x768; the taskbar on each edge (28 px high at the bottom or top, 60 px wide at the
+       left or right), auto-hidden (the whole screen), doubled; work areas smaller than the
+       preferred 640x480 and than the 320x200 minimum; Windows' position inside, past and
+       before the work area */
+    {
+        static const long scr[3][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 } };
+        static const long pos[][2] = { { 0, 0 }, { 22, 22 }, { 110, 110 }, { 400, 300 }, { 2000, 2000 }, { -50, -50 } };
+        long wa[4], o[4];
+        unsigned si, e, pi;
+        int bad = 0, kept = 0;
+        for (si = 0; si < 3; si++)
+            for (e = 0; e < 7; e++) {
+                long W = scr[si][0], H = scr[si][1];
+                wa[0] = 0; wa[1] = 0; wa[2] = W; wa[3] = H;
+                if (e == 0) wa[3] = H - 28;          /* bottom */
+                if (e == 1) wa[1] = 28;              /* top */
+                if (e == 2) wa[0] = 60;              /* left */
+                if (e == 3) wa[2] = W - 60;          /* right */
+                if (e == 5) wa[3] = H - 56;          /* bottom, two rows */
+                if (e == 6) wa[0] = W / 2;           /* left, half the screen (the largest Windows allows) */
+                /* e == 4: auto-hide, the whole screen */
+                for (pi = 0; pi < sizeof(pos) / sizeof(pos[0]); pi++) {
+                    long ww = wa[2] - wa[0], wh = wa[3] - wa[1];
+                    long want_w = ww < 640 ? ww : 640, want_h = wh < 480 ? wh : 480;
+                    ui_fit_window(wa, pos[pi][0], pos[pi][1], 640, 480, 320, 200, o);
+                    if (o[2] != want_w || o[3] != want_h || o[0] < wa[0] || o[1] < wa[1] || o[0] + o[2] > wa[2]
+                        || o[1] + o[3] > wa[3]) {
+                        if (bad++ < 5)
+                            printf("  screen %ldx%ld edge %u pos %ld,%ld: %ld,%ld %ldx%ld\n", W, H, e, pos[pi][0],
+                                   pos[pi][1], o[0], o[1], o[2], o[3]);
+                    }
+                    /* a position that already fits is kept */
+                    if (pos[pi][0] >= wa[0] && pos[pi][1] >= wa[1] && pos[pi][0] + want_w <= wa[2]
+                        && pos[pi][1] + want_h <= wa[3]) {
+                        kept++;
+                        if (o[0] != pos[pi][0] || o[1] != pos[pi][1])
+                            bad++;
+                    }
+                }
+            }
+        check(!bad, "the initial frame lies inside every work area, at the preferred size where it fits");
+        check(kept > 10, "positions that fit are kept (several cases)");
+        /* specific cases */
+        wa[0] = 0; wa[1] = 0; wa[2] = 800; wa[3] = 572;
+        ui_fit_window(wa, 110, 110, 640, 480, 320, 200, o);
+        check(o[0] == 110 && o[1] == 92 && o[2] == 640 && o[3] == 480, "800x600, P233 case: moved up 18 px, size kept");
+        wa[2] = 1024; wa[3] = 740;
+        ui_fit_window(wa, 110, 110, 640, 480, 320, 200, o);
+        check(o[0] == 110 && o[1] == 110 && o[2] == 640 && o[3] == 480, "1024x768: unchanged");
+        wa[2] = 640; wa[3] = 452;
+        ui_fit_window(wa, 22, 22, 640, 480, 320, 200, o);
+        check(o[0] == 0 && o[1] == 0 && o[2] == 640 && o[3] == 452, "640x480, bottom taskbar: the work area");
+        wa[0] = 0; wa[1] = 28; wa[2] = 640; wa[3] = 480;
+        ui_fit_window(wa, 0, 0, 640, 480, 320, 200, o);
+        check(o[0] == 0 && o[1] == 28 && o[2] == 640 && o[3] == 452, "640x480, top taskbar: below it");
+        wa[0] = 60; wa[1] = 0; wa[2] = 640; wa[3] = 480;
+        ui_fit_window(wa, 0, 0, 640, 480, 320, 200, o);
+        check(o[0] == 60 && o[1] == 0 && o[2] == 580 && o[3] == 480, "640x480, left taskbar: right of it, narrower");
+        wa[0] = 0; wa[1] = 0; wa[2] = 580; wa[3] = 480;
+        ui_fit_window(wa, 100, 0, 640, 480, 320, 200, o);
+        check(o[0] == 0 && o[2] == 580, "640x480, right taskbar: left of it, narrower");
+        /* smaller than the minimum tracking size: the minimum, at the work area's top-left */
+        wa[0] = 10; wa[1] = 20; wa[2] = 300; wa[3] = 180;
+        ui_fit_window(wa, 100, 100, 640, 480, 320, 200, o);
+        check(o[0] == 10 && o[1] == 20 && o[2] == 320 && o[3] == 200, "below the minimum: minimum size, top-left");
+        /* an empty or inverted work area (nothing valid reported) */
+        wa[0] = 0; wa[1] = 0; wa[2] = 0; wa[3] = 0;
+        ui_fit_window(wa, 50, 50, 640, 480, 320, 200, o);
+        check(o[0] == 0 && o[1] == 0 && o[2] == 320 && o[3] == 200, "empty work area: minimum at its corner");
+        check(!strcmp(ui_bits_unit(1), "bit") && !strcmp(ui_bits_unit(4), "bits") && !strcmp(ui_bits_unit(0), "bits"),
+              "1 bit, other counts bits");
     }
 
     printf("uitext: %d checks, %d failures\n", runs, fails);

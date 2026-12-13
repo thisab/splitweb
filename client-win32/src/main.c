@@ -55,12 +55,12 @@ void sww_display_check(int startup)
         bits = G.disp_pretend_bits;
         w = G.disp_pretend_w;
         h = G.disp_pretend_h;
-        log_line("display: test mode pretends %dx%d at %d bits per pixel", w, h, bits);
+        log_line("display: test mode pretends %dx%d at %d %s per pixel", w, h, bits, ui_bits_unit(bits));
     }
     G.disp_flags = ui_display_class(bits, w, h);
     sww_indicator();
     if (!G.disp_flags) {
-        log_line("display: %dx%d at %d bits per pixel, within the intended display scope", w, h, bits);
+        log_line("display: %dx%d at %d %s per pixel, within the intended display scope", w, h, bits, ui_bits_unit(bits));
         if (prev) {
             log_line("display: back within the intended display scope; the warning is cleared");
             sww_status("The display mode meets Splitweb's requirements again.");
@@ -68,13 +68,35 @@ void sww_display_check(int startup)
         return;
     }
     ui_display_message(msg, sizeof(msg), G.disp_flags, bits, w, h);
-    log_line("display: %dx%d at %d bits per pixel, outside the intended display scope (flags %d)", w, h, bits,
-             G.disp_flags);
+    log_line("display: %dx%d at %d %s per pixel, outside the intended display scope (flags %d)", w, h, bits,
+             ui_bits_unit(bits), G.disp_flags);
     log_line("display: %s", msg);
     if (!startup)
         sww_status("%s", msg);
     else if (!G.test)
         MessageBoxA(G.frame, msg, SWW_NAME, MB_OK | MB_ICONWARNING);
+}
+
+/* The initial frame inside the desktop's work area (D8.3): the default size
+ * where it fits, else the work area (the taskbar on any edge), at Windows'
+ * position moved only as far as needed. Resizing and maximizing are
+ * unchanged. Test mode calls it with a pretended work area (window fit). */
+void sww_fit_frame(const RECT *wa, int initial)
+{
+    RECT wr;
+    long a[4], o[4];
+    GetWindowRect(G.frame, &wr);
+    a[0] = wa->left;
+    a[1] = wa->top;
+    a[2] = wa->right;
+    a[3] = wa->bottom;
+    ui_fit_window(a, wr.left, wr.top, initial ? SWW_FRAME_W : wr.right - wr.left,
+                  initial ? SWW_FRAME_H : wr.bottom - wr.top, SWW_MIN_W, SWW_MIN_H, o);
+    if (o[0] != wr.left || o[1] != wr.top || o[2] != wr.right - wr.left || o[3] != wr.bottom - wr.top)
+        SetWindowPos(G.frame, NULL, (int)o[0], (int)o[1], (int)o[2], (int)o[3], SWP_NOZORDER | SWP_NOACTIVATE);
+    log_line("window: frame %ldx%ld at (%ld,%ld) in the work area (%ld,%ld)-(%ld,%ld); Windows chose %ldx%ld at (%ld,%ld)",
+             o[2], o[3], o[0], o[1], a[0], a[1], a[2], a[3], (long)(wr.right - wr.left), (long)(wr.bottom - wr.top),
+             (long)wr.left, (long)wr.top);
 }
 
 void sww_title(void)
@@ -468,8 +490,8 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         sww_layout();
         return 0;
     case WM_GETMINMAXINFO:
-        ((MINMAXINFO *)l)->ptMinTrackSize.x = 320;
-        ((MINMAXINFO *)l)->ptMinTrackSize.y = 200;
+        ((MINMAXINFO *)l)->ptMinTrackSize.x = SWW_MIN_W;
+        ((MINMAXINFO *)l)->ptMinTrackSize.y = SWW_MIN_H;
         return 0;
     case WM_SETFOCUS:
         SetFocus(G.view);
@@ -747,8 +769,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     }
     if (!CreateWindowExA(G.test ? WS_EX_TOPMOST : 0, "SwFrame", SWW_NAME,
                          WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-                         640, 480, NULL, menu, inst, NULL))
+                         SWW_FRAME_W, SWW_FRAME_H, NULL, menu, inst, NULL))
         return 3;
+    {
+        RECT wa;
+        if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0))
+            SetRect(&wa, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        sww_fit_frame(&wa, 1);
+    }
 
     acc[0].fVirt = FVIRTKEY; acc[0].key = VK_F5; acc[0].cmd = ID_RELOAD;
     acc[1].fVirt = FVIRTKEY; acc[1].key = VK_ESCAPE; acc[1].cmd = ID_STOP;

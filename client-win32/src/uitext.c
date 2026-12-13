@@ -144,7 +144,9 @@ void ui_display_message(char *out, unsigned cap, int flags, int bits, int width,
     if (flags & UI_DISP_FEW_COLOURS) {
         at = put(out, at, cap, " It shows fewer than 256 colours (");
         at = put_int(out, at, cap, bits);
-        at = put(out, at, cap, " bits per pixel), so pages may display incorrect colours.");
+        at = put(out, at, cap, " ");
+        at = put(out, at, cap, ui_bits_unit(bits));
+        at = put(out, at, cap, " per pixel), so pages may display incorrect colours.");
     }
     if (flags & UI_DISP_SMALL) {
         at = put(out, at, cap, " The screen is ");
@@ -161,4 +163,32 @@ void ui_display_message(char *out, unsigned cap, int flags, int bits, int width,
     if (flags & UI_DISP_SMALL)
         at = put(out, at, cap, " a screen size of 640 by 480 pixels or more");
     put(out, at, cap, ".");
+}
+
+const char *ui_bits_unit(int bits)
+{
+    return bits == 1 ? "bit" : "bits";
+}
+
+static void fit_axis(long lo, long hi, long pos, long pref, long min, long *at, long *size)
+{
+    long room = hi - lo;
+    *size = pref < room ? pref : room;
+    if (*size < min)
+        *size = min;
+    if (*size > room) {
+        *at = lo;                      /* larger than the work area: its caption edge stays inside */
+        return;
+    }
+    if (pos > hi - *size)
+        pos = hi - *size;
+    if (pos < lo)
+        pos = lo;
+    *at = pos;
+}
+
+void ui_fit_window(const long wa[4], long x, long y, long pref_w, long pref_h, long min_w, long min_h, long out[4])
+{
+    fit_axis(wa[0], wa[2], x, pref_w, min_w, &out[0], &out[2]);
+    fit_axis(wa[1], wa[3], y, pref_h, min_h, &out[1], &out[3]);
 }
