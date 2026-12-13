@@ -956,6 +956,10 @@ server-performance and concurrency case. Next: the rest of D7, then D8.
 **E6 (RAW and mixed-codec workloads) closed (2026-12-13, `docs/d/D7-INVESTIGATION.md` §5):** 90 host runs of
 RAW/DEFLATE/JPEG mixes over the 16/32/64 MiB profiles and RGB555/RGB565/PAL8 found no accounting or ownership
 defect; the only refusals were `max_images` exhaustion. No RAW policy change; one permanent client-store test added.
+**E5 (software stretch into transient strips), feasibility measured (2026-12-13, `docs/d/D7-INVESTIGATION.md` §7), awaiting
+review:** on the P233 at 16 bpp a stretched RGB555 or PAL8 image repaints 1.5-2.1x faster through strips of an 8 KiB
+workspace than through GDI, with exact geometry at integer ratios and none on native RGB565 (slower there). 24 bpp is
+pending an operator mode switch; no production code changed.
 **Rest of D7, in progress (2026-12-12/13; `docs/d/D7-INVESTIGATION.md`):** E3 closed (codec thresholds
 unchanged). E2 accepted (D-163): the D6.1 diagnostic workspace is committed only while
 `dibcheck`/`dibmap` run, giving 252 KiB less process commit and a 258 KB smaller image on the P233

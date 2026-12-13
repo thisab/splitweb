@@ -2962,3 +2962,31 @@ Adopted build (the `turbo-mmx` executable equals the candidate above except for 
 `turbo` on the P233: 14 of 14 decoded CRCs equal to production, 12-bit and lossless streams stopped with
 problem 152 and 0 decodes, heap and GDI 0. The ordinary-session figures subtract the 128 KiB of test-mode
 blocks from the measured commit, as for 1a. No physical-memory or start-up time claim.
+
+## D7 E5: software stretch into transient strips, feasibility on Pentium MMX 233 (2026-12-13)
+
+Experimental client build (not committed), 1024x768, 16 bpp, 5-6-5 band; each job paints the same decoded image with
+the production path and with 8 KiB strips in one session (median of 4 paired jobs per cell unless stated; order
+alternated; all CRCs equal; heap and GDI 0). Report and method: `docs/d/D7-INVESTIGATION.md` §7.
+
+| Session, cell (source to destination) | Cached repaint production to strips, ms | Scroll 40 rows, ms | Pixels differing by more than 12 (of 614,400) |
+|---|---:|---:|---:|
+| RGB555, 640x427 to 960x640 (1.5) | 384.2 to 191.1 (2.01x) | 28.1 to 17.4 | 74,077 |
+| RGB555, 480x320 to 960x640 (2) | 345.6 to 174.0 (1.99x) | 25.6 to 17.3 | 0 (max 4) |
+| RGB555, 320x213 to 960x640 | 309.7 to 177.6 (1.74x) | 23.7 to 17.3 | 7,359 |
+| RGB555, 240x160 to 960x640 (4) | 292.6 to 153.4 (1.91x) | 22.4 to 17.4 | 0 (max 4) |
+| RGB555, 427x320 to 640x480 (1.5) | 297.9 to 160.7 (1.85x) | 21.8 to 17.3 | 6,874 |
+| RGB555, 320x240 to 640x480 (2) | 267.7 to 147.6 (1.81x) | 19.7 to 17.4 | 0 (max 4) |
+| RGB555, 213x160 to 320x240 (1.5) | 209.1 to 128.8 (1.62x) | 17.4 to 17.2 | 6,007 |
+| RGB555, grid of 12 at 2:1 | 373.4 to 175.4 (2.13x) | 11.2 to 6.8 | 0 (max 4) |
+| PAL8 on 16 bpp (`-m 2`), pages 12 / 14 | 246.8 to 166.4 / 252.8 to 165.7 (1.48x / 1.53x) | 26.2 to 26.1 / 11.3 to 9.7 | 0 (max 8) / 16,731 of 671,328 |
+| RGB565 native, strips forced (scale only), 2:1 / 1.5 | 123.9 to 158.0 (0.78x) / 125.2 to 167.7 (0.75x) | 17.3 to 17.3 | 0 / 71,899 |
+| RGB555 policy stream `off` (no stretch) | 134.7 to 134.7 | 28.6 to 28.9 | 0 |
+| RGB555 policy stream `balanced` / `speed` | 287.1 to 170.6 / 308.9 to 170.3 | 29.1 to 28.5 / 27.3 to 23.4 | 0 (max 4) |
+
+Strip workspace sweep (RGB555, 640x427 to 960x640, cached repaint ratio): 2 KiB 1.62x, 4 KiB 1.89x, 8 KiB 2.00x,
+16 KiB 2.03x, 32 KiB 2.02x, 64 KiB 2.04x. Cost split, us per destination pixel (repaint phase): map 0.0003-0.0007 (PAL8
+0.0025), build 0.036-0.094 (scale only 0.041-0.056), transfer 0.048-0.054 (1:1 `SetDIBitsToDevice` 0.051); GDI about
+0.47. Host test of the strip core: 848,141 checks, 0 failures; device negative controls detected (465k, 502k and 101k
+pixels). First-paint wall time shows no difference outside a 15-20 % spread. Not a 24 bpp, 8 bpp, 486, Windows 95 or
+low-memory result.
