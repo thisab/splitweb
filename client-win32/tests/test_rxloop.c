@@ -31,14 +31,34 @@
  * stall where the dropped message was the only way on. These show that a
  * stall is detected even though the data had all arrived.
  *
+ * Connection lifecycle (D8.2, D-171). Every message carries the message
+ * number registered for its socket and the socket's handle, and reaches the
+ * production identity rule and event mapping (netid.c); the connection layer
+ * around them is net.c's (FD_CONNECT starts the session, FD_CLOSE sets the
+ * peer's close and the 5 s EOF bound of net_tick, an error closes). A new
+ * attempt in the same handler as the close (closesocket: the old socket posts
+ * nothing more, what it posted stays queued, Windows Sockets 1.1 4.3.7) gets
+ * the old handle again or a new one. Scenarios: stale FD_CLOSE (graceful,
+ * reset), FD_READ and FD_CONNECT (success, failure) of the previous attempt;
+ * messages of unrelated handles; repeated FD_CONNECT and FD_CLOSE; graceful
+ * close with unread data and after a reconnect; reset; connection failure;
+ * rapid attempts left at random points with messages queued behind them;
+ * the bound of the generation numbers. Negative controls: the rule before
+ * D-171 (handle alone), the message number alone, no new generation, FD_CLOSE
+ * dropped, and the two state guards removed must each fail a scenario; the
+ * rule before D-171 must fail only when a handle is reused.
+ *
  * This is a model: it shows the loop correct under the documented rules,
  * not that the Windows 98 stack follows them (that is the hardware test).
+ * In particular, whether Windows 98 reuses a handle at once and delivers a
+ * message queued before closesocket is for the hardware to show.
  *
  * Usage: test_rxloop DIR NAME...   (NAME: fixture streams of DIR) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "rxloop.h"
+#include "netid.h"
 #include "caps.h"
 #include "imgmem.h"
 #include "palcore.h"
@@ -137,7 +157,23 @@ static unsigned long dec_feed(dec *d, const unsigned char *p, unsigned long n)
 
 /* -------------------------------------------------- socket and thread */
 
-enum { M_FDREAD = 1, M_FDCLOSE, M_FDWRITE, M_INPUT, M_RESET };
+enum { M_FDREAD = 1, M_FDCLOSE, M_FDWRITE, M_INPUT, M_RESET, M_FDCONNECT, M_CONNFAIL };
+/* how a connection ended (net_close's causes) */
+enum { CL_OPEN = 0, CL_END, CL_RESET, CL_EOF, CL_CONNFAIL, CL_SENDFAIL, CL_LOCAL };
+/* the connection layer's states (G.net_state) */
+enum { ST_IDLE, ST_CONNECTING, ST_OPEN };
+/* which rule tells the current connection's messages apart: the production rule (netid.c) and,
+   as negative controls, rules known to be wrong */
+enum { R_PROD, R_LEGACY, R_SLOTONLY, R_NOGEN, R_NOCLOSE, R_NOCONNGUARD, R_NOEOFGUARD, R_N };
+static const char *const rule_name[R_N] = {
+    "production (netid: message number and handle)", "handle alone (before D-171)", "message number alone",
+    "generation not advanced on a new attempt", "FD_CLOSE dropped", "repeated FD_CONNECT handled",
+    "repeated FD_CLOSE extends the EOF bound"
+};
+#define EOF_US 5000000L                 /* net.c EOF_MS */
+#define TICK_US 250000L                 /* TIMER_NET */
+#define ERR_RESET 10054                 /* WSAECONNRESET */
+#define ERR_REFUSED 10061               /* WSAECONNREFUSED */
 #define QMAX 8192
 #define CAP 4096L
 #define LIMIT 16384UL
@@ -153,8 +189,13 @@ typedef struct {
     int narr, ai;
     long t_close;                       /* the peer's graceful close, NOTIME for silence */
     unsigned long reset_at;             /* recv fails once this many bytes are read (0: never) */
-    /* the socket */
-    int sock, armed, peer_closed, fdclose_posted, reset_posted;
+    /* the socket: its handle; the identity the client keeps (netid.c) */
+    unsigned long h, next_h;
+    netid id;
+    int armed, peer_closed, fdclose_posted, reset_posted, sock_connected, connect_fails, dup_connect;
+    long t_connect;                     /* the pending connection completes then (NOTIME: none) */
+    long t_extra;                       /* a scheduled extra message of the socket (NOTIME: none) */
+    int extra_type;
     /* model options */
     int edge_only;                      /* negative control: recv re-enables only when it fails */
     long drop_nth;                      /* negative control: this posted FD_READ is lost (0: none) */
@@ -163,16 +204,18 @@ typedef struct {
     unsigned long rng;
     /* the thread */
     long now, timer;
-    struct { long t; int type, sock; } q[QMAX];
+    struct { long t; int type; unsigned slot; unsigned long h; } q[QMAX];
     int qh, qn;
-    long posted_fdread;
+    long posted_fdread, dispatch_limit, dispatched;
     /* the client */
     unsigned char buf[CAP];
     long len, pos;
     int alive, peer_eof, yielded, reports_waiting, room_blocked, mode, ended;
+    int rule, state, close_why, connects;
+    long t_eof, t_closed;
     dec dc;
     /* counts */
-    unsigned long recvs, empty, fdread_msgs, stale, src_slices[5], src_empty[5], yields, why[RX_NWHY];
+    unsigned long recvs, empty, fdread_msgs, stale, ignored, src_slices[5], src_empty[5], yields, why[RX_NWHY];
 } sim;
 
 static unsigned rnd(sim *m, unsigned n)
@@ -181,17 +224,35 @@ static unsigned rnd(sim *m, unsigned n)
     return n ? (unsigned)((m->rng >> 8) % n) : 0;
 }
 
-static void post(sim *m, int type)
+/* a message as Winsock posts it: the message number registered for the socket, its handle */
+static void post_as(sim *m, int type, unsigned slot, unsigned long h)
 {
-    if (type == M_FDREAD && m->drop_nth && ++m->posted_fdread == m->drop_nth)
-        return;
     if (m->qn < QMAX) {
         int i = (m->qh + m->qn) % QMAX;
         m->q[i].t = m->now;
         m->q[i].type = type;
-        m->q[i].sock = m->sock;
+        m->q[i].slot = slot;
+        m->q[i].h = h;
         m->qn++;
     }
+}
+
+/* the current socket's message (or the client's own, for M_INPUT) */
+static void post(sim *m, int type)
+{
+    if (type == M_FDREAD && m->drop_nth && ++m->posted_fdread == m->drop_nth)
+        return;
+    post_as(m, type, netid_slot(&m->id), m->h);
+}
+
+static void conn_close(sim *m, int why)
+{
+    m->alive = 0;
+    m->state = ST_IDLE;
+    m->ended = 1;
+    m->timer = NOTIME;
+    m->close_why = why;
+    m->t_closed = m->now;
 }
 
 /* level-triggered FD_READ: posted when enabled and data wait */
@@ -221,6 +282,24 @@ static void arrive(sim *m, unsigned long k)
 
 static void deliver_due(sim *m)
 {
+    if (m->t_connect != NOTIME && m->now >= m->t_connect) {
+        m->t_connect = NOTIME;
+        if (m->connect_fails) {
+            post(m, M_CONNFAIL);
+        } else {
+            m->sock_connected = 1;
+            post(m, M_FDCONNECT);
+            if (m->dup_connect)
+                post(m, M_FDCONNECT);   /* not documented: the client must not start twice */
+            post(m, M_FDWRITE);         /* the first FD_WRITE follows the connection (4.3.7) */
+        }
+    }
+    if (m->t_extra != NOTIME && m->now >= m->t_extra) {
+        post(m, m->extra_type);
+        m->t_extra = NOTIME;
+    }
+    if (!m->sock_connected)
+        return;                         /* the peer sends nothing before the connection */
     while (m->ai < m->narr && m->arr[m->ai].t <= m->now)
         arrive(m, m->arr[m->ai++].k);
     if (m->ai == m->narr && m->t_close != NOTIME && m->now >= m->t_close && !m->peer_closed) {
@@ -349,13 +428,69 @@ static void net_input(sim *m, int src)
     m->src_slices[src]++;
     if (st.first == 0)
         m->src_empty[src]++;
-    if (why == RX_END) {
-        m->alive = 0;                   /* net_close */
-        m->ended = 1;
-        m->timer = NOTIME;
-    }
+    if (why == RX_END)
+        conn_close(m, CL_END);          /* net_close: "the server closed the connection" */
     if (m->alive && !m->room_blocked && !m->reports_waiting && (m->pos < m->len || st.bytes >= LIMIT))
         set_timer(m);
+}
+
+/* pt_event and the connection layer (net.c) for one socket message */
+static int accepts(const sim *m, unsigned slot, unsigned long h)
+{
+    if (m->rule == R_LEGACY)
+        return m->id.has_sock && h == m->id.sock;
+    if (m->rule == R_SLOTONLY)
+        return m->id.has_sock && slot == netid_slot(&m->id);
+    return netid_socket_msg(&m->id, slot, h);
+}
+
+static void dispatch(sim *m, int type, unsigned slot, unsigned long h)
+{
+    unsigned ev = type == M_FDREAD ? NETID_FD_READ : type == M_FDWRITE ? NETID_FD_WRITE
+                : type == M_FDCONNECT || type == M_CONNFAIL ? NETID_FD_CONNECT : NETID_FD_CLOSE;
+    int err = type == M_RESET ? ERR_RESET : type == M_CONNFAIL ? ERR_REFUSED : 0;
+    int act;
+    if (!accepts(m, slot, h)) {
+        m->stale++;                     /* a message queued for an earlier socket */
+        return;
+    }
+    if (m->rule == R_NOCLOSE && ev == NETID_FD_CLOSE)
+        return;
+    act = netid_action(ev, err, m->state == ST_CONNECTING || m->rule == R_NOCONNGUARD);
+    switch (act) {
+    case NE_CONNECTED:                  /* net_transport_connected: preamble and HELLO */
+        m->connects++;
+        if (!m->sock_connected)
+            conn_close(m, CL_SENDFAIL); /* send on a socket not connected: WSAENOTCONN */
+        else if (m->state != ST_IDLE) {
+            m->state = ST_OPEN;
+            m->alive = 1;
+        }
+        break;
+    case NE_CONNECT_FAILED:
+        conn_close(m, CL_CONNFAIL);
+        break;
+    case NE_READ:
+        m->fdread_msgs++;
+        net_input(m, 1);
+        break;
+    case NE_WRITE:
+        m->room_blocked = m->reports_waiting = 0;
+        net_input(m, 3);
+        break;
+    case NE_PEER_CLOSED:                /* net_transport_eof */
+        if (!m->peer_eof || m->rule == R_NOEOFGUARD)
+            m->t_eof = m->now;
+        m->peer_eof = 1;
+        net_input(m, 4);
+        break;
+    case NE_FAILED:
+        conn_close(m, CL_RESET);
+        break;
+    default:
+        m->ignored++;
+        break;
+    }
 }
 
 /* Runs until nothing can happen any more; returns the steps taken. */
@@ -366,39 +501,31 @@ static long run_loop(sim *m)
         long next = NOTIME;
         deliver_due(m);
         if (m->qn && m->q[m->qh].t <= m->now) {
-            int type = m->q[m->qh].type, s = m->q[m->qh].sock;
+            int type = m->q[m->qh].type;
+            unsigned slot = m->q[m->qh].slot;
+            unsigned long hh = m->q[m->qh].h;
             m->qh = (m->qh + 1) % QMAX;
             m->qn--;
             m->now += 30;
             if (type == M_INPUT)
                 continue;
-            if (s != m->sock) {         /* pt_event: a message of a socket already closed */
-                m->stale++;
-                continue;
-            }
-            if (type == M_FDREAD) {
-                m->fdread_msgs++;
-                net_input(m, 1);
-            } else if (type == M_FDCLOSE) {
-                m->peer_eof = 1;
-                net_input(m, 4);
-            } else if (type == M_RESET) {
-                m->alive = 0;           /* net_transport_closed */
-                m->ended = 1;
-                m->timer = NOTIME;
-            } else if (type == M_FDWRITE) {
-                m->room_blocked = m->reports_waiting = 0;
-                net_input(m, 3);
-            }
+            m->dispatched++;
+            dispatch(m, type, slot, hh);
             if (m->alive && (unsigned)rnd(m, 100) < (unsigned)m->spurious_pct)
                 post(m, M_FDREAD);      /* a duplicate notification */
             if (m->alive && (unsigned)rnd(m, 100) < (unsigned)m->input_pct)
                 post(m, M_INPUT);
             continue;
         }
+        if (m->dispatch_limit && m->dispatched >= m->dispatch_limit)
+            break;                      /* the scenario acts here (a handler of its own) */
         if (m->timer != NOTIME && m->timer <= m->now) {   /* WM_TIMER: only when nothing is due */
             m->timer = NOTIME;
             net_input(m, 2);
+            continue;
+        }
+        if (m->peer_eof && m->state != ST_IDLE && m->now > m->t_eof + EOF_US) {
+            conn_close(m, CL_EOF);      /* net_tick: the peer's close, reading not finished */
             continue;
         }
         if (m->qn)
@@ -409,6 +536,12 @@ static long run_loop(sim *m)
             next = m->arr[m->ai].t;
         if (m->ai == m->narr && m->t_close != NOTIME && !m->peer_closed && (next == NOTIME || m->t_close < next))
             next = m->t_close;
+        if (m->t_connect != NOTIME && (next == NOTIME || m->t_connect < next))
+            next = m->t_connect;
+        if (m->t_extra != NOTIME && (next == NOTIME || m->t_extra < next))
+            next = m->t_extra;
+        if (m->peer_eof && m->state != ST_IDLE && (next == NOTIME || m->t_eof + EOF_US + 1 < next))
+            next = m->t_eof + EOF_US + 1;
         if (next == NOTIME)
             break;                      /* quiescent */
         if (next > m->now)
@@ -486,7 +619,13 @@ static void one(const unsigned char *d, unsigned long n, const ref *r, unsigned 
     m->drop_nth = drop_nth;
     m->armed = 1;                       /* WSAAsyncSelect at connect */
     m->alive = 1;
-    m->sock = 1;
+    netid_init(&m->id);
+    netid_begin(&m->id);
+    m->h = 1;
+    netid_set_socket(&m->id, m->h);
+    m->state = ST_OPEN;
+    m->sock_connected = 1;
+    m->t_connect = m->t_extra = NOTIME;
     m->timer = NOTIME;
     m->race_pct = (int)(seed % 3) * 25;
     m->short_pct = (int)(seed % 4) * 20;
@@ -525,6 +664,7 @@ static void one(const unsigned char *d, unsigned long n, const ref *r, unsigned 
             CHECK(!stalled, "no stall: every byte that arrived is read without further data");
             CHECK(ok_bytes, "the stream decodes as in one call: frames, events, bytes");
             CHECK(tail == 0 ? m->alive : m->ended, tail == 0 ? "silence keeps the connection" : "the close ends it");
+            CHECK(tail == 0 || m->close_why == CL_END, "a graceful close ends by the read that reports it, not the EOF bound");
             CHECK(!(m->ended && m->dc.consumed < n), "no premature disconnect");
             CHECK(m->timer == NOTIME && m->qn == 0, "quiescent at the end");
         }
@@ -542,50 +682,322 @@ static void one(const unsigned char *d, unsigned long n, const ref *r, unsigned 
     free(m);
 }
 
-/* Local disconnect and a new connection: messages of the old socket that are
-   still queued must not read the new one, and the new stream arrives whole. */
-static void reconnect(const unsigned char *d, unsigned long n, const ref *r, int mode)
+/* ---------------------------------------------- connection lifecycle (D8.2) */
+
+/* A connection already open (as in one()), its whole stream arriving at once; the peer then silent. */
+static sim *lc_start(const unsigned char *d, unsigned long n, int rule)
 {
     sim *m = (sim *)calloc(1, sizeof(sim));
-    int i, queued;
     if (!m)
-        return;
+        return 0;
     m->d = d;
     m->n = n;
-    m->rng = 99;
-    m->mode = mode;
+    m->rng = 77;
+    m->mode = RX_CONFIRM;
+    m->rule = rule;
     m->armed = 1;
     m->alive = 1;
-    m->sock = 1;
+    netid_init(&m->id);
+    netid_begin(&m->id);
+    m->next_h = 0x100;
+    m->h = 0x5c;
+    netid_set_socket(&m->id, m->h);
+    m->state = ST_OPEN;
+    m->sock_connected = 1;
+    m->t_connect = m->t_extra = m->t_close = NOTIME;
     m->timer = NOTIME;
-    m->t_close = NOTIME;
-    m->arr = (arrival *)malloc(2 * sizeof(arrival));
-    CHECK(dec_open(&m->dc), "reconnect: session");
+    m->arr = (arrival *)malloc(sizeof(arrival));
+    if (!m->arr || !dec_open(&m->dc)) {
+        CHECK(0, "lifecycle setup");
+        free(m->arr);
+        free(m);
+        return 0;
+    }
     m->arr[0].t = 0;
-    m->arr[0].k = n / 3 + 1;
+    m->arr[0].k = n;
     m->narr = 1;
-    deliver_due(m);
-    for (i = 0; i < 3; i++)
-        post(m, M_FDREAD);              /* queued for the first socket */
-    queued = m->qn;                     /* with the FD_READ the arrival posted */
-    /* the user disconnects before they are handled: net_close, closesocket */
-    m->sock = 2;
-    m->alive = 1;
-    m->timer = NOTIME;
-    m->rd = m->arrived = 0;
-    m->armed = 1;
-    m->len = m->pos = 0;
-    dec_close(&m->dc);
-    CHECK(dec_open(&m->dc), "reconnect: new session");
-    m->arr[1].t = 10;
-    m->arr[1].k = n;
-    m->narr = 2;
-    run_loop(m);
-    CHECK(queued == 4 && m->stale == (unsigned long)queued, "reconnect: the old socket's messages are ignored");
-    CHECK(m->dc.consumed == n && m->dc.sig == r->sig, "reconnect: the new stream arrives whole");
-    dec_close(&m->dc);
+    return m;
+}
+
+static void lc_free(sim *m)
+{
+    if (m->dc.s)
+        dec_close(&m->dc);
     free(m->arr);
     free(m);
+}
+
+/* In one handler: net_close (closesocket; the old socket posts nothing more, what it posted stays
+   queued), then the next attempt (ensure_connected, pt_open, pt_connect): a new generation unless the
+   rule under test omits it, the old handle again (reuse) or a new one, connected after connect_us.
+   Its stream (the same bytes, a new session) arrives 500 us after the connection. */
+static void lc_reopen(sim *m, int reuse, long connect_us)
+{
+    if (m->state != ST_IDLE)
+        conn_close(m, CL_LOCAL);
+    netid_drop_socket(&m->id);
+    if (m->rule != R_NOGEN)
+        netid_begin(&m->id);
+    if (!reuse)
+        m->h = m->next_h++;
+    netid_set_socket(&m->id, m->h);
+    m->arrived = m->rd = 0;
+    m->armed = 1;
+    m->peer_closed = m->fdclose_posted = m->reset_posted = m->sock_connected = 0;
+    m->connect_fails = m->dup_connect = 0;
+    m->reset_at = 0;
+    m->t_close = m->t_extra = NOTIME;
+    m->len = m->pos = 0;
+    m->peer_eof = 0;
+    m->room_blocked = m->reports_waiting = 0;
+    m->state = ST_CONNECTING;
+    m->alive = 0;
+    m->ended = 0;
+    m->close_why = CL_OPEN;
+    m->connects = 0;
+    m->timer = NOTIME;
+    dec_close(&m->dc);
+    if (!dec_open(&m->dc))
+        CHECK(0, "lifecycle: new session");
+    m->ai = 0;
+    m->arr[0].t = m->now + connect_us + 500;
+    m->arr[0].k = m->n;
+    m->narr = 1;
+    m->t_connect = m->now + connect_us;
+}
+
+/* the connection is open and healthy: its whole stream decoded, nothing closed it */
+static int lc_healthy(const sim *m, const ref *r)
+{
+    return m->state == ST_OPEN && m->alive && m->close_why == CL_OPEN && m->dc.consumed == m->n
+           && m->dc.sig == r->sig && !m->dc.fatal;
+}
+
+enum {
+    S_STALE_CLOSE, S_STALE_RESET, S_STALE_READ, S_STALE_CONNECT, S_STALE_CONNFAIL, S_UNRELATED,
+    S_DUP_CONNECT, S_DUP_CLOSE, S_GRACEFUL_UNREAD, S_GRACEFUL_LATER, S_RESET, S_CONNFAIL, S_N
+};
+static const char *const scen_name[S_N] = {
+    "stale FD_CLOSE (graceful), then a new attempt", "stale FD_CLOSE (reset), then a new attempt",
+    "stale FD_READs, then a new attempt", "stale FD_CONNECT, then a new attempt",
+    "stale failed FD_CONNECT, then a new attempt", "messages of unrelated handles",
+    "repeated FD_CONNECT", "repeated FD_CLOSE while reading cannot finish",
+    "graceful close with unread data after a new attempt", "graceful close after all data read",
+    "reset of the current connection", "connection failure of the current attempt"
+};
+
+/* One scenario under one rule and handle policy: 1 if what must happen happened. */
+static int scenario(int sc, int rule, int reuse, const unsigned char *d, unsigned long n, const ref *r)
+{
+    sim *m = lc_start(d, n, rule);
+    int ok = 0;
+    long t0;
+    if (!m)
+        return 0;
+    if (sc == S_STALE_CONNECT || sc == S_STALE_CONNFAIL || sc == S_DUP_CONNECT || sc == S_CONNFAIL) {
+        /* the first attempt is still connecting */
+        lc_reopen(m, 1, 2000);
+        if (sc == S_DUP_CONNECT)
+            m->dup_connect = 1;
+        if (sc == S_CONNFAIL || sc == S_STALE_CONNFAIL)
+            m->connect_fails = 1;
+    }
+    switch (sc) {
+    case S_STALE_CLOSE:
+    case S_STALE_RESET:
+    case S_STALE_READ:
+        run_loop(m);
+        CHECK(lc_healthy(m, r), "lifecycle: the first connection is healthy");
+        /* the peer closes (or resets, or sends) while a handler runs; that handler closes the
+           connection and starts the next before the message is dispatched (netreuse) */
+        if (sc == S_STALE_CLOSE) {
+            m->peer_closed = 1;
+            close_check(m);
+        } else if (sc == S_STALE_RESET) {
+            post(m, M_RESET);
+        } else {
+            post(m, M_FDREAD);
+            post(m, M_FDREAD);
+            post(m, M_FDREAD);
+        }
+        lc_reopen(m, reuse, 3000);
+        run_loop(m);
+        ok = lc_healthy(m, r) && m->connects == 1;
+        break;
+    case S_STALE_CONNECT:
+    case S_STALE_CONNFAIL:
+        m->now = m->t_connect;
+        deliver_due(m);                 /* its FD_CONNECT is queued, not dispatched */
+        lc_reopen(m, reuse, 3000);
+        run_loop(m);
+        ok = lc_healthy(m, r) && m->connects == 1;
+        break;
+    case S_UNRELATED:
+        run_loop(m);
+        /* the current message number with handles that are not the current socket's (another
+           number with the current handle is the reused-handle case of the stale scenarios) */
+        post_as(m, M_FDCLOSE, netid_slot(&m->id), m->h + 0x1000);
+        post_as(m, M_RESET, netid_slot(&m->id), m->h + 0x1001);
+        post_as(m, M_FDCONNECT, netid_slot(&m->id), m->h + 0x1002);
+        run_loop(m);
+        ok = lc_healthy(m, r);
+        break;
+    case S_DUP_CONNECT:
+        run_loop(m);
+        ok = lc_healthy(m, r) && m->connects == 1;
+        break;
+    case S_DUP_CLOSE:
+        run_loop(m);
+        /* answers cannot be sent and no FD_WRITE comes: only the EOF bound ends the connection */
+        m->room_blocked = 1;
+        m->peer_closed = 1;
+        t0 = m->now;
+        close_check(m);
+        m->t_extra = m->now + 3000000L;
+        m->extra_type = M_FDCLOSE;      /* repeated 3 s later */
+        run_loop(m);
+        ok = m->close_why == CL_EOF && m->t_closed - t0 <= EOF_US + TICK_US;
+        break;
+    case S_GRACEFUL_UNREAD:
+    case S_GRACEFUL_LATER:
+        run_loop(m);
+        m->peer_closed = 1;
+        close_check(m);                 /* a stale FD_CLOSE as well */
+        lc_reopen(m, reuse, 3000);
+        /* the new peer closes as soon as its data are sent (FD_CLOSE with data unread, Windows
+           Sockets 1.1), or 1 s after they were all read */
+        m->t_close = m->arr[0].t + (sc == S_GRACEFUL_UNREAD ? 0 : 1000000L);
+        run_loop(m);
+        ok = m->close_why == CL_END && m->dc.consumed == n && m->dc.sig == r->sig;
+        break;
+    case S_RESET:
+        run_loop(m);
+        lc_reopen(m, reuse, 3000);
+        m->reset_at = 1 + n / 2;
+        run_loop(m);
+        ok = m->close_why == CL_RESET && m->dc.consumed <= m->rd && m->rd <= n;
+        break;
+    case S_CONNFAIL:
+        run_loop(m);
+        ok = m->close_why == CL_CONNFAIL && m->connects == 0;
+        break;
+    }
+    ok = ok && m->qn == 0;
+    lc_free(m);
+    return ok;
+}
+
+/* Rapid attempts: each connection is left after a random number of dispatched messages, with its
+   peer's close, reset, FD_READs or nothing queued behind it, its handle given to the next attempt
+   with probability 3/4. No peer closes a connection that it serves, so every close but the local
+   ones is caused by a message of another connection. Returns those closes; the last connection must
+   be healthy. */
+static unsigned long rapid(int rule, unsigned long seed, int attempts, const unsigned char *d, unsigned long n,
+                           const ref *r, int *last_ok)
+{
+    sim *m = lc_start(d, n, rule);
+    unsigned long foreign = 0;
+    int i;
+    if (!m)
+        return 0;
+    m->rng = seed * 2654435761UL + 7UL;
+    for (i = 0; i < attempts; i++) {
+        unsigned k = rnd(m, 6);
+        if (i) {
+            m->dispatch_limit = m->dispatched + 1 + rnd(m, 6);
+            run_loop(m);
+            m->dispatch_limit = 0;
+        }
+        if (m->close_why != CL_OPEN && m->close_why != CL_LOCAL)
+            foreign++;
+        if (m->state != ST_IDLE && m->sock_connected) {
+            if (k == 0) {
+                m->peer_closed = 1;
+                close_check(m);
+            } else if (k == 1) {
+                post(m, M_RESET);
+            } else if (k == 2) {
+                post(m, M_FDREAD);
+            }
+        }
+        if (rnd(m, 5) == 0)
+            post(m, M_INPUT);           /* other messages in the queue as well */
+        lc_reopen(m, rnd(m, 4) != 0, 100 + (long)rnd(m, 5000));
+    }
+    run_loop(m);
+    if (m->close_why != CL_OPEN && m->close_why != CL_LOCAL)
+        foreign++;
+    *last_ok = lc_healthy(m, r) && m->qn == 0;
+    lc_free(m);
+    return foreign;
+}
+
+/* The bound of netid.h: a message of an earlier attempt is ignored as long as fewer than NETID_SLOTS
+   attempts followed it, whatever the handle; after exactly NETID_SLOTS attempts with the same handle
+   it would be taken for the current one's. The client never leaves a message queued that long
+   (dispatch is in posting order); the model can, to show the bound is the one documented. */
+static int wrap(int later, const unsigned char *d, unsigned long n, const ref *r)
+{
+    sim *m = lc_start(d, n, R_PROD);
+    int i, healthy;
+    if (!m)
+        return 0;
+    run_loop(m);
+    m->peer_closed = 1;
+    close_check(m);
+    for (i = 0; i < later; i++)
+        lc_reopen(m, 1, 3000);          /* no message dispatched in between */
+    run_loop(m);
+    healthy = lc_healthy(m, r);
+    lc_free(m);
+    return healthy;
+}
+
+static void lifecycle(const unsigned char *d, unsigned long n, const ref *r, unsigned long seeds)
+{
+    int sc, rule, reuse, i, fails[R_N], last_ok;
+    unsigned long seed, foreign[R_N], last_bad[R_N];
+    memset(fails, 0, sizeof(fails));
+    memset(foreign, 0, sizeof(foreign));
+    memset(last_bad, 0, sizeof(last_bad));
+    for (rule = 0; rule < R_N; rule++) {
+        char line[160];
+        int k = 0;
+        for (sc = 0; sc < S_N; sc++)
+            for (reuse = 1; reuse >= 0; reuse--) {
+                int ok = scenario(sc, rule, reuse, d, n, r);
+                if (rule == R_PROD) {
+                    sprintf(line, "lifecycle (production rule, %s handle): %s", reuse ? "reused" : "new",
+                            scen_name[sc]);
+                    CHECK(ok, line);
+                }
+                if (!ok) {
+                    fails[rule]++;
+                    if (rule != R_PROD && k < 6) {
+                        printf("    %s fails: %s (%s handle)\n", rule_name[rule], scen_name[sc], reuse ? "reused" : "new");
+                        k++;
+                    }
+                }
+            }
+        for (seed = 1; seed <= seeds; seed++) {
+            foreign[rule] += rapid(rule, seed, 40, d, n, r, &last_ok);
+            last_bad[rule] += !last_ok;
+        }
+        printf("  lifecycle, %-46s scenario failures %2d of %d; rapid attempts: %4lu closes caused by another "
+               "connection's message, %2lu of %lu last connections not healthy\n",
+               rule_name[rule], fails[rule], 2 * S_N, foreign[rule], last_bad[rule], seeds);
+    }
+    CHECK(fails[R_PROD] == 0 && foreign[R_PROD] == 0 && last_bad[R_PROD] == 0,
+          "lifecycle: the production rule keeps every connection to its own messages");
+    for (rule = 1; rule < R_N; rule++)
+        CHECK(fails[rule] > 0, "lifecycle control: a wrong rule is detected");
+    /* the defect needs a reused handle: with new handles the handle-alone rule passes everything */
+    for (sc = 0, i = 0; sc < S_N; sc++)
+        i += !scenario(sc, R_LEGACY, 0, d, n, r);
+    CHECK(i == 0, "lifecycle control: the rule before D-171 fails only when a handle is reused");
+    CHECK(foreign[R_LEGACY] > 0, "lifecycle control: rapid attempts expose the rule before D-171");
+    CHECK(wrap((int)NETID_SLOTS - 1, d, n, r), "lifecycle: ignored after NETID_SLOTS - 1 further attempts");
+    CHECK(!wrap((int)NETID_SLOTS, d, n, r), "lifecycle: the documented bound (NETID_SLOTS attempts) is exact");
 }
 
 static void report(const char *what, const tally *t)
@@ -648,7 +1060,8 @@ int main(int argc, char **argv)
                     for (seed = 1; seed <= (shape ? 3 : seeds); seed++)
                         one(d, n, &r, seed + 1000UL * (unsigned long)shape, mode, tail, shape, 0, 0, &t, 1);
             report(mode ? "short: documented socket" : "confirm: documented socket", &t);
-            reconnect(d, n, &r, mode);
+            if (mode == RX_CONFIRM)
+                lifecycle(d, n, &r, seeds);
             /* negative controls */
             for (seed = 1; seed <= seeds; seed++) {
                 one(d, n, &r, seed, mode, 0, 0, 1, 0, &neg_edge[mode], 0);
