@@ -1446,8 +1446,56 @@ static void test_jpeg_settings(void)
           "caps_session_params default: s2 + SW_SIMD_AUTO");
 }
 
+/* D-174: the band at every depth a driver may report, unsupported ones
+   included; the old inline computation divided by zero at 0 bits */
+static void test_band_size(void)
+{
+    static const int bits[] = { -1, 0, 1, 2, 4, 7, 8, 15, 16, 24, 32, 48, 5000 };
+    static const int scr[][2] = { { 1024, 768 }, { 800, 600 }, { 640, 480 }, { 320, 200 }, { 0, 0 }, { -5, 10 },
+                                  { 1, 1 }, { 40000, 40000 } };
+    static const unsigned long cap[] = { 0UL, 1UL, 1000UL, 16384UL, 65536UL, 262144UL, 1048576UL, 4194304UL };
+    unsigned i, j, k;
+    int bad = 0;
+    CHECK(caps_band_bytes(0) == 1 && caps_band_bytes(1) == 1 && caps_band_bytes(4) == 1 && caps_band_bytes(8) == 1,
+          "below 8 bits, and 0, one byte per pixel");
+    CHECK(caps_band_bytes(15) == 2 && caps_band_bytes(16) == 2 && caps_band_bytes(24) == 3 && caps_band_bytes(32) == 4,
+          "direct colour: whole bytes per pixel");
+    for (i = 0; i < sizeof(bits) / sizeof(bits[0]); i++)
+        for (j = 0; j < sizeof(scr) / sizeof(scr[0]); j++)
+            for (k = 0; k < sizeof(cap) / sizeof(cap[0]); k++) {
+                int w = -7, h = -7, sw = scr[j][0] < 1 ? 1 : scr[j][0] > 32767 ? 32767 : scr[j][0];
+                int sh = scr[j][1] < 1 ? 1 : scr[j][1] > 32767 ? 32767 : scr[j][1];
+                unsigned long b = (unsigned long)caps_band_bytes(bits[i]), size;
+                caps_band_size(cap[k], scr[j][0], scr[j][1], bits[i], &w, &h);
+                size = (unsigned long)w * (unsigned long)h * b;
+                /* positive and bounded; within the cap unless the 64x16 floor applies; full rows when
+                   at least 16 fit; never taller than the screen unless the 16-row floor applies */
+                if (w < 1 || h < 1 || w > 32767 || h > 32767
+                    || (size > cap[k] && size > 64UL * 16UL * b)
+                    || (h >= 16 && w != sw && h != 16) || (h > sh && h != 16)
+                    || (h == 16 && w != sw && (w % 8 || w < 64))) {
+                    if (bad++ < 5)
+                        printf("  band %d bits, screen %dx%d, cap %lu: %dx%d\n", bits[i], scr[j][0], scr[j][1], cap[k],
+                               w, h);
+                }
+            }
+    CHECK(!bad, "band sizes bounded at every depth, screen and cap");
+    {
+        int w, h;
+        caps_band_size(65536UL, 640, 480, 4, &w, &h);       /* a 16-colour 640x480 display, 64 KiB cap */
+        CHECK(w == 640 && h == 102, "16 colours at 640x480: 102 rows of 640 at one byte per pixel");
+        caps_band_size(65536UL, 640, 480, 0, &w, &h);
+        CHECK(w == 640 && h == 102, "0 bits reported: as one byte per pixel");
+        caps_band_size(65536UL, 1024, 768, 24, &w, &h);
+        CHECK(w == 1024 && h == 21, "24 bits at 1024x768: 21 rows");
+        caps_band_size(16384UL, 1024, 768, 32, &w, &h);
+        CHECK(w == 256 && h == 16, "a small cap: 16 rows of 256 at 32 bits");
+    }
+}
+
 int main(void)
 {
+    test_band_size();
     test_profiles();
     test_worked();
     test_tiers_and_settings();

@@ -125,6 +125,18 @@
  *                     failure
  *   display simulate BITS W H  the classification and message for that mode,
  *                     logged only (no message box, no change to the client)
+ *   layout LABEL [report]  the frame, the work area, the menu bar's lines, every
+ *                     control, the viewport and its scroll bars, logged; a
+ *                     control outside the frame's client area or overlapping
+ *                     another is a failure (report: logged only)
+ *   window maximize|restore | window size W H  the frame maximized, restored,
+ *                     or W x H outside (the minimum tracking size applies)
+ *   settings measure  the real Connection dialog opened, measured (its frame
+ *                     against the work area, each control inside the dialog),
+ *                     then cancelled
+ *   display pretend BITS W H | off  classify as if the display were that
+ *                     mode (or the real one again), through the display-change
+ *                     path: status strip and indicator; drawing is unchanged
  *
  * Memory figures are kept apart (D-068, D-081): library charges (a model of
  * the heap), bytes this program requested from its heap, GDI objects it
@@ -1019,11 +1031,18 @@ void test_dialog_timer(void)
    ok: it closes and the settings apply; bad: it stays open showing an
    error, and the script presses Cancel. */
 static int set_step, set_plain;
+static void settings_measure(HWND d);
 
 void test_settings_tick(HWND d)
 {
     if (!tw)
         return;
+    if (set_step == 10) {
+        settings_measure(d);
+        set_step = 2;
+        PostMessageA(d, WM_COMMAND, IDCANCEL, 0);
+        return;
+    }
     if (set_step == 0) {
         settings_fill(d, set_plain, tw->set_server, tw->set_port, tw->set_home);
         set_step = 1;
@@ -2058,6 +2077,169 @@ static void palette_rgbcmp(void)
 
 static unsigned long ev_q, ev_c, ev_o, ev_r, ev_m, ev_p;
 
+/* ---------------------------------------------------------------- layout */
+
+static void work_area(RECT *wa)
+{
+    if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, wa, 0))
+        SetRect(wa, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+}
+
+/* a child's rectangle in its parent's client coordinates */
+static void child_rect(HWND parent, HWND c, RECT *r)
+{
+    POINT a, b;
+    GetWindowRect(c, r);
+    a.x = r->left;
+    a.y = r->top;
+    b.x = r->right;
+    b.y = r->bottom;
+    ScreenToClient(parent, &a);
+    ScreenToClient(parent, &b);
+    SetRect(r, a.x, a.y, b.x, b.y);
+}
+
+static int rect_empty(const RECT *r)
+{
+    return r->right <= r->left || r->bottom <= r->top;
+}
+
+/* scroll bars from the view's frame: its outer size less its client and edges */
+static void view_bars(int *vbar, int *hbar)
+{
+    RECT w, c;
+    GetWindowRect(G.view, &w);
+    GetClientRect(G.view, &c);
+    *vbar = (int)(w.right - w.left) - (int)c.right - 2 * GetSystemMetrics(SM_CXEDGE) >= GetSystemMetrics(SM_CXVSCROLL);
+    *hbar = (int)(w.bottom - w.top) - (int)c.bottom - 2 * GetSystemMetrics(SM_CYEDGE) >= GetSystemMetrics(SM_CYHSCROLL);
+}
+
+static void layout_cmd(char *p)
+{
+    static const char *const nm[9] = { "back", "forward", "reload", "stop", "address", "go", "view", "status",
+                                       "indicator" };
+    HWND c[9];
+    RECT wr, cr, wa, r[9], t;
+    SCROLLINFO si;
+    char *label = word(&p), *mode = word(&p);
+    int report = mode && !lstrcmpA(mode, "report"), i, j, nc, menu_h = GetSystemMetrics(SM_CYMENU), bad = 0, vb, hb;
+    if (!label)
+        label = "";
+    c[0] = G.back; c[1] = G.fwd; c[2] = G.reload; c[3] = G.stop; c[4] = G.addr; c[5] = G.go; c[6] = G.view;
+    c[7] = G.status; c[8] = G.conn;
+    GetWindowRect(G.frame, &wr);
+    GetClientRect(G.frame, &cr);
+    work_area(&wa);
+    log_line("layout %s: screen %dx%d, work area (%ld,%ld)-(%ld,%ld); frame (%ld,%ld)-(%ld,%ld) %ldx%ld, client %ldx%ld",
+             label, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), (long)wa.left, (long)wa.top,
+             (long)wa.right, (long)wa.bottom, (long)wr.left, (long)wr.top, (long)wr.right, (long)wr.bottom,
+             (long)(wr.right - wr.left), (long)(wr.bottom - wr.top), (long)cr.right, (long)cr.bottom);
+    if (wr.left < wa.left || wr.top < wa.top || wr.right > wa.right || wr.bottom > wa.bottom)
+        log_line("layout %s: note: the frame extends %ld, %ld, %ld, %ld pixels past the work area (left, top, right, bottom)",
+                 label, (long)(wa.left - wr.left), (long)(wa.top - wr.top), (long)(wr.right - wa.right),
+                 (long)(wr.bottom - wa.bottom));
+    /* the menu bar: the non-client height less the caption and the sizing frame (WS_OVERLAPPEDWINDOW) */
+    nc = (int)((wr.bottom - wr.top) - cr.bottom) - GetSystemMetrics(SM_CYCAPTION) - 2 * GetSystemMetrics(SM_CYFRAME);
+    log_line("layout %s: menu bar %d pixels (one line: %d)", label, nc, menu_h);
+    if (nc > menu_h + menu_h / 2) {
+        log_line("layout %s: the menu bar wraps", label);
+        bad = 1;
+    }
+    for (i = 0; i < 9; i++) {
+        int vis = c[i] && IsWindowVisible(c[i]);
+        SetRect(&r[i], 0, 0, 0, 0);
+        if (!c[i])
+            continue;
+        child_rect(G.frame, c[i], &r[i]);
+        log_line("layout %s: %s (%ld,%ld) %ldx%ld%s", label, nm[i], (long)r[i].left, (long)r[i].top,
+                 (long)(r[i].right - r[i].left), (long)(r[i].bottom - r[i].top), vis ? "" : " hidden");
+        if (!vis) {
+            SetRect(&r[i], 0, 0, 0, 0);
+            continue;
+        }
+        if (r[i].left < 0 || r[i].top < 0 || r[i].right > cr.right || r[i].bottom > cr.bottom
+            || r[i].right - r[i].left < 8 || r[i].bottom - r[i].top < 8) {
+            log_line("layout %s: %s is outside the client area or too small", label, nm[i]);
+            bad = 1;
+        }
+    }
+    for (i = 0; i < 9; i++)
+        for (j = i + 1; j < 9; j++)
+            if (!rect_empty(&r[i]) && !rect_empty(&r[j]) && IntersectRect(&t, &r[i], &r[j])) {
+                log_line("layout %s: %s overlaps %s", label, nm[i], nm[j]);
+                bad = 1;
+            }
+    view_bars(&vb, &hb);
+    memset(&si, 0, sizeof(si));
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_ALL;
+    GetScrollInfo(G.view, SB_VERT, &si);
+    log_line("layout %s: viewport %dx%d, document %ldx%ld at (%ld,%ld); vertical bar %s, range 0-%d, page %u, pos %d",
+             label, G.vw, G.vh, (long)G.doc_w, (long)G.doc_h, (long)G.sx, (long)G.sy, vb ? "shown" : "hidden",
+             si.nMax, si.nPage, si.nPos);
+    GetScrollInfo(G.view, SB_HORZ, &si);
+    log_line("layout %s: horizontal bar %s, range 0-%d, page %u, pos %d", label, hb ? "shown" : "hidden", si.nMax,
+             si.nPage, si.nPos);
+    if (bad && !report)
+        fail("layout: a control is outside the window, overlaps another, or the menu bar wraps");
+}
+
+static void window_cmd(char *p)
+{
+    char *w = word(&p);
+    if (w && !lstrcmpA(w, "maximize"))
+        ShowWindow(G.frame, SW_MAXIMIZE);
+    else if (w && !lstrcmpA(w, "restore"))
+        ShowWindow(G.frame, SW_RESTORE);
+    else if (w && !lstrcmpA(w, "size")) {
+        int cx = (int)num(&p), cy = (int)num(&p);
+        SetWindowPos(G.frame, NULL, 0, 0, cx, cy, SWP_NOZORDER);
+    } else {
+        fail("window: maximize, restore or size W H");
+        return;
+    }
+    UpdateWindow(G.frame);
+    log_line("window %s: viewport %dx%d%s", w, G.vw, G.vh, IsIconic(G.frame) ? " (minimized)" : "");
+}
+
+/* settings measure: called by the dialog's test timer */
+static void settings_measure(HWND d)
+{
+    RECT dr, dc, wa, r;
+    HWND c;
+    int n = 0, out = 0;
+    const int *id;
+    GetWindowRect(d, &dr);
+    GetClientRect(d, &dc);
+    work_area(&wa);
+    log_line("settings measure: dialog (%ld,%ld)-(%ld,%ld) %ldx%ld, client %ldx%ld; work area %ldx%ld",
+             (long)dr.left, (long)dr.top, (long)dr.right, (long)dr.bottom, (long)(dr.right - dr.left),
+             (long)(dr.bottom - dr.top), (long)dc.right, (long)dc.bottom, (long)(wa.right - wa.left),
+             (long)(wa.bottom - wa.top));
+    for (id = settings_item_ids; *id; id++) {
+        c = GetDlgItem(d, *id);
+        if (!c) {
+            log_line("settings measure: control %d missing", *id);
+            out++;
+            continue;
+        }
+        child_rect(d, c, &r);
+        n++;
+        if (r.left < 0 || r.top < 0 || r.right > dc.right || r.bottom > dc.bottom) {
+            log_line("settings measure: control %d (%ld,%ld)-(%ld,%ld) outside the dialog", *id, (long)r.left,
+                     (long)r.top, (long)r.right, (long)r.bottom);
+            out++;
+        }
+    }
+    log_line("settings measure: %d controls with identifiers, %d problems", n, out);
+    if (dr.left < wa.left || dr.top < wa.top || dr.right > wa.right || dr.bottom > wa.bottom) {
+        log_line("settings measure: the dialog extends past the work area");
+        out++;
+    }
+    if (out)
+        fail("settings measure: the dialog does not fit");
+}
+
 static void display_cmd(char *p)
 {
     char *w = word(&p), msg[UI_DISP_MSG_MAX];
@@ -2074,6 +2256,22 @@ static void display_cmd(char *p)
         ui_display_message(msg, sizeof(msg), flags, bits, sw, sh);
         log_line("display simulate: %d bits per pixel, %dx%d: flags %d: %s", bits, sw, sh, flags,
                  flags ? msg : "within the intended display scope");
+    } else if (w && !lstrcmpA(w, "pretend")) {
+        char *k = word(&p);
+        if (!k) {
+            fail("display pretend: BITS W H or off");
+            return;
+        }
+        if (!lstrcmpA(k, "off")) {
+            G.disp_pretend = 0;
+        } else {
+            char *q = k;
+            G.disp_pretend_bits = (int)num(&q);
+            G.disp_pretend_w = (int)num(&p);
+            G.disp_pretend_h = (int)num(&p);
+            G.disp_pretend = 1;
+        }
+        sww_display_check(0);
     } else
         fail("display: unknown subcommand");
 }
@@ -2493,6 +2691,10 @@ static void run(char *line)
         palette_cmd(p);
     } else if (!lstrcmpA(cmd, "display")) {
         display_cmd(p);
+    } else if (!lstrcmpA(cmd, "layout")) {
+        layout_cmd(p);
+    } else if (!lstrcmpA(cmd, "window")) {
+        window_cmd(p);
     } else if (!lstrcmpA(cmd, "linkcursor")) {
         if (lstrcmpA(p, "builtin"))
             fail("linkcursor: expected builtin");
@@ -2790,7 +2992,11 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "settings")) {
         char *e = word(&p), *t = word(&p), *sv = word(&p), *pt = word(&p), *h = word(&p);
         int want, r;
-        if (!e || !t || !sv || !pt || !h) {
+        if (e && !lstrcmpA(e, "measure")) {
+            set_step = 10;
+            if (settings_open())
+                fail("settings measure: the dialog was not cancelled");
+        } else if (!e || !t || !sv || !pt || !h) {
             fail("settings: EXPECT TRANSPORT SERVER PORT HOME");
         } else {
             want = !lstrcmpA(e, "ok");

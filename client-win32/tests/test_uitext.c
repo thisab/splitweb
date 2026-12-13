@@ -123,13 +123,13 @@ int main(void)
        4 x 1, monochrome 1 x 1; 8 is the 256-colour palette display */
     {
         static const char few[] = "This display mode is not supported. It shows fewer than 256 colours (4 bits per "
-            "pixel), so pages will show wrong colours. In Control Panel, Display, Settings, choose 256 colours or more.";
+            "pixel), so pages may display incorrect colours. In Control Panel, Display, Settings, choose 256 colours or more.";
         static const char small[] = "This display mode is not supported. The screen is 320x200, smaller than 640x480, "
-            "so parts of the window will not fit. In Control Panel, Display, Settings, choose a screen size of 640 "
+            "so parts of the window may not fit. In Control Panel, Display, Settings, choose a screen size of 640 "
             "by 480 pixels or more.";
         static const char both[] = "This display mode is not supported. It shows fewer than 256 colours (1 bits per "
-            "pixel), so pages will show wrong colours. The screen is 640x400, smaller than 640x480, so parts of the "
-            "window will not fit. In Control Panel, Display, Settings, choose 256 colours or more and a screen size "
+            "pixel), so pages may display incorrect colours. The screen is 640x400, smaller than 640x480, so parts of the "
+            "window may not fit. In Control Panel, Display, Settings, choose 256 colours or more and a screen size "
             "of 640 by 480 pixels or more.";
         char out[UI_DISP_MSG_MAX], tiny[40];
         unsigned i;
@@ -142,12 +142,33 @@ int main(void)
         display_is(4, 640, 480, UI_DISP_FEW_COLOURS, few);
         display_is(4, 800, 600, UI_DISP_FEW_COLOURS, few);
         display_is(7, 1024, 768, UI_DISP_FEW_COLOURS, "This display mode is not supported. It shows fewer "
-            "than 256 colours (7 bits per pixel), so pages will show wrong colours. In Control Panel, Display, "
+            "than 256 colours (7 bits per pixel), so pages may display incorrect colours. In Control Panel, Display, "
             "Settings, choose 256 colours or more.");
         display_is(8, 320, 200, UI_DISP_SMALL, small);
         check(ui_display_class(16, 639, 480) == UI_DISP_SMALL && ui_display_class(16, 640, 479) == UI_DISP_SMALL,
               "one pixel below 640x480 in either direction is small");
         display_is(1, 640, 400, UI_DISP_FEW_COLOURS | UI_DISP_SMALL, both);
+        /* the permanent indicator (D-174): the connection's, then the display's */
+        {
+            char ind[UI_IND_MAX], t2[12];
+            ui_indicator_text(ind, sizeof(ind), 0, 0);
+            check(!strcmp(ind, ""), "indicator: neither");
+            ui_indicator_text(ind, sizeof(ind), 1, 0);
+            check(!strcmp(ind, "Unencrypted connection"), "indicator: connection only, as before");
+            ui_indicator_text(ind, sizeof(ind), 0, UI_DISP_FEW_COLOURS);
+            check(!strcmp(ind, "Unsupported display"), "indicator: display only");
+            ui_indicator_text(ind, sizeof(ind), 0, UI_DISP_SMALL);
+            check(!strcmp(ind, "Unsupported display"), "indicator: small screen");
+            ui_indicator_text(ind, sizeof(ind), 1, UI_DISP_FEW_COLOURS | UI_DISP_SMALL);
+            check(!strcmp(ind, "Unencrypted connection, unsupported display"), "indicator: both");
+            check(strlen(ind) < UI_IND_MAX - 1, "indicator: the longest fits");
+            memset(t2, 'x', sizeof(t2));
+            ui_indicator_text(t2, 8, 1, 1);
+            check(strlen(t2) == 7 && t2[8] == 'x', "indicator: truncated and terminated");
+            t2[0] = 'y';
+            ui_indicator_text(t2, 0, 1, 1);
+            check(t2[0] == 'y', "indicator: a zero-byte buffer is not written");
+        }
         /* a driver that reports nothing: 0 bits and 0x0 count as outside the scope */
         check(ui_display_class(0, 0, 0) == (UI_DISP_FEW_COLOURS | UI_DISP_SMALL), "nothing reported");
         check(ui_display_class(-1, -1, 1024) == (UI_DISP_FEW_COLOURS | UI_DISP_SMALL), "negative values");

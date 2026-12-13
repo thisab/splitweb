@@ -41,20 +41,34 @@ void sww_status(const char *fmt, ...)
 }
 
 /* Start-up detection of display modes outside the intended scope (D-168,
- * D-174): reported, never refused. At start-up a message box outside test
- * mode; after a display change, the status strip (no modal box inside
- * WM_DISPLAYCHANGE). Every check is logged. */
+ * D-174): reported, never refused, and still unsupported while the client
+ * runs. At start-up a message box outside test mode; after a display change,
+ * the status strip (no modal box inside WM_DISPLAYCHANGE). The indicator
+ * beside the status strip shows "Unsupported display" for as long as the mode
+ * is outside the scope and clears when it returns. Every check is logged.
+ * Test mode may pretend another depth or size (display pretend). */
 void sww_display_check(int startup)
 {
     char msg[UI_DISP_MSG_MAX];
-    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
-    G.disp_flags = ui_display_class(G.bpp, w, h);
+    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN), bits = G.bpp, prev = G.disp_flags;
+    if (G.test && G.disp_pretend) {
+        bits = G.disp_pretend_bits;
+        w = G.disp_pretend_w;
+        h = G.disp_pretend_h;
+        log_line("display: test mode pretends %dx%d at %d bits per pixel", w, h, bits);
+    }
+    G.disp_flags = ui_display_class(bits, w, h);
+    sww_indicator();
     if (!G.disp_flags) {
-        log_line("display: %dx%d at %d bits per pixel, within the intended display scope", w, h, G.bpp);
+        log_line("display: %dx%d at %d bits per pixel, within the intended display scope", w, h, bits);
+        if (prev) {
+            log_line("display: back within the intended display scope; the warning is cleared");
+            sww_status("The display mode meets Splitweb's requirements again.");
+        }
         return;
     }
-    ui_display_message(msg, sizeof(msg), G.disp_flags, G.bpp, w, h);
-    log_line("display: %dx%d at %d bits per pixel, outside the intended display scope (flags %d)", w, h, G.bpp,
+    ui_display_message(msg, sizeof(msg), G.disp_flags, bits, w, h);
+    log_line("display: %dx%d at %d bits per pixel, outside the intended display scope (flags %d)", w, h, bits,
              G.disp_flags);
     log_line("display: %s", msg);
     if (!startup)
@@ -83,14 +97,15 @@ void sww_title(void)
     sww_indicator();
 }
 
-/* The permanent connection indicator, beside the status strip: the Splitweb
-   transport's, not the website's; messages and link texts never replace it. */
+/* The permanent indicator, beside the status strip: the Splitweb transport's,
+   not the website's, and an unsupported display mode (D-174); messages and
+   link texts never replace it. */
 void sww_indicator(void)
 {
-    const char *s = ui_indicator(G.net && !G.net_refused);
-    char now[64];
+    char s[UI_IND_MAX], now[UI_IND_MAX];
     if (!G.conn)
         return;
+    ui_indicator_text(s, sizeof(s), G.net && !G.net_refused, G.disp_flags);
     GetWindowTextA(G.conn, now, sizeof(now));
     if (lstrcmpA(now, s)) {
         SetWindowTextA(G.conn, s);

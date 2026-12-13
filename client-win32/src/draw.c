@@ -274,21 +274,11 @@ int draw_init(void)
     int sh = GetSystemMetrics(SM_CYSCREEN), kind;
     G.bpp = GetDeviceCaps(screen, BITSPIXEL) * GetDeviceCaps(screen, PLANES);
     kind = mask_init(screen);
-    G.band_w = GetSystemMetrics(SM_CXSCREEN);
-    bytes = (unsigned long)G.band_w * (unsigned long)((G.bpp + 7) / 8);
-    G.band_h = (int)(G.draw_cap / (bytes ? bytes : 1));
-    if (G.band_h > sh)
-        G.band_h = sh;
-    if (G.band_h < 16) {
-        /* a small cap: 16 rows, narrower than the screen; draw_paint tiles
-         * horizontally (D-079) */
-        G.band_h = 16;
-        G.band_w = (int)(G.draw_cap / (16UL * (unsigned long)((G.bpp + 7) / 8)));
-        G.band_w &= ~7;
-        if (G.band_w < 64)
-            G.band_w = 64;
-        bytes = (unsigned long)G.band_w * (unsigned long)((G.bpp + 7) / 8);
-    }
+    /* a small cap gives 16 rows, narrower than the screen; draw_paint tiles
+     * horizontally (D-079). Below 8 bits (or 0 reported) one byte per pixel
+     * is charged (D-174) */
+    caps_band_size(G.draw_cap, GetSystemMetrics(SM_CXSCREEN), sh, G.bpp, &G.band_w, &G.band_h);
+    bytes = (unsigned long)G.band_w * (unsigned long)caps_band_bytes(G.bpp);
     G.memdc = CreateCompatibleDC(screen);
     if (G.memdc) {
         G.gdi_live++;

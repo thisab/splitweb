@@ -30,6 +30,13 @@ void ui_title(char *out, int mode, const char *name, const char *app, const char
    in network mode with the development plaintext transport. */
 const char *ui_indicator(int net_plaintext);
 
+/* What the indicator shows (UI_IND_MAX bytes, terminator included): the
+   connection's indicator, then "unsupported display" while DISP_FLAGS (from
+   ui_display_class) is set, so that navigation messages never hide that the
+   display mode is unsupported (D-174); "" when neither applies. */
+#define UI_IND_MAX 64
+void ui_indicator_text(char *out, unsigned cap, int net_plaintext, int disp_flags);
+
 /* The names of the features set in BITS, a feature mask as the library keeps
    it (SW_FEATURE_BIT: bit N - 1 = feature N), separated by ", ", or "none";
    reserved and unknown feature numbers as numbers. OUT holds CAP bytes

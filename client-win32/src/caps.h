@@ -141,4 +141,14 @@ sw_u16 caps_codec_features(const caps_budget *b);
    bytes of physical memory are free and headroom must remain. */
 int caps_guard_ok(sw_u32 avail, sw_u32 size, sw_u32 headroom);
 
+/* The drawing band (D-079, D-174). caps_band_bytes: bytes per pixel charged
+ * for a display of BITS bits per pixel (BITSPIXEL x PLANES), at least 1, so a
+ * mode below 8 bits or a driver that reports 0 is charged one byte per pixel
+ * (never less than the bitmap holds). caps_band_size: the screen's width, as
+ * many rows as DRAW_CAP holds up to the screen's height; below 16 rows, 16
+ * rows of at least 64 pixels, a multiple of 8 (draw_paint tiles them). Screen
+ * sizes are taken within 1..32767. */
+int caps_band_bytes(int bits);
+void caps_band_size(unsigned long draw_cap, int screen_w, int screen_h, int bits, int *w, int *h);
+
 #endif

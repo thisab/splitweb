@@ -22,6 +22,9 @@
 
 #define TIMER_TEST    77     /* test mode: the script answers the dialog */
 
+/* the controls with identifiers, for test mode's measurement (0-terminated) */
+const int settings_item_ids[] = { IDC_TRANSPORT, IDC_NOTE, IDC_SERVER, IDC_PORT, IDC_HOME, IDC_ERROR, IDOK, IDCANCEL, 0 };
+
 /* the dialog's result, applied after it closes */
 static struct {
     int plaintext;

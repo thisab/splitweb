@@ -1012,12 +1012,39 @@ def main():
     scripts["TB8.TXT"] = ["timeout 400", "info", "palette session identity", "palette expect index",
                           "dibcheck", "mem end", "quit"]
     # TC: start-up detection of display modes outside the intended scope (D-174), no screenshots.
-    # TC for a mode within it (at least 256 colours, 640x480 or more), TC16 for a 16-colour mode set by
-    # the operator; both log the message for the other classes without a message box.
+    # TC for a mode within it (at least 256 colours, 640x480 or more): the real classification, the
+    # messages of the other classes (display simulate, no message box), then the display-change path
+    # with a pretended mode: the "Unsupported display" indicator survives navigation and clears when
+    # the pretence ends. TC16 for a 16-colour mode set by the operator: the real classification, then
+    # drawing, scrolling and open/release cycles in that mode (memory safety and cleanup).
     tc_sim = ["display simulate 4 640 480", "display simulate 1 640 480", "display simulate 8 320 200",
               "display simulate 4 640 400", "display simulate 8 640 480"]
-    scripts["TC.TXT"] = ["info", "display expect none"] + tc_sim + ["quit"]
-    scripts["TC16.TXT"] = ["info", "display expect colours"] + tc_sim + ["quit"]
+    ind = "indicator Unsupported display"
+    scripts["TC.TXT"] = (["info", "mem start", "display expect none", "indicator none"] + tc_sim
+                         + ["display pretend 4 1024 768", "display expect colours", ind,
+                            "status fewer than 256 colours (4 bits per pixel)",
+                            "go http://scene.invalid/rects", "paint 1", ind, "go http://scene.invalid/text",
+                            "scrollby 40", ind, "display pretend 8 320 200", "display expect small", ind,
+                            "display pretend 1 640 400", "display expect both", ind,
+                            "display pretend off", "display expect none", "indicator none",
+                            "status requirements again", "go http://scene.invalid/rects", "indicator none",
+                            "mem end", "quit"])
+    # TL: window geometry for the D8.3 usability assessment (no screenshots): navigation controls,
+    # menu bar, viewport and scroll bars at the default size, scrolled to the far corner, maximized
+    # and restored; the Connection dialog measured against the work area; the minimum tracking size
+    # reported only.
+    scripts["TL.TXT"] = ["info", "mem start", "layout default", "go http://scene.invalid/tall", "layout tall",
+                         "scroll 1000000", "pan 1000000", "layout tall-corner", "scroll 0", "pan 0",
+                         "window maximize", "layout maximized", "go http://scene.invalid/page",
+                         "layout page-maximized", "settings measure", "window restore", "layout restored",
+                         "window size 320 200", "layout minimum report", "window size 640 480",
+                         "layout default-again", "mem end", "quit"]
+    scripts["TC16.TXT"] = (["info", "mem start", "display expect colours", ind] + tc_sim
+                           + ["go http://scene.invalid/rects", "paint 3", ind, "go http://scene.invalid/images",
+                              "paint 3", "go http://scene.invalid/text", "scrollby 40", "scroll 0",
+                              "go http://scene.invalid/masks", "paint 3", "scroll 640", "scroll 0", ind,
+                              "cycle 5 http://scene.invalid/images", "cycle 5 http://scene.invalid/masks",
+                              ind, "mem end", "quit"])
     # TM: coverage masks (D-117), in-memory checks only (no screenshots): each
     # visible mask against the same paint without masks, band by band, at
     # several scroll positions; the synthetic self-test; drawing time with and

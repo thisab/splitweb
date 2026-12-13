@@ -181,6 +181,7 @@ typedef struct sww_app {
     HBITMAP band, band_old;
     int band_w, band_h, bpp;
     int disp_flags;             /* ui_display_class of the display, from sww_display_check (D-174) */
+    int disp_pretend, disp_pretend_bits, disp_pretend_w, disp_pretend_h;   /* test mode only: display pretend */
     int native565;       /* 1: the band is a 5-6-5 DIB section and 16-bit BI_BITFIELDS 5-6-5 sources drew exactly (D6.1) */
     int odd565;          /* 1: the odd-column stretch workaround is needed on this driver (D6.1) */
     mp_u8 *band_bits;           /* the band's pixels if it is a DIB section (D-117) */
@@ -230,6 +231,7 @@ sw_u16 net_offered_features(int all);
 int net_apply_settings(int plaintext_on, const char *server, unsigned port, const char *home);
 
 /* settings.c */
+extern const int settings_item_ids[];
 int settings_open(void);
 void settings_fill(HWND d, int plaintext, const char *server, const char *port, const char *home);
 void settings_error(HWND d, char *out, int cap);

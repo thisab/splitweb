@@ -468,3 +468,35 @@ void caps_hello(sw_writer *w, sw_u16 vw, sw_u16 vh, sw_u8 format, const sw_u8 *p
     sw_tlv_features(w, features, (sw_u16)nf);
     sw_w_frame_end(w);
 }
+
+int caps_band_bytes(int bits)
+{
+    if (bits <= 8)
+        return 1;
+    if (bits > 1024)
+        bits = 1024;            /* no real display; keeps the products below 2^32 */
+    return (bits + 7) / 8;
+}
+
+static int clamp_dim(int v)
+{
+    return v < 1 ? 1 : v > 32767 ? 32767 : v;
+}
+
+void caps_band_size(unsigned long draw_cap, int screen_w, int screen_h, int bits, int *w, int *h)
+{
+    unsigned long bpb = (unsigned long)caps_band_bytes(bits), rows;
+    int sw = clamp_dim(screen_w), sh = clamp_dim(screen_h);
+    rows = draw_cap / ((unsigned long)sw * bpb);
+    *w = sw;
+    *h = rows > (unsigned long)sh ? sh : (int)rows;
+    if (*h < 16) {
+        unsigned long cols = draw_cap / (16UL * bpb);
+        *h = 16;
+        if (cols > 32767UL)
+            cols = 32767UL;
+        *w = (int)cols & ~7;
+        if (*w < 64)
+            *w = 64;
+    }
+}

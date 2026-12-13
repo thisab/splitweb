@@ -58,6 +58,17 @@ const char *ui_indicator(int net_plaintext)
     return net_plaintext ? "Unencrypted connection" : "";
 }
 
+void ui_indicator_text(char *out, unsigned cap, int net_plaintext, int disp_flags)
+{
+    unsigned at;
+    if (!cap)
+        return;
+    out[0] = 0;
+    at = put(out, 0, cap, ui_indicator(net_plaintext));
+    if (disp_flags)
+        put(out, at, cap, at ? ", unsupported display" : "Unsupported display");
+}
+
 /* by feature number (PROTOCOL.md 5.4; 6 is reserved) */
 static const char *const feat_name[] = {
     0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT",
@@ -133,14 +144,14 @@ void ui_display_message(char *out, unsigned cap, int flags, int bits, int width,
     if (flags & UI_DISP_FEW_COLOURS) {
         at = put(out, at, cap, " It shows fewer than 256 colours (");
         at = put_int(out, at, cap, bits);
-        at = put(out, at, cap, " bits per pixel), so pages will show wrong colours.");
+        at = put(out, at, cap, " bits per pixel), so pages may display incorrect colours.");
     }
     if (flags & UI_DISP_SMALL) {
         at = put(out, at, cap, " The screen is ");
         at = put_int(out, at, cap, width);
         at = put(out, at, cap, "x");
         at = put_int(out, at, cap, height);
-        at = put(out, at, cap, ", smaller than 640x480, so parts of the window will not fit.");
+        at = put(out, at, cap, ", smaller than 640x480, so parts of the window may not fit.");
     }
     at = put(out, at, cap, " In Control Panel, Display, Settings, choose");
     if (flags & UI_DISP_FEW_COLOURS)
