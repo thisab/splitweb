@@ -59,6 +59,11 @@ static struct {
     unsigned long rx_dec_us, rx_after_us, rx_full_slices;   /* D7: protocol decode, after_input, slices cut by the byte limit */
     LONGLONG rx_first, rx_last;
     int rx_any;
+    /* D7 E1: time in reads that found nothing; slices by source (other, FD_READ, timer, FD_WRITE, FD_CLOSE):
+       started, first read empty (a redundant or stale notification), yields; slices by end reason (rxloop.h) */
+    unsigned long rx_wb_us;
+    int rx_src;
+    unsigned long rx_src_n[5], rx_src_empty[5], rx_src_yield[5], rx_why[8];
     /* image decodes, by codec (RAW, DEFLATE, JPEG, other) */
     perf_acc dec[4];
     LONGLONG dec_t;
@@ -177,12 +182,16 @@ LONGLONG perf_rx_begin(void)
 
 void perf_rx_read(LONGLONG t, long n)
 {
+    unsigned long us;
     if (!P.on || !t)
         return;
-    P.rx_read_us += since(t);
+    us = since(t);
+    P.rx_read_us += us;
     P.rx_reads++;
-    if (n == 0)
+    if (n == 0) {
         P.rx_wb++;
+        P.rx_wb_us += us;
+    }
     else if (n > 0)
         P.rx_hist[n <= 512 ? 0 : n <= 1460 ? 1 : n <= 2920 ? 2 : n < 4096 ? 3 : 4]++;
     if (n > 0) {
@@ -204,6 +213,49 @@ void perf_rx_phase(LONGLONG t, int which)
         P.rx_full_slices++;
     else if (t)
         (which ? &P.rx_after_us : &P.rx_dec_us)[0] += since(t);
+}
+
+void perf_rx_source(int src)
+{
+    P.rx_src = src >= 0 && src < 5 ? src : 0;
+}
+
+void perf_rx_yield(void)
+{
+    if (P.on)
+        P.rx_src_yield[P.rx_src]++;
+    P.rx_src = PERF_RX_OTHER;
+}
+
+void perf_rx_end(int why, int first)
+{
+    if (P.on) {
+        P.rx_src_n[P.rx_src]++;
+        if (first == 0)
+            P.rx_src_empty[P.rx_src]++;
+        P.rx_why[why > 0 && why < 8 ? why : 0]++;
+    }
+    P.rx_src = PERF_RX_OTHER;
+}
+
+/* rxstats LABEL (test scripts) and the exit report: the D7 E1 receive counters with the busy time,
+   so a script can bracket an idle period or a transfer */
+void perf_rx_stats(const char *label)
+{
+    if (!P.on)
+        return;
+    log_line("rxstats %s: busy %lu ms %lu us, %lu messages; recv %lu (empty %lu), %lu us in recv, %lu us in empty recv, "
+             "%lu bytes; read sizes <=512/<=1460/<=2920/<4096/4096 %lu/%lu/%lu/%lu/%lu", label, P.busy_ms, P.busy_us,
+             P.msgs, P.rx_reads, P.rx_wb, P.rx_read_us, P.rx_wb_us, P.rx_bytes, P.rx_hist[0], P.rx_hist[1],
+             P.rx_hist[2], P.rx_hist[3], P.rx_hist[4]);
+    log_line("rxstats %s: slices by source other/FD_READ/timer/FD_WRITE/FD_CLOSE %lu/%lu/%lu/%lu/%lu, first read empty "
+             "%lu/%lu/%lu/%lu/%lu, yields %lu/%lu/%lu/%lu/%lu", label,
+             P.rx_src_n[0], P.rx_src_n[1], P.rx_src_n[2], P.rx_src_n[3], P.rx_src_n[4],
+             P.rx_src_empty[0], P.rx_src_empty[1], P.rx_src_empty[2], P.rx_src_empty[3], P.rx_src_empty[4],
+             P.rx_src_yield[0], P.rx_src_yield[1], P.rx_src_yield[2], P.rx_src_yield[3], P.rx_src_yield[4]);
+    log_line("rxstats %s: slice ends limit %lu, empty read %lu, short read %lu, end %lu, stopped %lu, wait room %lu, "
+             "wait decode %lu; input calls %lu, total %lu us, max %lu us", label, P.rx_why[1], P.rx_why[2], P.rx_why[3],
+             P.rx_why[4], P.rx_why[5], P.rx_why[6], P.rx_why[7], P.slice.n, P.slice.us, P.slice.max_us);
 }
 
 void perf_rx_slice(LONGLONG t)
@@ -500,6 +552,7 @@ void perf_report(const char *label)
              "decode_input %lu us, after_input %lu us, slices cut at the limit %lu",
              P.rx_wb, P.rx_hist[0], P.rx_hist[1], P.rx_hist[2], P.rx_hist[3], P.rx_hist[4],
              P.rx_dec_us, P.rx_after_us, P.rx_full_slices);
+    perf_rx_stats(label);
     for (k = 0; k < 4; k++)
         if (P.dec[k].n)
             line_acc(codec[k], &P.dec[k]);

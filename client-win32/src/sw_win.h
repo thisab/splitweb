@@ -119,6 +119,7 @@ typedef struct sww_app {
     char ini[MAX_PATH];
     char script[MAX_PATH];
     int test;
+    int rx_mode;                /* RX_CONFIRM (0, production) or RX_SHORT_STOP: test scripts only (D-165) */
 
     /* heap: every allocation, the library's included */
     HANDLE heap;
@@ -273,6 +274,7 @@ void net_transport_connected(void);
 void net_transport_readable(void);
 void net_transport_writable(void);
 void net_transport_eof(void);
+int net_peer_eof(void);
 void net_transport_closed(const char *why);
 
 /* main.c */
@@ -377,6 +379,15 @@ LONGLONG perf_rx_begin(void);
 void perf_rx_read(LONGLONG t, long n);
 void perf_rx_slice(LONGLONG t);
 void perf_rx_phase(LONGLONG t, int which);
+#define PERF_RX_OTHER   0       /* a slice started by: doc_feed, a script */
+#define PERF_RX_FDREAD  1
+#define PERF_RX_TIMER   2       /* TIMER_INPUT: a cut slice, bytes left, a yield */
+#define PERF_RX_FDWRITE 3
+#define PERF_RX_FDCLOSE 4
+void perf_rx_source(int src);
+void perf_rx_yield(void);
+void perf_rx_end(int why, int first);
+void perf_rx_stats(const char *label);
 void perf_decode_begin(const sw_image_info *info);
 void perf_decode_end(void);
 sw_u32 perf_clock_fn(void *user);

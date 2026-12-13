@@ -51,7 +51,14 @@
  *   inputprobe on|off during waits, move the pointer by one pixel inside the
  *                     viewport every 50 ms (SetCursorPos) and time how long
  *                     the WM_MOUSEMOVE it causes takes to reach the viewport
- *   pointer X Y       put the pointer at viewport point (X, Y) (SetCursorPos;
+ *   rxstats LABEL     the receive counters since "perf reset": busy time,
+ *                     recv calls (empty ones and their time), read sizes,
+ *                     slices by what started them and by how they ended
+ *   netrx confirm|short  the receive slice's read rule: confirm (the
+ *                     default and the production rule) reads until a read
+ *                     finds nothing; short also ends the slice after a read
+ *                     shorter than the buffer (D7 E1 experiment, D-165)
+ *   pointer X Y      put the pointer at viewport point (X, Y) (SetCursorPos;
  *                     follow it with "sleep" so the moves are handled)
  *   cursor hand|arrow the cursor shown must be the link cursor or the arrow
  *   hovertext TEXT    the status strip window must show TEXT (the link under
@@ -109,6 +116,7 @@
 #include <stdarg.h>
 #include "sw_win.h"
 #include "pal.h"
+#include "rxloop.h"
 
 static int screen_readable(void);
 static void palette_state(void);
@@ -170,6 +178,7 @@ static int waiting;             /* 1 events, 2 sleep */
 static unsigned long wait_target;
 static unsigned long mark;      /* net_events at the last request */
 static LONGLONG probe_last;
+static LONGLONG wait_t0;            /* the current "wait" began */
 static unsigned long gap_max, probes;
 static int input_probe, input_flip;
 static LONGLONG input_t;            /* pointer moved, its message not seen yet */
@@ -2604,6 +2613,7 @@ static void run(char *line)
         long sec = num(&p), k = num(&p);
         wait_target = mark + (unsigned long)(k > 0 ? k : 1);
         mark = wait_target;
+        wait_t0 = clock_now();
         if (G.net_events < wait_target) {
             waiting = 1;
             SetTimer(G.frame, TIMER_WAIT, (UINT)(sec > 0 ? sec : 30) * 1000U, NULL);
@@ -2774,6 +2784,20 @@ static void run(char *line)
         char *w = word(&p);
         input_probe = w && !lstrcmpA(w, "on");
         input_t = 0;
+    } else if (!lstrcmpA(cmd, "rxstats")) {
+        /* rxstats LABEL: the D7 E1 receive counters and the busy time so far */
+        perf_rx_stats(p);
+    } else if (!lstrcmpA(cmd, "netrx")) {
+        /* netrx confirm | short: the receive slice's read rule (D7 E1 experiment; confirm is the
+           accepted loop and the default) */
+        if (!lstrcmpA(p, "confirm"))
+            G.rx_mode = RX_CONFIRM;
+        else if (!lstrcmpA(p, "short"))
+            G.rx_mode = RX_SHORT_STOP;
+        else
+            fail("netrx: expected confirm or short");
+        log_line("netrx: %s", G.rx_mode == RX_SHORT_STOP ? "short (a short read ends the slice)"
+                 : "confirm (read until a read finds nothing)");
     } else if (!lstrcmpA(cmd, "netstats")) {
         log_line("netstats: sent %lu, received %lu bytes; %lu input calls, %lu yields to user input, longest input call %lu us; message-loop gap at most %lu us over %lu probes",
                  G.net_sent, G.net_recv, G.net_calls, G.net_yields, G.net_max_us, gap_max, probes);
@@ -2838,8 +2862,10 @@ void test_input_seen(void)
 /* A network event happened: a "wait" may be over. */
 void script_kick(void)
 {
-    if (waiting == 1 && G.net_events >= wait_target)
+    if (waiting == 1 && G.net_events >= wait_target) {
+        log_line("wait: network events %lu after %lu us", G.net_events, clock_us(wait_t0));
         wait_done();
+    }
 }
 
 void script_timer(UINT id)

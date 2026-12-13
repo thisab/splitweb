@@ -7,6 +7,7 @@
  * sent). */
 #include <string.h>
 #include "sw_win.h"
+#include "rxloop.h"
 
 /* --------------------------------------------------------------- memory */
 
@@ -898,53 +899,88 @@ void doc_feed(int whole_document)
  * the queue (a timer resumes it after that input, which posted socket
  * events would otherwise overtake), or while the output buffer lacks room
  * for the answers that decoding may cause (FD_WRITE resumes it). */
+static int rx_alive(void *u)
+{
+    (void)u;
+    return G.feeding && G.net_state != NET_IDLE;
+}
+
+static int rx_room(void *u)
+{
+    (void)u;
+    return net_out_free() >= NET_OUT_RESERVE && doc_reports_flush();
+}
+
+static int rx_buffered(void *u)
+{
+    (void)u;
+    return in_pos < in_len;
+}
+
+static long rx_read(void *u)
+{
+    LONGLONG rt = perf_rx_begin();
+    long n = G.tr->read(inbuf, (long)sizeof(inbuf));
+    (void)u;
+    perf_rx_read(rt, n);
+    if (n > 0) {
+        in_len = (DWORD)n;
+        in_pos = 0;
+        G.net_recv += (unsigned long)n;
+    }
+    return n;
+}
+
+static int rx_decode(void *u)
+{
+    LONGLONG pt = perf_rx_begin();
+    int more = decode_input();
+    (void)u;
+    perf_rx_phase(pt, 0);
+    return more;
+}
+
+static int rx_eof(void *u)
+{
+    (void)u;
+    return net_peer_eof();
+}
+
+static const rx_ops rx = { 0, rx_alive, rx_room, rx_buffered, rx_read, rx_decode, rx_eof };
+
 void doc_net_input(void)
 {
     static int yielded;
-    unsigned long done = 0;
+    unsigned long done;
     LONGLONG t0;
     unsigned long us;
-    if (!G.net || !G.feeding || !G.s || G.net_state == NET_IDLE)
+    rx_stats st;
+    int why;
+    if (!G.net || !G.feeding || !G.s || G.net_state == NET_IDLE) {
+        perf_rx_source(PERF_RX_OTHER);
         return;
+    }
     /* at most one yield in a row: input that keeps arriving (the mouse
        moving) cannot stop the reading */
     if (!yielded && (GetQueueStatus(QS_INPUT) >> 16)) {
         yielded = 1;
         G.net_yields++;
+        perf_rx_yield();
         SetTimer(G.frame, TIMER_INPUT, 1, NULL);
         return;
     }
     yielded = 0;
     t0 = clock_now();
     G.net_calls++;
-    while (done < NET_SLICE_BYTES && G.feeding && G.net_state != NET_IDLE) {
-        if (net_out_free() < NET_OUT_RESERVE || !doc_reports_flush())
-            break;              /* FD_WRITE resumes */
-        if (in_pos >= in_len) {
-            LONGLONG rt = perf_rx_begin();
-            long n = G.tr->read(inbuf, (long)sizeof(inbuf));
-            perf_rx_read(rt, n);
-            if (n == 0)
-                break;              /* FD_READ comes with more */
-            if (n < 0) {
-                net_close("the server closed the connection");
-                break;
-            }
-            in_len = (DWORD)n;
-            in_pos = 0;
-            G.net_recv += (unsigned long)n;
-            done += (unsigned long)n;
-        }
-        {
-            LONGLONG pt = perf_rx_begin();
-            int more = decode_input();
-            perf_rx_phase(pt, 0);
-            if (more != 1)
-                break;
-        }
-    }
-    if (done >= NET_SLICE_BYTES)
+    /* FD_WRITE resumes a wait for room; FD_READ brings more after an empty
+       (or, in the short mode, a short) read; the timer below continues the rest */
+    why = rx_slice(&rx, (long)sizeof(inbuf), NET_SLICE_BYTES, G.rx_mode, &st);
+    done = st.bytes;
+    if (why == RX_END)
+        net_close("the server closed the connection");
+    if (why == RX_LIMIT)
         perf_rx_phase(0, 2);
+    perf_rx_end(why, st.first);
     {
         LONGLONG at = perf_rx_begin();
         after_input();

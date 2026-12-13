@@ -807,6 +807,7 @@ void net_transport_connected(void)
 void net_transport_readable(void)
 {
     t_recv = GetTickCount();
+    perf_rx_source(PERF_RX_FDREAD);
     doc_net_input();
 }
 
@@ -815,8 +816,10 @@ void net_transport_writable(void)
     flush();
     dl_flush();         /* download messages that waited for room */
     /* input waits while the output buffer is nearly full */
-    if (G.net_state != NET_IDLE && net_out_free() >= NET_OUT_RESERVE)
+    if (G.net_state != NET_IDLE && net_out_free() >= NET_OUT_RESERVE) {
+        perf_rx_source(PERF_RX_FDWRITE);
         doc_net_input();
+    }
 }
 
 /* The peer closed its side: reading continues until recv reports the end
@@ -825,7 +828,13 @@ void net_transport_eof(void)
 {
     peer_eof = 1;
     t_eof = GetTickCount();
+    perf_rx_source(PERF_RX_FDCLOSE);
     doc_net_input();
+}
+
+int net_peer_eof(void)
+{
+    return peer_eof;
 }
 
 void net_transport_closed(const char *why)

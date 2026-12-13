@@ -515,6 +515,7 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             net_tick();
         } else if (w == TIMER_INPUT) {
             KillTimer(h, TIMER_INPUT);
+            perf_rx_source(PERF_RX_TIMER);
             doc_net_input();
         } else if (w == TIMER_DIALOG) {
             test_dialog_timer();
