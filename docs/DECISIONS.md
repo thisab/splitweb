@@ -6868,3 +6868,30 @@ in control.
 driver must offer one. The 640x480 threshold is the D-168 minimum. If D8.3's usability runs set a higher minimum
 resolution, that resolution becomes the threshold through a later decision. Windows 95, other drivers and multiple
 monitors (Windows 98: the primary display is classified) are unverified.
+
+**Review clarifications (2026-12-13, accepted with D-174).**
+- **Still unsupported.** A detected mode stays explicitly unsupported (D-168, D-169) while the client keeps running. The
+  warning makes no claim that the mode works.
+- **Wording.** The message says pages *may* display incorrect colours and parts of the window *may* not fit. It does
+  not say this will happen.
+- **Persistent indication.** The permanent indicator beside the status strip shows "Unsupported display" for as long
+  as the mode is outside the scope. With the plaintext transport it shows "Unencrypted connection, unsupported
+  display". Navigation and link texts change only the status strip, so they cannot hide the indicator.
+- **Return to a supported mode.** A display change into the scope clears the indicator. The status strip then says
+  the mode meets the requirements again, and the change is logged.
+- **Memory safety and cleanup [code, host].**
+  - Below 8 bits the mask format probe finds no direct-colour layout. The band is then a compatible bitmap with no
+    pixel pointer, and every direct band access is guarded by that pointer. No mask renderer is offered.
+  - Release follows the same path as at every other depth (`draw_free`).
+  - One defect was found and corrected: the band sizing divided by zero when a driver reported 0 bits per pixel and
+    the 16-row floor applied. Band sizing moved to portable code (`caps_band_size`), which charges at least one byte
+    per pixel. Below 8 bits that is more than the bitmap holds, so the charge is never too small.
+  - The host tests cover depths -1 to 5000, screens 0x0 to 40000x40000 and caps 0 to 4 MiB. With the old rule they
+    crash on a division by zero.
+  - On hardware, `TC16.TXT` draws, scrolls and cycles fixtures in a 16-colour mode and checks heap and GDI at exit.
+    It runs only where the driver offers such a mode.
+- **Test hooks.** `display pretend BITS W H | off` runs the display-change path for a pretended mode without
+  changing the display, so the indicator, its survival across navigation and its clearing are tested in any
+  supported mode (`TC.TXT`). `layout`, `window` and `settings measure` record window geometry for the 640x480
+  usability assessment (`TL.TXT`). These hooks add no import outside the reviewed Windows 95 list.
+

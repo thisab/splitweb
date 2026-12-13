@@ -1040,10 +1040,10 @@ def main():
                          "window size 320 200", "layout minimum report", "window size 640 480",
                          "layout default-again", "mem end", "quit"]
     scripts["TC16.TXT"] = (["info", "mem start", "display expect colours", ind] + tc_sim
-                           + ["go http://scene.invalid/rects", "paint 3", ind, "go http://scene.invalid/images",
+                           + ["go http://scene.invalid/rects", "paint 3", ind, "go http://scene.invalid/images-pal8",
                               "paint 3", "go http://scene.invalid/text", "scrollby 40", "scroll 0",
                               "go http://scene.invalid/masks", "paint 3", "scroll 640", "scroll 0", ind,
-                              "cycle 5 http://scene.invalid/images", "cycle 5 http://scene.invalid/masks",
+                              "cycle 5 http://scene.invalid/images-pal8", "cycle 5 http://scene.invalid/masks",
                               ind, "mem end", "quit"])
     # TM: coverage masks (D-117), in-memory checks only (no screenshots): each
     # visible mask against the same paint without masks, band by band, at

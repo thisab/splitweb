@@ -999,7 +999,8 @@ lookup keeps its slot until its own result, and blocks new lookups meanwhile); t
 event loss and follows documented retrieval order (D-173), which supersedes one E1 model statement but no production
 policy. D8.2 accepted and closed.
 **D8.3 display compatibility (in progress).** Start-up detection of a display with fewer than 256 colours or smaller
-than 640x480 (D-174): a warning, never a refusal; host-tested (`test_uitext`), device scripts `TC.TXT` and `TC16.TXT`.
+than 640x480 (D-174, accepted with clarifications): a warning and a persistent "Unsupported display" indicator, never
+a refusal, the mode still unsupported; host-tested; device scripts `TC.TXT`, `TC16.TXT` and `TL.TXT` (geometry).
 The physical runs at 800x600 and 640x480 (8 and 16 bpp) and in a 16-colour mode wait for the operator's display modes
 (`docs/d/D8-VALIDATION.md` §7).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses

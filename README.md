@@ -231,7 +231,8 @@ correctly (D-168; classes as refined by D-169).
 
 Unsupported configurations are outside the testing and compatibility scope. The client detects a display with fewer
 than 256 colours or smaller than 640x480 at start-up and warns about it, saying what to change in Control Panel,
-Display; it does not refuse to run (D-174).
+Display. It keeps running and shows "Unsupported display" beside the status strip until a supported mode returns, but
+such a mode remains unsupported (D-174).
 
 **Decoder benchmark (accepted).** One Pentium MMX 233 (64 MB, Windows 98), 192 cases, all
 outputs identical to the host reference, no allocator errors

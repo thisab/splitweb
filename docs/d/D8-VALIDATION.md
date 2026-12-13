@@ -5,8 +5,8 @@ recovery on the combined evidence (§4.4, with its limits). D8.2 executed (§5):
 reuse reproduced in the host model and on the P233 and corrected (D-171); 50 of 50 P233 reuse cycles without a
 spurious close; retirement marker adopted at review; final edge-case checks and the transport-model correction done
 (§5.6, §5.7, D-173); D8.2 accepted and closed. D8.7 human exploratory validation added (D-172, §6); final checks
-become D8.8. D8.3 in progress (§7): start-up detection of unsupported display modes decided and host-tested (D-174);
-the physical runs wait for the operator's display modes.**
+become D8.8. D8.3 in progress (§7): start-up detection of unsupported display modes accepted with clarifications and
+host-tested (D-174); the physical matrix runs one operator-set mode at a time.**
 Baseline `55717c1` (D7 accepted and closed); decisions through D-174.
 D8.4 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
@@ -530,46 +530,82 @@ satisfactory, and they are not counted as evidence for G10.
 
 ## 7. D8.3 display compatibility (begun 2026-12-13)
 
-### 7.1 Start-up detection of unsupported modes (D-174) [code, host]
+### 7.1 Start-up detection of unsupported modes (D-174, with the review clarifications) [code, host]
 
 - **Classification.** Fewer than 256 colours: `BITSPIXEL` x `PLANES` < 8, the value the band, palette and mask formats
   already follow. Smaller than 640x480: `SM_CXSCREEN` < 640 or `SM_CYSCREEN` < 480. The check runs at start-up and
-  after every `WM_DISPLAYCHANGE`; it adds no import and only GDI and USER calls present in Windows 95.
-- **Report, not refusal.** At start-up, a warning message box (none in test mode); after a display change, the status
-  strip; always a log line. The client keeps running: below 8 bits it negotiates PAL8, without a palette or masks,
-  and GDI maps colours to the driver's (untested on hardware).
+  after every `WM_DISPLAYCHANGE`. It uses only imports on the reviewed Windows 95 list.
+- **Reported, not refused, still unsupported.**
+  - At start-up: a warning message box, except in test mode.
+  - After a display change: the status strip.
+  - Always: a log line.
+  - The permanent indicator beside the status strip shows "Unsupported display" until the mode returns to the scope.
+    Navigation does not replace it, and a return clears it with a status message.
+  - The client keeps running. Below 8 bits it negotiates PAL8 without a palette or masks, and GDI maps colours to the
+    driver's.
 - **Message** (for a 16-colour mode): "This display mode is not supported. It shows fewer than 256 colours (4 bits
-  per pixel), so pages will show wrong colours. In Control Panel, Display, Settings, choose 256 colours or more."
-  A screen smaller than 640x480 gets the screen size and "parts of the window will not fit"; both conditions give
-  both reasons.
+  per pixel), so pages may display incorrect colours. In Control Panel, Display, Settings, choose 256 colours or
+  more." A screen smaller than 640x480 gets its size and "parts of the window may not fit". Both conditions give both
+  reasons.
 - **Not used.** `NUMCOLORS` reports 20 on a 256-colour palette display, and `SIZEPALETTE` describes the palette, not
   the depth.
-- **Host evidence.** `test_uitext`, 105 checks, 0 failures: the class at 1, 4, 7, 8, 15, 16, 24 and 32 bits and at
-  640x480, 800x600, 1024x768, 639x480, 640x479, 640x400 and 320x200, values a driver might report (0, negative),
-  every message exactly, the longest message within its buffer, truncation, and 1- and 0-byte buffers. Negative
-  controls: thresholds moved (`bits < 4`, `width <= 640`) and an unguarded 0-byte buffer give 6, 12 and 1 failures.
-  `make check` passes for `turbo-mmx`, `turbo` and `ijg` (instruction and import checks RESULT ok, rxloop 12,524/0);
-  peak RSS of each check 395-423 MB, inside a 2 GiB memory scope.
-- **Device scripts.** `TC.TXT` (a mode within the scope: `display expect none`) and `TC16.TXT` (a 16-colour mode:
-  `display expect colours`). Both log the message for 4 bits, 1 bit, 320x200, 4 bits at 640x400 and a mode within the
-  scope through `display simulate`, without a message box.
+- **Memory safety below 8 bits.**
+  - The band is a compatible bitmap with no pixel pointer, every direct band access is guarded, and release follows
+    the usual path.
+  - Band sizing moved to `caps_band_size`, which charges at least one byte per pixel. This corrects a division by zero
+    when a driver reports 0 bits per pixel.
+- **Host evidence.**
 
-### 7.2 Physical runs (pending: operator display modes)
+  | Test | Checks | Coverage | Negative controls |
+  |---|---|---|---|
+  | `test_uitext` | 113 checks, 0 failures | the class at 1, 4, 7, 8, 15, 16, 24 and 32 bits and at 640x480, 800x600, 1024x768, 639x480, 640x479, 640x400 and 320x200; values a driver might report (0, negative); every message exactly; the indicator text in each state; the longest texts; truncation; 1- and 0-byte buffers | thresholds moved and an unguarded 0-byte buffer give 6, 12 and 1 failures |
+  | `test_caps` (band) | 285 checks, 0 failures | band sizing at depths -1 to 5000, screens 0x0 to 40000x40000 and caps 0 to 4 MiB: bounded, within the cap or the 64x16 floor | the old rule aborts on a division by zero |
 
-Each mode is set by the operator; the agent never changes it. Per mode, from the same client build: `TC`, `TR` and
-`TM` (RESULT ok, 0 errors), then a network session with the D-007 reference pages, checked for a usable address bar,
-scrolling and no layout overlap.
+  `make check` passes for `turbo-mmx`, `turbo` and `ijg`: RESULT ok, rxloop 12,524/0, USER32 80 functions. Peak RSS
+  of each check was 395-423 MB, inside a 2 GiB memory scope.
+- **Device scripts.**
+  - `TC.TXT`, for a mode within the scope:
+    - the real classification;
+    - the messages of the other classes;
+    - then pretended modes through the display-change path. The indicator must survive two navigations and a
+      scroll, and clear when the pretence ends.
+  - `TC16.TXT`, for a 16-colour mode: the real classification and indicator, then drawing, scrolling and 10
+    open/release cycles in that mode, with heap and GDI checked at exit.
+  - `TL.TXT`, for window geometry. It logs every control's rectangle, the menu bar's lines, the viewport and both
+    scroll bars at four points:
+    - the default size;
+    - a tall document scrolled to its far corner;
+    - maximized;
+    - restored.
 
-| Mode | TC | TR | TM | Reference pages |
-|---|---|---|---|---|
-| 800x600, 8 bpp | pending | pending | pending | pending |
-| 800x600, 16 bpp | pending | pending | pending | pending |
-| 640x480, 8 bpp | pending | pending | pending | pending |
-| 640x480, 16 bpp | pending | pending | pending | pending |
-| a 16-colour mode, if the driver offers one | `TC16` pending | not run | not run | not run |
+    It also measures the Connection dialog against the work area and reports the minimum tracking size (320x200).
+    A control outside the frame, an overlap or a wrapped menu bar fails the script.
+
+### 7.2 Physical runs (each mode set by the operator; the agent never changes it)
+
+Per mode, from the same client build: `TC`, `TL`, `TR` and `TM` (RESULT ok, 0 errors), then a network session with
+the D-007 reference pages.
+
+| Mode | TC | TL | TR | TM | Reference pages |
+|---|---|---|---|---|---|
+| 800x600, 8 bpp | pending | pending | pending | pending | pending |
+| 800x600, 16 bpp | pending | pending | pending | pending | pending |
+| 640x480, 8 bpp | pending | pending | pending | pending | pending |
+| 640x480, 16 bpp | pending | pending | pending | pending | pending |
+| a 16-colour mode, if the driver offers one | `TC16` pending | not run | not run | not run | not run |
+
+**640x480 usability assessment.** Automated rendering checks alone do not establish usability. At 640x480 each point
+below is assessed from `TL` geometry and recorded with its evidence:
+- **Navigation controls:** button and address-bar sizes, the address bar's usable width, no overlap.
+- **Menu accessibility:** the menu bar on one line; keyboard access (Alt+S, Alt+H) by the operator.
+- **Settings dialog:** its frame within the work area; every identified control inside it.
+- **Usable viewport:** its size at the default window, maximized and restored.
+- **Scroll bars:** shown when the document exceeds the viewport; the range matches the document; the far corner is
+  reachable.
+- **Window resizing and maximizing:** layout at each size; what the minimum tracking size leaves.
+
+What geometry cannot show is a visual check for the operator: the start-up message box outside test mode, and the
+look of the window at 640x480. An unattended run would block on the message box.
 
 The scripts ask for a 640x400 viewport. At 640x480 the frame cannot hold it, and the client logs "the screen cannot
-hold the requested viewport": the checks then run at the smaller viewport, which is part of what 640x480 tests. The
-start-up message box itself (outside test mode) is a visual check for the operator; an unattended run would block on
-it.
-
+hold the requested viewport". The checks then run at the smaller viewport, which is part of what 640x480 tests.

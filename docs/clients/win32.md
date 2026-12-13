@@ -193,8 +193,9 @@ Display modes (D-168; support classes in the README, "Display requirements"): th
 (5-6-5 DIB-section band) and 24 bpp (24-bit BGR DIB-section band). 15 and 32 bpp are untested. The Windows Standard VGA
 driver in 16-colour mode and resolutions below 640x480 are unsupported. The client detects both at start-up and after
 every display change (D-174): `GetDeviceCaps` `BITSPIXEL` x `PLANES` below 8, or `SM_CXSCREEN`/`SM_CYSCREEN` below
-640x480. It warns with a message box at start-up (the status strip after a display change, the log always) and keeps
-running; it never refuses a mode.
+640x480. It warns with a message box at start-up (the status strip after a display change, the log always). While the
+mode lasts, the permanent indicator beside the status strip shows "Unsupported display"; a return to a supported mode
+clears it. The client keeps running and never refuses a mode, but such a mode stays unsupported.
 
 ### Choice of 16-bit format: RGB555 with `BI_RGB`
 
