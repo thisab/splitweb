@@ -6547,3 +6547,79 @@ untested and unsupported configurations keeps release notes from claiming untest
 
 **Limits.** One test machine and driver; the classes change only through physical validation or a new decision.
 
+
+## D-169 · 2026-12-13 · D7 closure: consolidated review, TR palette expectation, measurement validity, four display classes
+
+**Decision.** D7 is recommended for closure with every accepted outcome and production default unchanged: the D7.1
+controller (D-158), E2 and 1a (D-163, D-164), the existing receive loop (D-165), the E3 codec thresholds, the
+8-bit-only libjpeg-turbo link (D-166), the E6 RAW ownership and accounting, and E5 software stretching (D-167).
+The consolidated review (`docs/d/D7-CLOSURE.md`) found no defect in production code. Four points are settled:
+- **TR palette expectation.** The scene script `TR.TXT` checks `palette expect display` instead of
+  `palette expect off`. The new keyword requires no palette on a direct-colour display and an active palette on a
+  palette display. Neither display class skips the check.
+- **Replay streams built for another palette.** The 8 bpp E5 replays used PAL8 DEFLATE streams quantized for the
+  stand-in palette. Their timings, path selection and decoded CRCs stay valid, because the client draws them with the
+  production index table and the work does not depend on the colour an index shows. Their colours are not valid
+  visual evidence, and no 8 bpp format-selection conclusion rests on them. No measurement is withdrawn or repeated.
+- **Software-stretch workspace and the budget.** The 11,264-byte workspace is allocated after V is read and released
+  at session end, so it falls within the 256 KiB slack of the fixed term O (IMAGES.md 4.5). A, R and the hard
+  invariants are unchanged; no accounting change follows.
+- **Display classes** (refining D-168's wording, not its scope):
+  - *intended:* a functional driver with at least 256 colours (8, 15, 16, 24 or 32 bpp) and the GDI operations the
+    renderer uses, at 640x480 or more (minimum to be set in D8);
+  - *physically validated:* 1024x768 at 8, 16 (5-6-5) and 24 bpp on the Pentium MMX 233, Windows 98 Lite and its
+    driver;
+  - *untested:* the rest of the intended scope (15 and 32 bpp, other drivers and cards, other resolutions,
+    Windows 95 and ME, 486-class processors);
+  - *explicitly unsupported:* the Standard VGA 16-colour driver, any display below 256 colours, resolutions below
+    640x480.
+
+  Release notes claim only validated configurations as validated.
+
+**Alternatives.**
+- **Remove `palette expect off` from TR, or skip it at 8 bpp.** Not chosen: that drops a valid direct-colour
+  assertion, and a skip records nothing at 8 bpp.
+- **Restrict TR to direct-colour displays.** Not chosen: TR's compares, navigation and cycles are useful at 8 bpp
+  and pass there.
+- **Repeat the 8 bpp replays with streams quantized for the halftone palette.** Not needed for any accepted
+  conclusion. It becomes worthwhile only for visual references (checkpoint F) or for 8 bpp format-selection work.
+- **Charge the workspace to the image budget, or report its failures to the controller.** Not chosen: 11 KiB is
+  below the controller's resolution, the budget's slack covers it, and D-167 keeps it outside both.
+
+**Rationale.** [host; P233 1024x768 8 bpp] Client `make check` and instruction checks pass for `turbo-mmx`, `turbo`
+and `ijg` (54/54 reviewed sites; 11/11, 11/11 and 10/10 jump tables; imports unchanged). The library suite passes
+with and without sanitizers (265,456/0), as do the 81 vectors and the differential check (12,864 x 2, 0
+mismatches). `make release` passes for the three configurations from a clean revision. REUSE is clean, and ScanCode
+of the E5 sources finds nothing. On the device, TR with the new expectation gives RESULT ok with 0 errors and 0
+skipped checks, and its other lines match the earlier 8 bpp run. An independent read of the E5 diff found no
+confirmed defect.
+
+**Limits.** One machine, one driver, Windows 98 Lite only. The test change adds 4,096 bytes of image (test-command
+text; commit at start 904 → 908 KiB in the fixture harness). The 8 bpp `wshot` capture remains unfaithful
+(checkpoint F prerequisite). D8 stages and acceptance criteria are listed in `docs/d/D7-CLOSURE.md` §8.
+
+## D-170 · 2026-12-13 · Checkpoint F direction: adaptive image quality and hardware calibration (post-release)
+
+**Decision.** After release, a checkpoint F may add selectable image quality with hardware calibration in this
+direction:
+- `classic` (the current behaviour) is the initial and default setting;
+- `medium`, `high` and `auto` are future options;
+- the quality preference is independent of installed RAM, and memory remains managed automatically by the existing
+  budget and controller;
+- `auto` relies on a short, transparent, persistent local performance calibration;
+- quality policy, the measured performance profile and the memory controller remain separate components.
+
+Nothing of F is designed, scheduled or implemented, and no protocol extension, quality profile or calibration
+experiment is begun before release. Prerequisite: a faithful 8 bpp capture (`shot`/`wshot` reads the band through
+the screen DC's default palette).
+
+**Alternatives.**
+- **Tie quality to installed RAM.** Not chosen: it would mix a user preference with the memory controller's job.
+- **Start F before release.** Not chosen: the release gates come first (D8, checkpoint E).
+
+**Rationale.** D7's visual reference (local only; third-party photographs, not committed) shows the separate
+contributions of resolution reduction, JPEG and 5-bit quantization for one photograph. It is preliminary reference
+material, not a characterization of the dominant source of degradation. Fixing the direction now keeps D8 and E from
+adding quality settings ad hoc.
+
+**Limits.** A direction, not a design; any F work needs its own investigation and decisions.

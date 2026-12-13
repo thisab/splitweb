@@ -7,7 +7,8 @@ E1 (confirmatory `recv`) measured: the existing receive loop is retained (2026-1
 E4 (8-bit-only libjpeg-turbo link) validated, then adopted in `turbo` and `turbo-mmx` (2026-12-13, D-166), accepted;
 E6 (RAW and mixed-codec workloads) evaluated on the host: no defect, current implementation retained (2026-12-13, section 5);
 E5 (software stretching for RGB555 and PAL8 on 16 and 24 bpp bands) implemented and validated at 24, 16 and 8 bpp,
-adopted (2026-12-13, D-167, section 7.10), awaiting the consolidated D7 review.**
+adopted (2026-12-13, D-167, section 7.10). Consolidated D7 review complete (2026-12-13, `docs/d/D7-CLOSURE.md`, D-169):
+no blocking defect; D7 recommended for closure, awaiting acceptance.**
 Production code changes: receive-path instrumentation (`perf` counters; no effect unless `perf` is on) and the
 E2 on-demand diagnostic workspace and the 1a follow-up (section 6), which touch no production path except that the
 log buffer of `-l` is committed when the log opens; the E4 8-bit-only libjpeg-turbo link (section 6.1); for E1, the receive slice moved unchanged into a portable
@@ -1232,9 +1233,9 @@ The pixel-centre and GDI (left-edge) conventions are equal in PSNR at every rati
 faithful capture: the readback converts the band through the screen DC's default palette. That is a capture-tool limit,
 and it is listed for checkpoint F. No quality or resizing policy follows from these figures.
 
-**Harness notes.** The high-colour TR scene script asserts `palette expect off` and fails by design on a palette display
-(TP/TB8 are the 8 bpp scripts). The recorded PAL8 deflate streams are quantized for the high-colour session palette,
-so replayed at 8 bpp they time correctly but show wrong colours. RGB888 cannot be exercised physically, because
+**Harness notes.** The TR scene script asserted `palette expect off`, a direct-colour precondition that fails on a palette
+display; since `6ee7c29` it checks `palette expect display` and passes at 8 bpp (D-169; TP/TB8 remain the 8 bpp palette scripts). The recorded PAL8 deflate streams are quantized for the high-colour session palette,
+so replayed at 8 bpp they time correctly but show wrong colours (validity analysis: `docs/d/D7-CLOSURE.md` §4.2). RGB888 cannot be exercised physically, because
 the client never offers it; its exclusion is host-tested.
 
 **Assessment.** Every acceptance criterion of §7.8 holds: correctness on both depths and both sources, deterministic
@@ -1256,7 +1257,7 @@ can be reused there.
 | 2 | E1 skip confirmatory `recv` (B) / with a recovery probe (C) | **accepted: existing loop retained** (D-165, `c9c399b`, `e6416f2`) | measured 11.6 ms per 259 KB (≈3 % of load handler time), no end-to-end gain | review; repeat with `netrx short` on 486/Win95 in D8 if wanted |
 | 3 | E4 drop 12/16-bit and lossless objects | **accepted, adopted** in `turbo`/`turbo-mmx` (D-166, §6.1) | -110,592 B file and image; -108 KiB `VirtualQuery` commit; physical not shown | revalidate `sw_jprec.c` on any libjpeg-turbo update (`PROVENANCE`) |
 | 4 | Separate production and diagnostic builds | feasibility measured (F1, F2); single executable kept (accepted) | after 1a mainly file size (F2 -72 KB file) and about 50 KB of code that never runs | revisit at release packaging (E) only if distribution size or measured cost justifies it |
-| 5 | Software stretch (E5) | **implemented and adopted** (D-167, `a114345`, `224f87a`; §7.10), awaiting consolidated D7 review | cached repaint 1.60-2.23x (16 bpp), 1.51-1.81x (24 bpp) on RGB555 and PAL8-on-high-colour stretches; image draw 2.4-4.2x [hw] | consolidated D7 review |
+| 5 | Software stretch (E5) | **implemented and adopted** (D-167, `a114345`, `224f87a`; §7.10); consolidated review passed (D-169) | cached repaint 1.60-2.23x (16 bpp), 1.51-1.81x (24 bpp) on RGB555 and PAL8-on-high-colour stretches; image draw 2.4-4.2x [hw] | D8: 486, Windows 95, other drivers |
 | 6 | E3 codec thresholds | **closed: keep `k=2`/PAL8 `k=4`** | none | none |
 | 7 | Cache-aware fit | deferred to D8 | none shown (522 simulated visits, host only, 7 pages) | D8 re-check |
 | 8 | E6 RAW mixes | **closed: no change** (section 5; host planner and client-store evidence) | none | none |
@@ -1266,6 +1267,8 @@ release packaging, if distribution size calls for it. Rejected for now: larger r
 cache-aware fit, any memory-controller change.
 
 ## 10. Preserved D8 requirements
+
+Consolidated, prioritised and given acceptance criteria in `docs/d/D7-CLOSURE.md` §8 (the list below is the record).
 
 Real 16/32 MiB, Windows 95, scalar processors, other drivers, 15/32 bpp, long sessions, many large
 images, server concurrency, the rejected-candidate gallery, SSIM full-size copies. Nothing here

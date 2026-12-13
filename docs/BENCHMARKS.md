@@ -3065,3 +3065,32 @@ production automatic defaults, which keep native RGB565 on GDI and request avail
 0 otherwise. Plus a transient 72-byte block for the start-up check. Code +2,409 B; file 454,144 to 463,360 B; image
 +8,192 B. First paint: no claim, the spread is larger than the difference. Not a 486, Windows 95, 15/32 bpp or low-memory
 result.
+
+## D7 consolidated review (2026-12-13, D-169)
+
+Report: `docs/d/D7-CLOSURE.md`. No new performance measurement; the D7 conclusions above are retained as scoped
+there (isolated repaint and draw operations, not whole-page load time; explicit server modes are not the automatic
+defaults; forced-scalar P233 code is not a 486 result; commit counts are `VirtualQuery` on Windows 98, not physical
+residency).
+
+**TR at 8 bpp with the corrected palette expectation** (`6ee7c29`, `[hw]` P233 1024x768x8, one job): RESULT ok,
+0 errors, 0 skipped; heap and GDI 0 at exit; every compare, status, cycle and expect line equal to the E5 8 bpp run.
+The image budget A differs (17,158,400 vs 16,603,392 B) because it follows available memory at session start.
+
+**8 bpp replays built for another palette** (`out-pal8_e5F8`, pages 12 and 14): timings, path selection and decoded
+CRCs stay valid (index-table GDI path, same bytes and pixel counts); colours of DEFLATE images are not valid visual
+evidence. Nothing is withdrawn.
+
+**Executable (`turbo-mmx`, exact)**
+
+| Stage | File, B | SizeOfImage, B |
+|---|---:|---:|
+| before D7 | - | 1,159,168 |
+| E2 | - | 901,120 |
+| 1a, E1 | 564,736 | 741,376 |
+| E4 | 454,144 | 630,784 |
+| E5 (`224f87a`) | 463,360 | 638,976 |
+| `6ee7c29` (test-command text) | 463,872 | 643,072 |
+
+Fixture-harness commit at start (`TR`, `VirtualQuery`, `[hw]`): 904 KiB (`224f87a`, 8/16/24 bpp), 908 KiB (`6ee7c29`,
+8 bpp). `turbo` 510,464 / 684,032 B and `ijg` 425,984 / 602,112 B (file / image) at `6ee7c29`.

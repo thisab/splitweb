@@ -957,17 +957,26 @@ server-performance and concurrency case. Next: the rest of D7, then D8.
 RAW/DEFLATE/JPEG mixes over the 16/32/64 MiB profiles and RGB555/RGB565/PAL8 found no accounting or ownership
 defect; the only refusals were `max_images` exhaustion. No RAW policy change; one permanent client-store test added.
 **E5 (software stretch into transient strips) implemented and P233-validated at 24, 16 and 8 bpp (2026-12-13, D-167,
-`docs/d/D7-INVESTIGATION.md` §7.10; awaiting the consolidated D7 review):** stretched RGB555 images, and PAL8 images
+`docs/d/D7-INVESTIGATION.md` §7.10; consolidated review passed, D-169):** stretched RGB555 images, and PAL8 images
 on 16 and 24 bpp bands, are built in software a few rows at a time with a clip-independent pixel-centre mapping and
 drawn 1:1. Cached repaint is 1.60-2.23x faster at 16 bpp and 1.51-1.81x at 24 bpp; the image draw itself is 2.4-4.2x
 faster. Native RGB565, 8 bpp PAL8, 1:1 draws, RGB888 and masks keep the GDI path, with no regression measured. The
 workspace is 11,264 bytes, allocated at first use and released per session; on allocation failure GDI draws the whole
 session. The E2 8 bpp `dibcheck` regression passed in the same session. No protocol, store, codec-threshold or
 server-default change.
-**D8 validation plan additions (from E5 and the display requirements, D-168):**
+**D7 consolidated review (2026-12-13, `docs/d/D7-CLOSURE.md`, D-169; D7 recommended for closure, awaiting
+acceptance):** no defect in production code; production defaults unchanged. The TR scene script's palette check now
+follows the display class and passes at 8 bpp (`6ee7c29`). The 8 bpp replays built for another palette keep valid
+timings and path selection but not colours; no measurement is withdrawn. The 11,264-byte stretch workspace lies
+within the budget's fixed overhead term, so the negotiated limits are unchanged. All three client configurations, the
+library suites, the vectors, the release-package checks, REUSE and a scoped ScanCode pass. **The prioritised D8 plan,
+with gates M1-M7, coverage items C1-C6, acceptance criteria and the hardware the operator must provide, is
+`docs/d/D7-CLOSURE.md` §8; it awaits approval and has not begun.**
+**D8 validation plan additions (from E5 and the display requirements, D-168, D-169):**
 - Display support classes (README, "Display requirements"):
-  - supported: 8, 16 and 24 bpp at 1024x768, as validated;
-  - untested: 15 and 32 bpp (validation retained), other drivers, other resolutions;
+  - intended: a functional driver with at least 256 colours (8, 15, 16, 24 or 32 bpp), 640x480 or more;
+  - physically validated: 8, 16 and 24 bpp at 1024x768 on the P233, Windows 98 Lite and its driver;
+  - untested: the rest of the intended scope (15 and 32 bpp, other drivers, other resolutions, Windows 95/ME, 486);
   - unsupported: the Windows Standard VGA driver in 16-colour mode, any display below 256 colours, resolutions below
     640x480.
 - Determine the minimum supported resolution through usability and rendering validation; lower resolutions are not
@@ -1060,6 +1069,18 @@ After host validation, with physical jobs under the policy of `docs/d/D-READINES
   limitations.
 
 Nothing is published, tagged or pushed without explicit authorization.
+
+### F: adaptive image quality and hardware calibration (post-release; direction approved, D-170; not begun)
+
+Strictly after release. Direction:
+- `classic` (current behaviour) is the initial and default setting; `medium`, `high` and `auto` are future options;
+- the quality preference is independent of installed RAM; memory stays automatically managed;
+- `auto` uses a short, transparent, persistent local performance calibration;
+- quality policy, the measured performance profile and the memory controller remain separate.
+
+Prerequisite: a faithful 8 bpp `shot`/`wshot` capture. The D7 visual reference (local only, third-party photographs)
+is preliminary material, not a characterization of the dominant source of degradation. No quality profile,
+calibration experiment or protocol extension is begun before release.
 
 ### Deferred (kept separate)
 
