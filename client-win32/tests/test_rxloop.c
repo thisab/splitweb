@@ -64,6 +64,7 @@
 #include "palcore.h"
 
 static int checks, failures;
+static unsigned long e1_dropped, e1_dropped_other;  /* E1 posts lost to the model's full queue */
 #define CHECK(c, what) do { checks++; if (!(c)) { failures++; printf("FAIL: %s (line %d)\n", what, __LINE__); } } while (0)
 
 /* ------------------------------------------------------------ session */
@@ -157,18 +158,24 @@ static unsigned long dec_feed(dec *d, const unsigned char *p, unsigned long n)
 
 /* -------------------------------------------------- socket and thread */
 
-enum { M_FDREAD = 1, M_FDCLOSE, M_FDWRITE, M_INPUT, M_RESET, M_FDCONNECT, M_CONNFAIL };
-/* how a connection ended (net_close's causes) */
-enum { CL_OPEN = 0, CL_END, CL_RESET, CL_EOF, CL_CONNFAIL, CL_SENDFAIL, CL_LOCAL };
+enum { M_FDREAD = 1, M_FDCLOSE, M_FDWRITE, M_INPUT, M_RESET, M_FDCONNECT, M_CONNFAIL,
+       M_LOOKUP, M_MARK, M_LMARK };
+/* how a connection ended (net_close's causes); CL_REFUSED: no slot free, the attempt never began */
+enum { CL_OPEN = 0, CL_END, CL_RESET, CL_EOF, CL_CONNFAIL, CL_SENDFAIL, CL_LOCAL, CL_REFUSED };
+/* the order the window thread retrieves posted messages in: as posted; in any order across message
+   numbers but as posted within one (all D-171 relies on); in any order at all (a negative control of
+   that reliance) */
+enum { D_FIFO, D_BYNUM, D_ANY, D_N };
+static const char *const dmode_name[D_N] = { "posting order", "any order across numbers", "any order" };
 /* the connection layer's states (G.net_state) */
 enum { ST_IDLE, ST_CONNECTING, ST_OPEN };
 /* which rule tells the current connection's messages apart: the production rule (netid.c) and,
    as negative controls, rules known to be wrong */
-enum { R_PROD, R_LEGACY, R_SLOTONLY, R_NOGEN, R_NOCLOSE, R_NOCONNGUARD, R_NOEOFGUARD, R_N };
+enum { R_PROD, R_LEGACY, R_SLOTONLY, R_NOGEN, R_ROTATE, R_NOCLOSE, R_NOCONNGUARD, R_NOEOFGUARD, R_N };
 static const char *const rule_name[R_N] = {
-    "production (netid: message number and handle)", "handle alone (before D-171)", "message number alone",
-    "generation not advanced on a new attempt", "FD_CLOSE dropped", "repeated FD_CONNECT handled",
-    "repeated FD_CLOSE extends the EOF bound"
+    "production (slot, handle, retirement barrier)", "handle alone (before D-171)", "message number alone",
+    "same slot again at once", "64 slots in turn, no barrier (e326467)", "FD_CLOSE dropped",
+    "repeated FD_CONNECT handled", "repeated FD_CLOSE extends the EOF bound"
 };
 #define EOF_US 5000000L                 /* net.c EOF_MS */
 #define TICK_US 250000L                 /* TIMER_NET */
@@ -196,6 +203,10 @@ typedef struct {
     long t_connect;                     /* the pending connection completes then (NOTIME: none) */
     long t_extra;                       /* a scheduled extra message of the socket (NOTIME: none) */
     int extra_type;
+    long t_lookup, connect_us;          /* the pending name lookup completes then; the connection after it */
+    unsigned long task, next_task;      /* its task handle */
+    int task_reuse;                     /* every lookup gets task handle 1 again */
+    unsigned long att, next_att;        /* the current attempt (owner of what its socket posts) */
     /* model options */
     int edge_only;                      /* negative control: recv re-enables only when it fails */
     long drop_nth;                      /* negative control: this posted FD_READ is lost (0: none) */
@@ -204,8 +215,8 @@ typedef struct {
     unsigned long rng;
     /* the thread */
     long now, timer;
-    struct { long t; int type; unsigned slot; unsigned long h; } q[QMAX];
-    int qh, qn;
+    struct { long t; int type; unsigned slot, num; unsigned long h, owner; } q[QMAX];
+    int qh, qn, dmode, strict_queue;
     long posted_fdread, dispatch_limit, dispatched;
     /* the client */
     unsigned char buf[CAP];
@@ -216,6 +227,8 @@ typedef struct {
     dec dc;
     /* counts */
     unsigned long recvs, empty, fdread_msgs, stale, ignored, src_slices[5], src_empty[5], yields, why[RX_NWHY];
+    unsigned long foreign;              /* messages acted on for an attempt that did not post them */
+    unsigned long refused;              /* attempts refused: no slot free */
 } sim;
 
 static unsigned rnd(sim *m, unsigned n)
@@ -224,17 +237,31 @@ static unsigned rnd(sim *m, unsigned n)
     return n ? (unsigned)((m->rng >> 8) % n) : 0;
 }
 
-/* a message as Winsock posts it: the message number registered for the socket, its handle */
-static void post_as(sim *m, int type, unsigned slot, unsigned long h)
+/* a posted message: its message number (a slot's socket or lookup number, or the client's own), the
+   handle in wParam, and the attempt that posted it (for the check only: the client cannot see it) */
+static void post_full(sim *m, int type, unsigned slot, unsigned long h, unsigned long owner)
 {
     if (m->qn < QMAX) {
         int i = (m->qh + m->qn) % QMAX;
         m->q[i].t = m->now;
         m->q[i].type = type;
         m->q[i].slot = slot;
+        m->q[i].num = type == M_INPUT ? 2 * NETID_SLOTS : type == M_LOOKUP || type == M_LMARK ? NETID_SLOTS + slot : slot;
         m->q[i].h = h;
+        m->q[i].owner = owner;
         m->qn++;
+    } else if (m->strict_queue) {
+        CHECK(0, "model queue full");   /* a lost message would hide what the lifecycle checks look for */
+    } else if (type == M_FDREAD || type == M_INPUT) {
+        e1_dropped++;                   /* E1 (before D8.2): the re-enable growth saturates the queue */
+    } else {
+        e1_dropped_other++;             /* the same saturation, losing a close or reset: a model limit */
     }
+}
+
+static void post_as(sim *m, int type, unsigned slot, unsigned long h)
+{
+    post_full(m, type, slot, h, 0);     /* no attempt posted it (unrelated handles) */
 }
 
 /* the current socket's message (or the client's own, for M_INPUT) */
@@ -242,7 +269,7 @@ static void post(sim *m, int type)
 {
     if (type == M_FDREAD && m->drop_nth && ++m->posted_fdread == m->drop_nth)
         return;
-    post_as(m, type, netid_slot(&m->id), m->h);
+    post_full(m, type, netid_slot(&m->id), m->h, m->att);
 }
 
 static void conn_close(sim *m, int why)
@@ -282,6 +309,10 @@ static void arrive(sim *m, unsigned long k)
 
 static void deliver_due(sim *m)
 {
+    if (m->t_lookup != NOTIME && m->now >= m->t_lookup) {
+        m->t_lookup = NOTIME;
+        post_full(m, M_LOOKUP, netid_slot(&m->id), m->task, m->att);
+    }
     if (m->t_connect != NOTIME && m->now >= m->t_connect) {
         m->t_connect = NOTIME;
         if (m->connect_fails) {
@@ -438,22 +469,50 @@ static void net_input(sim *m, int src)
 static int accepts(const sim *m, unsigned slot, unsigned long h)
 {
     if (m->rule == R_LEGACY)
-        return m->id.has_sock && h == m->id.sock;
+        return m->id.active && m->id.has_sock && h == m->id.sock;
     if (m->rule == R_SLOTONLY)
-        return m->id.has_sock && slot == netid_slot(&m->id);
+        return m->id.active && m->id.has_sock && slot == netid_slot(&m->id);
     return netid_socket_msg(&m->id, slot, h);
 }
 
-static void dispatch(sim *m, int type, unsigned slot, unsigned long h)
+static int accepts_lookup(const sim *m, unsigned slot, unsigned long task)
+{
+    if (m->rule == R_LEGACY)
+        return m->id.active && m->id.lookup && task == m->id.lookup;
+    if (m->rule == R_SLOTONLY)
+        return m->id.active && m->id.lookup && slot == netid_slot(&m->id);
+    return netid_lookup_msg(&m->id, slot, task);
+}
+
+static void dispatch(sim *m, int type, unsigned slot, unsigned long h, unsigned long owner)
 {
     unsigned ev = type == M_FDREAD ? NETID_FD_READ : type == M_FDWRITE ? NETID_FD_WRITE
                 : type == M_FDCONNECT || type == M_CONNFAIL ? NETID_FD_CONNECT : NETID_FD_CLOSE;
     int err = type == M_RESET ? ERR_RESET : type == M_CONNFAIL ? ERR_REFUSED : 0;
     int act;
+    if (type == M_MARK || type == M_LMARK) {    /* pt_event: a retirement marker came back */
+        netid_marker(&m->id, slot);
+        return;
+    }
+    if (type == M_LOOKUP) {
+        if (!accepts_lookup(m, slot, h)) {
+            m->stale++;
+            return;
+        }
+        if (owner != m->att)
+            m->foreign++;               /* another attempt's lookup result taken for this one's */
+        netid_set_lookup(&m->id, 0);
+        netid_set_socket(&m->id, m->h, 1);      /* pt_connect with the address found */
+        m->t_connect = m->now + m->connect_us;
+        m->arr[0].t = m->t_connect + 500;
+        return;
+    }
     if (!accepts(m, slot, h)) {
         m->stale++;                     /* a message queued for an earlier socket */
         return;
     }
+    if (owner != m->att)
+        m->foreign++;                   /* acted on for an attempt that did not post it */
     if (m->rule == R_NOCLOSE && ev == NETID_FD_CLOSE)
         return;
     act = netid_action(ev, err, m->state == ST_CONNECTING || m->rule == R_NOCONNGUARD);
@@ -493,6 +552,27 @@ static void dispatch(sim *m, int type, unsigned slot, unsigned long h)
     }
 }
 
+/* The queue entry the thread retrieves next, from the head (only entries already due; the head is due):
+   D_FIFO the head; D_BYNUM any entry that is the first of its message number; D_ANY any entry. */
+static int pick(sim *m)
+{
+    int cand[64], nc = 0, i, j;
+    if (m->dmode == D_FIFO)
+        return 0;
+    for (i = 0; i < m->qn && nc < 64; i++) {
+        int at = (m->qh + i) % QMAX, first = 1;
+        if (m->q[at].t > m->now)
+            continue;
+        if (m->dmode == D_BYNUM)
+            for (j = 0; j < i && first; j++)
+                if (m->q[(m->qh + j) % QMAX].num == m->q[at].num)
+                    first = 0;
+        if (first)
+            cand[nc++] = i;
+    }
+    return nc ? cand[rnd(m, (unsigned)nc)] : 0;
+}
+
 /* Runs until nothing can happen any more; returns the steps taken. */
 static long run_loop(sim *m)
 {
@@ -500,25 +580,32 @@ static long run_loop(sim *m)
     while (steps++ < 4000000L) {
         long next = NOTIME;
         deliver_due(m);
+        if (m->dispatch_limit && m->dispatched >= m->dispatch_limit)
+            break;                      /* the scenario acts here (a handler of its own) */
         if (m->qn && m->q[m->qh].t <= m->now) {
-            int type = m->q[m->qh].type;
-            unsigned slot = m->q[m->qh].slot;
-            unsigned long hh = m->q[m->qh].h;
+            int k = pick(m), type, j;
+            unsigned slot;
+            unsigned long hh, owner;
+            int at = (m->qh + k) % QMAX;
+            type = m->q[at].type;
+            slot = m->q[at].slot;
+            hh = m->q[at].h;
+            owner = m->q[at].owner;
+            for (j = k; j > 0; j--)     /* remove entry k: the ones before it move up by one */
+                m->q[(m->qh + j) % QMAX] = m->q[(m->qh + j - 1) % QMAX];
             m->qh = (m->qh + 1) % QMAX;
             m->qn--;
             m->now += 30;
             if (type == M_INPUT)
                 continue;
             m->dispatched++;
-            dispatch(m, type, slot, hh);
+            dispatch(m, type, slot, hh, owner);
             if (m->alive && (unsigned)rnd(m, 100) < (unsigned)m->spurious_pct)
                 post(m, M_FDREAD);      /* a duplicate notification */
             if (m->alive && (unsigned)rnd(m, 100) < (unsigned)m->input_pct)
                 post(m, M_INPUT);
             continue;
         }
-        if (m->dispatch_limit && m->dispatched >= m->dispatch_limit)
-            break;                      /* the scenario acts here (a handler of its own) */
         if (m->timer != NOTIME && m->timer <= m->now) {   /* WM_TIMER: only when nothing is due */
             m->timer = NOTIME;
             net_input(m, 2);
@@ -540,6 +627,8 @@ static long run_loop(sim *m)
             next = m->t_connect;
         if (m->t_extra != NOTIME && (next == NOTIME || m->t_extra < next))
             next = m->t_extra;
+        if (m->t_lookup != NOTIME && (next == NOTIME || m->t_lookup < next))
+            next = m->t_lookup;
         if (m->peer_eof && m->state != ST_IDLE && (next == NOTIME || m->t_eof + EOF_US + 1 < next))
             next = m->t_eof + EOF_US + 1;
         if (next == NOTIME)
@@ -622,10 +711,10 @@ static void one(const unsigned char *d, unsigned long n, const ref *r, unsigned 
     netid_init(&m->id);
     netid_begin(&m->id);
     m->h = 1;
-    netid_set_socket(&m->id, m->h);
+    netid_set_socket(&m->id, m->h, 1);
     m->state = ST_OPEN;
     m->sock_connected = 1;
-    m->t_connect = m->t_extra = NOTIME;
+    m->t_connect = m->t_extra = m->t_lookup = NOTIME;
     m->timer = NOTIME;
     m->race_pct = (int)(seed % 3) * 25;
     m->short_pct = (int)(seed % 4) * 20;
@@ -685,26 +774,30 @@ static void one(const unsigned char *d, unsigned long n, const ref *r, unsigned 
 /* ---------------------------------------------- connection lifecycle (D8.2) */
 
 /* A connection already open (as in one()), its whole stream arriving at once; the peer then silent. */
-static sim *lc_start(const unsigned char *d, unsigned long n, int rule)
+static sim *lc_start(const unsigned char *d, unsigned long n, int rule, int dmode)
 {
     sim *m = (sim *)calloc(1, sizeof(sim));
     if (!m)
         return 0;
+    m->strict_queue = 1;
     m->d = d;
     m->n = n;
     m->rng = 77;
     m->mode = RX_CONFIRM;
     m->rule = rule;
+    m->dmode = dmode;
     m->armed = 1;
     m->alive = 1;
     netid_init(&m->id);
     netid_begin(&m->id);
+    m->att = m->next_att = 1;
     m->next_h = 0x100;
-    m->h = 0x5c;
-    netid_set_socket(&m->id, m->h);
+    m->next_task = 0x40;
+    m->h = 0x28;
+    netid_set_socket(&m->id, m->h, 1);
     m->state = ST_OPEN;
     m->sock_connected = 1;
-    m->t_connect = m->t_extra = m->t_close = NOTIME;
+    m->t_connect = m->t_extra = m->t_close = m->t_lookup = NOTIME;
     m->timer = NOTIME;
     m->arr = (arrival *)malloc(sizeof(arrival));
     if (!m->arr || !dec_open(&m->dc)) {
@@ -727,55 +820,98 @@ static void lc_free(sim *m)
     free(m);
 }
 
-/* In one handler: net_close (closesocket; the old socket posts nothing more, what it posted stays
-   queued), then the next attempt (ensure_connected, pt_open, pt_connect): a new generation unless the
-   rule under test omits it, the old handle again (reuse) or a new one, connected after connect_us.
-   Its stream (the same bytes, a new session) arrives 500 us after the connection. */
-static void lc_reopen(sim *m, int reuse, long connect_us)
+/* pt_close: the attempt ends after its notification was cancelled (the old socket and lookup post
+   nothing more; what they posted stays queued); its retirement markers are posted (net.c). The rules
+   without a barrier free the slot at once instead: 64 in turn (e326467) or the same slot again. */
+static void lc_retire(sim *m)
+{
+    unsigned slot = netid_slot(&m->id), marks;
+    if (!m->id.active)
+        return;
+    marks = netid_retire(&m->id);
+    m->t_lookup = NOTIME;               /* a cancelled lookup posts nothing (WSACancelAsyncRequest) */
+    if (m->rule == R_ROTATE || m->rule == R_NOGEN) {
+        m->id.state[slot] = NETID_FREE;
+        if (m->rule == R_NOGEN)
+            m->id.slot = (slot + NETID_SLOTS - 1) % NETID_SLOTS;
+        return;
+    }
+    if (marks & NETID_MARK_SOCKET)
+        post_full(m, M_MARK, slot, NETID_SOCKET_MARKER, 0);
+    if (marks & NETID_MARK_LOOKUP)
+        post_full(m, M_LMARK, slot, NETID_LOOKUP_MARKER, 0);
+}
+
+/* In one handler: net_close, then the next attempt (ensure_connected, pt_open): a free slot or a
+   refusal; the old handle again (reuse) or a new one; directly connecting (connected after
+   connect_us), or a name lookup first (task handle 1 again when task_reuse). Its stream (the same
+   bytes, a new session) arrives 500 us after the connection. Returns 0 if refused. */
+static int lc_attempt(sim *m, int reuse, long connect_us, int lookup)
 {
     if (m->state != ST_IDLE)
         conn_close(m, CL_LOCAL);
-    netid_drop_socket(&m->id);
-    if (m->rule != R_NOGEN)
-        netid_begin(&m->id);
-    if (!reuse)
-        m->h = m->next_h++;
-    netid_set_socket(&m->id, m->h);
+    lc_retire(m);
     m->arrived = m->rd = 0;
     m->armed = 1;
     m->peer_closed = m->fdclose_posted = m->reset_posted = m->sock_connected = 0;
     m->connect_fails = m->dup_connect = 0;
     m->reset_at = 0;
-    m->t_close = m->t_extra = NOTIME;
+    m->t_close = m->t_extra = m->t_connect = m->t_lookup = NOTIME;
     m->len = m->pos = 0;
     m->peer_eof = 0;
     m->room_blocked = m->reports_waiting = 0;
-    m->state = ST_CONNECTING;
     m->alive = 0;
-    m->ended = 0;
-    m->close_why = CL_OPEN;
     m->connects = 0;
     m->timer = NOTIME;
+    m->ai = m->narr = 0;
+    if (!netid_begin(&m->id)) {
+        m->refused++;                   /* ensure_connected: "Cannot connect", nothing begun */
+        m->state = ST_IDLE;
+        m->ended = 1;
+        m->close_why = CL_REFUSED;
+        return 0;
+    }
+    m->att = ++m->next_att;
+    m->state = ST_CONNECTING;
+    m->ended = 0;
+    m->close_why = CL_OPEN;
+    if (!reuse)
+        m->h = m->next_h++;
     dec_close(&m->dc);
     if (!dec_open(&m->dc))
         CHECK(0, "lifecycle: new session");
-    m->ai = 0;
-    m->arr[0].t = m->now + connect_us + 500;
     m->arr[0].k = m->n;
     m->narr = 1;
-    m->t_connect = m->now + connect_us;
+    m->connect_us = connect_us;
+    if (lookup) {
+        m->task = m->task_reuse ? 1 : m->next_task++;
+        netid_set_lookup(&m->id, m->task);
+        m->t_lookup = m->now + 1500;
+        m->arr[0].t = NOTIME;           /* set when the lookup completes */
+    } else {
+        netid_set_socket(&m->id, m->h, 1);
+        m->t_connect = m->now + connect_us;
+        m->arr[0].t = m->t_connect + 500;
+    }
+    return 1;
 }
 
-/* the connection is open and healthy: its whole stream decoded, nothing closed it */
+static void lc_reopen(sim *m, int reuse, long connect_us)
+{
+    lc_attempt(m, reuse, connect_us, 0);
+}
+
+/* the connection is open and healthy: its whole stream decoded, nothing closed it, nothing of another
+   attempt acted on */
 static int lc_healthy(const sim *m, const ref *r)
 {
     return m->state == ST_OPEN && m->alive && m->close_why == CL_OPEN && m->dc.consumed == m->n
-           && m->dc.sig == r->sig && !m->dc.fatal;
+           && m->dc.sig == r->sig && !m->dc.fatal && m->foreign == 0;
 }
 
 enum {
     S_STALE_CLOSE, S_STALE_RESET, S_STALE_READ, S_STALE_CONNECT, S_STALE_CONNFAIL, S_UNRELATED,
-    S_DUP_CONNECT, S_DUP_CLOSE, S_GRACEFUL_UNREAD, S_GRACEFUL_LATER, S_RESET, S_CONNFAIL, S_N
+    S_DUP_CONNECT, S_DUP_CLOSE, S_GRACEFUL_UNREAD, S_GRACEFUL_LATER, S_RESET, S_CONNFAIL, S_STALE_LOOKUP, S_N
 };
 static const char *const scen_name[S_N] = {
     "stale FD_CLOSE (graceful), then a new attempt", "stale FD_CLOSE (reset), then a new attempt",
@@ -783,17 +919,19 @@ static const char *const scen_name[S_N] = {
     "stale failed FD_CONNECT, then a new attempt", "messages of unrelated handles",
     "repeated FD_CONNECT", "repeated FD_CLOSE while reading cannot finish",
     "graceful close with unread data after a new attempt", "graceful close after all data read",
-    "reset of the current connection", "connection failure of the current attempt"
+    "reset of the current connection", "connection failure of the current attempt",
+    "stale lookup result (cancel too late), then a lookup with the same task handle"
 };
 
 /* One scenario under one rule and handle policy: 1 if what must happen happened. */
-static int scenario(int sc, int rule, int reuse, const unsigned char *d, unsigned long n, const ref *r)
+static int scenario(int sc, int rule, int reuse, int dmode, const unsigned char *d, unsigned long n, const ref *r)
 {
-    sim *m = lc_start(d, n, rule);
+    sim *m = lc_start(d, n, rule, dmode);
     int ok = 0;
     long t0;
     if (!m)
         return 0;
+    m->rng = 77 + (unsigned long)sc * 31 + (unsigned long)dmode;
     if (sc == S_STALE_CONNECT || sc == S_STALE_CONNFAIL || sc == S_DUP_CONNECT || sc == S_CONNFAIL) {
         /* the first attempt is still connecting */
         lc_reopen(m, 1, 2000);
@@ -829,6 +967,15 @@ static int scenario(int sc, int rule, int reuse, const unsigned char *d, unsigne
         m->now = m->t_connect;
         deliver_due(m);                 /* its FD_CONNECT is queued, not dispatched */
         lc_reopen(m, reuse, 3000);
+        run_loop(m);
+        ok = lc_healthy(m, r) && m->connects == 1;
+        break;
+    case S_STALE_LOOKUP:
+        m->task_reuse = reuse;
+        lc_attempt(m, reuse, 3000, 1);
+        m->now = m->t_lookup;
+        deliver_due(m);                 /* its result is queued: the cancel comes too late (WSAEALREADY) */
+        lc_attempt(m, reuse, 3000, 1);
         run_loop(m);
         ok = lc_healthy(m, r) && m->connects == 1;
         break;
@@ -868,14 +1015,14 @@ static int scenario(int sc, int rule, int reuse, const unsigned char *d, unsigne
            Sockets 1.1), or 1 s after they were all read */
         m->t_close = m->arr[0].t + (sc == S_GRACEFUL_UNREAD ? 0 : 1000000L);
         run_loop(m);
-        ok = m->close_why == CL_END && m->dc.consumed == n && m->dc.sig == r->sig;
+        ok = m->close_why == CL_END && m->dc.consumed == n && m->dc.sig == r->sig && m->foreign == 0;
         break;
     case S_RESET:
         run_loop(m);
         lc_reopen(m, reuse, 3000);
         m->reset_at = 1 + n / 2;
         run_loop(m);
-        ok = m->close_why == CL_RESET && m->dc.consumed <= m->rd && m->rd <= n;
+        ok = m->close_why == CL_RESET && m->dc.consumed <= m->rd && m->rd <= n && m->foreign == 0;
         break;
     case S_CONNFAIL:
         run_loop(m);
@@ -887,29 +1034,100 @@ static int scenario(int sc, int rule, int reuse, const unsigned char *d, unsigne
     return ok;
 }
 
-/* Rapid attempts: each connection is left after a random number of dispatched messages, with its
-   peer's close, reset, FD_READs or nothing queued behind it, its handle given to the next attempt
-   with probability 3/4. No peer closes a connection that it serves, so every close but the local
-   ones is caused by a message of another connection. Returns those closes; the last connection must
-   be healthy. */
-static unsigned long rapid(int rule, unsigned long seed, int attempts, const unsigned char *d, unsigned long n,
-                           const ref *r, int *last_ok)
+/* After the queue drains: the attempt in progress, or a new one if the last was refused, is healthy;
+   then a genuine end of that connection (its peer's FIN, or a reset) still ends it by its own cause. */
+static int lc_finish(sim *m, const ref *r, int genuine_reset)
 {
-    sim *m = lc_start(d, n, rule);
-    unsigned long foreign = 0;
+    run_loop(m);
+    if (m->state != ST_OPEN) {
+        lc_attempt(m, 1, 2000, 0);
+        run_loop(m);
+    }
+    if (!lc_healthy(m, r))
+        return 0;
+    if (genuine_reset) {
+        post(m, M_RESET);
+        run_loop(m);
+        return m->close_why == CL_RESET && m->foreign == 0 && m->qn == 0;
+    }
+    m->peer_closed = 1;
+    close_check(m);
+    run_loop(m);
+    return m->close_why == CL_END && m->dc.consumed == m->n && m->foreign == 0 && m->qn == 0;
+}
+
+typedef struct { unsigned long foreign, refused; int finish_ok; } lc_res;
+
+/* Wraparound: after the first connection's FD_CLOSE and reset are queued (delayed stale), `later`
+   attempts follow without one message being dispatched in between; each is connected (its FD_CONNECT
+   and FD_WRITE queued) or its lookup completed, and leaves one more stale message of its own (FD_CLOSE,
+   reset, FD_READ, FD_WRITE, a repeated FD_CONNECT, in turn). Then the queue drains in `dmode` order.
+   Not a production sequence: the client starts at most one attempt per handler (D-171). */
+static lc_res wrapk(int later, int rule, int reuse, int dmode, int lookups, int genuine_reset,
+                    const unsigned char *d, unsigned long n, const ref *r)
+{
+    static const int kinds[5] = { M_FDCLOSE, M_RESET, M_FDREAD, M_FDWRITE, M_FDCONNECT };
+    lc_res x = { 0, 0, 0 };
+    sim *m = lc_start(d, n, rule, dmode);
     int i;
     if (!m)
-        return 0;
-    m->rng = seed * 2654435761UL + 7UL;
+        return x;
+    m->rng = 1000 + (unsigned long)later * 7 + (unsigned long)dmode;
+    m->task_reuse = reuse;
+    run_loop(m);
+    CHECK(lc_healthy(m, r), "wraparound: the first connection is healthy");
+    post(m, M_FDCLOSE);
+    post(m, M_RESET);
+    for (i = 1; i <= later; i++) {
+        int lk = lookups && i % 3 == 0;
+        if (!lc_attempt(m, reuse, 3000, lk))
+            continue;
+        if (lk) {
+            m->now = m->t_lookup;
+            deliver_due(m);             /* its result queued */
+        } else {
+            m->now = m->t_connect;
+            deliver_due(m);             /* FD_CONNECT, FD_WRITE queued */
+            post(m, kinds[i % 5]);
+        }
+    }
+    x.finish_ok = lc_finish(m, r, genuine_reset);
+    x.foreign = m->foreign;
+    x.refused = m->refused;
+    lc_free(m);
+    return x;
+}
+
+/* Churn: `attempts` attempts, each left after 0 to 8 dispatched messages in `dmode` order (and now and
+   then a stall of 40 to 100 attempts with nothing dispatched, so that messages outlast whole rotations), with its
+   peer's close, reset, FD_READ, FD_WRITE or nothing queued behind it; handles reused always (odd seeds,
+   as the Windows 98 stack does) or with probability 3/4, one attempt in four through a lookup
+   (task handle reused likewise). The slots wrap many times.
+   No peer closes a connection it serves, so every close but the local ones comes from another
+   attempt's message. */
+static lc_res churn(int rule, int dmode, unsigned long seed, int attempts, const unsigned char *d, unsigned long n,
+                    const ref *r)
+{
+    lc_res x = { 0, 0, 0 };
+    sim *m = lc_start(d, n, rule, dmode);
+    unsigned long wrong_close = 0;
+    int i, burst = 0, reuse;
+    if (!m)
+        return x;
+    m->rng = seed * 2654435761UL + 11UL;
     for (i = 0; i < attempts; i++) {
         unsigned k = rnd(m, 6);
-        if (i) {
-            m->dispatch_limit = m->dispatched + 1 + rnd(m, 6);
+        if (burst > 0) {
+            burst--;                    /* a stall: attempts follow with nothing dispatched */
+        } else {
+            m->dispatch_limit = m->dispatched + (long)rnd(m, 9);
             run_loop(m);
             m->dispatch_limit = 0;
+            if (rnd(m, 30) == 0)
+                burst = 40 + (int)rnd(m, 61);
         }
-        if (m->close_why != CL_OPEN && m->close_why != CL_LOCAL)
-            foreign++;
+        if (m->close_why != CL_OPEN && m->close_why != CL_LOCAL && m->close_why != CL_REFUSED)
+            wrong_close++;
         if (m->state != ST_IDLE && m->sock_connected) {
             if (k == 0) {
                 m->peer_closed = 1;
@@ -918,86 +1136,125 @@ static unsigned long rapid(int rule, unsigned long seed, int attempts, const uns
                 post(m, M_RESET);
             } else if (k == 2) {
                 post(m, M_FDREAD);
+            } else if (k == 3) {
+                post(m, M_FDWRITE);
             }
         }
         if (rnd(m, 5) == 0)
-            post(m, M_INPUT);           /* other messages in the queue as well */
-        lc_reopen(m, rnd(m, 4) != 0, 100 + (long)rnd(m, 5000));
+            post(m, M_INPUT);
+        /* odd seeds: the same handle every time, as the Windows 98 stack does; even seeds: a new one in four */
+        reuse = (seed & 1) || rnd(m, 4) != 0;
+        m->task_reuse = reuse;
+        if (lc_attempt(m, reuse, 100 + (long)rnd(m, 5000), rnd(m, 4) == 0) && burst > 0) {
+            /* in a stall the attempt still gets its connection (or lookup result) queued */
+            if (m->t_lookup != NOTIME) {
+                m->now = m->t_lookup;
+                deliver_due(m);
+            } else {
+                m->now = m->t_connect;
+                deliver_due(m);
+            }
+        }
     }
-    run_loop(m);
-    if (m->close_why != CL_OPEN && m->close_why != CL_LOCAL)
-        foreign++;
-    *last_ok = lc_healthy(m, r) && m->qn == 0;
+    x.finish_ok = lc_finish(m, r, (int)(seed & 1));
+    x.foreign = m->foreign + wrong_close;
+    x.refused = m->refused;
     lc_free(m);
-    return foreign;
+    return x;
 }
 
-/* The bound of netid.h: a message of an earlier attempt is ignored as long as fewer than NETID_SLOTS
-   attempts followed it, whatever the handle; after exactly NETID_SLOTS attempts with the same handle
-   it would be taken for the current one's. The client never leaves a message queued that long
-   (dispatch is in posting order); the model can, to show the bound is the one documented. */
-static int wrap(int later, const unsigned char *d, unsigned long n, const ref *r)
+static void lifecycle(const unsigned char *d, unsigned long n, const ref *r, unsigned long seeds, int extended)
 {
-    sim *m = lc_start(d, n, R_PROD);
-    int i, healthy;
-    if (!m)
-        return 0;
-    run_loop(m);
-    m->peer_closed = 1;
-    close_check(m);
-    for (i = 0; i < later; i++)
-        lc_reopen(m, 1, 3000);          /* no message dispatched in between */
-    run_loop(m);
-    healthy = lc_healthy(m, r);
-    lc_free(m);
-    return healthy;
-}
-
-static void lifecycle(const unsigned char *d, unsigned long n, const ref *r, unsigned long seeds)
-{
-    int sc, rule, reuse, i, fails[R_N], last_ok;
-    unsigned long seed, foreign[R_N], last_bad[R_N];
+    static const int ks[] = { 63, 64, 65, 128, 200 };
+    int sc, rule, reuse, i, dm, fails[R_N];
     memset(fails, 0, sizeof(fails));
-    memset(foreign, 0, sizeof(foreign));
-    memset(last_bad, 0, sizeof(last_bad));
     for (rule = 0; rule < R_N; rule++) {
-        char line[160];
+        char line[200];
         int k = 0;
-        for (sc = 0; sc < S_N; sc++)
-            for (reuse = 1; reuse >= 0; reuse--) {
-                int ok = scenario(sc, rule, reuse, d, n, r);
-                if (rule == R_PROD) {
-                    sprintf(line, "lifecycle (production rule, %s handle): %s", reuse ? "reused" : "new",
-                            scen_name[sc]);
-                    CHECK(ok, line);
-                }
-                if (!ok) {
-                    fails[rule]++;
-                    if (rule != R_PROD && k < 6) {
-                        printf("    %s fails: %s (%s handle)\n", rule_name[rule], scen_name[sc], reuse ? "reused" : "new");
-                        k++;
+        for (dm = D_FIFO; dm <= D_BYNUM; dm++)
+            for (sc = 0; sc < S_N; sc++)
+                for (reuse = 1; reuse >= 0; reuse--) {
+                    int ok = scenario(sc, rule, reuse, dm, d, n, r);
+                    if (rule == R_PROD) {
+                        sprintf(line, "lifecycle (production, %s handle, %s): %s", reuse ? "reused" : "new",
+                                dmode_name[dm], scen_name[sc]);
+                        CHECK(ok, line);
+                    }
+                    if (!ok) {
+                        fails[rule]++;
+                        if (rule != R_PROD && k < 3 && extended) {
+                            printf("    %s fails: %s (%s handle, %s)\n", rule_name[rule], scen_name[sc],
+                                   reuse ? "reused" : "new", dmode_name[dm]);
+                            k++;
+                        }
                     }
                 }
-            }
-        for (seed = 1; seed <= seeds; seed++) {
-            foreign[rule] += rapid(rule, seed, 40, d, n, r, &last_ok);
-            last_bad[rule] += !last_ok;
-        }
-        printf("  lifecycle, %-46s scenario failures %2d of %d; rapid attempts: %4lu closes caused by another "
-               "connection's message, %2lu of %lu last connections not healthy\n",
-               rule_name[rule], fails[rule], 2 * S_N, foreign[rule], last_bad[rule], seeds);
+        printf("  lifecycle scenarios, %-48s failures %2d of %d\n", rule_name[rule], fails[rule], 4 * S_N);
     }
-    CHECK(fails[R_PROD] == 0 && foreign[R_PROD] == 0 && last_bad[R_PROD] == 0,
-          "lifecycle: the production rule keeps every connection to its own messages");
+    CHECK(fails[R_PROD] == 0, "lifecycle: the production rule passes every scenario");
     for (rule = 1; rule < R_N; rule++)
-        CHECK(fails[rule] > 0, "lifecycle control: a wrong rule is detected");
-    /* the defect needs a reused handle: with new handles the handle-alone rule passes everything */
+        if (rule != R_ROTATE)           /* it fails only past 64 attempts: the wraparound and churn controls */
+            CHECK(fails[rule] > 0, "lifecycle control: a wrong rule is detected");
+    /* the defect of the rule before D-171 needs a reused handle */
     for (sc = 0, i = 0; sc < S_N; sc++)
-        i += !scenario(sc, R_LEGACY, 0, d, n, r);
+        i += !scenario(sc, R_LEGACY, 0, D_FIFO, d, n, r);
     CHECK(i == 0, "lifecycle control: the rule before D-171 fails only when a handle is reused");
-    CHECK(foreign[R_LEGACY] > 0, "lifecycle control: rapid attempts expose the rule before D-171");
-    CHECK(wrap((int)NETID_SLOTS - 1, d, n, r), "lifecycle: ignored after NETID_SLOTS - 1 further attempts");
-    CHECK(!wrap((int)NETID_SLOTS, d, n, r), "lifecycle: the documented bound (NETID_SLOTS attempts) is exact");
+    if (!extended)
+        return;
+    /* wraparound: 63, 64, 65 and several full rotations without dispatching in between */
+    for (i = 0; i < (int)(sizeof(ks) / sizeof(ks[0])); i++) {
+        int rl;
+        for (rl = 0; rl < 3; rl++) {
+            int rules[3] = { R_PROD, R_ROTATE, R_LEGACY };
+            unsigned long fo = 0, re = 0;
+            int bad = 0, gr;
+            for (dm = D_FIFO; dm <= D_BYNUM; dm++)
+                for (reuse = 1; reuse >= 0; reuse--)
+                    for (gr = 0; gr <= 1; gr++) {
+                        lc_res x = wrapk(ks[i], rules[rl], reuse, dm, 1, gr, d, n, r);
+                        fo += x.foreign;
+                        re += x.refused;
+                        bad += !x.finish_ok;
+                        if (rules[rl] == R_PROD) {
+                            char line[200];
+                            sprintf(line, "wraparound %d (production, %s handle, %s, genuine %s afterwards)", ks[i],
+                                    reuse ? "reused" : "new", dmode_name[dm], gr ? "reset" : "close");
+                            CHECK(x.foreign == 0 && x.finish_ok, line);
+                            /* the first connection and 63 more hold every slot; the rest are refused */
+                            CHECK(x.refused == (unsigned long)(ks[i] > 63 ? ks[i] - 63 : 0),
+                                  "wraparound: refused exactly when no slot is free");
+                        }
+                    }
+            printf("  wraparound %3d, %-48s messages of another attempt acted on %4lu, attempts refused %4lu, "
+                   "unhealthy ends %d of 8\n", ks[i], rule_name[rules[rl]], fo, re, bad);
+            if (rules[rl] == R_ROTATE)
+                CHECK(ks[i] < 64 ? fo == 0 : fo > 0,
+                      "wraparound control: 64 slots in turn without a barrier collide from 64 attempts on");
+        }
+    }
+    /* churn: many rotations with messages left behind, in each retrieval order */
+    for (rule = 0; rule < R_N; rule++) {
+        if (rule != R_PROD && rule != R_ROTATE && rule != R_LEGACY && rule != R_NOGEN)
+            continue;
+        for (dm = D_FIFO; dm < D_N; dm++) {
+            unsigned long fo = 0, re = 0, seed;
+            int bad = 0;
+            for (seed = 1; seed <= seeds; seed++) {
+                lc_res x = churn(rule, dm, seed, 300, d, n, r);
+                fo += x.foreign;
+                re += x.refused;
+                bad += !x.finish_ok;
+            }
+            printf("  churn 300 x %lu, %-40s %-25s messages of another attempt acted on %5lu, refused %5lu, "
+                   "unhealthy ends %d\n", seeds, rule_name[rule], dmode_name[dm], fo, re, bad);
+            if (rule == R_PROD && dm != D_ANY)
+                CHECK(fo == 0 && bad == 0, "churn: the production rule keeps every attempt to its own messages");
+            if (rule == R_PROD && dm == D_ANY)
+                CHECK(fo > 0, "churn control: markers overtaking their slot's messages (not Windows' order) are detected");
+            if (rule != R_PROD)
+                CHECK(fo > 0, "churn control: a rule without the barrier, or by handle alone, is detected");
+        }
+    }
 }
 
 static void report(const char *what, const tally *t)
@@ -1061,13 +1318,17 @@ int main(int argc, char **argv)
                         one(d, n, &r, seed + 1000UL * (unsigned long)shape, mode, tail, shape, 0, 0, &t, 1);
             report(mode ? "short: documented socket" : "confirm: documented socket", &t);
             if (mode == RX_CONFIRM)
-                lifecycle(d, n, &r, seeds);
+                lifecycle(d, n, &r, seeds, n < 10000UL);
             /* negative controls */
             for (seed = 1; seed <= seeds; seed++) {
                 one(d, n, &r, seed, mode, 0, 0, 1, 0, &neg_edge[mode], 0);
                 one(d, n, &r, seed, mode, 0, 0, 0, (long)(1 + seed % 6), &neg_drop[mode], 0);
             }
         }
+        if (e1_dropped || e1_dropped_other)     /* E1 runs only: the lifecycle runs fail on a full queue */
+            printf("  E1 model queue saturated (%d entries): %lu FD_READ or input posts lost, %lu other\n",
+                   QMAX, e1_dropped, e1_dropped_other);
+        e1_dropped = e1_dropped_other = 0;
         free(d);
     }
     printf("negative controls (all data arrived, then silence):\n");
