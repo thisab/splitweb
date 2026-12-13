@@ -11,14 +11,14 @@ import isa486  # noqa: E402
 RET = b"\xc3"
 
 
-def run(code, extra_ranges=None, regions=None, relocs=None, base=0):
+def run(code, extra_ranges=None, regions=None, relocs=None, base=0, boundaries=()):
     with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
         f.write(code)
         path = f.name
     try:
         ranges = extra_ranges or [(base, base + len(code))]
         return isa486.check(path, ranges, lambda a, n: code[max(a - base, 0):a - base + n] if a >= base else b"",
-                            binary=True, regions=regions, relocs=relocs, vma=base)
+                            binary=True, regions=regions, relocs=relocs, vma=base, boundaries=boundaries)
     finally:
         os.unlink(path)
 
@@ -327,6 +327,49 @@ class RuntimeLocations(unittest.TestCase):
             self.assertNotIn(isa486.ambiguity_site(start + 2, "verr", bytes.fromhex("0f00e3"),
                                                  segments), reviewed)
             self.assertIsNone(isa486.ambiguity_site(start + 14, "verr", verr, segments))
+
+
+# The end of one module and the start of the next (the OpenWatcom startup module cstrtwwt): RET,
+# an alignment byte, then "jmp rel32", a version dword and the runtime's banner text. The 0x00
+# decodes as "add cl, ch" and swallows the E9, so without the module boundary the sweep's
+# resynchronisation, and the ambiguous site it reports in the text, depends on the jump's
+# displacement, which changes with the layout.
+def wstart(rel32):
+    return b"\x59\x5b\xc3\x00\xe9" + rel32 + b"\x03\x10\x40\x00Open Watcom\x00"
+
+
+class ModuleBoundaries(unittest.TestCase):
+    def outs_offsets(self, rel32, boundaries):
+        r = run(wstart(rel32), boundaries=boundaries)
+        return [a - 4 for a, m, _ in r["ambiguous"] if m == "outs"]
+
+    def test_without_boundaries_the_site_depends_on_the_layout(self):
+        self.assertNotEqual(self.outs_offsets(b"\x61\x09\x00\x00", ()),
+                            self.outs_offsets(b"\x11\x0a\x00\x00", ()))
+
+    def test_restart_at_the_module_gives_the_same_sites_for_every_layout(self):
+        sites = []
+        for rel32 in (b"\x61\x09\x00\x00", b"\x11\x0a\x00\x00"):
+            r = run(wstart(rel32), boundaries={4})
+            self.assertIn((4, "jmp"), [(a, t.split()[0]) for a, _, t in r["lines"]])
+            sites.append(self.outs_offsets(rel32, {4}))
+        self.assertEqual(sites[0], sites[1])
+        self.assertEqual(sites[0][0], 0x0B)     # the reviewed cstrtwwt site
+
+    def test_restart_exposes_an_instruction_the_sweep_hid(self):
+        # "00 0f" is "add [edi], cl" and "a2 imm32" a store: the CPUID at the module start is
+        # swallowed by the alignment byte unless decoding restarts there
+        code = b"\xc3\x00\x0f\xa2" + b"\x90" * 6 + b"\xc3"
+        self.assertEqual(run(code)["problems"], [])
+        self.assertIn(("beyond", "cpuid"), [(k, m) for _, k, m, _ in run(code, boundaries={2})["problems"]])
+
+    def test_boundaries_do_not_change_the_data_rules(self):
+        # text right at a boundary, after an instruction that falls through into it, is still
+        # decoded: a module start is not a place where execution cannot fall
+        code = b"\xb8\x01\x00\x00\x00" + b"lmnop!\x00\x00" + b"\xc3"     # 6c: insb
+        self.assertEqual([d for d in run(code)["data"] if d[2] == "text"], [])
+        self.assertEqual([d for d in run(code, boundaries={5})["data"] if d[2] == "text"], [])
+        self.assertIn("ins", [m for _, m, _ in run(code, boundaries={5})["ambiguous"]])
 
 
 if __name__ == "__main__":

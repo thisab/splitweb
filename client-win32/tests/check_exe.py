@@ -331,7 +331,8 @@ def main():
             # the byte-level jump-table discovery needs them: an image without relocations is
             # not checked with the weaker rule
             raise SystemExit("FAIL: the executable has no base relocations")
-        r = isa486.check(path, ranges, pe_image(path), regions=regions, relocs=relocs)
+        r = isa486.check(path, ranges, pe_image(path), regions=regions, relocs=relocs,
+                         boundaries={c[0] for c in contributions})
         n = sum(r["counts"].values())
         if n == 0:
             raise SystemExit("FAIL: the map selected no instructions in this executable")

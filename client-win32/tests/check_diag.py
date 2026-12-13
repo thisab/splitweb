@@ -49,7 +49,8 @@ def main():
     relocs = check_exe.base_relocations(path)
     if relocs is None:
         print("note: no base relocations: jump tables are found only from the first decoding")
-    r = isa486.check(path, ranges, check_exe.pe_image(path), regions=regions, relocs=relocs)
+    r = isa486.check(path, ranges, check_exe.pe_image(path), regions=regions, relocs=relocs,
+                     boundaries={c[0] for c in contributions})
     n = sum(r["counts"].values())
     if not n:
         ok = False

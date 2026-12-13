@@ -34,7 +34,11 @@ decodes to something outside the list, is reported for review (never passed sile
 Limits. Decoding is a linear sweep by objdump, which is trusted. Data that is neither a
 recognised jump table nor text is decoded as code; it can absorb the first bytes of the code
 that follows it (for example a stray "push imm32" byte), so an instruction right after such data
-may be decoded wrongly. The Win32 check requires each ambiguous decoding to match a reviewed
+may be decoded wrongly. Given the starts of the linked modules' code contributions (boundaries),
+the sweep restarts at each of them, so an alignment byte at the end of one module cannot absorb
+the first instruction of the next (a 0x00 after a RET decodes as "add r/m8, r8" and takes the
+following byte as its ModRM). The data rules above still use the code ranges themselves: a module
+start is not taken as a place where execution cannot fall. The Win32 check requires each ambiguous decoding to match a reviewed
 OpenWatcom archive member, segment offset, mnemonic and bytes.
 
 Dispatched regions (D4). check() accepts regions where one more instruction class is allowed:
@@ -273,6 +277,20 @@ def data_regions(image, ranges, lines, relocs=None, exclude=()):
     return merged
 
 
+def _split(ranges, boundaries):
+    """The ranges, cut at each boundary that falls inside one."""
+    cuts = sorted(boundaries)
+    out = []
+    for s, e in ranges:
+        cur = s
+        for c in cuts:
+            if cur < c < e:
+                out.append((cur, c))
+                cur = c
+        out.append((cur, e))
+    return out
+
+
 def _pieces(ranges, data):
     pieces = []
     for s, e in ranges:
@@ -288,16 +306,17 @@ def _pieces(ranges, data):
     return pieces
 
 
-def check(path, ranges, image, binary=False, regions=None, relocs=None, vma=0):
+def check(path, ranges, image, binary=False, regions=None, relocs=None, vma=0, boundaries=()):
     """Decodes the code ranges, leaves out the data regions and classifies every instruction.
     regions: [(start, end, "mmx" | "cpuid")], dispatched regions (see above). relocs: the set of
     base relocation sites of a PE image, or None (raw code: no byte-level table discovery).
     Returns {"counts": {mnemonic: n}, "problems": [(address, kind, mnemonic, text)],
     "ambiguous": [(address, mnemonic, bytes)], "data": [(start, end, kind)],
     "lines": [(address, bytes, text)] of the final decoding, "tables": {table: end} confirmed,
-    "unconfirmed": [table], "sites": [(site, table)] found in the bytes}."""
+    "unconfirmed": [table], "sites": [(site, table)] found in the bytes}. boundaries: addresses
+    where decoding restarts (the starts of the modules' code contributions)."""
     first = []
-    for s, e in ranges:
+    for s, e in _split(ranges, boundaries):
         first += objdump(path, s, e, binary, vma)
     sites = indexed_jump_sites(image, ranges, relocs)
     exclude = set()
@@ -305,7 +324,7 @@ def check(path, ranges, image, binary=False, regions=None, relocs=None, vma=0):
         data = data_regions(image, ranges, first, relocs, exclude)
         tables = jump_tables(image, ranges, table_refs(first) | {t for _, t in sites}, relocs, exclude)
         decoded = []
-        for s, e in _pieces(ranges, data):
+        for s, e in _split(_pieces(ranges, data), boundaries):
             decoded += objdump(path, s, e, binary, vma)
         unconfirmed = set(tables) - table_refs(decoded)
         if not unconfirmed:

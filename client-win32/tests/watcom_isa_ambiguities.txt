@@ -1,7 +1,6 @@
 # Pinned OpenWatcom runtime (D-132). Sites reviewed with the 486/387 linear sweep.
 # Archive member segment member-relative-offset mnemonic instruction-bytes.
 # These are ambiguity exceptions, never exceptions to the 486/387 allow-list.
-clib3r.lib chipd32.asm _TEXT 0001 ins 6c
 clib3r.lib chipd32.asm _TEXT 012a int cd06
 clib3r.lib chipd32.asm _TEXT 0135 int cd06
 clib3r.lib chipd32.asm _TEXT 016e int cd06
@@ -56,5 +55,3 @@ clib3r.lib segdefns BEGTEXT 0000 int3 cc
 clib3r.lib setjmp _TEXT 0092 verr 0f00e2
 clib3r.lib setjmp _TEXT 009e verr 0f00e2
 clib3r.lib setjmp _TEXT 00aa verr 0f00e2
-clib3r.lib wmainwnt.c _TEXT 0002 in e583
-clib3r.lib wmainwnt.c _TEXT 0004 in ec

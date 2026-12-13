@@ -55,12 +55,19 @@ missed, for example, `pmaddwd` and the MMX extensions):
   transfer are left out. Neither can contain a later instruction: those all begin with, or
   use as opcode, a byte that is not printable (0x0F, 0xD8–0xDF, or a VEX/EVEX prefix followed by
   a byte of 0xC0 or more), and a table is left out only where code indexes it and every dword
-  is a code address. The checker reviews unusual decoded instructions by archive member,
-  segment offset, mnemonic and exact bytes using the verbose link map. It rejects new sites.
-  Both D3 builds match the 57 recorded OpenWatcom sites, including runtime instructions and
-  data decoded by the linear sweep.
+  is a code address. Because OpenWatcom places a switch table before the function that
+  dispatches through it, the sweep can swallow the indexing jump; the checker therefore also
+  finds `jmp [reg*4+table]` (`FF 24 SIB disp32`) in the bytes where the disp32 is a base
+  relocation site naming code, requires every table dword to be a relocation site, and leaves a
+  table out only when an instruction of the final decoding indexes it (an unconfirmed relocated
+  indexing site fails). Decoding restarts at each module's code contribution from the link map,
+  so an alignment byte cannot absorb the next module's first instruction (D7 E2). The checker
+  reviews unusual decoded instructions by archive member, segment offset, mnemonic and exact
+  bytes using the verbose link map. It rejects new sites. All three JPEG builds match the 54
+  recorded OpenWatcom sites (57 before D7 E2: three were artefacts of the sweep running into a
+  module start), including runtime instructions and data decoded by the linear sweep.
 - **Limits.** Decoding is `objdump`'s linear sweep, which is trusted; data that is neither a
-  table nor text can absorb the first bytes of the code after it, and the 57 ambiguous sites in
+  table nor text can absorb the first bytes of the code after it, and the 54 ambiguous sites in
   the OpenWatcom run-time library are not disproved as misaligned code or non-table data. The
   check therefore shows that `objdump`'s linear sweep decoded no disallowed post-486 mnemonics
   outside those limits, not that every byte of the run-time library is verified 486 code. The
