@@ -6895,3 +6895,46 @@ monitors (Windows 98: the primary display is classified) are unverified.
   supported mode (`TC.TXT`). `layout`, `window` and `settings measure` record window geometry for the 640x480
   usability assessment (`TL.TXT`). These hooks add no import outside the reviewed Windows 95 list.
 
+
+## D-175 · 2026-12-13 · Initial frame fitted to the desktop work area
+
+**Decision.** After the frame is created, and before it is shown, its size and position are fitted to the work area
+that `SystemParametersInfoA` `SPI_GETWORKAREA` reports. The whole screen is used if that call fails.
+- **Size.** Each dimension keeps the default 640x480 where the work area holds it. Otherwise it takes the work
+  area's size, but never goes below the minimum tracking size (320x200).
+- **Position.** Windows' default position is moved only as far as needed to lie inside the work area. A work area
+  smaller than the minimum gets the minimum at its top-left corner, so the caption and menu stay reachable.
+- **Unchanged.** Resizing, maximizing and the minimum tracking size are not affected.
+
+The calculation is portable (`ui_fit_window` in `uitext.c`) and tested on the host. The test-mode command
+`window fit L T R B` applies the same production path to a pretended work area. The message for a 1-bit display now
+reads "1 bit per pixel".
+
+**Facts.**
+- [hw] At 800x600 the frame was created at 640x480 at (110,110), Windows' cascade position. It ended 18 px below the
+  572-px work area, so in ordinary use the taskbar covered part of the status strip. With the correction the same
+  start-up placed it at (110,92) (P233, 800x600x16, `dfa536b`).
+- [code] At 640x480 a 640x480 frame cannot fit: the default taskbar leaves 452 px.
+- [host] The tests cover 640x480, 800x600 and 1024x768 with the taskbar at the bottom, top, left or right, two rows
+  high, half the screen wide, or auto-hidden. They also cover work areas smaller than the frame and than the
+  minimum, and default positions inside, beyond and before the work area. All 124 checks pass. Three seeded faults
+  (no fitting, no move, no shrink) give 8, 6 and 7 failures.
+- [hw] `TL` at 800x600x16 ran with pretended work areas: 640x452 (bottom taskbar), 640x452 at y 28 (top), 580x480 at
+  x 60 (left), 580x480 (right), 800x572 and 400x300. In each the frame fitted inside, with no control overlapping or
+  outside it and the menu bar on one line. The address bar was at least 151 px wide; the viewport was 612x338 for
+  640x452 and 372x186 for 400x300; both scroll bars reached the far corner.
+
+**Alternatives.**
+- **A smaller default size for every screen.** Not chosen: it shrinks the window where 640x480 fits (800x600 and up).
+- **Start maximized on small screens.** Not chosen: it changes the window state the user expects. The work-area fit
+  keeps a normal, restorable window.
+- **Positioning only, without shrinking.** Not chosen: at 640x480 no position keeps a 640x480 frame inside the work
+  area.
+
+**Rationale.** The smallest change that keeps the whole initial window visible with the taskbar on any edge. It
+uses only imports already on the reviewed Windows 95 list (`SystemParametersInfoA`, `GetWindowRect`,
+`SetWindowPos`).
+
+**Limits.** Only the primary display's work area is used (multiple monitors are not handled specially). A taskbar
+that moves after start-up is not followed. Real taskbars on edges other than the bottom were not set on hardware;
+those cases are pretended through `window fit`.

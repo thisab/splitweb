@@ -586,13 +586,17 @@ satisfactory, and they are not counted as evidence for G10.
 Per mode, from the same client build: `TC`, `TL`, `TR` and `TM` (RESULT ok, 0 errors), then a network session with
 the D-007 reference pages.
 
-| Mode | TC | TL | TR | TM | Reference pages |
-|---|---|---|---|---|---|
-| 800x600, 8 bpp | ok | ok | ok | ok | ok (5 of 5) |
-| 800x600, 16 bpp | pending | pending | pending | pending | pending |
-| 640x480, 8 bpp | pending | pending | pending | pending | pending |
-| 640x480, 16 bpp | pending | pending | pending | pending | pending |
-| a 16-colour mode, if the driver offers one | `TC16` pending | not run | not run | not run | not run |
+| Mode | Client revision (exe sha256 prefix) | TC | TL | TR | TM | Reference pages |
+|---|---|---|---|---|---|---|
+| 800x600, 8 bpp | `86560c2` (`0a7a5f6663323dad`), before D-175 | ok | ok | ok | ok | ok (5 of 5) |
+| 800x600, 16 bpp | `dfa536b` (`26ec47faac766814`), with D-175 | ok | ok | ok | ok | ok (5 of 5) |
+| 640x480, 8 bpp | | pending | pending | pending | pending | pending |
+| 640x480, 16 bpp | | pending | pending | pending | pending | pending |
+| a 16-colour mode, if the driver offers one | | `TC16` pending | not run | not run | not run | not run |
+
+D-175 changes only the frame's initial size and position. The 800x600x8 rendering and network results stand. Its
+placement check is covered by `TL` at 800x600x16: the work area does not depend on colour depth, and `window fit`
+also covers the 800x572 work area.
 
 **800x600, 8 bpp [hw] (2026-12-13).** Identity checked from each job's `info` line: Windows 98 4.10.2222,
 65,020 KiB physical, 800x600, 8 bits x 1 plane, 256-entry palette device. Client build `0a7a5f6663323dad` (sha256
@@ -616,12 +620,27 @@ prefix). Every job reported RESULT ok with 0 errors, 0 skipped checks, and heap 
   (31-138 images held, 0 refused, 0 memory failures), was laid out at the viewport width (612 px), and scrolled to
   1,500 px or to its end. Layout was unchanged throughout. The server peaked at 492 MB, inside a 2 GiB memory scope.
 
-**Finding (usability, not a script failure).** The frame is created at 640x480 at the default position Windows chooses.
+**Finding (usability; corrected by D-175).** The frame is created at 640x480 at the default position Windows chooses.
 At 800x600 that position was (110,110), so the frame ends 18 px below the 572-px work area, under the taskbar,
 which in ordinary use covers the lower part of the status strip and the frame (test mode's window is topmost). At 640x480 a 640x480 frame
 cannot fit the work area at all (452 px high with the default taskbar). Proposed correction, for review: limit the
 initial frame to the work area (`SystemParametersInfoA` `SPI_GETWORKAREA`, already imported) and keep it inside it.
-Not applied during the matrix, so all modes run the same build.
+Confirmed as a defect at review and corrected before
+the matrix continued (D-175).
+
+**800x600, 16 bpp [hw] (2026-12-13, `dfa536b`).** Identity as above, at 800x600, 16 bits (5-6-5 band), no palette.
+- **`TC`.** As at 8 bpp, and "1 bit per pixel" reads correctly.
+- **`TL`.**
+  - Start-up placement: Windows chose (110,110) and the frame went to (110,92), inside the work area.
+  - Geometry at the default size, maximized and restored: as at 8 bpp.
+  - The `window fit` cases are listed in D-175.
+  - A first `TL` run on `3517bd2` failed one step, `window fit 10 20 300 180`. That work area is smaller than the
+    minimum tracking size, and the frame took the minimum at its corner, as designed and as the host tests expect.
+    The test hook wrongly required containment there; it now requires it only when the work area holds the
+    minimum (`dfa536b`). That run's other steps passed, and `TC` was repeated on `dfa536b`.
+- **`TR`, `TM`.** RESULT ok. All 23 compares identical (16 in TR, 7 in TM). All 7 mask checks: 0 wrong pixels.
+- **Reference pages.** 5 of 5 loaded through the address bar (31-150 images held, 0 refused). Each was laid out at
+  612 px and scrolled. The server peaked at 304 MB, inside a 2 GiB scope.
 
 **640x480 usability assessment.** Automated rendering checks alone do not establish usability. At 640x480 each point
 below is assessed from `TL` geometry and recorded with its evidence:
