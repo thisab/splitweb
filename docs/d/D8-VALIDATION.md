@@ -591,7 +591,7 @@ the D-007 reference pages.
 | 800x600, 8 bpp | `86560c2` (`0a7a5f6663323dad`), before D-175 | ok | ok | ok | ok | ok (5 of 5) |
 | 800x600, 16 bpp | `dfa536b` (`26ec47faac766814`), with D-175 | ok | ok | ok | ok | ok (5 of 5) |
 | 640x480, 8 bpp | `dfa536b` (`26ec47faac766814`), with D-175 | ok | ok | ok | ok | ok (5 of 5); operator visual assessment pending |
-| 640x480, 16 bpp | | pending | pending | pending | pending | pending |
+| 640x480, 16 bpp | `dfa536b` (`26ec47faac766814`), with D-175 | ok | ok | ok | ok | ok (5 of 5) |
 | a 16-colour mode, if the driver offers one | | `TC16` pending | not run | not run | not run | not run |
 
 D-175 changes only the frame's initial size and position. The 800x600x8 rendering and network results stand. Its
@@ -672,6 +672,16 @@ Every job reported RESULT ok with 0 errors, 0 skipped checks, and heap and GDI 0
   is comfortable, how keyboard and mouse use of the menus and dialog feels. This waits for the operator's visual
   assessment with the production client. The start-up warning box cannot appear in a supported mode; it waits for a
   16-colour mode, if the driver offers one.
+
+**640x480, 16 bpp [hw] (2026-12-13, `dfa536b`).** Identity as above, at 640x480, 16 bits (5-6-5 band; the 5-6-5
+DIB path check passed), no palette. Every job reported RESULT ok with 0 errors, 0 skipped checks, and heap and GDI 0
+at exit.
+- **Geometry.** As at 640x480x8: the initial frame was fitted to 640x452 at (0,0); the address bar is 391 px (399
+  maximized); the viewport is 612x338 (620x346 maximized); the far corner of the tall fixture was reached; the
+  Connection dialog is 405x298 inside the work area with all 8 controls inside it; no overlap.
+- **Rendering.** All 23 compares are identical (16 in TR, 7 in TM), and all 7 mask checks have 0 wrong pixels.
+- **Reference pages.** 5 of 5 (31-139 images, 0 refused), at 612 px, scrolled. The server ran on port 8095, because
+  the manual-assessment server held 8094, and peaked at 300 MB inside a 2 GiB scope.
 
 **640x480 usability assessment.** Automated rendering checks alone do not establish usability. At 640x480 each point
 below is assessed from `TL` geometry and recorded with its evidence:
