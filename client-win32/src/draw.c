@@ -1317,8 +1317,35 @@ void draw_paint(HDC hdc, const RECT *rc)
 #define DC_SENT 0x7BEDU
 
 static WORD dc_a[DC_PITCH * DC_H], dc_b[DC_PITCH * DC_H];     /* bottom-up 5-5-5 and 5-6-5 */
-static WORD dc_ra[DC_WW * DC_WH], dc_rb[DC_WW * DC_WH];       /* the window after each draw */
-static WORD dc_rc[DC_WW * DC_WH], dc_rd[DC_WW * DC_WH];
+/* The window read-backs and the edge tables of the diagnostics (dibcheck, dibmap): 4 x 56,000 + 32,768
+   bytes, needed only while one of them runs. They are committed on entry and released on exit (E2),
+   not kept as static data in the image. */
+#define DE_MAX_W 4096
+struct dws {
+    WORD ra[DC_WW * DC_WH], rb[DC_WW * DC_WH], rc[DC_WW * DC_WH], rd[DC_WW * DC_WH];
+    WORD s[4][DE_MAX_W];
+};
+static struct dws *diagws;
+#define dc_ra (diagws->ra)
+#define dc_rb (diagws->rb)
+#define dc_rc (diagws->rc)
+#define dc_rd (diagws->rd)
+#define de_s (diagws->s)
+
+static int dws_get(const char *who)
+{
+    diagws = (struct dws *)VirtualAlloc(NULL, sizeof(struct dws), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!diagws)
+        log_line("%s: skipped (no memory for the %lu-byte diagnostic workspace)", who, (unsigned long)sizeof(struct dws));
+    return diagws != NULL;
+}
+
+static void dws_put(void)
+{
+    if (diagws)
+        VirtualFree(diagws, 0, MEM_RELEASE);
+    diagws = NULL;
+}
 
 static void dc_source(void)
 {
@@ -1554,7 +1581,20 @@ static int draw_dibcheck8(void)
     return wrong_cases != 0 || control != 1;
 }
 
+static int draw_dibcheck_in(void);
 int draw_dibcheck(void)
+{
+    int r;
+    if (G.bpp == 8)
+        return draw_dibcheck8();        /* its own buffers; none of the workspace */
+    if (!dws_get("dibcheck"))
+        return 1;
+    r = draw_dibcheck_in();
+    dws_put();
+    return r;
+}
+
+static int draw_dibcheck_in(void)
 {
     static const int dims[][2] = {
         { 37, 29 }, { 74, 58 }, { 111, 87 }, { 148, 116 }, { 56, 44 }, { 25, 19 }, { 19, 15 }, { 74, 87 }, { 13, 9 }
@@ -1568,8 +1608,6 @@ int draw_dibcheck(void)
     int same_cases = 0, lsb_cases = 0, other_cases = 0, fixbad = 0, edgebad = 0;
     long px = 0, differ_lsb = 0, differ_other = 0, differ_known = 0, ident = 0, stretched_px = 0, stretched_lsb = 0;
     const int ay = 24;
-    if (G.bpp == 8)
-        return draw_dibcheck8();
     if (!G.band_bits || mask_kind() != MP_565 || G.band_w < DC_WW || G.band_h < DC_WH) {
         log_line("dibcheck: skipped (the band is not a 5-6-5 DIB section of at least %d x %d)", DC_WW, DC_WH);
         return 0;
@@ -1759,8 +1797,7 @@ int draw_dibcheck(void)
    result with the compensation forced, the 5-6-5 result must equal the 5-6-5 result with it forced, and
    the 5-6-5 result must equal the 5-5-5 result but for the green's lowest bit (the 37 -> 25 class: its first
    column), and for integer ratios the source words replicated. Returns the number of failed cases. */
-#define DE_MAX 4096
-static WORD de_s[4][DE_MAX];
+#define DE_MAX DE_MAX_W
 
 /* scans the band; the visible part (band coordinates) goes to store, anything else that is not the sentinel is
    counted and put back; returns the count, and in *insent the visible pixels that are still the sentinel */
@@ -1923,7 +1960,18 @@ static int dibedge(void)
 static WORD dm_ga[DC_PITCH * DC_H], dm_gb[DC_PITCH * DC_H];
 static WORD dm_fa[8 * 8], dm_fb[8 * 8];        /* a 4 x 4 flat source, 4 words padded to 4 (stride 8 bytes) */
 
+static int draw_dibmap_in(void);
 int draw_dibmap(void)
+{
+    int r;
+    if (!dws_get("dibmap"))
+        return 1;
+    r = draw_dibmap_in();
+    dws_put();
+    return r;
+}
+
+static int draw_dibmap_in(void)
 {
     static const int ratios[][2] = { { 2, 1 }, { 3, 1 }, { 3, 2 }, { 2, 3 }, { 1, 2 } };   /* dest : source */
     RECT area;
