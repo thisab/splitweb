@@ -6,9 +6,10 @@ socket-handle reuse corrected (D-171, D-173; §5). D8.3 automated portion accept
 start-up detection of unsupported modes (D-174) and the initial-window fit (D-175) accepted. Physical rendering and
 geometry passed at 800x600 and 640x480, 8 and 16 bpp. Manual visual acceptance and the physical 16-colour check are
 not passed: they are deferred to one consolidated operator campaign in D8.7 (D-176, §6.2). D8.7 human exploratory
-validation (D-172, §6); final checks become D8.8. D8.4 planned (§8), not begun.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-176.
-D8.4 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+validation (D-172, §6); final checks become D8.8. D8.4 re-planned (§8, D-177): the P3 933 campaign is prepared and
+waits for the operator; reduced-RAM P233 follows its review; Windows 95, 486 and non-MMX are recorded as unvalidated.**
+Baseline `55717c1` (D7 accepted and closed); decisions through D-177.
+D8.4 and later stages have not begun (no hardware has been accessed for D8.4). Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -76,7 +77,9 @@ unchanged.
 a decision, with a tested message, on start-up detection of < 256 colours, or the recorded reason it is not reliable.
 
 **D8.4**: per configuration actually provided: start, imports, TR/TM/TP, one network session with images, heap/GDI 0;
-16/32 MiB: V measured, IMAGES.md 4.7 updated from measurement, A > 0 at 16 MiB with DEFLATE and JPEG.
+16/32 MiB: V measured, IMAGES.md 4.7 updated from measurement, A > 0 at 16 MiB with DEFLATE and JPEG. The P3 933
+criteria are fixed in §8.2; each result is stated in one evidence category (§8.1, D-177); configurations that cannot
+be provided are recorded as unvalidated, with no claim of support.
 
 **D8.5**: ≥ 4 concurrent sessions with different negotiated limits: each session's U, ids and frees match a
 single-session run of the same script; no cross-session image or state; per-session memory released after
@@ -768,52 +771,152 @@ functions on the reviewed Windows 95 list).
 **Servers.** Every browsing server ran in a 2 GiB memory scope (peak 492 MB) and was stopped by its own pid. The
 manual-assessment server was stopped after the decision to defer the manual checks; it had received no connection.
 
-## 8. D8.4 legacy hardware and operating systems: plan (prepared 2026-12-13; not begun)
+## 8. D8.4 legacy hardware and operating systems (re-planned 2026-12-13, D-177; P3 campaign prepared, not begun)
 
 **Scope** (§1: D7-CLOSURE M6, M7, C1, C5; C2 moved here from D8.3). Windows 95, the 486DX and 16/32 MiB are
-**conditional support requirements**. Each is validated before support is declared; otherwise it is documented as
-a limitation in the release notes, with no release block. Nothing here changes the protocol, production defaults or
-accepted behaviour. A defect found is corrected only with its own regression test and review.
+conditional support requirements: validated before support is declared, otherwise recorded as unvalidated with no
+release block. Nothing here changes the protocol, production defaults or accepted behaviour. A defect found is
+corrected only with its own regression test and review.
 
-**Already established without hardware.**
-- `check_exe` passes for all three builds: every import is on the reviewed Windows 95 list, and every instruction
-  is on the 486/387 allow-list (MMX only in the dispatched libjpeg-turbo regions, selected by CPUID).
-- These are static checks. They establish neither Windows 95 behaviour nor 486 performance.
+**Hardware available (operator, D-177).** Pentium III 933 with Windows 98; Pentium MMX 233 with Windows 98;
+possibly smaller SDRAM modules for the P233 (compatibility not established). No Windows 95 installation and no 486.
+Preparing a 486 with Windows 95 and 16 MiB is deferred and is not a prerequisite for the initial release.
 
-| Item | Configuration | Operator action | Acceptance (§3) | If not provided |
-|---|---|---|---|---|
-| M6 Windows 95 | an original Windows 95 installation (version and build recorded) | provide it; first confirm that W9xRunner runs on it (its Windows 95 support is unverified) | start, imports, TR/TM/TP at the available depth, one network session with images, a short `netrx short` run; RESULT ok, heap and GDI 0 | release notes: Windows 95 untested |
-| M7 16 and 32 MiB | the P233 with physical RAM reduced to 32, then 16 MiB | remove modules and restore them; agents never change system settings. A `MaxPhysPage` limit is an OS setting, used only by explicit operator decision and labelled as simulated | V measured and IMAGES.md 4.7 updated from the measurement; A > 0 at 16 MiB with DEFLATE and JPEG; the D8.1 pressure subset passes; no swap-file growth beyond the controller's thresholds without a recorded escalation; RESULT ok, heap and GDI 0 | release notes: those sizes untested; the IMAGES.md 4.7 values stay marked "assumed" |
-| C1 486DX, non-MMX Pentium | operator-provided hardware | provide and connect it; emulation (QEMU `-cpu 486`) only with approval to install, and only as a functional instruction check | the scalar path chosen by CPUID; no illegal instruction; decoded CRCs equal to the P233's; timings recorded without targets | release notes: 486 untested (the static allow-list check stays) |
-| C5 `netrx short` on older hardware | with M6 or C1 | none beyond M6/C1 | 0 stalls; counters recorded | not run |
-| C2 other drivers, 15 and 32 bpp | the P3 933 (another card), or another machine | power it on; set 15/32 bpp if its driver offers them | E5 eligibility logged; TR/TM pass; strip check recorded; 15/32 bpp stay on GDI unless validated | 15/32 bpp and other drivers stay untested |
+**Stages (each ends with a stop and a report).**
+1. **P3 933 (C2)**, §8.2. Compatibility and regression, a small matrix.
+2. **P233 with reduced RAM (M7)**, outline §8.3, planned in detail after the P3 review.
+3. **Legacy targets (M6, C1, C5)** without hardware, §8.4.
 
-**Order (fewest operator actions; one changed dimension at a time).**
-1. **C2 on the P3 933.** It needs only power and a runner identity check (separate instance), with no change to the
-   P233. Run TR/TM/TP and a network session at its default mode, then at 15/32 bpp if the operator sets them.
-2. **M7 on the P233, one RAM step at a time.** 32 MiB first, then 16 MiB. Same build, same scripts, same server; the
-   only change is the RAM. Restore 64 MiB afterwards and confirm it with an `info` line. V is measured by the method of the
-   64 MiB measurement (checkpoint B), at the same script point. The D8.1
-   pressure subset runs at the controller's own thresholds, with the operator warned before significant pressure.
-3. **M6 Windows 95.** Runner smoke test first: `status`, then a trivial job. Then the client, at whatever depth the
-   installation offers. If the runner does not work there, the operator decides whether to start the client by hand
-   with `-l`, and the logs are collected afterwards.
-4. **C1 and C5 on a 486 or non-MMX machine,** if provided. If one machine combines Windows 95 and a 486, M6 runs
-   there first on its own scripts and C1 follows, so that a failure is attributed to one dimension.
+### 8.1 Evidence categories (D-177)
 
-**Agent preparation (no hardware, on approval of this plan).**
-- A job tool per configuration, extending `d83_job.py`. It recognises the configuration from the `info` line, records
-  the client revision and executable hash, and evaluates against the criteria above.
-- A small fixed script for the low-memory runs: start, pages with DEFLATE and JPEG, the pressure subset, exit.
-- No emulator installation and no operating-system or hardware change.
+A result is stated in exactly one category.
 
-**Stop conditions.** Stop at the first unexpected failure, investigate before any retry, and report. No reboot or
-disruptive test without authorization. Memory-heavy host work runs one job at a time in a 2 GiB scope.
+| Category | Meaning | Configurations now |
+|---|---|---|
+| Physically validated | run on the named machine, system, driver and mode | the P233 results of D5-D8.3 (1024x768 at 8, 16, 24 bpp; 800x600 and 640x480 at 8 and 16 bpp); the P3 once §8.2 runs |
+| OS-limited physical | physical hardware with the OS limiting usable RAM; installed RAM stated | none yet |
+| Forced-scalar | scalar decoder forced on a CPU that has MMX | P233 runs with the scalar path forced (not a non-MMX processor) |
+| Static compatibility check | import and instruction verifiers (`check_exe`) | Windows 95 import list, 486/387 allow-list, all three builds |
+| Intended compatibility target | stated in the architecture, no evidence | Windows 95, 486DX with x87, 16 and 32 MiB |
+| Untested | everything else | see README, "Display requirements" |
+
+The initial release may proceed without physical Windows 95 or 486 validation, provided its documentation does not
+claim verified support for them. The instruction-set baseline is not raised.
+
+### 8.2 P3 933 campaign (prepared; waits for the operator; the machine has not been accessed)
+
+**Purpose.** A second physical platform: a different CPU generation, graphics adapter and driver, hence different
+destination-band formats, display modes and timing. Compatibility and regression only: the P233 performance campaign
+is not repeated and nothing is optimised for the P3. Timings are recorded as context, with no target. A pass is a
+physically validated result for that adapter, driver and mode only (§8.1).
+
+**Operator actions (the minimum).** Everything else is done by the lead through the runner, one job at a time.
+1. **Confirm** that the campaign may start and that the lead may use the runner on the P3 (D-177 asks for this).
+2. **Power on** the P3 into Windows 98 with the network up, **leave its display mode as it is**, and tell the lead
+   what that mode is.
+3. **Runner.** The runner admits one live instance per share root, so the P233's runner must not be live while the P3's
+   is (a second one exits with status 3). Stop the P233's runner (Ctrl+C when idle) and start the P3's on the same
+   root. If the P3 has no runner installed, deploying it is the operator's call and a separate step (W9xRunner
+   `SETUP.md`); the lead does not deploy anything. Afterwards the operator reverses this before the P233 stage.
+4. **Read, do not change** (Display Properties, Settings, Advanced; Control Panel, System): the adapter and driver
+   names and versions, and the colour depths and resolutions the driver offers ("List All Modes"). The lead
+   records these as operator-reported.
+5. **Optional extra modes**, one change at a time at the same resolution, in the order 8 bpp (if not the default), 15,
+   32, then 16 or 24 as not yet covered: set the mode, say which, wait. A mode that needs a reboot is the operator's
+   decision. The lead never changes a mode. Without extra modes the campaign validates the default mode only.
+
+**What the lead then does (read-only, no hardware change).**
+- `status`, then a `SYSINFO.EXE` job (a tracked spike; read-only; writes only its own log): CPU (vendor and
+  identifier from the registry, family level), physical and available memory, Windows version, display. Recorded
+  as the identity. Each later job's `info` line must match it (build, physical memory) and must not be the P233's
+  (65,020 KiB); otherwise the lead stops.
+- The same client build and fixtures as the P233 (`SPLITWEB.EXE`, `turbo-mmx`), recording revision and executable
+  hash.
+
+**Test matrix (small, representative).**
+
+| Job | What it covers | Modes |
+|---|---|---|
+| `SYSINFO` | identity: CPU, RAM, Windows, display, timers | once |
+| `TC` | display classification (D-174), no start-up box in test mode | default |
+| `TB` | `dibcheck` and `dibmap`: native 5-5-5 and 5-6-5 destination band, read back; detection of the band format | each |
+| `TR`, `TM` | rendering regression (identical compares, 0 wrong mask pixels), masks | each |
+| `TP` | 8-bit palette: identity palette, realization, stale-index checks | 8 bpp |
+| `TE` | software-stretch eligibility on the band in use (D-167): logs, `stretch` counters, strips against GDI (`ssdiff`), `compare`; GDI paired paints as context | each |
+| `REF` | the five D-007 reference pages through the browsing server, scrolling, `imgstat`, heap and GDI | default; 15 and 32 bpp if set |
+| `LIFE` | D8.2 lifecycle on a second platform: 10 stale-`FD_CLOSE` reuse cycles and the genuine ends | default |
+
+About 9 jobs for the default mode and 5 or 6 for each extra mode. No screenshot or BMP job, no `T1`, `TS`, `NR`, and
+no `MASKBENCH`. Jobs are the lead's, one at a time, each preceded by the identity check. Servers run on a LAN port in the
+8094-8096 range, inside a 2 GiB memory scope when the browsing server is used, with the
+host's free memory and PSI checked first, and are stopped by their own pid.
+
+**Expected behaviour by band, fixed before running** (D-167 and its limits; a deviation is a finding, not a pass):
+
+| Display | Band | Expected |
+|---|---|---|
+| 8 bpp | palette device | PAL8 on the identity palette; strips not used; `TP` passes |
+| 15 bpp (5-5-5) | direct | RGB555 session, native 5-6-5 path off, GDI stretches (strips not used on 15 bpp) |
+| 16 bpp 5-6-5 | direct | native 5-6-5 path verified (or logged fallback), strips pass their check, strips equal GDI at integer ratios within the documented tolerance |
+| 16 bpp reported as 5-5-5 | direct | classified by the mask actually found; if the band is not 5-6-5, GDI |
+| 24 bpp | BGR | strips pass their check, same tolerance |
+| 32 bpp | direct | strips not used; GDI; correct rendering through the band |
+
+15 and 32 bpp stay on GDI even if their rendering is correct: enabling another path needs a separate decision.
+
+**Acceptance.**
+- Identity recorded as above, with the operator-reported adapter, driver and mode list marked as such.
+- Every job RESULT ok, 0 errors, 0 skipped checks that the mode allows, heap and GDI 0 at exit.
+- `TR` and `TM` compares identical, 0 wrong mask pixels. A failed band self-test is acceptable only if it logs the
+  fallback and the rendering stays correct.
+- Band classification and the eligibility lines match the table. Where strips are used, 0 pixels differ by more than
+  12 in a channel at integer ratios.
+- `REF`: 5 of 5 pages load, scroll and navigate; the client's total equals the planner's after every document (G3).
+- `LIFE`: 10 of 10 cycles without a spurious peer close; the genuine ends end as expected.
+- MMX routines run in the JPEG decodes (`perf` lines), no illegal instruction. This is the P3's own CPU: it says
+  nothing about 486 or non-MMX processors.
+- Resources: servers and scopes stopped by pid, no leftover run directory on the host beyond the local record, and
+  the P3's runner stopped by the operator before the P233's is restarted.
+
+**Stop conditions.** Stop at the first unexpected failure (a failed identity check, an unknown mode, a runner that
+does not answer, an unexpected result), investigate before any retry, report. No reboot or disruptive test without
+authorization. The P3 has no standing job-count authorization: the default limits of `docs/d/D-READINESS.md` §1.1
+apply except where the operator extends them for this matrix.
+
+**Prepared.** A local job tool (untracked) builds each job from the same fixtures, evaluates the identity, result
+and eligibility lines, and keeps compact summaries. It has not been run: no hardware has been accessed.
+
+### 8.3 Reduced-RAM P233 (M7; outline, detailed after the P3 review)
+
+- **Order.** Physical modules first (32 then 16 MiB) if they can be obtained conveniently and safely: no
+  disassembly, troubleshooting or purchases solely for the matrix. Otherwise a `MaxPhysPage` limit, proposed by the
+  lead with backup and restore procedures and applied only after the operator approves it.
+- **Honesty.** Windows and the client must both report the memory actually available (`info`, and an independent
+  `SYSINFO`). An OS-limited result is labelled as such (§8.1), with the installed RAM stated.
+- **Tests.** Start-up and connection; realistic browsing; negotiated image budgets (IMAGES.md 4.7); mixed codecs
+  (DEFLATE and JPEG, A > 0 at 16 MiB); cache eviction and recovery; temporary placeholders; resource cleanup;
+  responsiveness; the D8.1 pressure subset only at the controller's own thresholds, with no aggressive artificial
+  pressure at 16 MiB.
+- **Runner overhead, measured independently.** The runner's resident footprint is measured without the client: the
+  available memory reported by `SYSINFO` or `MEMDIAG` with no runner, with the runner idle and with the runner
+  running a trivial job. The first of these needs the operator to start the program by hand. The client's figures are
+  then read net of it.
+- **Restoration.** The original configuration is restored and confirmed with an `info` line.
+
+### 8.4 Legacy targets without hardware (M6, C1, C5)
+
+- **Windows 95.** Import compatibility stays a static check (`check_exe`, USER32 80 functions on the reviewed list).
+  Functional validation is **unavailable**; no installation is made on a working Windows 98 system.
+- **486DX, 387.** The instruction allow-list and the scalar decoder stay (static). Execution and performance are
+  **unvalidated**.
+- **Non-MMX.** The existing forced-scalar evidence is reused and labelled forced-scalar; it is not a physical non-MMX
+  validation (§8.1).
+- **Deferred.** The combined 486 / Windows 95 / 16 MiB campaign. No emulator or operating system is installed without a
+  separate authorization. `netrx short` on older hardware (C5) is not run.
+- **Release documentation** states these as intended targets with static checks only, never as verified support.
 
 **Evidence and limits.** Tags as in §1. A result on one configuration is not claimed for another: Windows 98 Lite is
-not Windows 95, and the P233 is not a 486. Emulation is never performance or compatibility evidence on its own.
+not Windows 95, the P233 and P3 are not 486s, and forced-scalar is not a non-MMX CPU.
 
-**Needs an operator decision before D8.4 begins.** Which of the P3 933, reduced RAM, a Windows 95 installation and a
-486 or non-MMX machine can be provided, and when. Also whether `MaxPhysPage` simulation is acceptable for M7 where
-module removal is impractical.
-
+**Needs an operator decision before the P3 campaign begins.** The confirmations and actions of §8.2, in particular
+the runner arrangement (item 3) and whether the P3 already has a runner installed.

@@ -214,6 +214,11 @@ protocol 0.4.
   API list and instructions are within the 486 and 387 sets (`make check` in
   `client-win32`). That is not a test on the real system.
 - Windows 98 Lite is not counted as Windows 95 verification.
+- Support claims keep their evidence apart: *physically validated* (named machine, system, driver and mode),
+  *OS-limited physical* (the OS limits usable RAM; installed RAM stated), *forced-scalar* (the scalar decoder forced on a
+  CPU that has MMX; not a non-MMX processor), *static compatibility check*, *intended compatibility target* and
+  *untested*. Windows 95 and the 486DX with x87 are intended targets with static checks only: no functional or
+  performance validation exists, and none is claimed (D-177).
 
 ### Display requirements
 

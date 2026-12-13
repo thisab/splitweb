@@ -1005,9 +1005,17 @@ rendering and geometry passed on the P233 at 800x600 and 640x480, 8 and 16 bpp (
 `docs/d/D8-VALIDATION.md` §7). **Not passed:** the physical 16-colour check, the start-up warning box outside test mode,
 and every manual visual and usability check. They are deferred to one consolidated operator campaign in D8.7 (D-176).
 C2 (other drivers, 15/32 bpp) moves to D8.4.
-**D8.4 legacy hardware and operating systems: plan prepared, not begun** (`docs/d/D8-VALIDATION.md` §8). Windows 95,
-16/32 MiB, 486DX and non-MMX, `netrx short` on older hardware, and C2 on the P3 933. Each item is conditional on the
-operator providing the configuration; otherwise it is a documented limitation.
+**D8.4 legacy hardware and operating systems: re-planned (D-177), not begun** (`docs/d/D8-VALIDATION.md` §8). Order by
+available hardware: (1) the Pentium III 933 with Windows 98, a small compatibility and regression matrix (second
+platform, other graphics driver, native destination-band detection, indexed and direct colour, 15 and 32 bpp where
+offered, software-stretch eligibility and fallback, lifecycle, reference pages; no repeat of the P233 performance
+campaign, no P3 optimisation), prepared and waiting for the operator's go-ahead and the runner arrangement; (2) the P233
+with 32 and 16 MiB, physical modules preferred, an OS-limited configuration only by operator decision and labelled as
+such; (3) Windows 95, 486DX and non-MMX recorded as unvalidated: static import and instruction checks and forced-scalar
+evidence only, a combined 486 / Windows 95 / 16 MiB campaign deferred and not a prerequisite for the initial release.
+The release documentation distinguishes physically validated, OS-limited physical, forced-scalar, static-check,
+intended-target and untested configurations and claims no verified support for Windows 95 or the 486. The instruction-set
+baseline is not raised.
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

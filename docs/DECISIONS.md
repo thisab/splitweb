@@ -6977,3 +6977,54 @@ operator step (D-172), with the fewest reboots and mode changes.
 
 **Limits.** Until D8.7 runs, the release notes may not claim the unsupported-mode warning as verified on hardware
 in a real 16-colour mode, nor 640x480 as accepted for human use.
+
+## D-177 · 2026-12-13 · D8.4 re-planned: P3 933 first, low-memory P233 second, legacy targets kept as unvalidated; evidence categories for support claims
+
+**Decision.**
+1. **D8.4 order changes** to what the available hardware allows: (1) the Pentium III 933 with Windows 98, a small
+   representative matrix (C2); (2) the Pentium MMX 233 with reduced RAM, physical modules preferred and an
+   OS-limited configuration only by explicit operator decision (M7); (3) legacy targets recorded without hardware (M6,
+   C1, C5). Each stage ends with a stop for review. No Windows 95 installation or 486 is available, and preparing one
+   is not a prerequisite for the initial release.
+2. **Release without Windows 95 or 486 validation is allowed**, provided the documentation does not claim verified
+   support. The compatibility targets stay in the architecture: the 486DX with x87 baseline (D-064), no MMX or SSE
+   baseline, the reviewed Windows 95 import list. The instruction-set baseline is not raised because older hardware
+   is currently unavailable.
+3. **Support claims use six categories, and a result is stated in one category only:**
+   - *physically validated*: run on the named machine, operating system, graphics driver and display mode;
+   - *OS-limited physical*: run on physical hardware with the operating system limiting usable RAM (`MaxPhysPage`);
+     physically installed RAM stays stated, and the result is not a claim about a machine that has less RAM installed;
+   - *forced-scalar*: the scalar decoder path forced on a processor that has MMX; it does not establish a physical
+     non-MMX processor;
+   - *static compatibility check*: the import and instruction verifiers; not a test on the real system;
+   - *intended compatibility target*: stated in the architecture, no evidence;
+   - *untested*.
+4. **P3 933 constraints.** The campaign is for compatibility and regression only. The full P233 performance
+   campaign is not repeated, and nothing is optimised for the P3. 15 and 32 bpp stay on GDI unless a separate decision
+   enables another path on validated evidence. Matrix, criteria and operator actions: `docs/d/D8-VALIDATION.md` §8.
+5. **Low-memory stage constraints.** Avoid aggressive artificial pressure, particularly at 16 MiB. Measure the runner's
+   own memory overhead independently of the client. Any configuration change is proposed with backup and restore
+   steps and approved by the operator first; the original configuration is restored afterwards. Windows and the client
+   must both report the memory actually available.
+
+**Facts.** [operator] Hardware: P3 933 with Windows 98, P233 with Windows 98, possibly smaller SDRAM modules for the
+P233 (compatibility not established); no Windows 95 installation. [repository] The runner admits one live runner
+per share root (W9xRunner `USAGE.md` §3), so the P3's runner and the P233's runner cannot be live on the same root
+together. The client's `info` line does not report the processor; the read-only `SYSINFO.EXE` (spikes) does.
+
+**Alternatives.**
+- **Keep the D-176 order (P3, then M7 on the P233, then Windows 95).** Kept in outline; Windows 95 and the 486 move
+  to "recorded as unvalidated" because they cannot be provided.
+- **Make a physical 486 with Windows 95 and 16 MiB a release prerequisite.** Not chosen: substantial operator effort
+  for one combined configuration, and a failure there would mix three dimensions.
+- **Treat forced-scalar P233 runs as non-MMX validation.** Not chosen: the processor, the memory system and the
+  timing differ; the run proves the scalar code path, nothing else.
+- **Treat an OS-limited 16 or 32 MiB as equal to physical.** Not chosen: the OS reserves and caches differently, and
+  the installed RAM still serves the runner and the driver.
+- **Raise the baseline to what is available.** Not chosen: it would drop the 486 target without a decision to do so.
+
+**Rationale.** The release is gated on evidence that exists. Keeping the categories separate prevents a test on one
+configuration from standing in for another, and the stage order puts the cheapest operator actions first.
+
+**Limits.** None of the categories above is a pass of a stage; the stage results will be recorded in D8-VALIDATION
+as they are produced.
