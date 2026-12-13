@@ -582,13 +582,18 @@ void test_mirror_scroll(int dx, int dy)
 }
 
 /* Bounded test-mode memory-pressure helper (D5.2 hardware validation only):
- * allocates 512 KiB VirtualAlloc chunks up to at most 16 MiB with strict stop
- * conditions (paging, 250 ms step latency, 20 s wall limit, alloc failure),
- * always released by test_release() on exit. */
+ * allocates 512 KiB VirtualAlloc chunks up to at most 32 MiB (the D8 G2
+ * authorization) with strict stop conditions (paging, 250 ms step latency,
+ * 20 s wall limit, alloc failure), always released by test_release() on exit.
+ * Scripts cannot branch, so a held allocation halts further growth itself: after
+ * a paging, allocation-failure or time stop, or a second latency stop, later
+ * grows are skipped until the next release. */
 #define MP_CHUNK_BYTES (512UL * 1024UL)
-#define MP_MAX_CHUNKS  32
+#define MP_MAX_CHUNKS  64
 static void *mp_chunks[MP_MAX_CHUNKS];
 static int mp_nchunks;
+static const char *mp_halted;   /* the stop that halted growth, until release */
+static int mp_latency_stops;
 
 static void mempress_release_n(int count)
 {
@@ -599,6 +604,10 @@ static void mempress_release_n(int count)
             mp_chunks[mp_nchunks] = 0;
         }
         count--;
+    }
+    if (mp_nchunks == 0) {
+        mp_halted = 0;
+        mp_latency_stops = 0;
     }
 }
 
@@ -2260,8 +2269,15 @@ static void mempress_cmd(char *p)
         const char *stop = "target_reached";
         DWORD wall0 = GetTickCount();
         unsigned long max_step_us = 0;
+        if (mp_halted) {
+            log_line("mempress grow: skipped, growth halted by an earlier stop=%s (held %d = %lu KiB)",
+                     mp_halted, mp_nchunks, (unsigned long)mp_nchunks * 512UL);
+            return;
+        }
         if (mib <= 0)
             mib = 1;
+        if (mib > MP_MAX_CHUNKS / 2)
+            mib = MP_MAX_CHUNKS / 2;
         target = (int)(mib * 2);
         if (target > MP_MAX_CHUNKS)
             target = MP_MAX_CHUNKS;
@@ -2305,10 +2321,17 @@ static void mempress_cmd(char *p)
                 }
             }
         }
+        if (!lstrcmpA(stop, "step_latency_250ms")) {
+            if (++mp_latency_stops >= 2)
+                mp_halted = stop;
+        } else if (lstrcmpA(stop, "target_reached")) {
+            mp_halted = stop;
+        }
         memadv_sample(&G.memadv, &sn);
-        log_line("mempress grow: +%d chunks (held %d = %lu KiB), stop=%s, max_step=%lu us, wall=%lu ms; "
+        log_line("mempress grow: +%d chunks (held %d = %lu KiB), stop=%s%s, max_step=%lu us, wall=%lu ms; "
                  "free=%lu cache=%lu swap=%lu po=%lu",
-                 steps, mp_nchunks, (unsigned long)mp_nchunks * 512UL, stop, max_step_us,
+                 steps, mp_nchunks, (unsigned long)mp_nchunks * 512UL, stop, mp_halted ? " (halted)" : "",
+                 max_step_us,
                  (unsigned long)(GetTickCount() - wall0), (unsigned long)sn.phys_free,
                  (unsigned long)sn.cache_current, (unsigned long)sn.swap_in_use,
                  (unsigned long)sn.page_outs);
