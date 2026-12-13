@@ -336,6 +336,11 @@ int draw_declare_palette(sw_u8 *rgb, int identity);
 int draw_pal8_table(void);
 void draw_session_colours(pc_rgb *out);
 int draw_display_changed(const char *why);
+/* D7 E5 (D-167): software stretching; the workspace is released at the session's end */
+void draw_stretch_release(void);
+void draw_stretch_test(int gdi, unsigned fail_next, const char *tag);   /* tests: mode, fault injection, counters */
+unsigned long draw_stretch_bytes(void);                                  /* the workspace held now */
+void draw_ssdiff(int colw, int rowh, int mut);                            /* tests: GDI against strips, read back */
 int draw_dibmap(void);        /* D6.1: report only; 1 when it could not run (no workspace) */
 int draw_dibcheck(void);      /* D6.1: RGB555 via BI_RGB vs RGB565 via BI_BITFIELDS, read back; failures */
 int draw_mask_place(const sw_rec *rec, const RECT *area, sw_drect *d, sw_drect *v);
@@ -392,7 +397,7 @@ void perf_decode_begin(const sw_image_info *info);
 void perf_decode_end(void);
 sw_u32 perf_clock_fn(void *user);
 void perf_decode_phase_done(void *user, const sw_image_info *info, const sw_decode_phase *ph);
-void perf_gdi_dib(unsigned long us, int stretched);
+void perf_gdi_dib(unsigned long us, int stretched);   /* stretched: 0 1:1, 1 GDI stretch, 2 software stretch (D-167) */
 void perf_gdi_blit(unsigned long us);
 void perf_scroll_swex(unsigned long us);
 void perf_scroll_op(unsigned long us);

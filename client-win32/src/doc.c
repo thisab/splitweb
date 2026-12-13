@@ -146,6 +146,7 @@ void doc_release(void)
     }
     pp_queue_init(&G.rq, 0, 0);
     draw_fonts_release();
+    draw_stretch_release();     /* the next session allocates it again if it needs it (D-167) */
 }
 
 /* What the next session offers (D-135): computed once, before the session,

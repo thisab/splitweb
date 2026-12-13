@@ -23,6 +23,7 @@
 #include <string.h>
 #include "sw_win.h"
 #include "pal.h"
+#include "sstretch.h"
 
 typedef char sww_check_int[(sizeof(sw_i32) == sizeof(INT)) ? 1 : -1];
 
@@ -40,6 +41,13 @@ static RGBQUAD pal8[256];       /* the stand-in palette (D-079) */
 static RGBQUAD sess_pal[256];   /* the palette the current session declared */
 static int sess_ident;          /* it is the identity palette ... */
 static unsigned long sess_gen;  /* ... of this generation */
+static unsigned long sess_serial = 1;   /* changes with sess_pal: the software stretch's palette table follows it */
+
+static void sess_changed(void)
+{
+    if (++sess_serial == 0)
+        sess_serial = 1;
+}
 
 static void to_quads(RGBQUAD *q, const pc_rgb *c)
 {
@@ -63,6 +71,7 @@ void draw_session_palette(int identity)
         to_quads(sess_pal, pal_entries());
     else
         memcpy(sess_pal, pal8, sizeof(pal8));
+    sess_changed();
 }
 
 /* The PALETTE to declare in HELLO (or, for a fixture, the stand-in it was
@@ -95,6 +104,49 @@ void draw_session_colours(pc_rgb *out)
         out[i].g = sess_pal[i].rgbGreen;
         out[i].b = sess_pal[i].rgbBlue;
     }
+}
+
+/* software stretching (D-167): its state; the drawing itself is next to blit_dib */
+static int ss_band;                   /* the band's strip format: 0 (none), 16 or 24; set by draw_init */
+static ss_ws ssw;                     /* the renderer's workspace */
+static int ss_gdi;                    /* tests: "stretch gdi", and the diagnostics of the GDI path */
+static int ss_mut;                    /* tests (ssdiff): 1 row origin lost, 2 column origin lost, 3 row + 1 */
+static unsigned ss_fail_next;         /* tests: the next n workspace allocations fail */
+static struct {
+    unsigned long draws, pixels, strips, gdi_nows, gdi_geom, injected;
+} ssc;
+
+static void *ss_alloc(void *user, sw_u32 n)
+{
+    void *p;
+    (void)user;
+    if (ss_fail_next) {
+        ss_fail_next--;
+        ssc.injected++;
+        return 0;
+    }
+    p = HeapAlloc(G.heap, 0, n);
+    if (!p) {
+        G.heap_fail++;
+        return 0;
+    }
+    G.heap_live += (unsigned long)n;
+    if (G.heap_live > G.heap_peak)
+        G.heap_peak = G.heap_live;
+    G.heap_count++;
+    return p;
+}
+
+static void ss_free(void *user, void *p, sw_u32 n)
+{
+    (void)user;
+    HeapFree(G.heap, 0, p);
+    G.heap_live -= (unsigned long)n;
+}
+
+void draw_stretch_release(void)
+{
+    ss_ws_release(&ssw, ss_free, 0);
 }
 
 /* ------------------------------------------------------------ GDI objects */
@@ -212,6 +264,7 @@ static int native565_check(void)
 }
 
 static int native565_blit_check(void);
+static int ss_check(int band);
 
 int draw_init(void)
 {
@@ -258,6 +311,7 @@ int draw_init(void)
     G.native565 = native565_check();
     make_palette();
     memcpy(sess_pal, pal8, sizeof(pal8));
+    sess_changed();
     memset(&bmi, 0, sizeof(bmi));
     bmi.h.biSize = sizeof(BITMAPINFOHEADER);
     bmi.h.biPlanes = 1;
@@ -285,6 +339,26 @@ int draw_init(void)
                 log_line("drawing: 5-6-5 blit check passed with the odd-column workaround (2:1 and 3:1 at both column parities, with clips, one column wide, at the band edge)");
         }
     }
+    /* software stretching (D-167): on the band's actual format, after the 5-6-5 checks */
+    ss_band = 0;
+    {
+        int cand = !G.band_bits ? 0 : (G.bpp == 16 && G.native565 && mask_kind() == MP_565) ? 16
+                   : (G.bpp == 24 && mask_kind() == MP_BGR24) ? 24 : 0;
+        if (cand) {
+            int why = ss_check(cand);
+            if (!why) {
+                ss_band = cand;
+                log_line("drawing: software stretch check passed (%s band): stretched RGB555 and PAL8 images are drawn in strips",
+                         mp_name(mask_kind()));
+            } else
+                log_line("drawing: software stretch check %s (case %d): GDI stretches every image",
+                         why == 1 ? "could not run" : "FAILED", why);
+        } else
+            log_line("drawing: software stretch not used (%s): GDI stretches every image",
+                     G.bpp == 16 ? (G.band_bits && mask_kind() == MP_565 ? "the 5-6-5 path is not verified" : "not a 5-6-5 band")
+                     : G.bpp == 24 ? "not a 24-bit BGR band" : G.bpp <= 8 ? "a palette display" : "display depth");
+        memset(&ssc, 0, sizeof(ssc));
+    }
     screen = GetDC(NULL);
     pal_init(screen, G.memdc, 0);
     ReleaseDC(NULL, screen);
@@ -311,6 +385,8 @@ void draw_fonts_release(void)
 
 void draw_free(void)
 {
+    draw_stretch_release();
+    ss_band = 0;
     draw_fonts_release();
     pal_free();
     if (G.memdc) {
@@ -819,6 +895,244 @@ static void stretch565_odd(const strq *q, int ex0, const sw_drect *v, const RECT
         cols_put(bw - 1, 1, vy0, vh, col_last);
 }
 
+/* ---- D7 E5 (D-167): software stretching into transient strips (sstretch.c)
+   Where the display's own stretch is slow (RGB555 sources, and PAL8 sources on a direct-colour
+   display), and the band is a DIB section in a verified format (16-bit 5-6-5 with the native path
+   verified, or 24-bit BGR) on which the strip draw passed ss_check at drawing setup, a stretched draw
+   is built a few rows at a time at the destination size and drawn 1:1 with SetDIBitsToDevice. The
+   path is chosen before anything is drawn, from the image, its destination size, the display and the
+   workspace alone, never from the clip, so every part of an image is drawn with one sampling.
+   The workspace is one block of this program's heap (counted in heap_live, outside the image budget),
+   allocated at the first such draw of a session, released at the session's end and with the drawing
+   resources. A failed allocation is not retried in that session (GDI stretches the rest of it); the
+   next session or display change tries once more. */
+/* The strip kind of a stretched draw of this source on this band, or 0 for GDI. */
+static int ss_kind(sw_u8 format, int bits)
+{
+    if (!ss_band || ss_gdi)
+        return 0;
+    if (format == SW_PF_RGB555 && bits == 16)
+        return ss_band == 16 ? SS_555_565 : SS_555_888;
+    if (format == SW_PF_PAL8 && bits == 8 && draw_pal8_table() == PC_TABLE_COLOURS)
+        return ss_band == 16 ? SS_PAL_565 : SS_PAL_888;
+    return 0;
+}
+
+static struct {
+    BITMAPINFOHEADER h;
+    DWORD m[3];
+} ssbmi;
+
+typedef struct ss_dev {
+    int x0, y0;
+    DWORD n;
+} ss_dev;
+
+static void ss_emit(void *user, const sw_u8 *strip, sw_u32 y, sw_u32 nrows)
+{
+    const ss_dev *dv = (const ss_dev *)user;
+    ssbmi.h.biHeight = (LONG)nrows;
+    SetDIBitsToDevice(G.memdc, dv->x0, dv->y0 + (int)y, dv->n, (DWORD)nrows, 0, 0, 0, (UINT)nrows, strip,
+                      (BITMAPINFO *)&ssbmi, DIB_RGB_COLORS);
+}
+
+/* The visible part v of an image of iw x ih pixels whose destination is d, through the workspace w.
+   pal and serial: the palette of PAL8 sources and its generation (0: make the table again). Returns 1
+   when drawn; 0 when the geometry is outside the routine's range, and then nothing has been drawn. */
+static int ss_draw(ss_ws *w, int kind, const sw_drect *d, const sw_drect *v, sw_i32 iw, sw_i32 ih,
+                   const sw_u8 *pix, const RGBQUAD *pal, unsigned long serial)
+{
+    ss_plan p;
+    ss_dev dv;
+    sw_i32 dw = sw_sat_sub(d->x1, d->x0), dh = sw_sat_sub(d->y1, d->y0);
+    sw_u32 vx0, vy0, n, rows;
+    if (iw <= 0 || ih <= 0 || dw <= 0 || dh <= 0 || v->x0 < d->x0 || v->y0 < d->y0 || v->x1 <= v->x0 || v->y1 <= v->y0)
+        return 0;
+    vx0 = (sw_u32)(v->x0 - d->x0);
+    vy0 = (sw_u32)(v->y0 - d->y0);
+    n = (sw_u32)(v->x1 - v->x0);
+    rows = (sw_u32)(v->y1 - v->y0);
+    if (ss_mut == 1)
+        vy0 = 0;
+    else if (ss_mut == 2)
+        vx0 = 0;
+    else if (ss_mut == 3)
+        vy0 = vy0 + rows < (sw_u32)dh ? vy0 + 1 : vy0 ? vy0 - 1 : vy0;
+    if (ss_plan_make(&p, kind, (sw_u32)iw, (sw_u32)ih, (sw_u32)dw, (sw_u32)dh, vx0, vy0, n, rows, w->strip_bytes,
+                     w->cols) != SS_OK)
+        return 0;
+    if ((kind == SS_PAL_565 || kind == SS_PAL_888) && (!serial || w->lut_serial != serial || w->lut_kind != kind)) {
+        int i;
+        for (i = 0; i < 256; i++)
+            ss_lut_set(w->lut, kind, (unsigned)i, pal[i].rgbRed, pal[i].rgbGreen, pal[i].rgbBlue);
+        w->lut_serial = serial;
+        w->lut_kind = kind;
+    }
+    memset(&ssbmi, 0, sizeof(ssbmi));
+    ssbmi.h.biSize = sizeof(BITMAPINFOHEADER);
+    ssbmi.h.biPlanes = 1;
+    ssbmi.h.biWidth = (LONG)n;
+    if (ss_dst_bytes(kind) == 3) {
+        ssbmi.h.biBitCount = 24;
+        ssbmi.h.biCompression = BI_RGB;
+    } else {
+        ssbmi.h.biBitCount = 16;
+        set_bitfields565(&ssbmi.h, (RGBQUAD *)ssbmi.m);
+    }
+    dv.x0 = (int)v->x0;
+    dv.y0 = (int)v->y0;
+    dv.n = (DWORD)n;
+    ssc.strips += ss_run(&p, w, pix, ss_emit, &dv);
+    ssc.draws++;
+    ssc.pixels += (unsigned long)n * (unsigned long)rows;
+    return 1;
+}
+
+/* A stretched image draw of the session through the renderer's workspace; 0: GDI draws it. */
+static int ss_image(int kind, const sw_drect *d, const sw_drect *v, sw_i32 iw, sw_i32 ih, const sw_u8 *pix)
+{
+    LONGLONG t = perf_on() ? clock_now() : 0;
+    if (ssw.state != SS_WS_READY) {
+        int was = ssw.state;
+        if (!ss_ws_acquire(&ssw, (sw_u32)G.band_w, SS_STRIP_BYTES, ss_alloc, 0)) {
+            if (was == SS_WS_NONE)
+                log_line("drawing: software stretch workspace (%lu bytes) not available: GDI stretches the images of this session",
+                         (unsigned long)ss_ws_size((sw_u32)G.band_w, SS_STRIP_BYTES));
+            ssc.gdi_nows++;
+            return 0;
+        }
+        log_line("drawing: software stretch workspace %lu bytes (strip %lu, %lu columns)", (unsigned long)ssw.bytes,
+                 (unsigned long)ssw.strip_bytes, (unsigned long)ssw.cols);
+    }
+    if (!ss_draw(&ssw, kind, d, v, iw, ih, pix, sess_pal, sess_serial)) {
+        ssc.gdi_geom++;
+        return 0;
+    }
+    if (t)
+        perf_gdi_dib(clock_us(t), 2);
+    return 1;
+}
+
+/* The strip draw on this band, checked at drawing setup as the 5-6-5 path is (D6.1): 5 x 3 RGB555 and
+   PAL8 sources drawn by ss_draw through a workspace of 3-row (16-bit) or 2-row (24-bit) strips into
+   12 x 7 (a non-integer ratio) and 10 x 6 (2:1) destinations at band columns of both parities,
+   unclipped, clipped on the left, right, top or bottom, one column wide, and over the band's right
+   edge. Inside the visible part every pixel must be the converted source pixel ss_map selects; every
+   other pixel of the window must keep the sentinel, which no conversion of these sources produces.
+   Returns 0 when it holds, else a case number; 1 when it could not run. */
+#define SSC_S16 0x5BFAU                 /* 6-bit green 011111: not a replicated 5-bit level */
+#define SSC_S24 0x5B                    /* 91: not a replicated 5-bit level */
+static int ss_check(int band)
+{
+    static const int cols[5] = { 4, 5, 6, 7, -1 };
+    static const int dims[2][2] = { { 12, 7 }, { 10, 6 } };
+    static const int clips[6][4] = { { 0, 0, 0, 0 }, { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 },
+                                     { -1, 0, 0, 0 } };   /* left, right, top, bottom insets; -1: one column wide */
+    static const sw_u8 idx[5] = { 3, 77, 128, 200, 255 };
+    RGBQUAD pal[256];
+    sw_u16 s555[18];                    /* 5 x 3, 6 words a row, bottom-up */
+    sw_u8 s8[24];                       /* 5 x 3, 8 bytes a row, bottom-up */
+    union {
+        sw_u32 w;
+        sw_u16 h[2];
+    } one;                              /* the expected pixel */
+    sw_u16 xm0[1];
+    ss_ws w;
+    int fi, di, ci, cl, x, y, why = 0, bw = G.band_w;
+    if (!G.band_bits || bw < 32 || G.band_h < 12)
+        return 1;
+    memset(&w, 0, sizeof(w));
+    if (!ss_ws_acquire(&w, 16, 72, ss_alloc, 0))
+        return 1;
+    for (x = 0; x < 256; x++) {
+        static const sw_u8 gl[4] = { 0, 64, 128, 255 };
+        pal[x].rgbRed = (BYTE)((x * 37 + 11) & 255);
+        pal[x].rgbGreen = gl[x & 3];
+        pal[x].rgbBlue = (BYTE)((x * 101 + 7) & 255);
+        pal[x].rgbReserved = 0;
+        if (pal[x].rgbRed == SSC_S24)
+            pal[x].rgbRed++;
+        if (pal[x].rgbBlue == SSC_S24)
+            pal[x].rgbBlue++;
+    }
+    memset(s555, 0, sizeof(s555));
+    memset(s8, 0, sizeof(s8));
+    for (y = 0; y < 3; y++)
+        for (x = 0; x < 5; x++) {
+            s555[y * 6 + x] = (sw_u16)((((y * 5 + x) * 0x1A5BU + 0x0123U) & 0x7FFFU) | (y == 1 && x == 2 ? 0x8000U : 0));
+            s8[y * 8 + x] = idx[(y * 2 + x) % 5];
+        }
+    SetViewportOrgEx(G.memdc, 0, 0, NULL);
+    SelectClipRgn(G.memdc, NULL);
+    xm0[0] = 0;
+    for (fi = 0; fi < 2 && !why; fi++) {
+        int kind = band == 16 ? (fi ? SS_PAL_565 : SS_555_565) : (fi ? SS_PAL_888 : SS_555_888);
+        for (di = 0; di < 2 && !why; di++)
+            for (ci = 0; ci < 5 && !why; ci++)
+                for (cl = 0; cl < 6 && !why; cl++) {
+                    int dw = dims[di][0], dh = dims[di][1];
+                    int bx = cols[ci] > 0 ? cols[ci] : bw - dw / 2;
+                    sw_drect d, v;
+                    d.x0 = bx;
+                    d.y0 = 2;
+                    d.x1 = bx + dw;
+                    d.y1 = 2 + dh;
+                    v = d;
+                    if (clips[cl][0] < 0) {
+                        v.x0 += 3;
+                        v.x1 = v.x0 + 1;
+                    } else {
+                        v.x0 += clips[cl][0];
+                        v.x1 -= clips[cl][1];
+                        v.y0 += clips[cl][2];
+                        v.y1 -= clips[cl][3];
+                    }
+                    if (v.x1 > bw)
+                        v.x1 = bw;
+                    for (y = 0; y < dh + 4; y++)
+                        for (x = bx - 2; x < bx + dw + 2 && x < bw; x++) {
+                            sw_u8 *b = G.band_bits + (long)(G.band_h - 1 - y) * G.band_stride;
+                            if (band == 16)
+                                *(WORD *)(b + 2L * x) = SSC_S16;
+                            else
+                                b[3L * x] = b[3L * x + 1] = b[3L * x + 2] = SSC_S24;
+                        }
+                    if (!ss_draw(&w, kind, &d, &v, 5, 3, fi ? s8 : (const sw_u8 *)s555, pal, 0)) {
+                        why = 2;
+                        break;
+                    }
+                    mask_flush();
+                    for (y = 0; y < dh + 4 && !why; y++)
+                        for (x = bx - 2; x < bx + dw + 2 && x < bw && !why; x++) {
+                            const sw_u8 *b = G.band_bits + (long)(G.band_h - 1 - y) * G.band_stride;
+                            int inside = x >= v.x0 && x < v.x1 && y >= v.y0 && y < v.y1;
+                            const sw_u8 *want = (const sw_u8 *)one.h;
+                            sw_u8 sent[3];
+                            if (inside) {
+                                sw_u32 sx = ss_map((sw_u32)(x - bx), 5, (sw_u32)dw), sy = ss_map((sw_u32)(y - 2), 3, (sw_u32)dh);
+                                if (fi)
+                                    ss_row(s8 + (2 - sy) * 8 + sx, (sw_u8 *)one.h, xm0, 1, kind, w.lut);
+                                else
+                                    ss_row((const sw_u8 *)(s555 + (2 - sy) * 6 + sx), (sw_u8 *)one.h, xm0, 1, kind, w.lut);
+                            } else {
+                                sent[0] = sent[1] = sent[2] = SSC_S24;
+                                if (band == 16) {
+                                    sent[0] = (sw_u8)(SSC_S16 & 255);
+                                    sent[1] = (sw_u8)(SSC_S16 >> 8);
+                                }
+                                want = sent;
+                            }
+                            if (memcmp(b + (long)x * (band == 16 ? 2 : 3), want, band == 16 ? 2 : 3))
+                                why = 10 + fi * 1000 + di * 100 + ci * 10 + cl;
+                        }
+                }
+    }
+    ss_ws_release(&w, ss_free, 0);
+    return why;
+}
+#undef SSC_S16
+#undef SSC_S24
+
 static void blit_dib(const sw_drect *dp, const sw_drect *vp, const RECT *area, sw_i32 iw, sw_i32 ih,
                      sw_u8 format, int bits, const sw_u8 *pix)
 {
@@ -827,6 +1141,7 @@ static void blit_dib(const sw_drect *dp, const sw_drect *vp, const RECT *area, s
     sw_u32 stride;
     BITMAPINFO *info = (BITMAPINFO *)&bmi;
     UINT use = DIB_RGB_COLORS;
+    int kind;
     stride = ((sw_u32)iw * (sw_u32)bits + 31) / 32 * 4;
     bmi.h.biWidth = iw;
     bmi.h.biBitCount = (WORD)bits;
@@ -856,6 +1171,8 @@ static void blit_dib(const sw_drect *dp, const sw_drect *vp, const RECT *area, s
                           pix + (sw_u32)(ih - ty1) * stride, info, use);
         if (t)
             perf_gdi_dib(clock_us(t), 0);
+    } else if ((kind = ss_kind(format, bits)) != 0 && ss_image(kind, &d, &v, iw, ih, pix)) {
+        /* stretched in software, chosen before anything was drawn (D-167) */
     } else {
         /* stretched: the source rows and columns that cover the visible part,
            to their place in the destination, clipped to it */
@@ -1297,6 +1614,127 @@ void draw_paint(HDC hdc, const RECT *rc)
         G.shadow_pal = pal_serial();
 }
 
+/* ------------------------------------------- test: software stretching (D-167) */
+
+unsigned long draw_stretch_bytes(void)
+{
+    return ssw.state == SS_WS_READY ? (unsigned long)ssw.bytes : 0UL;
+}
+
+/* "stretch [auto|gdi|report] [fail N]": the counters since the last call, then the mode (gdi < 0: kept);
+   fail N releases the workspace and makes its next N allocations fail (fault injection). */
+void draw_stretch_test(int gdi, unsigned fail_next, const char *tag)
+{
+    if (gdi < 0)
+        gdi = ss_gdi;
+    log_line("stretch %s: band %d, workspace %s %lu bytes (attempts %lu, failures %lu, injected %lu); %lu soft draws "
+             "%lu px %lu strips; GDI instead: %lu without workspace, %lu by geometry; mode was %s, now %s",
+             tag ? tag : "", ss_band, ssw.state == SS_WS_READY ? "ready" : ssw.state == SS_WS_FAILED ? "failed" : "none",
+             (unsigned long)ssw.bytes, ssw.attempts, ssw.failures, ssc.injected, ssc.draws, ssc.pixels, ssc.strips,
+             ssc.gdi_nows, ssc.gdi_geom, ss_gdi ? "gdi" : "auto", gdi ? "gdi" : "auto");
+    memset(&ssc, 0, sizeof(ssc));
+    ss_gdi = gdi;
+    if (fail_next) {
+        draw_stretch_release();
+        ssw.attempts = ssw.failures = 0;
+        ss_fail_next = fail_next;
+    }
+}
+
+static void *ws_get(unsigned long size, const char *who);
+static void ws_put(void *p);
+
+/* "ssdiff [COLW ROWH [MUT]]": the viewport painted tile by tile (COLW x ROWH, default the band) twice,
+   by GDI and then with software stretching (MUT: a negative control of ss_draw), each tile read back
+   from the band's bits: pixels that differ at all, by more than 12 in a channel (8-bit scale), the
+   largest difference, and the soft draws made, which must not be 0 for the comparison to mean
+   anything. Report only: non-integer ratios differ by design (D7 7.4). */
+void draw_ssdiff(int colw, int rowh, int mut)
+{
+    RECT rc, a;
+    int x, y, saved = ss_gdi;
+    unsigned long total = 0, any = 0, big = 0, mx = 0, tiles = 0, soft0 = ssc.draws, gdi0 = ssc.gdi_nows + ssc.gdi_geom;
+    unsigned long histo[5] = { 0, 0, 0, 0, 0 };
+    unsigned long bytes = (unsigned long)G.band_stride * (unsigned long)G.band_h;
+    sw_u8 *ref;
+    if (!G.memdc || !G.band || !G.band_bits || !G.s || !ss_band) {
+        log_line("ssdiff: not available (software stretching is not used on this display)");
+        return;
+    }
+    ref = (sw_u8 *)ws_get(bytes, "ssdiff");
+    if (!ref)
+        return;
+    rc.left = 0;
+    rc.top = 0;
+    rc.right = G.vw;
+    rc.bottom = G.vh;
+    visible_list(&rc);
+    draw_begin(&rc);
+    if (colw < 1 || colw > G.band_w)
+        colw = G.band_w;
+    if (rowh < 1 || rowh > G.band_h)
+        rowh = G.band_h;
+    for (y = rc.top; y < rc.bottom; y += rowh)
+        for (x = rc.left; x < rc.right; x += colw) {
+            int px, py;
+            a.left = x;
+            a.top = y;
+            a.right = x + colw < rc.right ? x + colw : rc.right;
+            a.bottom = y + rowh < rc.bottom ? y + rowh : rc.bottom;
+            ss_gdi = 1;
+            ss_mut = 0;
+            draw_area(&a);
+            mask_flush();
+            memcpy(ref, G.band_bits, (size_t)bytes);
+            ss_gdi = 0;
+            ss_mut = mut;
+            draw_area(&a);
+            ss_mut = 0;
+            mask_flush();
+            for (py = 0; py < a.bottom - a.top; py++) {
+                const sw_u8 *r0 = ref + (long)(G.band_h - 1 - py) * G.band_stride;
+                const sw_u8 *r1 = G.band_bits + (long)(G.band_h - 1 - py) * G.band_stride;
+                for (px = 0; px < a.right - a.left; px++) {
+                    int dr, dg, db;
+                    if (ss_band == 16) {
+                        unsigned p = (unsigned)r0[2 * px] | ((unsigned)r0[2 * px + 1] << 8);
+                        unsigned q = (unsigned)r1[2 * px] | ((unsigned)r1[2 * px + 1] << 8);
+                        dr = ((int)(p >> 11) - (int)(q >> 11)) * 8;
+                        dg = ((int)((p >> 5) & 63) - (int)((q >> 5) & 63)) * 4;
+                        db = ((int)(p & 31) - (int)(q & 31)) * 8;
+                    } else {
+                        db = (int)r0[3 * px] - (int)r1[3 * px];
+                        dg = (int)r0[3 * px + 1] - (int)r1[3 * px + 1];
+                        dr = (int)r0[3 * px + 2] - (int)r1[3 * px + 2];
+                    }
+                    total++;
+                    if (dr || dg || db) {
+                        unsigned long m;
+                        any++;
+                        dr = dr < 0 ? -dr : dr;
+                        dg = dg < 0 ? -dg : dg;
+                        db = db < 0 ? -db : db;
+                        m = (unsigned long)(dr > dg ? (dr > db ? dr : db) : (dg > db ? dg : db));
+                        if (m > mx)
+                            mx = m;
+                        histo[m <= 12 ? 0 : m <= 32 ? 1 : m <= 64 ? 2 : m <= 128 ? 3 : 4]++;
+                        if (m > 12)
+                            big++;
+                    }
+                }
+            }
+            tiles++;
+        }
+    draw_end();
+    vis_n = -1;
+    ss_gdi = saved;
+    ws_put(ref);
+    log_line("ssdiff: mut %d, %lu tiles, %lu pixels, %lu differ, %lu by more than 12, max %lu; <=12 %lu, <=32 %lu, "
+             "<=64 %lu, <=128 %lu, more %lu; soft draws %lu, GDI fallbacks %lu",
+             mut, tiles, total, any, big, mx, histo[0], histo[1], histo[2], histo[3], histo[4], ssc.draws - soft0,
+             ssc.gdi_nows + ssc.gdi_geom - gdi0);
+}
+
 /* ------------------------------------------------- test: dibcheck (D6.1) */
 
 /* The production blit (blit_dib) draws the same picture twice into the band, once as the canonical
@@ -1621,13 +2059,17 @@ static int dibcheck8_in(void)
 static int draw_dibcheck_in(void);
 int draw_dibcheck(void)
 {
-    int r;
+    int r, saved = ss_gdi;
+    ss_gdi = 1;                         /* it checks the GDI path (D-167: software stretching has ssdiff) */
     if (G.bpp == 8)
-        return draw_dibcheck8();        /* its own, smaller workspace */
-    if (!dws_get("dibcheck"))
-        return 1;
-    r = draw_dibcheck_in();
-    dws_put();
+        r = draw_dibcheck8();           /* its own, smaller workspace */
+    else if (!dws_get("dibcheck"))
+        r = 1;
+    else {
+        r = draw_dibcheck_in();
+        dws_put();
+    }
+    ss_gdi = saved;
     return r;
 }
 
@@ -1997,10 +2439,12 @@ static int dibedge(void)
 static int draw_dibmap_in(void);
 int draw_dibmap(void)
 {
-    int r;
+    int r, saved = ss_gdi;
     if (!dws_get("dibmap"))
         return 1;
+    ss_gdi = 1;                         /* the GDI path's mapping */
     r = draw_dibmap_in();
+    ss_gdi = saved;
     dws_put();
     return r;
 }

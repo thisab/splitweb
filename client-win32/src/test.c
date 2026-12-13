@@ -416,8 +416,9 @@ void test_mem(const char *label)
     if (G.net)
         log_line("mem %s: network buffers %lu bytes, static (input 4096 shared with fixture input, output, name lookup, queued address); the system's socket buffers not included",
                  label, 4096UL + net_static_bytes());
-    log_line("mem %s: GDI objects live %ld peak %ld created %ld; fonts created %lu; band bitmap %lu bytes (computed)",
-             label, G.gdi_live, G.gdi_peak, G.gdi_created, G.fonts_created, band);
+    log_line("mem %s: GDI objects live %ld peak %ld created %ld; fonts created %lu; band bitmap %lu bytes (computed); "
+             "software stretch workspace %lu bytes (in the program heap)",
+             label, G.gdi_live, G.gdi_peak, G.gdi_created, G.fonts_created, band, draw_stretch_bytes());
     committed(&priv, &all);
     log_line("mem %s: committed below 2 GiB (VirtualQuery): private %lu KiB, all %lu KiB", label,
              priv / 1024, all / 1024);
@@ -2568,6 +2569,24 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "dibmap")) {
         if (draw_dibmap())                  /* D6.1 diagnosis, report only */
             fail("dibmap: the diagnostic could not run");
+    } else if (!lstrcmpA(cmd, "stretch")) {
+        /* D-167: stretch [auto|gdi|report] [fail N]; counters logged, then reset */
+        char *w = word(&p), *f;
+        int gdi = -1;
+        unsigned long nfail = 0;
+        if (w && !lstrcmpA(w, "gdi"))
+            gdi = 1;
+        else if (w && !lstrcmpA(w, "auto"))
+            gdi = 0;
+        else if (w && lstrcmpA(w, "report"))
+            fail("stretch: auto, gdi or report");
+        f = word(&p);
+        if (f && !lstrcmpA(f, "fail"))
+            nfail = (unsigned long)num(&p);
+        draw_stretch_test(gdi, (unsigned)nfail, w ? w : "report");
+    } else if (!lstrcmpA(cmd, "ssdiff")) {
+        int cw = (int)num(&p), rh = (int)num(&p);
+        draw_ssdiff(cw, rh, (int)num(&p));
     } else if (!lstrcmpA(cmd, "dibcheck")) {
         /* D6.1: the production image blit, 5-5-5 BI_RGB against 5-6-5 BI_BITFIELDS, whole window read back */
         if (draw_dibcheck())

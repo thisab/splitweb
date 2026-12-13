@@ -77,7 +77,7 @@ static struct {
     unsigned dec_log_n;
     /* paints, GDI, scroll */
     perf_acc paint, paint_cached, paint_decoding;
-    perf_acc gdi_1to1, gdi_stretch, gdi_blit;
+    perf_acc gdi_1to1, gdi_stretch, gdi_blit, soft_stretch;
     perf_acc scroll_op, scroll_swex;
     unsigned long paint_dec_us, paint_dec_max_us, paints_decoding;
     unsigned long paint_dec_n, paint_dib_n, paint_dib_us, paint_blit_n, paint_blit_us;
@@ -420,7 +420,7 @@ void perf_gdi_dib(unsigned long us, int stretched)
 {
     if (!P.on)
         return;
-    acc(stretched ? &P.gdi_stretch : &P.gdi_1to1, us);
+    acc(stretched == 2 ? &P.soft_stretch : stretched ? &P.gdi_stretch : &P.gdi_1to1, us);
     if (P.painting) {
         P.paint_dib_n++;
         P.paint_dib_us += us;
@@ -567,6 +567,7 @@ void perf_report(const char *label)
              P.paint_dec_max_us);
     line_acc("gdi dib1to1", &P.gdi_1to1);
     line_acc("gdi stretch", &P.gdi_stretch);
+    line_acc("soft stretch", &P.soft_stretch);
     line_acc("gdi blit", &P.gdi_blit);
     line_acc("scroll ops", &P.scroll_op);
     line_acc("scroll ScrollWindowEx", &P.scroll_swex);
