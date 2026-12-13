@@ -6624,13 +6624,18 @@ adding quality settings ad hoc.
 
 **Limits.** A direction, not a design; any F work needs its own investigation and decisions.
 
-## D-171 · 2026-12-13 · Connection identity of asynchronous Winsock messages: one message number per attempt
+## D-171 · 2026-12-13 · Connection identity of asynchronous Winsock messages: one message number per attempt, reused only behind a retirement marker
 
 **Decision.** The Win32 client identifies the connection a `WSAAsyncSelect` or `WSAAsyncGetHostByName` message belongs
-to by its message number and its handle together, not by the handle alone. Each connection attempt takes the next
-generation (`src/netid.c`); its socket messages use `WM_APP_SOCKET0 + generation mod 64` and its lookup message
-`WM_APP_LOOKUP0 + generation mod 64`. A message whose number or handle is not the current attempt's is ignored and
-counted. Three narrow corrections accompany it:
+to by its message number and its handle together, not by the handle alone. Each connection attempt holds one of 64
+slots (`src/netid.c`); its socket messages use `WM_APP_SOCKET0 + slot` and its lookup message `WM_APP_LOOKUP0 + slot`.
+A message whose number or handle is not the current attempt's is ignored and counted. When an attempt ends, the client
+cancels notification (`WSACancelAsyncRequest`; `WSAAsyncSelect(s, hWnd, 0, 0)` and `closesocket`) and then posts a
+retirement marker with `PostMessage` on each message number the attempt registered, with a `wParam` Windows Sockets never
+sends: `INVALID_SOCKET` on the socket number, 0 on the lookup number. The slot becomes free again only when every marker
+has been dispatched back. Attempts take free slots in turn; if all 64 still wait for markers, the attempt is refused
+(logged, ordinary connection failure) rather than reusing a slot early. If a marker cannot be posted, its slot stays out
+of use for the session (logged). No markers are posted during shutdown, after the message loop has ended. Three narrow corrections accompany it:
 - an `FD_CONNECT` is acted on only while the attempt is connecting (Windows Sockets 1.1 posts it once; a repeated one
   would start the session a second time);
 - a repeated `FD_CLOSE` does not restart the 5 s bound within which reading must finish after the peer's close;
@@ -6638,45 +6643,85 @@ counted. Three narrow corrections accompany it:
   notification registered, because the connection layer had not yet left `NET_IDLE` and so never closed it.
 The receive slice (D-165), the protocol, the transport interface and every timeout are unchanged. Test scripts gain
 `netid gen|legacy` (`legacy` restores the handle-only rule, as a negative control only) and `netreuse MS URL`; the
-executable check's Windows 95 list gains `Sleep` and `PeekMessageA`, which only `netreuse` calls.
+executable check's Windows 95 list gains `Sleep` and `PeekMessageA`, which only `netreuse` calls. `netstats` reports
+the slots waiting for markers and the attempts refused.
+
+Revision (same day, review of the first version). The first version (commit 644e4aa) used the slots in strict rotation
+without markers: attempt *g* took slot *g* mod 64 and reused it unconditionally. Its safety rested on an argument that
+a stale message cannot outlast 63 further attempts in the queue. That argument is not a structural guarantee (see
+Facts), so the retirement barrier replaces it; the message numbers, the identity check and the three corrections are
+unchanged.
 
 **Facts.**
 - Documented (Windows Sockets 1.1, 20 January 1993): after `WSAAsyncSelect(s, hWnd, 0, 0)` or `closesocket`, messages
   already queued may still be delivered, and "the application must therefore be prepared to receive network event
-  messages even after cancellation" (4.3.7); a `SOCKET` may take any value except `INVALID_SOCKET` (2.6.1) and
-  `closesocket` releases it, with no guarantee that the next socket receives a different value; the application chooses
-  `wMsg` per socket (4.3.7); a cancelled lookup's completion message may still be queued (`WSACancelAsyncRequest`,
-  `WSAEALREADY`).
+  messages even after cancellation", while the call "immediately disables event message posting for the socket"
+  (4.3.7); a `SOCKET` may take any value except `INVALID_SOCKET` (2.6.1) and `closesocket` releases it, with no
+  guarantee that the next socket receives a different value; the application chooses `wMsg` per socket (4.3.7); a
+  cancelled lookup's completion message may still be queued (`WSACancelAsyncRequest`, `WSAEALREADY`), and "0 is always
+  an invalid asynchronous task handle".
+- Documented (Win32, "About Messages and Message Queues"): except `WM_PAINT`, `WM_TIMER` and `WM_QUIT`, the system
+  always posts messages at the end of the message queue, so a window receives them first in, first out. A message
+  filter either matches two messages with the same number or neither, so of two posted messages with the same number
+  the earlier is retrieved first under any filter. `PostMessage` returns without waiting and dispatches nothing;
+  `PeekMessage` and `GetMessage` deliver pending sent messages during the call.
 - Code (until this decision): `pt_event` ignored a message only if its handle differed from the current socket's, and
   `ensure_connected` cleared the peer's-close flag before any queued message of the previous socket was dispatched. A
   queued `FD_CLOSE` of the previous socket, delivered after a new socket received the same handle, therefore marked
   the new connection as closed by its peer (closed 5 s later by `net_tick`), or closed it at once if it carried an
   error. The new connection must be opened before the stale message is dispatched: in one handler (Settings, a display
   change, a features mismatch at `HELLO_ACK`, a test script) or by a posted message queued ahead of it.
+- Code (reachability of the rotation's wraparound): attempts start only in `ensure_connected`, from a navigation while
+  idle: the address bar, the one navigation after the Settings dialog, `WM_DISPLAYCHANGE` (acted on only when the
+  session is ready, which needs a message of the current attempt, posted after any stale one), a features mismatch at
+  `HELLO_ACK` (same condition), one script step per posted script message, and `netreuse`. Each handler starts at
+  most one attempt; an attempt that fails at once (lookup, socket, `WSAAsyncSelect`, `connect`) consumed a slot but
+  does not start another. The only message loops are the main unfiltered `GetMessage` loop and the modal loops of the
+  Settings dialog and message boxes, which dispatch posted messages rather than skip them; production code never
+  removes messages with a filter (the `PeekMessage` of `netreuse` is test-only and does not remove). Input is retrieved
+  after posted messages. Under these conditions only a few attempts can begin while a given stale message is queued.
+  The bound rests, however, on unstated retrieval details of Windows 95 USER and on every future path keeping to one
+  attempt per handler; 64 attempts before a queued message is consumed are not reachable today but are not excluded
+  by any documented guarantee.
 - Observed [hw] (P233, Windows 98 Lite): every socket of a session received the same handle; an `FD_CLOSE` queued
   before `closesocket` was still queued afterwards and was delivered to the new socket's window procedure with that
   handle; under the handle-only rule this terminated every new healthy connection of the test (D8-VALIDATION §5).
 
 **Alternatives.**
-- **Purge queued socket messages at close** (`PeekMessage` with `PM_REMOVE` after cancelling notification). Not chosen:
-  correct only if no message can be posted after `WSAAsyncSelect(s, hWnd, 0, 0)` returns; a posting already under way in
-  the Windows Sockets implementation would escape it. The message number does not depend on that timing.
+- **Purge queued socket messages at close** (`PeekMessage` with `PM_REMOVE` and the attempt's message numbers after
+  cancelling notification). Not chosen: `PeekMessage` delivers pending sent messages during the call, so the network
+  code could be re-entered from inside `pt_close` (a broadcast `WM_DISPLAYCHANGE` reaches `net_check_caps`); the
+  marker needs no retrieval at close.
 - **Delay `closesocket` until a marker message posted after cancellation comes back**, so that the handle cannot be
   reused while messages of the socket are queued. Not chosen: it keeps closed connections open for an unbounded time,
-  adds a list of closing sockets and changes when the server sees the close.
-- **A hidden window per connection.** Not chosen: more window management than the problem needs.
+  adds a list of closing sockets and changes when the server sees the close. The chosen marker gates only the reuse of
+  a message number; sockets still close at once.
+- **More message numbers in strict rotation** (a wider generation). Not chosen: it moves the wraparound without
+  removing it, and the safety argument stays a reachability argument.
+- **A hidden window per connection.** Not chosen: more window management than the problem needs, and what becomes of
+  messages queued for a destroyed window is not documented for Windows 95.
 - **Keep the handle-only rule as a low-likelihood risk** (E1's assessment). Not chosen: the P233 reuses handles at once,
   and the sequence is reachable from user actions.
 
 **Rationale.** The message number is the documented per-socket value the application controls, so it separates
-attempts without new state in Winsock, without timing assumptions, polling or delays, and with the transport
-architecture unchanged. Posted messages are dispatched in posting order (one unfiltered `GetMessage` loop), and every
-message of a new attempt is posted after the previous socket was closed, so a stale message would have to outlast
-63 further attempts in the queue to be mistaken. The host model checks the bound exactly (ignored after 63 attempts,
-accepted after 64 with the same handle).
+attempts without new state in Winsock. The marker makes the reuse of a number safe from two documented facts alone:
+nothing is posted for a registration after its cancellation, and a later posted message of the same number is never
+retrieved before an earlier one. When a slot's markers have all come back, no message of its earlier attempt can still
+be queued, whatever the number of attempts, the retrieval filters or the order across numbers. The mechanism adds one
+`PostMessage` per registered number per attempt and one counter per slot. It uses no polling, delays, threads,
+timing assumptions or retrieval at close, and it has no reentrancy: `PostMessage` dispatches nothing, and markers are
+counted in the ordinary window procedure. The host model checks the barrier against reused handles, delayed stale
+messages of every kind, wraparound at 63, 64, 65, 128 and 200 attempts, and random churn across three retrieval orders,
+with negative controls that detect the strict rotation, the handle-only rule, immediate slot reuse and markers that
+overtake their slot's messages (D8-VALIDATION §5.3).
 
-**Limits.** Windows 98 Lite on one machine; Windows 95, 486 systems and other Winsock implementations are not
-observed. The bound of 64 attempts rests on posting-order dispatch, which every message loop of the client keeps.
+**Limits.** Windows 98 Lite on one machine (P233: 70 reuse cycles with markers, 75 attempts, the slots reused after
+wraparound, no slot ever left waiting); Windows 95, 486 systems and other Winsock implementations are not
+observed. The barrier assumes the two documented facts above; an implementation that posted after cancellation would
+defeat any client-side scheme short of not reusing numbers at all. A refused attempt (all 64 slots waiting) and a
+quarantined slot (marker not posted) are logged; refusal arises only in the host model's artificial sequences (more
+than 63 attempts with nothing dispatched), not in any production sequence. `PostMessage` failure is
+not specified in detail for Windows 95 (queue size); it would remove one slot per failure.
 
 ## D-172 · 2026-12-13 · D8.7 human exploratory validation, a mandatory pre-release gate; final checks become D8.8
 

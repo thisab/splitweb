@@ -16,9 +16,10 @@ work with the fallback alone.
   `LoadLibraryA` in network mode only, so that the program starts without TCP/IP (D-086).
   The socket is non-blocking and driven by `WSAAsyncSelect` (`FD_CONNECT`, `FD_READ`,
   `FD_WRITE`, `FD_CLOSE`) from the window's message loop. Each connection attempt registers
-  its own message number (64 used in turn), and a socket or lookup message counts only if its
+  its own message numbers (one of 64 slots), and a socket or lookup message counts only if its
   number and handle are the current attempt's: Winsock may deliver messages queued before
-  `closesocket`, and Windows 98 gives the next socket the same handle (D-171). `TCP_NODELAY` is set with
+  `closesocket`, and Windows 98 gives the next socket the same handle. A slot is reused only
+  after a retirement marker, posted after cancellation, comes back through the queue (D-171). `TCP_NODELAY` is set with
   `setsockopt`. The keepalive (§10.1) uses `SetTimer`.
 - Configuration: `SPLITWEB.INI` next to the executable, or `-i FILE`
   (`GetPrivateProfileString`): `[fixtures]` for local fixture mode, `[network]` for

@@ -990,7 +990,11 @@ Windows 98 gave the next socket the same handle, terminated the new healthy conn
 reset): reproduced in the host model and on the P233 (6 of 6 new connections under the old rule). Each connection
 attempt now registers its own message number, and a message counts only if number and handle are the current
 attempt's; 50 of 50 P233 reuse cycles kept their connection, genuine closes, resets and pending data unchanged, E1
-receive loop unchanged. Stopped for review before D8.3.
+receive loop unchanged. Review: the first version's 64 numbers in strict rotation could collide after wraparound
+(not reachable in production sequences, but not excluded by any documented guarantee); a slot's numbers are now reused
+only after a retirement marker posted after cancellation comes back through the queue, which rests on documented
+Winsock and message-queue order alone (host model: wraparound at 63–200 attempts and churn, 0 collisions; the strict
+rotation collides from 64). Stopped for review before D8.3.
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

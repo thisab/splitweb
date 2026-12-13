@@ -258,7 +258,10 @@ occupancy, GDI objects and recovery behaviour. The 32 MiB campaign is not repeat
 
 **Result: defect established and corrected (D-171).** A queued `FD_CLOSE` of a closed socket, delivered after the next
 socket received the same handle, terminated the new healthy connection. Reproduced in the host model and on the P233;
-with the correction, 50 of 50 P233 reuse cycles kept their new connection.
+with the correction, 50 of 50 P233 reuse cycles kept their new connection. Review (same day): the first correction's
+64 message numbers in strict rotation could collide after wraparound, and its safety rested on how few attempts can
+begin while a message is queued, which no documented guarantee bounds. A retirement marker now gates the reuse of each
+number (§5.2); the invariant rests on two documented facts only (§5.1).
 
 ### 5.1 Notification lifecycle: what is documented, assumed and observed
 
@@ -270,7 +273,7 @@ with the correction, 50 of 50 P233 reuse cycles kept their new connection.
 | `FD_CONNECT`, `FD_CLOSE` | no re-enabling function: posted once | (not relied on) | one each per socket |
 | `FD_CLOSE` and data | posted when the peer's FIN arrives (1.1: data may still be unread); error 0 graceful, `WSAECONNRESET` reset; no `FD_READ` announces the close | reading continues until `recv` returns 0, bounded by 5 s | a document sent with FIN at once arrived whole before the close; reset reported with error 10054 |
 | Cancelled name lookup | its message may still be queued (`WSACancelAsyncRequest`, `WSAEALREADY`) | recognised by its task handle | not exercised (the server is addressed by IP) |
-| Dispatch order | posted messages are retrieved before input, `WM_PAINT` and `WM_TIMER` (Win32 `GetMessage`) | one unfiltered `GetMessage` loop: posting order | consistent: stale messages were dispatched before the new attempt's own |
+| Dispatch order | posted messages are appended to the end of the queue and received first in, first out; retrieved before input, `WM_PAINT` and `WM_TIMER` (Win32 "About Messages and Message Queues", `GetMessage`) | first version: a stale message cannot outlast 63 further attempts. Now: only the order of messages with the same number (the retirement marker) | consistent: stale messages were dispatched before the new attempt's own |
 
 **Reachability.** The stale message must be dispatched after the new socket exists. That happens when the close and
 the new connection occur in one handler (Settings with a changed endpoint, a display change that invalidates the
@@ -278,44 +281,84 @@ session's mask features, a features mismatch at `HELLO_ACK`, test scripts) or wh
 stale one opens the connection (a script step). When the client closes because `recv` returned 0, the queued
 `FD_CLOSE` is dispatched while no socket exists and was always ignored.
 
+**Reachability of the rotation's wraparound (review) [code].** For the first version to fail, 64 attempts must begin
+while one message of an earlier attempt with the same number is still queued. Attempts begin only in
+`ensure_connected`, at most one per handler: address bar, the navigation after the Settings dialog, `WM_DISPLAYCHANGE`
+and a features mismatch at `HELLO_ACK` (both act only on a ready session, which needs a message of the current
+attempt, posted after any stale one), one script step per posted script message, and `netreuse`. An immediate failure
+(lookup, socket, `WSAAsyncSelect`, `connect`) consumed a number but starts nothing further. No loop retries
+connections. Modal loops (Settings dialog, message boxes) dispatch posted messages; production code never removes
+messages with a filter; input is retrieved after posted messages. Name lookups carry the same risk through their own
+numbers. In production sequences only a few attempts can begin while a given message is queued; 64 are not reachable
+today. The bound depends on retrieval details of Windows 95 USER that are not documented and on every future path
+keeping to one attempt per handler, so it is not an invariant; the correction does not rely on it.
+
 **Other findings [code].** A repeated `FD_CONNECT` would have started the session twice; a repeated `FD_CLOSE`
 restarted the 5 s bound; `pt_connect` left its socket open, with notification registered, when `WSAAsyncSelect` or
 `connect` failed at once. None was observed physically. All are corrected narrowly (D-171).
 
 ### 5.2 Correction
 
-Each connection attempt takes the next generation (`src/netid.c`, portable); its socket messages use
-`WM_APP_SOCKET0 + generation mod 64` and its lookup message `WM_APP_LOOKUP0 + generation mod 64`; a message counts only
-if number and handle are both the current attempt's. Genuine `FD_CLOSE` handling, pending-data reading, the E1 receive
+Each connection attempt holds one of 64 slots (`src/netid.c`, portable); its socket messages use
+`WM_APP_SOCKET0 + slot` and its lookup message `WM_APP_LOOKUP0 + slot`; a message counts only if number and handle are
+both the current attempt's. When the attempt ends, notification is cancelled, the socket closed, and a retirement
+marker posted on each number the attempt registered (`wParam` `INVALID_SOCKET`, or 0 for the lookup: values Windows
+Sockets never sends). The slot is free once its markers are dispatched back; the next attempt takes the next free slot.
+
+**Invariant.** (1) Windows Sockets posts nothing for a registration after `WSAAsyncSelect(s, hWnd, 0, 0)`,
+`closesocket` or a successful `WSACancelAsyncRequest` returns (1.1, 4.3.7; a lookup that already completed has its
+message queued or dispatched). (2) Posted messages are appended to the end of the queue, so of two with the same number
+the earlier is retrieved first, under any filter and whatever the order across numbers. Each marker is posted after
+the cancellation, so when it comes back no message of the retired registration can remain queued; a slot is reused only
+then. The number of attempts, the message loops, filters and handle values do not enter the argument. If all 64 slots
+wait (reached only in the model's artificial wraparound and churn stalls, never in a production sequence), the attempt
+is refused and logged rather than reusing a slot early; a marker that cannot be posted leaves its slot out of use, logged.
+Mechanism costs: one `PostMessage` per registered number per attempt, one byte per slot. Reentrancy: none
+(`PostMessage` dispatches nothing; markers are counted in the window procedure like any message). Genuine `FD_CLOSE` handling, pending-data reading, the E1 receive
 slice, the protocol, the transport interface and every timeout are unchanged; nothing polls or waits. The rule is
 connection identity: it does not depend on which event is stale, on timing or on handle values. Test-only additions:
 `netid gen|legacy` and `netreuse MS URL` (test.c), and `test.invalid/end`, `end-later`, `reset` in the synthetic server
 (whole document, then FIN at once, FIN after 1 s, or RST after 1 s; `server/tests/test_synthetic_close.py`).
-Executable 465,920 bytes (turbo-mmx, +1,536); imports: `Sleep` and `PeekMessageA` added to the Windows 95 list (only
-`netreuse` calls them).
+Executable 467,456 bytes with the marker (turbo-mmx; 465,920 for the first version); imports: `Sleep` and
+`PeekMessageA` added to the Windows 95 list (only `netreuse` calls them); the marker adds none. `netstats` reports the
+slots waiting for markers and the attempts refused.
 
 ### 5.3 Host model [model]
 
-`tests/test_rxloop.c` (`make rxcheck`): every message carries its message number and handle and passes through
-`netid.c`; the connection layer around it is net.c's, including the 5 s EOF bound. Per fixture stream (5 streams):
-12 scenarios with a reused and a new handle, 40 seeds of 40 rapid attempts each, and the generation bound.
+`tests/test_rxloop.c` (`make rxcheck`): every message carries its message number, its handle, and (for the check only)
+the attempt that posted it, and passes through `netid.c`; the connection layer around it is net.c's, including the 5 s
+EOF bound and the markers. Queue order is a parameter, not an assumption: posting order (FIFO), any order across
+numbers with posting order within a number (`D_BYNUM`, what the documented queue guarantees under filters), and any
+order at all (`D_ANY`, a negative control that violates the documented order). The model's queue holds 8,192 entries
+and the lifecycle runs fail if it fills. Wrong rules for comparison: the handle alone (before D-171), the message
+number alone, the same slot again at once, the first version's 64 slots in strict rotation without markers, and three
+for the corrections.
 
-| Rule | Scenario failures (of 24) | Rapid attempts: closes caused by another connection's message (5 streams) | Last connection unhealthy |
-|---|---:|---:|---:|
-| production (D-171) | 0 | 0 | 0 |
-| handle alone (before D-171) | 4: stale graceful `FD_CLOSE`, stale reset, stale `FD_CONNECT` (success, failure), reused handle only | 175–199 per stream | 7–13 of 40 |
-| message number alone | 2: unrelated handles | 0 | 0 |
-| generation not advanced | 4 (as the handle-alone rule) | 175–199 | 7–13 |
-| `FD_CLOSE` dropped | 6: genuine close after all data read; EOF bound | 0 | 0 |
-| repeated `FD_CONNECT` handled | 2 | 0 | 0 |
-| repeated `FD_CLOSE` extends the bound | 2 | 0 | 0 |
+| Rule | Scenario failures (13 scenarios × reused/new handle × FIFO/`D_BYNUM`), each of 5 streams | Wraparound: messages of another attempt acted on (8 runs each: handle reused/new, FIFO/`D_BYNUM`, genuine close/reset afterwards) | Churn (S01, S02, S06, S11; 160 runs × 300 attempts per cell): messages acted on by another attempt, FIFO / `D_BYNUM` / `D_ANY` |
+|---|---|---|---|
+| production (slots, markers) | 0 of 52 | 0 at 63, 64, 65, 128, 200; refused exactly *K* − 63; genuine close and reset end by their own cause | **0 / 0** / 177 (the `D_ANY` control: markers overtaking their slot's messages are detected); 18,019–18,832 attempts refused during stalls; unhealthy ends 0 / 0 / 69 of 160 |
+| 64 slots in strict rotation (first version) | 0 of 52 (needs ≥ 64 attempts) | 0 at 63; **8, 12, 20, 24** at 64, 65, 128, 200 | 447 / 468 / 401 |
+| handle alone (before D-171) | 16: with a reused handle, stale graceful and reset `FD_CLOSE`, stale `FD_READ`, stale `FD_CONNECT` (success, failure), stale lookup, graceful close (unread, all read) after a new attempt | 494 at 63 (later sizes: the last attempts are refused, so no attempt is current while the queue drains) | 14,038 / 11,805 / 13,485 |
+| message number alone | 4: unrelated handles | n/a | n/a |
+| same slot again at once | 16 (as the handle alone) | n/a | 36,227 / 35,947 / 37,285 |
+| `FD_CLOSE` dropped | 12: genuine close after all data read, reset, EOF bound | n/a | n/a |
+| repeated `FD_CONNECT` handled | 4 | n/a | n/a |
+| repeated `FD_CLOSE` extends the bound | 4 | n/a | n/a |
 
-Stale `FD_READ`s are harmless under both rules (an empty read). With new handles the handle-alone rule fails nothing:
-the defect needs reuse. The bound is exact: ignored after 63 further attempts, accepted after 64 with the same handle.
-Graceful close with data unread (1.1 early `FD_CLOSE`) and after all data were read, reset and connection failure
-all end the connection by their own cause. The E1 receive counters are identical to the accepted D-165 figures (S10:
-`FD_READ` 360,480 and 649,813; timer slices 353 and 23,741). 10,219 checks, 0 failures, under ASan/UBSan; peak RSS
-about 480 MB.
+Each wraparound run queues the first connection's `FD_CLOSE` and reset, then begins *K* further attempts without
+dispatching anything; each is connected (or its lookup completed) and leaves one more stale message (`FD_CLOSE`,
+reset, `FD_READ`, `FD_WRITE`, a repeated `FD_CONNECT`, in turn); then the queue drains. This is not a production
+sequence (one attempt per handler); it shows the rule's bound. Churn interleaves attempts with 0–8 dispatched messages
+and stalls of 40–100 attempts, handles always reused on odd seeds (the Windows 98 behaviour) and in 3 of 4 otherwise,
+one attempt in four through a lookup; the slots wrap many times per run. A stall longer than the free slots refuses
+the rest of its attempts under the production rule (an artificial sequence, like the wraparound). Stale `FD_READ`s now count as failures when
+acted on (the earlier table counted only closes). Graceful close with data unread (1.1 early `FD_CLOSE`) and after all
+data were read, reset and connection failure all end the connection by their own cause. The E1 receive counters are
+identical to the accepted D-165 figures (S10: `FD_READ` 360,480 and 649,813; timer slices 353 and 23,741). Model limit
+found: in E1 runs (not lifecycle runs) the re-enable growth fills the model's queue on S10 and extra posts are lost,
+as before D8.2 but silently then: 546,480 `FD_READ` or input posts and one peer reset in one run, which still ended
+without a stall or wrong data; the count is now printed, and changing the E1 model is left to a later stage.
+11,482 checks, 0 failures, under ASan/UBSan; peak RSS about 420 MB.
 
 ### 5.4 P233 [hw, 1024x768x8]
 
@@ -334,7 +377,20 @@ The main job then ended four connections from the server side, each by its own c
 "the server closed the connection"), `end-later` (same, 1.2 s), `reset` ("lost (reset ...)", 1.1 s), `drop` (closed
 inside the document, kept incomplete); a final connection loaded normally. Heap and GDI 0 at exit; process commit
 2,184 KiB at start and 2,380 KiB at the end with a document shown; longest input call 33 ms, longest message-loop gap
-200 ms (connection set-up inside `netreuse`). Executable sha256 prefix `fbabe419a27926b1` (this tree, turbo-mmx).
+200 ms (connection set-up inside `netreuse`). Executable sha256 prefix `fbabe419a27926b1` (first version, turbo-mmx).
+
+Confirmation of the retirement marker (review), same procedure, the gen script with more cycles:
+
+| Job | Executable | Cycles | Attempts (slot wraps past 64) | Stale `FD_CLOSE` dispatched to the new socket | New connections terminated | Slots waiting / attempts refused at each `netstats` | RESULT |
+|---|---|---:|---:|---|---:|---|---|
+| `20261213-171557-45b0ab45` | `849be92a82cbdf0d` | 70 (35 graceful, 35 reset) | 75, slots in turn (11 past 64; attempt 75 in slot 10) | 70 (35 error 0, 35 error 10054), all ignored | **0** | 0 / 0 | ok |
+| `20261213-172450-ba09eb31` | `4b7baa924987fc67` (final) | 2 | 7 | 2, ignored | 0 | 0 / 0 | ok |
+
+The first job showed every marker returning on Windows 98 (no slot ever waiting at a `netstats`, none refused, the
+slots reused after wraparound with the same handle `0x28`), the same genuine ends as before, heap and GDI 0 at exit. It
+also logged one failed marker post at exit: `net_shutdown` runs after the message loop, when the frame is already
+destroyed. The final executable posts no markers during shutdown (nothing follows); its pilot logged none. Run time
+490 s for 70 cycles.
 
 ### 5.5 Limits
 
@@ -344,7 +400,8 @@ inside the document, kept incomplete); a final connection loaded normally. Heap 
   measured. A stale `FD_READ`, `FD_WRITE` or `FD_CONNECT` was not produced physically (model only); neither was a stale
   lookup message.
 - The host model shows the client correct under the documented rules; that Windows follows them in other sequences is
-  not shown by it.
+  not shown by it. The retirement marker's two premises (nothing posted after cancellation; posting order within a
+  message number) are documented and consistent with the P233 runs, not proven for every Winsock stack.
 
 ## 6. D8.7 human exploratory validation (added 2026-12-13, D-172; not begun)
 
