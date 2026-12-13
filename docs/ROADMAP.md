@@ -983,6 +983,20 @@ operator). Repeated genuine pressure and recovery (G2) is inconclusive: the auth
 the other two were absorbed by VCache without qualified evidence and correctly left the controller in `NORMAL`. With the
 earlier cycle that makes 3 across two sessions; the decision is the operator's. Further physical validation is deferred
 to real low-memory hardware (D8.4). Stopped for review before D8.2.
+G2 accepted by the operator on the combined evidence (3 qualifying swap-triggered cycles across two sessions, all
+recovered unattended; pageout-triggered pressure and allocator failure not exercised; low-memory validation stays
+with D8.4). **D8.2 connection lifecycle (D-171):** a queued `FD_CLOSE` of a closed socket, delivered after
+Windows 98 gave the next socket the same handle, terminated the new healthy connection (5 s later, or at once for a
+reset): reproduced in the host model and on the P233 (6 of 6 new connections under the old rule). Each connection
+attempt now registers its own message number, and a message counts only if number and handle are the current
+attempt's; 50 of 50 P233 reuse cycles kept their connection, genuine closes, resets and pending data unchanged, E1
+receive loop unchanged. Stopped for review before D8.3.
+**D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
+freely with the physical client, the production client and server at release defaults, without a prescribed site list;
+evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as
+release-blocking, non-blocking, architectural limitations, unsupported website capabilities or post-release
+improvements. Human acceptance is required. It follows the technical stages, precedes D8 closure, may include the final
+soak, and waits for the operator. The final checks become D8.8.
 **D8 validation plan additions (from E5 and the display requirements, D-168, D-169):**
 - Display support classes (README, "Display requirements"):
   - intended: a functional driver with at least 256 colours (8, 15, 16, 24 or 32 bpp), 640x480 or more;

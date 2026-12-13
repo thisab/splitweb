@@ -1,9 +1,12 @@
 # D8: integrated validation and release readiness
 
-Status: **D8.1 initial stage executed (2026-12-13); G1, G3, G4, G5 accepted by the operator. G2 bounded pressure
-campaign executed (§4.4): 2 genuine cycles of 4 attempted, G2 inconclusive; stopped for review before D8.2.**
-Baseline `55717c1` (D7 accepted and closed; decisions through D-170).
-D8.2 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+Status: **D8.1 accepted and closed (2026-12-13): G1, G3, G4, G5 met; G2 met for swap-triggered pressure and automatic
+recovery on the combined evidence (§4.4, with its limits). D8.2 executed (§5): stale `FD_CLOSE` after socket-handle
+reuse reproduced in the host model and on the P233 and corrected (D-171); 50 of 50 P233 reuse cycles without a
+spurious close; stopped for review before D8.3. D8.7 human exploratory validation added (D-172, §6); final checks
+become D8.8.**
+Baseline `55717c1` (D7 accepted and closed); decisions through D-172.
+D8.3 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -19,7 +22,8 @@ Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2
 | D8.4 legacy hardware and operating systems | M6, M7, C1, C5 | Windows 95, 486DX and 16/32 MiB become **conditional support requirements**: validated before support is declared, otherwise documented as limitations (no release block) |
 | D8.5 server concurrency and resources | C4 | basic concurrent-session isolation and the rejected-candidate gallery become **mandatory**; scalability characterisation and SSIM band conversion stay optional, only if measured consumption justifies them |
 | D8.6 conditional policy reassessment | C3, C6 | unchanged; any production policy change stops for approval |
-| D8.7 final checks (new) | §10 of the closure | executable, protocol, memory-safety and licensing checks on the final candidate |
+| D8.7 human exploratory validation (new, D-172) | none | mandatory pre-release gate: the operator browses freely with the physical client; human acceptance required (§6) |
+| D8.8 final checks (new; D8.7 before D-172) | §10 of the closure | executable, protocol, memory-safety and licensing checks on the final candidate, after D8.7 |
 
 ## 2. Release gates and hardware dependencies
 
@@ -30,10 +34,11 @@ Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2
 | G3 integrated client/server accounting | D8.1 | notebook (planner), P233 (client) | yes |
 | G4 mixed codecs engaging the planner pressure rule | D8.1 | notebook, P233 | yes |
 | G5 image-heavy reference pages | D8.1 | P233, notebook with Chromium and Internet access | yes |
-| G6 connection lifecycle (stale `FD_CLOSE`, handle reuse) | D8.2 | notebook model; P233 | yes |
+| G6 connection lifecycle (stale `FD_CLOSE`, handle reuse) | D8.2 | notebook model; P233 | yes; **defect reproduced and corrected, 50/50 P233 cycles (§5)**; awaits review |
 | G7 minimum resolution; unsupported-mode detection and reporting | D8.3 | P233, **operator display changes** (800x600, 640x480; a 16-colour mode for the detection check if the driver offers one) | on request |
 | G8 concurrent-session isolation, gallery workload | D8.5 | notebook | yes |
-| G9 final executable, protocol, memory-safety, licensing checks | D8.7 | notebook | yes |
+| G9 final executable, protocol, memory-safety, licensing checks | D8.8 | notebook | yes |
+| G10 human exploratory acceptance (mandatory; the agent never declares it passed) | D8.7 | **the operator**, P233, production client and server at release defaults | when the operator is available |
 
 Conditional (validated before claimed; otherwise a documented limitation): Windows 95 (an operator-provided
 installation; W9xRunner support on it confirmed first), 486DX and non-MMX Pentium (operator-provided hardware;
@@ -77,7 +82,12 @@ termination; peak server RSS recorded; the gallery workload completes within the
 
 **D8.6**: a recorded keep/change proposal with measurements; no default changes without approval.
 
-**D8.7**: as `docs/d/D7-CLOSURE.md` §10, on the final candidate.
+**D8.7** (D-172): the operator's acceptance after free exploratory browsing (§6). Findings classified as
+release-blocking defects, non-blocking defects, known architectural limitations, unsupported website capabilities or
+post-release quality improvements; every release-blocking defect corrected with a targeted regression validation.
+Automated evidence (document counts, checksums, accounting) is not accepted in place of it.
+
+**D8.8**: as `docs/d/D7-CLOSURE.md` §10, on the final candidate accepted in D8.7.
 
 ## 4. D8.1 initial stage
 
@@ -146,7 +156,7 @@ image was DEFLATE at this profile (no JPEG, no pressure rule): mixed-codec evide
 | Gate | Status | Evidence |
 |---|---|---|
 | G1 long-session stability | **met** for one 104-document session at 8 bpp | p1 |
-| G2 repeated pressure and recovery | **inconclusive** (operator review): 1 genuine cycle of 3 required; then §4.4 | p1, p1a, g2 |
+| G2 repeated pressure and recovery | **met for swap-triggered pressure and automatic recovery** (operator, on the combined evidence of §4.4; limits there) | p1, p1a, g2 |
 | G3 integrated accounting | **met**: 206 / 206 documents (p1, p2) | p1, p2 |
 | G4 pressure rule, mixed codecs | **met**: host 2,366 documents; device 25 | H, p1 |
 | G5 reference sites | **met** at 8 bpp, default profile | p2 |
@@ -222,6 +232,16 @@ As the authorization directs, no further attempt was made. Further physical vali
 low-memory configuration (D8.4: physical 16/32 MiB). No controller defect was observed: every escalation had
 qualified evidence, no escalation occurred without it, and every recovery needed no input.
 
+**Operator review (2026-12-13): G2 met for swap-triggered memory pressure and automatic recovery**, on the combined
+evidence: three qualifying cycles across two sessions, every qualifying escalation after a valid controller trigger,
+every recovery without operator intervention, no inappropriate escalation in the non-qualifying cycles, temporary
+soft-limit refusals recovered, no production defect. The test-only `mempress` changes are accepted; controller
+thresholds and production behaviour are unchanged. Limits that stay recorded: pageout-triggered pressure was not shown
+physically; allocator failure was not exercised; the three cycles were not consecutive; P233 only; residual swap growth
+of 968 KiB over the session; the slow allocation steps are not attributed to disk-cache reclamation. The remaining
+low-memory validation stays with D8.4, and the final soak monitors cumulative swap growth, process commit, heap
+occupancy, GDI objects and recovery behaviour. The 32 MiB campaign is not repeated (its authorization is used up).
+
 ### 4.5 Follow-up items retained (operator review, 2026-12-13)
 
 - **C6 evidence (cache-aware availability, D8.6).** The 12 extra heavy-to-heavy placeholders of H are retained as
@@ -233,3 +253,145 @@ qualified evidence, no escalation occurred without it, and every recovery needed
   cache-policy change is made before D8.6.
 - **Longer soak.** The 104-document P1 session establishes repeated-navigation stability over its interval (about
   4 minutes). A longer-duration soak is retained for final D8 validation, without repeating the full workload matrix.
+
+## 5. D8.2 connection lifecycle (2026-12-13)
+
+**Result: defect established and corrected (D-171).** A queued `FD_CLOSE` of a closed socket, delivered after the next
+socket received the same handle, terminated the new healthy connection. Reproduced in the host model and on the P233;
+with the correction, 50 of 50 P233 reuse cycles kept their new connection.
+
+### 5.1 Notification lifecycle: what is documented, assumed and observed
+
+| Item | Documented (Windows Sockets 1.1, 20 Jan 1993) | Client assumption before D-171 | Observed [hw] P233, Windows 98 Lite |
+|---|---|---|---|
+| Cancellation (`WSAAsyncSelect(s, h, 0, 0)`) and `closesocket` | posting stops at once; messages already queued may still be delivered and must be expected (4.3.7) | queued messages of a closed socket are recognised by their handle | an `FD_CLOSE` queued before `closesocket` was still queued after it in 58 of 58 cycles and was dispatched afterwards |
+| Socket handles | opaque, any value but `INVALID_SOCKET` (2.6.1); `closesocket` releases the descriptor; no guarantee against reuse | a new socket has a different handle | every socket of every session had handle `0x28` (74 sockets in three jobs) |
+| Message number | chosen by the application per socket, one per socket (4.3.7) | one number for every socket | per-attempt numbers work as documented |
+| `FD_CONNECT`, `FD_CLOSE` | no re-enabling function: posted once | (not relied on) | one each per socket |
+| `FD_CLOSE` and data | posted when the peer's FIN arrives (1.1: data may still be unread); error 0 graceful, `WSAECONNRESET` reset; no `FD_READ` announces the close | reading continues until `recv` returns 0, bounded by 5 s | a document sent with FIN at once arrived whole before the close; reset reported with error 10054 |
+| Cancelled name lookup | its message may still be queued (`WSACancelAsyncRequest`, `WSAEALREADY`) | recognised by its task handle | not exercised (the server is addressed by IP) |
+| Dispatch order | posted messages are retrieved before input, `WM_PAINT` and `WM_TIMER` (Win32 `GetMessage`) | one unfiltered `GetMessage` loop: posting order | consistent: stale messages were dispatched before the new attempt's own |
+
+**Reachability.** The stale message must be dispatched after the new socket exists. That happens when the close and
+the new connection occur in one handler (Settings with a changed endpoint, a display change that invalidates the
+session's mask features, a features mismatch at `HELLO_ACK`, test scripts) or when a posted message queued ahead of the
+stale one opens the connection (a script step). When the client closes because `recv` returned 0, the queued
+`FD_CLOSE` is dispatched while no socket exists and was always ignored.
+
+**Other findings [code].** A repeated `FD_CONNECT` would have started the session twice; a repeated `FD_CLOSE`
+restarted the 5 s bound; `pt_connect` left its socket open, with notification registered, when `WSAAsyncSelect` or
+`connect` failed at once. None was observed physically. All are corrected narrowly (D-171).
+
+### 5.2 Correction
+
+Each connection attempt takes the next generation (`src/netid.c`, portable); its socket messages use
+`WM_APP_SOCKET0 + generation mod 64` and its lookup message `WM_APP_LOOKUP0 + generation mod 64`; a message counts only
+if number and handle are both the current attempt's. Genuine `FD_CLOSE` handling, pending-data reading, the E1 receive
+slice, the protocol, the transport interface and every timeout are unchanged; nothing polls or waits. The rule is
+connection identity: it does not depend on which event is stale, on timing or on handle values. Test-only additions:
+`netid gen|legacy` and `netreuse MS URL` (test.c), and `test.invalid/end`, `end-later`, `reset` in the synthetic server
+(whole document, then FIN at once, FIN after 1 s, or RST after 1 s; `server/tests/test_synthetic_close.py`).
+Executable 465,920 bytes (turbo-mmx, +1,536); imports: `Sleep` and `PeekMessageA` added to the Windows 95 list (only
+`netreuse` calls them).
+
+### 5.3 Host model [model]
+
+`tests/test_rxloop.c` (`make rxcheck`): every message carries its message number and handle and passes through
+`netid.c`; the connection layer around it is net.c's, including the 5 s EOF bound. Per fixture stream (5 streams):
+12 scenarios with a reused and a new handle, 40 seeds of 40 rapid attempts each, and the generation bound.
+
+| Rule | Scenario failures (of 24) | Rapid attempts: closes caused by another connection's message (5 streams) | Last connection unhealthy |
+|---|---:|---:|---:|
+| production (D-171) | 0 | 0 | 0 |
+| handle alone (before D-171) | 4: stale graceful `FD_CLOSE`, stale reset, stale `FD_CONNECT` (success, failure), reused handle only | 175–199 per stream | 7–13 of 40 |
+| message number alone | 2: unrelated handles | 0 | 0 |
+| generation not advanced | 4 (as the handle-alone rule) | 175–199 | 7–13 |
+| `FD_CLOSE` dropped | 6: genuine close after all data read; EOF bound | 0 | 0 |
+| repeated `FD_CONNECT` handled | 2 | 0 | 0 |
+| repeated `FD_CLOSE` extends the bound | 2 | 0 | 0 |
+
+Stale `FD_READ`s are harmless under both rules (an empty read). With new handles the handle-alone rule fails nothing:
+the defect needs reuse. The bound is exact: ignored after 63 further attempts, accepted after 64 with the same handle.
+Graceful close with data unread (1.1 early `FD_CLOSE`) and after all data were read, reset and connection failure
+all end the connection by their own cause. The E1 receive counters are identical to the accepted D-165 figures (S10:
+`FD_READ` 360,480 and 649,813; timer slices 353 and 23,741). 10,219 checks, 0 failures, under ASan/UBSan; peak RSS
+about 480 MB.
+
+### 5.4 P233 [hw, 1024x768x8]
+
+Live synthetic server on the notebook. Each cycle: on a ready connection, `go test.invalid/end-later` (odd cycles) or
+`test.invalid/reset` (even); `netreuse 3000` waits, without dispatching, until the `FD_CLOSE` is the first queued
+message of the socket (876–1,086 ms), closes, peeks again, and opens the next connection (scene page) in the same
+command; the new connection must still be ready 5.6 s after its document (past the 5 s bound).
+
+| Job | Rule | Cycles | Handle reused | `FD_CLOSE` queued after `closesocket` | Stale `FD_CLOSE` dispatched to the new socket | New connections terminated | RESULT |
+|---|---|---:|---:|---:|---|---:|---|
+| pilot `20261213-162711-6b8d4887` | production | 2 | 2 | 2 | 2, ignored | 0 | ok |
+| control `20261213-162828-21236717` | handle alone (test switch) | 6 | 6 | 6 | 6, accepted | **6**: 3 graceful → closed by the EOF bound ("the server closed the connection"; that server never closed it), 3 reset → closed at once | 6 FAIL (expected) |
+| main `20261213-163006-b10c8aee` | production | 50 (25 graceful, 25 reset) | 50 | 50 | 50, ignored | **0** | ok |
+
+The main job then ended four connections from the server side, each by its own cause: `end` (document whole, then
+"the server closed the connection"), `end-later` (same, 1.2 s), `reset` ("lost (reset ...)", 1.1 s), `drop` (closed
+inside the document, kept incomplete); a final connection loaded normally. Heap and GDI 0 at exit; process commit
+2,184 KiB at start and 2,380 KiB at the end with a document shown; longest input call 33 ms, longest message-loop gap
+200 ms (connection set-up inside `netreuse`). Executable sha256 prefix `fbabe419a27926b1` (this tree, turbo-mmx).
+
+### 5.5 Limits
+
+- Windows 98 Lite on the P233 only; Windows 95, 486 systems and other Winsock stacks are not observed (D8.4). The
+  immediate reuse of handle `0x28` is this stack's behaviour, not a guarantee.
+- The hazardous sequence was created deterministically by the test command; how often user actions reach it was not
+  measured. A stale `FD_READ`, `FD_WRITE` or `FD_CONNECT` was not produced physically (model only); neither was a stale
+  lookup message.
+- The host model shows the client correct under the documented rules; that Windows follows them in other sequences is
+  not shown by it.
+
+## 6. D8.7 human exploratory validation (added 2026-12-13, D-172; not begun)
+
+**Status.** Mandatory pre-release acceptance gate (G10). It runs after the relevant technical stages and before D8
+closes, may include the final extended soak, and does not begin until the operator is available. Human acceptance is
+required; the agent does not declare it passed.
+
+**Why.** Automated correctness, accounting and performance tests do not establish real-world usability. Their
+workloads are predictable and chosen by those who wrote the code, and successful protocol processing does not imply
+successful visual presentation.
+
+**Method.** The operator browses manually with the physical legacy client, choosing sites and interactions
+spontaneously; no site list or navigation sequence is prescribed. The production client and server run with their
+release defaults. The agent prepares the environment and bounded diagnostic logging that does not noticeably change
+production behaviour or perceived performance.
+
+**Observed.** Missing images and unexpected placeholders; visual fidelity and readability; layout defects; clipping and
+repaint artefacts; scrolling responsiveness; text selection; links and navigation; forms and interactive controls;
+Back and Forward; rapid navigation and unexpected interaction sequences; loading behaviour; connection interruptions
+and recovery; memory behaviour during extended use; differences between technically successful rendering and
+acceptable usability; anything else the operator notices.
+
+**Evidence.** Where practical: URL, configuration, interaction sequence, client and server logs, resource state.
+Visual captures with the operator's approval. No unnecessary personal information, credentials or sensitive browsing
+content. Confirmed reproducible defects become targeted regression tests where appropriate.
+
+**Classification.** Release-blocking defects (corrected, with a targeted regression validation); non-blocking defects;
+known architectural limitations; unsupported website capabilities; post-release quality improvements. The initial
+release scope is not widened to accommodate every modern website.
+
+### 6.1 What G1's documents represent (review requested with D8.7)
+
+From the server's per-document records of the D8.1 sessions (`imgstat` lists the session's held images, not a
+document's):
+
+| Session | Documents | Without any image | Images per document | Placeholders |
+|---|---:|---:|---|---|
+| p1 (G1, synthetic server) | 104 | 0 | photos 6, photos2 5, many 40, photo-large 1, codecs 3, wikipedia workload 20, scene page 2 | 13, all `UNAVAILABLE` on the codecs scene: its intentional test placeholder, one per visit |
+| p2 (G5, reference sites) | 10 | 0 | Wikipedia 31, Hacker News 1, GitHub 48, g1 23, Discourse 72 | 0 |
+
+- **Intentional image-free test pages** exist only in the host workload H (2 of its 12 synthetic pages), where they
+  serve the restoration criterion. G1 contains none.
+- **Correctly rendered pages without images**: none in G1 or G5.
+- **Expected placeholders**: the 13 codecs-scene placeholders above.
+- **Unexpected missing content**: none recorded by the server's accounting. In p1a, 12 of 104 navigations produced no
+  document at all: they reopened the page already shown and were answered by `SCROLL_TO FRAGMENT` (D-115), a harness
+  artefact corrected in p1.
+
+These are server-side records and accounting. They show what was sent and accounted for, not that the pages were visually
+satisfactory, and they are not counted as evidence for G10.

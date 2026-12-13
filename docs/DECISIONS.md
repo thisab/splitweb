@@ -6623,3 +6623,84 @@ material, not a characterization of the dominant source of degradation. Fixing t
 adding quality settings ad hoc.
 
 **Limits.** A direction, not a design; any F work needs its own investigation and decisions.
+
+## D-171 · 2026-12-13 · Connection identity of asynchronous Winsock messages: one message number per attempt
+
+**Decision.** The Win32 client identifies the connection a `WSAAsyncSelect` or `WSAAsyncGetHostByName` message belongs
+to by its message number and its handle together, not by the handle alone. Each connection attempt takes the next
+generation (`src/netid.c`); its socket messages use `WM_APP_SOCKET0 + generation mod 64` and its lookup message
+`WM_APP_LOOKUP0 + generation mod 64`. A message whose number or handle is not the current attempt's is ignored and
+counted. Three narrow corrections accompany it:
+- an `FD_CONNECT` is acted on only while the attempt is connecting (Windows Sockets 1.1 posts it once; a repeated one
+  would start the session a second time);
+- a repeated `FD_CLOSE` does not restart the 5 s bound within which reading must finish after the peer's close;
+- `pt_connect` closes its socket when `WSAAsyncSelect` or `connect` fails at once; the socket was left open with its
+  notification registered, because the connection layer had not yet left `NET_IDLE` and so never closed it.
+The receive slice (D-165), the protocol, the transport interface and every timeout are unchanged. Test scripts gain
+`netid gen|legacy` (`legacy` restores the handle-only rule, as a negative control only) and `netreuse MS URL`; the
+executable check's Windows 95 list gains `Sleep` and `PeekMessageA`, which only `netreuse` calls.
+
+**Facts.**
+- Documented (Windows Sockets 1.1, 20 January 1993): after `WSAAsyncSelect(s, hWnd, 0, 0)` or `closesocket`, messages
+  already queued may still be delivered, and "the application must therefore be prepared to receive network event
+  messages even after cancellation" (4.3.7); a `SOCKET` may take any value except `INVALID_SOCKET` (2.6.1) and
+  `closesocket` releases it, with no guarantee that the next socket receives a different value; the application chooses
+  `wMsg` per socket (4.3.7); a cancelled lookup's completion message may still be queued (`WSACancelAsyncRequest`,
+  `WSAEALREADY`).
+- Code (until this decision): `pt_event` ignored a message only if its handle differed from the current socket's, and
+  `ensure_connected` cleared the peer's-close flag before any queued message of the previous socket was dispatched. A
+  queued `FD_CLOSE` of the previous socket, delivered after a new socket received the same handle, therefore marked
+  the new connection as closed by its peer (closed 5 s later by `net_tick`), or closed it at once if it carried an
+  error. The new connection must be opened before the stale message is dispatched: in one handler (Settings, a display
+  change, a features mismatch at `HELLO_ACK`, a test script) or by a posted message queued ahead of it.
+- Observed [hw] (P233, Windows 98 Lite): every socket of a session received the same handle; an `FD_CLOSE` queued
+  before `closesocket` was still queued afterwards and was delivered to the new socket's window procedure with that
+  handle; under the handle-only rule this terminated every new healthy connection of the test (D8-VALIDATION §5).
+
+**Alternatives.**
+- **Purge queued socket messages at close** (`PeekMessage` with `PM_REMOVE` after cancelling notification). Not chosen:
+  correct only if no message can be posted after `WSAAsyncSelect(s, hWnd, 0, 0)` returns; a posting already under way in
+  the Windows Sockets implementation would escape it. The message number does not depend on that timing.
+- **Delay `closesocket` until a marker message posted after cancellation comes back**, so that the handle cannot be
+  reused while messages of the socket are queued. Not chosen: it keeps closed connections open for an unbounded time,
+  adds a list of closing sockets and changes when the server sees the close.
+- **A hidden window per connection.** Not chosen: more window management than the problem needs.
+- **Keep the handle-only rule as a low-likelihood risk** (E1's assessment). Not chosen: the P233 reuses handles at once,
+  and the sequence is reachable from user actions.
+
+**Rationale.** The message number is the documented per-socket value the application controls, so it separates
+attempts without new state in Winsock, without timing assumptions, polling or delays, and with the transport
+architecture unchanged. Posted messages are dispatched in posting order (one unfiltered `GetMessage` loop), and every
+message of a new attempt is posted after the previous socket was closed, so a stale message would have to outlast
+63 further attempts in the queue to be mistaken. The host model checks the bound exactly (ignored after 63 attempts,
+accepted after 64 with the same handle).
+
+**Limits.** Windows 98 Lite on one machine; Windows 95, 486 systems and other Winsock implementations are not
+observed. The bound of 64 attempts rests on posting-order dispatch, which every message loop of the client keeps.
+
+## D-172 · 2026-12-13 · D8.7 human exploratory validation, a mandatory pre-release gate; final checks become D8.8
+
+**Decision.** D8 gains D8.7, human exploratory validation, as a mandatory pre-release acceptance gate (G10). The
+operator browses freely with the physical legacy client, the production client and server at their release defaults,
+choosing sites and interactions spontaneously; no fixed site list or navigation sequence is prescribed. The agent
+prepares the environment and bounded diagnostic logging that does not noticeably change production behaviour or
+perceived performance, records evidence (URL, configuration, interaction sequence, client and server logs, resource
+state when practical; visual captures with the operator's approval; no unnecessary personal information, credentials
+or sensitive browsing content), turns confirmed reproducible defects into targeted regression tests where
+appropriate, and classifies findings as release-blocking defects, non-blocking defects, known architectural
+limitations, unsupported website capabilities and post-release quality improvements. Release-blocking defects are
+corrected and their regressions validated. Human acceptance is required: the agent never declares G10 passed. D8.7 runs
+after the relevant technical stages and before D8 closes, may include the final extended soak, and does not begin
+until the operator is available. The final executable, protocol, memory-safety and licensing checks (G9), D8.7 in the
+first D8 plan, become D8.8, so that they run on the candidate D8.7 accepted.
+
+**Alternatives.**
+- **Treat automated D8 evidence as sufficient for usability.** Not chosen: document counts, checksums and accounting
+  consistency do not show acceptable visual presentation, and test workloads are chosen by those who wrote the code.
+- **Prescribe a site list for D8.7.** Not chosen: predictable workloads are what the gate is meant to escape.
+- **Keep final checks as D8.7 and number the human gate D8.8.** Not chosen: the final checks must run on the candidate
+  that human validation accepted, so they come last.
+
+**Rationale.** Successful protocol processing does not imply successful visual presentation, and exploratory use finds
+sites, interaction sequences and visual defects that scripted workloads miss. The initial release scope is not widened
+to accommodate every modern website.
