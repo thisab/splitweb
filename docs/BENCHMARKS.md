@@ -2928,3 +2928,25 @@ CRCs equal, received bytes equal to the stream. Full report and workloads: `docs
 
 A would-block `recv` costs about 155 µs and a data read about 390 µs on this machine. Not a 486, Windows 95 or other-stack
 result.
+
+## D7 E4: 8-bit-only libjpeg-turbo link on Pentium MMX 233 (2026-12-13, experimental, not adopted)
+
+`turbo-mmx` production (HEAD `e6416f2`) against the same sources linked without the 12-bit, 16-bit and 8-bit
+lossless objects plus a compatibility unit (D-166); 1024×768, 16 bpp; `[hw]` unless marked. Full report:
+`docs/d/D7-INVESTIGATION.md` §6.1.
+
+| | Production | 8-bit-only | Difference |
+|---|---:|---:|---:|
+| File B `[host]` | 564,736 | 454,144 | -110,592 |
+| `SizeOfImage` B `[host]` | 741,376 | 630,784 | -110,592 |
+| Commit at start, test mode, KiB (2 jobs each) | 2,280 | 2,172 | -108 |
+| Commit after decoding a page, KiB (8 pairs) | 3,036-3,444 | 2,928-3,336 | -108 in every pair |
+| Commit after a rejected 12-bit or lossless stream, KiB | 2,460 | 2,352 | -108 |
+| Codec time per image, MMX, µs (28 pairs) | | | +16 ± 1,136 |
+| Codec time per image, forced scalar, µs (28 pairs) | | | -408 ± 1,632 |
+| Decoder harness, whole valid set, automatic / scalar, ms (1 run) | 3,872 / 6,443 | 3,938 / 6,496 | within ±2 % noise |
+
+Decoded output: 56 of 56 client CRCs equal (pages e3ja-e3jd, 7 images each, RGB565), and the harness's
+95 valid inputs in every format and option identical on the host and the P233; 131 invalid inputs rejected
+identically. 16 client jobs and 2 harness jobs `RESULT: ok`, heap and GDI 0. Commit counts image pages as
+Windows 98's `VirtualQuery` reports them; physical residency not measured. Not a 486 or Windows 95 result.

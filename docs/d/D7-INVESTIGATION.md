@@ -3,12 +3,13 @@
 Status: **investigation and prioritisation (2026-12-12), E3 and E2 measured, E1 reviewed, E4 assessed (2026-12-13);
 E2 adopted with two instruction-verifier corrections and a build-separation feasibility study (2026-12-13), accepted;
 1a (allocation on use of the remaining test-mode, log and diagnostic statics) implemented (2026-12-13), accepted;
-E1 (confirmatory `recv`) measured: the existing receive loop is retained (2026-12-13, D-165); awaiting review.**
+E1 (confirmatory `recv`) measured: the existing receive loop is retained (2026-12-13, D-165), accepted;
+E4 (8-bit-only libjpeg-turbo link) validated as an experiment, not adopted (2026-12-13, D-166); awaiting review.**
 Production code changes: receive-path instrumentation (`perf` counters; no effect unless `perf` is on) and the
 E2 on-demand diagnostic workspace and the 1a follow-up (section 6), which touch no production path except that the
 log buffer of `-l` is committed when the log opens; for E1, the receive slice moved unchanged into a portable
 function (`rxloop.c`) with a test-script-only experimental rule (section 2). Sections 4 and 6 supersede the first version of this document: the 224 KB
-buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; the changes adopted from this document are recorded in D-163 (E2, verifier) and D-164 (1a); the E1 decision in D-165.
+buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; the changes adopted from this document are recorded in D-163 (E2, verifier) and D-164 (1a); the E1 decision in D-165; the E4 assessment in D-166.
 
 Evidence tags: **[hw]** Pentium MMX 233 (64 MB, Windows 98 Lite, 1024x768, 16 bpp), **[host]**
 notebook measurement or simulation, **[model]** arithmetic on recorded measurements, **[code]** read
@@ -27,7 +28,7 @@ from the sources, **[hyp]** hypothesis not yet measured. Nothing here is a 486, 
 | Executable residency (E2, adopted) | 258 KB of static buffers belong to the `dibcheck`/`dibmap` diagnostics, never touched in a session; on-demand memory cuts the image by 258,048 B and process commit by 252 KiB | Adopted; physical gain not demonstrable on Win98. Two latent verifier defects found and corrected on the way |
 | Build separation (feasibility) | A narrow `SW_NODIAG` fence removes up to 209 KB of image (F2); most of its data part is static data that allocation on use removes without a second build | One shipped and tested executable kept (accepted); revisit only at release packaging |
 | Test-mode statics (1a, implemented) | 166,328 B of zero-initialised data (script engine 95 KB, log buffer 32 KB, D6.1 sources 38 KB) move to blocks committed on use | Image 901,120 → 741,376 B; an ordinary session commits 2,152 KiB at start instead of 2,308 (test mode 2,280, blocks included) |
-| Unused JPEG objects (E4) | 12/16-bit and lossless objects are 111 KB of the file; a link without them needs 19 stub symbols | Candidate; needs equivalence jobs |
+| Unused JPEG objects (E4, validated) | No upstream option or linker setting removes the 12/16-bit and lossless code; leaving the objects out plus one unit that makes the 19 initialisers fail with `JERR_NOT_COMPILED` gives identical 8-bit output and rejections, -110,592 B file and image, -108 KiB commit as counted by Windows 98 | Experimental only (D-166); adoption is the review's decision |
 | Software stretch | A 24 bpp candidate only; 16 bpp already costs 9-26 ms after D6.1 | Defer until after E1-E4; needs a 24 bpp session |
 | Controller | No new evidence of a defect | No change |
 
@@ -568,17 +569,172 @@ a load is found only from the decoding; the module restarts depend on the verbos
 analysis, so a new layout can still expose a byte pattern that needs investigation before any change to the
 verifier.
 
-**E4, unused JPEG objects [host].** libjpeg-turbo 3 links precision-specific variants. The link map shows the
-12-bit objects (85 KB code), 16-bit objects (15 KB) and the lossless modules; the 8-bit baseline, MMX and
-scalar paths do not use them. Linking without the `-12`, `-16`, `jdlossls-8` and `jddiffct-8` objects leaves
-exactly 19 undefined `jinit`/`j12init`/`j16init` initialiser symbols (reached from the precision dispatch in
-`jdmaster`). A local test link with stubs for those 19 names, no vendored source change, gives 450,048
-bytes (-111,104, -19.8 %) and an image of 1,044,480 (-114,688). Not yet shown: that every 8-bit decode is
-bit-identical (needs the decoded-buffer CRC jobs), that a lossless or 12-bit stream is rejected by structure
-checks before the decoder is entered, the instruction check and the licence package. Code pages that never run
-are not expected to be resident, so the physical gain is unproven; the file and image-size gain is real.
-Verdict: candidate, after E2 review; do not adopt without those checks and a decision on adding stub
-objects to the build.
+**E4, unused JPEG objects: first assessment [host].** libjpeg-turbo 3 links precision-specific variants
+(12-bit objects 85 KB code, 16-bit 15 KB, the lossless modules). A local link without the `-12`, `-16`,
+`jdlossls-8` and `jddiffct-8` objects left 19 undefined initialiser symbols; with placeholder definitions it
+gave 450,048 bytes (-111,104) on the pre-1a layout. Validation follows.
+
+### 6.1 E4 validation: an 8-bit-only libjpeg-turbo link (2026-12-13, experimental, not adopted)
+
+Question: can the 12-bit, 16-bit and lossless parts of the vendored libjpeg-turbo 3.2.1 be left out of the
+`turbo` and `turbo-mmx` links without a less capable decoder, without changing vendored sources, and without
+changing any supported decode? Retaining the production build was an accepted outcome. All work ran on a
+scratch copy of the tree; nothing below is in the repository's build.
+
+**Upstream alternatives, in the order required [code, upstream 3.2.1 archive, hashes as `PROVENANCE`].**
+
+| # | Route | Finding | Result |
+|---|---|---|---|
+| 1 | Upstream configuration | CMake has no option for 12/16-bit or lossless: since 3.0 the precision wrappers are unconditional sources (`CMakeLists.txt` `JPEG_SOURCES`; ChangeLog 3.0 beta2). `jmorecfg.h` defines `D_LOSSLESS_SUPPORTED` unconditionally, after `jconfig.h`, so no compiler flag can clear it; clearing it by editing the header removes only the lossless branches (which then `ERREXIT(JERR_NOT_COMPILED)`). The 12-bit lossy branches in `jdmaster.c` have no macro at all | not available without editing vendored headers, and incomplete even then |
+| 2 | Linker dead-code elimination | `wlink option eliminate` with `-zm` (one function per segment): -4,096 B file, -4,096 B image. The precision code stays because `master_selection` names every initialiser | negligible |
+| 3 | Object selection only | Leaving the objects out of the link leaves 19 undefined symbols, all referenced only by `jdmaster.obj`. `option undefsok` would leave calls to address 0; aliasing them to linked upstream functions has no target that fails closed | unsafe alone |
+| 4 | Object selection plus a minimal compatibility unit | One project-owned C unit defines the 19 names; each body is `ERREXIT(cinfo, JERR_NOT_COMPILED)`, the upstream error for an omitted feature, which reaches the adapter's `error_exit`, `longjmp` and `jpeg_destroy_decompress` like any decode error | **candidate** (below) |
+| 5 | Modifying vendored sources | Not needed by 4 | not pursued |
+
+**Symbol inventory [code, OMF definitions and references of every linked object].** Exactly 19 symbols become
+undefined, every one referenced only from `master_selection` in `jdmaster.c`, which `jinit_master_decompress`
+calls from `jpeg_start_decompress`. `jutils-12`/`-16` have no outside referrer. Defining objects:
+
+| Symbols | Upstream object | Selected in `master_selection` when |
+|---|---|---|
+| `j12init_color_deconverter`, `j12init_inverse_dct`, `j12init_upsampler`, `j12init_merged_upsampler`, `j12init_1pass_quantizer`, `j12init_2pass_quantizer`, `j12init_d_coef_controller`, `j12init_d_main_controller`, `j12init_d_post_controller` | `jdcolor-12`, `jddctmgr-12`, `jdsample-12`, `jdmerge-12`, `jquant1-12`, `jquant2-12`, `jdcoefct-12`, `jdmainct-12`, `jdpostct-12` | `data_precision` 9-12, lossy |
+| `j12init_d_diff_controller`, `j12init_lossless_decompressor` | `jddiffct-12`, `jdlossls-12` | lossless, precision 9-12 |
+| `j16init_color_deconverter`, `j16init_upsampler`, `j16init_d_main_controller`, `j16init_d_post_controller`, `j16init_d_diff_controller`, `j16init_lossless_decompressor` | `jdcolor-16`, `jdsample-16`, `jdmainct-16`, `jdpostct-16`, `jddiffct-16`, `jdlossls-16` | lossless, precision 13-16 |
+| `jinit_d_diff_controller`, `jinit_lossless_decompressor` | `jddiffct-8`, `jdlossls-8` | lossless, precision 2-8 |
+
+Reachability, per symbol group:
+- **Link time.** All 19 are needed only to resolve `master_selection`; every one must exist for the gain
+  (one remaining object drags in no others, but the gain is the sum: 12-bit 90,131 B, 16-bit 17,185 B,
+  8-bit lossless 3,247 B of the map).
+- **Runtime, baseline input.** None is called: an 8-bit lossy frame selects only the 8-bit initialisers.
+- **Runtime, malformed or unsupported input through Splitweb.** None is reachable. Three gates precede it.
+  (1) The structure walk (`sw_jpeg_structure`) admits only SOF0 with P=8 and baseline scan parameters and
+  stops a strict session before any decode (problem 152). (2) The adapter's `header_ok` rejects
+  `data_precision != 8`, progressive, arithmetic and non-baseline scan parameters after `jpeg_read_header`,
+  before `jpeg_start_decompress`. (3) The adapter requests RGB from YCbCr or grey, so a lossless frame fails
+  in `jinit_color_deconverter` (`JERR_CONVERSION_NOTIMPL`), which `master_selection` calls before any
+  lossless initialiser.
+- **Runtime, raw libjpeg API (adapter bypassed).** Called first in dispatch order, if a caller skipped every
+  gate: `j12init_color_deconverter`, `j12init_inverse_dct`, `j12init_merged_upsampler`, the two 12-bit
+  quantizers (only with quantization on), `j16init_color_deconverter`, `jinit_lossless_decompressor`. The
+  other 12 run only after a same-precision initialiser has returned, which in the candidate never happens.
+- **Behaviour if invoked.** `JERR_NOT_COMPILED` through the caller's error manager; no state is written
+  before it, and the decompressor's pools are released by the caller's `jpeg_destroy_decompress`.
+
+In production, `jdapistd-8` (the only API wrapper vendored) already refuses `data_precision > 8` in
+`jpeg_read_scanlines` (`JERR_BAD_PRECISION`), so 12-bit output was never possible; the candidate moves that
+refusal earlier, to `jpeg_start_decompress`, and makes 8-bit lossless refuse too.
+
+**Candidate [code, scratch tree].** `third_party/codecs.mk` gains `JPEG_PREC ?= all`; `JPEG_PREC=8` filters
+`%-12.c`, `%-16.c`, `jdlossls-8.c` and `jddiffct-8.c` out of the `turbo`/`turbo-mmx` source list and adds
+`libsplitweb/src/sw_jprec.c` (47 bytes of code: OpenWatcom merges the 19 identical bodies into two;
+272 bytes of constant tables that `jmorecfg.h` defines in every unit). It is compiled with the codec flags and
+includes only upstream headers. `ijg` is unaffected. Vendored files and `UPSTREAM.sha256` are unchanged; the
+70 retained C objects are byte-identical between the two builds, the six MMX objects differ only in the COFF
+timestamp.
+
+**Test material [host].** 226 JPEG inputs (1.23 MB), generated locally and checked against the reference
+client's structure walk: 95 valid (every unique E3 stream image, the 25 library fixtures, three photographs
+at 180/360/512 px in 4:2:0, 4:2:2, 4:4:4 and grey from the server encoder, two synthetic) and 131 unsupported
+or malformed (SOF1 at P8 and P12, SOF2, SOF3 at P2/7/8/12/16 grey and colour, SOF3 with baseline-looking
+scan parameters, SOF5-7, SOF9-11, SOF13-15, P0/16/255, Pq=1, DC symbol 15, two SOFs, zero, mismatched and
+65,535 dimensions, two and four components, odd sampling, missing tables, wrong Ss/Se/Ah/Al, undefined Tq,
+bad lengths, DRI, DNL, no SOI/EOI, data after EOI, truncations, restart markers). A C89 harness links the same
+library objects as the client and runs: V, every valid input in every output format, both IDCT and both
+upsampling settings, SIMD automatic and off, CRC of the output; X, the walk verdict and an adapter decode
+of every invalid input; R, 23 direct libjpeg probes, with controls, 12-bit, 16-bit and lossless at matching
+and mismatching colour spaces, with canary bytes after each row buffer; A, a workspace-limit sweep and an
+allocation failure injected at every k-th allocation; S, 168 alternations of failing and valid decodes on
+one workspace.
+
+**Equivalence and rejection [host, gcc ASan/UBSan and OpenWatcom Linux with MMX; hw, P233 OpenWatcom Win32].**
+
+| Check | Production | 8-bit-only |
+|---|---|---|
+| V: valid decodes (all formats × options × SIMD) | combined CRC `69b74f2d` | identical, per decode and combined; identical on gcc, OpenWatcom Linux and the P233 |
+| X: walk | 131 of 131 rejected | identical |
+| X: adapter alone (walk bypassed) | 126 rejected; 5 decode (SOF1 P8, Pq=1 at P8, DRI, DNL, data after EOI: 8-bit lossy streams that libjpeg reads; the walk stops them in a strict session) | identical, pre-existing, recorded only |
+| R: 12/16-bit raw probes | header and start succeed, `jpeg_read_scanlines` fails `JERR_BAD_PRECISION` | `jpeg_start_decompress` fails `JERR_NOT_COMPILED`, workspace live 0 |
+| R: 8-bit and 7-bit lossless, matching colour space | decodes | `JERR_NOT_COMPILED` |
+| R: lossless at the adapter's conversion | `JERR_CONVERSION_NOTIMPL` | identical |
+| R: row canaries | 0 bytes past any row | identical |
+| A: limit sweep, k-th allocation failure | 490 limited decodes, 62 injected failures (61 OpenWatcom), each NOMEM or the stream's own failure, live 0 | identical |
+| S: repeated failure then valid decode | 168 rounds, CRCs as V, live 0 | identical |
+| Library suite (`libsplitweb` test, sanitizer, OpenWatcom Linux) | 265,120 / 265,120 / 265,013 checks | identical, recorded hashes included |
+| `make check` (instruction verifier, imports, notices) | `RESULT: ok` | `RESULT: ok`: 54 of 54 reviewed sites, every relocated jump table confirmed (11 of 11; production 15 of 15), imports unchanged, MMX original-only with `EMMS`; no verifier change |
+| Release package (`mkpkg`, `check_package` with its 16 defective-package controls) | ok | ok, same ten files and notices; map components accepted |
+
+One harness defect found on the way: a test-only `setjmp` placed in a function that OpenWatcom `-ox` inlined
+corrupted registers after `longjmp` in both builds; the harness was restructured like the adapter (state in a
+caller-owned block, the `setjmp` in a function of its own). The adapter already follows that pattern, and its
+error paths passed in every build.
+
+**P233 [hw, Windows 98 Lite, 1024×768×16; one job at a time].**
+- Harness on hardware, both builds: `RESULT: ok`, V and X identical to each other and to the host OpenWatcom
+  run; R in the 8-bit-only build as on the host.
+- A session given a 12-bit stream (SOF1 P12) or an 8-bit lossless stream (SOF3 with baseline-looking scan
+  parameters), both builds: "stream stopped: reason 1, problem 152", 0 decodes, heap and GDI 0 at exit.
+- Client decode campaign (the D6.2/E3 JPEG pages e3ja-e3jd, 7 images each, RGB565): 8 pairs of jobs, each pair
+  the same page and mode on both builds, 4 with MMX and 4 forced scalar: 16 jobs `RESULT: ok`, 56 of 56 decoded
+  CRCs equal between builds and to the host decoder, MMX in 7 of 7 decodes or 0 of 7 as set, heap and GDI 0.
+- Commit (VirtualQuery, test mode, image pages included): at start 2,280 KiB production, 2,172 KiB 8-bit-only,
+  in every job (two each); after the campaign's decodes 3,036-3,444 KiB production, -108 KiB in all 8 pairs; after a rejected stream 2,460 / 2,352.
+  The difference is exactly the 27 image pages.
+
+**Footprint [host, link map and PE headers].**
+
+| | Production (HEAD) | 8-bit-only | Difference |
+|---|---:|---:|---:|
+| File | 564,736 | 454,144 | -110,592 (-19.6 %) |
+| `SizeOfImage` | 741,376 | 630,784 | -110,592 (27 pages) |
+| Code group (`AUTO`) | 447,668 | 344,468 | -103,200 |
+| `DGROUP` virtual / raw | 254,852 / 94,208 | 250,756 / 87,552 | -4,096 / -6,656 |
+| Zero-initialised data | unchanged | unchanged | 0 |
+| `.reloc` raw | 16,896 | 16,384 | -512 |
+| Release zip | 616,517 | 505,925 | -110,592 |
+| Commit at start, test mode (KiB) [hw] | 2,280 | 2,172 | -108 |
+| Program heap, library and decoder-workspace peaks [hw] | | | 0 (one 33-byte metadata allocation varied once in each build, timing) |
+
+Windows 98 reports image pages as committed private memory, so the commit figure includes pages that are
+never touched. Whether the omitted pages were ever resident in production is not measured: code that never
+runs is not expected to be paged in, so the physical gain may be close to zero [hyp]. The file, image and
+address-space reductions are exact.
+
+**Performance [hw].** Codec time per image (`perf-dec`, 28 paired images per mode): MMX +16 ± 1,136 µs
+(page sums -2.6 % to +5.2 %, mean +0.5 %), scalar -408 ± 1,632 µs (-3.8 % to +0.6 %, mean -1.2 %): no
+difference beyond run-to-run variation, as expected from byte-identical decode objects. The first image's
+setup was 0.3-3.1 ms shorter in the 8-bit-only build in 7 of 8 pairs; production always ran first in a pair,
+so order is not separated from layout and no gain is claimed. The decoder harness on the P233 gave 3,872 vs
+3,938 ms (automatic) and 6,443 vs 6,496 ms (scalar) for the whole V set, one run each (±2 % noise).
+Initialisation cost is unchanged: the same `jinit_*` calls run for 8-bit input.
+
+**Maintenance.**
+- One 60-line project unit and seven lines of `codecs.mk`; no vendored change.
+- The unit names 19 upstream-internal symbols. A libjpeg-turbo update that adds or renames a precision
+  initialiser fails the link with an undefined symbol, never silently; a renamed one also leaves an unused
+  definition behind, which only a symbol check lists.
+- If an update made a supported path call a stubbed name, decodes would fail with `JERR_NOT_COMPILED`, and the
+  CRC suites would fail; the failure mode is closed.
+- The 12/16-bit and lossless files stay vendored (hashed, unchanged) but unlinked in `turbo`/`turbo-mmx`; the
+  `ijg` configuration is untouched.
+
+**Licensing.** No external code is added; the unit is project-owned (MIT) and contains only interface names
+and the upstream error call. The IJG and Zlib terms still apply to the linked subset, so `README.ijg`,
+`LICENSE.md` and the notices stay in the package unchanged. On adoption, `PROVENANCE` ("the 12-bit and 16-bit
+internal wrappers resolve direct references in the shared controllers") and the `THIRD_PARTY.md` row need one
+sentence each on which files are linked; `reuse lint` and the release link-map verification apply as now.
+
+**Limitations.** Pentium MMX 233, Windows 98 Lite only; no 486, Windows 95 or low-memory result (D8). The
+release-package check ran on a scratch tree, whose package names the repository's revision rather than the
+modified sources; the packages were deleted after the check. `turbo` (scalar build) and `ijg` were not rebuilt
+in the experiment (the scalar decode path ran in the forced-scalar mode of `turbo-mmx`). Timing is one
+campaign of eight paired runs.
+
+**Recommendation.** Adopt, after review, in the narrow form of D-166: the gain is exact (a fifth of the file,
+27 image pages, 108 KiB of commit as Windows 98 counts it) and the cost is one small unit whose every failure mode
+is a link error or a closed decode error, with no vendored change and identical output. Keeping the production
+link remains a sound choice if the reviewer weighs the coupling to 19 upstream-internal names, or the unproven
+physical gain, above the footprint: through Splitweb the omitted code is unreachable either way.
 
 ## 7. Software stretching
 
@@ -606,15 +762,15 @@ can be reused there.
 |---|---|---|---|---|
 | 1 | E2 on-demand diagnostic workspace | **accepted** (`2158e34`); verifier corrected (`c759ddd`, `42f9286`) | -252 KiB commit, -258 KB image; physical not shown | done |
 | 1a | E2 follow-up: test-mode, log and remaining D6.1 statics on use | **accepted** (`9689b8e`) | -159,744 B image; ordinary-session commit 2,308 → 2,152 KiB [hw, exact subtraction] | review; 8 bpp `dibcheck` at the next 8 bpp session |
-| 2 | E1 skip confirmatory `recv` (B) / with a recovery probe (C) | **measured: existing loop retained** (D-165) | measured 11.6 ms per 259 KB (≈3 % of load handler time), no end-to-end gain | review; repeat with `netrx short` on 486/Win95 in D8 if wanted |
-| 3 | E4 drop 12/16-bit and lossless objects | link tested, not validated | -111 KB file, -115 KB image | CRC equivalence jobs, structure-check review, build decision |
+| 2 | E1 skip confirmatory `recv` (B) / with a recovery probe (C) | **accepted: existing loop retained** (D-165, `c9c399b`, `e6416f2`) | measured 11.6 ms per 259 KB (≈3 % of load handler time), no end-to-end gain | review; repeat with `netrx short` on 486/Win95 in D8 if wanted |
+| 3 | E4 drop 12/16-bit and lossless objects | **validated as an experiment, not adopted** (D-166, §6.1) | -110,592 B file and image; -108 KiB `VirtualQuery` commit; physical not shown | review: adopt (unconditional in `turbo`/`turbo-mmx`, host refusal test, provenance wording) or keep the production link |
 | 4 | Separate production and diagnostic builds | feasibility measured (F1, F2); single executable kept (accepted) | after 1a mainly file size (F2 -72 KB file) and about 50 KB of code that never runs | revisit at release packaging (E) only if distribution size or measured cost justifies it |
 | 5 | Software stretch (24 bpp) | reconsider after 1-3 | about 124 ms per large stretched repaint | operator 24 bpp session |
 | 6 | E3 codec thresholds | **closed: keep `k=2`/PAL8 `k=4`** | none | none |
 | 7 | Cache-aware fit | deferred to D8 | none shown (522 simulated visits, host only, 7 pages) | D8 re-check |
 | 8 | E6 RAW mixes | optional, low priority | evidence only | none |
 
-Recommended sequence: review E1; then E4 validation; the build split only at
+Recommended sequence: review E4; the build split only at
 release packaging, if distribution size calls for it; then decide the stretch candidate. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
 cache-aware fit, any memory-controller change.
 
@@ -622,4 +778,7 @@ cache-aware fit, any memory-controller change.
 
 Real 16/32 MiB, Windows 95, scalar processors, other drivers, 15/32 bpp, long sessions, many large
 images, server concurrency, the rejected-candidate gallery, SSIM full-size copies. Nothing here
-claims them.
+claims them. Also carried to D8 as explicit correctness and regression items: the possible stale `FD_CLOSE`
+attributed to a new connection after socket-handle reuse (§2; the connection architecture is unchanged in
+D7), and E1's `netrx short` measurement on a 486 and Windows 95. Outstanding before D8, at the next 8 bpp
+session the operator sets: the 1a PAL8 `dibcheck` physical regression (§6).

@@ -6402,3 +6402,43 @@ and the experiment says nothing about the 486, Windows 95 or other Winsock stack
 repeats the measurement there). Arrival timing on the test network varies more than the effect, so the
 end-to-end comparison is bounded, not measured. A possible stale-`FD_CLOSE` misattribution after socket
 handle reuse in `pt_event` is recorded, not changed, in `docs/d/D7-INVESTIGATION.md` §2.
+
+## D-166 · 2026-12-13 · D7 E4: an 8-bit-only libjpeg-turbo link assessed; production build unchanged pending review
+
+**Decision.** The production `turbo-mmx` build keeps linking every vendored libjpeg-turbo decompressor object
+until the E4 review. The route assessed for a possible adoption is object selection plus one project-owned
+compatibility unit: the `turbo`/`turbo-mmx` link leaves out the 12-bit, 16-bit and 8-bit lossless objects,
+and `libsplitweb/src/sw_jprec.c` defines the 19 initialisers that `jdmaster.c` still names, each failing with
+the upstream `JERR_NOT_COMPILED` through the caller's error manager. Vendored files stay unchanged; `ijg` is
+unaffected. If adopted, the selection is unconditional in `turbo` and `turbo-mmx` (no permanent build switch),
+with a host test of the refusal, and `PROVENANCE` and `THIRD_PARTY.md` state which files are linked.
+
+**Alternatives.**
+- **Upstream configuration.** None exists for 12-bit lossy; `D_LOSSLESS_SUPPORTED` can be cleared only by
+  editing `jmorecfg.h`, and removes only the lossless branches.
+- **Linker elimination** (`option eliminate`, `-zm`). -4,096 bytes; `master_selection` keeps every precision
+  initialiser referenced.
+- **Object selection alone.** Leaves 19 unresolved references; unresolved or aliased symbols do not fail closed.
+- **Editing vendored sources.** Not needed; it would break byte-identity with the release archive.
+- **Keeping the production link.** Acceptable: in production the omitted code is unreachable through
+  Splitweb (structure walk, `header_ok`, colour conversion), so the change is a footprint change, not a
+  correctness or security fix.
+
+**Rationale.** [host and P233 1024×768×16; `docs/d/D7-INVESTIGATION.md` §6.1]
+- **Equivalence.** 95 valid inputs in every output format, IDCT and upsampling setting, SIMD automatic and
+  off: identical CRCs on gcc, OpenWatcom Linux and the P233; the library suite's recorded hashes identical;
+  the retained objects byte-identical. On the client, 8 paired P233 jobs (4 MMX, 4 scalar): 56 of 56
+  decoded CRCs equal, codec time unchanged within run-to-run variation (MMX +0.5 %, scalar -1.2 % on average).
+- **Rejection.** 131 unsupported or malformed inputs: identical verdicts and adapter results; 12-bit, 16-bit
+  and lossless frames are still stopped by the structure walk before any decode (problem 152, verified on the
+  P233); a direct libjpeg call now fails at `jpeg_start_decompress` instead of `jpeg_read_scanlines`, with
+  the workspace released.
+- **Footprint.** File and image -110,592 bytes (-19.6 % of the file, 27 pages); commit as Windows 98's
+  `VirtualQuery` counts it -108 KiB at start and after decoding. Physical residency is not measured and may
+  not change, since the omitted code never runs.
+- **Cost.** About 60 lines and seven make lines; the unit is coupled to 19 upstream-internal names, but any
+  upstream change to them fails the link, and a supported path reaching a stub would fail decodes, not
+  produce output.
+
+**Limits.** Pentium MMX 233, Windows 98 Lite; not a 486, Windows 95 or low-memory result (D8). The `turbo`
+scalar build and `ijg` were not rebuilt; forced-scalar `turbo-mmx` covered the scalar decode path.
