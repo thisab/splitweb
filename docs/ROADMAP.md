@@ -977,9 +977,12 @@ requirements, documented as limitations when not validated).** D8.1 initial stag
 byte-limited sessions through the real planner (18,000 documents, invariants held, pressure rule on 2,366), a
 104-document P233 session against the live synthetic server and the five reference sites through the browsing server,
 with the client's encoded total equal to the server's after all 206 documents and heap/GDI 0 at exit. Long-session
-stability, integrated accounting, the pressure rule and the reference sites meet their criteria; repeated genuine
-pressure and recovery does not yet (1 of 3 cycles), pending an operator-acknowledged heavier pressure job. Stopped for
-review.
+stability, integrated accounting, the pressure rule and the reference sites meet their criteria (accepted by the
+operator). Repeated genuine pressure and recovery (G2) is inconclusive: the authorized bounded P233 campaign (≤ 32 MiB,
+4 attempted cycles) gave 2 genuine swap-triggered cycles, both recovered unattended in 3–6 s with images restored;
+the other two were absorbed by VCache without qualified evidence and correctly left the controller in `NORMAL`. With the
+earlier cycle that makes 3 across two sessions; the decision is the operator's. Further physical validation is deferred
+to real low-memory hardware (D8.4). Stopped for review before D8.2.
 **D8 validation plan additions (from E5 and the display requirements, D-168, D-169):**
 - Display support classes (README, "Display requirements"):
   - intended: a functional driver with at least 256 colours (8, 15, 16, 24 or 32 bpp), 640x480 or more;

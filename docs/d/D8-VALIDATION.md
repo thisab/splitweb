@@ -1,7 +1,8 @@
 # D8: integrated validation and release readiness
 
-Status: **D8.1 initial stage executed (2026-12-13): G1, G3, G4, G5 met; G2 not met (operator acknowledgement needed for
-the heavier pressure job); stopped for review.** Baseline `55717c1` (D7 accepted and closed; decisions through D-170).
+Status: **D8.1 initial stage executed (2026-12-13); G1, G3, G4, G5 accepted by the operator. G2 bounded pressure
+campaign executed (§4.4): 2 genuine cycles of 4 attempted, G2 inconclusive; stopped for review before D8.2.**
+Baseline `55717c1` (D7 accepted and closed; decisions through D-170).
 D8.2 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
@@ -145,7 +146,7 @@ image was DEFLATE at this profile (no JPEG, no pressure rule): mixed-codec evide
 | Gate | Status | Evidence |
 |---|---|---|
 | G1 long-session stability | **met** for one 104-document session at 8 bpp | p1 |
-| G2 repeated pressure and recovery | **not met**: 1 genuine cycle of 3 required; host controller tests unchanged (D7.1) | p1, p1a |
+| G2 repeated pressure and recovery | **inconclusive** (operator review): 1 genuine cycle of 3 required; then §4.4 | p1, p1a, g2 |
 | G3 integrated accounting | **met**: 206 / 206 documents (p1, p2) | p1, p2 |
 | G4 pressure rule, mixed codecs | **met**: host 2,366 documents; device 25 | H, p1 |
 | G5 reference sites | **met** at 8 bpp, default profile | p2 |
@@ -153,7 +154,82 @@ image was DEFLATE at this profile (no JPEG, no pressure rule): mixed-codec evide
 Not covered by this stage: 16 and 24 bpp (the display is at 8 bpp; the operator sets modes), sessions longer than
 about 4 minutes, real low-memory systems (D8.4).
 
-**Missing evidence for G2.** Genuine device pressure needs `mempress grow 32` (or larger) to approach the VCache
-minimum; D7.1 classed that load as needing an operator warning first. Proposal for the next step: one P233 job of
-≥ 3 cycles of `mempress grow 32` / release with ≥ 30 s idle after each release, stop conditions as in D7.1 (swap growth
-after release, no recovery within 120 s, any FAIL), after the operator acknowledges the load.
+The operator's review of this stage accepted G1, G3, G4 and G5, the harness corrections and the existing production
+behaviour, and classed G2 as inconclusive (too few genuine pressure cycles, not a controller defect). One bounded
+P233 campaign was authorized for it (§4.4).
+
+### 4.4 G2 bounded pressure campaign (2026-12-13)
+
+**Authorization and bounds.** One P233 campaign at 1024x768x8: ≥ 3 attempted pressure/recovery cycles; progressive,
+page-touched allocation of at most 32 MiB in addition to the client; release after every cycle; the D7.1 stop
+conditions; no change to controller thresholds and no forced transitions.
+
+**Method.** One session against the live synthetic server, `ImageBudgetKiB=320` as in P1, the photograph page
+`/photos2` loaded once (5 images, U 179,041, three decoded copies, L 131,392). Four cycles, each: samples before;
+`mempress grow` to 8, 16, 24 and 32 MiB held, with 2 s (3 s after the last step) for the controller's own sampling
+after each step; one paint and `imgstat` while held; release; plain samples 1, 3, 6, 10, 20 and 40 s after the release;
+one paint and `imgstat` at the end. A plain `memctrl` sample reads the counters without running a controller check, so
+every transition came from the controller's own periodic and idle sampling.
+
+Test instrumentation (test mode only; no production code): the `mempress` cap rose from 16 to 32 MiB, and since
+scripts cannot branch, a held allocation now halts further growth itself. After a paging stop (swap growth > 256 KiB or
+page-outs > 64 during one grow), an allocation failure, the 20 s limit, or a second 250 ms step-latency stop, later
+grows are skipped until the release. Each grow still stops at the first such event. Build: `make check` in all three
+configurations, `check_exe` (54 of 54 ambiguous sites reviewed, imports unchanged); executable 464,384 bytes
+(+512, test code only).
+
+**Counting rule (fixed before the run).** A cycle is genuine only if the controller left `NORMAL` on qualified evidence
+(swap, page-out or allocation-failure trigger bits) and, after release, returned to `NORMAL` without input. An
+allocation/release cycle without qualified pressure does not count.
+
+**Results [hw]** (job `20261213-153659-2681385e`, 211 s; executable sha256 prefix `ebdd59c1902e57dc`):
+
+| Cycle | Held, touched (stops) | Free min | VCache before → min | Swap in use, peak growth | Page-outs | Controller (trigger) | `L_soft`; L | Soft refusals / evictions | Return to `NORMAL` after release | Images after |
+|---|---|---:|---|---:|---:|---|---|---|---|---|
+| 1 | 22.5 MiB (8, 16 reached; 2 latency stops, max step 920 ms, growth halted) | 0 | 35.2 → 27.6 MB | +3,196 KiB | +0 | `PRESSURED` twice (swap, 0x1) | 327,680 → 163,840 → 81,920; trim 131,392 → 65,328 → 30,064 | 2 / 2 | 3–6 s | L 131,392, redrawn without input |
+| 2 | 26.5 MiB (24 reached; 1 latency stop, one 512 KiB step 1.95 s) | 0 | 27.6 → 23.4 MB | +32 KiB | +0 | `NORMAL` throughout | unchanged | 0 / 0 | n/a | unchanged |
+| 3 | 30.5 MiB (24 reached; 1 latency stop, 871 ms) | 0 | 23.4 → 19.2 MB | +228 KiB | +0 | `NORMAL` throughout | unchanged | 0 / 0 | n/a | unchanged |
+| 4 | 32.0 MiB (all reached, max step 54 ms) | 36 KiB | 23.4 → 22.8 MB | +2,668 KiB | +0 | `PRESSURED` (swap, 0x1) | 327,680 → 163,840; trim 131,392 → 65,328 | 0 / 1 | 3–6 s | L 131,392, redrawn without input |
+
+- Genuine cycles: **2 of 4** (1 and 4). In cycles 2 and 3 Windows supplied the memory from free memory and VCache
+  (free 0; VCache still at least 7.4 times its 2.6 MB minimum), swap grew by less than the controller's evidence threshold, and
+  the controller correctly stayed `NORMAL`: low free memory alone is not evidence (D7.1). These two cycles are not
+  counted.
+- **Swap backing growth versus paging activity.** Both genuine escalations rest on growth of swap in use
+  (`cpgSwapfileInUse`, +2.7 and +3.2 MB). The page-out counter stayed at the same value through the whole session, so
+  page-outs were not demonstrated: D7.1 had already recorded that `cPageOuts` does not register this Windows 98
+  activity. The long allocation steps (0.49–1.95 s for 512 KiB) occurred with and without swap growth (cycle 2:
+  1.95 s with +32 KiB). Attributing them to VCache shrinking is a hypothesis [hyp]; they do not show paging.
+- Recovery: in both genuine cycles the first post-release sample still showed `PRESSURED` (1 and 3 s) and the 6 s
+  sample showed `NORMAL` with `L_soft` back to A. This is consistent with the 2 s cooldown and the 2 s recovery window.
+  The sample spacing bounds the latency to 3–6 s. Soft-refused images were redrawn automatically (one repaint each),
+  and L returned to its pre-cycle 131,392 before the end-of-cycle paint. The imgstat "memory failures" (2, cycle 1)
+  are these two soft-limit refusals (temporary, retryable), not allocation failures. There were 0 allocation failures,
+  0 guard or heap refusals and 0 FAILED images, and U was unchanged throughout.
+- After release, swap in use stayed 380 KiB (cycle 1) and 328 KiB (cycle 4) above its pre-cycle level, without
+  further growth over the 40 s window. Over the session it rose by 968 KiB. Windows 98 releases swap pages only when
+  they are touched or freed; the client's own memory returned to its baseline (below).
+- Responsiveness: the message loop's longest gaps were 932 ms during cycle 1's slow step, 274 ms after cycle 1's
+  release and 479 ms during cycle 4's recovery repaint. Full repaints took 92 and 117 ms while held against 70 ms
+  otherwise. Every step finished within the 20 s limit; the runner stayed alive and idle after the job.
+- Cleanup: every release freed exactly the held amount; RESULT ok, 0 FAIL lines; heap and GDI 0 at exit; library
+  charge 414,704 bytes and process commit 2,684 KiB both before cycle 1 and at the end (5 images, 3 copies).
+
+**G2 status: inconclusive.** This campaign produced 2 genuine cycles of the 3 required. Together with the P1 cycle
+(§4.2), 3 genuine cycles exist across two sessions (16 MiB and 32 MiB loads). All were swap-triggered, and all
+recovered unattended with images restored. Whether that combined evidence satisfies G2 is for the operator to decide.
+As the authorization directs, no further attempt was made. Further physical validation is deferred to the actual
+low-memory configuration (D8.4: physical 16/32 MiB). No controller defect was observed: every escalation had
+qualified evidence, no escalation occurred without it, and every recovery needed no input.
+
+### 4.5 Follow-up items retained (operator review, 2026-12-13)
+
+- **C6 evidence (cache-aware availability, D8.6).** The 12 extra heavy-to-heavy placeholders of H are retained as
+  concrete evidence. Reproduction: the H workload (12 pages; weights 3 for heavy and mixed pages, 2 for RAW, icon and
+  diagram pages, 1 for image-free pages), profile 16 MiB at 1024 pixels with A x 0.5 (A = 1,069,547), PAL8, 1,000 visits,
+  seed CRC-32 of `ram16/0.5/pal8`, planner code as of `bb2a021`. Expected: 322 pressure-rule documents, 863
+  heavy-to-heavy transitions with 12 extra placeholders (all "reuse does not fit"), 0 placeholders in isolated visits,
+  0 restoration failures after image-free pages. The scripts and expected output are frozen in local records. No
+  cache-policy change is made before D8.6.
+- **Longer soak.** The 104-document P1 session establishes repeated-navigation stability over its interval (about
+  4 minutes). A longer-duration soak is retained for final D8 validation, without repeating the full workload matrix.
