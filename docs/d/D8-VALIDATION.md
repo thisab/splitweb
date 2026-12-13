@@ -4,10 +4,11 @@ Status: **D8.1 accepted and closed (2026-12-13): G1, G3, G4, G5 met; G2 met for 
 recovery on the combined evidence (§4.4, with its limits). D8.2 executed (§5): stale `FD_CLOSE` after socket-handle
 reuse reproduced in the host model and on the P233 and corrected (D-171); 50 of 50 P233 reuse cycles without a
 spurious close; retirement marker adopted at review; final edge-case checks and the transport-model correction done
-(§5.6, §5.7, D-173); stopped for review before D8.3. D8.7 human exploratory validation added (D-172, §6); final checks
-become D8.8.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-173.
-D8.3 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+(§5.6, §5.7, D-173); D8.2 accepted and closed. D8.7 human exploratory validation added (D-172, §6); final checks
+become D8.8. D8.3 in progress (§7): start-up detection of unsupported display modes decided and host-tested (D-174);
+the physical runs wait for the operator's display modes.**
+Baseline `55717c1` (D7 accepted and closed); decisions through D-174.
+D8.4 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -526,3 +527,49 @@ document's):
 
 These are server-side records and accounting. They show what was sent and accounted for, not that the pages were visually
 satisfactory, and they are not counted as evidence for G10.
+
+## 7. D8.3 display compatibility (begun 2026-12-13)
+
+### 7.1 Start-up detection of unsupported modes (D-174) [code, host]
+
+- **Classification.** Fewer than 256 colours: `BITSPIXEL` x `PLANES` < 8, the value the band, palette and mask formats
+  already follow. Smaller than 640x480: `SM_CXSCREEN` < 640 or `SM_CYSCREEN` < 480. The check runs at start-up and
+  after every `WM_DISPLAYCHANGE`; it adds no import and only GDI and USER calls present in Windows 95.
+- **Report, not refusal.** At start-up, a warning message box (none in test mode); after a display change, the status
+  strip; always a log line. The client keeps running: below 8 bits it negotiates PAL8, without a palette or masks,
+  and GDI maps colours to the driver's (untested on hardware).
+- **Message** (for a 16-colour mode): "This display mode is not supported. It shows fewer than 256 colours (4 bits
+  per pixel), so pages will show wrong colours. In Control Panel, Display, Settings, choose 256 colours or more."
+  A screen smaller than 640x480 gets the screen size and "parts of the window will not fit"; both conditions give
+  both reasons.
+- **Not used.** `NUMCOLORS` reports 20 on a 256-colour palette display, and `SIZEPALETTE` describes the palette, not
+  the depth.
+- **Host evidence.** `test_uitext`, 105 checks, 0 failures: the class at 1, 4, 7, 8, 15, 16, 24 and 32 bits and at
+  640x480, 800x600, 1024x768, 639x480, 640x479, 640x400 and 320x200, values a driver might report (0, negative),
+  every message exactly, the longest message within its buffer, truncation, and 1- and 0-byte buffers. Negative
+  controls: thresholds moved (`bits < 4`, `width <= 640`) and an unguarded 0-byte buffer give 6, 12 and 1 failures.
+  `make check` passes for `turbo-mmx`, `turbo` and `ijg` (instruction and import checks RESULT ok, rxloop 12,524/0);
+  peak RSS of each check 395-423 MB, inside a 2 GiB memory scope.
+- **Device scripts.** `TC.TXT` (a mode within the scope: `display expect none`) and `TC16.TXT` (a 16-colour mode:
+  `display expect colours`). Both log the message for 4 bits, 1 bit, 320x200, 4 bits at 640x400 and a mode within the
+  scope through `display simulate`, without a message box.
+
+### 7.2 Physical runs (pending: operator display modes)
+
+Each mode is set by the operator; the agent never changes it. Per mode, from the same client build: `TC`, `TR` and
+`TM` (RESULT ok, 0 errors), then a network session with the D-007 reference pages, checked for a usable address bar,
+scrolling and no layout overlap.
+
+| Mode | TC | TR | TM | Reference pages |
+|---|---|---|---|---|
+| 800x600, 8 bpp | pending | pending | pending | pending |
+| 800x600, 16 bpp | pending | pending | pending | pending |
+| 640x480, 8 bpp | pending | pending | pending | pending |
+| 640x480, 16 bpp | pending | pending | pending | pending |
+| a 16-colour mode, if the driver offers one | `TC16` pending | not run | not run | not run |
+
+The scripts ask for a 640x400 viewport. At 640x480 the frame cannot hold it, and the client logs "the screen cannot
+hold the requested viewport": the checks then run at the smaller viewport, which is part of what 640x480 tests. The
+start-up message box itself (outside test mode) is a visual check for the operator; an unattended run would block on
+it.
+

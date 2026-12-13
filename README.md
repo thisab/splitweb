@@ -229,8 +229,9 @@ correctly (D-168; classes as refined by D-169).
 | Untested | the rest of the intended scope: 15 and 32 bpp (validation pending, D8); other drivers and graphics cards; resolutions other than 1024x768, down to 640x480; Windows 95 and ME; 486-class processors |
 | Unsupported | the generic Windows Standard VGA driver in 16-colour mode, and any display with fewer than 256 colours; resolutions below 640x480 |
 
-Unsupported configurations are outside the testing and compatibility scope. Whether they can be detected reliably and
-reported by a clear start-up message instead of drawn incorrectly is a D8 evaluation item.
+Unsupported configurations are outside the testing and compatibility scope. The client detects a display with fewer
+than 256 colours or smaller than 640x480 at start-up and warns about it, saying what to change in Control Panel,
+Display; it does not refuse to run (D-174).
 
 **Decoder benchmark (accepted).** One Pentium MMX 233 (64 MB, Windows 98), 192 cases, all
 outputs identical to the host reference, no allocator errors

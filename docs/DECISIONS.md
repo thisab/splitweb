@@ -6817,3 +6817,54 @@ measurement (equal `FD_READ` slice counts for A and B).
 `FD_READ` messages (up to 3,842 queued on an 8 KB stream) and input waiting up to 1.2 s of model time, while rule B
 stays at 3 queued messages; whether any physical workload reaches that regime (for example a long download on a
 fast network to a slow client) is not measured. It is recorded for review, not acted on.
+
+
+## D-174 · 2026-12-13 · Start-up detection of display modes outside the intended scope: reported, not refused
+
+**Decision.** The client classifies the display at start-up and after every `WM_DISPLAYCHANGE`:
+- **Fewer than 256 colours:** `GetDeviceCaps` `BITSPIXEL` x `PLANES` below 8. A driver that reports 0 counts as
+  fewer than 256 colours.
+- **Smaller than 640x480:** `GetSystemMetrics` `SM_CXSCREEN` below 640 or `SM_CYSCREEN` below 480.
+
+A mode in either class is reported, never refused, and the client keeps running:
+- **Start-up:** a warning message box, after the window is shown and before the first page is requested. Test mode
+  suppresses the box.
+- **After a display change:** the status strip. No modal box is shown inside `WM_DISPLAYCHANGE`.
+- **Always:** a log line.
+
+The message names the reason (colours with the bits per pixel, or the screen size). It says what will go wrong:
+pages show wrong colours, or parts of the window will not fit. It also says what to change in Control Panel,
+Display, Settings. Its text comes from portable code (`uitext.c`) and is tested on the host. The test-mode commands
+`display expect` and `display simulate` check the classification on the device and log the message for any mode.
+
+**Facts.**
+- [code] `BITSPIXEL` x `PLANES` is how the client already chooses its band, palette and mask formats (`draw.c`,
+  `pal.c`, `mask.c`). A 16-colour mode reports 4 by either layout: 1 x 4 planar (Standard VGA) or 4 x 1 packed. A
+  monochrome mode reports 1. `GetDeviceCaps` and `GetSystemMetrics` exist in every Windows version, Windows 95
+  included. The check adds no import.
+- [code] `NUMCOLORS` is not used. On a 256-colour palette display it reports the reserved system colours (20), not
+  256, so it would misclassify the supported 8 bpp mode.
+- [code] Below 8 bits the client still runs. It negotiates PAL8, has no palette and no mask renderer, and GDI maps
+  every colour to the driver's few colours. This is untested on hardware.
+- [host] The host tests cover the classification, every message, both thresholds, values a driver might report
+  (0, negative), the longest message and short buffers. They pass, and three seeded faults fail them.
+
+**Alternatives.**
+- **Refuse to start.** Not chosen: a false positive on an odd driver would lock the user out. The user can also
+  still change the mode from Control Panel while the client runs, and the display-change path then re-classifies
+  it.
+- **No detection, documentation only.** Not chosen: the condition is cheap and reliable to detect, and the failure
+  otherwise looks like a client defect.
+- **Detect from `NUMCOLORS` or `SIZEPALETTE`.** Not chosen: both describe palettes, not depth, and misreport
+  direct-colour or 256-colour modes.
+- **Show a box on display changes too.** Not chosen: a modal loop inside `WM_DISPLAYCHANGE` runs network and paint
+  messages during the change; the status strip suffices there.
+
+**Rationale.** The decision D-168 asks for, on the most direct evidence available: the same device capability the
+renderer already depends on. Warning rather than refusing keeps every intended mode unaffected and leaves the user
+in control.
+
+**Limits.** Hardware confirmation needs a mode with fewer than 256 colours set by the operator (`TC16.TXT`), and the
+driver must offer one. The 640x480 threshold is the D-168 minimum. If D8.3's usability runs set a higher minimum
+resolution, that resolution becomes the threshold through a later decision. Windows 95, other drivers and multiple
+monitors (Windows 98: the primary display is classified) are unverified.

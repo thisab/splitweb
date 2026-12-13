@@ -191,8 +191,10 @@ scripts arrives as images until a protocol version adds them.
 Display modes (D-168; support classes in the README, "Display requirements"): the renderer needs at least an 8-bit,
 256-colour mode. Validated on the test machine at 1024x768: 8 bpp (palette display, compatible-bitmap band), 16 bpp
 (5-6-5 DIB-section band) and 24 bpp (24-bit BGR DIB-section band). 15 and 32 bpp are untested. The Windows Standard VGA
-driver in 16-colour mode and resolutions below 640x480 are unsupported. No start-up detection of unsupported modes exists
-yet (a D8 evaluation item).
+driver in 16-colour mode and resolutions below 640x480 are unsupported. The client detects both at start-up and after
+every display change (D-174): `GetDeviceCaps` `BITSPIXEL` x `PLANES` below 8, or `SM_CXSCREEN`/`SM_CYSCREEN` below
+640x480. It warns with a message box at start-up (the status strip after a display change, the log always) and keeps
+running; it never refuses a mode.
 
 ### Choice of 16-bit format: RGB555 with `BI_RGB`
 

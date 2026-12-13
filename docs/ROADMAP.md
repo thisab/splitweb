@@ -997,7 +997,11 @@ Winsock and message-queue order alone (host model: wraparound at 63–200 attemp
 rotation collides from 64). Final checks: markers only for sources whose cancellation succeeded (an uncancelled
 lookup keeps its slot until its own result, and blocks new lookups meanwhile); the host transport model fails on any
 event loss and follows documented retrieval order (D-173), which supersedes one E1 model statement but no production
-policy. Stopped for review before D8.3.
+policy. D8.2 accepted and closed.
+**D8.3 display compatibility (in progress).** Start-up detection of a display with fewer than 256 colours or smaller
+than 640x480 (D-174): a warning, never a refusal; host-tested (`test_uitext`), device scripts `TC.TXT` and `TC16.TXT`.
+The physical runs at 800x600 and 640x480 (8 and 16 bpp) and in a 16-colour mode wait for the operator's display modes
+(`docs/d/D8-VALIDATION.md` §7).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as
