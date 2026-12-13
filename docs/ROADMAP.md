@@ -998,11 +998,16 @@ rotation collides from 64). Final checks: markers only for sources whose cancell
 lookup keeps its slot until its own result, and blocks new lookups meanwhile); the host transport model fails on any
 event loss and follows documented retrieval order (D-173), which supersedes one E1 model statement but no production
 policy. D8.2 accepted and closed.
-**D8.3 display compatibility (in progress).** Start-up detection of a display with fewer than 256 colours or smaller
-than 640x480 (D-174, accepted with clarifications): a warning and a persistent "Unsupported display" indicator, never
-a refusal, the mode still unsupported; host-tested; device scripts `TC.TXT`, `TC16.TXT` and `TL.TXT` (geometry).
-The physical runs at 800x600 and 640x480 (8 and 16 bpp) and in a 16-colour mode wait for the operator's display modes
-(`docs/d/D8-VALIDATION.md` §7).
+**D8.3 display compatibility: automated portion accepted and closed (2026-12-13).** Start-up detection of a display
+with fewer than 256 colours or smaller than 640x480 (D-174): a warning and a persistent "Unsupported display" indicator,
+never a refusal; the mode stays unsupported. The initial window is fitted to the desktop work area (D-175). Physical
+rendering and geometry passed on the P233 at 800x600 and 640x480, 8 and 16 bpp (TC, TL, TR, TM, the reference pages;
+`docs/d/D8-VALIDATION.md` §7). **Not passed:** the physical 16-colour check, the start-up warning box outside test mode,
+and every manual visual and usability check. They are deferred to one consolidated operator campaign in D8.7 (D-176).
+C2 (other drivers, 15/32 bpp) moves to D8.4.
+**D8.4 legacy hardware and operating systems: plan prepared, not begun** (`docs/d/D8-VALIDATION.md` §8). Windows 95,
+16/32 MiB, 486DX and non-MMX, `netrx short` on older hardware, and C2 on the P3 933. Each item is conditional on the
+operator providing the configuration; otherwise it is a documented limitation.
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

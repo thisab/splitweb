@@ -1,13 +1,13 @@
 # D8: integrated validation and release readiness
 
 Status: **D8.1 accepted and closed (2026-12-13): G1, G3, G4, G5 met; G2 met for swap-triggered pressure and automatic
-recovery on the combined evidence (§4.4, with its limits). D8.2 executed (§5): stale `FD_CLOSE` after socket-handle
-reuse reproduced in the host model and on the P233 and corrected (D-171); 50 of 50 P233 reuse cycles without a
-spurious close; retirement marker adopted at review; final edge-case checks and the transport-model correction done
-(§5.6, §5.7, D-173); D8.2 accepted and closed. D8.7 human exploratory validation added (D-172, §6); final checks
-become D8.8. D8.3 in progress (§7): start-up detection of unsupported display modes accepted with clarifications and
-host-tested (D-174); the physical matrix runs one operator-set mode at a time.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-174.
+recovery on the combined evidence (§4.4, with its limits). D8.2 accepted and closed: stale `FD_CLOSE` after
+socket-handle reuse corrected (D-171, D-173; §5). D8.3 automated portion accepted and closed (2026-12-13, §7):
+start-up detection of unsupported modes (D-174) and the initial-window fit (D-175) accepted. Physical rendering and
+geometry passed at 800x600 and 640x480, 8 and 16 bpp. Manual visual acceptance and the physical 16-colour check are
+not passed: they are deferred to one consolidated operator campaign in D8.7 (D-176, §6.2). D8.7 human exploratory
+validation (D-172, §6); final checks become D8.8. D8.4 planned (§8), not begun.**
+Baseline `55717c1` (D7 accepted and closed); decisions through D-176.
 D8.4 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
@@ -37,7 +37,7 @@ Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2
 | G4 mixed codecs engaging the planner pressure rule | D8.1 | notebook, P233 | yes |
 | G5 image-heavy reference pages | D8.1 | P233, notebook with Chromium and Internet access | yes |
 | G6 connection lifecycle (stale `FD_CLOSE`, handle reuse) | D8.2 | notebook model; P233 | yes; **defect reproduced and corrected, 50/50 P233 cycles (§5)**; awaits review |
-| G7 minimum resolution; unsupported-mode detection and reporting | D8.3 | P233, **operator display changes** (800x600, 640x480; a 16-colour mode for the detection check if the driver offers one) | on request |
+| G7 minimum resolution; unsupported-mode detection and reporting | D8.3 | P233, **operator display changes** (800x600, 640x480; a 16-colour mode for the detection check if the driver offers one) | **automated part met (§7)**; manual visual acceptance and the physical 16-colour check deferred to D8.7 (§6.2), not passed |
 | G8 concurrent-session isolation, gallery workload | D8.5 | notebook | yes |
 | G9 final executable, protocol, memory-safety, licensing checks | D8.8 | notebook | yes |
 | G10 human exploratory acceptance (mandatory; the agent never declares it passed) | D8.7 | **the operator**, P233, production client and server at release defaults | when the operator is available |
@@ -528,7 +528,41 @@ document's):
 These are server-side records and accounting. They show what was sent and accounted for, not that the pages were visually
 satisfactory, and they are not counted as evidence for G10.
 
-## 7. D8.3 display compatibility (begun 2026-12-13)
+### 6.2 Consolidated manual display and usability campaign (added 2026-12-13, D-176; not begun)
+
+Every manual display and usability check runs in the G10 operator campaign, organised to minimise reboots and
+display-mode changes. None of these items is passed until the operator runs and accepts it.
+
+**Deferred items (from D8.3).**
+- **16 colours.** Physical `TC16`: classification, indicator, drawing, scrolling and open/release cycles in that
+  mode, with heap and GDI checked at exit.
+- **Start-up warning box.** Its appearance and text outside test mode, with the production client started normally.
+- **Indicator and recovery.** The "Unsupported display" indicator in the unsupported mode, and its clearing with the
+  status message after the return to a supported mode.
+- **640x480 usability.** Visual usability: the navigation controls, the address bar, the menus (mouse and Alt
+  keys), the Connection dialog, the document viewport, and scrolling with the bars and the keyboard.
+- **Visual quality.** Indexed colour (8 bpp) and direct colour (16 bpp, and 24 bpp if set).
+- **Window handling.** Manual resizing, maximizing and restoring.
+- **Browsing.** Exploratory real-world browsing (G10), extended human navigation, and resource monitoring with
+  bounded logging (`-l`).
+
+**Order (fewest operator actions).** One session per block. Each block starts with the runner's identity check and
+an `info` line, and the operator records what was seen.
+1. **The operator's release default mode.** G10 exploratory browsing, extended navigation and resource monitoring,
+   direct-colour visual quality, and window handling.
+2. **640x480 at 16 bpp, then at 8 bpp.** One depth change; whether this driver needs a reboot for it is for the
+   operator to confirm. Visual
+   usability at 640x480, and indexed- against direct-colour quality on the same pages.
+3. **The 16-colour mode, last.** One reboot to enter it:
+   - `TC16`, run through the runner;
+   - the production client started by hand, to check the warning box and the indicator;
+   - the return to a supported mode, which needs a reboot, ending at the release default: the indicator clears on
+     the next start or display change.
+
+**Evidence.** Per block: the mode from the `info` line, the client revision and the executable hash, bounded logs, and
+the operator's observations classified as in §6. Screenshots only with the operator's approval.
+
+## 7. D8.3 display compatibility (automated portion closed 2026-12-13)
 
 ### 7.1 Start-up detection of unsupported modes (D-174, with the review clarifications) [code, host]
 
@@ -590,9 +624,9 @@ the D-007 reference pages.
 |---|---|---|---|---|---|---|
 | 800x600, 8 bpp | `86560c2` (`0a7a5f6663323dad`), before D-175 | ok | ok | ok | ok | ok (5 of 5) |
 | 800x600, 16 bpp | `dfa536b` (`26ec47faac766814`), with D-175 | ok | ok | ok | ok | ok (5 of 5) |
-| 640x480, 8 bpp | `dfa536b` (`26ec47faac766814`), with D-175 | ok | ok | ok | ok | ok (5 of 5); operator visual assessment pending |
+| 640x480, 8 bpp | `dfa536b` (`26ec47faac766814`), with D-175 | ok | ok | ok | ok | ok (5 of 5) |
 | 640x480, 16 bpp | `dfa536b` (`26ec47faac766814`), with D-175 | ok | ok | ok | ok | ok (5 of 5) |
-| a 16-colour mode, if the driver offers one | | `TC16` pending | not run | not run | not run | not run |
+| a 16-colour mode (the driver offers one; entering it needs a reboot) | | `TC16` deferred to D8.7 | not run | not run | not run | not run |
 
 D-175 changes only the frame's initial size and position. The 800x600x8 rendering and network results stand. Its
 placement check is covered by `TL` at 800x600x16: the work area does not depend on colour depth, and `window fit`
@@ -698,3 +732,88 @@ look of the window at 640x480. An unattended run would block on the message box.
 
 The scripts ask for a 640x400 viewport. At 640x480 the frame cannot hold it, and the client logs "the screen cannot
 hold the requested viewport". The checks then run at the smaller viewport, which is part of what 640x480 tests.
+
+### 7.3 Automated closure (2026-12-13)
+
+**Passed [hw, P233].**
+- **TC, TL, TR, TM and the reference pages** at 800x600 and 640x480, 8 and 16 bpp: 20 jobs, every one RESULT ok
+  with 0 errors and 0 skipped checks, heap and GDI 0 at exit. Two earlier jobs on `3517bd2` were superseded: `TC`
+  passed, and `TL` failed in a test hook (§7.2).
+- **Revisions.** 800x600x8 ran on `86560c2` (exe `0a7a5f6663323dad`), before D-175. The other rows ran on `dfa536b`
+  (exe `26ec47faac766814`).
+- **Start-up detection** (D-174): the classification, the messages, and the pretended display-change path (indicator
+  kept across navigation, cleared on return) on the device.
+- **Initial window** (D-175): the frame fitted to the work area at 800x600 and 640x480, and in pretended work areas
+  with the taskbar on each edge.
+- **Geometry at 640x480.** Navigation controls and address bar intact, menu bar on one line, the Connection dialog
+  inside the work area, viewport 612x338 (620x346 maximized), both scroll bars reaching the far corner.
+- **Rendering.** Indexed colour with a verified identity palette; direct colour through the verified 5-6-5 path. All
+  compares identical, 0 wrong mask pixels.
+
+**Not passed; deferred to D8.7 (D-176, §6.2).** These are not passed:
+- the physical 16-colour check (`TC16`);
+- the start-up warning box outside test mode;
+- the real-mode indicator and recovery;
+- every manual visual and usability check.
+
+The operator's decision: entering 16 colours needs a full reboot of the P233.
+
+**Not run in D8.3.** C2 (additional drivers, 15 and 32 bpp) needs the P3 933 or another machine, and moves to the
+D8.4 plan (§8).
+
+**Host.** Each code change was checked by `make check` for `turbo-mmx`, `turbo` and `ijg`, one configuration at a
+time in a 2 GiB memory scope (peaks 395-423 MB). Each also passed the instruction and import checks (USER32 80
+functions on the reviewed Windows 95 list).
+
+**Servers.** Every browsing server ran in a 2 GiB memory scope (peak 492 MB) and was stopped by its own pid. The
+manual-assessment server was stopped after the decision to defer the manual checks; it had received no connection.
+
+## 8. D8.4 legacy hardware and operating systems: plan (prepared 2026-12-13; not begun)
+
+**Scope** (§1: D7-CLOSURE M6, M7, C1, C5; C2 moved here from D8.3). Windows 95, the 486DX and 16/32 MiB are
+**conditional support requirements**. Each is validated before support is declared; otherwise it is documented as
+a limitation in the release notes, with no release block. Nothing here changes the protocol, production defaults or
+accepted behaviour. A defect found is corrected only with its own regression test and review.
+
+**Already established without hardware.**
+- `check_exe` passes for all three builds: every import is on the reviewed Windows 95 list, and every instruction
+  is on the 486/387 allow-list (MMX only in the dispatched libjpeg-turbo regions, selected by CPUID).
+- These are static checks. They establish neither Windows 95 behaviour nor 486 performance.
+
+| Item | Configuration | Operator action | Acceptance (§3) | If not provided |
+|---|---|---|---|---|
+| M6 Windows 95 | an original Windows 95 installation (version and build recorded) | provide it; first confirm that W9xRunner runs on it (its Windows 95 support is unverified) | start, imports, TR/TM/TP at the available depth, one network session with images, a short `netrx short` run; RESULT ok, heap and GDI 0 | release notes: Windows 95 untested |
+| M7 16 and 32 MiB | the P233 with physical RAM reduced to 32, then 16 MiB | remove modules and restore them; agents never change system settings. A `MaxPhysPage` limit is an OS setting, used only by explicit operator decision and labelled as simulated | V measured and IMAGES.md 4.7 updated from the measurement; A > 0 at 16 MiB with DEFLATE and JPEG; the D8.1 pressure subset passes; no swap-file growth beyond the controller's thresholds without a recorded escalation; RESULT ok, heap and GDI 0 | release notes: those sizes untested; the IMAGES.md 4.7 values stay marked "assumed" |
+| C1 486DX, non-MMX Pentium | operator-provided hardware | provide and connect it; emulation (QEMU `-cpu 486`) only with approval to install, and only as a functional instruction check | the scalar path chosen by CPUID; no illegal instruction; decoded CRCs equal to the P233's; timings recorded without targets | release notes: 486 untested (the static allow-list check stays) |
+| C5 `netrx short` on older hardware | with M6 or C1 | none beyond M6/C1 | 0 stalls; counters recorded | not run |
+| C2 other drivers, 15 and 32 bpp | the P3 933 (another card), or another machine | power it on; set 15/32 bpp if its driver offers them | E5 eligibility logged; TR/TM pass; strip check recorded; 15/32 bpp stay on GDI unless validated | 15/32 bpp and other drivers stay untested |
+
+**Order (fewest operator actions; one changed dimension at a time).**
+1. **C2 on the P3 933.** It needs only power and a runner identity check (separate instance), with no change to the
+   P233. Run TR/TM/TP and a network session at its default mode, then at 15/32 bpp if the operator sets them.
+2. **M7 on the P233, one RAM step at a time.** 32 MiB first, then 16 MiB. Same build, same scripts, same server; the
+   only change is the RAM. Restore 64 MiB afterwards and confirm it with an `info` line. V is measured by the method of the
+   64 MiB measurement (checkpoint B), at the same script point. The D8.1
+   pressure subset runs at the controller's own thresholds, with the operator warned before significant pressure.
+3. **M6 Windows 95.** Runner smoke test first: `status`, then a trivial job. Then the client, at whatever depth the
+   installation offers. If the runner does not work there, the operator decides whether to start the client by hand
+   with `-l`, and the logs are collected afterwards.
+4. **C1 and C5 on a 486 or non-MMX machine,** if provided. If one machine combines Windows 95 and a 486, M6 runs
+   there first on its own scripts and C1 follows, so that a failure is attributed to one dimension.
+
+**Agent preparation (no hardware, on approval of this plan).**
+- A job tool per configuration, extending `d83_job.py`. It recognises the configuration from the `info` line, records
+  the client revision and executable hash, and evaluates against the criteria above.
+- A small fixed script for the low-memory runs: start, pages with DEFLATE and JPEG, the pressure subset, exit.
+- No emulator installation and no operating-system or hardware change.
+
+**Stop conditions.** Stop at the first unexpected failure, investigate before any retry, and report. No reboot or
+disruptive test without authorization. Memory-heavy host work runs one job at a time in a 2 GiB scope.
+
+**Evidence and limits.** Tags as in §1. A result on one configuration is not claimed for another: Windows 98 Lite is
+not Windows 95, and the P233 is not a 486. Emulation is never performance or compatibility evidence on its own.
+
+**Needs an operator decision before D8.4 begins.** Which of the P3 933, reduced RAM, a Windows 95 installation and a
+486 or non-MMX machine can be provided, and when. Also whether `MaxPhysPage` simulation is acceptable for M7 where
+module removal is impractical.
+

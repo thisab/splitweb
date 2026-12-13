@@ -6938,3 +6938,42 @@ uses only imports already on the reviewed Windows 95 list (`SystemParametersInfo
 **Limits.** Only the primary display's work area is used (multiple monitors are not handled specially). A taskbar
 that moves after start-up is not followed. Real taskbars on edges other than the bottom were not set on hardware;
 those cases are pretended through `window fit`.
+
+## D-176 · 2026-12-13 · D8.3 automated portion closed; manual display checks consolidated into D8.7
+
+**Decision.** D8.3's automated portion is closed. Physical rendering and geometry passed at 800x600 and 640x480, 8 and
+16 bpp, with D-174 and D-175 accepted. The following are **not passed**. They move to one consolidated operator
+campaign inside D8.7, together with the G10 human acceptance (`docs/d/D8-VALIDATION.md` §6.2):
+- the physical 16-colour check (`TC16`);
+- the start-up warning box outside test mode;
+- the real-mode unsupported-display indicator and its recovery;
+- visual usability at 640x480: navigation controls, menus, dialogs;
+- indexed- and direct-colour visual quality;
+- manual resizing, maximizing and restoring;
+- exploratory browsing, extended navigation and resource monitoring.
+
+The campaign is ordered to minimise operator actions:
+1. the release default mode first;
+2. then 640x480 at 16 and 8 bpp, one depth change (whether this driver needs a reboot for it is for the operator to
+   confirm);
+3. the 16-colour mode last, entered and left with one reboot each.
+
+C2 (additional drivers, 15 and 32 bpp) was not run in D8.3. It moves to the D8.4 plan, where the P3 933 is
+activated.
+
+**Facts.** [operator] Entering 16 colours on the P233 needs a full reboot. [hw] The automated matrix: 20 jobs, RESULT
+ok, heap and GDI 0 (§7.3). [hw] The manual-assessment server was stopped by its own pid after this decision; it had
+received no connection.
+
+**Alternatives.**
+- **Reboot into 16 colours now.** Not chosen: the reboot, and the return, add operator actions that one D8.7 session
+  can share with the other manual checks.
+- **Close D8.3 with the manual items marked passed on geometry.** Not chosen: geometry does not establish human
+  usability, and nothing deferred is passed until the operator accepts it.
+- **Keep C2 in D8.3.** Not chosen: it needs the P3 933, a hardware activation that belongs with D8.4's other machines.
+
+**Rationale.** Automated evidence is closed where it is complete. Human acceptance stays a separate, explicit
+operator step (D-172), with the fewest reboots and mode changes.
+
+**Limits.** Until D8.7 runs, the release notes may not claim the unsupported-mode warning as verified on hardware
+in a real 16-colour mode, nor 640x480 as accepted for human use.
