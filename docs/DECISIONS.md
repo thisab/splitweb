@@ -6365,3 +6365,40 @@ the same bytes as before. The ordinary-session figure is the measured test-mode 
 blocks' committed sizes read in the same process, not a measurement of a process without `-t`. The PAL8
 `dibcheck` block is not yet run on hardware (8 bpp needs an operator-set session). Details:
 `docs/d/D7-INVESTIGATION.md` §6.
+
+## D-165 · 2026-12-13 · D7 E1: the receive slice keeps its confirmatory `recv`
+
+**Decision.** The receive slice keeps reading until a `recv` reports "would block" (the existing rule).
+The variant that ends a slice after a short read (B), and the variant that adds a recovery probe (C),
+are not adopted. The slice moves unchanged into a portable function, `rx_slice`
+(`client-win32/src/rxloop.c`), which `doc_net_input` drives. The host tests run the same code through a
+model of the Windows Sockets 1.1 notification rules and the message queue (`tests/test_rxloop.c`, part
+of `make check`). B stays reachable only from test scripts, through the command `netrx short`; the
+default and production rule is `netrx confirm`. `rxstats` logs the receive counters: would-block reads
+and their time, read sizes, and slices by source and by end reason.
+
+**Alternatives.**
+- **B: stop after a short read.** Windows Sockets 1.1 allows it: a `recv` re-enables `FD_READ` and
+  posting is level-triggered. It saves one would-block `recv` per slice.
+- **C: B with a recovery probe.** A 250 ms unconditional probe adds four `recv` calls a second when idle
+  and hides lost notifications behind a delay. A probe armed after each short read costs timer work of
+  the order of the saving.
+- **Larger buffers or a second thread.** Excluded by D7 §2.
+
+**Rationale.** [P233, 1024×768×16; 6 paired jobs, 48 connections per rule; `RESULT: ok`, CRCs equal,
+bytes equal, no stall, every document before the server's close]
+- **What B saves.** A would-block `recv` costs about 155 µs, so B saves 11.6 ± 2.1 ms per 259 KB page,
+  about 3 % of that load's handler time. The difference in total busy time (−7 ± 34 ms) is within
+  run-to-run variation, and go-to-document time does not change measurably.
+- **What B costs.** B costs 5 ms more on an 11 KB page sent at once (more slices). Pointer latency
+  during bursts rises by about 30 µs, with the maximum under 1 ms.
+- **Idle.** Idle socket activity is zero under both rules.
+- **Host model.** A also tolerates a stack that re-enables `FD_READ` only after a failed read (0 of
+  200 schedules stall); B does not (111 stall). B would therefore rest correctness on one more stack
+  property for a benefit that is not practical.
+
+**Limits.** Windows 98 Lite on a Pentium MMX 233 only. The model is not evidence of Windows behaviour,
+and the experiment says nothing about the 486, Windows 95 or other Winsock stacks (D8; `netrx short`
+repeats the measurement there). Arrival timing on the test network varies more than the effect, so the
+end-to-end comparison is bounded, not measured. A possible stale-`FD_CLOSE` misattribution after socket
+handle reuse in `pt_event` is recorded, not changed, in `docs/d/D7-INVESTIGATION.md` §2.

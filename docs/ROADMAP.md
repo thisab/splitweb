@@ -959,10 +959,14 @@ unchanged). E2 accepted (D-163): the D6.1 diagnostic workspace is committed only
 (physical residency not measurable on Windows 98). Two latent instruction-verifier defects were
 corrected: switch tables placed before their jump, and the sweep entering a module desynchronised.
 A production/diagnostic build split was measured for feasibility only; one executable is kept (E2
-and the corrections accepted). 1a, pending review (D-164): the script engine's storage, the log buffer
+and the corrections accepted). 1a (D-164): the script engine's storage, the log buffer
 and the remaining D6.1 sources are committed on use, so the image falls to 741,376 bytes and an
-ordinary session commits 2,152 KiB at start instead of 2,308 on the P233. E1 is reviewed but not
-implemented; E4 is a candidate.
+ordinary session commits 2,152 KiB at start instead of 2,308 on the P233 (1a accepted). E1, pending
+review (D-165): ending a receive slice after a short read instead of a confirmatory `recv` was measured
+on the P233 (6 paired jobs, CRCs and bytes equal, no stall): it saves 11.6 ms per 259 KB page (about
+3 % of the load's handler time) with no measurable end-to-end gain, so the existing loop is kept; the
+slice is now a host-tested portable function and the variant stays a test-script experiment. E4 is a
+candidate.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:
 `docs/d/D-READINESS.md` §6 (summary: responsiveness, speed and low memory first; 486DX/x87

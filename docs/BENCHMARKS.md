@@ -2902,3 +2902,29 @@ process. Diagnostic blocks while running: E2 252 KiB, 1a 260 KiB (PAL8 check 32 
 hardware); released afterwards in both. Program heap at start 0 in all builds; `dibcheck` and `dibmap` outputs
 unchanged. Physical residency not measured (Windows 98 file cache).
 
+
+## D7 E1: confirmatory `recv` in the receive slice on Pentium MMX 233 (2026-12-13)
+
+Single production executable (`turbo-mmx`), 1024×768, 16 bpp; one executable for both rules (`netrx confirm` = A,
+the production rule; `netrx short` = B). 6 pairs of jobs in ABBA order, 8 connections per job from a local replay
+server with seeded send schedules (the same within a pair); `[hw]`, 12 jobs `RESULT: ok`, 0 heap/GDI live, all decoded
+CRCs equal, received bytes equal to the stream. Full report and workloads: `docs/d/D7-INVESTIGATION.md` §2 (D-165).
+
+| Per 259,069 B 12-image page (30 paired loads) | A | B | B − A (± SD) |
+|---|---:|---:|---:|
+| `recv` calls / of them would block | 186 / 93 | 111 / 19 | -75 ± 5 |
+| would-block `recv` time (ms) | 14.4 | 2.8 | -11.6 ± 2.1 |
+| all `recv` time (ms) | 50.5 | 39.8 | -10.7 ± 19.5 |
+| messages / `FD_READ` slices | 120 / 92 | 119 / 92 | -1 / -1 |
+| handler busy time (ms) | 388.3 | 381.1 | -7.2 ± 34.3 |
+
+| Other windows (6 pairs) | A | B |
+|---|---:|---:|
+| 11,418 B page at once: busy (ms) | 138.3 | 143.7 (+5.4 ± 3.5) |
+| 11,418 B page in 1-64 B fragments: would-block time (ms) | 9.6 | 0.2 (busy not resolved: 284-446 ms with arrival) |
+| steady idle, per 3 s (60 windows): `recv` / busy (ms) / messages | 0 / 4.6 / 56 | 0 / 4.6 / 56 |
+| pointer move to `WM_MOUSEMOVE` during bursts: mean / max (µs) | 268 / 881 | 297 / 983 |
+| bulk page go-to-document (ms, 18 loads) | 499-965 | 493-892 |
+
+A would-block `recv` costs about 155 µs and a data read about 390 µs on this machine. Not a 486, Windows 95 or other-stack
+result.

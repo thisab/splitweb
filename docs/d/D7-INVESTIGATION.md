@@ -2,11 +2,13 @@
 
 Status: **investigation and prioritisation (2026-12-12), E3 and E2 measured, E1 reviewed, E4 assessed (2026-12-13);
 E2 adopted with two instruction-verifier corrections and a build-separation feasibility study (2026-12-13), accepted;
-1a (allocation on use of the remaining test-mode, log and diagnostic statics) implemented (2026-12-13); awaiting review.**
+1a (allocation on use of the remaining test-mode, log and diagnostic statics) implemented (2026-12-13), accepted;
+E1 (confirmatory `recv`) measured: the existing receive loop is retained (2026-12-13, D-165); awaiting review.**
 Production code changes: receive-path instrumentation (`perf` counters; no effect unless `perf` is on) and the
 E2 on-demand diagnostic workspace and the 1a follow-up (section 6), which touch no production path except that the
-log buffer of `-l` is committed when the log opens. Sections 4 and 6 supersede the first version of this document: the 224 KB
-buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; the changes adopted from this document are recorded in D-163 (E2, verifier) and D-164 (1a).
+log buffer of `-l` is committed when the log opens; for E1, the receive slice moved unchanged into a portable
+function (`rxloop.c`) with a test-script-only experimental rule (section 2). Sections 4 and 6 supersede the first version of this document: the 224 KB
+buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; the changes adopted from this document are recorded in D-163 (E2, verifier) and D-164 (1a); the E1 decision in D-165.
 
 Evidence tags: **[hw]** Pentium MMX 233 (64 MB, Windows 98 Lite, 1024x768, 16 bpp), **[host]**
 notebook measurement or simulation, **[model]** arithmetic on recorded measurements, **[code]** read
@@ -18,6 +20,7 @@ from the sources, **[hyp]** hypothesis not yet measured. Nothing here is a 486, 
 | Topic | Finding | Verdict |
 |---|---|---|
 | Receive path | Input handling is 17-19 % of busy time on a 259 KB image-heavy page; `recv` calls alone 7-9 %; half of all `recv` calls return nothing | One small change worth an experiment (E1); no restructuring |
+| E1 confirmatory `recv` (measured) | A "would block" `recv` costs about 155 µs on the P233, not the cost of a data read: 11.6 ms per 259 KB page (3 % of that load's handler time); stopping after a short read saves that but no end-to-end time is measurable, small documents cost more slices, and the margin against a missing re-enable goes | Existing loop retained (D-165); no recovery probe |
 | Cache-aware fit | Persistent planner over 522 page visits produced **no** placeholder that an isolated page did not | Defer; keep as a D8 check |
 | Codec policy (E3, measured) | `k=2` confirmed: for images with `L/J` in 1-2 JPEG is no faster on MMX (+2 %) and 41 % slower on scalar code, and costs fidelity | Keep `k=2` / PAL8 `k=4`; no change |
 | RAW | Never chosen in the photographic corpus; accounted at its full size, no decoded copy, never evictable by the client | No defect; analysis only (E6, optional) |
@@ -88,7 +91,8 @@ further `FD_READ` messages (so the confirmatory read may itself cause a duplicat
 signalled by `FD_CLOSE` only after all received data have been read. On these texts a short `recv` is not proof of
 an empty queue, but it re-enables the notification, so omitting the confirmatory call is safe by the documentation.
 That is modern documentation. The behaviour of the Windows 95/98 `WSOCK32`/`AFD` stack is established only by test;
-**equivalence on the actual runtime is therefore a hypothesis to be tested, not a premise.**
+**equivalence on the actual runtime is therefore a hypothesis to be tested, not a premise.** The E1 measurement below
+adds the original specification and the P233 result.
 
 *Cases the change must keep correct.*
 1. Partial frames and several frames in one buffer: unchanged; decoding is per buffer and `sw_feed` keeps its state.
@@ -129,6 +133,132 @@ schedule would expose a lost notification.
 *Acceptance.* CRCs equal; recoveries 0 in all seeded schedules; empty reads below 5 % of reads; busy time
 not above baseline in three paired jobs; no change to hostile-input validation or error paths (the change is in
 `doc_net_input` only). Win95 and other stacks stay D8.
+
+**E1 measurement and decision (2026-12-13; D-165: existing loop retained).**
+
+*The original specification [code, spec].* *Windows Sockets 1.1* (20 January 1993), `WSAAsyncSelect`: a
+`recv` re-enables `FD_READ` "even one which fails"; the message is posted again while data remain (its example:
+100 bytes queued, `recv` of 50, a new `FD_READ`); one `recv` per message is "appropriate", and several per message
+may produce extra messages; messages can still be queued after the selection is cancelled or the socket closed;
+only `FD_CLOSE`, never `FD_READ`, signals the close. Unlike the modern page, 1.1 does not require data to be read
+before `FD_CLOSE` is posted: `FD_CLOSE` may arrive with data still queued, which the client already handles
+(`peer_eof`, reading on until `recv` reports the end). A bounded literature search found no report of a lost
+`FD_READ` on the Windows 95/98 `WSOCK32` stack. Microsoft knowledge-base articles cover notifications stopping
+after a socket was re-selected with messages still queued (Q94088) and a lost `FD_WRITE` on 16-bit Winsock (Q129974),
+neither of which applies. A short read therefore re-enables the notification by specification. Neither form of
+the loop takes a short read as proof that the socket is empty.
+
+*Socket progress and parser progress [code].* The slice is now `rx_slice` (`client-win32/src/rxloop.c`), driven by
+`doc_net_input` through operations for the read, the decode and the wait conditions; under the production rule
+(`RX_CONFIRM`) it behaves exactly as the inline loop did: limit, alive, room, read when the buffer is used,
+decode. Bytes can remain unread in the socket only when the slice ends for one of these reasons:
+- the 16 KiB limit, continued by the 1 ms `TIMER_INPUT`;
+- a decode wait or a wait for output room, resumed by the timer or `FD_WRITE`;
+- an empty read, which the next `FD_READ` resumes;
+- in the experimental rule, a short read, resumed by the `FD_READ` that read re-enabled.
+
+Bytes can remain *undecoded* in the 4 KiB buffer only behind a decode or room wait, and the timer or `FD_WRITE`
+resumes those. A yield to user input posts the 1 ms timer first. No path depends on the 250 ms `TIMER_NET`, which
+never reads. The per-slice reasons and sources are counted by `perf` and logged by the new `rxstats` script command.
+
+*Candidates.* A, the existing loop. B, end the slice after a short read once its bytes are decoded, unless
+`FD_CLOSE` was seen (test-script command `netrx short`; the default `netrx confirm` is A). C, B with a recovery
+probe: not built, because neither the host model nor the P233 produced a stall that a probe would recover.
+
+*Host model [host].* `client-win32/tests/test_rxloop.c` (`make check`) drives the real `rx_slice` and the real
+`libsplitweb` decoder through a discrete-event model of a Winsock 1.1 socket and the Win9x message queue:
+- **Socket model.** Notification is level-triggered and every `recv` re-enables it. Reads come back short,
+  1 byte at a time or exactly 4,096 bytes. Arrivals are placed just before or just after a read, and
+  duplicate and stale `FD_READ` messages occur.
+- **Close model.** `FD_CLOSE` is posted either at the close (1.1) or after the drain (modern documentation).
+  A reset and reconnection with stale messages from the previous socket are covered.
+- **Message queue.** Timers are dispatched only when nothing else is queued; there is one continuation timer, and
+  decode waits are resumed by `FD_WRITE`.
+- **Scope.** Five recorded streams, 196 schedules each per rule. The tails are silence after the last byte, a
+  graceful close and a reset.
+
+Results:
+- **Both rules.** 0 stalls, 0 wrong outputs and 0 premature closes. The output is byte- and frame-exact against
+  a whole-stream reference.
+- **B in the model.** Under adversarial short reads B cuts empty reads (205 KB stream: 32,052 → 5,262) but
+  raises `FD_READ` messages (360,480 → 649,813) and timer slices (353 → 23,741). That is the work moving into
+  message handling that the brief asked about.
+- **Negative controls, 200 runs each.** With re-enabling only on a failed read, A stalls in 0 runs and B in
+  111. With one `FD_READ` lost, A stalls in 33 and B in 65. The model detects stalls, and A tolerates a stack
+  that re-enables only on failure; B does not.
+
+The model is not evidence of Windows 98 behaviour.
+
+*P233 [hw].* Single `turbo-mmx` executable, 1024×768×16, 6 pairs of jobs in ABBA order (A and B alternate first),
+the same seeded schedules within a pair. Each job ran 8 connections from a local replay server:
+- the 259,069-byte 12-image page sent at once (3 connections; one with pointer activity and one ending in a
+  graceful shutdown);
+- the same page in seeded bursts of 1 B to 20 KB with gaps of 0-150 ms (2 connections, one with pointer activity);
+- an 11,418-byte page in fragments of 1-64 B with gaps of 0-3 ms;
+- the small page in 6 parts 700 ms apart, ending in a shutdown;
+- the small page at once, ending in a shutdown.
+
+Each silent tail was followed by two 3 s idle windows and a local disconnect. A `wait` deadline of 20 s, below
+the 30 s ping interval, exposes any stall. All 12 jobs passed: `RESULT: ok`, heap and GDI objects live 0,
+96 documents per rule, all 26 decoded-image CRCs per job equal to the recording, received bytes equal to the
+stream, every document before its server's close.
+
+Conditions exercised under B: 2,844 slices ended by a short read, 37 at the limit, 34 timer continuations,
+10 yields to input, 47 `FD_WRITE` resumptions, and the end of the stream found both by a read in an `FD_READ` slice (before `FD_CLOSE`
+was dispatched; 12 of 18 shutdowns under A) and in the slice that `FD_CLOSE` started (all 12 bulk-page and
+idle-gap shutdowns under B).
+Read sizes on the bulk page were mostly 1,461-2,920 B with 12-29 full reads, as in the first measurement.
+Per 259 KB load, means over 30 paired loads (B − A ± SD of the paired difference):
+
+| | A | B | B − A |
+|---|---:|---:|---:|
+| `recv` calls (would block) | 186 (93) | 111 (19) | -75 ± 5 |
+| time in would-block `recv` (ms) | 14.4 | 2.8 | **-11.6 ± 2.1** |
+| time in all `recv` (ms) | 50.5 | 39.8 | -10.7 ± 19.5 |
+| messages handled / `FD_READ` slices | 120 / 92 | 119 / 92 | -1 ± 5 / -1 ± 4 |
+| busy time in handlers (ms) | 388.3 | 381.1 | -7.2 ± 34.3 (not resolved) |
+| longest input call (ms) | 32.9 | 35.6 | max of 30 |
+
+Results by workload and window:
+- **Small fragments (11 KB).** The number of arrivals varied with the network (44-104 `FD_READ` per load in
+  either rule) and dominated busy time (284-446 ms). Would-block time fell by 9.4 ms; the difference in busy
+  time is not resolved.
+- **Small page sent at once.** B costs more: +5.4 ± 3.5 ms busy (6 of 6 pairs higher), from 2-3 slices
+  becoming 3-4.
+- **Idle-gap page.** No difference.
+- **Steady idle (60 windows of 3 s).** 0 `recv` and 0 input calls in both rules, 4.6 ms of handler time and
+  56 messages per window; idle overhead is unchanged.
+- **Pointer latency.** Time from the move to its `WM_MOUSEMOVE` during bursts: mean 268 µs for A and 297 µs for
+  B (B higher in 6 of 6 pairs); maxima below 1 ms in both.
+- **End-to-end time.** Go-to-document time is set by arrival: the test network varied by up to 470 ms between
+  jobs of the same rule (bulk page 499-965 ms for A, 493-892 ms for B). The 7-12 ms saving cannot be seen in it.
+
+*Reading.*
+- **Cost of the confirmatory read.** On the P233 a would-block `recv` costs about 155 µs, against about 390 µs
+  for a data read. The confirmatory read is therefore 11.6 ms of a 259 KB load, about 3 % of the load's handler
+  time and about 1-2 % of its wall time. The earlier 35-45 ms estimate assumed equal costs.
+- **What B gives.** B removes that cost and adds no `FD_READ` messages on the hardware, unlike the adversarial
+  model.
+- **What B costs.** B adds slices when a short read precedes data that are about to arrive (the small page),
+  and gives up the tolerance the negative control shows. Every short-stop depends on the re-enable that the
+  specification guarantees and Windows 98 honoured here.
+- **C.** A 250 ms probe would cost about 4 × 155 µs = 0.6 ms per second, about 40 % more than the measured
+  steady idle handler time in test mode [model]. It would recover nothing that was observed, and it would turn
+  a lost notification into a silent delay of up to 250 ms. An activity-conditioned probe, armed after a
+  short-stop, would arm about 76 times per page, so its timer cost would be of the order of the saving.
+
+*Decision.* A practical benefit was not shown: the CPU saving is real but small, no end-to-end gain is
+measurable, small documents get slightly worse, and correctness would rest on one more property of the
+stack. A stays the production rule. The experiment remains available through `netrx short`, so the measurement
+can be repeated on other processors and stacks (D8); nothing here is a 486 or Windows 95 result.
+
+*Independent observation (not changed) [code].* `pt_event` discards messages whose socket handle differs from
+the current one. If Winsock reused a closed socket's handle value for the next connection while a stale
+`FD_CLOSE` from the old socket was still queued, that message would set `peer_eof` on the new connection, and
+the 5 s bound would then close a healthy session. This is unlikely: the selection is cancelled before
+`closesocket`, a new connection needs a later user or script action, and queued messages are dispatched before
+it. Handle reuse on Windows 95/98 is not documented. The issue is recorded for D8; a per-connection message
+number would remove it.
 
 ## 3. Cache-aware availability prediction
 
@@ -475,8 +605,8 @@ can be reused there.
 | # | Item | Status | Expected gain | Needs |
 |---|---|---|---|---|
 | 1 | E2 on-demand diagnostic workspace | **accepted** (`2158e34`); verifier corrected (`c759ddd`, `42f9286`) | -252 KiB commit, -258 KB image; physical not shown | done |
-| 1a | E2 follow-up: test-mode, log and remaining D6.1 statics on use | **implemented** (`9689b8e`) | -159,744 B image; ordinary-session commit 2,308 → 2,152 KiB [hw, exact subtraction] | review; 8 bpp `dibcheck` at the next 8 bpp session |
-| 2 | E1 skip confirmatory `recv` + tick guard | reviewed, not implemented | 3-4 % busy on P233 | review of the argument above; host fake-transport test; seeded hardware schedule |
+| 1a | E2 follow-up: test-mode, log and remaining D6.1 statics on use | **accepted** (`9689b8e`) | -159,744 B image; ordinary-session commit 2,308 → 2,152 KiB [hw, exact subtraction] | review; 8 bpp `dibcheck` at the next 8 bpp session |
+| 2 | E1 skip confirmatory `recv` (B) / with a recovery probe (C) | **measured: existing loop retained** (D-165) | measured 11.6 ms per 259 KB (≈3 % of load handler time), no end-to-end gain | review; repeat with `netrx short` on 486/Win95 in D8 if wanted |
 | 3 | E4 drop 12/16-bit and lossless objects | link tested, not validated | -111 KB file, -115 KB image | CRC equivalence jobs, structure-check review, build decision |
 | 4 | Separate production and diagnostic builds | feasibility measured (F1, F2); single executable kept (accepted) | after 1a mainly file size (F2 -72 KB file) and about 50 KB of code that never runs | revisit at release packaging (E) only if distribution size or measured cost justifies it |
 | 5 | Software stretch (24 bpp) | reconsider after 1-3 | about 124 ms per large stretched repaint | operator 24 bpp session |
@@ -484,7 +614,7 @@ can be reused there.
 | 7 | Cache-aware fit | deferred to D8 | none shown (522 simulated visits, host only, 7 pages) | D8 re-check |
 | 8 | E6 RAW mixes | optional, low priority | evidence only | none |
 
-Recommended sequence: review 1a; then E1 and E4 validation in the order the operator picks; the build split only at
+Recommended sequence: review E1; then E4 validation; the build split only at
 release packaging, if distribution size calls for it; then decide the stretch candidate. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
 cache-aware fit, any memory-controller change.
 
