@@ -19,7 +19,9 @@ work with the fallback alone.
   its own message numbers (one of 64 slots), and a socket or lookup message counts only if its
   number and handle are the current attempt's: Winsock may deliver messages queued before
   `closesocket`, and Windows 98 gives the next socket the same handle. A slot is reused only
-  after a retirement marker, posted after cancellation, comes back through the queue (D-171). `TCP_NODELAY` is set with
+  after a retirement marker, posted after cancellation, comes back through the queue; a source
+  whose cancellation failed gets no marker (a lookup then retires its slot with its own result,
+  and no other lookup starts until it has) (D-171). `TCP_NODELAY` is set with
   `setsockopt`. The keepalive (§10.1) uses `SetTimer`.
 - Configuration: `SPLITWEB.INI` next to the executable, or `-i FILE`
   (`GetPrivateProfileString`): `[fixtures]` for local fixture mode, `[network]` for

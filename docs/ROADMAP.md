@@ -994,7 +994,10 @@ receive loop unchanged. Review: the first version's 64 numbers in strict rotatio
 (not reachable in production sequences, but not excluded by any documented guarantee); a slot's numbers are now reused
 only after a retirement marker posted after cancellation comes back through the queue, which rests on documented
 Winsock and message-queue order alone (host model: wraparound at 63–200 attempts and churn, 0 collisions; the strict
-rotation collides from 64). Stopped for review before D8.3.
+rotation collides from 64). Final checks: markers only for sources whose cancellation succeeded (an uncancelled
+lookup keeps its slot until its own result, and blocks new lookups meanwhile); the host transport model fails on any
+event loss and follows documented retrieval order (D-173), which supersedes one E1 model statement but no production
+policy. Stopped for review before D8.3.
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

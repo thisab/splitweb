@@ -188,6 +188,11 @@ Results:
 - **B in the model.** Under adversarial short reads B cuts empty reads (205 KB stream: 32,052 → 5,262) but
   raises `FD_READ` messages (360,480 → 649,813) and timer slices (353 → 23,741). That is the work moving into
   message handling that the brief asked about.
+  *Superseded 2026-12-13 (D8.2, D-173):* the model's queue had silently dropped 546,481 posts in seven of A's runs
+  on this stream, and its one-byte and race schedules outran the client. In the corrected model `FD_READ` messages
+  are equal within 0.4 % (1,986,433 and 1,978,773) and A has more timer slices (24,078 and 10,906); see
+  `docs/d/D8-VALIDATION.md` §5.7. The other results stand qualitatively; the corrected negative controls are A 0 and B 116 stalls (re-enable only
+  after a failure), A 46 and B 70 (one `FD_READ` lost).
 - **Negative controls, 200 runs each.** With re-enabling only on a failed read, A stalls in 0 runs and B in
   111. With one `FD_READ` lost, A stalls in 33 and B in 65. The model detects stalls, and A tolerates a stack
   that re-enables only on failure; B does not.

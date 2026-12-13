@@ -2929,6 +2929,9 @@ CRCs equal, received bytes equal to the stream. Full report and workloads: `docs
 A would-block `recv` costs about 155 µs and a data read about 390 µs on this machine. Not a 486, Windows 95 or other-stack
 result.
 
+These physical figures are unaffected by the D8.2 transport-model correction (D-173). The host-model comparison in
+`docs/d/D7-INVESTIGATION.md` §2 that accompanied them is qualified there and revised in `docs/d/D8-VALIDATION.md` §5.7.
+
 ## D7 E4: 8-bit-only libjpeg-turbo link on Pentium MMX 233 (2026-12-13, adopted, D-166)
 
 `turbo-mmx` production (HEAD `e6416f2`) against the same sources linked without the 12-bit, 16-bit and 8-bit
@@ -3094,3 +3097,22 @@ evidence. Nothing is withdrawn.
 
 Fixture-harness commit at start (`TR`, `VirtualQuery`, `[hw]`): 904 KiB (`224f87a`, 8/16/24 bpp), 908 KiB (`6ee7c29`,
 8 bpp). `turbo` 510,464 / 684,032 B and `ijg` 425,984 / 602,112 B (file / image) at `6ee7c29`.
+
+## D8.2 host transport model corrected (2026-12-13, D-173)
+
+`[host]` `client-win32/tests/test_rxloop.c`, not a hardware measurement and not evidence of Windows behaviour. The
+model no longer drops events silently: its queue is bounded by `PostMessage`'s documented 10,000-message limit and
+fails on overflow, posted messages are retrieved before input, the race injection stays within one `recv`, and
+one-byte segments arrive 0-3 ms apart. Before, 546,481 posts were dropped in seven runs of rule A on the 205 KB
+stream (true high-water 92,421).
+
+| S10, 196 schedules | A recorded | A corrected | B recorded | B corrected |
+|---|---:|---:|---:|---:|
+| `recv` / would block | 937,926 / 32,052 | 3,964,612 / 1,978,371 | 654,924 / 5,262 | 2,002,338 / 23,775 |
+| `FD_READ` dispatched | 360,480 | 1,986,433 | 649,813 | 1,978,773 |
+| timer slices | 353 | 24,078 | 23,741 | 10,906 |
+| queue high-water / dropped | 8,192 / 546,481 | 63 / 0 | – / 0 | 49 / 0 |
+| input wait mean / max | – | 21 µs / 70 ms | – | 14 µs / 43 ms |
+
+Overload experiment (one byte every 0-200 µs, streams under 10 KB): A queues up to 3,842 messages with input waits up
+to 1.21 s of model time; B at most 3 messages and 60 µs. Details and the small streams: `docs/d/D8-VALIDATION.md` §5.7.

@@ -6403,6 +6403,11 @@ repeats the measurement there). Arrival timing on the test network varies more t
 end-to-end comparison is bounded, not measured. A possible stale-`FD_CLOSE` misattribution after socket
 handle reuse in `pt_event` is recorded, not changed, in `docs/d/D7-INVESTIGATION.md` §2.
 
+Qualified 2026-12-13 (D-173): the host-model figures of the E1 investigation came from a model that silently
+dropped posts when its queue filled. The corrected model keeps this decision's evidence: the physical measurements
+are unaffected, and A still tolerates a stack that re-enables only after a failed read (0 of 200 stall; B 116). The
+investigation's statement that B raises `FD_READ` messages and timer slices does not hold in the corrected model.
+
 ## D-166 · 2026-12-13 · D7 E4: libjpeg-turbo linked for 8-bit lossy decoding only
 
 **Decision.** `JPEG=turbo` and `JPEG=turbo-mmx` link only libjpeg-turbo's 8-bit lossy decoder. The 12-bit
@@ -6652,6 +6657,18 @@ a stale message cannot outlast 63 further attempts in the queue. That argument i
 Facts), so the retirement barrier replaces it; the message numbers, the identity check and the three corrections are
 unchanged.
 
+Final checks (same day). A marker is posted only for a source that can post nothing more; the first barrier posted
+the lookup marker whatever `WSACancelAsyncRequest` returned. Now:
+- a socket counts as silent once `WSAAsyncSelect(s, hWnd, 0, 0)` or `closesocket` succeeded (either stops posting,
+  4.3.7); if both fail, no marker is posted and the slot stays out of use for the session (logged);
+- a lookup counts as silent when `WSACancelAsyncRequest` returns 0 (cancelled), `WSAEALREADY` (completed, its message
+  queued or dispatched) or `WSAEINVAL` (no operation in progress with that handle). After any other failure
+  (`WSAENETDOWN`; `WSAEINPROGRESS`, which needs a blocking call the client never makes) the lookup may still complete,
+  write the shared result buffer and post. It becomes the slot's orphan: no marker, its own completion (the last
+  message it can post) retires the number, and no new lookup starts until then (a dotted address still connects);
+- closing sockets is never taken to end a lookup; each source is judged on its own cancellation result.
+Shutdown skips markers only in `net_shutdown`, after the message loop. Every cancellation result is logged.
+
 **Facts.**
 - Documented (Windows Sockets 1.1, 20 January 1993): after `WSAAsyncSelect(s, hWnd, 0, 0)` or `closesocket`, messages
   already queued may still be delivered, and "the application must therefore be prepared to receive network event
@@ -6716,7 +6733,9 @@ with negative controls that detect the strict rotation, the handle-only rule, im
 overtake their slot's messages (D8-VALIDATION §5.3).
 
 **Limits.** Windows 98 Lite on one machine (P233: 70 reuse cycles with markers, 75 attempts, the slots reused after
-wraparound, no slot ever left waiting); Windows 95, 486 systems and other Winsock implementations are not
+wraparound, no slot ever left waiting; 6 lookups completed with `WSAHOST_NOT_FOUND` and 6 pending lookups cancelled
+with result 0, no message after any cancellation; the socket calls succeeded on every close). The cancellation
+failures themselves (`WSAENETDOWN`) are exercised in the host model only; Windows 95, 486 systems and other Winsock implementations are not
 observed. The barrier assumes the two documented facts above; an implementation that posted after cancellation would
 defeat any client-side scheme short of not reusing numbers at all. A refused attempt (all 64 slots waiting) and a
 quarantined slot (marker not posted) are logged; refusal arises only in the host model's artificial sequences (more
@@ -6749,3 +6768,52 @@ first D8 plan, become D8.8, so that they run on the candidate D8.7 accepted.
 **Rationale.** Successful protocol processing does not imply successful visual presentation, and exploratory use finds
 sites, interaction sequences and visual defects that scripted workloads miss. The initial release scope is not widened
 to accommodate every modern website.
+
+## D-173 · 2026-12-13 · Transport model: no silent event loss; documented retrieval order; E1 model evidence qualified
+
+**Decision.** The host transport model (`client-win32/tests/test_rxloop.c`) is corrected:
+- **Queue.** Its capacity is the documented per-queue limit of `PostMessage` (10,000 posted messages; no figure is
+  documented for Windows 95). A post beyond it fails the run in every experiment; nothing is dropped silently. The
+  one deliberate loss, the "one `FD_READ` lost" fault injection, is counted and reported as such.
+- **Retrieval order.** Posted messages are retrieved before input, as `GetMessage` documents (sent, posted, input,
+  paint, timer); the model had mixed input into posting order. Input waiting time is measured.
+- **Race injection.** An arrival moves to the edge of a `recv` only if it falls within that call (200 µs); before,
+  the next scheduled arrival was pulled forward from any distance, which compressed one-byte schedules to the
+  client's own read rate.
+- **One-byte schedule.** One-byte segments arrive 0-3 ms apart, as in the physical E1 fragment workload (1-64 B,
+  0-3 ms); before, 0-200 µs, faster than the model client's `recv` cycle. That pace is kept as a named overload
+  experiment on streams under 10,000 bytes, with its queue high-water and input waits reported.
+- **Counters.** Queue high-water, messages posted, `FD_READ` arrivals while the event was disabled, deliberate losses
+  and input waiting time are reported for every experiment.
+Production code and policy are unchanged; E1 variant A remains the default.
+
+**Facts.**
+- [model] The 8,192-entry queue overflowed only in E1 runs of the 205 KB stream S10, one-byte schedule, rule A, seeds
+  2001 and 2003 (7 runs): 546,480 `FD_READ` or input posts and one peer reset were dropped. With an unbounded queue the
+  same runs reach 92,421 queued messages, and rule A's S10 totals become `FD_READ` 905,996 (recorded 360,480), `recv`
+  1,018,715 (937,926), would-block reads 112,855 (32,052). Rule B never overflowed. No stall, wrong output or premature
+  close was hidden: those counts are 0 with and without the loss.
+- [model] Mechanism: each `recv` re-enables `FD_READ` and, with data present, a message is posted (Windows Sockets
+  1.1, 4.3.7; several reads per message may produce several messages). When segments arrive faster than the client's
+  read cycle, every read finds new data, a slice of many reads posts many messages and consumes one, and the queue
+  grows for as long as the arrivals last. Input scheduling contributed nothing measurable; spurious duplicates were
+  not involved.
+- [hw] The physical E1 measurement had 120 messages and 92 `FD_READ` slices per 259 KB load for both rules: no
+  backlog in that regime. The server writes whole messages; the one-byte schedule at 10,000 segments a second is not
+  a regime it produces.
+
+**Alternatives.**
+- **A larger fixed queue.** Not chosen: it hides the same loss later and has no basis.
+- **Coalescing duplicate `FD_READ` messages in the model.** Not chosen: Windows does not coalesce posted messages,
+  and Windows Sockets documents the duplicates.
+- **Keeping the fast one-byte pace for every stream.** Not chosen: on S10 it needs more queued messages than a
+  Windows queue holds, so the result would not describe any Windows behaviour.
+
+**Rationale.** The model must fail on event loss it was not asked to inject, follow documented queue semantics, and
+use schedules whose results could occur on Windows. The corrected model agrees better with the physical E1
+measurement (equal `FD_READ` slice counts for A and B).
+
+**Limits.** The model is not evidence of Windows behaviour. The overload experiment shows rule A accumulating
+`FD_READ` messages (up to 3,842 queued on an 8 KB stream) and input waiting up to 1.2 s of model time, while rule B
+stays at 3 queued messages; whether any physical workload reaches that regime (for example a long download on a
+fast network to a slow client) is not measured. It is recorded for review, not acted on.

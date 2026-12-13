@@ -3,9 +3,10 @@
 Status: **D8.1 accepted and closed (2026-12-13): G1, G3, G4, G5 met; G2 met for swap-triggered pressure and automatic
 recovery on the combined evidence (§4.4, with its limits). D8.2 executed (§5): stale `FD_CLOSE` after socket-handle
 reuse reproduced in the host model and on the P233 and corrected (D-171); 50 of 50 P233 reuse cycles without a
-spurious close; stopped for review before D8.3. D8.7 human exploratory validation added (D-172, §6); final checks
+spurious close; retirement marker adopted at review; final edge-case checks and the transport-model correction done
+(§5.6, §5.7, D-173); stopped for review before D8.3. D8.7 human exploratory validation added (D-172, §6); final checks
 become D8.8.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-172.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-173.
 D8.3 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
@@ -261,7 +262,9 @@ socket received the same handle, terminated the new healthy connection. Reproduc
 with the correction, 50 of 50 P233 reuse cycles kept their new connection. Review (same day): the first correction's
 64 message numbers in strict rotation could collide after wraparound, and its safety rested on how few attempts can
 begin while a message is queued, which no documented guarantee bounds. A retirement marker now gates the reuse of each
-number (§5.2); the invariant rests on two documented facts only (§5.1).
+number (§5.2); the invariant rests on two documented facts only (§5.1). Final checks: a marker is now posted only
+for a source whose cancellation succeeded (two narrow defects corrected, §5.6), and the host transport model no longer
+loses events silently (§5.7; one E1 model statement superseded, production unchanged).
 
 ### 5.1 Notification lifecycle: what is documented, assumed and observed
 
@@ -272,7 +275,7 @@ number (§5.2); the invariant rests on two documented facts only (§5.1).
 | Message number | chosen by the application per socket, one per socket (4.3.7) | one number for every socket | per-attempt numbers work as documented |
 | `FD_CONNECT`, `FD_CLOSE` | no re-enabling function: posted once | (not relied on) | one each per socket |
 | `FD_CLOSE` and data | posted when the peer's FIN arrives (1.1: data may still be unread); error 0 graceful, `WSAECONNRESET` reset; no `FD_READ` announces the close | reading continues until `recv` returns 0, bounded by 5 s | a document sent with FIN at once arrived whole before the close; reset reported with error 10054 |
-| Cancelled name lookup | its message may still be queued (`WSACancelAsyncRequest`, `WSAEALREADY`) | recognised by its task handle | not exercised (the server is addressed by IP) |
+| Cancelled name lookup | its message may still be queued (`WSACancelAsyncRequest`, `WSAEALREADY`) | recognised by its task handle | 6 pending lookups cancelled with result 0; no message from them afterwards (§5.6) |
 | Dispatch order | posted messages are appended to the end of the queue and received first in, first out; retrieved before input, `WM_PAINT` and `WM_TIMER` (Win32 "About Messages and Message Queues", `GetMessage`) | first version: a stale message cannot outlast 63 further attempts. Now: only the order of messages with the same number (the retirement marker) | consistent: stale messages were dispatched before the new attempt's own |
 
 **Reachability.** The stale message must be dispatched after the new socket exists. That happens when the close and
@@ -329,21 +332,22 @@ slots waiting for markers and the attempts refused.
 the attempt that posted it, and passes through `netid.c`; the connection layer around it is net.c's, including the 5 s
 EOF bound and the markers. Queue order is a parameter, not an assumption: posting order (FIFO), any order across
 numbers with posting order within a number (`D_BYNUM`, what the documented queue guarantees under filters), and any
-order at all (`D_ANY`, a negative control that violates the documented order). The model's queue holds 8,192 entries
-and the lifecycle runs fail if it fills. Wrong rules for comparison: the handle alone (before D-171), the message
-number alone, the same slot again at once, the first version's 64 slots in strict rotation without markers, and three
-for the corrections.
+order at all (`D_ANY`, a negative control that violates the documented order). Figures are from the corrected model
+(§5.7): every run fails on a lost message. Wrong rules for comparison: the handle alone (before D-171), the message
+number alone, the same slot again at once, the first version's 64 slots in strict rotation without markers, the
+barrier that ignores lookup cancellation results (b78c7ee, §5.6), and three for the corrections.
 
-| Rule | Scenario failures (13 scenarios × reused/new handle × FIFO/`D_BYNUM`), each of 5 streams | Wraparound: messages of another attempt acted on (8 runs each: handle reused/new, FIFO/`D_BYNUM`, genuine close/reset afterwards) | Churn (S01, S02, S06, S11; 160 runs × 300 attempts per cell): messages acted on by another attempt, FIFO / `D_BYNUM` / `D_ANY` |
+| Rule | Scenario failures (15 scenarios × reused/new handle × FIFO/`D_BYNUM`), each of 5 streams | Wraparound: messages of another attempt acted on (8 runs each: handle reused/new, FIFO/`D_BYNUM`, genuine close/reset afterwards) | Churn (S01, S02, S06, S11; 160 runs × 300 attempts per cell): messages acted on by another attempt, FIFO / `D_BYNUM` / `D_ANY` |
 |---|---|---|---|
-| production (slots, markers) | 0 of 52 | 0 at 63, 64, 65, 128, 200; refused exactly *K* − 63; genuine close and reset end by their own cause | **0 / 0** / 177 (the `D_ANY` control: markers overtaking their slot's messages are detected); 18,019–18,832 attempts refused during stalls; unhealthy ends 0 / 0 / 69 of 160 |
-| 64 slots in strict rotation (first version) | 0 of 52 (needs ≥ 64 attempts) | 0 at 63; **8, 12, 20, 24** at 64, 65, 128, 200 | 447 / 468 / 401 |
-| handle alone (before D-171) | 16: with a reused handle, stale graceful and reset `FD_CLOSE`, stale `FD_READ`, stale `FD_CONNECT` (success, failure), stale lookup, graceful close (unread, all read) after a new attempt | 494 at 63 (later sizes: the last attempts are refused, so no attempt is current while the queue drains) | 14,038 / 11,805 / 13,485 |
+| production (slots, markers) | 0 of 60 | 0 at 63, 64, 65, 128, 200; refused exactly *K* − 63; genuine close and reset end by their own cause | **0 / 0** / 177 (the `D_ANY` control: markers overtaking their slot's messages are detected); 18,068–18,832 attempts refused during stalls; unhealthy ends 0 / 0 / 69 of 160 |
+| 64 slots in strict rotation (first version) | 0 of 60 (needs ≥ 64 attempts) | 0 at 63; **8, 12, 20, 24** at 64, 65, 128, 200 | 461 / 468 / 401 |
+| handle alone (before D-171) | 16: with a reused handle, stale graceful and reset `FD_CLOSE`, stale `FD_READ`, stale `FD_CONNECT` (success, failure), stale lookup, graceful close (unread, all read) after a new attempt | 494–500 at 63 (later sizes: the last attempts are refused, so no attempt is current while the queue drains) | 14,081 / 11,805 / 13,485 |
 | message number alone | 4: unrelated handles | n/a | n/a |
-| same slot again at once | 16 (as the handle alone) | n/a | 36,227 / 35,947 / 37,285 |
+| same slot again at once | 20 (as the handle alone, and the uncancelled-lookup buffer case) | n/a | 36,081 / 35,947 / 37,285 |
 | `FD_CLOSE` dropped | 12: genuine close after all data read, reset, EOF bound | n/a | n/a |
 | repeated `FD_CONNECT` handled | 4 | n/a | n/a |
 | repeated `FD_CLOSE` extends the bound | 4 | n/a | n/a |
+| lookup cancellation result ignored (b78c7ee) | 8: an uncancelled lookup completing while a new lookup's result waits (the shared buffer overwritten), and after 64 further attempts with the same task handle | n/a | n/a |
 
 Each wraparound run queues the first connection's `FD_CLOSE` and reset, then begins *K* further attempts without
 dispatching anything; each is connected (or its lookup completed) and leaves one more stale message (`FD_CLOSE`,
@@ -353,12 +357,9 @@ and stalls of 40–100 attempts, handles always reused on odd seeds (the Windows
 one attempt in four through a lookup; the slots wrap many times per run. A stall longer than the free slots refuses
 the rest of its attempts under the production rule (an artificial sequence, like the wraparound). Stale `FD_READ`s now count as failures when
 acted on (the earlier table counted only closes). Graceful close with data unread (1.1 early `FD_CLOSE`) and after all
-data were read, reset and connection failure all end the connection by their own cause. The E1 receive counters are
-identical to the accepted D-165 figures (S10: `FD_READ` 360,480 and 649,813; timer slices 353 and 23,741). Model limit
-found: in E1 runs (not lifecycle runs) the re-enable growth fills the model's queue on S10 and extra posts are lost,
-as before D8.2 but silently then: 546,480 `FD_READ` or input posts and one peer reset in one run, which still ended
-without a stall or wrong data; the count is now printed, and changing the E1 model is left to a later stage.
-11,482 checks, 0 failures, under ASan/UBSan; peak RSS about 420 MB.
+data were read, reset and connection failure all end the connection by their own cause. The E1 receive counters of
+the first D8.2 report matched the accepted D-165 figures only because both came from the same lossy model; §5.7 has
+the corrected figures. 12,524 checks, 0 failures, under ASan/UBSan; peak RSS 423 MB, 127 s.
 
 ### 5.4 P233 [hw, 1024x768x8]
 
@@ -400,8 +401,81 @@ destroyed. The final executable posts no markers during shutdown (nothing follow
   measured. A stale `FD_READ`, `FD_WRITE` or `FD_CONNECT` was not produced physically (model only); neither was a stale
   lookup message.
 - The host model shows the client correct under the documented rules; that Windows follows them in other sequences is
-  not shown by it. The retirement marker's two premises (nothing posted after cancellation; posting order within a
+  not shown by it. Lookup and socket cancellation failures are model-only (§5.6).
+- Whether a physical workload drives rule A into the overload regime of §5.7 (for example a long download to a slow
+  client on a fast network) is not measured. The retirement marker's two premises (nothing posted after cancellation; posting order within a
   message number) are documented and consistent with the P233 runs, not proven for every Winsock stack.
+
+### 5.6 Final edge-case checks (review of the retirement marker)
+
+| Check | Finding | Evidence |
+|---|---|---|
+| `PostMessage` fails during normal operation | the slot counts the markers it posted; one that never returns keeps the slot waiting for the session (logged). Refusal follows only if all 64 are lost | [code]; host unit checks: 300 later attempts never take the slot |
+| one of two markers fails | the slot waits for both numbers' markers; one returning leaves it waiting | host unit check |
+| marker values | `INVALID_SOCKET` is never a socket (2.6.1); 0 is never a task handle (`WSACancelAsyncRequest` notes). Only the client posts in its range (`WM_APP`+0x100 to +0x17F; its other private messages are `WM_APP`+1 to +6) | [spec, code]; a broadcast by hostile local software is outside the trusted-machine model |
+| slot exhaustion | `pt_open` runs only from `ensure_connected` with the connection idle and retires the previous attempt first, so no connection exists to damage; the attempt reports "Cannot connect", logs the refusal and counts it in `netstats`. A refusal changes no slot; the slot whose marker returns first is the one reused | [code]; host unit checks |
+| shutdown bypass | `net_down` is set only in `net_shutdown`, called once after the message loop has ended; ordinary reconnects never set it | [code] |
+| socket cancellation | silent once `WSAAsyncSelect(s, hWnd, 0, 0)` or `closesocket` succeeds (4.3.7). **Defect corrected:** if both failed, a marker was still posted; now none is and the slot stays out of use | [spec, code]; host unit check; P233: both calls succeed on every close |
+| lookup cancellation | 0, `WSAEALREADY`, `WSAEINVAL`: nothing more can be posted (completed and queued or dispatched, or no operation with that handle). **Defect corrected:** after `WSAENETDOWN` (or `WSAEINPROGRESS`, unreachable: the client makes no blocking call) the lookup may still complete, and the marker was posted anyway: its late completion could be taken by a later attempt with a reused task handle, or overwrite the shared result buffer while a newer lookup's result waits (a connection to the old name's address). Now the lookup becomes the slot's orphan: no marker, its own completion retires the number, no new lookup starts meanwhile | [spec, code]; host: scenarios "uncancelled lookup ... while a new lookup's result waits" and "... after 64 further attempts" pass for production, fail for the b78c7ee rule (8 of 60); unit checks |
+| result buffer lifetime | `hostent_buf` is static for the process; Winsock copies the result before posting, so the buffer of the current lookup is read only in its own completion handler; with a cancelled or completed lookup nothing else writes it | [spec, code] |
+| lookup handle reuse | a new lookup with the same task handle in another slot differs by number; in the same slot, only after the barrier | host scenarios (stale lookup, orphan after 64 attempts) |
+| socket close and lookup | independent: each source is judged on its own cancellation result | [code] |
+
+P233 [hw], final executable `2f563c6f1de82358`, server named `lookup.invalid` (never resolves) in
+`20261213-185548-6a58a1be`: 6 lookups completed with `WSAHOST_NOT_FOUND` (11001), 6 pending lookups cancelled with
+result 0 and no message from any of them in the following 2 s, no slot left waiting, none refused, RESULT ok, heap and
+GDI 0. Socket pilot `20261213-185631-3f313ea3` (2 reuse cycles): no cancellation failure, no slot waiting, RESULT ok.
+The cancellation failures themselves are host-model evidence only.
+
+### 5.7 Transport-model integrity and E1 revalidation (D-173)
+
+**Finding [model].** The E1 model's 8,192-entry queue silently dropped posts when full. Affected: stream S10 only,
+rule A, one-byte schedule, seeds 2001 and 2003, 7 of 196 runs; 546,480 `FD_READ` or input posts and one peer reset.
+With an unbounded queue those runs reach 92,421 queued messages. Cause: each `recv` that finds data re-enables
+`FD_READ` and posts (documented; several reads per message may produce several messages); the one-byte schedule
+delivered a segment every 0–200 µs, faster than the model client's `recv` cycle, so every read found new data and
+each slice posted many messages while consuming one. A second schedule defect compressed slower one-byte schedules
+the same way: the race injection pulled the next arrival forward from any distance. Input scheduling did not
+contribute (input rates 0 and 15 % give the same high-water), nor did spurious duplicates. Liveness, termination and
+output were not affected (0 stalls, wrong outputs and premature closes with and without the loss); the receive-loop
+comparison was.
+
+**Correction.** Queue bounded by the documented `PostMessage` limit (10,000) with a failure, never a drop, on
+overflow; posted messages retrieved before input; race injection limited to arrivals within the `recv`; one-byte
+segments 0–3 ms apart (the physical E1 fragment pace); the fast pace kept as a named overload experiment on streams
+under 10,000 bytes; queue, posting and input-wait counters added. The deliberate "one `FD_READ` lost" injection is
+counted separately (111 and 117 losses in 200 runs each).
+
+**Revised E1 comparison [model], 196 schedules per stream and rule** (A = production `confirm`, B = `short`):
+
+| S10 (205 KB) | A recorded (lossy) | A without loss, old schedules | A corrected | B recorded | B corrected |
+|---|---:|---:|---:|---:|---:|
+| `recv` / would block | 937,926 / 32,052 | 1,018,715 / 112,855 | 3,964,612 / 1,978,371 | 654,924 / 5,262 | 2,002,338 / 23,775 |
+| `FD_READ` dispatched | 360,480 | 905,996 | 1,986,433 | 649,813 | 1,978,773 |
+| timer slices / `FD_WRITE` | 353 / 9,712 | 353 / 9,712 | 24,078 / 21,606 | 23,741 / 9,370 | 10,906 / 21,528 |
+| queue high-water | 8,192 (full) | 92,421 | 63 | not recorded | 49 |
+| posted / dropped | not recorded / 546,481 | – / 0 | 2,203,070 / 0 | – / 0 | 2,195,298 / 0 |
+| input wait mean / max | not measured | – | 21 µs / 70 ms | – | 14 µs / 43 ms |
+| stalls, wrong, premature; graceful ends by read | 0, 0, 0; 146 | 0, 0, 0; 146 | 0, 0, 0; 147 | 0, 0, 0; 143 | 0, 0, 0; 143 |
+
+The corrected totals are larger because the one-byte schedule is now paced, so each byte is one read (and under A one
+confirmatory read). Small streams (S01, S02, S06, S11), corrected: 0 stalls, wrong outputs and premature closes for
+both rules, high-water ≤ 8, `FD_READ` messages within 1 % between A and B, A about twice B's `recv` calls (the
+would-block confirmation), mean input wait ≤ 12 µs. Negative controls: re-enable only after a failed read, A 0 stalls,
+B 116 of 200 (recorded 111); one `FD_READ` lost, A 46, B 70 of 200 (recorded 33, 65).
+
+**Overload experiment [model]** (one byte every 0–200 µs, 12 runs per stream and rule): A's queue reaches 378 (S01),
+3,842 (S02), 2,233 (S06), 1,283 (S11) messages and input waits up to 1.21 s of model time; B stays at ≤ 3 messages
+and ≤ 60 µs. Both decode every stream exactly, without stalls. On S10 the same pace needs about 92,000 queued messages,
+more than a Windows queue holds, so it is not run.
+
+**Effect on accepted conclusions.** Superseded: D7-INVESTIGATION's model statement that B raises `FD_READ` messages
+(360,480 → 649,813) and timer slices (353 → 23,741); corrected, `FD_READ` messages are equal within 0.4 % and A has
+more timer slices on every stream. The corrected model now agrees with the P233 measurement (92 `FD_READ` slices per
+259 KB load for both rules). Retained: D-165's decision basis (physical measurements; A's tolerance of a stack that
+re-enables only after a failure). New, for review: under overload, A accumulates notifications and delays input
+while B does not. No physical workload has shown that regime; E1 variant A remains the production default and nothing
+in production changed.
 
 ## 6. D8.7 human exploratory validation (added 2026-12-13, D-172; not begun)
 
