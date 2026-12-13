@@ -11,13 +11,14 @@ import isa486  # noqa: E402
 RET = b"\xc3"
 
 
-def run(code, extra_ranges=None, regions=None):
+def run(code, extra_ranges=None, regions=None, relocs=None, base=0):
     with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
         f.write(code)
         path = f.name
     try:
-        ranges = extra_ranges or [(0, len(code))]
-        return isa486.check(path, ranges, lambda a, n: code[a:a + n], binary=True, regions=regions)
+        ranges = extra_ranges or [(base, base + len(code))]
+        return isa486.check(path, ranges, lambda a, n: code[max(a - base, 0):a - base + n] if a >= base else b"",
+                            binary=True, regions=regions, relocs=relocs, vma=base)
     finally:
         os.unlink(path)
 
@@ -224,6 +225,93 @@ class DataInCode(unittest.TestCase):
         r = run(code)
         self.assertEqual([d for d in r["data"] if d[2] == "jump table"], [])
         self.assertTrue(r["problems"])
+
+
+# The bytes 0x464541-0x464590 of an experimental client build (D7 E2): the end of mc_guard_allow_
+# (inc; jmp rel32), the five-entry jump table of the next function placed BEFORE it at 0x46454c,
+# and mc_state_name_ (cmp eax,4; ja; jmp [eax*4+0x46454c]; five "mov eax, string; ret" cases and the
+# default). In a linear sweep the table's last entry swallows "83 f8" and "ff 24 85 4c" becomes the
+# immediate of "and eax", so the first decoding never shows the indexing jump; the table's first
+# dword decodes as "ins" (0x6c). The relocation sites are those of the build: the five entries, the
+# jump's disp32 and the six string immediates.
+STATE_NAME_BASE = 0x464541
+STATE_NAME = bytes.fromhex(
+    "ff869c000000e9d9fbffff6c45460072454600784546007e4546008445460083f8047725ff24854c454600"
+    "b80c914700c3b813914700c3b81d914700c3b828914700c3b831914700c3b83d914700c3")
+STATE_NAME_TABLE = (0x46454c, 0x464560)
+STATE_NAME_RELOCS = {0x46454c, 0x464550, 0x464554, 0x464558, 0x46455c, 0x464568, 0x46456d,
+                     0x464573, 0x464579, 0x46457f, 0x464585, 0x46458b}
+
+
+class TableBeforeItsJump(unittest.TestCase):
+    def test_first_decoding_misses_the_jump(self):
+        # the defect this guards against: without relocations (the former rule) the table is not
+        # found and its first dword is decoded as "ins"
+        r = run(STATE_NAME, base=STATE_NAME_BASE)
+        self.assertEqual([d for d in r["data"] if "jump" in d[2]], [])
+        self.assertIn((0x46454c, "ins"), [(a, m) for a, m, _ in r["ambiguous"]])
+
+    def test_found_in_the_bytes_and_confirmed(self):
+        r = run(STATE_NAME, base=STATE_NAME_BASE, relocs=STATE_NAME_RELOCS)
+        self.assertIn(STATE_NAME_TABLE + ("jump table",), r["data"])
+        self.assertEqual(r["tables"], {0x46454c: 0x464560})
+        self.assertEqual(r["problems"], [])
+        self.assertEqual(r["ambiguous"], [])
+        # the function after the table is decoded from its first byte
+        self.assertIn((0x464565, "jmp    DWORD PTR [eax*4+0x46454c]"),
+                      [(a, t) for a, _, t in r["lines"]])
+
+    def test_entries_without_relocations_are_not_left_out(self):
+        # the same bytes, but the table's dwords are not relocation sites: nothing is left out,
+        # the "ins" is reported, and so is the relocated indexing site whose table is unconfirmed
+        relocs = STATE_NAME_RELOCS - {0x46454c, 0x464550, 0x464554, 0x464558, 0x46455c}
+        r = run(STATE_NAME, base=STATE_NAME_BASE, relocs=relocs)
+        self.assertEqual(r["tables"], {})
+        self.assertIn((0x46454c, "ins"), [(a, m) for a, m, _ in r["ambiguous"]])
+        self.assertIn((0x464565, "unconfirmed jump table"), [(a, m) for a, _, m, _ in r["problems"]])
+
+    def test_run_stops_at_the_last_relocated_entry(self):
+        # a later instruction placed right after the table ("cpuid; nop" in place of the 3-byte
+        # "cmp eax,4") is still decoded and reported: the code after the table is not a relocation
+        # site, so the run cannot absorb it
+        code = bytearray(STATE_NAME)
+        i = 0x464560 - STATE_NAME_BASE
+        code[i:i + 3] = b"\x0f\xa2\x90"
+        r = run(bytes(code), base=STATE_NAME_BASE, relocs=STATE_NAME_RELOCS)
+        self.assertEqual(r["tables"], {0x46454c: 0x464560})
+        self.assertIn((0x464560, "beyond", "cpuid"), [(a, k, m) for a, k, m, _ in r["problems"]])
+
+    def test_unconfirmable_table_is_decoded_and_reported(self):
+        # with a 2-byte "cpuid" in place of the 3-byte "cmp", the final decoding swallows the
+        # indexing jump again: the table is not confirmed and is decoded as code ("ins" reported).
+        # The linear sweep then also swallows the cpuid itself (the last entry's "00 84 45 46 00"
+        # takes "0f a2" as its displacement), which is why the unconfirmed relocated site must be
+        # a failure of its own: it is what makes this case fail.
+        code = bytearray(STATE_NAME)
+        i = 0x464560 - STATE_NAME_BASE
+        code[i:i + 2] = b"\x0f\xa2"
+        r = run(bytes(code), base=STATE_NAME_BASE, relocs=STATE_NAME_RELOCS)
+        self.assertEqual(r["tables"], {})
+        found = [(a, m) for a, _, m, _ in r["problems"]]
+        self.assertIn((0x464565, "unconfirmed jump table"), found)
+        self.assertNotIn((0x464560, "cpuid"), found)       # hidden by the sweep, as stated
+        self.assertIn((0x46454c, "ins"), [(a, m) for a, m, _ in r["ambiguous"]])
+
+    def test_pattern_inside_an_instruction_does_not_hide_data(self):
+        # "add eax, 0x8524ff00" carries the bytes ff 24 85; the next four bytes (a relocation site
+        # in this test) name 0x20, where four dwords that point into the code and are relocation
+        # sites start, the first decoding as "ins". No decoded instruction indexes 0x20, so the
+        # candidate is not confirmed: the dwords are decoded and checked, and the site is reported.
+        code = bytearray(b"\x05\x00\xff\x24\x85" + (0x20).to_bytes(4, "little") + RET)
+        code += b"\x90" * (0x20 - len(code))
+        code += (0x6c).to_bytes(4, "little") + (0x08).to_bytes(4, "little") * 3
+        code += b"\x90" * (0x70 - len(code)) + RET
+        relocs = {5, 0x20, 0x24, 0x28, 0x2c}
+        r = run(bytes(code), relocs=relocs)
+        self.assertEqual(r["tables"], {})
+        self.assertEqual(r["unconfirmed"], [0x20])
+        self.assertIn((0x20, "ins"), [(a, m) for a, m, _ in r["ambiguous"]])
+        self.assertIn((2, "unconfirmed jump table"), [(a, m) for a, _, m, _ in r["problems"]])
 
 
 class RuntimeLocations(unittest.TestCase):

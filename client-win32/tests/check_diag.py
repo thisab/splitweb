@@ -46,7 +46,10 @@ def main():
                    if mod in check_exe.MMX_MODULES and seg == ".text"]
         regions += [(a, b, "cpuid") for a, b, _, mod, seg in contributions
                     if mod == check_exe.CPUID_MODULE and seg == "_TEXT"]
-    r = isa486.check(path, ranges, check_exe.pe_image(path), regions=regions)
+    relocs = check_exe.base_relocations(path)
+    if relocs is None:
+        print("note: no base relocations: jump tables are found only from the first decoding")
+    r = isa486.check(path, ranges, check_exe.pe_image(path), regions=regions, relocs=relocs)
     n = sum(r["counts"].values())
     if not n:
         ok = False

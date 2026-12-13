@@ -8,7 +8,15 @@ Code and data. The checker decodes only the code ranges it is given (for the cli
 segments of the linker map). Data embedded in code is left out only in two forms whose
 recognition is structural:
 - jump tables: a run of dwords that all point into the code ranges, starting at an address
-  that an instruction uses as the base of a scaled index ("[reg*4+TABLE]");
+  that an instruction uses as the base of a scaled index ("[reg*4+TABLE]"). With the image's
+  base relocations (a PE executable), the indexing jumps are also found in the bytes
+  themselves ("FF 24 SIB disp32" with a relocated disp32 that names code), because a table
+  that precedes its jump can make the first decoding swallow the jump; each dword of the run
+  must then also be a relocation site, so a run cannot extend into the code that follows it
+  (the first dword of an instruction is never a relocation site: it starts with the opcode);
+  and every table must be confirmed by an indexing instruction of the final decoding. A table
+  that is not confirmed is decoded as code; a relocated indexing site whose table is never
+  confirmed is reported;
 - text: a run of at least MIN_TEXT printable ASCII bytes (0x20-0x7E, tab, CR, LF) ended by
   NUL bytes, where execution cannot fall into it: it follows an unconditional transfer (ret,
   jmp) of the first decoding, possibly after padding (0x00, 0x90, 0xCC), the start of a code
@@ -104,11 +112,14 @@ BAD_OPERAND_MMX = re.compile(r"\b(" + _BAD + r")\b", re.I)
 LINE = re.compile(r"^\s*([0-9a-f]+):\t([0-9a-f ]+)\t?(.*)$")
 
 
-def objdump(path, start=None, stop=None, binary=False):
-    """[(address, bytes, text)] of objdump's Intel-syntax disassembly."""
+def objdump(path, start=None, stop=None, binary=False, vma=0):
+    """[(address, bytes, text)] of objdump's Intel-syntax disassembly. vma: the address of the
+    first byte of a raw (binary) file."""
     cmd = ["objdump", "-d", "-M", "intel", "-w"]
     if binary:
         cmd = ["objdump", "-D", "-b", "binary", "-m", "i386", "-M", "intel", "-w"]
+        if vma:
+            cmd.append(f"--adjust-vma={vma:#x}")
     if start is not None:
         cmd.append(f"--start-address={start:#x}")
     if stop is not None:
@@ -164,25 +175,61 @@ def _in(ranges, a):
     return any(s <= a < e for s, e in ranges)
 
 
-def data_regions(image, ranges, lines):
-    """[(start, end, kind)] of jump tables and text inside the code ranges. image(a, n) returns
-    the n bytes at address a (or fewer at the end of a range)."""
-    found = []
-    refs = set()
-    for _, _, text in lines:
-        for m in re.finditer(r"\[[a-z]{2,3}\*4\+0x([0-9a-f]+)\]", text):
-            refs.add(int(m.group(1), 16))
+# SIB bytes of [reg*4+disp32] with no base register (index eax, ecx, edx, ebx, ebp, esi, edi)
+INDEXED_SIB = frozenset((0x85, 0x8D, 0x95, 0x9D, 0xAD, 0xB5, 0xBD))
+TABLE_REF = re.compile(r"\[[a-z]{2,3}\*4\+0x([0-9a-f]+)\]")
+
+
+def table_refs(lines):
+    """Table addresses that decoded instructions use as the base of a scaled index."""
+    return {int(m.group(1), 16) for _, _, text in lines for m in TABLE_REF.finditer(text)}
+
+
+def indexed_jump_sites(image, ranges, relocs):
+    """[(site, table)] of "jmp DWORD PTR [reg*4+disp32]" encodings (FF 24 SIB disp32) in the bytes
+    of the code ranges, whatever any decoding made of them, whose disp32 field is a base
+    relocation site and names a code address. Empty without relocations."""
+    if not relocs:
+        return []
+    out = []
+    for s, e in ranges:
+        data = image(s, e - s)
+        i = data.find(b"\xff\x24")
+        while i != -1:
+            if i + 7 <= len(data) and data[i + 2] in INDEXED_SIB and s + i + 3 in relocs:
+                t = int.from_bytes(data[i + 3:i + 7], "little")
+                if _in(ranges, t):
+                    out.append((s + i, t))
+            i = data.find(b"\xff\x24", i + 1)
+    return out
+
+
+def jump_tables(image, ranges, refs, relocs=None, exclude=()):
+    """{table: end} for each referenced address in code: the run of dwords that point into the
+    code ranges (and, with relocations, are each a relocation site)."""
+    out = {}
     for t in sorted(refs):
-        if not _in(ranges, t):
+        if t in exclude or not _in(ranges, t):
             continue
         end = t
         while True:
             b = image(end, 4)
             if len(b) < 4 or not _in(ranges, int.from_bytes(b, "little")):
                 break
+            if relocs is not None and end not in relocs:
+                break
             end += 4
         if end > t:
-            found.append((t, end, "jump table"))
+            out[t] = end
+    return out
+
+
+def data_regions(image, ranges, lines, relocs=None, exclude=()):
+    """[(start, end, kind)] of jump tables and text inside the code ranges. image(a, n) returns
+    the n bytes at address a (or fewer at the end of a range). relocs: the base relocation
+    sites (or None); exclude: table addresses not to leave out (not confirmed)."""
+    refs = table_refs(lines) | {t for _, t in indexed_jump_sites(image, ranges, relocs)}
+    found = [(t, end, "jump table") for t, end in jump_tables(image, ranges, refs, relocs, exclude).items()]
     # text: only where execution cannot fall into it: right after an unconditional transfer
     # (ret, jmp, ...) of the first decoding, after padding (0x00, 0x90, 0xCC) following one,
     # at the start of a code range, or after another data region
@@ -226,16 +273,7 @@ def data_regions(image, ranges, lines):
     return merged
 
 
-def check(path, ranges, image, binary=False, regions=None):
-    """Decodes the code ranges, leaves out the data regions and classifies every instruction.
-    regions: [(start, end, "mmx" | "cpuid")], dispatched regions (see above).
-    Returns {"counts": {mnemonic: n}, "problems": [(address, kind, mnemonic, text)],
-    "ambiguous": [(address, mnemonic, bytes)], "data": [(start, end, kind)],
-    "lines": [(address, bytes, text)] of the final decoding}."""
-    first = []
-    for s, e in ranges:
-        first += objdump(path, s, e, binary)
-    data = data_regions(image, ranges, first)
+def _pieces(ranges, data):
     pieces = []
     for s, e in ranges:
         cur = s
@@ -247,19 +285,50 @@ def check(path, ranges, image, binary=False, regions=None):
             cur = max(cur, b)
         if cur < e:
             pieces.append((cur, e))
-    counts, problems, ambiguous, decoded = {}, [], [], []
-    for s, e in pieces:
-        for addr, raw, text in objdump(path, s, e, binary):
-            decoded.append((addr, raw, text))
-            kind, mn = classify(text, region_of(regions, addr))
-            if kind == "ok":
-                counts[mn] = counts.get(mn, 0) + 1
-                if mn in UNUSUAL:
-                    ambiguous.append((addr, mn, raw))
-            else:
-                problems.append((addr, kind, mn, text))
+    return pieces
+
+
+def check(path, ranges, image, binary=False, regions=None, relocs=None, vma=0):
+    """Decodes the code ranges, leaves out the data regions and classifies every instruction.
+    regions: [(start, end, "mmx" | "cpuid")], dispatched regions (see above). relocs: the set of
+    base relocation sites of a PE image, or None (raw code: no byte-level table discovery).
+    Returns {"counts": {mnemonic: n}, "problems": [(address, kind, mnemonic, text)],
+    "ambiguous": [(address, mnemonic, bytes)], "data": [(start, end, kind)],
+    "lines": [(address, bytes, text)] of the final decoding, "tables": {table: end} confirmed,
+    "unconfirmed": [table], "sites": [(site, table)] found in the bytes}."""
+    first = []
+    for s, e in ranges:
+        first += objdump(path, s, e, binary, vma)
+    sites = indexed_jump_sites(image, ranges, relocs)
+    exclude = set()
+    for _ in range(8):
+        data = data_regions(image, ranges, first, relocs, exclude)
+        tables = jump_tables(image, ranges, table_refs(first) | {t for _, t in sites}, relocs, exclude)
+        decoded = []
+        for s, e in _pieces(ranges, data):
+            decoded += objdump(path, s, e, binary, vma)
+        unconfirmed = set(tables) - table_refs(decoded)
+        if not unconfirmed:
+            break
+        exclude |= unconfirmed      # decoded as code in the next round
+    else:
+        raise RuntimeError("jump table confirmation did not settle")
+    counts, problems, ambiguous = {}, [], []
+    confirmed = {t: e for t, e in tables.items() if t not in exclude}
+    for site, t in sites:
+        if t not in confirmed:
+            problems.append((site, "unknown", "unconfirmed jump table",
+                             f"relocated indexed jump to {t:#x}: no decoded instruction indexes it"))
+    for addr, raw, text in decoded:
+        kind, mn = classify(text, region_of(regions, addr))
+        if kind == "ok":
+            counts[mn] = counts.get(mn, 0) + 1
+            if mn in UNUSUAL:
+                ambiguous.append((addr, mn, raw))
+        else:
+            problems.append((addr, kind, mn, text))
     return {"counts": counts, "problems": problems, "ambiguous": ambiguous, "data": data,
-            "lines": decoded}
+            "lines": decoded, "tables": confirmed, "unconfirmed": sorted(exclude), "sites": sites}
 
 
 def emms_problems(lines, starts):

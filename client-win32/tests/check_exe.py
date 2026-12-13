@@ -183,6 +183,41 @@ def pe_image(path):
     return image
 
 
+def base_relocations(path):
+    """The set of virtual addresses of the IMAGE_REL_BASED_HIGHLOW base relocations, read from
+    the relocation directory (whose section may have a virtual size of 0 in OpenWatcom
+    output: read through the file), or None when the image has none."""
+    data = open(path, "rb").read()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    base = struct.unpack_from("<I", data, pe + 24 + 28)[0]
+    rva, size = struct.unpack_from("<II", data, pe + 24 + 96 + 5 * 8)
+    if not rva or not size:
+        return None
+    nsec = struct.unpack_from("<H", data, pe + 6)[0]
+    optsize = struct.unpack_from("<H", data, pe + 20)[0]
+    blob = None
+    for i in range(nsec):
+        o = pe + 24 + optsize + 40 * i
+        vsize, va, raw_size, raw = struct.unpack_from("<IIII", data, o + 8)
+        if va <= rva < va + max(vsize, raw_size):
+            blob = data[raw + rva - va:raw + rva - va + size]
+    if blob is None or len(blob) < size:
+        raise SystemExit("FAIL: the relocation directory is outside the file's sections")
+    out, i = set(), 0
+    while i + 8 <= size:
+        page, block = struct.unpack_from("<II", blob, i)
+        if block < 8 or i + block > size:
+            raise SystemExit(f"FAIL: malformed relocation block at {i:#x}")
+        for k in range((block - 8) // 2):
+            e = struct.unpack_from("<H", blob, i + 8 + 2 * k)[0]
+            if e >> 12 == 3:            # IMAGE_REL_BASED_HIGHLOW
+                out.add(base + page + (e & 0xFFF))
+            elif e >> 12 != 0:          # 0: padding
+                raise SystemExit(f"FAIL: relocation type {e >> 12} not expected in a Win32 image")
+        i += block
+    return out
+
+
 def imports(path):
     data = open(path, "rb").read()
     pe = struct.unpack_from("<I", data, 0x3C)[0]
@@ -291,7 +326,12 @@ def main():
                        if mod in MMX_MODULES and seg == ".text"]
             regions += [(a, b, "cpuid") for a, b, _, mod, seg in contributions
                         if mod == CPUID_MODULE and seg == "_TEXT"]
-        r = isa486.check(path, ranges, pe_image(path), regions=regions)
+        relocs = base_relocations(path)
+        if relocs is None:
+            # the byte-level jump-table discovery needs them: an image without relocations is
+            # not checked with the weaker rule
+            raise SystemExit("FAIL: the executable has no base relocations")
+        r = isa486.check(path, ranges, pe_image(path), regions=regions, relocs=relocs)
         n = sum(r["counts"].values())
         if n == 0:
             raise SystemExit("FAIL: the map selected no instructions in this executable")
@@ -301,6 +341,9 @@ def main():
               f"({sum(e - s for s, e in ranges)} bytes); left out: {len(tables)} jump tables "
               f"({sum(b - a for a, b, _ in tables)} bytes), {len(texts)} text runs "
               f"({sum(b - a for a, b, _ in texts)} bytes)")
+        print(f"jump tables: {len(r['tables'])} confirmed by a decoded indexing jump "
+              f"({len(r['sites'])} relocated indexing sites found in the bytes, "
+              f"{len(relocs)} base relocations); {len(r['unconfirmed'])} candidates not confirmed, decoded as code")
         if r["problems"]:
             ok = False
             print(f"FAIL: {len(r['problems'])} instructions outside the 486/387 allow-list:")
