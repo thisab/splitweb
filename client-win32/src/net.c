@@ -20,6 +20,7 @@
 /* netid.c uses the Windows Sockets 1.1 event bits without winsock.h */
 typedef char netid_fd_bits_agree[(FD_READ == NETID_FD_READ && FD_WRITE == NETID_FD_WRITE
                                   && FD_CONNECT == NETID_FD_CONNECT && FD_CLOSE == NETID_FD_CLOSE) ? 1 : -1];
+typedef char netid_errors_agree[(WSAEINVAL == NETID_WSAEINVAL && WSAEALREADY == NETID_WSAEALREADY) ? 1 : -1];
 
 /* Winsock 1.1 is loaded at run time, in network mode only: local fixture
  * mode keeps working on a Windows 95 installation without TCP/IP, where
@@ -115,12 +116,17 @@ static int net_down;         /* net_shutdown: after the message loop, the frame 
    the next socket: pt_event tells them apart by their message number. */
 static void pt_drop_socket(void)
 {
+    int silent = 1;
     if (sock != INVALID_SOCKET) {
-        WSAAsyncSelect(sock, G.frame, 0, 0);
-        closesocket(sock);
+        /* either call stops posting (4.3.7); if both fail, nothing shows it stopped */
+        int a = WSAAsyncSelect(sock, G.frame, 0, 0), c = closesocket(sock);
+        silent = a == 0 || c == 0;
+        if (!silent)
+            log_line("network: notification of socket 0x%lx could not be cancelled (Winsock error %d)",
+                     (unsigned long)sock, WSAGetLastError());
         sock = INVALID_SOCKET;
     }
-    netid_drop_socket(&nid);
+    netid_drop_socket(&nid, silent);
 }
 
 /* Ends the attempt: notification cancelled first, then a retirement marker
@@ -128,14 +134,24 @@ static void pt_drop_socket(void)
    dispatches nothing, so this never re-enters the window procedure. */
 static void pt_close(void)
 {
-    unsigned slot = netid_slot(&nid), marks;
+    unsigned slot = netid_slot(&nid), marks, loud;
     if (lookup) {
-        WSACancelAsyncRequest(lookup);  /* its message may still be queued (WSAEALREADY) */
+        /* cancelled, or already completed with its message queued or dispatched; any other failure
+           leaves it free to complete later (an independent operation: closing sockets does not end it) */
+        int rc = WSACancelAsyncRequest(lookup), err = rc ? WSAGetLastError() : 0;
+        log_line("network: name lookup of slot %u %s (Winsock error %d)", slot,
+                 rc == 0 ? "cancelled" : netid_lookup_silent(rc, err) ? "already completed" : "could not be cancelled",
+                 err);
+        netid_cancel_lookup(&nid, netid_lookup_silent(rc, err));
         lookup = 0;
-        netid_set_lookup(&nid, 0);
     }
     pt_drop_socket();
-    marks = netid_retire(&nid);
+    marks = netid_retire(&nid, &loud);
+    if (loud & NETID_MARK_SOCKET)
+        log_line("network: slot %u stays unused: its socket's notification may still be posted", slot);
+    if (loud & NETID_MARK_LOOKUP)
+        log_line("network: slot %u waits for the uncancelled lookup's own result; no name lookup starts until "
+                 "then (an IP address still works)", slot);
     if (net_down)
         return;             /* the window is gone and no attempt follows */
     if ((marks & NETID_MARK_SOCKET)
@@ -196,6 +212,9 @@ static int pt_open(const char *host, unsigned short port)
     if (a != INADDR_NONE) {
         if (pt_connect(a))
             return 1;
+    } else if (!netid_lookup_allowed(&nid)) {
+        /* an uncancelled lookup may still write the shared result buffer */
+        log_line("network: an earlier name lookup is still in progress; lookup of the server's name refused");
     } else {
         lookup = WSAAsyncGetHostByName(G.frame, WM_APP_LOOKUP0 + netid_slot(&nid), host, hostent_buf,
                                        sizeof(hostent_buf));
@@ -274,6 +293,10 @@ static void pt_event(UINT msg, WPARAM w, LPARAM l)
         slot = msg - WM_APP_LOOKUP0;
         if ((unsigned long)w == NETID_LOOKUP_MARKER) {
             netid_marker(&nid, slot);   /* every earlier message of this number is behind us */
+            return;
+        }
+        if (netid_orphan_msg(&nid, slot, (unsigned long)(HANDLE)w)) {
+            log_line("network: the uncancelled name lookup of slot %u completed; lookups allowed again", slot);
             return;
         }
         if (!netid_lookup_msg(&nid, slot, (unsigned long)(HANDLE)w)) {

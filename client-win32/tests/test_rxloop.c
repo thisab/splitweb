@@ -171,11 +171,12 @@ static const char *const dmode_name[D_N] = { "posting order", "any order across 
 enum { ST_IDLE, ST_CONNECTING, ST_OPEN };
 /* which rule tells the current connection's messages apart: the production rule (netid.c) and,
    as negative controls, rules known to be wrong */
-enum { R_PROD, R_LEGACY, R_SLOTONLY, R_NOGEN, R_ROTATE, R_NOCLOSE, R_NOCONNGUARD, R_NOEOFGUARD, R_N };
+enum { R_PROD, R_LEGACY, R_SLOTONLY, R_NOGEN, R_ROTATE, R_NOCLOSE, R_NOCONNGUARD, R_NOEOFGUARD, R_CANCELOK, R_N };
 static const char *const rule_name[R_N] = {
     "production (slot, handle, retirement barrier)", "handle alone (before D-171)", "message number alone",
     "same slot again at once", "64 slots in turn, no barrier (e326467)", "FD_CLOSE dropped",
-    "repeated FD_CONNECT handled", "repeated FD_CLOSE extends the EOF bound"
+    "repeated FD_CONNECT handled", "repeated FD_CLOSE extends the EOF bound",
+    "lookup cancellation result ignored (b78c7ee)"
 };
 #define EOF_US 5000000L                 /* net.c EOF_MS */
 #define TICK_US 250000L                 /* TIMER_NET */
@@ -206,6 +207,13 @@ typedef struct {
     long t_lookup, connect_us;          /* the pending name lookup completes then; the connection after it */
     unsigned long task, next_task;      /* its task handle */
     int task_reuse;                     /* every lookup gets task handle 1 again */
+    int cancel_fails;                   /* WSACancelAsyncRequest fails (WSAENETDOWN): the lookup goes on */
+    long t_orphan;                      /* such a lookup completes then (NOTIME: none) */
+    int orphan_hold;                    /* scenario control: not before it is released */
+    unsigned orphan_slot;
+    unsigned long orphan_task, orphan_owner;
+    unsigned long buf_owner;            /* the attempt whose lookup last wrote the shared result buffer */
+    unsigned long lookups_refused;      /* lookups not started while an orphan may write the buffer */
     unsigned long att, next_att;        /* the current attempt (owner of what its socket posts) */
     /* model options */
     int edge_only;                      /* negative control: recv re-enables only when it fails */
@@ -312,6 +320,12 @@ static void deliver_due(sim *m)
     if (m->t_lookup != NOTIME && m->now >= m->t_lookup) {
         m->t_lookup = NOTIME;
         post_full(m, M_LOOKUP, netid_slot(&m->id), m->task, m->att);
+        m->buf_owner = m->att;          /* the result is copied, then the message posted */
+    }
+    if (m->t_orphan != NOTIME && !m->orphan_hold && m->now >= m->t_orphan) {
+        m->t_orphan = NOTIME;
+        post_full(m, M_LOOKUP, m->orphan_slot, m->orphan_task, m->orphan_owner);
+        m->buf_owner = m->orphan_owner;
     }
     if (m->t_connect != NOTIME && m->now >= m->t_connect) {
         m->t_connect = NOTIME;
@@ -495,12 +509,14 @@ static void dispatch(sim *m, int type, unsigned slot, unsigned long h, unsigned 
         return;
     }
     if (type == M_LOOKUP) {
+        if (netid_orphan_msg(&m->id, slot, h))
+            return;                     /* the uncancelled lookup's own result: its number retired */
         if (!accepts_lookup(m, slot, h)) {
             m->stale++;
             return;
         }
-        if (owner != m->att)
-            m->foreign++;               /* another attempt's lookup result taken for this one's */
+        if (owner != m->att || m->buf_owner != m->att)
+            m->foreign++;               /* another attempt's lookup result (message or buffer) taken */
         netid_set_lookup(&m->id, 0);
         netid_set_socket(&m->id, m->h, 1);      /* pt_connect with the address found */
         m->t_connect = m->now + m->connect_us;
@@ -627,6 +643,8 @@ static long run_loop(sim *m)
             next = m->t_connect;
         if (m->t_extra != NOTIME && (next == NOTIME || m->t_extra < next))
             next = m->t_extra;
+        if (m->t_orphan != NOTIME && !m->orphan_hold && (next == NOTIME || m->t_orphan < next))
+            next = m->t_orphan;
         if (m->t_lookup != NOTIME && (next == NOTIME || m->t_lookup < next))
             next = m->t_lookup;
         if (m->peer_eof && m->state != ST_IDLE && (next == NOTIME || m->t_eof + EOF_US + 1 < next))
@@ -714,7 +732,7 @@ static void one(const unsigned char *d, unsigned long n, const ref *r, unsigned 
     netid_set_socket(&m->id, m->h, 1);
     m->state = ST_OPEN;
     m->sock_connected = 1;
-    m->t_connect = m->t_extra = m->t_lookup = NOTIME;
+    m->t_connect = m->t_extra = m->t_lookup = m->t_orphan = NOTIME;
     m->timer = NOTIME;
     m->race_pct = (int)(seed % 3) * 25;
     m->short_pct = (int)(seed % 4) * 20;
@@ -797,7 +815,7 @@ static sim *lc_start(const unsigned char *d, unsigned long n, int rule, int dmod
     netid_set_socket(&m->id, m->h, 1);
     m->state = ST_OPEN;
     m->sock_connected = 1;
-    m->t_connect = m->t_extra = m->t_close = m->t_lookup = NOTIME;
+    m->t_connect = m->t_extra = m->t_close = m->t_lookup = m->t_orphan = NOTIME;
     m->timer = NOTIME;
     m->arr = (arrival *)malloc(sizeof(arrival));
     if (!m->arr || !dec_open(&m->dc)) {
@@ -825,10 +843,24 @@ static void lc_free(sim *m)
    without a barrier free the slot at once instead: 64 in turn (e326467) or the same slot again. */
 static void lc_retire(sim *m)
 {
-    unsigned slot = netid_slot(&m->id), marks;
+    unsigned slot = netid_slot(&m->id), marks, loud;
     if (!m->id.active)
         return;
-    marks = netid_retire(&m->id);
+    if (m->id.lookup) {
+        /* a lookup still running (its result not posted) is cancelled, unless cancel_fails; one
+           already posted is WSAEALREADY: silent. R_CANCELOK takes every result as silent. */
+        int running = m->t_lookup != NOTIME, silent = !running || !m->cancel_fails || m->rule == R_CANCELOK;
+        if (running && m->cancel_fails) {
+            CHECK(m->t_orphan == NOTIME, "model: one uncancelled lookup at a time");
+            m->t_orphan = m->t_lookup;  /* it goes on and completes as it would have */
+            m->orphan_slot = slot;
+            m->orphan_task = m->task;
+            m->orphan_owner = m->att;
+        }
+        netid_cancel_lookup(&m->id, silent);
+    }
+    netid_drop_socket(&m->id, 1);
+    marks = netid_retire(&m->id, &loud);
     m->t_lookup = NOTIME;               /* a cancelled lookup posts nothing (WSACancelAsyncRequest) */
     if (m->rule == R_ROTATE || m->rule == R_NOGEN) {
         m->id.state[slot] = NETID_FREE;
@@ -866,6 +898,15 @@ static int lc_attempt(sim *m, int reuse, long connect_us, int lookup)
     m->ai = m->narr = 0;
     if (!netid_begin(&m->id)) {
         m->refused++;                   /* ensure_connected: "Cannot connect", nothing begun */
+        m->state = ST_IDLE;
+        m->ended = 1;
+        m->close_why = CL_REFUSED;
+        return 0;
+    }
+    if (lookup && !netid_lookup_allowed(&m->id)) {
+        unsigned loud;
+        netid_retire(&m->id, &loud);    /* pt_open: no lookup started, pt_close frees the slot */
+        m->lookups_refused++;
         m->state = ST_IDLE;
         m->ended = 1;
         m->close_why = CL_REFUSED;
@@ -911,7 +952,8 @@ static int lc_healthy(const sim *m, const ref *r)
 
 enum {
     S_STALE_CLOSE, S_STALE_RESET, S_STALE_READ, S_STALE_CONNECT, S_STALE_CONNFAIL, S_UNRELATED,
-    S_DUP_CONNECT, S_DUP_CLOSE, S_GRACEFUL_UNREAD, S_GRACEFUL_LATER, S_RESET, S_CONNFAIL, S_STALE_LOOKUP, S_N
+    S_DUP_CONNECT, S_DUP_CLOSE, S_GRACEFUL_UNREAD, S_GRACEFUL_LATER, S_RESET, S_CONNFAIL, S_STALE_LOOKUP,
+    S_ORPHAN_BUFFER, S_ORPHAN_WRAP, S_N
 };
 static const char *const scen_name[S_N] = {
     "stale FD_CLOSE (graceful), then a new attempt", "stale FD_CLOSE (reset), then a new attempt",
@@ -920,14 +962,17 @@ static const char *const scen_name[S_N] = {
     "repeated FD_CONNECT", "repeated FD_CLOSE while reading cannot finish",
     "graceful close with unread data after a new attempt", "graceful close after all data read",
     "reset of the current connection", "connection failure of the current attempt",
-    "stale lookup result (cancel too late), then a lookup with the same task handle"
+    "stale lookup result (cancel too late), then a lookup with the same task handle",
+    "uncancelled lookup (WSAENETDOWN) completing while a new lookup's result waits",
+    "uncancelled lookup completing after 64 further attempts, same task handle"
 };
 
 /* One scenario under one rule and handle policy: 1 if what must happen happened. */
 static int scenario(int sc, int rule, int reuse, int dmode, const unsigned char *d, unsigned long n, const ref *r)
 {
     sim *m = lc_start(d, n, rule, dmode);
-    int ok = 0;
+    int ok = 0, second, k, hit;
+    unsigned s0;
     long t0;
     if (!m)
         return 0;
@@ -978,6 +1023,49 @@ static int scenario(int sc, int rule, int reuse, int dmode, const unsigned char 
         lc_attempt(m, reuse, 3000, 1);
         run_loop(m);
         ok = lc_healthy(m, r) && m->connects == 1;
+        break;
+    case S_ORPHAN_BUFFER:
+        run_loop(m);
+        m->task_reuse = reuse;
+        lc_attempt(m, reuse, 3000, 1);  /* its lookup still running */
+        m->cancel_fails = 1;
+        second = lc_attempt(m, reuse, 3000, 1);    /* production: refused while the orphan may write */
+        m->cancel_fails = 0;
+        run_loop(m);                    /* both results complete before either is dispatched */
+        if (!second) {
+            lc_attempt(m, reuse, 3000, 1);
+            run_loop(m);
+        }
+        ok = lc_healthy(m, r) && m->connects == 1 && !m->id.has_orphan && m->lookups_refused == (second ? 0UL : 1UL);
+        break;
+    case S_ORPHAN_WRAP:
+        run_loop(m);
+        m->task_reuse = 1;              /* every lookup: task handle 1 */
+        lc_attempt(m, reuse, 3000, 1);
+        s0 = netid_slot(&m->id);
+        m->orphan_hold = 1;             /* its result comes when released below */
+        m->cancel_fails = 1;
+        lc_attempt(m, reuse, 3000, 0);
+        m->cancel_fails = 0;
+        run_loop(m);
+        ok = lc_healthy(m, r);
+        hit = 0;
+        for (k = 2; k < (int)NETID_SLOTS; k++) {   /* 63 direct attempts in all, markers returning */
+            lc_attempt(m, reuse, 3000, 0);
+            run_loop(m);
+            ok = ok && lc_healthy(m, r);
+            hit |= netid_slot(&m->id) == s0;
+        }
+        second = lc_attempt(m, reuse, 3000, 1);    /* the 64th further attempt: a lookup */
+        hit |= second && netid_slot(&m->id) == s0;
+        m->orphan_hold = 0;
+        m->t_orphan = m->now;           /* the uncancelled lookup completes now */
+        run_loop(m);
+        if (!second) {
+            lc_attempt(m, reuse, 3000, 1);
+            run_loop(m);
+        }
+        ok = ok && lc_healthy(m, r) && !hit && !m->id.has_orphan && m->lookups_refused == 1;
         break;
     case S_UNRELATED:
         run_loop(m);
@@ -1285,6 +1373,118 @@ static unsigned char *slurp(const char *path, unsigned long *n)
     return b;
 }
 
+/* netid.c's edge cases on their own: marker posting failures, slot exhaustion, marker values,
+   cancellation results and the uncancelled lookup (D-171) */
+static void netid_units(void)
+{
+    netid c;
+    unsigned post, loud, s0, i, k, waiting;
+    int hit, rc_ok;
+    static const int silent_err[] = { 10037, 10022 };           /* WSAEALREADY, WSAEINVAL */
+    static const int loud_err[] = { 10050, 10036, 10093, 0 };    /* WSAENETDOWN, WSAEINPROGRESS, WSANOTINITIALISED */
+    CHECK(netid_lookup_silent(0, 0), "netid: a cancelled lookup posts nothing more");
+    for (i = 0; i < 2; i++)
+        CHECK(netid_lookup_silent(-1, silent_err[i]), "netid: WSAEALREADY and WSAEINVAL: nothing in progress");
+    for (i = 0; i < 4; i++)
+        CHECK(!netid_lookup_silent(-1, loud_err[i]), "netid: any other cancellation failure: it may still complete");
+    CHECK(NETID_SOCKET_MARKER == 0xFFFFFFFFUL && NETID_LOOKUP_MARKER == 0UL,
+          "netid: markers are INVALID_SOCKET and the never-valid task handle 0");
+
+    /* partial and total marker loss: the slot never comes back */
+    for (k = 0; k <= 1; k++) {
+        netid_init(&c);
+        netid_begin(&c);
+        s0 = netid_slot(&c);
+        netid_set_lookup(&c, 7);
+        netid_set_lookup(&c, 0);        /* its result handled; then its socket */
+        netid_set_socket(&c, 0x28, 1);
+        netid_drop_socket(&c, 1);
+        post = netid_retire(&c, &loud);
+        CHECK(post == (NETID_MARK_SOCKET | NETID_MARK_LOOKUP) && loud == 0, "netid: one marker per number registered");
+        if (k)
+            netid_marker(&c, s0);       /* one of the two posted, one lost */
+        for (i = 0, hit = 0; i < 300; i++) {
+            netid_begin(&c);
+            hit |= netid_slot(&c) == s0;
+            netid_set_socket(&c, 0x28, 1);
+            netid_drop_socket(&c, 1);
+            post = netid_retire(&c, &loud);
+            if (post & NETID_MARK_SOCKET)
+                netid_marker(&c, netid_slot(&c));
+        }
+        CHECK(!hit && c.refused == 0, k ? "netid: a slot with one of its two markers lost is never reused"
+                                         : "netid: a slot with every marker lost is never reused");
+    }
+
+    /* a socket whose notification could not be cancelled: no marker, the slot never comes back */
+    netid_init(&c);
+    netid_begin(&c);
+    s0 = netid_slot(&c);
+    netid_set_socket(&c, 0x28, 1);
+    netid_drop_socket(&c, 0);
+    post = netid_retire(&c, &loud);
+    CHECK(post == 0 && loud == NETID_MARK_SOCKET, "netid: no marker for a socket that may still post");
+    for (i = 0, hit = 0; i < 300; i++) {
+        netid_begin(&c);
+        hit |= netid_slot(&c) == s0;
+        netid_set_socket(&c, 0x28, 1);
+        netid_drop_socket(&c, 1);
+        post = netid_retire(&c, &loud);
+        netid_marker(&c, netid_slot(&c));
+    }
+    CHECK(!hit, "netid: a socket not known silent keeps its slot out of use");
+
+    /* exhaustion: refused, nothing changed; one marker back frees exactly that slot */
+    netid_init(&c);
+    for (i = 0; i < NETID_SLOTS; i++) {
+        CHECK(netid_begin(&c), "netid: 64 attempts take 64 slots");
+        netid_set_socket(&c, 0x28, 1);
+        netid_drop_socket(&c, 1);
+        netid_retire(&c, &loud);
+    }
+    CHECK(!netid_begin(&c) && c.refused == 1 && !c.active, "netid: with every slot waiting, the attempt is refused");
+    for (i = 0, waiting = 0; i < NETID_SLOTS; i++)
+        waiting += c.state[i] == 1;
+    CHECK(waiting == NETID_SLOTS, "netid: a refusal changes no slot");
+    netid_marker(&c, 17);
+    CHECK(netid_begin(&c) && netid_slot(&c) == 17, "netid: the slot whose marker came back is the one reused");
+    netid_marker(&c, 17);               /* a marker on the active slot is not ours: ignored */
+    netid_marker(&c, 40);
+    netid_marker(&c, 40);               /* the free slot does not wrap below free */
+    CHECK(c.state[17] == NETID_ACTIVE && c.state[40] == NETID_FREE, "netid: markers count only on waiting slots");
+
+    /* the uncancelled lookup */
+    netid_init(&c);
+    netid_begin(&c);
+    s0 = netid_slot(&c);
+    netid_set_lookup(&c, 5);
+    rc_ok = netid_lookup_silent(-1, 10050);
+    netid_cancel_lookup(&c, rc_ok);
+    netid_drop_socket(&c, 1);
+    post = netid_retire(&c, &loud);
+    CHECK(post == 0 && loud == NETID_MARK_LOOKUP && c.has_orphan && !netid_lookup_allowed(&c),
+          "netid: an uncancelled lookup gets no marker and blocks new lookups");
+    CHECK(!netid_orphan_msg(&c, s0 + 1, 5) && !netid_orphan_msg(&c, s0, 6) && c.has_orphan,
+          "netid: only the orphan's own number and task handle complete it");
+    for (i = 0, hit = 0; i < 200; i++) {
+        netid_begin(&c);
+        hit |= netid_slot(&c) == s0;
+        netid_set_socket(&c, 0x28, 1);
+        netid_drop_socket(&c, 1);
+        netid_retire(&c, &loud);
+        netid_marker(&c, netid_slot(&c));
+    }
+    CHECK(!hit, "netid: the orphan's slot is not reused before its completion");
+    CHECK(netid_orphan_msg(&c, s0, 5) && c.state[s0] == NETID_FREE && netid_lookup_allowed(&c),
+          "netid: its completion retires its number and allows lookups again");
+    netid_init(&c);
+    netid_begin(&c);
+    netid_set_lookup(&c, 5);
+    netid_cancel_lookup(&c, netid_lookup_silent(-1, 10037));
+    post = netid_retire(&c, &loud);
+    CHECK(post == NETID_MARK_LOOKUP && loud == 0 && !c.has_orphan, "netid: WSAEALREADY: the marker follows its result");
+}
+
 int main(int argc, char **argv)
 {
     int i, mode, tail, shape;
@@ -1296,6 +1496,7 @@ int main(int argc, char **argv)
     }
     memset(neg_edge, 0, sizeof(neg_edge));
     memset(neg_drop, 0, sizeof(neg_drop));
+    netid_units();
     for (i = 2; i < argc; i++) {
         char path[1024];
         unsigned long n;

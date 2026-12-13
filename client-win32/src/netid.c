@@ -12,7 +12,12 @@ void netid_init(netid *c)
     c->has_sock = 0;
     c->lookup = 0;
     c->marks = 0;
+    c->loud = 0;
+    c->loud_task = 0;
     c->refused = 0;
+    c->has_orphan = 0;
+    c->orphan_slot = 0;
+    c->orphan_task = 0;
     for (i = 0; i < NETID_SLOTS; i++)
         c->state[i] = NETID_FREE;
 }
@@ -31,6 +36,8 @@ int netid_begin(netid *c)
             c->has_sock = 0;
             c->lookup = 0;
             c->marks = 0;
+            c->loud = 0;
+            c->loud_task = 0;
             return 1;
         }
     }
@@ -51,8 +58,10 @@ void netid_set_socket(netid *c, unsigned long h, int registered)
         c->marks |= NETID_MARK_SOCKET;
 }
 
-void netid_drop_socket(netid *c)
+void netid_drop_socket(netid *c, int silent)
 {
+    if (c->has_sock && (c->marks & NETID_MARK_SOCKET) && !silent)
+        c->loud |= NETID_MARK_SOCKET;
     c->sock = 0;
     c->has_sock = 0;
 }
@@ -64,13 +73,37 @@ void netid_set_lookup(netid *c, unsigned long task)
         c->marks |= NETID_MARK_LOOKUP;
 }
 
-unsigned netid_retire(netid *c)
+int netid_lookup_silent(int rc, int err)
+{
+    return rc == 0 || err == NETID_WSAEALREADY || err == NETID_WSAEINVAL;
+}
+
+void netid_cancel_lookup(netid *c, int silent)
+{
+    if (c->lookup && !silent) {
+        c->loud |= NETID_MARK_LOOKUP;
+        c->loud_task = c->lookup;
+    }
+    c->lookup = 0;
+}
+
+unsigned netid_retire(netid *c, unsigned *loud)
 {
     unsigned m = c->marks, n;
+    *loud = 0;
     if (!c->active)
         return 0;
     n = (m & NETID_MARK_SOCKET ? 1U : 0U) + (m & NETID_MARK_LOOKUP ? 1U : 0U);
     c->state[c->slot] = (unsigned char)n;      /* 0: NETID_FREE */
+    *loud = c->loud & m;
+    if (*loud & NETID_MARK_LOOKUP) {
+        c->has_orphan = 1;                      /* its completion counts as its marker */
+        c->orphan_slot = c->slot;
+        c->orphan_task = c->loud_task;
+    }
+    m &= ~c->loud;                              /* no marker for a source that may still post */
+    c->loud = 0;
+    c->loud_task = 0;
     c->active = 0;
     c->sock = 0;
     c->has_sock = 0;
@@ -84,6 +117,20 @@ void netid_marker(netid *c, unsigned slot)
     /* only a slot waiting for markers counts down; anything else is not a marker of ours */
     if (slot < NETID_SLOTS && c->state[slot] != NETID_FREE && c->state[slot] != NETID_ACTIVE)
         c->state[slot]--;
+}
+
+int netid_orphan_msg(netid *c, unsigned slot, unsigned long task)
+{
+    if (!c->has_orphan || slot != c->orphan_slot || task != c->orphan_task)
+        return 0;
+    c->has_orphan = 0;          /* the last message it can post: nothing of it remains queued */
+    netid_marker(c, slot);
+    return 1;
+}
+
+int netid_lookup_allowed(const netid *c)
+{
+    return !c->has_orphan;
 }
 
 int netid_socket_msg(const netid *c, unsigned slot, unsigned long h)
