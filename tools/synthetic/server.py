@@ -28,6 +28,11 @@ Pages (one document each):
                                        the 2.5b quantitative workloads (D-072)
   http://test.invalid/drop             for tests: the first half of the page's document,
                                        then the connection is closed
+  http://test.invalid/end, end-later, reset
+                                       for tests of the connection's end (D8.2): the page's
+                                       whole document, then the connection is closed
+                                       gracefully at once (end) or after 1 s (end-later),
+                                       or reset after 1 s (reset: an abortive close)
   http://test.invalid/photos, photos2  for tests: photograph-like images (JPEG candidates),
                                        the two pages sharing one image; wide: an image
                                        wider than JPEG allows (4096); many: 40 small images;
@@ -85,6 +90,8 @@ feature, 10.8):
   (default 300).
 """
 import argparse
+import socket
+import struct
 import sys
 import threading
 import time
@@ -289,6 +296,11 @@ def session_page(src, store, limits):
 
 
 DROP_URL = "http://test.invalid/drop"
+END_URL = "http://test.invalid/end"
+END_LATER_URL = "http://test.invalid/end-later"
+RESET_URL = "http://test.invalid/reset"
+CLOSE_LATER_SECONDS = 1.0
+CLOSING_URLS = (END_URL, END_LATER_URL, RESET_URL)
 CORRUPT_URL = "http://test.invalid/corrupt"
 
 
@@ -346,7 +358,7 @@ def test_page(url):
 
 
 def known(url):
-    return url in (DROP_URL, SLOW_URL) or url.startswith(DL_PREFIX) or url in SCENES or url in TEST_PAGES or (url.startswith("http://workload.invalid/")
+    return url in (DROP_URL, SLOW_URL) + CLOSING_URLS or url.startswith(DL_PREFIX) or url in SCENES or url in TEST_PAGES or (url.startswith("http://workload.invalid/")
                              and url.rsplit("/", 1)[1] in WORKLOADS)
 
 
@@ -416,7 +428,7 @@ class SyntheticSession(Session):
         self.store = S.CandidateStore(self.policy, self.limits)
 
     def page(self, key):
-        src = page_for("http://scene.invalid/page" if key in (DROP_URL, SLOW_URL) else key,
+        src = page_for("http://scene.invalid/page" if key in (DROP_URL, SLOW_URL) + CLOSING_URLS else key,
                        self.fmt, self.palette)
         return session_page(src, self.store, self.limits)
 
@@ -451,6 +463,15 @@ class SyntheticSession(Session):
             self.send(data[:len(data) // 2])
             raise Closed("test page: connection closed inside a document")
         self.send(data)
+        if key in CLOSING_URLS:
+            if key != END_URL:
+                time.sleep(CLOSE_LATER_SECONDS)
+            if key == RESET_URL:
+                # SO_LINGER with a zero interval: close() resets the connection, no FIN first
+                self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                self.sock.close()
+                raise Closed("test page: connection reset after the document")
+            raise Closed("test page: connection closed after the document")
 
 
 def main():
