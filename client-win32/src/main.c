@@ -40,6 +40,29 @@ void sww_status(const char *fmt, ...)
     log_line("status: %s", G.status_text);
 }
 
+/* Start-up detection of display modes outside the intended scope (D-168,
+ * D-174): reported, never refused. At start-up a message box outside test
+ * mode; after a display change, the status strip (no modal box inside
+ * WM_DISPLAYCHANGE). Every check is logged. */
+void sww_display_check(int startup)
+{
+    char msg[UI_DISP_MSG_MAX];
+    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
+    G.disp_flags = ui_display_class(G.bpp, w, h);
+    if (!G.disp_flags) {
+        log_line("display: %dx%d at %d bits per pixel, within the intended display scope", w, h, G.bpp);
+        return;
+    }
+    ui_display_message(msg, sizeof(msg), G.disp_flags, G.bpp, w, h);
+    log_line("display: %dx%d at %d bits per pixel, outside the intended display scope (flags %d)", w, h, G.bpp,
+             G.disp_flags);
+    log_line("display: %s", msg);
+    if (!startup)
+        sww_status("%s", msg);
+    else if (!G.test)
+        MessageBoxA(G.frame, msg, SWW_NAME, MB_OK | MB_ICONWARNING);
+}
+
 void sww_title(void)
 {
     char t[UI_TITLE_MAX], name[UI_NAME_MAX + 1];
@@ -733,6 +756,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     ShowWindow(G.frame, G.test ? SW_SHOWNORMAL : show);
     UpdateWindow(G.frame);
     SetFocus(G.view);
+    sww_display_check(1);
 
     if (G.test) {
         int started = script_start(G.script);

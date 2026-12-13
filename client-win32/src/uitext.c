@@ -93,3 +93,61 @@ void ui_features(char *out, unsigned cap, unsigned long bits)
     if (!at)
         put(out, 0, cap, "none");
 }
+
+int ui_display_class(int bits, int width, int height)
+{
+    int flags = 0;
+    if (bits < 8)
+        flags |= UI_DISP_FEW_COLOURS;
+    if (width < UI_DISP_MIN_W || height < UI_DISP_MIN_H)
+        flags |= UI_DISP_SMALL;
+    return flags;
+}
+
+static unsigned put_int(char *out, unsigned at, unsigned cap, int v)
+{
+    char d[12];
+    unsigned n = 0;
+    unsigned long u = v < 0 ? 0UL - (unsigned long)v : (unsigned long)v;
+    if (v < 0)
+        at = put(out, at, cap, "-");
+    do {
+        d[n++] = (char)('0' + (int)(u % 10));
+        u /= 10;
+    } while (u);
+    while (n && at + 1 < cap)
+        out[at++] = d[--n];
+    out[at] = 0;
+    return at;
+}
+
+void ui_display_message(char *out, unsigned cap, int flags, int bits, int width, int height)
+{
+    unsigned at = 0;
+    if (!cap)
+        return;
+    out[0] = 0;
+    if (!flags)
+        return;
+    at = put(out, at, cap, "This display mode is not supported.");
+    if (flags & UI_DISP_FEW_COLOURS) {
+        at = put(out, at, cap, " It shows fewer than 256 colours (");
+        at = put_int(out, at, cap, bits);
+        at = put(out, at, cap, " bits per pixel), so pages will show wrong colours.");
+    }
+    if (flags & UI_DISP_SMALL) {
+        at = put(out, at, cap, " The screen is ");
+        at = put_int(out, at, cap, width);
+        at = put(out, at, cap, "x");
+        at = put_int(out, at, cap, height);
+        at = put(out, at, cap, ", smaller than 640x480, so parts of the window will not fit.");
+    }
+    at = put(out, at, cap, " In Control Panel, Display, Settings, choose");
+    if (flags & UI_DISP_FEW_COLOURS)
+        at = put(out, at, cap, " 256 colours or more");
+    if (flags == (UI_DISP_FEW_COLOURS | UI_DISP_SMALL))
+        at = put(out, at, cap, " and");
+    if (flags & UI_DISP_SMALL)
+        at = put(out, at, cap, " a screen size of 640 by 480 pixels or more");
+    put(out, at, cap, ".");
+}

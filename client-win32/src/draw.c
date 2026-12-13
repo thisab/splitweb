@@ -419,6 +419,8 @@ int draw_display_changed(const char *why)
     draw_free();
     ok = draw_init();
     test_display_changing(1);
+    if (ok)
+        sww_display_check(0);
     if (ok && pal_active() && G.view)
         pal_realize(G.view, GetForegroundWindow() == G.frame);
     if (G.view)

@@ -47,6 +47,19 @@ static void features_are(unsigned cap, unsigned long bits, const char *want)
     check(strlen(out) < cap && out[cap] == 'x', "feature list stays within its buffer");
 }
 
+static void display_is(int bits, int w, int h, int flags, const char *want)
+{
+    char out[UI_DISP_MSG_MAX];
+    int got = ui_display_class(bits, w, h);
+    if (got != flags)
+        printf("  %d bits %dx%d: class %d, want %d\n", bits, w, h, got, flags);
+    check(got == flags, "display class");
+    ui_display_message(out, sizeof(out), got, bits, w, h);
+    if (strcmp(out, want))
+        printf("  got \"%s\", want \"%s\"\n", out, want);
+    check(!strcmp(out, want), "display message");
+}
+
 int main(void)
 {
     char big[400], out[UI_NAME_MAX + 1];
@@ -104,6 +117,55 @@ int main(void)
     features_are(160, (1UL << 12) | (1UL << 15) | (1UL << 31), "13, 16, 32");
     features_are(24, 0x6, "STICKY_LAYERS, ...");
     features_are(16, SW_FEATURE_BIT(SW_FEAT_IMPLICIT_ADVANCES), "...");
+
+    /* P10: display modes outside the intended scope (D-168, D-174). BITS is
+       BITSPIXEL x PLANES: Standard VGA reports 1 x 4, other 16-colour drivers
+       4 x 1, monochrome 1 x 1; 8 is the 256-colour palette display */
+    {
+        static const char few[] = "This display mode is not supported. It shows fewer than 256 colours (4 bits per "
+            "pixel), so pages will show wrong colours. In Control Panel, Display, Settings, choose 256 colours or more.";
+        static const char small[] = "This display mode is not supported. The screen is 320x200, smaller than 640x480, "
+            "so parts of the window will not fit. In Control Panel, Display, Settings, choose a screen size of 640 "
+            "by 480 pixels or more.";
+        static const char both[] = "This display mode is not supported. It shows fewer than 256 colours (1 bits per "
+            "pixel), so pages will show wrong colours. The screen is 640x400, smaller than 640x480, so parts of the "
+            "window will not fit. In Control Panel, Display, Settings, choose 256 colours or more and a screen size "
+            "of 640 by 480 pixels or more.";
+        char out[UI_DISP_MSG_MAX], tiny[40];
+        unsigned i;
+        static const int ok_bits[] = { 8, 15, 16, 24, 32 };
+        for (i = 0; i < sizeof(ok_bits) / sizeof(ok_bits[0]); i++) {
+            display_is(ok_bits[i], 640, 480, 0, "");
+            display_is(ok_bits[i], 800, 600, 0, "");
+            display_is(ok_bits[i], 1024, 768, 0, "");
+        }
+        display_is(4, 640, 480, UI_DISP_FEW_COLOURS, few);
+        display_is(4, 800, 600, UI_DISP_FEW_COLOURS, few);
+        display_is(7, 1024, 768, UI_DISP_FEW_COLOURS, "This display mode is not supported. It shows fewer "
+            "than 256 colours (7 bits per pixel), so pages will show wrong colours. In Control Panel, Display, "
+            "Settings, choose 256 colours or more.");
+        display_is(8, 320, 200, UI_DISP_SMALL, small);
+        check(ui_display_class(16, 639, 480) == UI_DISP_SMALL && ui_display_class(16, 640, 479) == UI_DISP_SMALL,
+              "one pixel below 640x480 in either direction is small");
+        display_is(1, 640, 400, UI_DISP_FEW_COLOURS | UI_DISP_SMALL, both);
+        /* a driver that reports nothing: 0 bits and 0x0 count as outside the scope */
+        check(ui_display_class(0, 0, 0) == (UI_DISP_FEW_COLOURS | UI_DISP_SMALL), "nothing reported");
+        check(ui_display_class(-1, -1, 1024) == (UI_DISP_FEW_COLOURS | UI_DISP_SMALL), "negative values");
+        /* the longest message, with the widest numbers, fits UI_DISP_MSG_MAX untruncated */
+        ui_display_message(out, sizeof(out), UI_DISP_FEW_COLOURS | UI_DISP_SMALL, -2147483647 - 1,
+                           -2147483647 - 1, -2147483647 - 1);
+        check(strlen(out) < sizeof(out) - 1 && out[strlen(out) - 1] == '.', "the longest message fits");
+        check(strstr(out, "(-2147483648 bits") != 0, "the most negative value is written exactly");
+        /* a short buffer is truncated, terminated, and never overrun */
+        memset(tiny, 'x', sizeof(tiny));
+        ui_display_message(tiny, 20, UI_DISP_FEW_COLOURS, 4, 640, 480);
+        check(strlen(tiny) == 19 && tiny[20] == 'x', "a short buffer is truncated and terminated");
+        ui_display_message(tiny, 1, UI_DISP_SMALL, 8, 1, 1);
+        check(tiny[0] == 0 && tiny[1] != 0, "a one-byte buffer holds the terminator only");
+        tiny[0] = 'y';
+        ui_display_message(tiny, 0, UI_DISP_SMALL, 8, 1, 1);
+        check(tiny[0] == 'y', "a zero-byte buffer is not written");
+    }
 
     printf("uitext: %d checks, %d failures\n", runs, fails);
     return fails != 0;

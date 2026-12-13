@@ -36,4 +36,20 @@ const char *ui_indicator(int net_plaintext);
    (>= 16); a list that does not fit ends in "...". */
 void ui_features(char *out, unsigned cap, unsigned long bits);
 
+/* Display modes outside the intended scope (D-168, D-174): fewer than 256
+   colours, or a screen smaller than UI_DISP_MIN_W x UI_DISP_MIN_H. BITS is
+   GetDeviceCaps BITSPIXEL x PLANES (0 when the driver reports nothing, which
+   counts as fewer than 256 colours). */
+#define UI_DISP_MIN_W        640
+#define UI_DISP_MIN_H        480
+#define UI_DISP_FEW_COLOURS  1
+#define UI_DISP_SMALL        2
+#define UI_DISP_MSG_MAX      400   /* the longest message, its terminator included */
+
+int ui_display_class(int bits, int width, int height);
+
+/* The start-up message for FLAGS from ui_display_class; "" when FLAGS is 0.
+   OUT holds CAP bytes (UI_DISP_MSG_MAX fits every message). */
+void ui_display_message(char *out, unsigned cap, int flags, int bits, int width, int height);
+
 #endif

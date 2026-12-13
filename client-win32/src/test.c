@@ -118,6 +118,14 @@
  *                     (and the messages behind them); more than MAXR or MAXP
  *                     is a failure (-1: report only)
  *
+ * Display modes outside the intended scope (D-174):
+ *   display expect none|colours|small|both  the start-up (or latest display
+ *                     change) classification: within the scope, fewer than 256
+ *                     colours, smaller than 640x480, or both; a mismatch is a
+ *                     failure
+ *   display simulate BITS W H  the classification and message for that mode,
+ *                     logged only (no message box, no change to the client)
+ *
  * Memory figures are kept apart (D-068, D-081): library charges (a model of
  * the heap), bytes this program requested from its heap, GDI objects it
  * holds and the computed size of its band bitmap, committed pages of the
@@ -128,6 +136,7 @@
 #include "sw_win.h"
 #include "pal.h"
 #include "rxloop.h"
+#include "uitext.h"
 
 static int screen_readable(void);
 static void palette_state(void);
@@ -2049,6 +2058,26 @@ static void palette_rgbcmp(void)
 
 static unsigned long ev_q, ev_c, ev_o, ev_r, ev_m, ev_p;
 
+static void display_cmd(char *p)
+{
+    char *w = word(&p), msg[UI_DISP_MSG_MAX];
+    if (w && !lstrcmpA(w, "expect")) {
+        char *k = word(&p);
+        int want = !k ? -1 : !lstrcmpA(k, "none") ? 0 : !lstrcmpA(k, "colours") ? UI_DISP_FEW_COLOURS
+                   : !lstrcmpA(k, "small") ? UI_DISP_SMALL : !lstrcmpA(k, "both") ? UI_DISP_FEW_COLOURS | UI_DISP_SMALL
+                   : -1;
+        log_line("display expect: %s, now flags %d (%d bits per pixel)", k ? k : "?", G.disp_flags, G.bpp);
+        if (want != G.disp_flags)
+            fail("display: not the expected classification");
+    } else if (w && !lstrcmpA(w, "simulate")) {
+        int bits = (int)num(&p), sw = (int)num(&p), sh = (int)num(&p), flags = ui_display_class(bits, sw, sh);
+        ui_display_message(msg, sizeof(msg), flags, bits, sw, sh);
+        log_line("display simulate: %d bits per pixel, %dx%d: flags %d: %s", bits, sw, sh, flags,
+                 flags ? msg : "within the intended display scope");
+    } else
+        fail("display: unknown subcommand");
+}
+
 static void palette_cmd(char *p)
 {
     char *w = word(&p);
@@ -2462,6 +2491,8 @@ static void run(char *line)
         test_mask_cmd(p);
     } else if (!lstrcmpA(cmd, "palette")) {
         palette_cmd(p);
+    } else if (!lstrcmpA(cmd, "display")) {
+        display_cmd(p);
     } else if (!lstrcmpA(cmd, "linkcursor")) {
         if (lstrcmpA(p, "builtin"))
             fail("linkcursor: expected builtin");

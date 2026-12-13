@@ -1011,6 +1011,13 @@ def main():
     # source drawn at even and odd origins and offsets, stretched and 1:1, clipped, read back as raw indices
     scripts["TB8.TXT"] = ["timeout 400", "info", "palette session identity", "palette expect index",
                           "dibcheck", "mem end", "quit"]
+    # TC: start-up detection of display modes outside the intended scope (D-174), no screenshots.
+    # TC for a mode within it (at least 256 colours, 640x480 or more), TC16 for a 16-colour mode set by
+    # the operator; both log the message for the other classes without a message box.
+    tc_sim = ["display simulate 4 640 480", "display simulate 1 640 480", "display simulate 8 320 200",
+              "display simulate 4 640 400", "display simulate 8 640 480"]
+    scripts["TC.TXT"] = ["info", "display expect none"] + tc_sim + ["quit"]
+    scripts["TC16.TXT"] = ["info", "display expect colours"] + tc_sim + ["quit"]
     # TM: coverage masks (D-117), in-memory checks only (no screenshots): each
     # visible mask against the same paint without masks, band by band, at
     # several scroll positions; the synthetic self-test; drawing time with and

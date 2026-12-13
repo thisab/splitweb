@@ -180,6 +180,7 @@ typedef struct sww_app {
     HDC memdc;
     HBITMAP band, band_old;
     int band_w, band_h, bpp;
+    int disp_flags;             /* ui_display_class of the display, from sww_display_check (D-174) */
     int native565;       /* 1: the band is a 5-6-5 DIB section and 16-bit BI_BITFIELDS 5-6-5 sources drew exactly (D6.1) */
     int odd565;          /* 1: the odd-column stretch workaround is needed on this driver (D6.1) */
     mp_u8 *band_bits;           /* the band's pixels if it is a DIB section (D-117) */
@@ -291,6 +292,7 @@ void net_transport_closed(const char *why);
 /* main.c */
 void sww_status(const char *fmt, ...);
 void sww_title(void);
+void sww_display_check(int startup);
 void sww_indicator(void);
 void sww_set_address(const char *url);
 int sww_navigate(const char *url);
