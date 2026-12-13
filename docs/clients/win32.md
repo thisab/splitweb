@@ -729,6 +729,11 @@ checks read the band in memory; none writes a file. Script TM and fixture S10
 - Downloads: about 2 KiB of static state (the cleaned name, the URL shown, three paths)
   and no heap allocation; a 100 MB transfer on the test machine left the heap and the
   committed memory unchanged (docs/BENCHMARKS.md).
+- Test-mode and log storage is committed on use, outside the program heap (D-163, D-164): the
+  script engine's workspace (95,340 bytes) from the script's start to exit, the 32 KiB log
+  buffer while the log is open (`-l`, `-t`), and the `dibcheck`/`dibmap` workspaces (265,840
+  bytes; 29,160 for the PAL8 check) while those commands run. An ordinary session has none;
+  the `mem` command reports the test-mode blocks on their own line.
 - Network buffers are static: 4 KiB of input (shared with fixture input), 8 KiB of
   output, 1 KiB for the name lookup and 2 KiB for a navigation waiting for the session,
   15 KiB in all. The system's socket buffers are not counted.

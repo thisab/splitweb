@@ -6325,3 +6325,43 @@ configurations and two feasibility layouts decode the same 54 reviewed sites.
 free physical memory because of its file cache. The verifier still trusts `objdump`'s linear sweep
 for data that is neither a table nor text. Tables reached only through a load (not a jump) are found
 only from the decoding, as before. Details: `docs/d/D7-INVESTIGATION.md` §6.
+
+## D-164 · 2026-12-13 · D7 1a: test-mode, log and diagnostic storage committed on use; one executable
+
+**Decision.** The production executable stays the one the hardware scripts run; there is no separate
+diagnostic build at this checkpoint. Storage that only the test-script engine or a diagnostic uses
+moves out of the image into blocks committed on use, all outside the program heap and the memory
+controller's account:
+- the test-mode workspace (95,340 bytes: the script text and the larger buffers of the script
+  commands), committed by `script_start` and released at exit by `test_release`, which clears the
+  script pointer first; the three hooks that production code calls in test mode do nothing without it;
+- the 32 KiB log buffer, committed by `log_open` (`-l`, `-t`) and released by `log_close`; without it
+  each line is written at once;
+- the remaining D6.1 sources (`dibcheck`, `dibmap`), added to the D-163 workspace, and a separate
+  29,160-byte block for the PAL8 `dibcheck`.
+Allocation failure fails the script: no workspace ends the run with `RESULT: FAILED`; a diagnostic
+that cannot run is logged as skipped and counted as a failure, `dibmap` included. The `mem` command
+reports the test-mode blocks on their own line.
+
+**Alternatives.** A separate production build (D7-INVESTIGATION §6, F2) would also drop the engine's
+code and constants, but the shipped binary could no longer run the hardware scripts; reconsidered only
+at release packaging, if distribution size or a measured cost requires it. Allocating each command's
+buffers per command would lower the test-mode peak slightly but add a failure path to every command;
+one block for the script's lifetime keeps the static semantics (zeroed at start, values kept between
+commands). Allocating from the program heap would change the heap figures that benchmarks and leak
+checks read. The coverage-mask tables (5.9 KB, `tmask.c`), the engine's constants (13 KB, initialised
+data) and the benchmark record stay static.
+
+**Rationale.** [P233, 1024×768×16] The image falls from 901,120 to 741,376 bytes and zero-initialised
+data from 326,861 to 160,533 bytes. A test run commits 2,280 KiB at start instead of 2,308, with 128
+KiB of test-mode blocks included, so an ordinary session commits 2,152 KiB (2,184 with `-l`), in 2 of 2
+paired jobs per build. The `dibcheck` and `dibmap` outputs are identical to the E2 build and the commit
+returns to its start value after each; the program heap is unchanged; three fault-injection builds
+show each failure path. The instruction and import checks pass unchanged on six new layouts (54
+reviewed sites, every relocated jump table confirmed).
+
+**Limits.** Physical residency is not measured (Windows 98's file cache, as in D-163); a test run holds
+the same bytes as before. The ordinary-session figure is the measured test-mode commit less the
+blocks' committed sizes read in the same process, not a measurement of a process without `-t`. The PAL8
+`dibcheck` block is not yet run on hardware (8 bpp needs an operator-set session). Details:
+`docs/d/D7-INVESTIGATION.md` §6.

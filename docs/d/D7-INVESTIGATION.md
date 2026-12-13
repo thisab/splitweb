@@ -1,10 +1,12 @@
 # D7 investigation: system-level performance and resource management
 
 Status: **investigation and prioritisation (2026-12-12), E3 and E2 measured, E1 reviewed, E4 assessed (2026-12-13);
-E2 adopted with two instruction-verifier corrections and a build-separation feasibility study (2026-12-13); awaiting review.**
+E2 adopted with two instruction-verifier corrections and a build-separation feasibility study (2026-12-13), accepted;
+1a (allocation on use of the remaining test-mode, log and diagnostic statics) implemented (2026-12-13); awaiting review.**
 Production code changes: receive-path instrumentation (`perf` counters; no effect unless `perf` is on) and the
-E2 on-demand diagnostic workspace (section 6), which touches no production path. Sections 4 and 6 supersede the first version of this document: the 224 KB
-buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; this document proposes, it does not decide.
+E2 on-demand diagnostic workspace and the 1a follow-up (section 6), which touch no production path except that the
+log buffer of `-l` is committed when the log opens. Sections 4 and 6 supersede the first version of this document: the 224 KB
+buffers are diagnostic, not part of the start-up probe. Decisions D-001..D-162 are untouched; the changes adopted from this document are recorded in D-163 (E2, verifier) and D-164 (1a).
 
 Evidence tags: **[hw]** Pentium MMX 233 (64 MB, Windows 98 Lite, 1024x768, 16 bpp), **[host]**
 notebook measurement or simulation, **[model]** arithmetic on recorded measurements, **[code]** read
@@ -20,7 +22,8 @@ from the sources, **[hyp]** hypothesis not yet measured. Nothing here is a 486, 
 | Codec policy (E3, measured) | `k=2` confirmed: for images with `L/J` in 1-2 JPEG is no faster on MMX (+2 %) and 41 % slower on scalar code, and costs fidelity | Keep `k=2` / PAL8 `k=4`; no change |
 | RAW | Never chosen in the photographic corpus; accounted at its full size, no decoded copy, never evictable by the client | No defect; analysis only (E6, optional) |
 | Executable residency (E2, adopted) | 258 KB of static buffers belong to the `dibcheck`/`dibmap` diagnostics, never touched in a session; on-demand memory cuts the image by 258,048 B and process commit by 252 KiB | Adopted; physical gain not demonstrable on Win98. Two latent verifier defects found and corrected on the way |
-| Build separation (feasibility) | A narrow `SW_NODIAG` fence removes up to 209 KB of image (F2); about 150 KB of that is test-mode static data that allocation on use would remove without a second build | Recommend allocation on use first; keep one shipped and tested executable |
+| Build separation (feasibility) | A narrow `SW_NODIAG` fence removes up to 209 KB of image (F2); most of its data part is static data that allocation on use removes without a second build | One shipped and tested executable kept (accepted); revisit only at release packaging |
+| Test-mode statics (1a, implemented) | 166,328 B of zero-initialised data (script engine 95 KB, log buffer 32 KB, D6.1 sources 38 KB) move to blocks committed on use | Image 901,120 → 741,376 B; an ordinary session commits 2,152 KiB at start instead of 2,308 (test mode 2,280, blocks included) |
 | Unused JPEG objects (E4) | 12/16-bit and lossless objects are 111 KB of the file; a link without them needs 19 stub symbols | Candidate; needs equivalence jobs |
 | Software stretch | A 24 bpp candidate only; 16 bpp already costs 9-26 ms after D6.1 | Defer until after E1-E4; needs a 24 bpp session |
 | Controller | No new evidence of a defect | No change |
@@ -337,6 +340,104 @@ memory controller and the normal log stay in every build either way.
 **Test engine.** In the production executable it adds 29.7 KB of code, 11.7 KB of data and 128.6 KB of
 zero-initialised data (with the draw diagnostics, about 390 KB of the 584 KB zero-initialised data before E2).
 
+**1a: allocation on use of the remaining test-mode and diagnostic statics (2026-12-13).** One executable is kept for
+production and the hardware scripts (accepted after E2); only the storage moves. The estimates above (about 150 KB of
+test-mode data, 38 KB of D6.1 data) were checked against the object files (`wdis` segment listings of every client
+module, label offsets and the functions that reference them) and the link map.
+
+Inventory [code, link map], zero-initialised data of the E2 build (`_BSS` 326,861 bytes), the items of 256 bytes or more
+that only the script engine or a diagnostic reaches:
+
+| Owner | Items | Bytes | Reached from | Lifetime needed |
+|---|---|---:|---|---|
+| script engine (`test.c`) | script text 16,384; `palette rgbdiag`/`rgbnear` image 36,864; `palette bench` image and headers 11,856; other palette and remap tables 10,836; `run()` text buffers (`type`, `address`, `hovertext`, `title`, `dlwin`) 11,442; CRC table and file buffer 5,120; settings and download names 2,837 | 95,340 | `script_step` → `run()` only, and three hooks (download choice, Save dialog timer, Connection dialog timer) that act only on script commands | the script: `script_start` to exit |
+| log (`test.c`) | buffer | 32,768 | `log_line`, with `-l` or `-t` | `log_open` to `log_close` |
+| D6.1 diagnostics (`draw.c`) | `dibcheck` sources `dc_a`, `dc_b` 4,408; `dibmap` sources `dm_*` 4,664; PAL8 check `p8_src`, `p8_sent` 29,160 | 38,232 | `dibcheck`, `dibmap` script commands only | one command |
+| coverage-mask checks (`tmask.c`) | `mask verify` tables | 5,748 | `mask verify` only | one command |
+
+Not convertible or not worth it, kept static: the engine's strings and constant tables (`CONST` 11.6 KB in `test.c`,
+1.5 KB in `tmask.c`; initialised data in the file, not zero-initialised storage), the `tmask.c` tables (5.9 KB,
+one or two pages, a separate module: a per-command allocation or a handle into the test workspace for so little
+was judged not worth the extra failure path), about 500 bytes of script state that hooks on production paths read
+(`script_kick`, `test_input_seen`, the wait and probe counters), the `perf` record (9.8 KB, benchmark
+instrumentation, out of scope) and everything the production paths use: the odd-column workaround buffers
+(`col_*`, 32 KB, used on the P233), palettes and bitmap headers, the visible list, network buffers, the fixture
+section of local fixture mode (8 KB) and the palette self-test buffers of `pal.c`.
+
+Design [code]:
+- **Test-mode workspace** (`struct tws`, 95,340 bytes, 24 pages): one `VirtualAlloc` in `script_start` after the
+  script file opens, released by `test_release` at exit, which first clears `line_at` (it points into the block) and
+  the wait state. Function-local statics became members, so values kept between commands (the CRC table, built
+  once) behave as before, and the pages come zeroed as static storage did. `run()` is reached only through
+  `script_step`, which returns at once without `line_at`; `line_at` is set only after the allocation. A call-graph
+  check of the compiled object confirms that, besides `run()`, the 16 functions that dereference the block are reached
+  only from `script_step`; the three hooks return without acting if there is no block. Allocation failure: `script_start`
+  returns -1, the log says `error: no memory for the 95340-byte test-mode workspace`, the run fails (`RESULT:
+  FAILED`, exit 1).
+- **Log buffer** (32,768 bytes): committed by `log_open`, released by `log_close`, which also clears the output
+  handle so nothing can be buffered afterwards. Without it every line is written at once (a log line says so):
+  logging stays complete, only the number of writes grows.
+- **D6.1 diagnostics**: `dc_a`, `dc_b`, `dm_ga`, `dm_gb`, `dm_fa`, `dm_fb` join the E2 workspace (`struct dws`, now
+  265,840 bytes, 65 pages instead of 63); the PAL8 `dibcheck` commits its own 29,160-byte block (8 pages) after its
+  skip checks and releases it on every path. Allocation failure skips the diagnostic with a log line and fails the
+  script; `dibmap`, report only, now also fails the script when it could not run (before, a skipped `dibmap` left
+  `RESULT: ok`).
+- All blocks are outside the program heap and the memory controller's account, as the static storage they replace
+  was: the image budget comes from the profile, not from the image size, and no block exists in a session without
+  `-t` (the log buffer: without `-l` or `-t`). The `mem` command reports them on a separate line, so the test-mode
+  figure and the ordinary-session figure (`all` minus the blocks) are both read from the same process.
+
+Measurements. Host [link map, PE header]; P233 [hw], 1024x768, 16 bpp, the E2 network replay and script, 2 paired
+start-up jobs per build (C, N, N, C), deterministic as in E2:
+
+| | pre-E2 baseline (A) | E2 (C, `2158e34`) | 1a (N, `9689b8e`) |
+|---|---:|---:|---:|
+| file size (bytes) | 561,152 | 561,664 | 563,200 (+1,536) |
+| `SizeOfImage` (bytes) | 1,159,168 | 901,120 | **741,376** (-159,744) |
+| zero-initialised data `_BSS` (bytes) | 583,625 | 326,861 | 160,533 (-166,328) |
+| code (bytes) | 445,140 | 445,460 | 446,644 |
+| committed at start, test mode, `VirtualQuery` (KiB) | 2,560 | 2,308 | 2,280, of which 96 KiB script workspace and 32 KiB log buffer |
+| committed at start, ordinary session (KiB) | 2,560 | 2,308 | **2,152** (-156): 2,280 minus both blocks |
+| same, with `-l` only (KiB) | 2,560 | 2,308 | 2,184 |
+| program heap at start | 0 | 0 | 0 |
+| diagnostic block while `dibcheck`/`dibmap` run (16 bpp) | none (static) | 252 KiB | 260 KiB |
+| PAL8 `dibcheck` block (8 bpp) | none (static) | none (static) | 32 KiB |
+| peak commit during `dibcheck`, test mode [model] | 2,560 | 2,560 | 2,540 |
+| committed after `dibcheck` and after `dibmap` [hw] | 2,560 | 2,308 | 2,280 (released) |
+
+The ordinary-session figure is the measured process commit less the two blocks, whose committed sizes the same
+process reads with `VirtualQuery`; each is a separate region, so the subtraction is exact for the commit charge.
+It equals the image reduction (159,744 bytes = 156 KiB), as in E2. In local fixture mode (the command-coverage
+jobs) the commit fell by the same 28 KiB in test mode (1,032 → 1,004 KiB at start, 1,296 → 1,268 KiB at the end)
+and the program heap was identical (live 273,993, peak 388,681 bytes, 41 allocations). The 188 KB hypothesis
+counted the engine's constants and the `tmask.c` tables, which stay; the zero-initialised data that moved is
+166,328 bytes, 156 KiB of image after section rounding. Physical residency is not measured (Windows 98 keeps its
+free memory in the file cache, as in E2); the blocks hold the same bytes as before in test mode, so a test run's
+physical footprint is not expected to change, and an ordinary session no longer has the pages at all.
+
+Validation [hw], P233, 12 jobs: two start-up pairs (above); command coverage in local fixture mode on C and N
+(`TA` address-bar script with `type`, `typelen`, `address`; `title`, `notitle`, `hovertext`, `dlwin`, `dl save`,
+`fileinfo` with a CRC, `palette rgbdiag`, and the palette commands that skip at 16 bpp): every check line identical,
+`RESULT: ok` (one earlier coverage job on C was invalid because of a harness INI written with LF line ends; corrected
+and rerun, not a client failure); one long job on N with `dibcheck` and `dibmap`: the `dibcheck` output equals the
+measured E2 build line for line (824 cases, 23,072,000 pixels, 680 edge cases, negative control found) and all 91
+`dibmap` lines equal a `dibmap` job on C; three fault-injection builds (scratch copies only, one allocation replaced
+by a failure each): no script workspace → the error line, `RESULT: FAILED`, exit 1, no live heap or GDI objects; no
+diagnostic workspace → both diagnostics logged as skipped and failed, `RESULT: FAILED`; no log buffer → the whole
+log written line by line, `RESULT: ok`. Start-up probes unchanged (odd-column workaround detected). Host: `make
+check` for `turbo-mmx`, `turbo` and `ijg`, the MEMDIAG build and check, REUSE clean; libsplitweb is unchanged and was
+not rerun. The PAL8 `dibcheck` path (its new 8-page block) is not run at 16 bpp: **8 bpp physical regression item**,
+for the next 8 bpp session the operator sets.
+
+Instruction verifier: unchanged. Six new layouts (N in `turbo-mmx`, `turbo` and `ijg`; the three fault-injection
+builds) decode the same 54 reviewed ambiguous sites, confirm every relocated jump table (15 of 15; `ijg` 10 of 10) and
+stay on the 486/387 allow-list; the imports are unchanged (`VirtualAlloc`, `VirtualFree` and `VirtualQuery` were
+already imported). Remaining limits of the linear decoding, not addressed here: data that is neither a relocated
+jump table nor a recognised text run is decoded as code (the sweep trusts `objdump`); a table reached only through
+a load is found only from the decoding; the module restarts depend on the verbose map; there is no reachability
+analysis, so a new layout can still expose a byte pattern that needs investigation before any change to the
+verifier.
+
 **E4, unused JPEG objects [host].** libjpeg-turbo 3 links precision-specific variants. The link map shows the
 12-bit objects (85 KB code), 16-bit objects (15 KB) and the lossless modules; the 8-bit baseline, MMX and
 scalar paths do not use them. Linking without the `-12`, `-16`, `jdlossls-8` and `jddiffct-8` objects leaves
@@ -373,18 +474,18 @@ can be reused there.
 
 | # | Item | Status | Expected gain | Needs |
 |---|---|---|---|---|
-| 1 | E2 on-demand diagnostic workspace | **adopted** (`2158e34`); verifier corrected (`c759ddd`, `42f9286`) | -252 KiB commit, -258 KB image; physical not shown | review |
-| 1a | E2 follow-up: test-mode and remaining D6.1 statics on use | proposed | about -150 KB image and commit [model] | review; one long `dibcheck` job |
+| 1 | E2 on-demand diagnostic workspace | **accepted** (`2158e34`); verifier corrected (`c759ddd`, `42f9286`) | -252 KiB commit, -258 KB image; physical not shown | done |
+| 1a | E2 follow-up: test-mode, log and remaining D6.1 statics on use | **implemented** (`9689b8e`) | -159,744 B image; ordinary-session commit 2,308 → 2,152 KiB [hw, exact subtraction] | review; 8 bpp `dibcheck` at the next 8 bpp session |
 | 2 | E1 skip confirmatory `recv` + tick guard | reviewed, not implemented | 3-4 % busy on P233 | review of the argument above; host fake-transport test; seeded hardware schedule |
 | 3 | E4 drop 12/16-bit and lossless objects | link tested, not validated | -111 KB file, -115 KB image | CRC equivalence jobs, structure-check review, build decision |
-| 4 | Separate production and diagnostic builds | feasibility measured (F1, F2) | F2 -209 KB image, -72 KB file; most of it reachable by 1a without a second build | revisit at release packaging (E) |
+| 4 | Separate production and diagnostic builds | feasibility measured (F1, F2); single executable kept (accepted) | after 1a mainly file size (F2 -72 KB file) and about 50 KB of code that never runs | revisit at release packaging (E) only if distribution size or measured cost justifies it |
 | 5 | Software stretch (24 bpp) | reconsider after 1-3 | about 124 ms per large stretched repaint | operator 24 bpp session |
 | 6 | E3 codec thresholds | **closed: keep `k=2`/PAL8 `k=4`** | none | none |
 | 7 | Cache-aware fit | deferred to D8 | none shown (522 simulated visits, host only, 7 pages) | D8 re-check |
 | 8 | E6 RAW mixes | optional, low priority | evidence only | none |
 
-Recommended sequence: review E2 (with the verifier corrections) and E1; then 1a and E4 validation; the build
-split at release packaging; then decide the stretch candidate. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
+Recommended sequence: review 1a; then E1 and E4 validation in the order the operator picks; the build split only at
+release packaging, if distribution size calls for it; then decide the stretch candidate. Rejected for now: larger receive buffers, concurrency, replacing codec heuristics,
 cache-aware fit, any memory-controller change.
 
 ## 10. Preserved D8 requirements

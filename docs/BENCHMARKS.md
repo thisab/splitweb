@@ -2884,3 +2884,21 @@ streams built for the profile's limits. Matched control: same profile and images
 | page 14 `availability` → `balanced` | 674 → 642 | 232 → 154 | 89 → 181 | 127 → **204** | 874 506 → 418 959 | 199 651 → 92 176 |
 
 Result: the RGB555-fallback pattern; `auto` uses availability for `PAL8` (D-162).
+
+## D7 E2 and 1a: executable image and process commit on Pentium MMX 233 (2026-12-13)
+
+Single production executable (`turbo-mmx`); 1024×768, 16 bpp; the E2 network replay; commit from
+`VirtualQuery` (committed pages below 2 GiB, image pages included), identical in every job of a build.
+Full report: `docs/d/D7-INVESTIGATION.md` §6 (D-163, D-164).
+
+| Build | File B | `SizeOfImage` B | `_BSS` B | Commit at start, test mode KiB | Ordinary session KiB |
+|---|---:|---:|---:|---:|---:|
+| pre-E2 baseline (static diagnostics) | 561,152 | 1,159,168 | 583,625 | 2,560 | 2,560 |
+| E2 (`2158e34`, 5 + 1 jobs) | 561,664 | 901,120 | 326,861 | 2,308 | 2,308 |
+| 1a (`9689b8e`, 2 jobs + 1 long) | 563,200 | 741,376 | 160,533 | 2,280 (incl. 96 + 32 KiB test-mode blocks) | 2,152 (2,184 with `-l`) |
+
+The ordinary-session figure for 1a is the measured commit less the two test-mode blocks, read in the same
+process. Diagnostic blocks while running: E2 252 KiB, 1a 260 KiB (PAL8 check 32 KiB, 8 bpp, not yet run on
+hardware); released afterwards in both. Program heap at start 0 in all builds; `dibcheck` and `dibmap` outputs
+unchanged. Physical residency not measured (Windows 98 file cache).
+

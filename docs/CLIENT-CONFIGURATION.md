@@ -17,8 +17,12 @@ Command-line switches (`client-win32/src/main.c`):
   also forces `PAL8` in network mode regardless of display bit depth (`doc.c`: `pf->mib <= 2 || G.bpp <= 8`).
 - `-b BYTES`: override the drawing-buffer cap `draw_cap` (in bytes; default `65536` for 2 MiB,
   `262144` for 4 MiB, `1048576` for 8 MiB).
-- `-l`: open logging (`SPLITWEB.LOG` or stdout) and enable D1/D5.3 performance instrumentation.
-- `-t SCRIPT`: run automated test script `SCRIPT` with logging and performance instrumentation enabled.
+- `-l`: open logging (`SPLITWEB.LOG` or stdout) and enable D1/D5.3 performance instrumentation. The 32 KiB log
+  buffer is committed when logging opens (without it, each line is written at once).
+- `-t SCRIPT`: run automated test script `SCRIPT` with logging and performance instrumentation enabled. The
+  script engine's workspace (about 93 KiB) is committed when the script starts and released at exit; the
+  `dibcheck`/`dibmap` diagnostics commit theirs only while they run (D-163, D-164). A session without `-t` has
+  none of it.
 - Bare argument: initial URL to open at startup.
 
 ## 2. Capability negotiation vs local-only settings

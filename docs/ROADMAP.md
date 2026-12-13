@@ -954,11 +954,14 @@ colour efficiently. No protocol or client change (`docs/d/D6.2-ADAPTIVE-RESIZING
 cache-aware availability fit (the rest of D7); the image-heavy rejected-candidate workload as a D8
 server-performance and concurrency case. Next: the rest of D7, then D8.
 **Rest of D7, in progress (2026-12-12/13; `docs/d/D7-INVESTIGATION.md`):** E3 closed (codec thresholds
-unchanged). E2 adopted pending review (D-163): the D6.1 diagnostic workspace is committed only while
+unchanged). E2 accepted (D-163): the D6.1 diagnostic workspace is committed only while
 `dibcheck`/`dibmap` run, giving 252 KiB less process commit and a 258 KB smaller image on the P233
 (physical residency not measurable on Windows 98). Two latent instruction-verifier defects were
 corrected: switch tables placed before their jump, and the sweep entering a module desynchronised.
-A production/diagnostic build split was measured for feasibility only. E1 is reviewed but not
+A production/diagnostic build split was measured for feasibility only; one executable is kept (E2
+and the corrections accepted). 1a, pending review (D-164): the script engine's storage, the log buffer
+and the remaining D6.1 sources are committed on use, so the image falls to 741,376 bytes and an
+ordinary session commits 2,152 KiB at start instead of 2,308 on the P233. E1 is reviewed but not
 implemented; E4 is a candidate.
 
 Engineering priorities and consolidated processor/MMX/performance/benchmarking strategy:
