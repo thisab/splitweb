@@ -355,7 +355,7 @@ codec form would have saved under 10 % (bounded by that threshold) and no server
 forms are tried anyway). No physical measurement is inferred from these host runs; E3's measured decode and input
 costs apply unchanged to the DEFLATE and JPEG images in the mixes.
 
-**Host evaluation [host].** `.local-records/d7e6/e6_mix.py` (local, untracked; deterministic seeds): real
+**Host evaluation [host].** A local, untracked script (deterministic seeds): real
 `pixel_candidate` encodings of synthetic classes (16x16 noise icons and 24x24 flat icons, 48x20 buttons, 300x200
 diagrams, 400x300 and 960x650 photographs, 256x256 and 512x384 noise) through the production `Planner`, with the
 planner test's independent `Model` checking after every document that `U <= A - max(R, D)`, `count <= max_images`,
