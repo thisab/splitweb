@@ -3116,3 +3116,16 @@ stream (true high-water 92,421).
 
 Overload experiment (one byte every 0-200 µs, streams under 10 KB): A queues up to 3,842 messages with input waits up
 to 1.21 s of model time; B at most 3 messages and 60 µs. Details and the small streams: `docs/d/D8-VALIDATION.md` §5.7.
+
+## D8.5 note: memory scopes and Chromium (2026-12-14)
+
+Host runs that started Chromium inside a "2 GiB cgroup scope" did not bound Chromium. On the
+development notebook, Playwright's Chromium (build 1255) moves itself into its own systemd unit
+when a user session bus is reachable (`docs/d/D8-VALIDATION.md` §9.4, §9.6; `docs/RUNNING.md`
+§5.8). For those runs, the scope limited the server, the drivers and the test processes, and
+cgroup figures (`memory.peak`, `memory.current`) were partial. Per-process resident-memory
+figures in this file (Chromium "resident, summed", server process, test processes) were read per
+process and are unaffected. So are runs that start no Chromium (client and library suites, codec,
+corpus and resizing-worker measurements) and all functional results. The verified aggregate for
+four contained sessions is in `docs/d/D8-VALIDATION.md` §9.7.
+

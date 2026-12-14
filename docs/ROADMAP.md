@@ -1048,8 +1048,10 @@ to NORMAL cycle at 8 bpp; severe-pressure states remain unshown. Compares are sc
 32 bpp (P3); at 8 and 16 bpp they are shadow compares. 16 MiB is deferred and physically unvalidated, not failed;
 Windows 95, the 486 and non-MMX CPUs are static-check or intended targets only, not release blockers. No production
 policy changed. D8.5 (server concurrency and resources) is in progress on the host: isolation equivalent to single-session
-runs at 2, 3 and 4 sessions and the fifth session refused; each session's Chromium was found outside the bounded test
-scope, so D8.5 stays open for a contained re-measurement (`docs/d/D8-VALIDATION.md` §9.1 to §9.5).
+runs at 2, 3 and 4 sessions and the fifth session refused (accepted). Chromium's move into its own systemd unit was
+explained and prevented in the test environment; a contained four-session run peaked at 1401 MiB inside the 2 GiB
+ceiling. The server's residual memory after release is above the proposed margin (verdict pending,
+`docs/d/D8-VALIDATION.md` §9.6 to §9.9; deployment note `docs/RUNNING.md` §5.8).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

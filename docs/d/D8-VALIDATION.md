@@ -10,7 +10,7 @@ validation (D-172, §6); final checks become D8.8. D8.4 accepted and closed (202
 8, 16 and 32 bpp (§8.2.5); the P233 with 32 MiB physical at 800x600, 8, 16 and 24 bpp (§8.3.12); 16 MiB, Windows 95, 486 and
 non-MMX are physically unvalidated.**
 Baseline `55717c1` (D7 accepted and closed); decisions through D-181.
-D8.4 is closed (§8.5); D8.5 is in progress on the host (plan §9): 1 and 2 sessions accepted (§9.1); 3 and 4 sessions run with isolation met (§9.3); Chromium found outside the bounded scope (§9.4); verdict proposed, D8.5 open (§9.5). Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+D8.4 is closed (§8.5); D8.5 is in progress on the host (plan §9): functional isolation accepted (§9.1, §9.3); Chromium containment explained and verified in the test environment, contained four-session run (§9.6, §9.7); residual memory characterized, margin not met (§9.8); verdict proposed (§9.9). Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -1958,7 +1958,7 @@ Throughout: host available memory at least 8.5 GiB, PSI 0, and no `memory.events
 - Any difference, including one caused by deadlines under CPU contention (8 host threads), is reported as found and
   not normalised.
 
-### 9.3 Three- and four-session campaign (2026-12-14; awaiting operator review)
+### 9.3 Three- and four-session campaign (2026-12-14; functional results accepted; resource figures corrected in §9.7)
 
 Approved as proposed in §9.2: the existing 2 GiB scope; a 1.3 GiB stage stop for three sessions; the 1.75 GiB abort for
 four. Same harness, fixtures, policies and 60 s page deadline. Before the runs, the refusal probe was tightened:
@@ -2030,7 +2030,7 @@ no JPEG) and B and D (no SSIM or reduced budgets) keep their own decisions next 
   server process grow it further is not tested; each run started a new server.
 - The page-time and Chromium-memory lines are recorded per page in `server.log` of each run.
 
-### 9.4 Finding: each session's Chromium leaves the bounded scope (2026-12-14)
+### 9.4 Finding: each session's Chromium leaves the bounded scope (2026-12-14; mechanism confirmed in §9.6)
 
 **Observed [host].**
 - At every Chromium launch, the user's systemd manager started a transient unit `app-org.chromium.Chromium-<pid>.scope`
@@ -2048,8 +2048,10 @@ no JPEG) and B and D (no SSIM or reduced budgets) keep their own decisions next 
   to a browser started outside these tests.
 - The 2 GiB `MemoryMax` approved for these runs did **not** bound Chromium. The host stayed safe on its own margins:
   at least 7.6 GiB available, PSI at most 0.47.
-- The cgroup figures in §9.1 to §9.3 exclude Chromium. The journal's accounting for each Chromium unit gives a peak of
-  91 to 132 MiB per session (charged pages only; shared binary pages are charged elsewhere).
+- The cgroup figures in §9.1 to §9.3 exclude most of Chromium. cgroup v2 leaves memory charged to the cgroup where it
+  was allocated, so what the browser allocated before it moved stayed charged to the test scope. The journal's
+  accounting for each Chromium unit gives a peak of 91 to 132 MiB per session after the move (charged pages only;
+  shared binary pages are charged elsewhere). §9.7 has the corrected figures.
 - Summing the peaks gives an upper bound for four sessions plus harness of 1172 + 454 MiB, about 1.6 GiB. That is
   below the 2 GiB ceiling but close to the 1.75 GiB abort, and about 0.4 to 0.55 GiB of it is the harness.
 - The estimate in §9.2 rested on figures that excluded Chromium.
@@ -2066,7 +2068,7 @@ production change is made here.
 - Then repeat the four-session resource measurement once, with containment verified. Optionally run repeated bursts
   in one server process to bound the residual.
 
-### 9.5 Proposed D8.5 verdict (2026-12-14; for the operator)
+### 9.5 Proposed D8.5 verdict (2026-12-14; superseded by §9.9)
 
 - **Met.**
   - Concurrent-session isolation at 2, 3 and 4 sessions: exact semantic equivalence, independent ids, budgets,
@@ -2085,3 +2087,212 @@ production change is made here.
 - **Proposal.** Accept the isolation evidence. Keep D8.5 open until the containment correction in the harness and one
   contained re-measurement of four sessions, which also records the residual margin from that measurement. Long
   sessions stay D8.7's.
+
+### 9.6 Containment: mechanism, environment adjustment, verification (2026-12-14)
+
+**Mechanism [host, observed].**
+- Requester:
+  - A read-only D-Bus monitor on the user bus caught one `StartTransientUnit` call to `org.freedesktop.systemd1` per
+    Chromium launch. Each call asks for unit `app-org.chromium.Chromium-<pid>.scope` with `PIDs = [<pid>]` and
+    `Delegate = true`, where `<pid>` is the browser's main process.
+  - While Chromium ran, the only processes of the tree connected to the session bus were that main process (two
+    connections). The browser main process therefore requests its own move, and the processes it starts afterwards
+    are created in the new unit. The Playwright driver (node) and the server never connect to the bus.
+- Code:
+  - The binary (Playwright's `chrome-headless-shell`, build 1255) contains `StartTransientUnit`,
+    `org.freedesktop.systemd1.Manager`, the name pattern `app-$1-$2.scope` and the source path
+    `components/dbus/xdg/systemd.cc`, next to the XDG desktop-portal registration strings.
+  - Its purpose (identifying the application to desktop portals) is inferred from that placement; the source was not
+    read.
+- Launch environment (same launch code as the server, `browsing.chromium.Browser`, one launch per variant):
+  - With `DBUS_SESSION_BUS_ADDRESS` present, all 7 Chromium processes ended up in the new unit.
+  - Without it in the launching process's environment, Chromium opened no bus connection and requested no unit.
+    Every process stayed in the scope; the page worked and cleanup was complete. Chromium did not fall back to the
+    default bus socket in this setup.
+- Nothing in systemd, the desktop, system services or other browsers was changed. A Chromium started outside these
+  tests was never touched.
+
+**Implications of removing the variable (server process environment, tests only).**
+- Security:
+  - The Chromium sandbox is unchanged. `server/check_sandbox.py` with and without the variable gives the same
+    result: renderers under seccomp-BPF with no_new_privs, the same AppArmor profile, "sandbox enabled". The server's
+    start-up sandbox check passes in every contained run.
+  - The browser process also loses access to the user's session services (systemd user manager, portals), which
+    reduces what it can reach.
+- Function: browsing output is identical (below). Headless Chromium's other session-bus uses (desktop portals,
+  notifications, accessibility, media controls) are not used by the server; that list is inferred, not exhaustive.
+- No production code changed. The adjustment is in the harness only (`--session-bus remove`, the default).
+
+**Harness containment check (`server/tests/containment.py`, `d85run.py`).**
+- Tracking:
+  - Every descendant of the harness (server, drivers, Chromium, clients) is tracked by (pid, start time).
+  - A process is owned only if its parent is owned, alive in the same scan and started no later.
+  - A tracked process stays tracked after it is reparented or moves.
+- Checking:
+  - Each process's cgroup is read when it is first seen and then every 0.1 s until it ends.
+  - The first owned process seen outside the scope stops the run: no further client starts, and clients are
+    stopped.
+- Cleanup: after the stop, owned processes still alive anywhere are ended, each identity re-checked just before it is
+  signalled. Unrelated processes are never signalled.
+- Limits:
+  - This is detection by sampling, not prevention. A process that lives less than one scan, or that leaves and returns
+    between scans, is not seen.
+  - The scan interval stretched under load (largest gap 0.3 s alone, 0.5 to 0.9 s with two sessions, 2.95 s with
+    four, when the harness's own threads generated the gallery).
+  - Containment is therefore corroborated two other ways:
+    - the systemd user journal: no `app-org.chromium` unit started during any contained run;
+    - the memory samples: at each of them the scope's `cgroup.procs` held the whole server tree plus the harness. In
+      the uncontained four-session run it was up to 23 processes short.
+
+**Negative controls.**
+- Unit tests:
+  - fake process tables: detection, pid reuse, reparenting, cleanup limited to owned processes, a reused pid spared at
+    signalling time;
+  - a real child that moves itself into another transient user scope (`systemd-run --user --scope`) is detected and
+    ended by identity, while a plain child is not flagged.
+- Real Chromium with the variable kept (`--session-bus keep`, one session):
+  - the checker stopped the run 0.67 s after start, on the server's start-up sandbox-check Chromium: 7 processes, all
+    outside when first seen;
+  - no client started, nothing was left.
+  - The first attempt exposed a harness defect: a client was still started after an abort raised before the clients.
+    It was corrected (`c9298f1`) and the control repeated.
+
+**Staged verification (contained, `--session-bus remove`).**
+- One session (A): 0 violations over 23 owned processes, and 0 of 1540 fields differ from the isolated references.
+  The start-up sandbox check passed, cleanup was complete, and no unit was started.
+- Two sessions (A+B, with the refusal probe at `--max-sessions 2`), run as a diagnostic (§9.8):
+  - 0 violations;
+  - A 0 of 1540, B 0 of 482 against the references;
+  - the refusal was genuine, with no Chromium started for the refused client.
+  - Two more diagnostic runs of the same pair: 0 violations, 0 problems.
+
+### 9.7 Contained four-session run and corrected resource figures (2026-12-14)
+
+**Contained four-session run (A, B, C, D, `--probe-refusal --max-sessions 4`; authoritative, no diagnostics).**
+- Containment: 0 violations over 62 owned processes (51 Chromium), no unit started, `cgroup.procs` complete at every
+  sample.
+- Equivalence: A 0 of 1540, B 0 of 482, C 0 of 1540, D 0 of 482 fields differ, against the isolated references and
+  against the uncontained four-session run. The environment change does not alter behaviour.
+- All 4 sessions were busy at once for 10.2 s. A completed 5 documents and C 7 after B and D had ended.
+- The fifth client was refused while sessions 1 to 4 were live (none ended, all clients running); 33 processes before
+  and after.
+- Every stream had 0 problems. Every Chromium process ended, and nothing was left. No safeguard fired: PSI some10 at
+  most 0.18, host available memory at least 7.5 GiB.
+- Timing, first (heavy) document:
+
+  | | isolated | contained, 4 sessions |
+  |---|---|---|
+  | A | 2.9 s | 7.3 s |
+  | B | 1.4 s | 6.8 s |
+  | C | 13.8 s | 19.1 s |
+  | D | 1.5 s | 7.0 s |
+
+  Other documents took 0.6 to 1.8 s. The longest document left 40.9 s of the 60 s page deadline.
+
+**Corrected memory figures.** Four kinds of figure are kept apart:
+- (a) what the uncontained runs charged to the test cgroup: the server, the drivers, the harness, and Chromium's
+  allocations made before it moved;
+- (b) what the Chromium units recorded as their peaks after the move;
+- (c) an estimate (a + b) from peaks that did not occur at the same moment, so it is not an aggregate;
+- (d) the verified aggregate peak: one cgroup `memory.peak` with every owned process inside it.
+
+| sessions | (a) uncontained, test cgroup | (b) Chromium units, sum of per-unit peaks | (c) estimate a + b | (d) contained, verified aggregate |
+|---|---|---|---|---|
+| 1 | 408 to 470 MiB | 129 to 130 MiB | 0.53 to 0.59 GiB | 453 MiB |
+| 2 | 601 to 647 MiB | 222 MiB | 0.80 to 0.85 GiB | 745 to 793 MiB (diagnostic runs) |
+| 3 | 885 MiB | 352 MiB | 1.21 GiB | not run contained |
+| 4 | 1172 to 1176 MiB | 450 to 454 MiB | 1.58 to 1.59 GiB | **1401 MiB** |
+
+- The estimate (c) overstates the verified peak by 0.1 to 0.2 GiB, as non-simultaneous peaks would.
+- The verified four-session peak includes the harness: its own RSS was 301 MiB at the moment of the peak, and up to
+  544 MiB at other moments.
+- The server process peaked at 290 MiB.
+- The 2 GiB scope with the 1.75 GiB abort holds the contained four-session workload with about 390 MiB to the abort.
+
+**Earlier measurements with the same limitation.**
+- In every host run that started Chromium inside a 2 GiB scope, the scope did not bound Chromium and its cgroup
+  figures were partial. This covers D8.5 §9.1 to §9.3 and the server test suite run in D8.5. It very probably also
+  covers earlier stages that used the same Chromium build, because the mechanism belongs to the browser; that is not
+  verified for older builds.
+- Per-process RSS figures (from `/proc` or a process's own peak) are not affected. The same goes for functional
+  results, and for runs that start no Chromium: the client and library suites, codec and corpus measurements, and the
+  D6.2 resizing worker measurement.
+- Marked in `docs/BENCHMARKS.md`.
+
+### 9.8 Server residual memory (2026-12-14)
+
+The criterion proposed in §9.2 (server RSS within 100 MiB of baseline after release) is **not met**: +202 MiB after the
+contained four-session run (255 against 53 MiB). It is not redefined here.
+
+**Diagnostic runs (two sessions, contained, `--diag`).** These are separate from the authoritative figures. The server
+logs RSS, glibc heap totals (`mallinfo2`), the number of malloc arenas, Python's allocated blocks, live session objects
+(a weak set) and running sessions every 2 s. Once the server has been idle for 4 s, it logs one diagnostic
+`gc.collect()` between two readings.
+
+| server process | RSS | glibc heap in use | free but retained | arenas | session objects alive |
+|---|---|---|---|---|---|
+| start | 53 MiB | 9 MiB | 1 MiB | 3 | 0 |
+| sessions ended, before the collection (stable for 16 s) | 149 MiB | 25 MiB | 73 MiB | 22 | 2 |
+| after the diagnostic collection (13,701 objects freed) | 113 MiB | 10 MiB | 52 MiB | 22 | 0 |
+
+**Findings.**
+- Session objects and buffers left reachable: **not observed.**
+  - After ending, the two session objects survive only as cyclic garbage: they are freed by a collection and nothing
+    else holds them.
+  - Until Python's automatic full collection runs, they keep their buffers (here about 36 MiB of RSS).
+  - The live heap after collection is within 1 MiB of the start.
+- Allocator retention: **consistent.**
+  - After collection, 52 MiB stays free inside glibc's heap.
+  - glibc gives each thread its own arena: 22 arenas, against 3 at start. Retention therefore grows with how many
+    session threads ran at once, which matches the growth of the residual with concurrency (§9.3).
+  - Large native buffers (Pillow and numpy image data) were returned: 0 bytes mmapped after release. Their smaller
+    freed allocations are part of the retained heap and cannot be attributed by library.
+- Persistent caches: production code has one module-level cache, `convert._utf16` (at most 256 text strings). The
+  resizing caches belong to each session and go with it.
+- Remaining about 7 MiB: Python object blocks (+43,000 blocks) and modules first imported during a session (inferred).
+- Other leaks: none observed. Threads are back to 2, and every Chromium and driver process ended. File descriptors
+  were not measured.
+- Four sessions were not run with diagnostics, so the decomposition of the +202 MiB at four sessions is inferred from
+  two.
+- No forced collection, allocator setting or production change was made outside the diagnostic runs.
+
+**Bounded retention or cumulative growth.** One server instance has not yet served repeated four-session bursts.
+Proposed minimum design (not run):
+- One contained server, the same 2 GiB scope and safeguards.
+- Three bursts of A, B, C and D at once, with 15 s idle between bursts.
+- Server RSS recorded at each idle point, without diagnostics, and each burst compared semantically with the
+  references.
+- Reading: if the residual after bursts 2 and 3 stays within 20 MiB of the residual after burst 1, retention is
+  bounded; steady growth would indicate accumulation.
+- A fourth, diagnostic, burst may follow to split the final figure.
+- About 3 minutes, test code only (a `--bursts` option).
+
+### 9.9 Deployment implications and proposed D8.5 verdict (2026-12-14; for the operator)
+
+**Deployment.**
+- When a user session bus is reachable through `DBUS_SESSION_BUS_ADDRESS`, Playwright's Chromium (build 1255) moves
+  itself into its own systemd unit. A memory limit on the server's unit, scope or cgroup then bounds the server and
+  the Playwright driver, but not Chromium.
+- Starting the server without that variable kept Chromium in the server's cgroup on this host, with the sandbox and
+  the output unchanged. That is a **verified test-environment configuration**, on one host and one Chromium build. It
+  is **not a supported deployment configuration**: other environments may provide the bus differently, and a system
+  service may behave otherwise.
+- No claim is made that a systemd `MemoryMax` limits the whole application. `docs/RUNNING.md` §5.8 states this and how
+  to check where Chromium runs.
+
+**Proposed verdict.**
+- **Met.**
+  - Functional isolation (accepted).
+  - Containment in the test environment: mechanism identified, environment adjustment verified with negative
+    controls, a contained four-session run with 0 violations and identical behaviour.
+  - Verified aggregate peak at four sessions: 1401 MiB inside the 2 GiB ceiling.
+- **Not met.** The 100 MiB residual margin (+202 MiB at four sessions).
+  - The diagnostics show no reachable session state.
+  - They are consistent with per-thread allocator retention and with collectable cyclic garbage.
+  - Whether the residual stays bounded over repeated bursts is not shown.
+- **Proposal.** Close D8.5 when the operator either:
+  - accepts the residual as characterized, with the repeated-burst check moved to D8.7's long-session validation; or
+  - authorizes the three-burst run above first.
+
+  In both cases the deployment note stays, and a supported production containment configuration remains future
+  work.
