@@ -23,7 +23,7 @@ PSI_START_MAX = 5.0
 PSI_RUN_MAX = 20.0                      # d85run.ABORT_PSI_SOME10
 PROCS_PER_SESSION = 40                  # d85run.ABORT_PROCS_PER_SESSION
 
-MAX_BURSTS = 30
+MAX_BURSTS = 30                         # the planned maximum; C2 runs fewer (SOAKS, D-187)
 CONFIGS = "A,B,C,D"
 BURST_IDLE_S = 15
 FINAL_IDLE_S = (15, 60, 300)            # after the last burst's release; 15 s is its own idle point
@@ -41,10 +41,11 @@ SHUTDOWN_MARGIN_S = 300                 # for the outer `timeout`: stopping and 
 
 SOAKS = {
     # C1: authoritative. No diagnostic instrumentation in the server.
-    "c1": {"diag": None, "final_walk": False, "final_gc": False},
+    "c1": {"bursts": 30, "diag": None, "final_walk": False, "final_gc": False},
     # C2: diagnostic. The light observer, then once after the 300 s reading: the cycle walk and
-    # one full collection.
-    "c2": {"diag": "light", "final_walk": True, "final_gc": True},
+    # one full collection. At most 8 bursts (D-187): C1 reached the preventive stop in burst 8,
+    # and C2 is attribution, not an acceptance verdict.
+    "c2": {"bursts": 8, "diag": "light", "final_walk": True, "final_gc": True},
 }
 
 
@@ -52,22 +53,29 @@ def final_budget_s(soak):
     return FINAL_IDLE_BUDGET_S + (FINAL_DIAG_BUDGET_S if SOAKS[soak]["final_gc"] else 0)
 
 
-def deadline_s(soak, bursts=MAX_BURSTS):
-    return STARTUP_BUDGET_S + bursts * CYCLE_BUDGET_S + final_budget_s(soak)
+def bursts_of(soak):
+    return SOAKS[soak]["bursts"]
 
 
-def outer_timeout_s(soak, bursts=MAX_BURSTS):
-    return deadline_s(soak, bursts) + SHUTDOWN_MARGIN_S
+def deadline_s(soak):
+    """The approved fixed deadline, computed for MAX_BURSTS whatever the soak's burst count:
+    C2's cap at 8 bursts (D-187) leaves its 4080 s deadline unchanged."""
+    return STARTUP_BUDGET_S + MAX_BURSTS * CYCLE_BUDGET_S + final_budget_s(soak)
 
 
-def plan(soak, bursts=MAX_BURSTS):
+def outer_timeout_s(soak):
+    return deadline_s(soak) + SHUTDOWN_MARGIN_S
+
+
+def plan(soak, bursts=None):
     """The fixed configuration of a soak run, as recorded in its summary."""
     s = SOAKS[soak]
+    bursts = bursts_of(soak) if bursts is None else bursts
     return {"soak": soak, "authoritative": soak == "c1", "configs": CONFIGS, "bursts": bursts,
             "sessions": 4 * bursts, "burst_idle_s": BURST_IDLE_S, "final_idle_s": list(FINAL_IDLE_S),
             "preventive_stop_mib": PREVENTIVE_STOP_MIB, "emergency_abort_mib": EMERGENCY_ABORT_MIB,
             "scope_limit_mib": SCOPE_LIMIT_MIB, "host_avail_start_mib": HOST_AVAIL_START_KIB >> 10,
-            "host_avail_run_mib": HOST_AVAIL_RUN_KIB >> 10, "deadline_s": deadline_s(soak, bursts),
+            "host_avail_run_mib": HOST_AVAIL_RUN_KIB >> 10, "deadline_s": deadline_s(soak),
             "cycle_budget_s": CYCLE_BUDGET_S, "final_budget_s": final_budget_s(soak),
             "diag": s["diag"], "final_walk": s["final_walk"], "final_gc": s["final_gc"]}
 

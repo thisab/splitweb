@@ -93,21 +93,28 @@ def run_sim(soak, **kw):
 
 class ConfigTest(unittest.TestCase):
     def test_soak_fixed_configuration(self):
-        for soak in ("c1", "c2"):
+        for soak, n in (("c1", 30), ("c2", 8)):        # C2 capped at 8 bursts (D-187)
             a = args("--soak", soak)
             H.validate(a)
-            self.assertEqual(a.bursts, 30)
+            self.assertEqual(a.bursts, n)
             p = SK.plan(soak, a.bursts)
-            self.assertEqual((p["sessions"], p["preventive_stop_mib"], p["emergency_abort_mib"]), (120, 1600, 1792))
+            self.assertEqual((p["bursts"], p["sessions"], p["preventive_stop_mib"], p["emergency_abort_mib"]),
+                             (n, 4 * n, 1600, 1792))
             self.assertEqual(p["final_idle_s"], [15, 60, 300])
             self.assertEqual(SK.EMERGENCY_ABORT_MIB << 20, H.ABORT_CGROUP)
+            self.assertEqual(p["deadline_s"], SK.deadline_s(soak))
+            self.assertEqual(SimRun(a).deadline, SK.deadline_s(soak))
         self.assertEqual(SK.deadline_s("c1"), 3480)
-        self.assertEqual(SK.deadline_s("c2"), 4080)
+        self.assertEqual(SK.deadline_s("c2"), 4080)                 # unchanged by the cap
         self.assertEqual(SK.outer_timeout_s("c2"), 4380)
         self.assertLessEqual(SK.deadline_s("c2"), H.MAX_DEADLINE_S)
+        a = args("--soak", "c2", "--bursts", "8")
+        H.validate(a)
+        self.assertEqual(a.bursts, 8)
 
     def test_negative_controls_rejected(self):
         bad = [("--soak", "c1", "--diag"), ("--soak", "c2", "--diag-cycles"), ("--soak", "c1", "--bursts", "29"),
+               ("--soak", "c2", "--bursts", "30"), ("--soak", "c2", "--bursts", "9"), ("--soak", "c2", "--bursts", "7"),
                ("--soak", "c1", "--preventive-stop-mib", "1700"), ("--soak", "c1", "--abort-cgroup-mib", "1900"),
                ("--soak", "c1", "--deadline-s", "9000"), ("--soak", "c1", "--session-bus", "keep"),
                ("--soak", "c2", "--allow-unbounded"), ("--bursts", "4"), ("--bursts", "31"),
@@ -200,9 +207,11 @@ class SafeguardTest(unittest.TestCase):
 
 
 class SimulatedCampaignTest(unittest.TestCase):
-    def test_c2_thirty_bursts_and_final_order(self):
+    def test_c2_eight_bursts_and_final_order(self):
         r, info = run_sim("c2")
-        self.assertEqual(r.started_bursts, list(range(1, 31)))
+        self.assertEqual(r.started_bursts, list(range(1, 9)))
+        self.assertEqual(len(info["bursts"]), 8)
+        self.assertTrue(H.soak_criteria(info | {"final": {}}, [])["complete"])
         self.assertIsNone(r.abort)
         self.assertEqual(r.killed, [])
         final = [t for t in r.tags if not t.startswith("b")]
@@ -227,9 +236,9 @@ class SimulatedCampaignTest(unittest.TestCase):
         self.assertNotIn("walk_budget_mib", info["final"])
 
     def test_preventive_stop_no_further_burst(self):
-        r, info = run_sim("c2", burst_samples={12: [1500 * MIB, 1650 * MIB, 1550 * MIB]})
-        self.assertEqual(r.started_bursts, list(range(1, 13)))
-        self.assertEqual(info["not_started"]["burst"], 13)
+        r, info = run_sim("c2", burst_samples={6: [1500 * MIB, 1650 * MIB, 1550 * MIB]})
+        self.assertEqual(r.started_bursts, list(range(1, 7)))
+        self.assertEqual(info["not_started"]["burst"], 7)
         self.assertIn("preventive stop", info["not_started"]["why"])
         self.assertEqual(r.killed, [])                         # the burst in progress finished
         self.assertIsNone(r.abort)
@@ -237,6 +246,18 @@ class SimulatedCampaignTest(unittest.TestCase):
         crit = H.soak_criteria(info | {"bursts": info["bursts"]}, [])
         self.assertFalse(crit["complete"])
         self.assertIsNone(crit["c4_heap_in_use"]["pass"])
+
+    def test_c2_preventive_stop_in_last_burst(self):
+        # A stop latched in burst 8 of C2 starts nothing further; the planned count has run, and the
+        # final readings, walk and collection follow once, in order.
+        r, info = run_sim("c2", peaks={8: 1641 * MIB})
+        self.assertEqual(r.started_bursts, list(range(1, 9)))
+        self.assertNotIn("not_started", info)
+        self.assertIsNotNone(info["safeguards"]["preventive_stop"])
+        self.assertEqual(r.killed, [])
+        self.assertIsNone(r.abort)
+        self.assertEqual([t for t in r.tags if not t.startswith("b")][2:3], ["final pre"])
+        self.assertEqual([t for t in r.tags if t == "final-gc"], ["final-gc"])
 
     def test_preventive_stop_from_burst_peak(self):
         r, info = run_sim("c1", peaks={7: 1601 * MIB})
@@ -252,8 +273,8 @@ class SimulatedCampaignTest(unittest.TestCase):
         self.assertNotIn("final pre", r.tags)
 
     def test_abort_after_preventive_stop(self):
-        r, info = run_sim("c2", burst_samples={9: [1610 * MIB, 1795 * MIB]})
-        self.assertEqual(r.started_bursts, list(range(1, 10)))
+        r, info = run_sim("c2", burst_samples={7: [1610 * MIB, 1795 * MIB]})
+        self.assertEqual(r.started_bursts, list(range(1, 8)))
         self.assertTrue(r.killed)
         self.assertIsNotNone(r.guards.stop)
         self.assertIsNotNone(r.abort)

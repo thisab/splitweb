@@ -16,7 +16,7 @@ memory pressure; it stops everything it started on unexpected memory pressure,
 uncontrolled process growth or a failed session, and checks that nothing it started is left.
 
 `run --soak c1|c2` is the D8.7 stage C server soak (D-185, D8-VALIDATION §11.9; configuration and
-safeguards in soak.py): 30 bursts of A,B,C,D in one server, final readings 15, 60 and 300 s after
+safeguards in soak.py): 30 (c1) or at most 8 (c2, D-187) bursts of A,B,C,D in one server, final readings 15, 60 and 300 s after
 the last burst, a latching preventive stop (1600 MiB: no further burst) separate from the
 emergency abort (above 1792 MiB, host memory, pressure, processes, containment, deadline: the
 clients are ended at once), and a fixed overall deadline. c1 is authoritative and has no
@@ -209,7 +209,7 @@ class Run:
             self.abort_cg = a.abort_cgroup_mib << 20
         prev = (SK.PREVENTIVE_STOP_MIB if self.soak else getattr(a, "preventive_stop_mib", 0)) or 0
         if self.soak:
-            self.deadline = SK.deadline_s(self.soak, a.bursts)
+            self.deadline = SK.deadline_s(self.soak)
         else:
             self.deadline = getattr(a, "deadline_s", 0) or RUN_TIMEOUT_S
         if self.deadline > MAX_DEADLINE_S:
@@ -892,10 +892,11 @@ def validate(a):
     if a.bursts < 0 or a.bursts > SK.MAX_BURSTS:
         raise SystemExit(f"--bursts: 0 to {SK.MAX_BURSTS}")
     if a.soak:
+        n = SK.bursts_of(a.soak)
         if a.bursts == 0:
-            a.bursts = SK.MAX_BURSTS
+            a.bursts = n
         fixed = {"--mode concurrent": a.mode == "concurrent", f"--configs {SK.CONFIGS}": a.configs == SK.CONFIGS,
-                 f"--bursts {SK.MAX_BURSTS}": a.bursts == SK.MAX_BURSTS, "--reference": bool(a.reference),
+                 f"--bursts {n}": a.bursts == n, "--reference": bool(a.reference),
                  "--gallery-files": a.gallery_files, "no --diag": not a.diag, "no --diag-cycles": not a.diag_cycles,
                  "no --probe-refusal": not a.probe_refusal, "no --variant": not a.variant,
                  "no --max-sessions other than 4": a.max_sessions in (0, 4), "--session-bus remove": a.session_bus == "remove",
@@ -1268,14 +1269,14 @@ def build_parser():
                         "(negative control: the browser then moves itself to its own systemd scope)")
     r.add_argument("--bursts", type=int, default=0,
                    help="repeat the concurrent set this many times in one server, 15 s idle between "
-                        "(at most 3; 30 only as --soak)")
+                        "(at most 3; more only as --soak)")
     r.add_argument("--reference", help="isolated reference run for the per-burst equivalence check")
     r.add_argument("--gallery-files", action="store_true",
                    help="serve the gallery from files generated once before the run (hash-checked)")
     r.add_argument("--soak", choices=sorted(SK.SOAKS),
                    help="D8.7 stage C (D-185): c1 authoritative (no server instrumentation) or c2 diagnostic "
                         "(light observer, then the cycle walk and one collection after the 300 s reading); "
-                        "30 bursts of A,B,C,D, preventive stop 1600 MiB, emergency abort above 1792 MiB, "
+                        "30 (c1) or 8 (c2) bursts of A,B,C,D, preventive stop 1600 MiB, emergency abort above 1792 MiB, "
                         "fixed deadline (soak.py); needs --mode concurrent --configs A,B,C,D --reference --gallery-files")
     r.add_argument("--diag-cycles", action="store_true",
                    help="D8.7 stage D diagnostic: after the sessions end, one walk of the session-object "
