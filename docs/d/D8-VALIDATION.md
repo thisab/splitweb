@@ -10,7 +10,7 @@ validation (D-172, §6); final checks become D8.8. D8.4 accepted and closed (202
 8, 16 and 32 bpp (§8.2.5); the P233 with 32 MiB physical at 800x600, 8, 16 and 24 bpp (§8.3.12); 16 MiB, Windows 95, 486 and
 non-MMX are physically unvalidated.**
 Baseline `55717c1` (D7 accepted and closed); decisions through D-181.
-D8.4 is closed (§8.5); D8.5 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+D8.4 is closed (§8.5); D8.5 and later stages have not begun (D8.5 plan: §9). Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -1769,3 +1769,58 @@ observation, which D8.7 covers.
 **Next physical configuration.** The P233 may return to 64 MiB. D8.5 is a server stage and needs no particular display
 mode; the mode for D8.7 is chosen with that campaign. One monitor is shared by both machines, so no display or hardware
 change is requested before a stage needs one.
+
+## 9. D8.5 server concurrency and resources (plan recovered 2026-12-14; not begun)
+
+**Scope (unchanged, §1 to §3, `docs/d/D7-CLOSURE.md` C4, gate G8).** Mandatory: basic concurrent-session isolation and
+the rejected-candidate gallery workload. Optional, only if the mandatory measurements justify them: scalability
+characterisation and converting the SSIM measurement band by band (removing the full-size uint8 copies,
+`docs/d/D6.2-ADAPTIVE-RESIZING.md` §3); either would be proposed separately, and no production default changes without
+approval. Adaptive quality (checkpoint F) is out of scope.
+
+**What the server holds per session [code].** One thread and one sandboxed Chromium per session (about 300 to 600 MB
+each, `docs/RUNNING.md`), its own planner (`swcore/session.py`) and its own resizing strategy with its classification and
+fidelity caches (`imgresize.Strategy`). `--max-sessions` defaults to 4; a further session is refused with "too many
+sessions".
+
+**Isolation requirements (G8).**
+- At least 4 concurrent sessions with different negotiated limits (format, image budget, decode reserve, codecs,
+  viewport): each session's per-document U, image ids, registrations, reuses and frees equal a single-session run of
+  the same script with the same limits.
+- No cross-session image, id or state: no image registered or freed in one session appears in another; history and
+  navigation stay per session; each Chromium has its own context.
+- Per-session memory is released after termination: the session's Chromium process tree exits and server RSS returns
+  to within a recorded margin of its baseline.
+- Peak server RSS recorded (the server process and each Chromium tree).
+- Negative controls: a fifth session is refused at the default limit; the comparison flags a deliberately different
+  script (non-vacuity).
+
+**Image quality and resource consumption (gallery).** A page of photographs that fail the fidelity floor (SSIM 0.80) at
+reduced sizes, so that candidates are rejected: the workload completes within the server's limits (document budget,
+deadlines, no planner assertion), every admitted reduction meets the floor, and SSIM runs, analysis time and peak RSS
+are recorded against the D6.2 review (17 of 40 photographs admitted, 34 SSIM runs, analysis 1.28 s, peak RSS 193 to
+324 MiB). Run once alone and once beside three other sessions. Visual quality judgement stays in D8.7.
+
+**Existing material.** `tools/synthetic/check.py` (host reference client with configurable limits; stream check with a
+problem count), `server/tests/test_browse.py` (end to end against a local origin), `server/tests/pages/`, the server's
+per-document log (U, registered, reused, freed, placeholders), the `--max-sessions 0` busy check (`docs/BENCHMARKS.md`),
+D6.2's banded-SSIM peaks (2.8, 4.6 and 8.7 MiB at 0.6, 1.9 and 6 Mpx) and the single-session G3 evidence of D8.1 and D8.4.
+**Missing, to be written as test code only:** a reproducible gallery fixture (procedurally generated photographs, no
+third-party images) and a harness that starts N checkers at once, collects per-session summaries and compares them with
+single-session runs.
+
+**Host and physical tests.** Host only: server isolation is a server property, and the reference client produces the
+same protocol traffic with any negotiated limits, so host clients give equivalent evidence. **Simultaneous physical jobs
+are not needed** and are not proposed (one monitor serves both machines); any simultaneous physical campaign would need
+its own approval. An optional single P233 session against a server already carrying host sessions may be proposed after
+the host results, one physical job at a time.
+
+**Resource ceilings (host: 18 GiB, no swap).** Check free memory and pressure first; loopback only, ports 8094 to 8097;
+Chromium sandboxed; one suite at a time. Measure 1 and 2 sessions inside the usual 2 GiB scope first; four sessions with
+Chromium may exceed it (4 x 300 to 600 MB plus the server), so the 4-session and gallery-beside-sessions runs use one
+scope whose limit is set from that measurement and approved before use. Per-job timeouts; every process started is
+stopped by its pid.
+
+**Acceptance (from §3).** All isolation requirements met with 0 problems in every checker stream; per-session memory
+released; peak RSS recorded; the gallery completes within the server's limits alone and beside other sessions; the
+negative controls behave as expected. Anything not met is reported as missing evidence, not as a pass.
