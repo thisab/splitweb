@@ -3065,7 +3065,7 @@ depths, RGB555 p12) exceed it.
 - **E5 changed the trade materially but not decisively.** The recurring repaint penalty of balanced fell from 1.4-2.3x
   (D6.2) to 1.1-1.2x for the RGB555 fallback and PAL8 on high colour, and to parity for RGB555 on a 24-bit band.
 - **Memory and decode benefits are large and consistent** in every representation: heap after first paint -49 to -60 %,
-  decode -50 to -71 %, decoded image bytes -33 to -55 %, encoded -10 to -54 %, U and L lower; first paint shorter where
+  decode -49 to -71 %, decoded image bytes -33 to -55 %, encoded -10 to -54 %, U and L lower; first paint shorter where
   measurable beyond the noise.
 - **Configuration-specific evidence for post-release policy work:** balanced meets the repaint criterion for an RGB555
   session only when the client draws it into a 24-bit BGR band with the software stretch. The server cannot tell that
