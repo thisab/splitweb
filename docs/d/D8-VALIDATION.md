@@ -1414,6 +1414,69 @@ is requested only after all useful tests of the current mode are done.
   semantics are verified and an explicit backup and restoration procedure is prepared. `SYSTEM.INI` is not modified and
   no memory replacement is requested now.
 
+### 8.3.5 R7A results: bounded pressure at 800x600, 8 bpp, 32 MiB [hw, 2026-12-14]
+
+**Authorization and instrument.** The operator approved R7A (8 MiB ceiling; levels 4, 6 and 8 MiB) and did not approve R7B.
+The authorization required job-wide tracking of swap growth, page-outs and allocation latency, a halt on any safety stop,
+prompt release of the artificial pressure on an abort, and the V_eff at every level. The existing `mempress` measured its
+swap and page-out limits from the start of each `grow` command, halted only on a second latency stop, and kept the held
+memory after a stop. **A test-mode-only change was therefore made** (`client-win32/src/test.c`, opt-in keyword
+`mempress grow N job`; commit `8b70b47`; no production source file changed): the paging baseline is taken at the first such
+command and the 256 KiB swap and 64 page-out limits are cumulative over the job, the first latency stop halts growth, any
+stop other than the target releases everything at once and keeps growth halted, and the log carries `veff`. The
+per-command limits are unchanged. The executable changed from `26ec47faac766814` to `cf01947e2a45bfeb` (+1,024 B); `check_exe`
+passes. Scripts without the keyword behave as before. The P233 was prepared as before: `MEMDIAG` pre-read (available
+2,504 KiB, disk cache 11.8 MiB, page-outs 12, swap in use 2.3 MiB), the synthetic server on a LAN port, one job.
+
+**Result.** `RESULT: ok`, 0 errors, heap and GDI 0 at exit, **2 checks skipped**. The two skips are the `compare` lines: the
+R7 script omitted the `shadow` command, and the 8 bpp display cannot be read back, so there is **no rendering comparison
+in R7A**. It is a script defect, recorded as missing evidence, not as a pass. G3: the client's U (179,041; 195,746; 380,003;
+382,287; 382,287) equals the planner's U for 5 of 5 documents. Memory failures 0, FAILED 0.
+
+| Level | Artificial held | V_eff (memadv; controller) | State | L_soft | Disk cache; L1 decoded | Evictions; placeholders | Swap in use; page-outs | Repaint; navigation |
+|---|---|---|---|---|---|---|---|---|
+| base | 0 | 11,755,520; 12,181,504 | NORMAL | 6,236,160 (= A) | 12.82 MB; 235,456 B | 0; none | 2.45 MB; 12 | not measured (first paint: 4 decodes, 140 ms); 3.17 s (first load, `photos2`) |
+| 4 MiB | 4,096 KiB (target reached, max step 30.8 ms) | 10,665,984 right after; 10,866,688 after 3 s; controller 10,665,984 | **PRESSURED** (1 escalation) | **3,118,080** (A/2) | 11.87 MB; L1 **30,064 B** after the trim (261,056 B after the next page) | **3 evictions** (soft); none | **3.89 MB** (+1.44 MB); 12 | **80.5 ms** (3 decodes: the trimmed copies decoded again); 292 ms (`many`) |
+| 6 MiB | **4.5 MiB reached**: the next 512 KiB step took **1,084 ms**: **abort** (latency stop; job swap +1.44 MB also above the 256 KiB limit); all 4,608 KiB **released at once** | 10,096,640 at the stop; **14,819,328** after the release | PRESSURED | 3,118,080 | 11.30 MB; L1 261,056 then 520,912 B | 3; none new | 4.03 MB; 12 | 36.2 ms; 3.20 s (`photos`; 3.55 s for the same page's first load unpressured in `P1`) |
+| 8 MiB | **not attempted** (growth halted by the abort; `grow` skipped and logged) | 14,356,480 | RECOVERING (L_soft 3,897,600) | 3,897,600 | 11.30 MB; 520,912 B | 3; designed placeholders of the `codecs` page, as unpressured | 4.03 MB; 12 | 44.6 ms; 68 ms (`codecs`) |
+| after release | 0 | 14,336,000 to 14,360,576 | RECOVERING (4,677,120) then **NORMAL** by 12 s | 4,677,120 then **6,236,160** (= A) | 11.30 MB; 527,504 B | 3; same | 4.03 MB; 12 | 43.3 ms; 94 ms (`photos2`) |
+
+Controller totals: escalations 1, recoveries 4 (steps of A/8, 779,520 B), alloc fails 0, soft refusals 0, soft evictions 3,
+clamps 0 (the capacity rule did not act), degraded 0. The client's own counters show page-outs unchanged at 12; `MEMDIAG`
+after the job shows 15, discards 203 to 1,059, the Windows swap file grown from 16 to 24 MiB with 4.0 MiB in use (+1.5 MiB,
+Windows' own paging of other pages), disk cache 12.35 to 11.30 MiB, available memory 2,504 to 6,316 KiB, no defective swap
+pages, page-ins +2,012.
+
+**What this establishes.**
+- *Verified adaptation, moderate pressure:* the controller left NORMAL on qualified swap growth at 4 MiB of pressure
+  (PRESSURED), halved `L_soft`, trimmed L1 from 235 KB to 30 KB with 3 soft evictions, kept serving navigation and
+  repaints at normal speed (36 to 45 ms; 80.5 ms once, while the 3 trimmed copies were decoded again), and recovered in steps to NORMAL with `L_soft` back to A within 12 s of the
+  release; accounting held (G3 5 of 5, L <= `L_soft` after the trim, 0 memory failures); heap and GDI 0; the safeguards
+  worked as specified (an abort on the first 1.08 s step and an immediate release, after which V_eff rose to 14.8 MiB).
+- *Not verified (coverage limitation, not a defect):* the CONSTRAINED state (the capacity rule needs V_eff under about 6.1
+  MiB), the DEGRADED state, behaviour with L1 large (L1 never exceeded 0.53 MB), image-level placeholders caused by
+  the controller (memory failures 0), and anything under severe pressure. The strong claim is **not** made.
+- *Observation:* V_eff did not fall in step with the held pressure. With 4 MiB held it fell by 1.5 MiB while the swap use rose
+  1.4 MiB and the cache fell 0.95 MB: Windows met the demand largely by paging other pages out, not by giving up the
+  reclaimable cache that V_eff counts. The evidence rule (swap growth) acted, as designed; the capacity rule did not.
+  No SplitWeb defect and no policy change follows (D-179).
+- At a level of about 4.5 MiB one 512 KiB allocation already took over 1 s; further pressure on this machine measures
+  Windows' paging (and writes to its flash storage), not the controller.
+
+**Go criteria for R7B (§8.3.3): not met.** R7A stopped on a safety criterion (step latency) at the 6 MiB level.
+
+**Recommendation.**
+1. **R7B (12 MiB) is not necessary and is not recommended.** The ceiling that matters on this machine is about 4.5 MiB,
+   where Windows' paging already makes allocations take over a second; 12 MiB would exceed that by a wide margin to reach
+   states (CONSTRAINED, DEGRADED) that need pressure the machine cannot absorb without heavy paging. Record them as a
+   coverage limitation for 32 MiB.
+2. **Optional, minimum sufficient: one repeat of the 4 MiB level only (`R7C`: ceiling 4 MiB, single level)** with the
+   `shadow` command, to add the missing rendering comparison before the pressure, in the PRESSURED state and after the
+   recovery. It would repeat a level that already completed with a 31 ms step and add about 1.5 MiB of swap use. It needs
+   its own approval. If it is not approved, the rendering comparison under dynamic cache limits stays recorded as not done
+   in R7.
+3. No further pressure test at 16 or 24 bpp is proposed (§8.3.4); the 16 bpp pass will state whether anything differs.
+
 ### 8.4 Legacy targets without hardware (M6, C1, C5)
 
 - **Windows 95.** Import compatibility stays a static check (`check_exe`, USER32 80 functions on the reviewed list).
