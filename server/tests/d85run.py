@@ -434,6 +434,11 @@ class Run:
             info["released"] = self.wait_released()
             time.sleep(2)
             info["after_release"] = self.samples[-1] if self.samples else None
+            if a.diag:              # let the server's idle-time diagnostic collection run first
+                end = time.monotonic() + 30
+                while time.monotonic() < end and not self.server_has(r"d85 diag .*after gc"):
+                    time.sleep(0.5)
+                time.sleep(2.5)
         except Aborted:
             info["released"] = self.wait_released()
             info["after_release"] = self.samples[-1] if self.samples else None
