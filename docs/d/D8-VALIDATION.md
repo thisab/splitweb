@@ -1043,7 +1043,7 @@ with no target and no comparison with the P233 is claimed. 15 bpp is not offered
   library's own charges). It is 0.007 % of the negotiated image budget (160,745,472 B). The block is acquired at the
   first strip draw of a session and released at its end (attempts 1 then 2 across sessions, heap 0 at exit, 0 failures).
   No defect: the controller does not read the workspace, as designed, and its size scales only with the band's width
-  (at most 1,024 + 8,192 + 8,192 B at SS_MAXCOLS 4,096 columns).
+  (at most 1,024 + 8,192 + 12,288 = 21,504 B at SS_MAXCOLS, 4,096 columns, where the strip grows to one 24-bit row).
 - **The 72 non-integer differences are within the accepted limit.** The `TB` figures of this mode equal the D6.1
   record of the P233 exactly: 104 identical cases, 648 differing only in the green's lowest bit (1,256,476 pixels), 72
   otherwise (1,124 pixels, all the 37 to 25 horizontal shrink, where the paths pick a different source column for the
