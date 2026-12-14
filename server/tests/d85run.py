@@ -541,6 +541,7 @@ def summarize(out, info, client_lines, server_lines, samples, names):
         server[n] = dict(ses[sids[0]], sid=sids[0]) if len(sids) == 1 else {"error": f"sessions {sids}"}
     if info.get("refusal_probe") is not None:
         clients["probe"] = parse_client(client_lines.get("probe", []))
+        clients["probe"]["exit"] = info["exit_codes"].get("probe")
     # resources
     peak = {"cg_current": max((s["cg_current"] or 0) for s in samples) if samples else None,
             "cg_anon": max((s.get("cg_anon", 0) for s in samples), default=None),
