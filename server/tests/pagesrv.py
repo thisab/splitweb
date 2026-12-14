@@ -4,6 +4,8 @@
   /status/N             an error page with status N
   /photo?w=W&h=H&seed=S a deterministic photograph-like PNG (smooth colour fields and
                         noise: the browsing server sends it as JPEG where it may)
+  /gallery?set=N        the generated-image gallery page of set N (tests/gallery.py, D8.5)
+  /gimg?kind=K&w=W&h=H&seed=S  one generated gallery image (PNG; integer-only, reproducible)
 Usage (also for the hardware runs): python3 server/tests/pagesrv.py [--port 8097]
 It listens on 127.0.0.1 only; the browsing server reaches it with --allow-test-origin."""
 import argparse
@@ -13,11 +15,27 @@ import math
 import os
 import threading
 import struct
+import sys
 import time
 import zlib
 from urllib.parse import parse_qs, urlsplit
 
 PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages")
+
+
+def _gallery():
+    """tests/gallery.py, wherever this module was imported from."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import gallery
+    return gallery
+
+
+@functools.lru_cache(maxsize=64)
+def gallery_png(kind, w, h, seed):
+    """A gallery image, computed once per process (the same bytes for the same arguments)."""
+    return _gallery().image_png(kind, w, h, seed)
 
 
 def photo_png(w, h, seed):
@@ -79,6 +97,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if u.path == "/gallery":
+            gallery = _gallery()
+            n = int(q.get("set", ["1"])[0])
+            if n not in gallery.SETS:
+                return self.page(404, "<!DOCTYPE html><title>no such gallery</title><p>No such set.</p>")
+            return self.page(200, gallery.page_html(n))
+        if u.path == "/gimg":
+            gallery = _gallery()
+            kind = q.get("kind", [""])[0]
+            w, h = (min(max(int(q.get(k, ["64"])[0]), 1), 1024) for k in ("w", "h"))
+            if kind not in gallery.KINDS:
+                return self.page(404, "<!DOCTYPE html><title>no such kind</title><p>No such image kind.</p>")
+            data = gallery_png(kind, w, h, int(q.get("seed", ["1"])[0]))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
             return
