@@ -2925,7 +2925,7 @@ measurement's variability. The format is **not** classified as "balanced accepta
 stronger signal; the decode, heap, encoded-size and cached-repaint results are stable (ranges 0-4 %) and stand. Repaint
 at 24 bpp is now at parity (D6.2 era: 1.44x).
 
-### 10.5 C3 stage 1, Block B and the consolidated 24 bpp result [hw] (2026-12-14; awaiting operator review)
+### 10.5 C3 stage 1, Block B and the consolidated 24 bpp result [hw] (2026-12-14; accepted: `auto` = availability kept for RGB555 and PAL8; failed criteria and limitations as recorded)
 
 **Block B: PAL8 with `-m 2` at 24 bpp.** Same machine, mode and client; identity after the stage unchanged (1024x768,
 24 bpp, 65,020 KB). Every job logged the 2 MiB profile (`-m`, drawing-buffer cap 65,536 B) and HELLO PAL8 with the
