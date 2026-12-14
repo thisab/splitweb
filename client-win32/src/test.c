@@ -625,6 +625,12 @@ static void *mp_chunks[MP_MAX_CHUNKS];
 static int mp_nchunks;
 static const char *mp_halted;   /* the stop that halted growth, until release */
 static int mp_latency_stops;
+/* "mempress grow N job" (D8.4 R7): the paging baseline is taken once, at the first such command of the process, so the
+ * swap and page-out limits are cumulative over the whole job; the first latency stop halts growth; and any stop other
+ * than the target releases everything held at once. Without the keyword the behaviour above is unchanged. */
+static mc_snapshot mp_job0;
+static int mp_job_set, mp_job_aborted;     /* an abort keeps growth halted until the job ends */
+static unsigned long mp_job_max_step_us, mp_job_alloc_us;
 
 static void mempress_release_n(int count)
 {
@@ -636,7 +642,7 @@ static void mempress_release_n(int count)
         }
         count--;
     }
-    if (mp_nchunks == 0) {
+    if (mp_nchunks == 0 && !mp_job_aborted) {
         mp_halted = 0;
         mp_latency_stops = 0;
     }
@@ -2516,6 +2522,8 @@ static void mempress_cmd(char *p)
     }
     if (!lstrcmpA(sub, "grow")) {
         long mib = num(&p);
+        char *kw = word(&p);
+        int job = kw && !lstrcmpA(kw, "job");
         int target, steps = 0;
         const char *stop = "target_reached";
         DWORD wall0 = GetTickCount();
@@ -2533,6 +2541,10 @@ static void mempress_cmd(char *p)
         if (target > MP_MAX_CHUNKS)
             target = MP_MAX_CHUNKS;
         memadv_sample(&G.memadv, &sn0);
+        if (job && !mp_job_set) {
+            mp_job0 = sn0;
+            mp_job_set = 1;
+        }
         while (mp_nchunks < target) {
             LONGLONG ts = clock_now();
             unsigned long us;
@@ -2554,10 +2566,25 @@ static void mempress_cmd(char *p)
             us = clock_us(ts);
             if (us > max_step_us)
                 max_step_us = us;
+            if (us > mp_job_max_step_us)
+                mp_job_max_step_us = us;
+            mp_job_alloc_us += us;
             memadv_sample(&G.memadv, &sn);
             if (us > 250000UL) {
                 stop = "step_latency_250ms";
                 break;
+            }
+            if (job && mp_job0.paging_reliable && sn.paging_reliable) {
+                if (sn.swap_in_use > mp_job0.swap_in_use
+                    && sn.swap_in_use - mp_job0.swap_in_use > MC_SWAP_GROWTH_THRESH) {
+                    stop = "job_swap_growth";
+                    break;
+                }
+                if ((sw_u32)(sn.page_outs - mp_job0.page_outs) > MC_PAGEOUT_GROWTH_THRESH
+                    && (sw_u32)(sn.page_outs - mp_job0.page_outs) < 0x10000000UL) {
+                    stop = "job_page_outs";
+                    break;
+                }
             }
             if (sn0.paging_reliable && sn.paging_reliable) {
                 if (sn.swap_in_use > sn0.swap_in_use
@@ -2573,22 +2600,37 @@ static void mempress_cmd(char *p)
             }
         }
         if (!lstrcmpA(stop, "step_latency_250ms")) {
-            if (++mp_latency_stops >= 2)
+            if (job || ++mp_latency_stops >= 2)
                 mp_halted = stop;
         } else if (lstrcmpA(stop, "target_reached")) {
             mp_halted = stop;
         }
         memadv_sample(&G.memadv, &sn);
         log_line("mempress grow: +%d chunks (held %d = %lu KiB), stop=%s%s, max_step=%lu us, wall=%lu ms; "
-                 "free=%lu cache=%lu swap=%lu po=%lu",
+                 "free=%lu cache=%lu swap=%lu po=%lu veff=%lu",
                  steps, mp_nchunks, (unsigned long)mp_nchunks * 512UL, stop, mp_halted ? " (halted)" : "",
                  max_step_us,
                  (unsigned long)(GetTickCount() - wall0), (unsigned long)sn.phys_free,
                  (unsigned long)sn.cache_current, (unsigned long)sn.swap_in_use,
-                 (unsigned long)sn.page_outs);
+                 (unsigned long)sn.page_outs, (unsigned long)mc_effective_avail(&sn, 0, 0));
+        if (job) {
+            log_line("mempress job: since the first grow swap %ld B, page-outs %lu, allocation steps max %lu us, total %lu us",
+                     (long)((long)sn.swap_in_use - (long)mp_job0.swap_in_use),
+                     (unsigned long)(sw_u32)(sn.page_outs - mp_job0.page_outs), mp_job_max_step_us, mp_job_alloc_us);
+            if (mp_halted && mp_nchunks > 0) {
+                int had = mp_nchunks;
+                mp_job_aborted = 1;     /* growth stays halted for the rest of the job, also after a release */
+                mempress_release_n(mp_nchunks);
+                memadv_sample(&G.memadv, &sn);
+                log_line("mempress abort: stop=%s, released %d chunks (%lu KiB) at once; free=%lu cache=%lu swap=%lu po=%lu veff=%lu",
+                         stop, had, (unsigned long)had * 512UL, (unsigned long)sn.phys_free,
+                         (unsigned long)sn.cache_current, (unsigned long)sn.swap_in_use,
+                         (unsigned long)sn.page_outs, (unsigned long)mc_effective_avail(&sn, 0, 0));
+            }
+        }
         return;
     }
-    fail("mempress: grow MIB | half | release");
+    fail("mempress: grow MIB [job] | half | release");
 }
 
 static void run(char *line)
@@ -2849,11 +2891,12 @@ static void run(char *line)
         if (w && !lstrcmpA(w, "check"))
             doc_mem_check(1);
         memadv_sample(&G.memadv, &sn);
-        log_line("memadv %s: cache_rel=%u paging_rel=%u free=%lu cache=%lu cmin=%lu swap=%lu/%lu po=%lu",
+        log_line("memadv %s: cache_rel=%u paging_rel=%u free=%lu cache=%lu cmin=%lu swap=%lu/%lu po=%lu veff=%lu",
                  w ? w : "", (unsigned)sn.cache_reliable, (unsigned)sn.paging_reliable,
                  (unsigned long)sn.phys_free, (unsigned long)sn.cache_current,
                  (unsigned long)sn.cache_min, (unsigned long)sn.swap_in_use,
-                 (unsigned long)sn.swap_size, (unsigned long)sn.page_outs);
+                 (unsigned long)sn.swap_size, (unsigned long)sn.page_outs,
+                 (unsigned long)mc_effective_avail(&sn, 0, 0));
         doc_mem_log_stats(w ? w : "script");
     } else if (!lstrcmpA(cmd, "dibmap")) {
         if (draw_dibmap())                  /* D6.1 diagnosis, report only */
