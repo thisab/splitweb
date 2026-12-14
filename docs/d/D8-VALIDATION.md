@@ -1318,7 +1318,7 @@ policy is preserved**, and no rendering or memory-management policy is changed b
 slower or retains fewer images. The 818 ms paint stays an **observation**: it is not a confirmed product defect or an
 OS limitation without evidence.
 
-### 8.3.3 R7: bounded memory pressure at 800x600, 8 bpp (proposal; R7A run, R7B cancelled, R7C run: §8.3.5, §8.3.6)
+### 8.3.3 R7: bounded memory pressure at 800x600, 8 bpp (proposal; R7A run, R7B cancelled, R7C run: §8.3.5, §8.3.6; closed §8.3.7)
 
 **Objective.** Exercise the D7.1 controller's dynamic behaviour, not operating-system exhaustion: the transitions out of
 NORMAL, the lowering of the local decoded-cache ceiling `L_soft`, evictions and placeholders, continued navigation,
@@ -1566,6 +1566,25 @@ NORMAL, **not in a PRESSURED or trimmed state**: the rendering comparison after 
   behaviour under severe pressure.
 - No SplitWeb defect found. No policy was changed. R7B is cancelled; no further pressure test is planned at this memory
   size (and none at 16 or 24 bpp unless the evidence there would differ materially, with its own approval).
+
+### 8.3.7 Operator acceptance: R7 closed and test instrumentation accepted (2026-12-14)
+
+**R7 is accepted and closed** within the scope of §8.3.6 (D-180). R7A and R7C are not repeated, and R7B is not run. The
+coverage limitations listed there still apply. The fact that R7C did not reproduce PRESSURED does not invalidate the
+NORMAL to PRESSURED to NORMAL transition observed in R7A. The production memory-management policy is unchanged.
+
+**Test instrumentation accepted** (the `mpguard` extraction and the test-mode safeguard corrections of `62aaf8f`, subject
+to the host regression results recorded in §8.3.6). The evidence falls into three kinds, kept apart:
+- *Physical safeguard activation, before the corrections* (R7A, executable `cf01947e2a45bfeb`, commit `8b70b47`): the step
+  latency stop acted on the 1,084 ms step, halted growth and released the 4,608 KiB at once.
+- *Host verification of the corrected logic* (`test_mpguard`, `make check`, `check_exe`): the entry check, the sticky
+  halt on every job-mode stop, the saturating swap delta and the state reset.
+- *Normal physical execution of the corrected instrumentation* (R7C, executable `822b754d4ff68ea7`): the 4 MiB level was
+  reached and no safeguard triggered.
+None of the corrected abort paths was exercised on hardware: the check at command entry, the halt after a stop with
+nothing held, and the job swap and page-out stops taken at command start. They are verified on the host only.
+The instrumentation can be reached only from the `-t` script interpreter (`mempress`). Its changes are kept in their own
+`test:` commits (`8b70b47`, `62aaf8f`), separate from production behaviour.
 
 ### 8.4 Legacy targets without hardware (M6, C1, C5)
 
