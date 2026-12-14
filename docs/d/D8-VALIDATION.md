@@ -10,9 +10,11 @@ validation (D-172, §6); final checks become D8.8. D8.4 accepted and closed (202
 8, 16 and 32 bpp (§8.2.5); the P233 with 32 MiB physical at 800x600, 8, 16 and 24 bpp (§8.3.12); 16 MiB, Windows 95, 486 and
 non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182, §9.12): server isolation with four
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
-server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-183.
-D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is open: C6 is accepted and closed with a keep verdict (§10.1, D-183); the C3 matrix is approved for staged execution, 24 bpp first (§10.2, §10.3), no physical job submitted yet. Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7. D8.6 accepted and
+closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and fit prediction unchanged.**
+Baseline `55717c1` (D7 accepted and closed); decisions through D-184.
+D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
+16 bpp (§10.4 to §10.7), no policy change. D8.7 has not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -2600,7 +2602,7 @@ natural ownership or lifecycle correction.
 **Deployment.** The containment caveat stays (`docs/RUNNING.md` §5.8). Sizing uses the authoritative measured peaks,
 with headroom, not the residual or a systemd limit on the server.
 
-## 10. D8.6 conditional policy reassessment: plan recovered (2026-12-14; C6 and C3 preparation in §10.1, §10.2)
+## 10. D8.6 conditional policy reassessment (2026-12-14; accepted and closed: keep, D-184, §10.8)
 
 **Objectives and criteria (D7-CLOSURE §8.2 C3 and C6; §3 above: "a recorded keep/change proposal with measurements;
 no default changes without approval").**
@@ -2995,7 +2997,7 @@ cap, which is part of that configuration. Not a 486, Windows 95, 15 or 32 bpp re
 12 jobs), Block D (RGB555 fallback with page 01, 18 jobs), Block E (PAL8 `-m 2`, 12 jobs), at 1024x768, 16 bpp
 (5-6-5), set by the operator; criteria, exception and procedure as in §10.3 and its amendment.
 
-### 10.6 C3 stage 2: 16 bpp [hw] (2026-12-14; awaiting operator review)
+### 10.6 C3 stage 2: 16 bpp [hw] (2026-12-14; accepted, D-184)
 
 **Configuration.** The operator set 1024x768 at 16 bpp; `SYSINFO` before and after: 1024x768, 16 bits, 65,020 KB,
 family 5 revision 0x0403, Windows 4.10.2222 A. Every Block C and D job verified the native 5-6-5 path (with the
@@ -3053,7 +3055,7 @@ availability repetitions 301 to 410 ms). The control's medians agree this time (
 therefore not resolved by this method at either depth; the larger separated gains (RGB565 p12 and p14, PAL8 at both
 depths, RGB555 p12) exceed it.
 
-### 10.7 Consolidated C3 result and proposed D8.6 closure (2026-12-14; awaiting operator review)
+### 10.7 Consolidated C3 result and proposed D8.6 closure (2026-12-14; accepted, §10.8, D-184)
 
 | Negotiated representation (where it arises) | Measured on the P233 | Repaint ratio | Criteria | Recommended `auto` |
 |---|---|---|---|---|
@@ -3081,3 +3083,39 @@ three repetitions per cell, two image pages and one control page from one captur
 about 20 %; the page-12 scroll figure includes first decodes under both policies; PAL8 measured only under the 2 MiB
 profile on high-colour displays (8 bpp unchanged since D6.2 §10, where balanced was a gain); 15 and 32 bpp, a 486,
 Windows 95 and 16 MiB machines not measured.
+
+### 10.8 D8.6 closure (2026-12-14; accepted, D-184)
+
+**Accepted: keep.** The production policies are unchanged:
+
+| Policy | Value at closure | Evidence |
+|---|---|---|
+| `auto` for RGB565 | balanced | C3 control met at 16 bpp (§10.6), as in D6.2 §11.1 |
+| `auto` for RGB555 | availability | criterion 5 failed at 24 bpp (§10.4); criterion 2 failed for the 16 bpp fallback (§10.6); 15 and 32 bpp not measured |
+| `auto` for PAL8 | availability | criterion 2 failed under the small profile at 24 and 16 bpp (§10.5, §10.6) |
+| `auto` for RGB888 | availability | not offered by the production client (D-160); no evidence |
+| cache policy, planner | unchanged | C6 (§10.1, D-183) |
+| fit prediction of the resize stage | unchanged | C6 (§10.1, D-183) |
+
+No production code, default or protocol changed in D8.6.
+
+**Evidence kept as recorded (§10.3 to §10.7).**
+- Every repetition of the 72 jobs (30 at 24 bpp, 42 at 16 bpp), with no exclusion.
+- The failed criteria, including the identical-content control: failed at 24 bpp (first paint 0.807, wall 0.826, decode
+  1.075), met at 16 bpp (1.015).
+- First-paint variability: differences below about 20 % are not resolved by this method at either depth.
+- The page-12 first-decode exception (§10.3), within which every page-12 scroll mark fell.
+- Negotiated representation and display format kept apart, and the rendering path verified per job (software strips
+  on 5-6-5 and 24-bit bands; GDI for RGB565).
+- The reductions under balanced in every representation: heap after first paint -49 to -60 %, decode -49 to -71 %,
+  decoded image bytes -33 to -55 %, encoded -10 to -54 %.
+- The limitations of §10.7.
+
+**Reading.** The software stretch (D-167) materially improved the balanced trade-off, but not enough to change `auto`
+in general: each representation whose rule would change still fails the repaint criterion in a rendering condition the
+server cannot tell apart from one where it passes.
+
+**Post-release.** The configuration-specific findings go to the existing post-release adaptive-quality work
+(`docs/ROADMAP.md` checkpoint F, D-170) as evidence for investigating renderer-aware policy selection. Not authorized:
+renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
+resizing or cache policies. C3 is not repeated or expanded.

@@ -203,7 +203,8 @@ benchmark, 192 cases with all outputs identical to the host reference
 ([`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md)). In one client run a large JPEG
 to PAL8 took about 1.3 s, during which painting waits. Responsiveness measurements belong to checkpoint D. Later validation (D8, `docs/d/D8-VALIDATION.md`) added
 long sessions, accounting and reference websites on the Pentium MMX 233, the Pentium III 933 with protocol 0.4, and the
-Pentium MMX 233 with 32 MiB of physical RAM, and, on the host, isolation of four concurrent server sessions (D8.5).
+Pentium MMX 233 with 32 MiB of physical RAM, and, on the host, isolation of four concurrent server sessions (D8.5). A
+measured reassessment of the image-resizing defaults on the Pentium MMX 233 kept them unchanged (D8.6, D-184).
 
 | Machine | Operating system | Role |
 |---|---|---|

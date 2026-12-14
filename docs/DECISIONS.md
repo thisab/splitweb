@@ -7269,3 +7269,44 @@ generalized to displays the server cannot distinguish.
 
 **Limits.** C6: one synthetic workload whose photographs cannot be reduced; model, not hardware. C3: one P233, one
 display driver, two images pages and a control page; not a 486, Windows 95, 15 or 32 bpp result.
+
+## D-184 · 2026-12-14 · D8.6 closed with a keep verdict: `auto` resize rules, cache policy and fit prediction unchanged; C3 evidence carried to post-release policy work
+
+**Decision.**
+1. **D8.6 is accepted and closed: keep** (`docs/d/D8-VALIDATION.md` §10.8). The production policies stay as they are:
+   - `--image-resize auto`: balanced for RGB565; availability for RGB555, PAL8 and RGB888;
+   - the cache policy and planner (C6, D-183);
+   - the empty-client fit prediction of the resize stage (C6, D-183).
+   No production code or default changed in D8.6.
+2. **The C3 results at 24 and 16 bpp are accepted** (§10.4 to §10.7) and kept as recorded: every repetition, the failed
+   criteria (5 for RGB555 at 24 bpp; 2 for the RGB555 fallback and for PAL8 under the small profile at both depths), the
+   identical-content control (failed at 24 bpp, met at 16 bpp), the first-paint variability (differences below about
+   20 % not resolved), the page-12 first-decode exception, the representation and rendering-path distinctions, the
+   memory, decode and encoded-size reductions, and the hardware and workload limitations.
+3. **Reading of the evidence.** The software stretch (E5, D-167) materially improved the balanced trade-off: the cached
+   repaint penalty fell from 1.4-2.3x (D6.2) to 1.1-1.2x for the RGB555 fallback and PAL8 on high colour, and to parity
+   for RGB555 drawn into a 24-bit band. It does not justify a general change to `auto`: the representations whose rule
+   would change still fail the repaint criterion in at least one rendering condition the server cannot tell apart.
+4. **Post-release carry.** The configuration-specific findings (balanced acceptable for an RGB555 session only on a
+   24-bit band with the software stretch; heap -49 to -60 %, decode -49 to -71 %, encoded size -10 to -54 % under
+   balanced in every representation) go into the existing post-release adaptive-quality work (ROADMAP checkpoint F,
+   D-170) as evidence for a future investigation of renderer-aware policy selection. The post-release scope stays as
+   established. Not authorized now: renderer-capability negotiation, protocol extensions, adaptive quality profiles,
+   automatic hardware calibration, new resizing or cache policies.
+5. C3 is not repeated and its matrix is not expanded.
+
+**Alternatives.**
+- **`auto` = balanced for RGB555.** Not chosen: met only on a 24-bit band; failed on the 5-6-5 band (fallback), and 15
+  and 32 bpp sessions (GDI path) were not measured, yet all three negotiate the same representation.
+- **`auto` = balanced for PAL8.** Not chosen: the repaint criterion failed at both depths under the small profile;
+  8 bpp palette displays were not re-measured.
+- **Renderer information in the session to select per path.** Not chosen: a protocol or session-metadata change, out
+  of scope before release (D-183).
+
+**Rationale.** The criteria were fixed before measurement (§10.3) and applied as written. A keep verdict preserves the
+D6.2 behaviour that every supported configuration already met, while the recorded gains stay available as evidence for
+work that can tell the rendering paths apart.
+
+**Limits.** One Pentium MMX 233 with 64 MiB, Windows 98 Lite and one SiS driver, at 1024x768 (24 and 16 bpp); three
+repetitions per cell; two image pages and one control page from one capture; PAL8 only under the 2 MiB profile on
+high-colour displays; 15 and 32 bpp, 8 bpp palette displays (since D6.2), a 486, Windows 95 and 16 MiB not measured.

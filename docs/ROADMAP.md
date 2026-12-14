@@ -1053,7 +1053,12 @@ contained aggregate peak stays within the 2 GiB test ceiling (1401 MiB one burst
 leaves a memory-limited systemd scope on its own; tests contain it, and deployments are cautioned (`docs/RUNNING.md`
 §5.8). The server keeps freed memory after sessions end. A diagnostic run found no session state left reachable;
 long-term boundedness and the session reference cycles go to D8.7, with five resource criteria (`docs/d/D8-VALIDATION.md`
-§9.12). D8.6 open: C6 accepted and closed with a keep verdict (D-183; no placeholder at the supported profiles); C3 approved for staged execution, 24 bpp first (§10.1 to §10.3 there).
+§9.12). **D8.6 accepted and closed (2026-12-14, D-184): keep.** C6 found no placeholder at the supported profiles
+(D-183). C3 (72 P233 jobs at 1024x768, 24 and 16 bpp) found that the software stretch cut the balanced repaint penalty
+to 1.1-1.2x (parity for RGB555 on a 24-bit band) with large memory and decode savings, but the RGB555 and PAL8
+representations still fail the repaint criterion in a rendering condition the server cannot distinguish. `auto` stays
+balanced for RGB565 and availability for RGB555, PAL8 and RGB888; cache policy and fit prediction unchanged
+(`docs/d/D8-VALIDATION.md` §10.8).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as
@@ -1072,7 +1077,8 @@ soak, and waits for the operator. The final checks become D8.8.
 - Evaluate whether unsupported display modes can be detected reliably and reported by a clear start-up message instead
   of drawn incorrectly. No display compatibility path was added in E5.
 - Reassess the resizing policy: explicitly selected `balanced` now costs 1.23x (16 bpp) and 1.02x (24 bpp) of
-  `availability` on cached repaint, instead of 2.13x and 1.44x. D6.2's automatic defaults are unchanged.
+  `availability` on cached repaint, instead of 2.13x and 1.44x. D6.2's automatic defaults are unchanged. Done in D8.6
+  (C3, D-184): defaults kept.
 - Software stretching on a 486, Windows 95 and other drivers.
 - For checkpoint F, the visual reference material kept locally and one prerequisite: the 8 bpp `shot`/`wshot` readback
   is not a faithful capture.
@@ -1165,6 +1171,11 @@ Strictly after release. Direction:
 - the quality preference is independent of installed RAM; memory stays automatically managed;
 - `auto` uses a short, transparent, persistent local performance calibration;
 - quality policy, the measured performance profile and the memory controller remain separate.
+
+Evidence carried from D8.6 (D-184, `docs/d/D8-VALIDATION.md` §10.4 to §10.8): under balanced, heap -49 to -60 %, decode
+-49 to -71 % and encoded size -10 to -54 % in every representation; the repaint trade depends on the client's rendering
+path (acceptable for RGB555 only on a 24-bit band with the software stretch), which the server cannot see today. This
+motivates a future investigation of renderer-aware policy selection; it adds nothing to the scope above.
 
 Prerequisite: a faithful 8 bpp `shot`/`wshot` capture. The D7 visual reference (local only, third-party photographs)
 is preliminary material, not a characterization of the dominant source of degradation. No quality profile,
