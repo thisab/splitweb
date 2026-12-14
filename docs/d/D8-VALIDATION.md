@@ -1586,7 +1586,7 @@ nothing held, and the job swap and page-out stops taken at command start. They a
 The instrumentation can be reached only from the `-t` script interpreter (`mempress`). Its changes are kept in their own
 `test:` commits (`8b70b47`, `62aaf8f`), separate from production behaviour.
 
-### 8.3.8 P233 results at 32 MiB, 800x600, 16 bpp [hw, 2026-12-14] (awaiting operator review)
+### 8.3.8 P233 results at 32 MiB, 800x600, 16 bpp [hw, 2026-12-14] (accepted, §8.3.9)
 
 **Configuration.** The operator set the display to 800x600 at 16 bpp; the 32 MiB module stayed installed and the lead did
 not change the mode. `SYSINFO` before and after: Pentium (family 5, revision 0x0403), Windows 4.10 build 2222 "A",
@@ -1612,8 +1612,8 @@ DEFLATE PAL8 at 8 bpp, so `P1`'s final U is 225,291 B against 424,311 B; the dec
 307,200 B, so it becomes a `TOO_LARGE` placeholder; at PAL8 (268,800 B) it fitted. A differs from 8 bpp (8.06 to 8.47 MB
 against 6.75 to 7.01 MB) because V_eff differed at the session starts, not because of the format.
 
-**Comparison.** With the 64 MiB evidence of the same mode (§7, `dfa536b`): the same results (23 compares identical in
-`TR` and `TM`, 0 wrong mask pixels, 5 of 5 reference pages). With 32 MiB at 8 bpp (§8.3.1): the same functional results;
+**Comparison.** With the 64 MiB evidence of the same mode (§7, `dfa536b`): the same results (23 shadow compares identical in
+`TR` and `TM`: on this driver, as at 64 MiB, `compare` reads the shadow bitmap, not the physical screen; 0 wrong mask pixels, 5 of 5 reference pages). With 32 MiB at 8 bpp (§8.3.1): the same functional results;
 `REF` paint total 2.76 s against 1.79 s over 44 paints (maximum 116 against 123 ms); `TR` 7.21 against 7.27 s over 93
 paints. Timing differences are recorded, not treated as failures.
 
@@ -1634,6 +1634,14 @@ only by observation (as here). The logs, fixture and script of that job are pres
 
 **Proposed classification:** full browsing functionality with a reduced image budget at 32 MiB, 800x600, 16 bpp. No
 SplitWeb defect found; no production code changed. Pressure was not repeated (§8.3.4). Acceptance is the operator's.
+
+### 8.3.9 Operator acceptance of the 32 MiB, 16 bpp results (2026-12-14)
+
+Accepted for 32 MiB, 800x600 and 16 bpp, this machine, as classified in §8.3.8. The extra `TW` job is justified by
+its direct workspace-accounting evidence. The `TOO_LARGE` placeholder for the decoded image above `P1B`'s artificial
+budget is expected behaviour, not a defect. The comparisons cited are shadow comparisons, not a physical screen
+read-back. The explanation and the evidence for the synthetic `sites2` appearance stand as recorded. The memory-
+management and rendering policies are unchanged.
 
 ### 8.4 Legacy targets without hardware (M6, C1, C5)
 
