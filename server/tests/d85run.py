@@ -174,6 +174,11 @@ class Run:
         self.abort = None
         self.stop_sampling = threading.Event()
         self.lock = threading.Lock()
+        self.abort_cg = ABORT_CGROUP
+        if a.stop_cgroup_mib:
+            if (a.stop_cgroup_mib << 20) > ABORT_CGROUP:
+                raise SystemExit("--stop-cgroup-mib may only lower the 1.75 GiB abort limit")
+            self.abort_cg = a.stop_cgroup_mib << 20
 
     def now(self):
         return round(time.monotonic() - self.t0, 3)
@@ -283,8 +288,8 @@ class Run:
                 f.write(json.dumps(s) + "\n")
                 f.flush()
                 why = None
-                if s["cg_current"] and s["cg_current"] > ABORT_CGROUP:
-                    why = f"cgroup memory {s['cg_current'] >> 20} MiB above {ABORT_CGROUP >> 20} MiB"
+                if s["cg_current"] and s["cg_current"] > self.abort_cg:
+                    why = f"cgroup memory {s['cg_current'] >> 20} MiB above {self.abort_cg >> 20} MiB"
                 elif s["avail_kib"] is not None and s["avail_kib"] < ABORT_AVAIL_KIB:
                     why = f"host available memory {s['avail_kib'] >> 10} MiB"
                 elif s["psi_some10"] is not None and s["psi_some10"] > ABORT_PSI_SOME10:
@@ -350,7 +355,8 @@ class Run:
         names = a.configs.split(",")
         if len(names) > MAX_SESSIONS_EVER or len(set(names)) != len(names):
             raise SystemExit("at most four distinct configurations")
-        info = {"args": vars(a), "preflight": self.preflight(), "started": time.strftime("%Y-%m-%d %H:%M:%S")}
+        info = {"args": vars(a), "preflight": self.preflight(), "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "abort_cgroup_mib": self.abort_cg >> 20}
         max_sessions = a.max_sessions or (len(names) if a.mode == "concurrent" else 1)
         if max_sessions > MAX_SESSIONS_EVER:
             raise SystemExit("--max-sessions above four")
@@ -415,23 +421,36 @@ class Run:
             time.sleep(0.2)
         if len(self.server_has(r"Chromium started in")) < n:
             return {"ok": False, "why": "the sessions did not all start"}
+        ENDED = r"\] (closed: |connection lost|internal error)"
+        accepted = [c for n_, c in self.clients.items()]
+        if any(c.poll() is not None for c in accepted) or self.server_has(ENDED):
+            return {"ok": False, "why": "a session ended before the probe; not launched"}
         before = proc_table()
         nb = len(subtree(before, self.server.pid))
         cfg = dict(CONFIGS["B"], viewport="500x300")
         p, th = self.start_client("probe", cfg, "short")
         p.wait(60)
         th.join(10)
+        alive_after = [c.poll() is None for c in accepted]
         time.sleep(1.5)
         after = proc_table()
         out = "\n".join(l for _, l in self.client_lines["probe"])
         refused = self.server_has(r"refused: SERVER_BUSY")
         sid = int(re.search(r"\[(\d+)\]", refused[-1][1]).group(1)) if refused else None
+        t_ref = refused[-1][0] if refused else None
+        # every accepted session live at the refusal: Chromium started before it, none ended before it
+        live_sids = sorted({int(re.search(r"\[(\d+)\]", l).group(1))
+                            for t, l in self.server_has(r"Chromium started in") if t_ref is not None and t <= t_ref})
+        ended_before = [l for t, l in self.server_has(ENDED) if t_ref is not None and t <= t_ref]
         started_for = self.server_has(r"Chromium started|d85 chromium", sid) if sid else []
         new = set(subtree(after, self.server.pid)) - set(subtree(before, self.server.pid))
         new_chrome = [(q, after[q][1]) for q in new if "chrom" in after[q][1] or "headless" in after[q][1]
                       or after[q][1] == "node"]
-        return {"ok": p.returncode == 2 and "too many sessions" in out and sid is not None and not started_for,
-                "exit": p.returncode, "client_said": [l for _, l in self.client_lines["probe"] if "refused" in l],
+        genuine = len(live_sids) == n and not ended_before and all(alive_after)
+        return {"ok": p.returncode == 2 and "too many sessions" in out and sid is not None and not started_for
+                and genuine, "limit_exercised": genuine, "live_sessions_at_refusal": live_sids,
+                "ended_before_refusal": ended_before, "clients_alive_after_probe": all(alive_after),
+                "t_refused": t_ref, "exit": p.returncode, "client_said": [l for _, l in self.client_lines["probe"] if "refused" in l],
                 "server_sid": sid, "chromium_for_refused": started_for, "tree_before": nb,
                 "tree_after": len(subtree(after, self.server.pid)), "new_processes": sorted(new_chrome)}
 
@@ -575,6 +594,24 @@ def summarize(out, info, client_lines, server_lines, samples, names):
             mid = (x0 + x1) / 2
             if len({n for a, b, n in busy if a <= mid < b}) >= 2:
                 overlap += x1 - x0
+    all_busy = 0.0
+    if len(iv) > 1:
+        for x0, x1 in zip(pts, pts[1:]):
+            mid = (x0 + x1) / 2
+            if len({n for a, b, n in busy if a <= mid < b}) == len(iv):
+                all_busy += x1 - x0
+    all_live = round(max(0.0, min(e for _, e in iv.values()) - max(b for b, _ in iv.values())), 3) if iv else 0.0
+    ends = {}
+    for n in names:
+        sid = server[n].get("sid")
+        if n not in iv or sid is None:
+            continue
+        t_end = iv[n][1]
+        at = [x for x in samples if x["t"] <= t_end]
+        gone = [x for x in samples if x["t"] > t_end and str(sid) not in x["sessions"] and sid not in x["sessions"]]
+        pick = lambda x: x and {"t": x["t"], "server_rss_kib": x["server_rss_kib"], "cg_current": x["cg_current"],
+                                "server_tree_procs": x["server_tree_procs"]}
+        ends[n] = {"t_last_doc": t_end, "before": pick(at[-1] if at else None), "chromium_gone": pick(gone[0] if gone else None)}
     after_end = {}
     for n in names:
         others_end = [iv[m][1] for m in iv if m != n]
@@ -582,7 +619,8 @@ def summarize(out, info, client_lines, server_lines, samples, names):
             first_end = min(others_end)
             after_end[n] = sum(1 for d in clients[n]["docs"] if d["t_action"] > first_end)
     return {"info": info, "clients": clients, "server": server, "peak": peak, "per_session": per_session,
-            "intervals": iv, "overlap_s": round(overlap, 3), "docs_after_another_ended": after_end}
+            "intervals": iv, "overlap_s": round(overlap, 3), "all_busy_s": round(all_busy, 3), "all_live_s": all_live,
+            "session_ends": ends, "docs_after_another_ended": after_end}
 
 
 def report_run(s):
@@ -601,7 +639,14 @@ def report_run(s):
     for n, v in s["per_session"].items():
         lines.append(f"  session {n}: peak Chromium+driver RSS {(v['peak_rss_kib'] or 0) >> 10} MiB, "
                      f"{v['peak_procs']} Chromium processes")
-    lines.append(f"  overlap {s['overlap_s']} s; documents after another session ended {s['docs_after_another_ended']}")
+    lines.append(f"  overlap {s['overlap_s']} s (all {len(s['intervals'])} busy at once {s.get('all_busy_s')} s, all live "
+                 f"{s.get('all_live_s')} s); documents after another session ended {s['docs_after_another_ended']}")
+    for n, e in (s.get("session_ends") or {}).items():
+        b, g = e["before"] or {}, e["chromium_gone"] or {}
+        lines.append(f"  {n} ends at {e['t_last_doc']} s: server RSS {(b.get('server_rss_kib') or 0) >> 10} MiB, cgroup "
+                     f"{(b.get('cg_current') or 0) >> 20} MiB; Chromium gone at {g.get('t')} s: server RSS "
+                     f"{(g.get('server_rss_kib') or 0) >> 10} MiB, cgroup {(g.get('cg_current') or 0) >> 20} MiB, "
+                     f"{g.get('server_tree_procs')} processes")
     if i.get("refusal_probe"):
         lines.append(f"  refusal probe: {i['refusal_probe']}")
     if i.get("after_release"):
@@ -711,6 +756,8 @@ def main():
     r.add_argument("--variant", help="this configuration runs the variant script (negative control)")
     r.add_argument("--variant-script", default="variant")
     r.add_argument("--allow-unbounded", action="store_true")
+    r.add_argument("--stop-cgroup-mib", type=int, default=0,
+                   help="stage stop: abort when the cgroup exceeds this (only below the 1.75 GiB limit)")
     c = sub.add_parser("compare")
     c.add_argument("reference")
     c.add_argument("other")
