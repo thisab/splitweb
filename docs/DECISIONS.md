@@ -7310,3 +7310,35 @@ work that can tell the rendering paths apart.
 **Limits.** One Pentium MMX 233 with 64 MiB, Windows 98 Lite and one SiS driver, at 1024x768 (24 and 16 bpp); three
 repetitions per cell; two image pages and one control page from one capture; PAL8 only under the 2 MiB profile on
 high-colour displays; 15 and 32 bpp, 8 bpp palette displays (since D6.2), a 486, Windows 95 and 16 MiB not measured.
+
+## D-185 · 2026-12-14 · D8.7 plan approved: order D, C, B, A, with the conditions of D8-VALIDATION §11.7
+
+**Decision.**
+1. **The D8.7 plan of `docs/d/D8-VALIDATION.md` §11 is approved** with the order D (session ownership review), C (server
+   soak: C1 authoritative, C2 diagnostic), B (P233 long session), A (G10 human acceptance). The conditions are recorded
+   in §11.7, in particular:
+   - each stage starts only after the previous one is reviewed;
+   - any production correction found in D is approved separately;
+   - interpreter or dependency changes need separate approval and count as experimental variables.
+2. **C criteria.** The plateau test compares the maximum over bursts 21 to 30 with the maximum over bursts 11 to 20:
+   - C1 private memory: at most +64 MiB;
+   - C2 glibc heap in use: at most +16 MiB;
+   - C2 ended-session backlog: no growth;
+   - after the final diagnostic collection: zero ended-session objects.
+   D-182 criteria 1 to 5 are kept. A preventive stop at 1600 MiB (no further burst) is separate from the 1.75 GiB
+   emergency abort. A campaign cut short by resource growth is a finding, not a pass.
+3. **B** is one job of about 60 minutes (timeout 75 minutes) on the P233 at 64 MiB, 1024x768 at 16 bpp, with the
+   payload and output limits of §11.3. Latency is compared by workload and phase.
+4. **A** prefers the P233, 64 MiB, 1024x768 at 16 bpp, with production settings. This is an acceptance environment, not
+   a default or a mandatory mode. G10 stays the operator's decision.
+5. The production restrictions of D-182 and D-184 stay: no forced collection, collector or allocator tuning,
+   `malloc_trim`, periodic restart, speculative ownership correction, protocol or policy change, or adaptive quality.
+
+**Alternatives.**
+- **C before D.** Not chosen: a correction found in D would require running C again.
+- **A before B.** Not chosen: A runs on the final candidate (D-172).
+- **Heavyweight tracing throughout C2.** Not chosen: tracemalloc changed the D8.5 measurements materially (§9.11).
+
+**Rationale.** D is cheap and decides whether the soak runs on corrected code. The server soak needs no operator and
+bounds the memory question before the physical and human stages. The margins and safeguards were fixed before any
+measurement.

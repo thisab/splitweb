@@ -12,9 +12,10 @@ non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182,
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
 server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7. D8.6 accepted and
 closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and fit prediction unchanged.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-184.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-185.
 D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
-16 bpp (§10.4 to §10.7), no policy change. D8.7 plan proposed (§11); not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+16 bpp (§10.4 to §10.7), no policy change. D8.7 plan approved (§11, §11.7, D-185); stage D (session ownership review) complete,
+awaiting review (§11.8); C, B and A not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -3120,7 +3121,7 @@ server cannot tell apart from one where it passes.
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
 
-## 11. D8.7 validation plan (proposed 2026-12-14; not begun; awaiting operator approval)
+## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; stage D complete and awaiting review, §11.8)
 
 **Obligations recovered.**
 - **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
@@ -3356,3 +3357,195 @@ files, and the release packages.
 - Not shown: severe pressure states.
 - The containment caveat for deployments (`docs/RUNNING.md` §5.8).
 - The coverage of the C3 measurements.
+
+### 11.7 Operator approval of the plan (2026-12-14, D-185)
+
+**Approved.** The order D, C, B, A, with these conditions.
+- **D.** One bounded diagnostic host run, test-only, without triggering a collection. No production correction
+  without separate approval.
+- **Interpreter.** The exact version, build and collector are verified, and §9.11 is reread for that runtime.
+  - No interpreter, dependency or system change without separate approval.
+  - An interpreter change between runs is treated explicitly as an experimental variable.
+- **C, after D is reviewed and any correction resolved.**
+  - C1, authoritative: one persistent server; 30 bursts of four sessions (120 sessions); the D8.5 workload; the
+    hash-checked gallery; natural collector behaviour; final idle readings at 15, 60 and 300 s; no instrumentation
+    that materially changes the measurement.
+  - C2, diagnostic: the light observer (test code). It covers automatic collections, live and ended session-object
+    counts, session-owned resources, allocator memory in use and retained, private anonymous memory, and session and
+    Chromium cleanup. No heavyweight tracing. One diagnostic full collection only after the final idle reading, with
+    readings before and after.
+  - C1 and C2 are kept apart.
+- **C acceptance.** The maximum over bursts 21 to 30 is compared with the maximum over bursts 11 to 20.
+  - C1 private memory: at most +64 MiB.
+  - C2 glibc heap in use: at most +16 MiB.
+  - C2 ended-session backlog: no growth. Counts are taken at equivalent post-burst points, and temporary collectible
+    objects are distinguished from accumulating state.
+  - After the final diagnostic collection, zero ended-session objects.
+  - D-182 criteria 1 to 5 stay, with the provisional live-heap margin and the unexplained residual.
+  - A pass shows bounded behaviour within the measured workload and duration, not the absence of leaks.
+- **C safeguards.**
+  - The 2 GiB scope without swap.
+  - A **preventive stop** at 1600 MiB: no further burst is launched once it is reached.
+  - An **emergency abort** at 1.75 GiB: the harness ends the clients at once.
+  - At least 8 GiB available on the host before the start and 4 GiB during the run.
+  - The PSI, process-count, containment and deadline safeguards stay.
+  - An incomplete campaign caused by resource growth is a finding, not a pass. No automatic retry or limit increase.
+- **B, after C is reviewed and the physical configuration confirmed.** One extended job on the P233 (pc1).
+  - 64 MiB, 1024x768 at 16 bpp, about 60 minutes, a 75-minute timeout, about 400 documents and about 10 reconnections.
+  - The payload and output limits of §11.3.
+  - A contained server, exposed on the trusted LAN only and stopped after the job.
+  - Latency is compared by equivalent workload and phase: reference-site navigation, local replay and reconnection
+    timings are never pooled.
+  - Unexpected growth or slowing is investigated before it is classified as a product defect.
+  - No screenshots, no automatic retry, no P3 job.
+- **A.** The preferred acceptance environment is the P233, 64 MiB, 1024x768 at 16 bpp, with normal production client
+  and server settings.
+  - This changes no product default and imposes no display mode.
+  - G10 stays mandatory, and the operator alone decides acceptability.
+  - The deferred manual checks of §6.2 are included.
+  - Interventions are grouped so the shared monitor is not switched back and forth.
+  - No DOS interaction.
+- **Production restrictions.** No forced collection, collector or allocator tuning, `malloc_trim`, periodic restart,
+  speculative ownership correction, protocol or policy change, adaptive quality, W9xRunner work, Ryzen use, system
+  configuration change, or publication.
+
+### 11.8 D results: session ownership review (2026-12-14; awaiting review)
+
+**Runtime, verified on the host.**
+- The server runs on CPython 3.14.4: the Ubuntu package `3.14.4-1ubuntu0.2`, built with GCC 15.2, with the GIL, not a
+  debug build. The package changelog since 3.14.4 lists security patches only, none to the collector.
+- Thresholds: `gc.get_threshold()` = (2000, 10, 0).
+- Playwright 1.65.3, greenlet 3.5.6.
+
+**Collector model (official sources).**
+- The 3.14 documentation and the 3.14.5 release announcement (10 May 2026) say that 3.14.0 to 3.14.4 shipped the
+  incremental collector. 3.14.5 reverted to the 3.13 generational collector after reports of significant memory
+  pressure in production.
+- The `gc` documentation gives the 3.14.5 change notes: threshold2 restored, generation 1 reintroduced, and
+  `gc.collect(1)` collecting the middle generation again.
+- The 3.14.4 source (`Python/gc.c`, `InternalDocs/garbage_collector.md`):
+  - every automatic collection is one **increment** (`_PyGC_Collect(tstate, 1, ...)`), reported to `gc.callbacks` as
+    generation 1 and counted in `gc.get_stats()[1]`. Increments that return early (marking phase, no work due) call
+    the callbacks without adding to the counter;
+  - a **full collection (generation 2) never happens automatically**: only `gc.collect()` and interpreter shutdown run
+    one;
+  - each increment takes the whole young generation plus a slice of the old one of about 1 % of the heap, at most
+    twice the young count, and the objects reachable from them not yet scanned in this pass;
+  - survivors move to the old generation's "visited" space. An object that becomes garbage after surviving an
+    increment is freed only when a later pass reaches it;
+  - collections are triggered by allocation (net 2000 new tracked objects). An idle server allocates almost nothing
+    and therefore does not advance the pass;
+  - threshold1 (10) sets the old-generation slice; the third threshold is ignored.
+
+**Diagnostic run (single session, test-only).**
+- Setup: configuration A, isolated, gallery files, the 2 GiB scope, `d85run.py --diag-cycles`.
+- The new test module `server/tests/cyclewalk.py` repeats the collector's reachability test in Python:
+  - reference counts minus internal references give the roots;
+  - everything reachable from a root is live, and the rest is cyclic garbage;
+  - strongly connected components of the garbage are its cycles, and those that no other garbage refers to are
+    retention roots.
+- Automatic collection was suspended only during the walk (0.9 s). Collector counters were identical before and after
+  it, nothing called `gc.collect()`, and the walk was checked first on synthetic cycles.
+- Results:
+  - session: 8 documents, 0 stream problems (not compared with a reference: not the run's purpose), 0 containment
+    violations, cleanup complete;
+  - collections: 8 counted increments (34 generation-1 callback events) during the 15 s session, none between its
+    end and the walk (about 4 s later);
+  - process: 74,653 tracked objects, of which 14,077 are cyclic garbage;
+  - **every watched session-owned object is garbage, and none is reachable from a root.** The watched objects are the
+    session, worker, Chromium wrapper, network guard and its server, planner, strategy, the three Playwright
+    objects, the candidate store and 5 pages. No reachable session state was found (consistent with D-182 criterion 1);
+  - the garbage's own Python-level size (shallow sizes and the untracked buffers it refers to) is 26.2 MiB:
+    - 13.5 MiB of base64 screenshot strings, ten of 2.6 to 2.8 MiB, in CDP result dictionaries;
+    - 10.4 MiB of PNG data, five buffers of 1.9 to 2.1 MiB, held by the local `png` of `bitmaps.grab` frames;
+    - the rest is containers and frames.
+  - native buffers that Python does not see (Pillow cores, glibc retention) are not in that figure. Server RSS was
+    121 MiB against a 54 MiB baseline.
+
+**Cycles identified.**
+
+| | Cycle | Owner | Created | What it keeps alive |
+|---|---|---|---|---|
+| P1 | `capture_library_stack_trace` frame -> its locals `stack`, `parsed_frames` and `raw` -> list -> `[0]` = that same frame | Playwright 1.65.3 (`_impl/client_stack_trace.py`, called from `_wrap_api_call` on **every API call**) | per API call; 101 still uncollected at the walk. The walk found 111 retention roots, all reaching the session's objects; the 12 largest (the only ones itemised) are all P1 | The whole caller chain as frame objects, linked through `f_back` and through `__pw_caller_frame__` on the sync path. When each Splitweb frame returns, its final locals stay alive. Examples: `Worker.handle` (`cap`, `page`, `conv`, `b`), `navigate` (`self` = the Worker), `bitmaps.grab` (`png`, CDP results), `convert.to_page` (`page`). From `self` and `b`, the worker, Chromium wrapper, guard, store and session follow. |
+| S1 | `Guard.srv` <-> `_Server.guard` (`browsing/netguard.py`) | Splitweb | once per session | `Guard.log` is the worker's log closure over the `BrowseSession`. The cycle alone keeps the session alive with its planner, strategy, last page, history and last sent objects (not the worker: `close()` sets `worker` to None) |
+| S2 | `to_page.content_state` -> its closure cell -> itself (a recursive nested function, `browsing/convert.py`) | Splitweb | once per converted document | the closure: the `Converter` (and through it the candidate store, the Playwright page and CDP session) and the snapshot tables `parent`, `style_of`, `layout_of`, `lay` |
+
+Other garbage: 17 Playwright exceptions (`Error`, `TargetClosedError`) from the browser's close, 6 asyncio tasks, and
+small cycles of types and functions that do not concern the session.
+
+**Classification.**
+- **All three are ordinary collectible garbage.** Nothing keeps an ended session reachable. A full collection frees
+  them all (D-182 criterion 1, §9.11).
+- **P1 is the dominant mechanism, and it belongs to the dependency.** It reaches every session-owned object and holds
+  every large buffer found (screenshots in base64 and PNG, converted pages, conversion state).
+  - It forms during each API call. An increment is triggered by allocation, and most allocation happens while a
+    Playwright call is in progress, decoding its response. So the cycle and the caller frames it holds are usually
+    still in use during an increment and are moved to the old generation. Once garbage, they wait for the next pass.
+  - This applies during a live session too, document by document, not only at its end.
+  - Upstream `main` now starts the captured stack one frame higher, with a comment noting that a caller keeping the
+    stack in a local forms this cycle. Whether release 1.66.0 (10 Dec 2026) contains that change, and whether it
+    removes P1, is **not verified**.
+- **S1 and S2 are avoidable Splitweb ownership cycles but not a demonstrated lifecycle defect.**
+  - S1 is a back-reference needed only while the proxy runs.
+  - S2 comes from writing a memoized recursive walk as a nested function.
+  - Neither delays the large buffers: those are held only through P1's frames.
+  - With P1 present, removing S1 and S2 would release nothing earlier. P1 reaches the same objects through other
+    references (`self`, `b`, `conv` in retained frames).
+- **Could natural session termination release the resources earlier?** Not by a minimal Splitweb change.
+  - The retained frames hold direct references to the Chromium wrapper, the converter and the session's data, so
+    clearing attributes at the end of the worker or guard would leave the buffers held.
+  - Earlier release would need P1 gone: a dependency change, or a patch to the library, which the licensing and
+    no-vendoring rules exclude without approval.
+
+**Proposed correction.** None for D8.7, so C runs on the current code.
+- Possible later items, each needing its own approval:
+  - (a) Splitweb hygiene: break S1 in `Guard.stop()` and S2 by a non-closure memoized walk. Low risk. No measurable
+    benefit while P1 exists.
+  - (b) A controlled comparison with a later Playwright: a dependency change, with licence review, a Chromium build
+    change and new containment and sandbox checks.
+- Neither is a speculative correction applied now.
+
+**§9.11 reread for this runtime.**
+- "No generation-2 collection" in about 3.5 minutes is **expected** under 3.14.4. It is not starvation: automatic full
+  collections do not exist there.
+- The 131 generation-1 collections were increments, and the diagnostic `gc.collect()` was the only full pass.
+- Ended sessions surviving across bursts, and idle time not changing the residual (§9.10), are consistent with this
+  model:
+  - P1 cycles and the frames they hold are moved to the old generation while in use;
+  - they then wait for an incremental pass that advances only with allocation.
+- The tracemalloc holders of §9.11 match what P1's frames hold: decoded protocol payloads, base64 data and image
+  encoding state.
+- **Not explained by the collector:**
+  - glibc's retained free heap and its per-thread arenas (473 MiB after collection in §9.11);
+  - the 23 MiB of unexplained private growth.
+  The runtime model accounts for when the cyclic garbage is freed, not for what the allocator keeps afterwards.
+- The D-182 limitation "the cycles not identified" is resolved for one session of configuration A. The other D-182
+  limitations stand.
+
+**Alternative interpreter.**
+- Upstream, 3.14.5 and later maintenance releases are out (the documentation shows 3.14.11 and 3.14.12).
+- On this host nothing else is available:
+  - only the system 3.14.4 is installed;
+  - the configured package sources offer no 3.13, 3.15 or later 3.14;
+  - no uv, pyenv or conda.
+- A controlled comparison would need operator approval to install an interpreter in a separate environment, and it
+  would be a declared experimental variable.
+- Generational behaviour on 3.14.5 or later is a prediction, not measured: the same cycles would be moved to older
+  generations and collected at generation-1 or generation-2 collections.
+
+**Consequences for C.**
+- The approved C plan can proceed unchanged, on the current code and runtime. Its results describe CPython 3.14.4
+  (incremental) with Playwright 1.65.3 and do not transfer to 3.14.5 or later. Both versions are recorded in the run
+  records.
+- In C2, collections are reported as increments (callback events and counted increments). The absence of a full
+  collection is not a finding. The ended-session backlog is read as objects waiting for the incremental pass,
+  measured at equivalent post-burst points.
+- Optional, only with approval: the cycle walk once in C2 at the final idle reading, before the diagnostic
+  collection. It is test-only, suspends automatic collection for a few seconds, and splits the retained garbage by
+  cycle class (P1, S1, S2) before it is freed.
+- Test-only harness preparation needed before C, none of it run yet:
+  - `--bursts` is capped at 3;
+  - the whole run has a 900 s deadline;
+  - `--stop-cgroup-mib` currently lowers the emergency abort, so clients are ended mid-burst. The approved
+    preventive stop instead stops launching bursts at 1600 MiB, while the 1.75 GiB abort stays;
+  - the light observer level and the 15, 60 and 300 s idle readings are still to be written.
