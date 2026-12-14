@@ -162,6 +162,10 @@ def port_free(port):
 
 # ------------------------------------------------------------------ the run
 
+class Aborted(Exception):
+    """A safeguard stopped the run: no further client is started."""
+
+
 class Run:
     def __init__(self, a):
         self.a = a
@@ -240,6 +244,8 @@ class Run:
             raise RuntimeError("the browsing server did not start")
 
     def start_client(self, name, cfg, script):
+        if self.abort:              # nothing new starts once the run is stopping
+            raise Aborted(self.abort)
         alt = "x".join(str(int(v) - 40) for v in cfg["viewport"].split("x"))
         acts = [s.format(web=WEB, alt=alt) for s in SCRIPTS[script]]
         cmd = [PY, "-I", "-u", str(ROOT / "tools" / "synthetic" / "check.py"), "--port", str(SERVER_PORT),
@@ -427,6 +433,9 @@ class Run:
                     th.join(10)
             info["released"] = self.wait_released()
             time.sleep(2)
+            info["after_release"] = self.samples[-1] if self.samples else None
+        except Aborted:
+            info["released"] = self.wait_released()
             info["after_release"] = self.samples[-1] if self.samples else None
         finally:
             self.kill_clients()
