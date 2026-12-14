@@ -8,9 +8,11 @@ geometry passed at 800x600 and 640x480, 8 and 16 bpp. Manual visual acceptance a
 not passed: they are deferred to one consolidated operator campaign in D8.7 (D-176, §6.2). D8.7 human exploratory
 validation (D-172, §6); final checks become D8.8. D8.4 accepted and closed (2026-12-14, D-181, §8.5): the P3 933 at
 8, 16 and 32 bpp (§8.2.5); the P233 with 32 MiB physical at 800x600, 8, 16 and 24 bpp (§8.3.12); 16 MiB, Windows 95, 486 and
-non-MMX are physically unvalidated.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-181.
-D8.4 is closed (§8.5); D8.5 is in progress on the host (plan §9): functional isolation accepted (§9.1, §9.3); Chromium containment explained and verified in the test environment, contained four-session run (§9.6, §9.7); containment accepted; repeated bursts in one server: functional results identical (accepted), residual +191, +185 and -20 MiB per burst (§9.10); diagnostic run: no reachable session state, growth from uncollected session cycles and allocator retention, closure proposed with limitations (§9.11). Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182, §9.12): server isolation with four
+concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
+server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7.**
+Baseline `55717c1` (D7 accepted and closed); decisions through D-182.
+D8.4 is closed (§8.5); D8.5 is closed (§9.12); the D8.6 plan is recovered (§10), not begun. Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -88,6 +90,10 @@ P233 criteria met (§8.2.5, §8.3.12); "A > 0 at 16 MiB" not evaluated (16 MiB d
 **D8.5**: ≥ 4 concurrent sessions with different negotiated limits: each session's U, ids and frees match a
 single-session run of the same script; no cross-session image or state; per-session memory released after
 termination; peak server RSS recorded; the gallery workload completes within the server's limits.
+
+Status at closure (D-182): met on the host for four concurrent sessions (§9.3, §9.7, §9.10); peak RSS recorded; per-session
+Chromium processes and session objects released; server process memory not returned to its start-up level, characterized
+with limitations (§9.11, §9.12).
 
 **D8.6**: a recorded keep/change proposal with measurements; no default changes without approval.
 
@@ -1770,7 +1776,7 @@ observation, which D8.7 covers.
 mode; the mode for D8.7 is chosen with that campaign. One monitor is shared by both machines, so no display or hardware
 change is requested before a stage needs one.
 
-## 9. D8.5 server concurrency and resources (plan recovered 2026-12-14; first host checkpoint §9.1, §9.2)
+## 9. D8.5 server concurrency and resources (2026-12-14; accepted and closed, §9.12)
 
 **Scope (unchanged, §1 to §3, `docs/d/D7-CLOSURE.md` C4, gate G8).** Mandatory: basic concurrent-session isolation and
 the rejected-candidate gallery workload. Optional, only if the mandatory measurements justify them: scalability
@@ -2395,7 +2401,7 @@ show whether a full collection ran during burst 3.
   Otherwise propose the specific cause-finding step it points to.
 - Alternatively, the operator may close D8.5 with the residual documented as unresolved and carried into D8.7.
 
-### 9.11 Diagnostic repeated-burst run (2026-12-14; diagnostic, not authoritative; awaiting operator review)
+### 9.11 Diagnostic repeated-burst run (2026-12-14; accepted as diagnostic evidence, not authoritative)
 
 **What differs from §9.10.** These differences change the measurement environment, so §9.10 stays the authoritative
 resource measurement.
@@ -2458,8 +2464,16 @@ resource measurement.
   - Python-tracked memory is 15 MiB against 13 at start (+2 MiB). That meets the provisional 20 MiB live-heap
     diagnostic criterion, which is not proof that no leak exists.
   - glibc's heap in use is 32 against 19 MiB. That includes tracemalloc's own +7 MiB.
-- Tracked live memory released by the collection: 28 MiB Python-tracked (43 to 15) and 33 MiB of glibc heap in use (65
-  to 32). Neither RSS nor private anonymous memory fell: the freed memory stays in glibc's arenas.
+- Tracked live memory released: the same metric throughout, tracemalloc's current total (Python-tracked
+  allocations), over two intervals.
+  - 79 to 43 MiB (-36 MiB) between the 60 s idle reading and the reading before the collection. That reading came
+    after the first snapshot, whose allocations set off an automatic generation-1 collection of 17,939 objects (pages
+    14 to 5, Chromium wrappers 8 to 6). This is the collector's normal behaviour, provoked by the diagnostic work.
+  - 43 to 15 MiB (-28 MiB) across the second snapshot and the diagnostic full collection (16,795 objects).
+  - In total, 79 to 15 MiB (-64 MiB).
+  - glibc's heap in use, a different metric (it includes native allocations and tracemalloc's own memory), fell
+    from 100 to 65 to 32 MiB over the same intervals.
+  - Neither RSS nor private anonymous memory fell: the freed memory stays in glibc's arenas.
 - Allocator-retained free memory: 473 MiB after the collection, 361 MiB at 60 s idle before the diagnostic work,
   across 41 arenas (3 at start).
   - Each burst's session threads get arenas of their own.
@@ -2518,3 +2532,122 @@ ownership).**
   - the measurements are from one host and one Chromium build;
 - the extended repeated-session and soak validation carried into D8.7 with criteria 1 to 5;
 - optionally, as a separate future item, identifying the session reference cycles to judge a minimal correction.
+
+### 9.12 D8.5 closure (2026-12-14; accepted, D-182)
+
+**Accepted.** On the host:
+- functional isolation of four concurrent sessions with different negotiated limits: exact semantic equivalence
+  with isolated runs, deterministic image decisions and encoded sizes;
+- admission control (the fifth session refused while four were live, with no Chromium started for it);
+- independent session termination and complete Chromium process cleanup;
+- Chromium containment in the test environment;
+- aggregate resource use within the authorized 2 GiB ceiling;
+- after one diagnostic full collection, no session-owned object alive;
+- evidence of cyclic garbage and allocator-retained free memory.
+
+§9.10 is the authoritative resource measurement under repeated turnover; §9.11 is diagnostic evidence.
+
+**Kinds of measurement kept apart.**
+- Verified aggregate cgroup peaks: contained runs, every owned process inside the scope (§9.6, §9.7, §9.10).
+- Earlier partial cgroup figures: Chromium outside the scope (§9.1 to §9.3).
+- Estimates summing independent peaks (§9.7 (c)): not aggregates.
+- Per-process figures (`/proc` RSS, `smaps_rollup`, the server's own heap readings).
+- Diagnostic figures (§9.11): changed by tracemalloc (its own 6 to 21 MiB), two snapshots (+44 MiB RSS and +79 MiB
+  retained heap) and files serving the gallery (about 300 MiB less harness memory). They are not compared one for one
+  with authoritative figures. Process, Python and allocator figures do not add up exactly.
+
+**Residual memory: acceptance revised.**
+- The original criterion (server RSS within 100 MiB of its start after release) was **not met** (+202 MiB after one
+  contained four-session run, +356 to +376 MiB after the second and third of three bursts) and is **superseded**.
+- Criteria 1 to 5 of §9.11 are accepted as the basis of D8.7's resource validation:
+
+| criterion | status at D8.5 closure |
+|---|---|
+| 1. release of session-owned resources (processes, threads, objects unreachable after one diagnostic full collection) | met in the diagnostic run |
+| 2. no unjustified reachable session state (Python-tracked memory within 20 MiB of start after that collection; **provisional diagnostic criterion**) | met (+2 MiB); not proof that no leak exists |
+| 3. characterized retention (attributed by mechanism, remainder reported) | glibc retained free heap 473 MiB in 41 arenas; **23 MiB of private memory growth unexplained** |
+| 4. no materially unexplained cumulative growth under equivalent workloads | **open** (three bursts; post-collection memory checked only at the end) |
+| 5. resource peaks within operational limits | 1731 MiB authoritative peak below the 1.75 GiB abort in the 2 GiB scope, little margin, about 360 MiB of it test harness |
+
+**Limitations recorded.**
+- Long-term boundedness of the retained memory is not established.
+- No automatic full collection was observed in the diagnostic run (about 3.5 minutes, 12 sessions).
+- The session reference cycles are not identified.
+- 23 MiB of private memory growth is unexplained.
+- These results do not show that the server is free of memory leaks.
+- The measurements come from one host, one Chromium build and one workload.
+- Containment is verified for the test environment only (`docs/RUNNING.md` §5.8). It is detection by sampling, with
+  scan gaps up to 2.95 s under load.
+- The scope peaks include the test harness (51 to 364 MiB).
+
+**Deferred to D8.7.** The workload, duration, safeguards and criteria are to be defined before execution.
+- Extended repeated-session turnover in one persistent server, and long-session and soak tests.
+- Observation of natural garbage-collection behaviour.
+- Live allocations and the session-object lifecycle.
+- Residual-memory progression.
+- Containment and complete process cleanup.
+- Resource peaks and operational headroom.
+
+Success is not decided by RSS alone or by a single diagnostic collection.
+
+**Bounded source-level review of session reference cycles.** This also goes to D8.7. It asks whether ending a session
+could release its large buffers earlier (decoded Playwright payloads, encoded images, pages) through a minimal,
+natural ownership or lifecycle correction.
+- The cycles are not assumed to be defects.
+- Any production correction needs concrete evidence and a separate review.
+- No forced collection, `malloc_trim`, allocator or collector tuning, or periodic restart.
+
+**Deployment.** The containment caveat stays (`docs/RUNNING.md` §5.8). Sizing uses the authoritative measured peaks,
+with headroom, not the residual or a systemd limit on the server.
+
+## 10. D8.6 conditional policy reassessment: plan recovered (2026-12-14; not begun)
+
+**Objectives and criteria (D7-CLOSURE §8.2 C3 and C6; §3 above: "a recorded keep/change proposal with measurements;
+no default changes without approval").**
+- **C3, D6.2 automatic resizing policy after the E5 renderer.** A recorded keep-or-change decision for
+  `--image-resize auto` (today `balanced` for `RGB565`, `availability` for `PAL8`, `RGB555`, `RGB888`; D6.2 §4.1),
+  on measured first paint, repaint and client memory.
+  - Why it is open: the E5 software stretch (D-167) cut the repaint cost of an explicitly chosen `balanced` from 2.13x
+    to 1.23x of `availability` at 16 bpp and from 1.44x to 1.02x at 24 bpp. D6.2 kept `availability` for these sessions
+    because of the repaint cost.
+- **C6, cache-aware availability prediction.** Only if placeholders occur that an isolated visit does not produce.
+  - D7: none over 522 visits.
+  - D8 §4.5: the frozen H workload, at the 16 MiB profile with A x 0.5 and PAL8, gives 12 extra placeholders in 863
+    heavy-to-heavy transitions (all "reuse does not fit"; planner as of `bb2a021`). 16 MiB is now deferred (D-181).
+
+**Existing implementation and evidence.**
+- The D6.2 policy and its `auto` rule, which are production code and unchanged.
+- D6.2 §9 to §11: server cost, the replay method (the policy's own output, deterministic), and P233 first paint, repaint
+  and heap at 8 and 16 bpp before E5.
+- D7 E5 measurements (D-167).
+- The frozen C6 reproduction (scripts and expected output in local records).
+- The D8.5 harness and generated gallery, for host-side policy output (decisions and sizes per mode) without
+  repeating D8.5.
+
+**Remaining gaps.**
+- C3: post-E5 first paint, repaint and heap for `balanced` against `availability` in the sessions where `auto` is
+  `availability`: `RGB888` at 24 bpp, and `PAL8` and the RGB555 fallback on a 16 bpp display with the small profile.
+  Plus a check that `RGB565` stays right.
+- C6: whether the extra placeholders occur at the supported profiles (32 MiB at 800x600, 64 MiB) with the current
+  planner, and a re-run of the frozen reproduction on current code.
+
+**Workloads.**
+- C3: the D6.2 replay pages (image-heavy, mixed, and one page each of reduced and protected images), generated once on
+  the host per mode and session format. Each served to the client as the replay does: same documents, only the mode
+  differs.
+- C6: the frozen H workload at its original profile and at the supported profiles; host model, no Chromium.
+
+**Hardware.**
+- C3 needs the P233 (the client's paint and memory are the measured quantity). Preferably at the release-default
+  configuration, 64 MiB, which is the operator's choice, at 24 and 16 bpp, and 8 bpp only if the `PAL8` question needs
+  it. The P3 is optional (its 32 bpp path uses GDI).
+- C6 is host only.
+- Each physical job needs operator approval; one job at a time; no display change by the agent.
+
+**Host resources.**
+- C6: one Python process, a few hundred MiB at most.
+- C3 preparation: at most one browsing session at a time (about 0.6 GiB with Chromium), in the 2 GiB scope with
+  Chromium contained. No concurrency campaign.
+
+**Out of scope.** Adaptive quality profiles and automatic hardware calibration (post-release); a repeat of D8.5; any
+default change without a measured keep/change record and operator approval.

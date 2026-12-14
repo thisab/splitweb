@@ -1047,14 +1047,13 @@ accounted outside the image budget), cache eviction and clean exits. Bounded pre
 to NORMAL cycle at 8 bpp; severe-pressure states remain unshown. Compares are screen compares only at 24 bpp (P233) and
 32 bpp (P3); at 8 and 16 bpp they are shadow compares. 16 MiB is deferred and physically unvalidated, not failed;
 Windows 95, the 486 and non-MMX CPUs are static-check or intended targets only, not release blockers. No production
-policy changed. D8.5 (server concurrency and resources) is in progress on the host: isolation equivalent to single-session
-runs at 2, 3 and 4 sessions and the fifth session refused (accepted). Chromium's move into its own systemd unit was
-explained and prevented in the test environment; a contained four-session run peaked at 1401 MiB inside the 2 GiB
-ceiling (accepted). Over three repeated four-session bursts in one server the results stayed identical, but the server's
-residual memory rose by 191 and 185 MiB and then fell by 20 MiB. A diagnostic run found no reachable session state:
-ended sessions wait for the cyclic collector and freed memory stays in the allocator's arenas. Closure is proposed
-with explicit limitations; boundedness over long runs goes to D8.7 (`docs/d/D8-VALIDATION.md` §9.6 to §9.11;
-deployment note `docs/RUNNING.md` §5.8).
+policy changed. **D8.5 accepted and closed (2026-12-14, D-182):** on the host, four concurrent sessions with different
+limits are isolated (exact equivalence with isolated runs), the fifth is refused, every session's Chromium ends, and the
+contained aggregate peak stays within the 2 GiB test ceiling (1401 MiB one burst, 1731 MiB over three bursts). Chromium
+leaves a memory-limited systemd scope on its own; tests contain it, and deployments are cautioned (`docs/RUNNING.md`
+§5.8). The server keeps freed memory after sessions end. A diagnostic run found no session state left reachable;
+long-term boundedness and the session reference cycles go to D8.7, with five resource criteria (`docs/d/D8-VALIDATION.md`
+§9.12). Next: D8.6 conditional policy reassessment (plan recovered, §10 there; not begun).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

@@ -7165,3 +7165,62 @@ pressure is unknown until R7 is approved and run.
 cover is stated, not inferred from configurations that were not run.
 
 **Limits.** One machine per configuration, one resolution at 32 MiB, short jobs; Windows 98 Lite is not Windows 95.
+
+## D-182 · 2026-12-14 · D8.5 closed: concurrent-session isolation accepted on the host; Chromium containment for tests; residual-memory criterion superseded
+
+**Decision.**
+1. **D8.5 is accepted and closed** (`docs/d/D8-VALIDATION.md` §9.12). On the host it establishes:
+   - functional isolation of four concurrent sessions with different negotiated limits (exact semantic equivalence with
+     isolated runs);
+   - deterministic image decisions and encoded sizes;
+   - admission control at the session limit;
+   - independent session termination and complete Chromium process cleanup;
+   - aggregate resource use within the 2 GiB test ceiling.
+
+   The production server is unchanged.
+2. **Test containment.** Chromium asks the user's systemd, over the session D-Bus, for a unit of its own and leaves a
+   memory-limited scope. Host test runs therefore start the server without `DBUS_SESSION_BUS_ADDRESS` in its
+   environment and verify containment (`server/tests/containment.py`). This is a verified test configuration, not a
+   production deployment guarantee. `docs/RUNNING.md` §5.8 records the caveat.
+3. **Authoritative and diagnostic measurements stay separate.** The three-burst run (§9.10) is the authoritative
+   resource measurement under repeated turnover; the instrumented run (§9.11) is diagnostic. Verified aggregate cgroup
+   peaks, earlier partial cgroup figures, sums of independent peaks and per-process figures are reported as different
+   kinds.
+4. **Residual-memory criterion.** The criterion "server RSS within 100 MiB of its start after release" was not met and
+   is superseded by five criteria for D8.7's resource validation:
+   - release of session-owned resources;
+   - no unjustified reachable session state (20 MiB of Python-tracked memory after one diagnostic full collection, a
+     provisional diagnostic criterion);
+   - characterized retention with the remainder reported;
+   - no materially unexplained cumulative growth under equivalent workloads (open);
+   - resource peaks within operational limits.
+5. **Limitations kept:**
+   - long-term boundedness of retained memory not established;
+   - no automatic full collection observed in the diagnostic run;
+   - session reference cycles not identified;
+   - 23 MiB of unexplained private memory growth;
+   - no claim that the server is free of leaks;
+   - one host, one Chromium build, one workload.
+6. **Deferred to D8.7**, with workload, duration, safeguards and criteria defined before execution:
+   - extended turnover in one persistent server, long-session and soak validation;
+   - natural collection behaviour, live allocations and the session-object lifecycle;
+   - containment and cleanup, peaks and headroom;
+   - a bounded source-level review of session reference cycles.
+
+   No forced collection, `malloc_trim`, allocator or collector tuning, or periodic restarts.
+
+**Alternatives.**
+- **Keep the 100 MiB RSS margin.** Not chosen: it measures how much freed memory the allocator keeps, not whether
+  session state is released.
+- **Adopt "no new residual maximum after the second burst".** Not chosen: shaped by the observed sequence and not a
+  property of correct allocator behaviour.
+- **Correct the session reference cycles now.** Not chosen: the cycles are not identified and no ownership defect is
+  demonstrated.
+- **Contain Chromium in production the same way.** Not chosen: verified on one host and one build only.
+
+**Rationale.** The functional evidence is exact and repeated. The memory evidence explains the mechanism of the
+residual but not its long-term bound, so the bound is tested where long runs belong.
+
+**Limits.** Host only (8 cores, 18 GiB); generated gallery fixture, not photographs; three bursts; sampling-based
+containment detection.
+

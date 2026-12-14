@@ -507,9 +507,12 @@ validated, size the host for `--max-sessions` times the per-session figure (5.5)
 server, and do not rely on a limit on the server to limit Chromium.
 
 The server process itself does not return memory to the system after sessions end. In the
-D8.5 host tests it held about 410 to 530 MB after three bursts of four sessions, and peaked at
-about 500 to 600 MB (`docs/d/D8-VALIDATION.md` §9.10, §9.11). Whether that stays bounded over
-long runs has not been established yet.
+authoritative D8.5 host measurement (`docs/d/D8-VALIDATION.md` §9.10: three bursts of four
+sessions in one server) it held 409 to 429 MiB after the second and third bursts and peaked at
+505 MiB. The whole contained workload peaked at 1.73 GiB, about 0.36 GiB of which was the test
+harness. These are one host and one workload. Size with headroom above them: Chromium per
+session (5.5) times `--max-sessions`, plus at least 0.5 GiB for the server process. Whether the
+server's memory stays bounded over long runs has not been established yet (D8.7).
 
 ## 6. Manual acceptance of the 8-bit palette (checkpoint 2.5e)
 
