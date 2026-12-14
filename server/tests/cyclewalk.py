@@ -152,19 +152,38 @@ def _sccs(nodes, succ):
     return out
 
 
-def walk(watch):
+def cycle_class(members):
+    """The D8.7 stage D class of a reference cycle (D8-VALIDATION §11.8), from its members:
+    P1 Playwright's per-call stack capture, S1 the network guard and its server, S2 the
+    recursive closure of convert.to_page; anything else is "other"."""
+    has_guard = has_srv = False
+    for o in members:
+        if isinstance(o, types.FrameType) and o.f_code.co_name == "capture_library_stack_trace":
+            return "P1"
+        if isinstance(o, types.FunctionType) and o.__qualname__.endswith("to_page.<locals>.content_state"):
+            return "S2"
+        t = type(o)
+        if t.__name__ == "Guard" and t.__module__.endswith("netguard"):
+            has_guard = True
+        elif t.__name__ == "_Server" and t.__module__.endswith("netguard"):
+            has_srv = True
+    return "S1" if has_guard and has_srv else "other"
+
+
+def walk(watch, classify=False):
     """watch: {kind: [weakly held objects or weakref callables]} -> a JSON-able report.
-    The caller must hold no strong reference to a watched object while this runs."""
+    The caller must hold no strong reference to a watched object while this runs.
+    classify: also the retained garbage by cycle class (cycle_class)."""
     was = gc.isenabled()
     gc.disable()
     try:
-        return _walk(watch)
+        return _walk(watch, classify)
     finally:
         if was:
             gc.enable()
 
 
-def _walk(watch):
+def _walk(watch, classify=False):
     watch_id = {}
     for kind, getters in watch.items():
         for g in getters:
@@ -339,6 +358,44 @@ def _walk(watch):
                                             for a, b in zip(path, path[1:])] + [desc(objs[path[-1]])]})
     rep["held_from_cycle"] = held
     del pred, in_cycle
+
+    if classify:
+        # per class: its cycles, everything they reach, and what they alone reach (what
+        # breaking every cycle of that class would free without a collection)
+        cls = {}
+        for ci in cyclic:
+            cls.setdefault(cycle_class([objs[v] for v in comps[ci]]), []).append(ci)
+        reach_of = {}
+        for name, cis in cls.items():
+            seen, dq5 = set(), deque()
+            for ci in cis:
+                for v in comps[ci]:
+                    if v not in seen:
+                        seen.add(v)
+                        dq5.append(v)
+            while dq5:
+                v = dq5.popleft()
+                for w in gsucc(v):
+                    if w not in seen:
+                        seen.add(w)
+                        dq5.append(w)
+            reach_of[name] = seen
+        by = {}
+        for name, cis in cls.items():
+            others = set()
+            for o2, r2 in reach_of.items():
+                if o2 != name:
+                    others |= r2
+            only = reach_of[name] - others
+            wk = Counter(watch_id[id(objs[v])] for v in reach_of[name] if id(objs[v]) in watch_id)
+            wo = Counter(watch_id[id(objs[v])] for v in only if id(objs[v]) in watch_id)
+            by[name] = {"cycles": len(cis), "cycle_objects": sum(len(comps[ci]) for ci in cis),
+                        "reaches_objects": len(reach_of[name]), "reaches_bytes": nbytes(reach_of[name]),
+                        "only_objects": len(only), "only_bytes": nbytes(only),
+                        "watched_reached": dict(wk), "watched_only": dict(wo)}
+            del others, only
+        rep["by_class"] = by
+        del reach_of, cls
 
     # the garbage as a whole
     by_type, frames, tasks, excs = Counter(), Counter(), 0, Counter()

@@ -43,6 +43,12 @@ collections are only observed. For a "cycles" line in FILE the server logs
                        them and what those reach (tests/cyclewalk.py)
 Automatic collection is suspended for the walk alone, and nothing collects.
 
+Light mode, with D85_DIAG=light and D85_DIAG_CTL=FILE (D8.7 C2 soak; never in C1): the light
+observer of tests/obs_light.py. For each line in FILE the server logs
+  d85 light {...}      process, glibc allocator, collector and session-object readings, or a
+                       step of the final sequence (pre-diagnostic reading, cycle walk, the one
+                       diagnostic collection), in that order only
+
 Usage: as server/browse.py (same options), e.g.
   .venv/bin/python server/tests/obs_browse.py --plaintext --port 8094 --log-images ...
 """
@@ -396,6 +402,70 @@ if os.environ.get("D85_DIAG") == "cycles":
     S.Session.log_images = log_images_cycles
     threading.Thread(target=_cycles_loop, args=(os.environ["D85_DIAG_CTL"],), daemon=True,
                      name="d85-cycles").start()
+
+if os.environ.get("D85_DIAG") == "light":
+    # D8.7 C2 (D8-VALIDATION §11.2, §11.7): the light observer (tests/obs_light.py). Weak
+    # references only; automatic collections observed; no tracemalloc; the single diagnostic
+    # collection and the cycle walk only in the final sequence the harness requests.
+    import obs_light
+    _LIGHT = obs_light.Observer(lambda s: S.log(0, s))
+    _LIGHT.gcs.install()
+
+    def _light_emit(kind, rec):
+        if kind == "done":
+            S.log(0, f"d85 point done {rec}")
+        elif kind == "point":
+            S.log(0, "d85 light " + json.dumps(rec, sort_keys=True, default=str))
+        else:
+            S.log(0, "d85 light failed " + json.dumps(rec, sort_keys=True, default=str))
+
+    _run_light = browse.BrowseSession.run
+
+    def run_light(self, *a, **k):
+        _LIGHT.reg.started(self.sid)
+        _LIGHT.reg.add("session", self.sid, self)
+        return _run_light(self, *a, **k)
+
+    _close_light = browse.BrowseSession.close
+
+    def close_light(self):
+        try:
+            return _close_light(self)
+        finally:
+            _LIGHT.reg.end(self.sid)        # Chromium closed (or its closing failed): the session has ended
+
+    _after_hello_light = browse.BrowseSession.after_hello
+
+    def after_hello_light(self):
+        _after_hello_light(self)
+        try:
+            w = getattr(self, "worker", None)
+            b = getattr(w, "browser", None)
+            g = getattr(b, "guard", None)
+            for kind, obj in (("worker", w), ("browser", b), ("guard", g), ("guard_server", getattr(g, "srv", None)),
+                              ("planner", getattr(self, "planner", None)), ("strategy", getattr(self, "strategy", None)),
+                              ("pw", getattr(b, "pw", None)), ("pw_browser", getattr(b, "browser", None)),
+                              ("pw_context", getattr(b, "context", None))):
+                _LIGHT.reg.add(kind, self.sid, obj)
+        except Exception as e:      # observation only
+            S.log(self.sid, f"d85 light failed: {e!r}")
+
+    _log_images_light = S.Session.log_images
+
+    def log_images_light(self, plan):
+        _log_images_light(self, plan)
+        try:
+            _LIGHT.reg.add("page", self.sid, getattr(self, "last_page", None))
+            _LIGHT.reg.add("store", self.sid, getattr(getattr(self, "worker", None), "store", None))
+        except Exception as e:
+            S.log(self.sid, f"d85 light failed: {e!r}")
+
+    browse.BrowseSession.run = run_light
+    browse.BrowseSession.close = close_light
+    browse.BrowseSession.after_hello = after_hello_light
+    S.Session.log_images = log_images_light
+    threading.Thread(target=obs_light.control_loop, args=(_LIGHT, os.environ["D85_DIAG_CTL"], _light_emit),
+                     daemon=True, name="d85-light").start()
 
 if os.environ.get("D85_DIAG") == "1":
     _after_hello_obs = browse.BrowseSession.after_hello

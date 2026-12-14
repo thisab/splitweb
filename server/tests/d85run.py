@@ -15,6 +15,14 @@ server's process tree (each session's Chromium separately), host available memor
 memory pressure; it stops everything it started on unexpected memory pressure,
 uncontrolled process growth or a failed session, and checks that nothing it started is left.
 
+`run --soak c1|c2` is the D8.7 stage C server soak (D-185, D8-VALIDATION §11.9; configuration and
+safeguards in soak.py): 30 bursts of A,B,C,D in one server, final readings 15, 60 and 300 s after
+the last burst, a latching preventive stop (1600 MiB: no further burst) separate from the
+emergency abort (above 1792 MiB, host memory, pressure, processes, containment, deadline: the
+clients are ended at once), and a fixed overall deadline. c1 is authoritative and has no
+server instrumentation; c2 runs the light observer (obs_light.py) and, after the 300 s reading
+only, the cycle walk and the single diagnostic collection, in that order.
+
 `compare` checks two runs for semantic equivalence per configuration: every client-side
 document field (URL, revision, size, flags, cost, image ids registered with their codec,
 ids freed, placeholders), every server-side document field (objects, bytes, registrations,
@@ -41,6 +49,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import containment                     # noqa: E402  (test-only containment check)
+import soak as SK                      # noqa: E402  (D8.7 stage C configuration and safeguards)
 PY = sys.executable
 CONTAIN_INTERVAL_S = 0.1
 SERVER_PORT, WEB_PORT = 8094, 8097
@@ -74,7 +83,8 @@ ABORT_CGROUP = int(1.75 * (1 << 30))
 ABORT_AVAIL_KIB = 4 << 20
 ABORT_PSI_SOME10 = 20.0
 ABORT_PROCS_PER_SESSION = 40
-RUN_TIMEOUT_S = 900
+RUN_TIMEOUT_S = 900               # a run's deadline unless --soak or --deadline-s; also one burst's client wait
+MAX_DEADLINE_S = 2 * 3600          # no run may ask for more
 
 
 # ------------------------------------------------------------------ host and processes
@@ -95,7 +105,8 @@ def psi_some10():
 
 
 def own_cgroup():
-    rel = open("/proc/self/cgroup").read().strip().split("::", 1)[1]
+    with open("/proc/self/cgroup") as f:
+        rel = f.read().strip().split("::", 1)[1]
     return Path("/sys/fs/cgroup") / rel.lstrip("/")
 
 
@@ -190,10 +201,22 @@ class Run:
         self.gallery_info = None
         self.diag_ctl = self.out / "diag-ctl.txt"
         self.diag_seq = 0
-        if a.stop_cgroup_mib:
-            if (a.stop_cgroup_mib << 20) > ABORT_CGROUP:
-                raise SystemExit("--stop-cgroup-mib may only lower the 1.75 GiB abort limit")
-            self.abort_cg = a.stop_cgroup_mib << 20
+        self.events = []            # safeguard events (preventive stop), in order
+        self.soak = getattr(a, "soak", None)
+        if getattr(a, "abort_cgroup_mib", 0):
+            if (a.abort_cgroup_mib << 20) > ABORT_CGROUP:
+                raise SystemExit("--abort-cgroup-mib may only lower the 1.75 GiB emergency abort")
+            self.abort_cg = a.abort_cgroup_mib << 20
+        prev = (SK.PREVENTIVE_STOP_MIB if self.soak else getattr(a, "preventive_stop_mib", 0)) or 0
+        if self.soak:
+            self.deadline = SK.deadline_s(self.soak, a.bursts)
+        else:
+            self.deadline = getattr(a, "deadline_s", 0) or RUN_TIMEOUT_S
+        if self.deadline > MAX_DEADLINE_S:
+            raise SystemExit(f"deadline {self.deadline} s above the {MAX_DEADLINE_S} s maximum")
+        self.guards = SK.Safeguards(self.abort_cg, (prev << 20) if prev else None, self.deadline,
+                                    avail_min_kib=ABORT_AVAIL_KIB, psi_max=ABORT_PSI_SOME10,
+                                    procs_per_session=ABORT_PROCS_PER_SESSION)
 
     def now(self):
         return round(time.monotonic() - self.t0, 3)
@@ -204,15 +227,21 @@ class Run:
         if not self.a.allow_unbounded and (mx is None or mx > SCOPE_LIMIT):
             raise SystemExit(f"not inside a bounded scope (memory.max {cg_read(self.cg, 'memory.max')}): "
                              f"run under systemd-run --user --scope -p MemoryMax=2G -p MemorySwapMax=0")
+        swap = cg_read(self.cg, "memory.swap.max")
+        if self.soak and swap != "0":
+            raise SystemExit(f"--soak needs a scope without swap (memory.swap.max {swap}): "
+                             f"run under systemd-run --user --scope -p MemoryMax=2G -p MemorySwapMax=0")
         av, psi = meminfo_kib(), psi_some10()
-        if av is not None and av < 6 << 20:
-            raise SystemExit(f"host available memory {av // 1024} MiB is below 6 GiB: not started")
+        need = SK.HOST_AVAIL_START_KIB if self.soak else 6 << 20
+        if av is not None and av < need:
+            raise SystemExit(f"host available memory {av // 1024} MiB is below {need >> 20} GiB: not started")
         if psi is not None and psi > 5:
             raise SystemExit(f"host memory pressure some avg10={psi}: not started")
         for p in (SERVER_PORT, WEB_PORT):
             if not port_free(p):
                 raise SystemExit(f"port {p} is in use: not started")
-        return {"memory.max": mx, "avail_kib": av, "psi_some10": psi, "cgroup": str(self.cg.name)}
+        return {"memory.max": mx, "memory.swap.max": swap, "avail_kib": av, "psi_some10": psi,
+                "cgroup": str(self.cg.name)}
 
     # -- processes
     def start_web(self):
@@ -231,21 +260,9 @@ class Run:
     def start_server(self, max_sessions):
         cmd = [PY, str(HERE / "obs_browse.py"), "--plaintext", "--port", str(SERVER_PORT),
                "--allow-test-origin", f"127.0.0.1:{WEB_PORT}", "--log-images", "--max-sessions", str(max_sessions)]
-        env = dict(os.environ)
-        if self.a.session_bus == "remove":
-            # Test environment only (D8-VALIDATION §9.6): without a session-bus address the
-            # browser does not ask the user's systemd for its own scope, so it stays in this one.
-            env.pop("DBUS_SESSION_BUS_ADDRESS", None)
-        if self.a.diag_cycles:
-            env["D85_DIAG"] = "cycles"  # session-object cycles without collecting (obs_browse.py); not authoritative
-            env["D85_DIAG_CTL"] = str(self.diag_ctl)
+        env = self.server_env()
+        if env.get("D85_DIAG_CTL"):
             self.diag_ctl.write_text("")
-        elif self.a.diag and self.a.bursts:
-            env["D85_DIAG"] = "points"  # point-mode diagnostics (obs_browse.py); not authoritative
-            env["D85_DIAG_CTL"] = str(self.diag_ctl)
-            self.diag_ctl.write_text("")
-        elif self.a.diag:
-            env["D85_DIAG"] = "1"       # diagnostic lines (obs_browse.py); not an authoritative measurement
         self.server = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                        cwd=str(ROOT), bufsize=1, env=env)
         ready = threading.Event()
@@ -329,21 +346,28 @@ class Run:
                 self.samples.append(s)
                 f.write(json.dumps(s) + "\n")
                 f.flush()
-                why = None
-                if s["cg_current"] and s["cg_current"] > self.abort_cg:
-                    why = f"cgroup memory {s['cg_current'] >> 20} MiB above {self.abort_cg >> 20} MiB"
-                elif s["avail_kib"] is not None and s["avail_kib"] < ABORT_AVAIL_KIB:
-                    why = f"host available memory {s['avail_kib'] >> 10} MiB"
-                elif s["psi_some10"] is not None and s["psi_some10"] > ABORT_PSI_SOME10:
-                    why = f"memory pressure some avg10={s['psi_some10']}"
-                elif s["server_tree_procs"] > ABORT_PROCS_PER_SESSION * max(1, n_sessions) + 1:
-                    why = f"{s['server_tree_procs']} processes in the server tree"
-                elif self.now() > RUN_TIMEOUT_S:
-                    why = f"run longer than {RUN_TIMEOUT_S} s"
-                if why and not self.abort:
-                    self.abort = why
-                    self.kill_clients()
+                self.guards.n_sessions = n_sessions
+                self.on_sample(s)
                 time.sleep(0.25)
+
+    def on_sample(self, s):
+        """The safeguards on one sample (soak.Safeguards). The emergency abort ends the clients
+        at once, during a burst too; the preventive stop only latches: the burst in progress
+        may finish, and no further burst starts."""
+        r = self.guards.check(s, self.now())
+        if r == "abort":
+            if not self.abort:
+                self.abort = self.guards.abort[1]
+            self.kill_clients()
+        elif r == "stop":
+            self.events.append({"t": self.now(), "preventive_stop": self.guards.stop[1]})
+
+    def set_abort(self, why):
+        """An emergency outside the samples (containment, cleanup, divergence): latched, clients ended."""
+        self.guards.set_abort(self.now(), why)
+        if not self.abort:
+            self.abort = why
+        self.kill_clients()
 
     def kill_clients(self):
         for p in self.clients.values():
@@ -400,8 +424,7 @@ class Run:
                 found = self.checker.scan(self.now())
             for v in found:
                 if not self.abort:
-                    self.abort = f"containment: pid {v['pid']} ({v['comm']}) outside the scope"
-                    self.kill_clients()
+                    self.set_abort(f"containment: pid {v['pid']} ({v['comm']}) outside the scope")
             time.sleep(CONTAIN_INTERVAL_S)
 
     def contain_cleanup(self):
@@ -452,9 +475,36 @@ class Run:
         except OSError:
             return None
 
+    def diag_mode(self):
+        """The server's observation mode (obs_browse.py D85_DIAG), None for none. C1 has none."""
+        if self.soak:
+            return SK.SOAKS[self.soak]["diag"]
+        if self.a.diag_cycles:
+            return "cycles"         # session-object cycles without collecting; not authoritative
+        if self.a.diag and self.a.bursts:
+            return "points"         # point-mode diagnostics; not authoritative
+        if self.a.diag:
+            return "1"              # diagnostic lines; not an authoritative measurement
+        return None
+
+    def server_env(self):
+        env = dict(os.environ)
+        env.pop("D85_DIAG", None)
+        env.pop("D85_DIAG_CTL", None)
+        if self.a.session_bus == "remove":
+            # Test environment only (D8-VALIDATION §9.6): without a session-bus address the
+            # browser does not ask the user's systemd for its own scope, so it stays in this one.
+            env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        mode = self.diag_mode()
+        if mode:
+            env["D85_DIAG"] = mode
+            if mode != "1":
+                env["D85_DIAG_CTL"] = str(self.diag_ctl)
+        return env
+
     def diag_point(self, tag, timeout=120):
         """Point-mode diagnostics: ask the server for one recording point and wait for it."""
-        if not ((self.a.diag and self.a.bursts) or self.a.diag_cycles):
+        if self.diag_mode() in (None, "1"):
             return None
         self.diag_seq += 1
         n = self.diag_seq
@@ -473,67 +523,31 @@ class Run:
             time.sleep(0.25)
 
     def run_bursts(self, names, script_of, info):
+        """Repeated concurrent bursts in one server. With --soak, the D8.7 stage C campaign: the
+        safeguards decide before each burst (soak.Safeguards.may_start), and the final phase
+        (final_phase) follows the last burst that ran unless the run was aborted."""
         a = self.a
-        ref = json.loads((Path(a.reference) / "summary.json").read_text())
+        ref = self.load_reference()
         bursts = info["bursts"] = []
-        sid_rx = re.compile(r"\[(\d+)\]")
+        cycle_budget = SK.CYCLE_BUDGET_S if self.soak else 0
+        final_budget = SK.final_budget_s(self.soak) if self.soak else 0
         for k in range(1, a.bursts + 1):
+            why = self.guards.may_start(k, self.now(), cycle_budget, final_budget)
+            if why:
+                info["not_started"] = {"burst": k, "why": why, "t": self.now()}
+                break
             rel, extra = self.wait_released(), self.owned_extra()
             if not rel or extra:
-                self.abort = f"burst {k}: incomplete cleanup before it: released {rel}, alive {extra}"
+                self.set_abort(f"burst {k}: incomplete cleanup before it: released {rel}, alive {extra}")
                 break
-            b = {"burst": k, "before": self.server_state("before")}
+            b = self.burst_once(k, names, script_of, ref)
             bursts.append(b)
-            b["diag"] = {"before": self.diag_point(f"b{k} before")}
-            fd = self.peak_fd()
-            self.client_dir = self.out / f"burst-{k}"
-            self.client_dir.mkdir(exist_ok=True)
-            self.clients, self.client_lines = {}, {}
-            s0 = len(self.samples)
-            with self.lock:
-                l0 = len(self.server_lines)
-            b["t_start"] = self.now()
-            started = [self.start_client(n, CONFIGS[n], script_of[n]) for n in names]
-            for p, th in started:
-                p.wait(RUN_TIMEOUT_S)
-                th.join(10)
-            b["released"] = self.wait_released()
-            b["after_release"] = self.server_state("after release")
-            if fd is not None:
-                os.lseek(fd, 0, 0)
-                b["cgroup_peak_burst"] = int(os.read(fd, 64))
-                os.close(fd)
-            b["diag"]["after release"] = self.diag_point(f"b{k} after release")
-            samples = list(self.samples[s0:])
-            with self.lock:
-                lines = list(self.server_lines[l0:])
-            sids = {int(m.group(1)) for t, l in lines if "connection from" in l for m in [sid_rx.search(l)] if m}
-            blines = [(t, l) for t, l in lines if (m := sid_rx.search(l)) and int(m.group(1)) in sids]
-            binfo = {"args": vars(a), "burst": k, "exit_codes": {n: q.returncode for n, q in self.clients.items()}}
-            summ = summarize(self.client_dir, binfo, dict(self.client_lines), blines, samples, names)
-            (self.client_dir / "summary.json").write_text(json.dumps(summ, indent=1, sort_keys=True))
-            b["sessions"] = sorted(sids)
-            b["server_peak_kib"] = max((x["server_rss_kib"] for x in samples), default=None)
-            b["sampled_cg_peak"] = max((x["cg_current"] or 0 for x in samples), default=None)
-            b["all_busy_s"] = summ["all_busy_s"]
-            b["clients"] = {n: {"exit": summ["clients"][n]["exit"], "problems": summ["clients"][n]["problems"],
-                                "docs": len(summ["clients"][n]["docs"])} for n in names}
-            b["max_doc_ms"] = {n: max((d["ms"] for d in summ["server"][n].get("docs", [])), default=None)
-                               for n in names}
-            b["equivalence"] = {}
-            for n in names:
-                d, cnt = diff(ref, summ, n)
-                b["equivalence"][n] = {"fields": cnt, "differ": len(d), "first": d[:3]}
-            bad = [n for n in names if b["equivalence"][n]["differ"] or b["clients"][n]["problems"] != 0
-                   or b["clients"][n]["exit"] != 0]
-            if not b["released"] or bad:
-                self.abort = self.abort or f"burst {k}: released {b['released']}, divergent or failed {bad}"
             if self.abort:
                 break
-            self.idle(15)
+            self.idle(SK.BURST_IDLE_S)
             b["after_15s"] = self.server_state("idle 15 s")
             b["diag"]["idle 15 s"] = self.diag_point(f"b{k} idle 15 s")
-            if k == a.bursts:
+            if k == a.bursts and not self.soak:     # D8.5 (§9.10, §9.11): unchanged
                 self.idle(15)
                 b["after_30s"] = self.server_state("idle 30 s")
                 b["diag"]["idle 30 s"] = self.diag_point(f"b{k} idle 30 s")
@@ -545,8 +559,103 @@ class Run:
                     b["after_final_gc"] = self.server_state("after diagnostic gc")
             b["owned_extra_after_idle"] = self.owned_extra()
             if b["owned_extra_after_idle"]:
-                self.abort = self.abort or f"burst {k}: owned processes left {b['owned_extra_after_idle']}"
+                self.set_abort(f"burst {k}: owned processes left {b['owned_extra_after_idle']}")
                 break
+        if self.soak and bursts and not self.abort:
+            self.final_phase(info, bursts[-1])
+
+    def load_reference(self):
+        return json.loads((Path(self.a.reference) / "summary.json").read_text())
+
+    def burst_once(self, k, names, script_of, ref):
+        """One burst: the clients together, release, the burst's own peak, equivalence."""
+        a = self.a
+        sid_rx = re.compile(r"\[(\d+)\]")
+        b = {"burst": k, "before": self.server_state("before")}
+        b["diag"] = {"before": self.diag_point(f"b{k} before")}
+        fd = self.peak_fd()
+        self.client_dir = self.out / f"burst-{k}"
+        self.client_dir.mkdir(exist_ok=True)
+        self.clients, self.client_lines = {}, {}
+        s0 = len(self.samples)
+        with self.lock:
+            l0 = len(self.server_lines)
+        b["t_start"] = self.now()
+        started = [self.start_client(n, CONFIGS[n], script_of[n]) for n in names]
+        for p, th in started:
+            p.wait(RUN_TIMEOUT_S)
+            th.join(10)
+        b["released"] = self.wait_released()
+        b["after_release"] = self.server_state("after release")
+        if fd is not None:
+            os.lseek(fd, 0, 0)
+            b["cgroup_peak_burst"] = int(os.read(fd, 64))
+            os.close(fd)
+            if self.guards.burst_peak(k, b["cgroup_peak_burst"], self.now()):
+                self.events.append({"t": self.now(), "preventive_stop": self.guards.stop[1]})
+        b["diag"]["after release"] = self.diag_point(f"b{k} after release")
+        samples = list(self.samples[s0:])
+        with self.lock:
+            lines = list(self.server_lines[l0:])
+        sids = {int(m.group(1)) for t, l in lines if "connection from" in l for m in [sid_rx.search(l)] if m}
+        blines = [(t, l) for t, l in lines if (m := sid_rx.search(l)) and int(m.group(1)) in sids]
+        binfo = {"args": vars(a), "burst": k, "exit_codes": {n: q.returncode for n, q in self.clients.items()}}
+        summ = summarize(self.client_dir, binfo, dict(self.client_lines), blines, samples, names)
+        (self.client_dir / "summary.json").write_text(json.dumps(summ, indent=1, sort_keys=True))
+        b["sessions"] = sorted(sids)
+        b["server_peak_kib"] = max((x["server_rss_kib"] for x in samples), default=None)
+        b["sampled_cg_peak"] = max((x["cg_current"] or 0 for x in samples), default=None)
+        b["all_busy_s"] = summ["all_busy_s"]
+        b["clients"] = {n: {"exit": summ["clients"][n]["exit"], "problems": summ["clients"][n]["problems"],
+                            "docs": len(summ["clients"][n]["docs"])} for n in names}
+        b["max_doc_ms"] = {n: max((d["ms"] for d in summ["server"][n].get("docs", [])), default=None)
+                           for n in names}
+        b["equivalence"] = {}
+        for n in names:
+            d, cnt = diff(ref, summ, n)
+            b["equivalence"][n] = {"fields": cnt, "differ": len(d), "first": d[:3]}
+        bad = [n for n in names if b["equivalence"][n]["differ"] or b["clients"][n]["problems"] != 0
+               or b["clients"][n]["exit"] != 0]
+        if not self.abort and (not b["released"] or bad):
+            self.set_abort(f"burst {k}: released {b['released']}, divergent or failed {bad}")
+        return b
+
+    def idle_until(self, t):
+        self.idle(max(0.0, t - self.now()))
+
+    def final_phase(self, info, last):
+        """The soak's final readings at 15, 60 and 300 s after the last burst's release (the 15 s
+        one is that burst's own idle point), then for C2 only, in this order and once each: the
+        pre-diagnostic reading, the cycle walk, the single diagnostic collection. An emergency
+        abort ends the phase where it stands."""
+        f = info["final"] = {"readings": {"idle 15 s": last.get("after_15s")}, "order": []}
+        t_rel = (last.get("after_release") or {}).get("t", self.now())
+        for secs in SK.FINAL_IDLE_S[1:]:
+            self.idle_until(t_rel + secs)
+            if self.abort:
+                f["aborted"] = {"at": f"idle {secs} s", "why": self.abort}
+                return
+            f["readings"][f"idle {secs} s"] = self.server_state(f"final idle {secs} s")
+            f["order"].append({"step": f"idle {secs} s", "t": self.now(),
+                               "diag": self.diag_point(f"final idle {secs} s")})
+        if not SK.SOAKS[self.soak]["final_gc"]:
+            return
+        for step in ("final pre", "cyclewalk", "final-gc"):
+            if self.abort:
+                f["aborted"] = {"at": step, "why": self.abort}
+                return
+            tag = step
+            if step == "cyclewalk":
+                cur = (cg_int(self.cg, "memory.current") or 0) >> 20
+                budget = max(0, SK.PREVENTIVE_STOP_MIB - SK.WALK_MARGIN_MIB - cur)
+                tag = f"cyclewalk {budget}"
+                f["walk_budget_mib"] = budget
+            ok = self.diag_point(tag, timeout=SK.FINAL_STEP_TIMEOUT_S)
+            f["order"].append({"step": step, "t": self.now(), "diag": ok})
+            f["readings"][step] = self.server_state(step)
+            if not ok:
+                f["incomplete"] = f"{step}: no answer from the server's observer"
+                return
 
     # -- the campaign
     def run(self):
@@ -554,13 +663,14 @@ class Run:
         names = a.configs.split(",")
         if len(names) > MAX_SESSIONS_EVER or len(set(names)) != len(names):
             raise SystemExit("at most four distinct configurations")
+        validate(a)
         info = {"args": vars(a), "preflight": self.preflight(), "started": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "abort_cgroup_mib": self.abort_cg >> 20}
+                "abort_cgroup_mib": self.abort_cg >> 20, "deadline_s": self.deadline,
+                "preventive_stop_mib": (self.guards.preventive_bytes or 0) >> 20, "runtime": runtime_info(),
+                "soak": SK.plan(self.soak, a.bursts) if self.soak else None, "diag_mode": self.diag_mode()}
         max_sessions = a.max_sessions or (len(names) if a.mode == "concurrent" else 1)
         if max_sessions > MAX_SESSIONS_EVER:
             raise SystemExit("--max-sessions above four")
-        if a.bursts and (a.mode != "concurrent" or not a.reference or a.bursts > 3 or a.probe_refusal):
-            raise SystemExit("--bursts: concurrent mode, --reference, at most 3, no probe")
         cth = threading.Thread(target=self.contain, daemon=True)
         cth.start()
         self.start_web()
@@ -621,6 +731,11 @@ class Run:
             info["containment"] = self.checker.summary()
             info["containment"]["session_bus"] = self.a.session_bus
         info["abort"] = self.abort
+        info["safeguards"] = {"abort": self.guards.abort, "preventive_stop": self.guards.stop, "events": self.events}
+        if self.soak:
+            with self.lock:
+                lines = list(self.server_lines)
+            info["criteria"] = soak_criteria(info, lines)
         info["gallery_files"] = self.gallery_info
         info["exit_codes"] = {n: p.returncode for n, p in self.clients.items()}
         info["refusal_probe"] = probe
@@ -632,7 +747,9 @@ class Run:
         print(report_run(summary))
         bad = (self.abort or info["leftovers"] or info["containment"]["violations"]
                or any(summary["clients"][n]["problems"] != 0 or summary["clients"][n]["exit"] != 0 for n in names))
-        return 1 if bad else 0
+        if bad:
+            return 1
+        return 2 if self.soak and not info["criteria"]["complete"] else 0      # 2: incomplete campaign
 
     def refusal_probe(self, n):
         """When the n sessions are live (each has its Chromium), one more client must be refused
@@ -766,6 +883,132 @@ def parse_server(lines):
     return ses
 
 
+# ------------------------------------------------------------------ D8.7 stage C (soak)
+
+def validate(a):
+    """Argument rules (SystemExit on a violation). --soak fixes the whole configuration."""
+    if a.cmd != "run":
+        return
+    if a.bursts < 0 or a.bursts > SK.MAX_BURSTS:
+        raise SystemExit(f"--bursts: 0 to {SK.MAX_BURSTS}")
+    if a.soak:
+        if a.bursts == 0:
+            a.bursts = SK.MAX_BURSTS
+        fixed = {"--mode concurrent": a.mode == "concurrent", f"--configs {SK.CONFIGS}": a.configs == SK.CONFIGS,
+                 f"--bursts {SK.MAX_BURSTS}": a.bursts == SK.MAX_BURSTS, "--reference": bool(a.reference),
+                 "--gallery-files": a.gallery_files, "no --diag": not a.diag, "no --diag-cycles": not a.diag_cycles,
+                 "no --probe-refusal": not a.probe_refusal, "no --variant": not a.variant,
+                 "no --max-sessions other than 4": a.max_sessions in (0, 4), "--session-bus remove": a.session_bus == "remove",
+                 "no --allow-unbounded": not a.allow_unbounded, "no --deadline-s": not a.deadline_s,
+                 "no --preventive-stop-mib": not a.preventive_stop_mib, "no --abort-cgroup-mib": not a.abort_cgroup_mib}
+        wrong = [k for k, ok in fixed.items() if not ok]
+        if wrong:
+            raise SystemExit(f"--soak {a.soak} has a fixed configuration: {', '.join(wrong)}")
+    elif a.bursts:
+        if a.mode != "concurrent" or not a.reference or a.probe_refusal:
+            raise SystemExit("--bursts: concurrent mode, --reference, no probe")
+        if a.bursts > 3:
+            raise SystemExit("more than 3 bursts only as --soak c1 or c2 (D-185)")
+    if a.diag_cycles and (a.diag or a.bursts):
+        raise SystemExit("--diag-cycles is a run of its own: not with --diag or --bursts")
+    if a.preventive_stop_mib and (a.preventive_stop_mib << 20) >= ABORT_CGROUP:
+        raise SystemExit("--preventive-stop-mib must lie below the emergency abort")
+
+
+def runtime_info():
+    """The interpreter and dependencies the server runs on (the same interpreter as this
+    harness; nothing changes the server's collector thresholds)."""
+    import gc
+    import platform
+    import sysconfig
+    from importlib import metadata
+    out = {"python": sys.version.split()[0], "implementation": sys.implementation.name,
+           "build": list(platform.python_build()), "compiler": platform.python_compiler(),
+           "gil_disabled": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
+           "gc_threshold_default": list(gc.get_threshold())}
+    for pkg in ("playwright", "greenlet", "pillow", "numpy"):
+        try:
+            out[pkg] = metadata.version(pkg)
+        except metadata.PackageNotFoundError:
+            out[pkg] = None
+    try:
+        r = subprocess.run(["dpkg-query", "-W", "-f=${Version}",
+                            f"python{sys.version_info[0]}.{sys.version_info[1]}-minimal"],
+                           capture_output=True, text=True, timeout=10)
+        out["distribution_package"] = r.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        out["distribution_package"] = None
+    try:
+        import playwright
+        bj = Path(playwright.__file__).parent / "driver" / "package" / "browsers.json"
+        b = next(x for x in json.loads(bj.read_text())["browsers"] if x["name"] == "chromium-headless-shell")
+        out["chromium_headless_shell"] = {"revision": b["revision"], "version": b.get("browserVersion")}
+    except (OSError, ValueError, KeyError, StopIteration, ImportError):
+        out["chromium_headless_shell"] = None
+    return out
+
+
+def parse_light(server_lines):
+    """The light observer's records (obs_light.py), in order."""
+    out = []
+    for _, line in server_lines:
+        m = re.search(r" d85 light (\{.*)$", line)
+        if m:
+            try:
+                out.append(json.loads(m.group(1)))
+            except ValueError:
+                continue
+    return out
+
+
+def soak_criteria(info, server_lines):
+    """D-185 / §11.7 criteria from the run's own records. A criterion that cannot be evaluated
+    (incomplete campaign, missing reading) is never a pass."""
+    bursts = info.get("bursts") or []
+    soak = info["soak"]["soak"]
+    n_planned = info["soak"]["bursts"]
+    complete = (len(bursts) == n_planned and not info.get("abort") and not info.get("not_started")
+                and not (info.get("final") or {}).get("aborted") and not (info.get("final") or {}).get("incomplete"))
+    anon = {b["burst"]: ((b.get("after_15s") or {}).get("smaps_kib") or {}).get("Anonymous") for b in bursts}
+    anon = {k: (v << 10 if v is not None else None) for k, v in anon.items()}
+    out = {"complete": complete, "bursts_run": len(bursts), "bursts_planned": n_planned,
+           "not_started": info.get("not_started"), "preventive_stop": (info.get("safeguards") or {}).get("preventive_stop"),
+           "emergency_abort": info.get("abort")}
+    released = [b["burst"] for b in bursts if not b.get("released") or b.get("owned_extra_after_idle")]
+    out["c1_release_every_burst"] = {"pass": not released and bool(bursts), "failed_bursts": released}
+    peaks = [b.get("cgroup_peak_burst") for b in bursts if b.get("cgroup_peak_burst")]
+    out["c5_peaks"] = {"max_burst_peak_mib": (max(peaks) >> 20) if peaks else None,
+                       "pass": bool(peaks) and max(peaks) <= ABORT_CGROUP,
+                       "headroom_to_scope_mib": (SK.SCOPE_LIMIT_MIB - (max(peaks) >> 20)) if peaks else None,
+                       "max_server_peak_mib": max(((b.get("server_peak_kib") or 0) >> 10 for b in bursts), default=None)}
+    if soak == "c1":
+        out["c4_private_anon"] = SK.plateau(anon, 64 * SK.MIB)
+    else:
+        recs = {r.get("tag"): r for r in parse_light(server_lines) if "tag" in r}
+        heap, backlog, free, arenas = {}, {}, {}, {}
+        for b in bursts:
+            r = recs.get(f"b{b['burst']} idle 15 s")
+            if r:
+                heap[b["burst"]] = r["allocator"].get("heap_in_use")
+                free[b["burst"]] = r["allocator"].get("heap_free_retained")
+                arenas[b["burst"]] = r["allocator"].get("arenas")
+                backlog[b["burst"]] = r["sessions"].get("ended_session_objects_alive")
+        out["c4_heap_in_use"] = SK.plateau(heap, 16 * SK.MIB)
+        out["c4_ended_backlog"] = SK.plateau(backlog, 0)
+        out["trend_free_retained"] = free
+        out["trend_arenas"] = arenas
+        out["private_anon_reported_only"] = anon      # C2's figure, never compared with C1
+        finals = [r for r in parse_light(server_lines) if r.get("final") == "final-gc"]
+        if finals:
+            surv = finals[-1].get("surviving_ended_owned") or {}
+            out["c1_zero_ended_after_gc"] = {"pass": sum(surv.values()) == 0, "surviving": surv}
+        else:
+            out["c1_zero_ended_after_gc"] = {"pass": None, "why": "no diagnostic collection record"}
+        out["c2_python_live_heap"] = {"pass": None, "why": "not measured by the light observer (no tracemalloc); "
+                                      "see D8-VALIDATION §11.9 for the proposed verification"}
+    return out
+
+
 def summarize(out, info, client_lines, server_lines, samples, names):
     ses = parse_server(server_lines)
     by_vp = {}
@@ -887,6 +1130,22 @@ def report_run(s):
                      f"{ar['server_tree_procs']} processes, server RSS {ar['server_rss_kib'] >> 10} MiB "
                      f"(baseline {bl.get('server_rss_kib', 0) >> 10} MiB); harness and page server RSS "
                      f"{ar.get('harness_rss_kib', 0) >> 10} MiB (baseline {bl.get('harness_rss_kib', 0) >> 10} MiB)")
+    if i.get("soak"):
+        sp = i["soak"]
+        lines.insert(0, f"SOAK {sp['soak'].upper()} ({'authoritative' if sp['authoritative'] else 'DIAGNOSTIC, not authoritative'}): "
+                        f"{sp['bursts']} bursts planned, deadline {sp['deadline_s']} s, preventive stop "
+                        f"{sp['preventive_stop_mib']} MiB, emergency abort above {sp['emergency_abort_mib']} MiB")
+        rt = i.get("runtime") or {}
+        lines.append(f"  runtime: Python {rt.get('python')} {rt.get('distribution_package')} gc {rt.get('gc_threshold_default')}, "
+                     f"Playwright {rt.get('playwright')}, Chromium {rt.get('chromium_headless_shell')}")
+        sg = i.get("safeguards") or {}
+        lines.append(f"  safeguards: preventive stop {sg.get('preventive_stop')}, emergency abort {sg.get('abort')}, "
+                     f"not started {i.get('not_started')}")
+        fin = i.get("final") or {}
+        lines.append(f"  final phase: {[o['step'] for o in fin.get('order', [])]}, aborted {fin.get('aborted')}, "
+                     f"incomplete {fin.get('incomplete')}, walk budget {fin.get('walk_budget_mib')} MiB")
+        for k, v in (i.get("criteria") or {}).items():
+            lines.append(f"  criterion {k}: {v}")
     for b in i.get("bursts") or []:
         M = lambda st, key="server_rss_kib": ((st or {}).get(key) or 0) >> 10
         sm = lambda st: {k: v >> 10 for k, v in ((st or {}).get("smaps_kib") or {}).items()
@@ -992,7 +1251,7 @@ def cmd_compare(a):
     return 1 if bad else 0
 
 
-def main():
+def build_parser():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
@@ -1008,31 +1267,45 @@ def main():
                    help="server environment: remove DBUS_SESSION_BUS_ADDRESS (default) or keep it "
                         "(negative control: the browser then moves itself to its own systemd scope)")
     r.add_argument("--bursts", type=int, default=0,
-                   help="repeat the concurrent set this many times (at most 3) in one server, 15 s idle between")
+                   help="repeat the concurrent set this many times in one server, 15 s idle between "
+                        "(at most 3; 30 only as --soak)")
     r.add_argument("--reference", help="isolated reference run for the per-burst equivalence check")
     r.add_argument("--gallery-files", action="store_true",
                    help="serve the gallery from files generated once before the run (hash-checked)")
+    r.add_argument("--soak", choices=sorted(SK.SOAKS),
+                   help="D8.7 stage C (D-185): c1 authoritative (no server instrumentation) or c2 diagnostic "
+                        "(light observer, then the cycle walk and one collection after the 300 s reading); "
+                        "30 bursts of A,B,C,D, preventive stop 1600 MiB, emergency abort above 1792 MiB, "
+                        "fixed deadline (soak.py); needs --mode concurrent --configs A,B,C,D --reference --gallery-files")
     r.add_argument("--diag-cycles", action="store_true",
                    help="D8.7 stage D diagnostic: after the sessions end, one walk of the session-object "
                         "reference cycles in the server, without collecting (isolated or concurrent mode, "
                         "no bursts, not with --diag); not an authoritative measurement")
     r.add_argument("--diag", action="store_true",
                    help="DIAGNOSTIC run: the server logs heap and session-object figures (obs_browse.py)")
-    r.add_argument("--stop-cgroup-mib", type=int, default=0,
-                   help="stage stop: abort when the cgroup exceeds this (only below the 1.75 GiB limit)")
+    r.add_argument("--preventive-stop-mib", type=int, default=0,
+                   help="latching preventive stop: once the scope reaches this, no further burst starts "
+                        "(the burst in progress may finish); below the emergency abort")
+    r.add_argument("--abort-cgroup-mib", type=int, default=0,
+                   help="lower the emergency abort (default above 1.75 GiB): the clients are ended at once")
+    r.add_argument("--deadline-s", type=int, default=0,
+                   help=f"overall deadline, an emergency abort (default {RUN_TIMEOUT_S} s; at most {MAX_DEADLINE_S} s)")
     c = sub.add_parser("compare")
     c.add_argument("reference")
     c.add_argument("other")
     c.add_argument("--pair", help="REF_CFG:OTHER_CFG (default: each configuration with itself)")
     c.add_argument("--show", type=int, default=12)
-    a = ap.parse_args()
+    return ap
+
+
+def main():
+    a = build_parser().parse_args()
 
     def on_term(*_):
         raise KeyboardInterrupt("SIGTERM")    # the run's finally stops what it started
     signal.signal(signal.SIGTERM, on_term)
     if a.cmd == "run":
-        if a.diag_cycles and (a.diag or a.bursts):
-            raise SystemExit("--diag-cycles is a run of its own: not with --diag or --bursts")
+        validate(a)
         return Run(a).run()
     return cmd_compare(a)
 
