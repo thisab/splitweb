@@ -2990,3 +2990,7 @@ cap, which is part of that configuration. Not a 486, Windows 95, 15 or 32 bpp re
 - **Minimum sufficient matrix: 36 jobs** (C 12, D 12 without page 01, E 12). **Recommended: the approved 42** (with
   page 01 in D): stage 1 jobs took about 10 s each, so the difference is about one minute of machine time.
 - One operator intervention: 1024x768 at 16 bpp (5-6-5). Identity and `MEMDIAG` before and after.
+
+**Stage 2 approval (operator, 2026-12-14).** The recommended 42-job 16 bpp matrix is approved: Block C (RGB565 control,
+12 jobs), Block D (RGB555 fallback with page 01, 18 jobs), Block E (PAL8 `-m 2`, 12 jobs), at 1024x768, 16 bpp
+(5-6-5), set by the operator; criteria, exception and procedure as in §10.3 and its amendment.
