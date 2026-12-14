@@ -814,16 +814,45 @@ physically validated result for that adapter, driver and mode only (§8.1).
 1. **Confirm** that the campaign may start and that the lead may use the runner on the P3 (D-177 asks for this).
 2. **Power on** the P3 into Windows 98 with the network up, **leave its display mode as it is**, and tell the lead
    what that mode is.
-3. **Runner.** The runner admits one live instance per share root, so the P233's runner must not be live while the P3's
-   is (a second one exits with status 3). Stop the P233's runner (Ctrl+C when idle) and start the P3's on the same
-   root. If the P3 has no runner installed, deploying it is the operator's call and a separate step (W9xRunner
-   `SETUP.md`); the lead does not deploy anything. Afterwards the operator reverses this before the P233 stage.
+3. **Runner arrangement (superseded 2026-12-13/14: no swap is needed).** W9xRunner 0.2.0 gives each machine its own
+   operational root in one share: a **nested root**, a directory directly inside the share (`pc1` for the P233, `PC2`
+   for the P3), each with its own marker, `root_id`, heartbeat, `jobs/`, `running/` and `results/`. Both runners are
+   live together, and the notebook selects the target explicitly (`--config FILE --target NAME`; there is no default
+   target once targets exist). See §8.2.1.
 4. **Read, do not change** (Display Properties, Settings, Advanced; Control Panel, System): the adapter and driver
    names and versions, and the colour depths and resolutions the driver offers ("List All Modes"). The lead
    records these as operator-reported.
 5. **Optional extra modes**, one change at a time at the same resolution, in the order 8 bpp (if not the default), 15,
    32, then 16 or 24 as not yet covered: set the mode, say which, wait. A mode that needs a reboot is the operator's
    decision. The lead never changes a mode. Without extra modes the campaign validates the default mode only.
+
+**8.2.1 Runner configuration used (symmetric nested roots; recorded 2026-12-14).**
+- **Layout.** Both machines run W9xRunner 0.2.0, each in a nested root of the same share: the P233 in `pc1`, the P3 in
+  `PC2`. The earlier share-level root is abandoned (its 0.1.0 runner is stopped). Runner instances change at every
+  runner start, so an instance id identifies a start, not a machine.
+- **CLI.** A targets file (local, untracked) has a `[cli]` section (`root` the share's GVFS directory, `mount_check=gvfs`,
+  `mount_source`) and one section per target holding only `root_id` and `root_dir`:
+  `[target-pc1]` with `root_dir=pc1`, `[target-pc2]` with `root_dir=PC2`. Commands:
+  `w9xrun --config FILE --target pc1|pc2 status|run|submit|wait`, global options before the command.
+- **`root_dir` is case-sensitive in the CLI.** It must be spelled exactly as the directory is on the share. The
+  share's top level must hold it exactly once, compared case-insensitively, so two directories differing only by case
+  are refused, and a differently-cased spelling is refused with "spelled ... on the share; root_dir must match it
+  exactly". Allowed characters are 1-8 of A-Z a-z 0-9 `_` `-`. The marker must carry the same `root_dir` and
+  `root_id`. Target names are lowercase local labels (`a-z 0-9 _ -`, up to 25), so `--target PC2` is refused and
+  `--target pc2` selects the root `PC2`.
+- **Refusals observed [hw-side, CLI]:** no target; an unknown target; a wrong-case target name; `--root-id` together
+  with targets. Each exits 105 before the share is opened.
+- **Result store.** A nested root's results go to `<store>/roots/<root_id>/<job_id>/`, independent of the target name.
+  The legacy flat store holds the results of the abandoned share-level root.
+- **Reuse of the original P233 `root_id` (review).** The `pc1` marker carries the same `root_id` as the abandoned
+  share-level marker, which is still present and valid, with a stale heartbeat. Result-store ambiguity is excluded by
+  construction rather than by the identifiers: the share-level root's results use the flat store and the nested root's
+  use `roots/<root_id>`, a store copy is reused only after it is compared byte for byte with the share's result (D-035),
+  and with targets configured the CLI cannot address the share-level root at all. The residual risk is operational:
+  the single-root default configuration still addresses the abandoned root, where a submitted job would never be
+  claimed. Rule for this project: every `w9xrun` call passes `--config` and `--target`, and `status` is checked for the
+  expected instance and root before a submission. Optional hardening for the operator (not requested here): retire the
+  abandoned marker, or give the P233 root a new `root_id`.
 
 **What the lead then does (read-only, no hardware change).**
 - `status`, then a `SYSINFO.EXE` job (a tracked spike; read-only; writes only its own log): CPU (vendor and
