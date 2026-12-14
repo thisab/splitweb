@@ -10,7 +10,7 @@ validation (D-172, §6); final checks become D8.8. D8.4 accepted and closed (202
 8, 16 and 32 bpp (§8.2.5); the P233 with 32 MiB physical at 800x600, 8, 16 and 24 bpp (§8.3.12); 16 MiB, Windows 95, 486 and
 non-MMX are physically unvalidated.**
 Baseline `55717c1` (D7 accepted and closed); decisions through D-181.
-D8.4 is closed (§8.5); D8.5 is in progress on the host (plan §9; first checkpoint, 1 and 2 sessions, §9.1; proposed 4-session ceiling §9.2, not run); later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+D8.4 is closed (§8.5); D8.5 is in progress on the host (plan §9): 1 and 2 sessions accepted (§9.1); 3 and 4 sessions run with isolation met (§9.3); Chromium found outside the bounded scope (§9.4); verdict proposed, D8.5 open (§9.5). Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -1825,7 +1825,7 @@ stopped by its pid.
 released; peak RSS recorded; the gallery completes within the server's limits alone and beside other sessions; the
 negative controls behave as expected. Anything not met is reported as missing evidence, not as a pass.
 
-### 9.1 First host checkpoint: 1 and 2 sessions (2026-12-14; awaiting operator review)
+### 9.1 First host checkpoint: 1 and 2 sessions (2026-12-14; accepted by the operator, resource figures corrected in §9.4)
 
 All host **[host]**, loopback, Chromium sandboxed, each run inside a `systemd-run --user --scope` with `MemoryMax=2G`
 and `MemorySwapMax=0`. No physical job and no production change. Test code only:
@@ -1896,14 +1896,17 @@ of the policy, not of concurrency.
   views not met.
 - B (RGB555, availability) runs no SSIM.
 - Analysis time for A, isolated against concurrent: classification 86 against 92 to 94 ms; SSIM 273 against 286 to
-  295 ms; total encode 1.15 against 1.17 to 1.19 s.
+  295 ms; total encode 386 against 392 to 398 ms. The totals first recorded here (1.15 to 1.19 s) counted reused images
+  again in every document; the harness now counts each image once.
 - The first document's wall time rises during overlap: A 2.85 s to 3.7 to 3.9 s; B 1.4 s to 3.5 to 3.7 s. That is
   CPU contention, not a different result.
 - This gallery is smaller than the D6.2 review gallery (20 images, not 40 photographs). Its SSIM counts and times are
   not comparable one-to-one with D6.2 §9.
 - Human visual judgement stays in D8.7.
 
-**Resources** (cgroup `memory.peak` is authoritative; RSS sums count shared pages more than once).
+**Resources** (cgroup `memory.peak`; RSS sums count shared pages more than once). **Correction (§9.4):** each
+session's Chromium moved itself out of the scope, so these cgroup figures cover the server, the Playwright drivers and
+the harness but not Chromium.
 
 | run | cgroup memory.peak | server process peak | per-session Chromium+driver RSS peak | after release (cgroup / server RSS; baseline about 52 MiB) |
 |---|---|---|---|---|
@@ -1921,7 +1924,7 @@ Throughout: host available memory at least 8.5 GiB, PSI 0, and no `memory.events
   slow leak; long sessions are D8.7's.
 - The 4-session ceiling proposal is in §9.2.
 
-### 9.2 Proposed resource ceiling for the 4-session campaign (2026-12-14; not run, awaiting approval)
+### 9.2 Proposed resource ceiling for the 4-session campaign (2026-12-14; approved and run, §9.3; its premise corrected in §9.4)
 
 **Measured.**
 - `memory.peak` was 408 to 470 MiB for one session and 601 to 647 MiB for two. Each added concurrent session adds
@@ -1954,3 +1957,131 @@ Throughout: host available memory at least 8.5 GiB, PSI 0, and no `memory.events
 - Every run ends with no leftover process and server RSS within 100 MiB of baseline.
 - Any difference, including one caused by deadlines under CPU contention (8 host threads), is reported as found and
   not normalised.
+
+### 9.3 Three- and four-session campaign (2026-12-14; awaiting operator review)
+
+Approved as proposed in §9.2: the existing 2 GiB scope; a 1.3 GiB stage stop for three sessions; the 1.75 GiB abort for
+four. Same harness, fixtures, policies and 60 s page deadline. Before the runs, the refusal probe was tightened:
+- it is launched only if every accepted client is running and the server has logged no session end;
+- it passes only if, at the refusal, every accepted session had started its Chromium, none had ended, and every
+  client was still running afterwards.
+
+The server logs `SERVER_BUSY` only from its `live >= max_sessions` check (`swcore/session.py`), so a refusal that
+passes these checks comes from the session limit. Runs:
+- stage 1: A, B and C at once;
+- stage 2, twice: A, B, C and D at once, with `--max-sessions 4` and the probe.
+
+**Isolation.**
+- Every session matches its isolated reference, from the A, B, C, D sequential run and from the first reference run:
+  A 0 of 1540 fields, B 0 of 482, C 0 of 1540, D 0 of 482. The two four-session runs also match each other.
+- The comparison covers each session's U against its own negotiated budget, ids, registrations, reuses, frees,
+  encoded bytes per codec, every image decision and every strategy counter.
+- All 3 sessions were busy at once for 8.4 s; all 4 for 9.8 and 10.0 s.
+- A completed 5 documents and C 7 after B and D had ended, with no difference.
+- Every stream had 0 problems, every client exited with 0, the server exited with 0, and no process was left over.
+- No safeguard fired. The stage 1 peak was 885 MiB, below its 1.3 GiB stop.
+
+**Fifth-session refusal (both four-session runs).**
+- The fifth client got "too many sessions" (status 2) while sessions 1 to 4 were all live.
+- The server logged SERVER_BUSY for session 5 and started no Chromium for it.
+- The process tree had 33 processes before and after.
+- The systemd user journal shows Chromium scopes (§9.4) only for the server's start-up sandbox check and the four
+  accepted sessions. None was started at or after the refusal.
+
+**Image quality.** Decisions and encoded sizes are identical to the isolated runs at 2, 3 and 4 sessions: the same
+reductions (x1.5, SSIM 0.996 to 0.999), the same rejected candidates at full size, the same protected images. C (PAL8,
+no JPEG) and B and D (no SSIM or reduced budgets) keep their own decisions next to A's.
+
+**Timing (wall time per document, ms; the first document of each script is the heavy one).**
+
+| | isolated | 3 sessions | 4 sessions (two runs) |
+|---|---|---|---|
+| A, first document | 2932 | 5607 | 6763, 6820 |
+| B, first document | 1416 | 5254 | 6436, 6524 |
+| C, first document (PAL8, 12 images) | 13848 | 17342 | 18638, 18865 |
+| C, set 2 (8 images, others mostly finished) | 11621 | 11530 | 11556, 11360 |
+| D, first document | 1486 | | 6360, 6624 |
+| other documents, all configurations | 599 to 1176 | 617 to 1744 | 611 to 1928 |
+
+- The longest document took 18.9 s against the 60 s page deadline: 41 s (69%) of headroom.
+- There was no deadline violation, no placeholder and no truncation; any of them would have shown as a semantic
+  difference.
+- C's PAL8 conversion is nearly unchanged (13.2 s alone against 13.7 to 13.8 s with four sessions).
+- The work of the other sessions grows: A's SSIM 292 ms to 1005 to 1025 ms; D's SSIM 146 to 815 to 825 ms; B's
+  encode 224 to 816 to 870 ms.
+- The growth is CPU contention. All sessions run as threads of one server process on 8 host threads, so a shared
+  interpreter lock is a likely contributor; that is not verified. It is not a protocol divergence or an isolation
+  defect: every result is identical.
+
+**Resources, as measured in the scope** (server, Playwright drivers and harness; Chromium is outside it, §9.4).
+
+| run | scope memory.peak | server process peak | server RSS after release (baseline 52 MiB) | min host available | max PSI some10 |
+|---|---|---|---|---|---|
+| 3 sessions | 885 MiB | 229 MiB | 196 MiB | 7.9 GiB | 0 |
+| 4 sessions, run 1 | 1176 MiB | 271 MiB | 235 MiB | 7.6 GiB | 0.47 |
+| 4 sessions, run 2 | 1172 MiB | 269 MiB | 238 MiB | 7.6 GiB | 0 |
+
+- The harness, with its in-process page server generating the gallery for four sessions, held 411 MiB of the run 2
+  peak (547 MiB at most).
+- The server process's residual RSS after release grows with the peak concurrency: about +60, +97, +144 and +185 MiB
+  for 1, 2, 3 and 4 sessions. It did not grow across four sequential sessions (§9.1).
+- The 100 MiB margin proposed in §9.1 and §9.2 is therefore **not met** at 3 and 4 sessions. The cause (allocator
+  retention per session thread is one candidate) is not established. Whether repeated four-session bursts in one
+  server process grow it further is not tested; each run started a new server.
+- The page-time and Chromium-memory lines are recorded per page in `server.log` of each run.
+
+### 9.4 Finding: each session's Chromium leaves the bounded scope (2026-12-14)
+
+**Observed [host].**
+- At every Chromium launch, the user's systemd manager started a transient unit `app-org.chromium.Chromium-<pid>.scope`
+  whose pid is the browser pid logged by the server. Chromium's processes moved into that unit, outside the 2 GiB
+  `systemd-run` scope.
+- With 33 processes in the server's tree, the scope's `cgroup.procs` listed 11.
+- This applies to every D8.5 run and to the regression suite. It very likely applies to every earlier host run that
+  started Chromium inside such a scope, because the mechanism is the browser's own.
+- The likely mechanism is a request from Chromium to the user's systemd over the session D-Bus. It is not yet
+  confirmed in Chromium's source.
+
+**Effect on the evidence.**
+- The isolation, equivalence, refusal and release results are unaffected: they do not depend on the cgroup. Every
+  process was observed through `/proc`, and every such unit had ended after each run. The only one still active belongs
+  to a browser started outside these tests.
+- The 2 GiB `MemoryMax` approved for these runs did **not** bound Chromium. The host stayed safe on its own margins:
+  at least 7.6 GiB available, PSI at most 0.47.
+- The cgroup figures in §9.1 to §9.3 exclude Chromium. The journal's accounting for each Chromium unit gives a peak of
+  91 to 132 MiB per session (charged pages only; shared binary pages are charged elsewhere).
+- Summing the peaks gives an upper bound for four sessions plus harness of 1172 + 454 MiB, about 1.6 GiB. That is
+  below the 2 GiB ceiling but close to the 1.75 GiB abort, and about 0.4 to 0.55 GiB of it is the harness.
+- The estimate in §9.2 rested on figures that excluded Chromium.
+
+**Relevance beyond the tests.** A deployment that bounds the server with a systemd unit or scope may not bound its
+Chromium when a user session bus is reachable. This is recorded for the deployment guidance (`docs/RUNNING.md`). No
+production change is made here.
+
+**Proposed handling (not done, needs approval).**
+- In the harness, fail closed: at every sample, every process in the server's tree must be in the scope's cgroup;
+  otherwise abort and stop by pid.
+- Contain Chromium in the test runs without any system configuration change, for example by starting the server with
+  no session-bus address in its environment. Any Chromium switch would first be confirmed in Chromium's source.
+- Then repeat the four-session resource measurement once, with containment verified. Optionally run repeated bursts
+  in one server process to bound the residual.
+
+### 9.5 Proposed D8.5 verdict (2026-12-14; for the operator)
+
+- **Met.**
+  - Concurrent-session isolation at 2, 3 and 4 sessions: exact semantic equivalence, independent ids, budgets,
+    accounting and lifecycle, and correct operation after another session ends.
+  - The fifth session is refused at the limit of 4 with no Chromium.
+  - Every process ends after each run.
+  - Image-quality decisions and encoded sizes do not depend on concurrency.
+  - The gallery, including rejected candidates, completes within the server's limits alone and beside three other
+    sessions, with 41 s of deadline headroom.
+  - Negative controls are non-vacuous.
+- **Not met.**
+  - Bounded execution: Chromium left the scope (§9.4). The approved ceiling therefore did not bound the whole
+    workload, and the cgroup peaks are not the whole footprint.
+  - The proposed 100 MiB residual margin for the server process: +144 to +186 MiB at 3 and 4 sessions, with no
+    accumulation shown or excluded across repeated bursts.
+- **Proposal.** Accept the isolation evidence. Keep D8.5 open until the containment correction in the harness and one
+  contained re-measurement of four sessions, which also records the residual margin from that measurement. Long
+  sessions stay D8.7's.
