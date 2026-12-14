@@ -15,8 +15,8 @@ closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and 
 Baseline `55717c1` (D7 accepted and closed); decisions through D-186.
 D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
 16 bpp (§10.4 to §10.7), no policy change. D8.7 plan approved (§11, §11.7, D-185); stage D (session ownership review) accepted and closed
-with no correction (§11.8, D-186); stage C harness prepared and validated without Chromium (§11.9), awaiting review;
-C1, C2, B and A not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+with no correction (§11.8, D-186); stage C harness accepted (§11.9); C1 run 2026-12-14: preventive stop after 8 of 30 bursts, incomplete,
+criterion 4 not evaluable (§11.10), awaiting review; C2, B and A not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -3122,7 +3122,7 @@ server cannot tell apart from one where it passes.
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
 
-## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9)
+## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10)
 
 **Obligations recovered.**
 - **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
@@ -3551,7 +3551,7 @@ small cycles of types and functions that do not concern the session.
     preventive stop instead stops launching bursts at 1600 MiB, while the 1.75 GiB abort stays;
   - the light observer level and the 15, 60 and 300 s idle readings are still to be written.
 
-### 11.9 C preparation: server soak harness (2026-12-14; validated without Chromium; awaiting review)
+### 11.9 C preparation: server soak harness (2026-12-14; validated without Chromium; accepted)
 
 **Stage D acceptance carried forward (D-186).** For C and B, these are kept apart:
 - **collectible cyclic garbage**: objects that only a collection frees;
@@ -3739,3 +3739,116 @@ During the run, the emergency conditions above apply. Chromium is sandboxed and 
 - **Not exercised:** the real per-burst path after its reorganisation, and the observer with real sessions. Their first
   real run is C1 (no observer), then C2. An observer failure is logged and never reaches a session, and a final step
   without an answer marks the campaign incomplete.
+
+### 11.10 C1: authoritative server soak (2026-12-14; incomplete: preventive stop after burst 8; awaiting review)
+
+**Run.**
+- `d85run.py --soak c1` exactly as in §11.9, inside the 2 GiB scope without swap.
+- Runtime recorded: CPython 3.14.4 (Ubuntu `3.14.4-1ubuntu0.2`, GCC 15.2, GIL), thresholds (2000, 10, 0), Playwright
+  1.65.3, greenlet 3.5.6, Pillow 13.0.0, numpy 2.5.5, Chromium headless shell revision 1255.
+- No diagnostic instrumentation in the server, no collection forced, no dependency or production change.
+- Preflight: 8.57 GiB available on the host, PSI 0, ports free.
+- The first real burst served as the integration check of the reorganized burst path. It was functionally exact,
+  contained and cleaned up before burst 2 started.
+
+**Outcome.**
+- **The preventive stop latched at 349 s, during burst 8**: a sample of the scope at 1623 MiB.
+  - Burst 8 finished. No emergency condition arose.
+  - Burst 9 was not started, and the final readings were taken.
+  - Exit status 2: incomplete.
+- **8 of 30 bursts ran (32 of 120 sessions).** The campaign is incomplete, which is a finding and not a pass.
+  Criterion 4 cannot be evaluated: no burst of either window (11-20, 21-30) exists.
+- The run took 679 s against the 3480 s deadline. No emergency abort occurred and no limit changed.
+
+**Functional results, containment and cleanup.**
+- Every burst:
+  - 4 sessions, with documents per configuration A 8, B 3, C 8, D 3;
+  - 0 stream problems and client exit 0;
+  - equivalence with `iso-4` at 0 differences (A and C 1540 fields each, B and D 482);
+  - every Chromium tree and driver released;
+  - no owned process left after the idle.
+- 32 "Chromium closed" lines, none with processes still alive, and no internal error.
+- Containment: 0 violations over 457 owned processes, with scan gaps up to 0.155 s.
+- No leftovers after the stop. The scope's `memory.events` show 0 `high`, `max` and OOM events.
+- Document times do not degrade:
+  - longest document per burst: 14.4 to 15.6 s (configuration C, PAL8 without JPEG);
+  - longest for the other configurations: 1.6 to 3.7 s;
+  - burst duration: 33 to 34 s;
+  - all four sessions busy together: 4.4 to 6.5 s.
+
+**Memory progression (MiB).**
+- Server process figures are from `smaps_rollup`, taken at the burst's start, after release, and at the 15 s idle
+  point.
+- "Peak" is the burst's own `memory.peak` in the scope; the sampled maximum is in brackets.
+- "Transient" is the peak less the scope's use before the burst.
+- Host available memory and PSI are the extremes during the burst.
+
+| burst | scope before | peak | transient | server anon after release | server anon at 15 s idle | change | server RSS at 15 s | host min avail | PSI max |
+|---|---|---|---|---|---|---|---|---|---|
+| start | 71 | | | | 33 (before burst 1) | | 54 | | |
+| 1 | 71 | 1064 (1051) | 993 | 218 | 219 | +186 | 242 | 7705 | 0 |
+| 2 | 268 | 1319 (1310) | 1051 | 424 | 423 | +204 | 446 | 7471 | 0 |
+| 3 | 472 | 1476 (1425) | 1004 | 489 | 450 | +27 | 473 | 7363 | 0 |
+| 4 | 500 | 1406 (1379) | 906 | 558 | 558 | +108 | 581 | 7426 | 0 |
+| 5 | 612 | 1579 (1531) | 967 | 606 | 606 | +48 | 629 | 7327 | 0 |
+| 6 | 660 | 1495 (1487) | 835 | 648 | 648 | +42 | 671 | 7315 | 0 |
+| 7 | 703 | 1577 (1556) | 874 | 728 | 728 | +80 | 751 | 7252 | 0 |
+| 8 | 784 | 1641 (1623) | 857 | 714 | 714 | -14 | 737 | 7248 | 0 |
+
+- Server peak during a burst rose from 269 to 778 MiB.
+- Final idle readings after burst 8's release:
+
+| | 15 s | 60 s | 300 s |
+|---|---|---|---|
+| server anon | 714 | 714 | 715 |
+| server RSS | 737 | 737 | 738 |
+| scope | 773 | 772 | 771 |
+
+  The harness plus the page server held 58 MiB.
+
+**Reading.** These are process and scope figures only. C1 has no allocator or collector instrumentation, so no
+collection is inferred from them.
+- **Where the growth is.** The transient load per burst (four Chromium trees, the drivers, conversion) stays between
+  835 and 1051 MiB with no trend. The growth is in the server process's own private anonymous memory between bursts:
+  from 33 MiB to 714 MiB after 32 sessions. That, not the bursts, brought the peak to the stop.
+- **Initial growth.** +186 and +204 MiB in bursts 1 and 2, as in §9.10 (244 and 429 MiB RSS, here 242 and 446). §9.11
+  saw this phase together with the arenas reaching 41 at burst 1. In C1 that is consistent but not measured.
+- **Apparent stabilization: not observed.** After burst 2 the increments are smaller but irregular: +27, +108, +48,
+  +42, +80, -14. From burst 3 to burst 8 the server grew by 264 MiB, about 53 MiB per burst on average.
+- **Reductions.**
+  - Burst 3: -39 MiB of anonymous memory between release and its 15 s reading.
+  - Burst 8: 14 MiB below burst 7.
+  Memory was returned to the system at these points. The mechanism is not identified from these figures.
+- **Continuing cumulative growth: yes**, within 8 bursts. The 300 s idle returned nothing (714 -> 715 MiB).
+- **Not established:** whether the growth would level off later, and how it divides between the backlog of ended
+  sessions waiting for the incremental collector (P1, delayed reclamation), glibc's retained free heap, and anything
+  reachable. C1 cannot tell these apart by design.
+
+**Criteria (D-185, unchanged).**
+- 4, private anonymous memory, bursts 21-30 against 11-20: **not evaluable** (8 bursts). Not a pass.
+- Release after every burst: met for the 8 bursts.
+- 5, peaks: 1641 MiB at most, below the 1792 MiB abort, with 407 MiB headroom to 2 GiB. The preventive stop was
+  reached. The server process alone peaked at 778 MiB.
+- D-182 criteria 1 to 3 are not assessed by C1, by design. The 20 MiB Python live-heap criterion remains unmeasured.
+
+**Operational consequence.**
+- Under the approved envelope (2 GiB, preventive stop 1600 MiB), one persistent server running repeated bursts of four
+  concurrent sessions reaches the preventive stop after about 32 sessions in this workload.
+- With the transient load near 0.85 to 1.05 GiB, a further burst fits under 1600 MiB only while the server's own
+  memory, plus the harness and page server, stays below about 600 to 700 MiB. After burst 8 it was 714 MiB plus about
+  58 MiB.
+- This is a finding about the server's memory under turnover in this configuration. It is not a functional defect:
+  every document was exact.
+
+**C2 under its current design.**
+- C2 is still justified, as the diagnostic that C1 by design cannot be. Its light observer separates:
+  - glibc heap in use from free retained memory;
+  - the ended-session backlog and its time to collection;
+  - the automatic collections;
+  - after the final walk and collection, the garbage by cycle class (P1, S1, S2) and the live state.
+  That is the evidence D-186 asks for before any dependency comparison.
+- Its mechanics need no change:
+  - the preventive stop leaves its final readings, walk and collection in place;
+  - the walk's budget would be about 1500 MiB less the scope's use, about 700 MiB at the C1 stopping point.
+- Expected: it will also stop near burst 7 or 8, and its criterion-4 windows will not be evaluable. Its value is the
+  attribution of the growth up to that point, not an acceptance verdict.
