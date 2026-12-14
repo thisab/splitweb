@@ -10,7 +10,7 @@ validation (D-172, §6); final checks become D8.8. D8.4 accepted and closed (202
 8, 16 and 32 bpp (§8.2.5); the P233 with 32 MiB physical at 800x600, 8, 16 and 24 bpp (§8.3.12); 16 MiB, Windows 95, 486 and
 non-MMX are physically unvalidated.**
 Baseline `55717c1` (D7 accepted and closed); decisions through D-181.
-D8.4 is closed (§8.5); D8.5 is in progress on the host (plan §9): functional isolation accepted (§9.1, §9.3); Chromium containment explained and verified in the test environment, contained four-session run (§9.6, §9.7); containment accepted; repeated bursts in one server: functional results identical, residual +191, +185 and -20 MiB per burst, not stabilized after one burst, D8.5 open (§9.8 to §9.10). Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+D8.4 is closed (§8.5); D8.5 is in progress on the host (plan §9): functional isolation accepted (§9.1, §9.3); Chromium containment explained and verified in the test environment, contained four-session run (§9.6, §9.7); containment accepted; repeated bursts in one server: functional results identical (accepted), residual +191, +185 and -20 MiB per burst (§9.10); diagnostic run: no reachable session state, growth from uncollected session cycles and allocator retention, closure proposed with limitations (§9.11). Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -2297,7 +2297,7 @@ Proposed minimum design (not run):
   In both cases the deployment note stays, and a supported production containment configuration remains future
   work.
 
-### 9.10 Repeated bursts in one server (2026-12-14; awaiting operator review)
+### 9.10 Repeated bursts in one server (2026-12-14; functional, containment and cleanup results accepted; residual continued in §9.11)
 
 **Setup (authorized; authoritative, no diagnostics).**
 - One server process, contained (`--session-bus remove`), in the 2 GiB scope with the 1.75 GiB abort and the other
@@ -2394,3 +2394,127 @@ show whether a full collection ran during burst 3.
 - Close D8.5 if it shows no reachable session state and accounts for the residual, adopting the criterion above.
   Otherwise propose the specific cause-finding step it points to.
 - Alternatively, the operator may close D8.5 with the residual documented as unresolved and carried into D8.7.
+
+### 9.11 Diagnostic repeated-burst run (2026-12-14; diagnostic, not authoritative; awaiting operator review)
+
+**What differs from §9.10.** These differences change the measurement environment, so §9.10 stays the authoritative
+resource measurement.
+- The gallery was served from files generated once by a short-lived process before the server started, each checked
+  against its SHA-256 (20 files, 7.9 MB). Photo 800x600 seed 11 reproduces its pinned hash. The image content keys in
+  the server's records match the isolated reference.
+- The observer ran in point mode (`D85_DIAG=points`):
+  - tracemalloc from start-up (one frame; its own memory 6 to 21 MiB);
+  - automatic collections observed through `gc.callbacks`, never triggered or tuned;
+  - session-owned objects (session, worker, Chromium wrapper, planner, strategy, pages) counted through weak sets.
+- Readings were taken at the harness's request at each point. The two full readings (tracemalloc snapshots) and the
+  single `gc.collect()` came only after the final 60 s observation.
+- Same server, configurations, scripts, 15 s idle between bursts, safeguards and containment as §9.10.
+
+**Functional and resource results.**
+- All three bursts match the isolated reference (A 0 of 1540, B 0 of 482, C 0 of 1540, D 0 of 482). Every stream had
+  0 problems.
+- 0 containment violations over 178 owned processes; no Chromium unit started; cleanup complete before each burst
+  and at the end.
+- Longest document: 16.4 s.
+- Burst aggregate peaks: 1173, 1320 and 1446 MiB. The harness held 51 to 53 MiB, against about 360 MiB in §9.10
+  where it generated the gallery itself.
+- Server RSS after release: 270, 433 and 531 MiB (start 64), so +207, +162 and +98 MiB per burst. Idle time did not
+  change it.
+- This sequence differs from §9.10 (244, 429, 409) in the third burst.
+
+**Automatic garbage collection.**
+- Over the run (about 3.5 minutes, 12 sessions) the collector ran 131 collections of generation 1 and **no
+  generation-2 (full) collection**. The only full collection was the diagnostic one at the end.
+- Session objects survive their sessions: 4 alive after burst 1, 8 after burst 2, 10 of 12 after burst 3. The objects
+  they own go with them (pages, planners, strategies, and some workers and Chromium wrappers whose threads and
+  processes had already ended).
+- Python threads are back to the main thread and the observer at every idle point. OS threads are back to their
+  start-up count. Every Chromium process ended.
+
+**Readings (MiB; mechanisms do not add up exactly, see below).**
+
+| point | RSS | private anon | Python-tracked (tracemalloc) | glibc: from system | in use | free, retained | arenas | session objects alive |
+|---|---|---|---|---|---|---|---|---|
+| start (before burst 1) | 64 | 44 | 13 | 20 | 19 | 0 | 3 | 0 |
+| after burst 1 (+15 s same) | 270 | 247 | 33 | 214 | 55 | 158 | 41 | 4 |
+| after burst 2 (+15 s same) | 433 | 411 | 122 | 366 | 143 | 223 | 41 | 8 |
+| after burst 3, 60 s idle | 531 | 509 | 79 | 461 | 100 | 361 | 41 | 10 |
+| before the diagnostic collection | 575 | 553 | 43 | 505 | 65 | 440 | 41 | 10 |
+| after the diagnostic collection (16,795 objects) | 575 | 552 | 15 | 505 | 32 | 473 | 41 | **0** |
+
+- The two tracemalloc snapshots taken between "60 s idle" and "before" are diagnostic work. They raised RSS by 44 MiB
+  and the retained free heap by 79 MiB.
+- At 60 s idle, the largest Python-tracked holders were decoded Playwright protocol payloads (`json/decoder.py`
+  22 MiB, `base64.py` 15 MiB) and image encoding (`swcore/imgenc.py` 10 MiB), all owned by ended sessions. They were
+  released by the collection.
+- numpy's tracemalloc domain held 0 bytes at both full readings.
+- Pillow's block statistics show every image block freed (879 allocated, 879 freed, none cached).
+
+**Determinations.**
+- Terminated session objects remain alive until a full collection. Between bursts, 4 to 10 of them and their owned
+  objects were still alive.
+- Reachable session-owned state: **none found**.
+  - After one full collection no session-owned object of any tracked kind is alive.
+  - Python-tracked memory is 15 MiB against 13 at start (+2 MiB). That meets the provisional 20 MiB live-heap
+    diagnostic criterion, which is not proof that no leak exists.
+  - glibc's heap in use is 32 against 19 MiB. That includes tracemalloc's own +7 MiB.
+- Tracked live memory released by the collection: 28 MiB Python-tracked (43 to 15) and 33 MiB of glibc heap in use (65
+  to 32). Neither RSS nor private anonymous memory fell: the freed memory stays in glibc's arenas.
+- Allocator-retained free memory: 473 MiB after the collection, 361 MiB at 60 s idle before the diagnostic work,
+  across 41 arenas (3 at start).
+  - Each burst's session threads get arenas of their own.
+  - While ended sessions' objects wait for a full collection, a new burst allocates more from the system rather than
+    reusing what those objects pin.
+  - That is consistent with the residual growing by burst; it is an inference, not measured per arena.
+- Unexplained residual: private anonymous memory outside glibc's heap statistics grew from 24 to 47 MiB (+23 MiB).
+  Likely Python's own small-object arenas and other mappings; not broken down.
+- No forced collection other than the final one, no `malloc_trim`, no threshold or allocator change, no production
+  change.
+
+**Interpretation.**
+- The residual growth across bursts is explained in mechanism, not in exact accounting. Ended sessions are cyclic
+  garbage that the collector did not fully collect during these runs (no full collection in 3.5 minutes). Their
+  buffers, Playwright payloads and encoded images among them, stay live meanwhile. Memory freed by collections remains
+  in glibc's per-thread arenas.
+- Whether the retained free heap is bounded (the arena count and its reuse) is **not** shown by three bursts.
+- The difference in the third burst between §9.10 and this run is consistent with a full collection happening in
+  §9.10's third burst and not here (allocation patterns differ with instrumentation). That is not observed in §9.10,
+  which had no collector logging.
+- No ownership defect is demonstrated: nothing keeps an ended session reachable. What is demonstrated is a design
+  property: a session's objects form reference cycles, so its buffers wait for the cyclic collector instead of being
+  freed when the session ends. The cycles themselves were not identified. Breaking them at session end could be a
+  minimal correction; it would need the cycles identified first and a separately reviewed production change. It is
+  not proposed for D8.5.
+
+**Proposed acceptance criteria (replacing the 100 MiB RSS margin, which measures allocator behaviour rather than
+ownership).**
+- 1. Release of session-owned resources: when a session ends, its Chromium processes, driver and threads end (process
+  identity, thread counts), and every session-owned object is unreachable. Checked by one diagnostic full collection
+  at idle: no session, worker, Chromium wrapper, planner, strategy or page alive. Met here.
+- 2. No unjustified reachable session state: after that collection, Python-tracked memory within 20 MiB of its
+  start-up value (provisional diagnostic criterion). Met here (+2 MiB). Not proof that no leak exists.
+- 3. Characterized retention: memory above start-up after that collection is attributed by mechanism (glibc
+  retained free heap, collector state), and the remainder is reported as unexplained. Here 473 MiB retained, +23 MiB
+  unexplained, recorded as a limitation.
+- 4. No materially unexplained cumulative growth under equivalent workloads: across repeated identical workloads, the
+  live (post-collection) memory and the unexplained remainder must not grow materially. Retained free heap is reported
+  with its trend. Here live memory is checked only at the end, and three bursts cannot show a trend, so this is open
+  for D8.7's repeated-session and soak validation.
+- 5. Resource peaks within operational limits: the verified aggregate peak at the maximum concurrency under repeated
+  turnover stays below the ceiling in use. Here 1731 MiB (authoritative, §9.10) below the 1.75 GiB abort in the 2 GiB
+  scope, with little margin, and about 360 MiB of it test harness. The server process alone reached 505 MiB
+  (authoritative) and 607 MiB (diagnostic). Deployment sizing uses measured peaks, not a residual margin.
+- The rule "no new residual maximum after burst 2" is not adopted.
+
+**Proposed D8.5 closure.** Close D8.5 with:
+- functional isolation, containment and cleanup accepted;
+- the residual characterized (no reachable session state; growth from uncollected session cycles plus glibc arena
+  retention; +23 MiB unexplained);
+- these explicit limitations:
+  - boundedness of the retained heap not shown;
+  - full collections absent during these runs;
+  - the cycles not identified;
+  - the deployment caveat of `docs/RUNNING.md` §5.8;
+  - the measurements are from one host and one Chromium build;
+- the extended repeated-session and soak validation carried into D8.7 with criteria 1 to 5;
+- optionally, as a separate future item, identifying the session reference cycles to judge a minimal correction.

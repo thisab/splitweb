@@ -506,6 +506,11 @@ on one host and one Chromium build, **not a supported deployment configuration**
 validated, size the host for `--max-sessions` times the per-session figure (5.5) plus the
 server, and do not rely on a limit on the server to limit Chromium.
 
+The server process itself does not return memory to the system after sessions end. In the
+D8.5 host tests it held about 410 to 530 MB after three bursts of four sessions, and peaked at
+about 500 to 600 MB (`docs/d/D8-VALIDATION.md` §9.10, §9.11). Whether that stays bounded over
+long runs has not been established yet.
+
 ## 6. Manual acceptance of the 8-bit palette (checkpoint 2.5e)
 
 Automated validation passed on the Pentium 233 at 256 colours (`docs/BENCHMARKS.md`,
