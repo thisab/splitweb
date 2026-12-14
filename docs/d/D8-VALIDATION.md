@@ -854,6 +854,20 @@ physically validated result for that adapter, driver and mode only (§8.1).
   expected instance and root before a submission. Optional hardening for the operator (not requested here): retire the
   abandoned marker, or give the P233 root a new `root_id`.
 
+- **Multi-runner validation (W9xRunner M3 Stage B, 2026-12-14, one bounded campaign approved by the operator).**
+  - Identity by `SYSINFO` on each target: the P3 is family 6 model 8 stepping 6 (a Pentium III), 523,260 KB physical,
+    Windows 4.10 build 2222 (displayed as "A"), **currently 1280x1024 at 32 bpp**; the P233 is family 5 model 4,
+    65,020 KB.
+  - Two 25 s jobs, one per target, submitted 0.3 s apart: both runners reported `busy` together, each with its own job,
+    then both returned to `idle`. Each result carried its own runner's instance; each was collected into its own store
+    namespace; a job id asked of the other target was rejected (exit 105). The nested roots worked through GVFS for
+    `submit`, `run`, `wait`, `status` and a `cleanup` dry run.
+  - The machines' local clocks are not synchronised (about five minutes apart), so their timestamps are not
+    evidence of overlap; the simultaneous `busy` states are.
+  - Not covered: killed-runner recovery, computer binding, mixed versions. Details: W9xRunner `VALIDATION.md` §10
+    (uncommitted at the time of writing).
+  - The P3's current mode (32 bpp) is the first display to validate, which matches priority 1 and 2 of the P3 stage.
+
 **What the lead then does (read-only, no hardware change).**
 - `status`, then a `SYSINFO.EXE` job (a tracked spike; read-only; writes only its own log): CPU (vendor and
   identifier from the registry, family level), physical and available memory, Windows version, display. Recorded
