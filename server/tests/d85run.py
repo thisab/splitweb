@@ -704,7 +704,9 @@ def timing(summary, n):
     return {"doc_ms": [d["ms"] for d in s.get("docs", [])],
             "convert_ms": [p["convert_ms"] for p in s.get("pages", []) if p["convert_ms"] is not None],
             "capture_ms": [p["capture_ms"] for p in s.get("pages", []) if p["capture_ms"] is not None],
-            "encode_ms_total": round(sum(r.get("encode_ms") or 0 for recs in s.get("records", []) for r in recs), 1),
+            # a reused image repeats its cached record in later documents: count each image id once
+            "encode_ms_total": round(sum({r["image_id"]: r.get("encode_ms") or 0
+                                          for recs in s.get("records", []) for r in recs}.values()), 1),
             "classify_ms": round(last.get("classify_ms", 0), 1), "ssim_ms": round(last.get("ssim_ms", 0), 1),
             "reduce_ms": round(last.get("reduce_ms", 0), 1),
             "chromium_mb": [p["chromium_mb"] for p in s.get("pages", []) if p["chromium_mb"] is not None],
