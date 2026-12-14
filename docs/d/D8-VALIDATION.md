@@ -2872,3 +2872,55 @@ evidence for post-release policy work (D-183).
 replay and page servers on the host in a 2 GiB scope, stopped by pid; no Chromium; no memory pressure; stop at the first
 failure. Stage 1 starts only after the operator confirms the 64 MiB module, the Windows boot, the runner and the display
 at 1024x768, 24 bpp, and `SYSINFO` confirms the CPU (family 5 model 4), 65,020 KiB physical and the mode.
+
+**Amendment after the Block A review (operator, 2026-12-14; before Block B; criteria unchanged).** The D6.2 runner marks
+the scroll block of page 12 "re-decode during repaint" in every repetition, under both policies, as it did in every
+D6.2 and D-167 page-12 run: one scroll paint decodes the images that enter the viewport for the first time (three on
+page 12, image ids 2 to 4; about 150 ms of decode inside a paint of about 208 ms at 24 bpp, RGB555). §10.3 named that
+mark as a stop condition. The runner records it without stopping, and Block A completed before the mark was reviewed;
+nothing was excluded or repeated. A narrow exception now applies: the mark is recorded without stopping only when the
+flagged block is the scroll block of page 12 (`pol12`, `hc12`), every image decoded in it is decoded there for the
+first time in the session (no id decoded earlier, none twice), there is no eviction, and the session's decode count
+equals its distinct decoded images. The campaign tool checks this in every job (all 18 Block A jobs satisfy it; a
+re-decode of an earlier image, an eviction, or the same mark on another page stop it in negative controls). Every
+other mark, repeated decode, accounting failure or rendering failure remains a stop condition. The page-12 scroll
+figure therefore includes the same first decodes under both policies, as in the baselines.
+
+### 10.4 C3 stage 1, Block A: RGB555 session at 24 bpp [hw] (2026-12-14; accepted as valid evidence, criterion 5 failed)
+
+**Configuration.** P233 (pc1), 65,020 KB physical, Pentium family 5 revision 0x0403, Windows 4.10.2222 A, 1024x768 at
+24 bpp (`SYSINFO`; the first identity check found 800x600 and stopped the stage until the operator set the mode).
+Client `822b754d4ff68ea7`, `[images] PixelFormat` auto: every job logged "session pixel format RGB555 (display 24
+bits, native 5-6-5 path not available)" and HELLO RGB555, A 19,974,144. 18 jobs (three per cell, seeded order), all
+`RESULT: ok`, decoded CRCs equal to the host decoder, heap and GDI 0 at exit; 3 min 4 s in all.
+
+| Cell | First paint busy, ms: reps (median) | Wall, ms (median) | Decode, ms | Cached repaint, ms | Scroll, ms | Heap after first paint, B |
+|---|---|---|---|---|---|---|
+| page 12 availability | 1125, 902, 986 (986) | 1376 | 235.5 | 251.7, 256.7, 253.1 (253.1) | 49.8 | 1,627,372 |
+| page 12 balanced | 866, 816, 907 (866) | 1134 | 72.9 | 243.9, 245.7, 241.0 (243.9) | 49.7 | 657,038 |
+| page 14 availability | 909, 917, 991 (917) | 1078 | 239.0 | 212.1, 212.1, 205.9 (212.1) | 30.9 | 1,422,782 |
+| page 14 balanced | 795, 588, 601 (601) | 918 | 121.0 | 215.0, 218.0, 213.3 (215.0) | 30.9 | 725,204 |
+| page 01 availability (control) | 426, 594, 585 (585) | 935 | 30.4 | 175.4, 174.3, 168.3 (174.3) | 31.8 | 247,295 |
+| page 01 balanced (identical content) | 472, 519, 445 (472) | 772 | 32.7 | 169.8, 167.9, 173.1 (169.8) | 31.6 | 247,291 |
+
+Relative ranges of first paint busy: 23 % (page 12 availability), 11 %, 9 %, 34 % (page 14 balanced), 29 % and 16 %
+(page 01); of cached repaint, scroll and heap: 0-4 %. Ratios balanced/availability (medians): page 12 first paint busy
+0.878, wall 0.824, decode 0.31, cached repaint 0.964, scroll 0.998, heap 0.404; page 14 0.655 (every balanced
+repetition below every availability one), 0.852, 0.51, 1.014, 0.998, 0.510; page 01 0.807, 0.826, 1.075, 0.974,
+0.993, 1.000.
+
+- Image budget and cache (`imgstat` after the timed part): U 237,776 to 207,182 B (page 12), 46,998 to 33,428 B (page
+  14); decoded copies L 1,872,864 to 921,864 B and 1,252,588 to 557,320 B; no eviction, no refusal, no memory failure.
+- Streams (host): encoded 236,048 to 205,454 B and 46,934 to 33,364 B; decoded totals 7,777,240 to 5,194,340 B and
+  1,252,524 to 557,256 B. Quality decisions (balanced, performance budgets): page 12 three images reduced, x2 (1000x634,
+  SSIM_y 0.908), x3 (1000x872, 0.951), x1.5 (222x334, 0.934); page 14 one, x1.5 (961x651, 0.828, above the 0.80 floor).
+- Rendering path (`stretch report`): balanced, software strips for every stretched draw (page 12: 2 at first paint, 26
+  after the timed part; page 14: 1 and 22), GDI instead 0, workspace ready, 11,264 B; availability and page 01: no
+  stretched draw, no workspace.
+
+**Criteria (§10.3), RGB555 at 24 bpp.** 1 met; 2 met (repaint 0.964 and 1.014, scroll 0.998); 3 met as stated (page 14
+0.655 with complete separation, page 12 0.878); 4 met; **5 not met**: the identical-content control differs by 19 %
+in first paint busy, 17 % in wall time and 7.5 % in decode, so first-paint differences of that size are within the
+measurement's variability. The format is **not** classified as "balanced acceptable". The page 14 first-paint gain is the
+stronger signal; the decode, heap, encoded-size and cached-repaint results are stable (ranges 0-4 %) and stand. Repaint
+at 24 bpp is now at parity (D6.2 era: 1.44x).
