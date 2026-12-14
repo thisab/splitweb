@@ -986,6 +986,48 @@ no target and no comparison with the P233 is claimed (different CPU, display and
 depth. 15 bpp, 8 bpp and the remaining formats are not run. The strips path was not exercised on this machine,
 because its eligibility rules exclude 32 bpp; the production policy is unchanged.
 
+### 8.2.3 P3 results: 1280x1024 at 16 bpp, measured 5-6-5 [hw, 2026-12-14]
+
+**Configuration.** The operator reported that the driver offers no 15 bpp mode and set "High Color (16 bit)". After the
+change the P3's runner was restarted, so its instance id changed (the instance identifies a runner start, not a
+machine). Identity again by `SYSINFO` (same CPU, memory and Windows build as §8.2.2) and by every job's `info` line.
+Display: 1280x1024, 16 bits per pixel, no palette device. **Classification by measurement, not by the label:** the
+probe pixels read back as `00f8 e007 1f00 ffff` (5-6-5), the band is "16-bit 5-6-5", and the native 5-6-5 DIB path
+check passed. The driver draws odd columns inexactly: the 5-6-5 blit check differs at case 2 without the odd-column
+workaround and passes with it (2:1 and 3:1 at both column parities, with clips, one column wide, at the band edge), so
+production runs with the workaround engaged, as designed (D6.1). The software-stretch check passed on this band, so
+strips are **eligible**. Adapter and driver names were not reported and are not recorded. Client `26ec47faac766814`
+(`dfa536b` build), repository revision `aad7135`; `SYSINFO` once, then one job at a time; no P233 job, no display
+change by the agent.
+
+| Job | Result | Measurements and observations |
+|---|---|---|
+| `TC` | ok, heap and GDI 0 | in scope, indicator hidden; band 1280x409 (1,047,040 B) 16-bit 5-6-5 |
+| `TB` | ok | `dibcheck` negative control detected (1 of 1 pixel); 680 edge cases and 824 cases, 23,072,000 pixels read back; 480 of 480 integer-ratio cases exact against the source words; the 5-5-5 and 5-6-5 paths agree up to the green's lowest bit in 648 cases, differ otherwise in 72 (non-integer ratios only, a known limit); no sentinel overwritten, nothing changed outside the rectangle; the odd-column compensation yields 0 differing cases |
+| `TR` | ok | 16 compares **shadow identical**; imgstat 27 paints, 4 decodes, 0 failed; MMX routines ran in the JPEG decode (96 calls) |
+| `TM` | ok | mask self-test 150 cases, 37,800 pixels, 0 wrong; 7 verifications over 8 documents, worst level error 0, 0 wrong, 0 changed outside; band blit 4.35 ms per viewport |
+| `TE` (final run) | ok | strips used on the RGB555 and PAL8 image pages: 13 soft draws (39,168 px, 17 strips) on the first page; workspace 11,776 B (strip 8,192 B, 1,280 columns), allocated at the first strip draw, 1 attempt, 0 failures, none left at the end of the session; `ssdiff` (strips against GDI, band painted by each, read back) on 3 pages and 2 tile sizes: **0 of 256,000 pixels differ, max 0, soft draws 6 and 3**; negative controls `MUT 1` and `MUT 2` detect 2,048 and 4,896 pixels (max 248, 252); native RGB565 pages 0 soft draws, GDI path; 6 compares identical; full repaint of the RGB555 page 10.38 ms with strips and 11.76 ms with GDI forced (3 repaints each, one pair, context only) |
+| `REF` | ok | the session negotiated **RGB565** (native); 5 of 5 reference pages; G3 holds on all five (U 24,120; 24,371; 48,914; 105,953; 138,631); 0 failed decodes and 0 refusals; document waits 2.6-7.9 s (including the server's Chromium load); full repaint median 7.66 ms (6.53-9.52 ms, n = 15) at 612x366; program heap peak 507,763 B, 0 allocation failures; GDI peak 57; private commit 2.7 MiB; system available physical 390,592 to 389,448 KiB; strip workspace 0 B (native RGB565 sessions use GDI by D-167) |
+
+All jobs: RESULT ok, 0 errors, 0 checks skipped, heap and GDI 0 at exit. The server was stopped by its own pid, no
+listener remained, and the runner is idle.
+
+**Evaluation-script defects (not device results), found and corrected during this mode.**
+- The first `TE` script ran `ssdiff` on a page with no stretched image in view; it reported 0 soft draws, so that comparison
+  proved nothing ("the soft draws made must not be 0 for the comparison to mean anything", `draw_ssdiff`). It was
+  replaced by a script that runs `ssdiff` on the RGB555 and PAL8 image pages and adds negative controls. The first run is
+  superseded and kept locally. The same script at 32 bpp was not affected, because `ssdiff` does not apply there.
+- The job tool pinned the runner's instance id and accepted a stale heartbeat, which broke when the runner restarted.
+  It now requires the target `pc2` runner to be alive and idle, and identity rests on `SYSINFO` and `info`.
+
+**Acceptance verdict (§8.2, this mode): met.** The format was measured (5-6-5, not assumed), strip eligibility
+established by the check and then exercised, strips equal GDI at the compared pixels with a working negative control,
+GDI retained for the paths D-167 excludes, accounting and cleanup correct. **Limits:** the screen cannot be read back at
+this depth (`info: screen read-back no`), so `compare` uses the shadow of the window and the band's own bits, not the
+screen pixels; one adapter and driver (unnamed); the `ssdiff` pages are the local fixtures, whose stretch ratios were not
+varied beyond what the fixtures contain, and non-integer ratios differ from GDI by design (D-167); timings are context
+with no target and no comparison with the P233 is claimed. 15 bpp is not offered by this driver, so it is untested.
+
 ### 8.3 Reduced-RAM P233 (M7; outline, detailed after the P3 review)
 
 - **Order.** Physical modules first (32 then 16 MiB) if they can be obtained conveniently and safely: no

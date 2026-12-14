@@ -230,8 +230,8 @@ correctly (D-168; classes as refined by D-169).
 | Class | Configurations |
 |---|---|
 | Intended | a functional driver with at least 256 colours (8, 15, 16, 24 or 32 bpp) and the GDI operations above, at 640x480 or more (the minimum supported resolution will be set by D8 usability and rendering validation, not assumed) |
-| Physically validated | 1024x768 at 8 bpp (256-colour palette), 16 bpp (5-6-5) and 24 bpp, Pentium MMX 233 with Windows 98 Lite and its driver; 800x600 and 640x480 at 8 and 16 bpp on the same machine (automated checks; manual visual acceptance pending, D-176); 1280x1024 at 32 bpp (GDI path), Pentium III 933 with Windows 98 SE and its driver (one adapter) |
-| Untested | the rest of the intended scope: 15 bpp and other 32-bpp drivers (validation continuing, D8.4); other drivers and graphics cards; resolutions other than 1024x768, down to 640x480; Windows 95 and ME; 486-class processors |
+| Physically validated | 1024x768 at 8 bpp (256-colour palette), 16 bpp (5-6-5) and 24 bpp, Pentium MMX 233 with Windows 98 Lite and its driver; 800x600 and 640x480 at 8 and 16 bpp on the same machine (automated checks; manual visual acceptance pending, D-176); 1280x1024 at 32 bpp (GDI path) and at 16 bpp (5-6-5, software stretch eligible), Pentium III 933 with Windows 98 SE and its driver (one adapter; no 15 bpp mode offered) |
+| Untested | the rest of the intended scope: 15 bpp (the P3's driver offers none), other drivers and 32-bpp adapters (validation continuing, D8.4); other drivers and graphics cards; resolutions other than 1024x768, down to 640x480; Windows 95 and ME; 486-class processors |
 | Unsupported | the generic Windows Standard VGA driver in 16-colour mode, and any display with fewer than 256 colours; resolutions below 640x480 |
 
 Unsupported configurations are outside the testing and compatibility scope. The client detects a display with fewer
