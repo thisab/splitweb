@@ -1028,6 +1028,32 @@ screen pixels; one adapter and driver (unnamed); the `ssdiff` pages are the loca
 varied beyond what the fixtures contain, and non-integer ratios differ from GDI by design (D-167); timings are context
 with no target and no comparison with the P233 is claimed. 15 bpp is not offered by this driver, so it is untested.
 
+**Accounting review of the strip workspace (accepted-review item, 2026-12-14).**
+- **The 512 B.** The workspace is one block of `ss_ws_size`: the palette table (1,024 B) + the column map (2 B per band
+  column, rounded to 4) + the strip (8,192 B, or one 24-bit row of the band if wider). At the 1,024 columns of the P233
+  measurements that is 1,024 + 2,048 + 8,192 = 11,264 B (D-167). At this mode's 1,280 columns it is 1,024 + 2,560 + 8,192
+  = **11,776 B**. The difference is 256 extra columns x 2 B = 512 B. It is the documented formula, not an additional
+  allocation.
+- **Counted once, completely.** `ss_alloc` and `ss_free` charge the whole block (`n` = `ssw.bytes`) to the program-heap
+  counters, so `mem` reports it and the exit check `heap live 0` proves its release. Device check (job `TW`, 16 bpp,
+  one session of the same page with GDI forced and one with strips): program heap live **139,827 B without** the
+  workspace and **151,603 B with** it, a difference of exactly 11,776 B; `mem` reports "software stretch workspace
+  11,776 bytes (in the program heap)"; the library charge is unchanged (120,464 B), because by D-167 the workspace is
+  outside the image budget and is not an input of the D7.1 controller (which decides from system telemetry and the
+  library's own charges). It is 0.007 % of the negotiated image budget (160,745,472 B). The block is acquired at the
+  first strip draw of a session and released at its end (attempts 1 then 2 across sessions, heap 0 at exit, 0 failures).
+  No defect: the controller does not read the workspace, as designed, and its size scales only with the band's width
+  (at most 1,024 + 8,192 + 8,192 B at SS_MAXCOLS 4,096 columns).
+- **The 72 non-integer differences are within the accepted limit.** The `TB` figures of this mode equal the D6.1
+  record of the P233 exactly: 104 identical cases, 648 differing only in the green's lowest bit (1,256,476 pixels), 72
+  otherwise (1,124 pixels, all the 37 to 25 horizontal shrink, where the paths pick a different source column for the
+  first destination column), 848 pixels beyond the green's lowest bit among the edge cases (non-integer ratios only), 0
+  pixels that are none of the source pixels around their place, 480 of 480 integer-ratio cases exact, negative control
+  1 of 1. D6.1 states that these classes are not bit identity and are not claimed to be.
+- **Scope of the equivalence claim.** The strip-versus-GDI comparison (`ssdiff`, with its negative controls) holds for the
+  band's bits and the window's shadow. This mode cannot be read back from the screen, so no claim is made about the
+  physical screen pixels.
+
 ### 8.3 Reduced-RAM P233 (M7; outline, detailed after the P3 review)
 
 - **Order.** Physical modules first (32 then 16 MiB) if they can be obtained conveniently and safely: no
