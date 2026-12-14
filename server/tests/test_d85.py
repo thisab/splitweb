@@ -4,6 +4,9 @@ comparison detects every kind of divergence it claims to compare (negative contr
 leaving durations and memory figures out of the equivalence. Run from server/ as the
 other tests."""
 import copy
+import shutil
+import subprocess
+import time
 import hashlib
 import os
 import sys
@@ -14,6 +17,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import containment as C  # noqa: E402
 import d85run as H  # noqa: E402
 import gallery as G  # noqa: E402
 
@@ -175,6 +179,100 @@ class HarnessTest(unittest.TestCase):
         b = copy.deepcopy(a)
         b["clients"]["A"]["docs"].pop()
         self.assertTrue(any(v == "<missing>" for _, _, v in H.diff(a, b, "A")[0]))
+
+
+class FakeProc:
+    """A /proc stand-in: {pid: [ppid, start, comm, cgroup]}."""
+
+    def __init__(self, procs):
+        self.p = procs
+        self.killed = []
+
+    def snapshot(self):
+        return {pid: (v[0], v[1], v[2]) for pid, v in self.p.items()}
+
+    def stat(self, pid):
+        v = self.p.get(pid)
+        return (v[0], v[1], v[2]) if v else None
+
+    def cgroup(self, pid):
+        v = self.p.get(pid)
+        return v[3] if v else None
+
+    def kill(self, pid, sig):
+        self.killed.append((pid, sig.name))
+        self.p.pop(pid, None)
+
+
+class ContainmentTest(unittest.TestCase):
+    """The containment check (tests/containment.py): ownership by identity, detection of a
+    process outside the scope, and cleanup limited to owned processes."""
+
+    def test_detects_outside_and_follows_identity(self):
+        S = "/u/app.slice/run-x.scope"
+        f = FakeProc({1: [0, 10, "harness", S], 2: [1, 11, "server", S], 3: [2, 12, "chrome", S],
+                      50: [0, 5, "unrelated chrome", "/u/app.slice/app-org.chromium.Chromium-50.scope"]})
+        c = C.Checker(1, S, f)
+        self.assertEqual(c.scan(0.0), [])
+        self.assertEqual(len(c.owned), 3)   # 50 is not ours
+        f.p[3][3] = "/u/app.slice/app-org.chromium.Chromium-3.scope"       # migrates
+        f.p[4] = [3, 13, "renderer", f.p[3][3]]                            # born outside
+        f.p[5] = [2, 14, "sub", S + "/child"]                              # a sub-cgroup is inside
+        v = c.scan(0.1)
+        self.assertEqual(sorted(x["pid"] for x in v), [3, 4])
+        self.assertEqual(c.summary()["first_observed_outside"], 1)        # 4 was outside when first seen
+        f.p[3][0] = 999                                                    # reparented: still tracked
+        f.p[2][0] = 1
+        self.assertEqual(c.scan(0.2), [])
+        self.assertEqual(len(c.violations), 2)
+        # pid reuse: 2 ends, an unrelated process takes pid 2 later; it is not owned
+        del f.p[2]
+        c.scan(0.3)
+        f.p[2] = [7, 40, "someone else", "/elsewhere"]
+        self.assertEqual(c.scan(0.4), [])
+        self.assertNotIn((2, 40), c.owned)
+        # cleanup: owned escaped processes only, never pid 50 or the new pid 2, never the root
+        res = c.terminate([i for i in c.alive() if i != c.root] + [(50, 5), (2, 40)])
+        self.assertEqual(sorted(res), [3, 4, 5])
+        self.assertEqual(sorted(p for p, _ in f.killed), [3, 4, 5])
+        self.assertIn(50, f.p)
+        self.assertIn(2, f.p)
+
+    def test_pid_reused_before_signal_is_spared(self):
+        S = "/s"
+        f = FakeProc({1: [0, 1, "harness", S], 2: [1, 2, "chrome", "/out"]})
+        c = C.Checker(1, S, f)
+        c.scan(0.0)
+        f.p[2] = [1, 99, "new", S]          # same pid, other process, between scan and cleanup
+        self.assertEqual(c.terminate([(2, 2)]), {})
+        self.assertEqual(f.killed, [])
+
+    @unittest.skipUnless(shutil.which("systemd-run") and os.environ.get("XDG_RUNTIME_DIR"),
+                         "needs a systemd user session")
+    def test_negative_control_real_process(self):
+        """A real child that moves itself into another transient user scope is detected and
+        ended by identity; a plain child is not flagged."""
+        c = C.Checker(os.getpid(), C.own_cgroup())
+        plain = subprocess.Popen(["sleep", "30"])
+        moved = subprocess.Popen(["systemd-run", "--user", "--scope", "-q", "--collect", "sleep", "30"])
+        try:
+            found, t = [], 0.0
+            end = time.monotonic() + 10
+            while time.monotonic() < end and not any(v["pid"] == moved.pid for v in found):
+                found += c.scan(t)
+                t += 0.1
+                time.sleep(0.1)
+            self.assertIn(moved.pid, [v["pid"] for v in found])
+            self.assertNotIn(plain.pid, [v["pid"] for v in found])
+            res = c.terminate([i for i in c.alive() if i[0] in (moved.pid, plain.pid)])
+            self.assertEqual(sorted(res), sorted([moved.pid, plain.pid]))
+            moved.wait(5)
+            plain.wait(5)
+        finally:
+            for q in (plain, moved):
+                if q.poll() is None:
+                    q.kill()
+                    q.wait(5)
 
 
 if __name__ == "__main__":

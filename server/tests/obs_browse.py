@@ -9,11 +9,29 @@ Added log lines, after each document's per-image records (the server's --log-ima
 and once per session, after Chromium has started:
   d85 chromium {...}   the pids of the session's Chromium processes (browser first)
 
+Diagnostic mode, only with D85_DIAG=1 in the environment (never in an authoritative
+resource measurement, D8-VALIDATION §9.6): every 2 s a line
+  d85 diag {...}       resident set, glibc heap totals (mallinfo2: in use, free but kept, mmapped),
+                       the number of malloc arenas (malloc_info), Python's allocated blocks,
+                       session objects still alive (a weak set: no reference is kept), threads
+and, once each time the server has been without sessions for 4 s, a diagnostic
+gc.collect() between two such lines (tagged "before gc" and "after gc"), to tell objects
+still reachable from cyclic garbage. These lines change nothing the server decides or sends,
+but the collection does change the process's memory, so a diagnostic run's figures are not
+the authoritative ones.
+
 Usage: as server/browse.py (same options), e.g.
   .venv/bin/python server/tests/obs_browse.py --plaintext --port 8094 --log-images ...
 """
+import ctypes
+import gc
 import json
+import os
+import re
 import sys
+import threading
+import time
+import weakref
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1]
@@ -67,6 +85,78 @@ def after_hello(self):
 
 S.Session.log_images = log_images
 browse.BrowseSession.after_hello = after_hello
+
+# ------------------------------------------------------------------ diagnostic mode
+
+_SESSIONS = weakref.WeakSet()
+
+
+class _Mallinfo2(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_size_t) for n in ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
+                                                "fsmblks", "uordblks", "fordblks", "keepcost")]
+
+
+def _heap():
+    """glibc heap totals and the number of arenas; None where unavailable."""
+    out = {}
+    try:
+        libc = ctypes.CDLL(None)
+        libc.mallinfo2.restype = _Mallinfo2
+        m = libc.mallinfo2()
+        out.update({"heap_from_system": m.arena, "heap_in_use": m.uordblks, "heap_free_kept": m.fordblks,
+                    "mmapped": m.hblkhd, "mmapped_blocks": m.hblks, "top_releasable": m.keepcost})
+        buf, size = ctypes.c_char_p(), ctypes.c_size_t()
+        libc.open_memstream.restype = ctypes.c_void_p
+        fp = libc.open_memstream(ctypes.byref(buf), ctypes.byref(size))
+        if fp:
+            libc.malloc_info(0, ctypes.c_void_p(fp))
+            libc.fclose(ctypes.c_void_p(fp))
+            xml = ctypes.string_at(buf, size.value).decode("ascii", "replace")
+            libc.free(buf)
+            out["arenas"] = len(re.findall(r"<heap nr=", xml))
+    except (OSError, AttributeError, ValueError) as e:
+        out["error"] = repr(e)
+    return out
+
+
+def _diag(tag=""):
+    with open("/proc/self/statm") as f:
+        rss = int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    d = {"tag": tag, "rss": rss, "py_blocks": sys.getallocatedblocks(), "live_sessions": len(_SESSIONS),
+         "threads": threading.active_count(), "gc_counts": gc.get_count()} | _heap()
+    S.log(0, "d85 diag " + json.dumps(d, sort_keys=True))
+    return d
+
+
+def _diag_loop():
+    idle_since, had, collected = None, False, False
+    while True:
+        time.sleep(2)
+        try:
+            d = _diag()
+            if d["live_sessions"]:
+                idle_since, had, collected = None, True, False
+            elif had and not collected:
+                idle_since = idle_since or time.monotonic()
+                if time.monotonic() - idle_since >= 4:
+                    _diag("before gc")
+                    n = gc.collect()
+                    S.log(0, f"d85 diag gc collected {n}")
+                    _diag("after gc")
+                    collected = True
+        except Exception as e:      # observation only
+            S.log(0, f"d85 diag failed: {e!r}")
+
+
+if os.environ.get("D85_DIAG") == "1":
+    _after_hello_obs = browse.BrowseSession.after_hello
+
+    def after_hello_diag(self):
+        _after_hello_obs(self)
+        _SESSIONS.add(self)
+
+    browse.BrowseSession.after_hello = after_hello_diag
+    threading.Thread(target=_diag_loop, daemon=True, name="d85-diag").start()
 
 if __name__ == "__main__":
     browse.main()

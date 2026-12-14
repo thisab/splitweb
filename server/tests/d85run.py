@@ -40,7 +40,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+import containment                     # noqa: E402  (test-only containment check)
 PY = sys.executable
+CONTAIN_INTERVAL_S = 0.1
 SERVER_PORT, WEB_PORT = 8094, 8097
 WEB = f"http://127.0.0.1:{WEB_PORT}"
 MAX_SESSIONS_EVER = 4          # D8.5 operator limit: never more than four concurrent sessions
@@ -123,10 +125,12 @@ def proc_table():
         if not d.isdigit():
             continue
         try:
-            st = open(f"/proc/{d}/stat").read()
+            with open(f"/proc/{d}/stat") as f:
+                st = f.read()
             comm = st[st.index("(") + 1:st.rindex(")")]
             rest = st[st.rindex(")") + 2:].split()
-            rss = int(open(f"/proc/{d}/statm").read().split()[1]) * page
+            with open(f"/proc/{d}/statm") as f:
+                rss = int(f.read().split()[1]) * page
             out[int(d)] = (int(rest[1]), comm, rss)
         except (OSError, ValueError, IndexError):
             continue
@@ -175,6 +179,8 @@ class Run:
         self.stop_sampling = threading.Event()
         self.lock = threading.Lock()
         self.abort_cg = ABORT_CGROUP
+        self.checker = containment.Checker(os.getpid(), containment.own_cgroup())
+        self.stop_contain = threading.Event()
         if a.stop_cgroup_mib:
             if (a.stop_cgroup_mib << 20) > ABORT_CGROUP:
                 raise SystemExit("--stop-cgroup-mib may only lower the 1.75 GiB abort limit")
@@ -207,8 +213,15 @@ class Run:
     def start_server(self, max_sessions):
         cmd = [PY, str(HERE / "obs_browse.py"), "--plaintext", "--port", str(SERVER_PORT),
                "--allow-test-origin", f"127.0.0.1:{WEB_PORT}", "--log-images", "--max-sessions", str(max_sessions)]
+        env = dict(os.environ)
+        if self.a.session_bus == "remove":
+            # Test environment only (D8-VALIDATION §9.6): without a session-bus address the
+            # browser does not ask the user's systemd for its own scope, so it stays in this one.
+            env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        if self.a.diag:
+            env["D85_DIAG"] = "1"       # diagnostic lines (obs_browse.py); not an authoritative measurement
         self.server = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                       cwd=str(ROOT), bufsize=1)
+                                       cwd=str(ROOT), bufsize=1, env=env)
         ready = threading.Event()
 
         def read():
@@ -350,6 +363,26 @@ class Run:
         pids = [int(x) for x in (cg_read(self.cg, "cgroup.procs") or "").split()]
         return [(x, tab.get(x, (0, "?", 0))[1]) for x in pids if x not in mine]
 
+    # -- containment
+    def contain(self):
+        """Every process this harness starts, and their descendants, stay in this scope;
+        the first one seen outside stops the run."""
+        while not self.stop_contain.is_set():
+            for v in self.checker.scan(self.now()):
+                if not self.abort:
+                    self.abort = f"containment: pid {v['pid']} ({v['comm']}) outside the scope"
+                    self.kill_clients()
+            time.sleep(CONTAIN_INTERVAL_S)
+
+    def contain_cleanup(self):
+        """After everything was stopped: owned processes still alive (escaped ones included),
+        ended by identity. Never touches a process this harness did not start."""
+        self.checker.scan(self.now())
+        left = [i for i in self.checker.alive() if i != self.checker.root]
+        names = {i[0]: self.checker.owned[i]["comm"] for i in left}
+        res = self.checker.terminate(left) if left else {}
+        return {"owned_alive_after_stop": [(pid, names[pid]) for pid, _ in left], "terminated": res}
+
     # -- the campaign
     def run(self):
         a = self.a
@@ -361,6 +394,8 @@ class Run:
         max_sessions = a.max_sessions or (len(names) if a.mode == "concurrent" else 1)
         if max_sessions > MAX_SESSIONS_EVER:
             raise SystemExit("--max-sessions above four")
+        cth = threading.Thread(target=self.contain, daemon=True)
+        cth.start()
         self.start_web()
         self.start_server(max_sessions)
         samp = threading.Thread(target=self.sampler, args=(len(names),), daemon=True)
@@ -400,7 +435,12 @@ class Run:
             samp.join(5)
             if self.web:
                 self.web.shutdown()
-            info["leftovers"] = self.leftovers()
+            self.stop_contain.set()
+            cth.join(5)
+            info["containment_cleanup"] = self.contain_cleanup()
+            info["leftovers"] = self.leftovers() + info["containment_cleanup"]["owned_alive_after_stop"]
+            info["containment"] = self.checker.summary()
+            info["containment"]["session_bus"] = self.a.session_bus
         info["abort"] = self.abort
         info["exit_codes"] = {n: p.returncode for n, p in self.clients.items()}
         info["refusal_probe"] = probe
@@ -410,8 +450,8 @@ class Run:
         summary = summarize(self.out, info, self.client_lines, self.server_lines, self.samples, names)
         (self.out / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True))
         print(report_run(summary))
-        bad = self.abort or info["leftovers"] or any(summary["clients"][n]["problems"] != 0 or
-                                                     summary["clients"][n]["exit"] != 0 for n in names)
+        bad = (self.abort or info["leftovers"] or info["containment"]["violations"]
+               or any(summary["clients"][n]["problems"] != 0 or summary["clients"][n]["exit"] != 0 for n in names))
         return 1 if bad else 0
 
     def refusal_probe(self, n):
@@ -626,7 +666,8 @@ def summarize(out, info, client_lines, server_lines, samples, names):
 
 def report_run(s):
     i = s["info"]
-    lines = [f"run {i['args']['mode']} {i['args']['configs']}: abort {i['abort']}, leftovers {i['leftovers']}, "
+    lines = [("DIAGNOSTIC RUN (not an authoritative resource measurement)\n" if i["args"].get("diag") else "")
+             + f"run {i['args']['mode']} {i['args']['configs']}: abort {i['abort']}, leftovers {i['leftovers']}, "
              f"released {i.get('released')}, server exit {i['server_exit']}"]
     for n, c in s["clients"].items():
         lines.append(f"  {n}: exit {c.get('exit')}, {len(c['docs'])} documents, problems {c['problems']}"
@@ -650,6 +691,14 @@ def report_run(s):
                      f"{g.get('server_tree_procs')} processes")
     if i.get("refusal_probe"):
         lines.append(f"  refusal probe: {i['refusal_probe']}")
+    c = i.get("containment")
+    if c:
+        lines.append(f"  containment (session bus {c.get('session_bus')}): {len(c['violations'])} violations, "
+                     f"{c['owned_seen']} owned processes seen {c['owned_by_comm']}, {c['scans']} scans, "
+                     f"max gap {c['max_scan_gap_s']} s, first observed outside {c['first_observed_outside']}, "
+                     f"never observed {c['never_observed_cgroup']}; after stop {i.get('containment_cleanup')}")
+        for v in c["violations"][:5]:
+            lines.append(f"    violation: pid {v['pid']} ({v['comm']}) at {v['t']} s in {v['cgroup']}")
     if i.get("after_release"):
         ar, bl = i["after_release"], i.get("baseline") or {}
         lines.append(f"  after release: cgroup {(ar['cg_current'] or 0) >> 20} MiB, anon {ar.get('cg_anon', 0) >> 20} MiB, "
@@ -760,6 +809,11 @@ def main():
     r.add_argument("--variant", help="this configuration runs the variant script (negative control)")
     r.add_argument("--variant-script", default="variant")
     r.add_argument("--allow-unbounded", action="store_true")
+    r.add_argument("--session-bus", choices=("remove", "keep"), default="remove",
+                   help="server environment: remove DBUS_SESSION_BUS_ADDRESS (default) or keep it "
+                        "(negative control: the browser then moves itself to its own systemd scope)")
+    r.add_argument("--diag", action="store_true",
+                   help="DIAGNOSTIC run: the server logs heap and session-object figures (obs_browse.py)")
     r.add_argument("--stop-cgroup-mib", type=int, default=0,
                    help="stage stop: abort when the cgroup exceeds this (only below the 1.75 GiB limit)")
     c = sub.add_parser("compare")
