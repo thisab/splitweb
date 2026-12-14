@@ -1643,6 +1643,75 @@ budget is expected behaviour, not a defect. The comparisons cited are shadow com
 read-back. The explanation and the evidence for the synthetic `sites2` appearance stand as recorded. The memory-
 management and rendering policies are unchanged.
 
+### 8.3.10 P233 results at 32 MiB, 800x600, 24 bpp [hw, 2026-12-14] (awaiting operator review)
+
+**Configuration.** The operator set 800x600 at 24 bpp; module, client (`822b754d4ff68ea7`) and policies as in §8.3.8;
+repository revision `5ea3dce`. `SYSINFO` before and after: the same identity, 800x600 at 24 bits, no palette. A reduced
+workload (§8.3.4): `TB`, `TR`, `TE`, `TW`, `REF`, `P1B`, with `MEMDIAG` and `SYSINFO` before and after; `TC`, `TM` and
+`P1` were not run (identity from `SYSINFO` and each job's `info`; masks validated at 24 bpp at 64 MiB and their
+eligibility reported by `TB`; unevicted caching shown by `REF`). No pressure test; P3 unused. Every client job reported
+`RESULT: ok`, 0 errors, **0 checks skipped**, heap and GDI 0 at exit.
+
+**Screen read-back is available in this mode** (`info: screen read-back yes`): unlike 8 and 16 bpp on this driver,
+`compare` here reads the physical screen, so the compares below are **screen compares**.
+
+| Job | Result at 32 MiB, 24 bpp |
+|---|---|
+| `TB` | probe `0000ff00ff00ff0000ffffff` = **24-bit BGR band**, 800x436 (1,046,400 B, under the 1 MiB cap: two bands per full viewport); strip check passed; mask path supported; `dibcheck` and `dibmap` not applicable (5-6-5 only) |
+| `TR` | 16 screen compares identical |
+| `TE` | strips eligible (13 soft draws, 21 strips, 0 GDI fallbacks); `ssdiff` MUT 0: 0 of 256,000 differ (6 soft draws), MUT 1: 2,048 and MUT 2: 4,896 differ (controls found); PAL8 0 differ; 6 screen compares identical, `sites2` included |
+| `TW` | workspace 10,816 B: program heap 150,643 against 139,827 with GDI forced (difference = the workspace); library charge unchanged (120,464 B); 3 screen compares identical; heap 0 at exit |
+| `REF` | HELLO RGB555, **A 9,041,920 B** = V_eff 15,163,392 - O - W_max - H (raw-V counterfactual: 0); 5 of 5 pages; **G3 5 of 5** (U 23,291 / 23,462 / 45,405 / 110,058 / 147,011); 0 refused, 0 evictions, 0 memory failures, no placeholders |
+| `P1B` | A 327,680 B; **G3 24 of 24**; 150 evictions, 23 pin-blocked, 0 memory failures, FAILED 0; `TOO_LARGE` for `photo-large` (3 visits; RGB555 at 2 bytes per pixel, as at 16 bpp) and the 3 designed `UNAVAILABLE` |
+
+**Timing (recorded, not failures).** `TR` 8.35 s over 93 paints, maximum 463 ms (16 bpp 7.21 s and 175 ms; 8 bpp 7.27 s);
+`REF` 3.45 s over 44 paints, maximum 115 ms (16 bpp 2.76 s; 8 bpp 1.79 s). The 24-bit band carries 3 bytes per pixel
+and is split in two bands per viewport.
+
+**`MEMDIAG`** before and after: available 3,612 then 2,688 KiB; disk cache 14.0 then 15.1 MiB; swap in use 5.91 then
+5.91 MiB (file 16 then 20 MiB); page-outs 27 then 33; defective pages 0.
+
+**Proposed classification:** full browsing functionality with a reduced image budget at 32 MiB, 800x600, 24 bpp. No
+SplitWeb defect found; no production code changed.
+
+### 8.3.11 Consolidated 32 MiB verdict (proposed), remaining D8.4 limitations, 16 MiB assessment (2026-12-14)
+
+**Verdict proposed for the operator.** On the P233 with 32 MiB physical, Windows 98 Lite, at 800x600: **full browsing
+functionality with a reduced image budget at 8, 16 and 24 bpp.** Strategy E negotiated A = 6.2 to 9.0 MB where the raw
+rule gives 0; G3 held on every document of every job; eviction and placeholders behaved as designed at the artificial
+`P1B` budget; heap and GDI were 0 at every exit; the strip path and its workspace were correct and accounted outside the
+image budget at 16 and 24 bpp; dynamic adaptation under moderate pressure was shown once (R7A, 8 bpp). No SplitWeb defect
+was found and no memory-management or rendering policy was changed.
+
+**Remaining D8.4 coverage limitations.**
+1. *Severe memory pressure:* CONSTRAINED and DEGRADED, a large L1, controller-caused placeholders, rendering after a
+   trim and the reproducibility of PRESSURED (R7, §8.3.6).
+2. *Displayed pixels:* at 8 and 16 bpp on the P233 (and 8 and 16 bpp on the P3) compares read the shadow; the screen itself
+   is read back only at 24 bpp on the P233 and 32 bpp on the P3. Elsewhere it is evidenced by observation only.
+3. *Breadth at 32 MiB:* one resolution (800x600); `LIFE` only at 8 bpp; short jobs, one machine state per mode, no
+   repetition; the runner's own memory is not separable.
+4. *Corrected test-helper abort paths:* host-verified only (§8.3.7).
+5. *P3:* 15 and 24 bpp not offered by its driver; adapter and driver names not reported.
+6. *Legacy targets (§8.4):* Windows 95, 486DX/387, non-MMX CPUs and 16 MiB: static checks only, unvalidated.
+
+**16 MiB (exploratory, D-178; not a release criterion): assessment.** *Estimate, not a measurement:* at 32 MiB the
+memory outside the free pool and the disk cache was about 13 to 16 MB at idle (physical 32.3 MB minus 2.7 to 6.7 MiB free
+minus 11.5 to 15.1 MiB of cache, runner included). If that footprint is similar at 16 MiB, Windows would have little or
+no free memory and a minimal disk cache, V_eff would likely stay below the about 4.1 MiB needed for A_min, and the
+session would negotiate A = 0, with Windows paging continuously.
+- *For:* 16 MiB is the class of the intended legacy targets; it would establish the operating-system limit on this
+  machine and could show zero-budget degradation and the controller's lower states in a natural low-memory state,
+  without artificial pressure.
+- *Against:* the likely result is paging-dominated (the reason R7B was cancelled), with sustained writes to the
+  machine's flash storage. Windows 98 Lite on a P233 is not the Windows 95/486 target, so it would not validate that
+  target. The zero-budget path already ran on this machine (a D5 session negotiated `image_budget 0`, every image a
+  placeholder, navigation working). The intervention is a module of unknown availability or an OS-limited
+  `SYSTEM.INI` edit with a reboot, on a working system. It is not a release criterion.
+- *Recommendation:* **do not run 16 MiB now.** Record it as unvalidated, alongside the deferred combined 486 / Windows 95
+  / 16 MiB campaign (§8.4). If the operator still wants it: a physical module only (no `SYSTEM.INI` edit), 800x600 at 8 bpp,
+  first boot and runner viability, then `SYSINFO`, `MEMDIAG`, `TC` and one `REF`, stopping at the first sustained paging
+  (page-outs or swap growth per job above an agreed limit), with no pressure helper.
+
 ### 8.4 Legacy targets without hardware (M6, C1, C5)
 
 - **Windows 95.** Import compatibility stays a static check (`check_exe`, USER32 80 functions on the reviewed list).
