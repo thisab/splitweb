@@ -236,7 +236,11 @@ class Run:
             # Test environment only (D8-VALIDATION §9.6): without a session-bus address the
             # browser does not ask the user's systemd for its own scope, so it stays in this one.
             env.pop("DBUS_SESSION_BUS_ADDRESS", None)
-        if self.a.diag and self.a.bursts:
+        if self.a.diag_cycles:
+            env["D85_DIAG"] = "cycles"  # session-object cycles without collecting (obs_browse.py); not authoritative
+            env["D85_DIAG_CTL"] = str(self.diag_ctl)
+            self.diag_ctl.write_text("")
+        elif self.a.diag and self.a.bursts:
             env["D85_DIAG"] = "points"  # point-mode diagnostics (obs_browse.py); not authoritative
             env["D85_DIAG_CTL"] = str(self.diag_ctl)
             self.diag_ctl.write_text("")
@@ -450,7 +454,7 @@ class Run:
 
     def diag_point(self, tag, timeout=120):
         """Point-mode diagnostics: ask the server for one recording point and wait for it."""
-        if not (self.a.diag and self.a.bursts):
+        if not ((self.a.diag and self.a.bursts) or self.a.diag_cycles):
             return None
         self.diag_seq += 1
         n = self.diag_seq
@@ -593,6 +597,8 @@ class Run:
             info["released"] = self.wait_released()
             time.sleep(2)
             info["after_release"] = self.samples[-1] if self.samples else None
+            if a.diag_cycles:               # D8.7 stage D: one walk, no collection
+                info["cycles_walk"] = self.diag_point("cycles", timeout=600)
             if a.diag and not a.bursts:     # let the server's idle-time diagnostic collection run first
                 end = time.monotonic() + 30
                 while time.monotonic() < end and not self.server_has(r"d85 diag .*after gc"):
@@ -1006,6 +1012,10 @@ def main():
     r.add_argument("--reference", help="isolated reference run for the per-burst equivalence check")
     r.add_argument("--gallery-files", action="store_true",
                    help="serve the gallery from files generated once before the run (hash-checked)")
+    r.add_argument("--diag-cycles", action="store_true",
+                   help="D8.7 stage D diagnostic: after the sessions end, one walk of the session-object "
+                        "reference cycles in the server, without collecting (isolated or concurrent mode, "
+                        "no bursts, not with --diag); not an authoritative measurement")
     r.add_argument("--diag", action="store_true",
                    help="DIAGNOSTIC run: the server logs heap and session-object figures (obs_browse.py)")
     r.add_argument("--stop-cgroup-mib", type=int, default=0,
@@ -1021,6 +1031,8 @@ def main():
         raise KeyboardInterrupt("SIGTERM")    # the run's finally stops what it started
     signal.signal(signal.SIGTERM, on_term)
     if a.cmd == "run":
+        if a.diag_cycles and (a.diag or a.bursts):
+            raise SystemExit("--diag-cycles is a run of its own: not with --diag or --bursts")
         return Run(a).run()
     return cmd_compare(a)
 

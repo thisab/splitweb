@@ -35,6 +35,14 @@ through weak sets. The harness appends "SEQ TAG" lines to FILE; for each the ser
 and for the tag "final-gc", only: one point, one gc.collect(), one point, and the
 referrer types of any session object still alive. Nothing else collects.
 
+Cycle mode, with D85_DIAG=cycles and D85_DIAG_CTL=FILE (D8.7 stage D, D8-VALIDATION §11.1):
+session-owned objects (session, worker, Chromium wrapper, network guard and its server,
+planner, strategy, Playwright objects, candidate store, pages) are named through weak sets;
+collections are only observed. For a "cycles" line in FILE the server logs
+  d85 cycles {...}     which of them are live or cyclic garbage, the reference cycles that hold
+                       them and what those reach (tests/cyclewalk.py)
+Automatic collection is suspended for the walk alone, and nothing collects.
+
 Usage: as server/browse.py (same options), e.g.
   .venv/bin/python server/tests/obs_browse.py --plaintext --port 8094 --log-images ...
 """
@@ -328,6 +336,66 @@ if os.environ.get("D85_DIAG") == "points":
     browse.BrowseSession.after_hello = after_hello_points
     S.Session.log_images = log_images_points
     threading.Thread(target=_points_loop, args=(os.environ["D85_DIAG_CTL"],), daemon=True, name="d85-points").start()
+
+def _cycles_loop(ctl):
+    import cyclewalk
+    done = 0
+    while True:
+        time.sleep(0.2)
+        try:
+            lines = Path(ctl).read_text().splitlines() if Path(ctl).exists() else []
+            for line in lines[done:]:
+                seq, _, tag = line.partition(" ")
+                if tag == "cycles":
+                    before = [s["collections"] for s in gc.get_stats()]
+                    watch = {k: [weakref.ref(o) for o in ws] for k, ws in _OWNED.items()}
+                    t0 = time.perf_counter()
+                    rep = cyclewalk.walk(watch)
+                    del watch
+                    rep["walk_ms"] = round((time.perf_counter() - t0) * 1000)
+                    rep["gc_threshold"] = gc.get_threshold()
+                    rep["gc_collections_before_walk"] = before
+                    rep["gc_collections_after_walk"] = [s["collections"] for s in gc.get_stats()]
+                    rep["gc_events_gen1plus"] = _GC_EVENTS[:200]
+                    rep["owned_registered_alive"] = {k: len(v) for k, v in sorted(_OWNED.items())}
+                    rep["python"] = sys.version.split()[0]
+                    S.log(0, "d85 cycles " + json.dumps(rep, sort_keys=True, default=str))
+                    del rep
+                S.log(0, f"d85 point done {seq}")
+                done += 1
+        except Exception as e:      # observation only
+            S.log(0, f"d85 cycles failed: {e!r}")
+            done += 1
+
+
+if os.environ.get("D85_DIAG") == "cycles":
+    # D8.7 stage D (D8-VALIDATION §11.1): session-object cycles found without collecting
+    # (tests/cyclewalk.py). No tracemalloc; collections only observed; nothing collects.
+    gc.callbacks.append(_gc_cb)
+    _after_hello_cyc = browse.BrowseSession.after_hello
+
+    def after_hello_cycles(self):
+        _after_hello_cyc(self)
+        w = getattr(self, "worker", None)
+        b = getattr(w, "browser", None)
+        g = getattr(b, "guard", None)
+        for kind, obj in (("session", self), ("worker", w), ("browser", b), ("guard", g),
+                          ("guard_server", getattr(g, "srv", None)), ("planner", getattr(self, "planner", None)),
+                          ("strategy", getattr(self, "strategy", None)), ("pw", getattr(b, "pw", None)),
+                          ("pw_browser", getattr(b, "browser", None)), ("pw_context", getattr(b, "context", None))):
+            _own(kind, obj)
+
+    _log_images_cyc = S.Session.log_images
+
+    def log_images_cycles(self, plan):
+        _log_images_cyc(self, plan)
+        _own("page", getattr(self, "last_page", None))
+        _own("store", getattr(getattr(self, "worker", None), "store", None))
+
+    browse.BrowseSession.after_hello = after_hello_cycles
+    S.Session.log_images = log_images_cycles
+    threading.Thread(target=_cycles_loop, args=(os.environ["D85_DIAG_CTL"],), daemon=True,
+                     name="d85-cycles").start()
 
 if os.environ.get("D85_DIAG") == "1":
     _after_hello_obs = browse.BrowseSession.after_hello
