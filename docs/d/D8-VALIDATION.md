@@ -1586,6 +1586,55 @@ nothing held, and the job swap and page-out stops taken at command start. They a
 The instrumentation can be reached only from the `-t` script interpreter (`mempress`). Its changes are kept in their own
 `test:` commits (`8b70b47`, `62aaf8f`), separate from production behaviour.
 
+### 8.3.8 P233 results at 32 MiB, 800x600, 16 bpp [hw, 2026-12-14] (awaiting operator review)
+
+**Configuration.** The operator set the display to 800x600 at 16 bpp; the 32 MiB module stayed installed and the lead did
+not change the mode. `SYSINFO` before and after: Pentium (family 5, revision 0x0403), Windows 4.10 build 2222 "A",
+32,252 KB physical, 800x600 at 16 bits, no palette. Client `822b754d4ff68ea7` (only test code differs from the accepted
+`26ec47faac766814`, §8.3.6), repository revision `516f9ab`. One job at a time: nine client jobs plus `SYSINFO` and `MEMDIAG` before and after; no pressure test; P3 unused.
+Host servers: the synthetic server and the browsing server, each in a 2 GiB scope and stopped by its pid.
+Every client job reported `RESULT: ok`, 0 errors, **0 checks skipped**, heap and GDI 0 at exit.
+
+| Job | Result at 32 MiB, 16 bpp |
+|---|---|
+| `TC` | ok; screen 800x600, 16 bits, no palette |
+| `TB` | probe `00f8e0071f00ffff` = **5-6-5 band** (960,000 B); the odd-column 5-6-5 workaround engaged, as at 64 MiB; strip check passed; `dibcheck` 824 cases and 680 edge cases, 0 failed, negative control found (1 of 1) |
+| `TR`, `TM` | 16 and 7 compares identical; mask self-test 150 cases and 7 verify passes, 0 wrong pixels |
+| `TE` | strips eligible (13 soft draws, 0 GDI fallbacks); `ssdiff` MUT 0: 0 of 256,000 differ (6 soft draws, so not vacuous), MUT 1: 2,048 differ, MUT 2: 4,896 differ (controls found); PAL8 `ssdiff` 0 differ; 6 compares identical |
+| `TW` | workspace 10,816 B (strip 8,192, 800 columns): program heap 150,643 against 139,827 with GDI forced (difference = the workspace exactly); library charge unchanged (120,464 B), so the workspace is outside the image budget; heap 0 at exit |
+| `REF` | HELLO RGB565, **A 8,468,480 B** = V_eff 14,589,952 - O - W_max - H (raw-V counterfactual: 0); 5 of 5 pages; **G3 5 of 5** (U 24,120 / 24,371 / 48,915 / 107,877 / 147,767); 0 refused, 0 evictions, 0 memory failures, no placeholders |
+| `P1` | A 8,062,976 B; 24 documents, **G3 24 of 24**; 0 evictions, 0 memory failures; 3 designed `UNAVAILABLE` placeholders |
+| `P1B` | A 327,680 B; G3 24 of 24; 150 evictions, 28 pin-blocked, 0 memory failures, FAILED 0; `TOO_LARGE` for `photo-large` (3 visits) |
+
+**Format-dependent differences from 8 bpp (expected).** At RGB565 the server chooses JPEG for the photographs where it sent
+DEFLATE PAL8 at 8 bpp, so `P1`'s final U is 225,291 B against 424,311 B; the decoded copies take 2 bytes per pixel (L
+1,745,680 B against 874,440 B). `photo-large` (560x480) decodes to 537,600 B at RGB565, above `P1B`'s max_decoded of
+307,200 B, so it becomes a `TOO_LARGE` placeholder; at PAL8 (268,800 B) it fitted. A differs from 8 bpp (8.06 to 8.47 MB
+against 6.75 to 7.01 MB) because V_eff differed at the session starts, not because of the format.
+
+**Comparison.** With the 64 MiB evidence of the same mode (§7, `dfa536b`): the same results (23 compares identical in
+`TR` and `TM`, 0 wrong mask pixels, 5 of 5 reference pages). With 32 MiB at 8 bpp (§8.3.1): the same functional results;
+`REF` paint total 2.76 s against 1.79 s over 44 paints (maximum 116 against 123 ms); `TR` 7.21 against 7.27 s over 93
+paints. Timing differences are recorded, not treated as failures.
+
+**`MEMDIAG`** before and after: available 6,284 then 4,104 KiB; disk cache 11.5 then 13.5 MiB; swap file 16 then 20 MiB,
+in use 4.21 then 5.91 MiB; page-outs 18 then 27; defective pages 0. The growth is Windows' own across the campaign (the
+8 bpp campaign grew from 0.12 to 2.46 MiB in use and 0 to 12 page-outs), and every client exit was clean.
+
+**Visual observation during `TE` (operator, photograph).** The window titled "[LOCAL FIXTURE] wikipedia" showed a
+striped image and overlapping characters in a narrow, slowly drifting column. That was the step
+`go http://workload.invalid/sites2`: document 1 of the synthetic workload stream (`gen_workload.py`), which keeps only the
+reference profile's counts and sizes. Decoded on the host, its first image is 140x22 PAL8 with each row shifted one
+pixel (diagonal stripes), and its text runs are single letters one pixel further right and about 7 rows lower each, in
+fonts of 11 to 21 px. This is the documented appearance (D-085, "Workload appearance"): **a designed fixture, not a
+negative control and not a rendering defect.** **Coverage of the comparisons:** this driver reports `screen read-back
+no`, so `compare` reads the shadow bitmap, which receives the same band blit as the window. The automated checks cover
+what the client sends to the screen, not the driver's final blit; on this machine the displayed output is evidenced
+only by observation (as here). The logs, fixture and script of that job are preserved locally.
+
+**Proposed classification:** full browsing functionality with a reduced image budget at 32 MiB, 800x600, 16 bpp. No
+SplitWeb defect found; no production code changed. Pressure was not repeated (§8.3.4). Acceptance is the operator's.
+
 ### 8.4 Legacy targets without hardware (M6, C1, C5)
 
 - **Windows 95.** Import compatibility stays a static check (`check_exe`, USER32 80 functions on the reviewed list).
