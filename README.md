@@ -209,7 +209,9 @@ protocol 0.4.
 | Pentium III 933 MHz, 512 MB | Windows 98 SE | functional reference; client milestones and manual browsing acceptance |
 
 - A Windows 98 run does **not** establish Windows 95, Windows ME, 486DX-class CPU,
-  16-bit-runtime or low-memory compatibility. None of these has been tested.
+  16-bit-runtime or low-memory compatibility. None of these has been tested, except that the Pentium MMX 233 has run the
+  validation workloads with 32 MiB of physical RAM (images at a reduced budget; see `docs/d/D8-VALIDATION.md` §8.3.1);
+  16 MiB has not been tried.
 - For those targets, compatibility is checked statically: imports are on the Windows 95
   API list and instructions are within the 486 and 387 sets (`make check` in
   `client-win32`). That is not a test on the real system.

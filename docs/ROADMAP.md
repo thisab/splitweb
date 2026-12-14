@@ -1034,6 +1034,12 @@ only, all met; 15 and 24 bpp are recorded as unavailable on this driver (not fai
 question is resolved (column map of the wider band). **Next: reduced-RAM P233 (§8.3), proposed:** physical 32 MiB first, in one
 operator intervention; 16 MiB is exploratory only, separately approved, and not a release criterion. Waits for the
 operator to install the module and confirm that Windows has booted.
+**D8.4 P233 with 32 MiB physical RAM (2026-12-14, `docs/d/D8-VALIDATION.md` §8.3.1): full browsing functionality with a
+reduced image budget, at the operator's 800x600 8 bpp mode.** Ten jobs, all RESULT ok with heap and GDI 0: negotiated
+budget 6.2 to 7.0 MiB (Strategy E, cache-aware; the raw-availability rule would give 0), DEFLATE and JPEG offered, G3
+holding (5 of 5 reference pages, 24 of 24 synthetic documents twice), no memory failure, designed placeholders only,
+median paint equal to 64 MiB, cleanup confirmed by `MEMDIAG` (12 page-outs in the stage). The optional pressure test
+(R7) was not run (it needs separate approval); one paint of 818 ms is unexplained; the 16 MiB decision is deferred.
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

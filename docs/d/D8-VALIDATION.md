@@ -1128,9 +1128,9 @@ evidence: this adapter and driver, Windows 98 SE, 1280x1024, one machine (Pentiu
 establish 486, Windows 95, 16-bit runtime or low-memory compatibility (§8.1). Statements made for 32 and 16 bpp about
 physical screen pixels are not made: screen read-back exists only at 32 bpp.
 
-### 8.3 Reduced-RAM P233 (M7; plan proposed 2026-12-14, D-178; waits for the 32 MiB module)
+### 8.3 Reduced-RAM P233 (M7; plan accepted 2026-12-14, D-178; 32 MiB results in §8.3.1)
 
-**Status.** Procedure accepted by the operator (2026-12-14); not begun; waits for the operator's confirmation that the module is installed, Windows has booted and the runner is operational. The operator has a physical 32 MiB module for the P233. Whether a 16 MiB module
+**Status.** Procedure accepted by the operator (2026-12-14); the 32 MiB campaign ran after the operator confirmed the module, the boot and the runner (results: §8.3.1). The budget formula below is corrected there (Strategy E, V_eff). The operator has a physical 32 MiB module for the P233. Whether a 16 MiB module
 exists, and whether Windows 98 SE can run adequately on 16 MiB with the loaded drivers, networking and the runner, is
 unknown. **32 MiB physical is the priority and the only configuration planned in detail.** 16 MiB is an exploratory
 operating-limit test (below), is not a release criterion, and needs a separate approval.
@@ -1249,6 +1249,64 @@ as unexplained, not assigned.
 
 **Restoration.** At the end of the stage the operator restores the original RAM configuration when convenient; an
 `info` line and `SYSINFO` confirm it. No Windows, BIOS or driver setting is changed by the lead at any point.
+
+### 8.3.1 P233 results with 32 MiB physical RAM [hw, 2026-12-14]
+
+**Configuration.** The operator replaced the module (32 MiB installed), booted Windows 98 normally and confirmed that the
+runner was operating; the P233's display was left as the operator had it. The runner's instance changed at that boot
+(a runner start, not a machine; the P233 target was selected explicitly in every call). **Identity** (`SYSINFO`):
+Pentium (family 5, revision 0x0403), Windows 4.10 build 2222 "A", **32,252 KB physical**, display **800x600 at 8 bits
+per pixel with a palette** (the operator's existing mode; the last mode recorded before this stage was 1024x768; the lead did not
+change it). Client `26ec47faac766814` (unchanged), repository revision `9b2e4f9`. One job at a time; ten jobs; the P3 was
+not used. The only host-side server was the synthetic server (LAN port 8094, stopped by its pid) and the browsing
+server (LAN port 8096, in a 2 GiB scope). **Reference:** the same 800x600 8 bpp mode at 64 MiB (D8.3 `TR`).
+
+**Memory seen by the OS (`SYSINFO`, `MEMDIAG`, idle desktop, about 9 minutes after boot, runner running).** Physical
+32,252 KiB; available 2,828 KiB (load 60 %); disk cache 12.4 MiB (minimum 1.2, maximum 26.0 MiB); swap file 16 MiB,
+128 KiB in use; page-outs 0. The raw `dwAvailPhys` is therefore small, while the disk cache holds reclaimable memory:
+the client's own start-up lines show available memory of 0.2 to 1.5 MiB at the moments the sessions began. The runner's
+share is included in these figures and is not separable by a job; the optional no-runner baseline was **not requested**
+(§8.3: the margin of the cache-aware V over the threshold is at least 6.1 MiB, more than the runner's likely 1 to 2 MiB).
+
+**Correction of the plan's budget formula.** §8.3's first paragraph quoted the IMAGES.md §4 rule with the raw
+`dwAvailPhys` as V. The production client uses Strategy E (D-153): the budget is computed from the cache-aware V_eff,
+and the log shows the raw-V result as a counterfactual. On this machine the raw rule would give **A = 0** (V 0.2 to
+0.8 MiB, "tier 0"), and the production rule gives **A = 6.2 to 6.7 MiB** (V_eff 12.1 to 12.5 MiB, "tier 1"). The plan's
+expected-by-formula check is therefore A = min(0.30 P, V_eff - O - W_max - H) with O = 3,631,104 B, W_max = 393,216 B,
+H = 2,097,152 B and P = 33,026,048 B (0.30 P = 9,907,814 B). This is a correction of the plan text, not a defect.
+
+| Job | Result | Measurements and observations |
+|---|---|---|
+| `SYSINFO` (R0) | identity recorded | as above; timer 1,193,180 Hz |
+| `MEMDIAG` (R1) | recorded, no pressure | uptime 544 s; counters as above; commit 40.0 MB; 28 counters read |
+| `TC` | ok, 0 errors, 0 skipped, heap and GDI 0 | 800x600 at 8 bits; PAL8 table; client `info`: 32,252 KiB physical, 1,464 KiB available |
+| `LIFE` (R2) | ok, 0 errors, 0 skipped, heap and GDI 0 | 15 sessions (10 reuse cycles); every HELLO: A 6,522,880 to 6,776,832 B (6.2 to 6.5 MiB) from V_eff 12.1 to 12.2 MiB; **codecs DEFLATE and JPEG**; max_decoded 5.8 to 6.1 MiB; profile 8; 10 of 10 handle-reuse cycles |
+| `TR` (R3) | ok | 16 compares shadow identical (raw indices); 93 paints 7.27 s against 6.24 s at 64 MiB; **median paint 43.2 ms against 42.7 ms** (ratio 1.01); worst paint 818 ms against 1,045 ms |
+| `TM` (R3) | ok | mask self-test 150 cases, 37,800 pixels, 0 wrong |
+| `REF` (R4) | ok, 0 errors, 0 skipped, heap and GDI 0 | HELLO A 7,010,304 B (V_eff 13,131,776); 5 of 5 pages (3,533, 562, 519, 295, 529 records); **G3 5 of 5** (U 26,539 / 26,674 / 38,164 / 137,141 / 156,502); imgstat FAILED 0, memory failures 0, 0 refused, 0 evictions; no placeholders; program heap peak 488,208 B, GDI peak 59; wall 35.4 s; paints 44, max 123 ms |
+| `P1` (R5) | ok, 0 errors, 0 skipped, heap and GDI 0 | D8.1 mixed-codec workload (DEFLATE and JPEG), 24 documents, **negotiated budget** (A 6,748,160 B, no override), **no `mempress`**; **G3 24 of 24**, L <= A - U, evictions 0, memory failures 0, FAILED 0; the controller stayed NORMAL (27 samples, 0 escalations, 0 recoveries, 0 soft refusals); the server's own placeholder "Image cache full" for the oversized `photo-large` image in each of the 3 cycles (designed); program heap peak 1,743,051 B |
+| `P1B` (R6) | ok, 0 errors, 0 skipped, heap and GDI 0 | same workload with the manual limit `ImageBudgetKiB=320` (A 327,680 B), as at 64 MiB in D8.1: **G3 24 of 24**, L <= A - U; evictions occurred; memory failures 0, FAILED 0; designed placeholders only (local "Image cache full" 17, server "Image unavailable" 9, "Image cache full" 6, "Image too large" 3); the controller NORMAL; program heap peak 521,476 B |
+| `MEMDIAG` (R8) | recorded | cleanup: available 2,824 KiB (2,828 at R1); disk cache 11.7 MiB (12.4); swap file 20 MiB (16, Windows' own growth), 2.3 MiB in use (0.12); **page-outs 12 pages between R1 and R8**, page-ins 9,435, discards 203; no defective swap pages; failed or random cache recycles 0 |
+
+**Not run.** The optional pressure test (R7) needs the operator's separate approval and was not run, so the D7.1
+controller's behaviour under pressure at 32 MiB (it never left NORMAL here) is untested. The 16 MiB decision is deferred.
+The reference pages' images are small (at most 157 KB of U); the budget was exercised by the synthetic workload and the
+320 KiB limit.
+
+**Unexplained observation.** In `TR` one paint (#26) took 818 ms with only about 20 ms in the timed DIB and blit parts;
+the same run at 64 MiB had one 1,045 ms paint inside the display driver's DIB call. The 818 ms is not attributed
+(a paging or driver stall is possible; page-outs were 12 pages between R1 and R8). It is one paint in 32, the median is
+unchanged, and it is recorded as unexplained, not as a defect or as an OS limit.
+
+**Outcome class (§8.3, operator classes): full browsing functionality with a reduced image budget** for this machine, this
+mode (800x600 at 8 bpp) and these workloads: a negotiated budget of about 6.2 to 7.0 MiB (against about 19 MiB seen at
+64 MiB), both codecs listed, G3 holding, no memory failure, no FAILED image, heap and GDI 0 in every job, and placeholders
+only for an image too large for the budget (and for the 320 KiB limit). It is *physically validated* at 32 MiB installed.
+The acceptance points: M1 (physical memory equal in `SYSINFO` and the client, 32,252 KiB; available memory differs only
+by time and activity) met; M2 (A follows the Strategy E rule for the V_eff measured, to the byte) met; M3 met; M4 met
+(designed placeholders and evictions only); M5 met (available memory and cache back near R1; the swap file's growth is
+Windows' own); M6 recorded (median ratio 1.01). No SplitWeb defect found; no OS-limit finding; one unexplained paint.
+The run does not establish 16 MiB, Windows 95, a 486, or behaviour under the memory pressure that R7 would add.
 
 ### 8.4 Legacy targets without hardware (M6, C1, C5)
 
