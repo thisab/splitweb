@@ -8,7 +8,7 @@ geometry passed at 800x600 and 640x480, 8 and 16 bpp. Manual visual acceptance a
 not passed: they are deferred to one consolidated operator campaign in D8.7 (D-176, §6.2). D8.7 human exploratory
 validation (D-172, §6); final checks become D8.8. D8.4 re-planned (§8, D-177): the P3 933 campaign is prepared and
 is closed (8, 16 and 32 bpp met, §8.2.5); the reduced-RAM P233 stage is proposed (§8.3, D-178); Windows 95, 486 and non-MMX are recorded as unvalidated.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-178.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-179.
 D8.4: the P3 stage is closed (§8.2.5); the reduced-RAM P233 stage has not begun; D8.5 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
@@ -1307,6 +1307,112 @@ by time and activity) met; M2 (A follows the Strategy E rule for the V_eff measu
 (designed placeholders and evictions only); M5 met (available memory and cache back near R1; the swap file's growth is
 Windows' own); M6 recorded (median ratio 1.01). No SplitWeb defect found; no OS-limit finding; one unexplained paint.
 The run does not establish 16 MiB, Windows 95, a 486, or behaviour under the memory pressure that R7 would add.
+
+### 8.3.2 Operator acceptance of the 32 MiB normal-operation results (2026-12-14)
+
+Accepted for 32 MiB and 8 bpp (800x600), this machine: functional browsing with images; automatic image-budget
+adaptation; correct client and server memory accounting; controlled cache eviction and placeholder generation;
+rendering performance comparable to the 64 MiB baseline at the same display mode. Strategy E (D-153) showed practical
+value on physical hardware with substantial reclaimable disk cache and little raw available memory. **The memory-budget
+policy is preserved**, and no rendering or memory-management policy is changed because a low-memory configuration is
+slower or retains fewer images. The 818 ms paint stays an **observation**: it is not a confirmed product defect or an
+OS limitation without evidence.
+
+### 8.3.3 R7: bounded memory pressure at 800x600, 8 bpp (proposed; awaits the operator's approval; not run)
+
+**Objective.** Exercise the D7.1 controller's dynamic behaviour, not operating-system exhaustion: the transitions out of
+NORMAL, the lowering of the local decoded-cache ceiling `L_soft`, evictions and placeholders, continued navigation,
+recovery after the pressure is removed, accounting consistency and cleanup. If the controller cannot be driven out of
+NORMAL within the bounds below, that is recorded as a limitation and the pressure is **not** raised.
+
+**What the controller does here (from `memctrl.c`, no change).** With P = 31.5 MiB the cache factor is 1.0; V_eff = free
++ (disk cache - its minimum), about 11 MiB of reclaimable cache above 0.2 to 0.8 MiB free; H = 2 MiB, so the capacity
+margin is 1 MiB; the dead band is B = 512 KiB; the negotiated A is about 6.4 MiB. The capacity target is
+T = min(A, L1 + V_eff - 1 MiB), with L1 about 0.9 MiB in this workload. Capacity rule: `L_soft` is lowered when T + B <
+`L_soft` over two samples and 1 s, never below half of L1 in one step; the state becomes CONSTRAINED. Evidence rule:
+swap growth over 256 KiB or more than 64 page-outs makes the state PRESSURED. Recovery: four calm samples and 2 s per
+step of A/8. Predicted, to be checked and not assumed: V_eff of about 12.2 MiB falls below about 6.1 MiB with
+roughly 6.5 MiB of held pressure (CONSTRAINED, no trim because T stays above L1); a trim of L1 and soft evictions need
+V_eff under about 1 MiB, at about 11 MiB of held pressure, which is also where the page-outs start. A level of 12 MiB is
+therefore at the edge of the machine's headroom, and the paging stops below end the test there.
+
+**Mechanism.** The existing test command `mempress grow N` allocates and touches 512 KiB chunks (`VirtualAlloc`, freed at
+exit) up to a cumulative N MiB; `mempress release` frees them. It stops by itself, per command, at the first of: 20 s of
+wall time, an allocation failure, one step over 250 ms (a second such stop halts growth), swap use up by more than
+256 KiB, or more than 64 page-outs, the last two measured from the start of that command; **any stop other than the
+target halts all further growth in that job** (later `grow` lines are skipped and logged). Windows' virtual memory is
+untouched (no setting, swap file or cache parameter is changed).
+
+**Procedure (two staged jobs, one at a time, the synthetic server on a LAN port, pages as in the D8.1 workload, no
+budget override so the negotiated A applies; display unchanged at 800x600, 8 bpp; the P233 target only).
+| Step | Job | Ceiling (cumulative held) and increments | Duration |
+|---|---|---|---|
+| 0 | `MEMDIAG` (pre) | none (read-only) | 20 s |
+| 1 | `R7A` | **8 MiB**, levels 4, 6 and 8 MiB in 512 KiB chunks | about 90 s |
+| 2 | `MEMDIAG` (post) | none | 20 s |
+| 3 | `R7B`, only if step 2 meets the go criteria | **12 MiB**, levels 4, 8, 10 and 12 MiB | about 120 s |
+| 4 | `MEMDIAG` (post) | none | 20 s |
+At each level the script waits 3 s (about six controller samples), logs `memctrl` (state, `L_soft`, T, V_eff, swap,
+page-outs, escalations), draws three full repaints (timing), navigates to the next page (a `go` with a 90 s wait),
+logs `imgstat` and `memctrl` again. At the end of the ladder: `compare`, `mempress release`, `memctrl` at 0, 12 and 30 s
+(recovery), a navigation, `imgstat`, `compare`, repaints, `mem end`. The job timeout is 600 s and the script's own is
+420 s. The ladder is the only pressure; it is not repeated and not raised.
+
+**Monitoring.** Per level: the controller line (state and reason, `L_soft` against A, T, V_eff, clamps, recoveries,
+soft evictions and refusals), `imgstat` (evictions, memory failures, FAILED, pin-blocked, L <= A - U), the `mempress`
+stop reason, step latency, the repaint times and the document wait. Per job: G3 (U per document equals the planner's U),
+heap and GDI 0 at exit, RESULT ok. Between jobs: `MEMDIAG` page-outs, swap use, cache and available memory.
+
+**Abort conditions.** *In the client* (automatic): the `mempress grow` stops above; at the first one growth halts and
+the remaining levels are skipped. *In the job*: the 600 s timeout, a FAILED RESULT, an unhandled allocation failure, a
+FAILED image or a heap or GDI leak ends the stage at that job; no retry. *Between jobs (go criteria for R7B)*: R7B runs only if all of these hold: R7A ended RESULT ok with heap and GDI 0; every
+`mempress grow` of R7A reached its target (no stop for paging, latency, time or allocation); page-outs from the pre read to
+the post read are 100 pages (400 KiB) or fewer; available memory is back within 1 MiB of the pre-job value 10 s after the
+exit; no defective swap pages; and R7A did not already show the trim and the soft evictions (if it did, R7B adds only
+paging risk and is skipped). If R7A stopped for paging at 8 MiB or below, the edge has been reached, R7B is not run, and
+the stage is reported. Pressure beyond 12 MiB is not requested. The worst case allowed by the client's own stops is a paging stop of about
+256 KiB of swap growth (or 64 pages) in one command, after which growth halts.
+
+**Verification map.** Controller transitions: `memctrl` state lines (NORMAL to CONSTRAINED or PRESSURED to RECOVERING to
+NORMAL) with their reasons. Dynamic cache reduction: `L_soft` below A, trims and soft evictions. Eviction and
+placeholders: `imgstat` evictions and the "Image cache full" placeholders, memory failures 0 and FAILED 0. Navigation and
+responsiveness: each `go` completes, repaint times against the unpressured baseline of the same job. Recovery:
+`L_soft` back to A and the state NORMAL within the 30 s after release. Accounting: G3, L <= A - U, L <= `L_soft` once
+trimmed. Cleanup: heap and GDI 0 and the post `MEMDIAG`. Limitation: if the state stays NORMAL at 12 MiB (or at the
+level where growth halts), the result is "the controller was not driven out of NORMAL within the bounded test", stated
+with the V_eff reached.
+
+**Classification of outcomes.** Evidence of the controller working (transitions and recovery, no failure) is a pass for
+R7; the absence of transitions within the bounds is a recorded limitation, not a pass or a defect; a stall, a FAILED
+image, a leak, a mismatch or a controller move against its documented thresholds is a candidate defect, to be
+separated from an OS limit by the `MEMDIAG` counters before any statement.
+
+### 8.3.4 Additional 32 MiB display validation (plan after R7; operator, 2026-12-14)
+
+The reduced-memory campaign is extended to 16 bpp and, if offered, 24 bpp, at **800x600**, to validate the interaction of
+limited RAM, the negotiated formats, the rendering paths and the extra graphics allocations. It does not repeat the full
+graphical matrix of the higher-RAM machines; no 32 bpp campaign is required. The 32 MiB module stays installed until the
+whole reduced-memory campaign is complete; the two machines are not alternated (one shared monitor); each display change
+is requested only after all useful tests of the current mode are done.
+- **16 bpp (priority), requested after R7:** identity and the measured band format and path eligibility (`SYSINFO`, `info`,
+  `TB`); Strategy E budget under the 16 bpp session (HELLO and `LIFE`); `REF` with G3; `TE` (software stretch eligibility,
+  strips against GDI with `ssdiff` and its negative controls, workspace allocation) with the workspace and the graphics
+  buffers accounted outside the negotiated image budget; `P1` (mixed codecs at the negotiated budget) and `P1B` (eviction
+  and placeholders); `MEMDIAG` before and after (available memory, paging, cleanup). Compared with the 64 MiB evidence of
+  the same mode where it exists, without treating timing differences as failures by themselves. R7 is **not** repeated
+  automatically: after the 8 bpp R7, the lead states whether pressure at 16 bpp would give materially different evidence
+  (the differences are the band's extra bytes and the strip workspace, both small against the controller's margins) and
+  requests a separate approval only if so.
+- **24 bpp (conditional), after 16 bpp, only if the driver offers it at 800x600:** a shorter pass: band format, automatic
+  budget, `REF`, rendering-path eligibility and correctness (`TB`, `TR`), accounting, resource use and cleanup. If 24 bpp
+  is not offered at 800x600, the alternatives offered are reported before any further intervention.
+- **Classification for every configuration (memory and display), kept apart:** full browsing functionality with a reduced
+  image budget; controlled degradation (placeholders and working text navigation; a zero image budget qualifies here and
+  does not establish full browsing); operating-system resource limitations; confirmed SplitWeb defects.
+- **16 MiB** stays exploratory, not a release criterion, and is decided after the complete 32 MiB campaign: if approved,
+  it starts at 800x600 and 8 bpp, with a physical module preferred; otherwise `MaxPhysPage` after its documented
+  semantics are verified and an explicit backup and restoration procedure is prepared. `SYSTEM.INI` is not modified and
+  no memory replacement is requested now.
 
 ### 8.4 Legacy targets without hardware (M6, C1, C5)
 

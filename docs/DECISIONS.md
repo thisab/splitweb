@@ -7070,3 +7070,36 @@ step. Preserving normal Windows virtual-memory behaviour keeps the result about 
 **Limits.** Windows 98 Lite on the P233 does not establish Windows 95, a 486, a 16-bit runtime or any other machine
 with less RAM (§8.1). The thresholds quoted for the budget are the IMAGES.md §4 rules; the V values at 16 and 32 MiB
 in its table are assumptions until this stage measures them.
+
+## D-179 · 2026-12-14 · D8.4 32 MiB normal operation accepted; R7 bounded pressure proposed; 16 and 24 bpp added at 32 MiB
+
+**Decision.**
+1. **Accepted for the P233 with 32 MiB physical RAM at 800x600 and 8 bpp:** functional browsing with images, automatic
+   image-budget adaptation, correct client and server memory accounting, controlled cache eviction and placeholder
+   generation, and rendering performance comparable to 64 MiB in the same mode. The memory-budget policy (Strategy E,
+   D-153) and the rendering policies are **preserved**; neither is changed because a low-memory configuration is slower or
+   keeps fewer images. The 818 ms paint is an observation, not a defect or an OS limit.
+2. **R7, bounded memory pressure at 8 bpp**, is proposed with a cumulative ceiling of 8 MiB (stage A) and 12 MiB (stage
+   B), 512 KiB increments, the client's own paging, latency, time and allocation stops, and go and abort criteria
+   (D8-VALIDATION §8.3.3). It needs the operator's approval before execution. It exercises the controller and does not
+   aim at operating-system exhaustion; if the controller cannot be driven out of NORMAL within the bounds, that is
+   recorded as a limitation and the pressure is not raised.
+3. **The reduced-memory campaign is extended to 16 bpp (priority) and, if the driver offers it at 800x600, 24 bpp,** at
+   the same resolution, with the 32 MiB module installed throughout, one display change per request, no DOS interaction
+   and no alternation between machines (§8.3.4). R7 is not repeated at 16 bpp automatically. No 32 bpp campaign.
+4. **16 MiB stays deferred** until the complete 32 MiB campaign is finished; `SYSTEM.INI` is not modified and no memory
+   replacement is requested before then. It remains an exploratory operating-limit test, not a release criterion.
+
+**Alternatives.**
+- **Repeat R7 at every depth.** Not chosen: the depth changes the band by a few hundred KiB and the strip workspace by
+  about 11 KB, small against the controller's margins; a repeat is requested only if the evidence would differ materially.
+- **Drive the pressure until the controller trims at any cost.** Not chosen: the objective is the controller's
+  behaviour, and paging beyond the client's own stops would measure the operating system.
+- **Change the budget policy to retain more images at 32 MiB.** Not chosen: the stage validates the policy as designed.
+
+**Rationale.** The stage order keeps one variable changing per step and the operator's shared monitor in one place for as
+long as possible.
+
+**Limits.** The 32 MiB results hold for this machine, driver and mode, and for the workloads run; behaviour under
+pressure is unknown until R7 is approved and run.
+
