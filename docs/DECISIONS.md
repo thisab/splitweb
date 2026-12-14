@@ -7377,3 +7377,37 @@ measurement.
 
 **Rationale.** Validating the runtime actually in use answers the release question directly. A dependency change is
 kept for the case where the soak shows it to be needed.
+
+## D-187 · 2026-12-14 · D8.7 C1 evidence accepted without a stability verdict; C2 capped at eight bursts; release scope of the server soak
+
+**Decision.**
+1. **C1** (`docs/d/D8-VALIDATION.md` §11.10). Its evidence is accepted: all 32 sessions passed the functional,
+   containment and cleanup checks. Its stability verdict is not accepted: the preventive stop came after 8 of 30
+   bursts, through cumulative server memory growth, and criterion 4 was not evaluated.
+2. **C2 runs at most eight bursts** instead of 30. This is a test-only harness change.
+   - Unchanged: the workload, the reference, the runtime, the light observer, the deadlines, and the safeguards
+     (1600 MiB preventive stop, 1792 MiB abort, 2 GiB scope, no swap).
+   - The final 15/60/300 s readings, the budget-checked cycle walk and the single diagnostic collection keep their
+     approved order.
+   - C2 runs without a further approval checkpoint.
+3. **Release scope.** The target is trusted-LAN retrocomputing, not high-density multi-tenant operation. The
+   incomplete 30-burst stability criterion is not automatically release-blocking.
+   - If the growth is predominantly collectible garbage and allocator retention, C may close with documented
+     limitations.
+   - Any concrete ownership or resource leak is reported separately.
+   - Long-term boundedness is not claimed.
+4. **Restrictions for C.** No additional campaign, tracemalloc, dependency comparison, collector or allocator tuning,
+   or production change. Memory optimization is deferred until after release unless a concrete blocking defect
+   emerges. The 20 MiB Python live-memory criterion (D-182 criterion 2) stays unmeasured.
+
+**Alternatives.**
+- **C2 at 30 bursts.** Not chosen. C1 showed that the same envelope stops the campaign near burst 8, so further
+  bursts are unreachable without raising a limit, which the safeguards fixed before measurement exclude.
+- **Raise the preventive stop or the scope.** Not chosen, for the same reason. Limits are not changed after a
+  measurement.
+- **tracemalloc in C2, or a separate tracemalloc run now.** Not chosen: tracemalloc changed the D8.5 measurements
+  materially (§9.11), and the release question does not need it.
+
+**Rationale.** C2's value is the attribution of growth up to the stopping point, not an acceptance verdict, and eight
+bursts cover the range C1 could reach. Bounding the release question by the deployment target avoids open-ended
+memory work while keeping any real leak visible.

@@ -12,11 +12,13 @@ non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182,
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
 server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7. D8.6 accepted and
 closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and fit prediction unchanged.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-186.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-187.
 D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
 16 bpp (§10.4 to §10.7), no policy change. D8.7 plan approved (§11, §11.7, D-185); stage D (session ownership review) accepted and closed
 with no correction (§11.8, D-186); stage C harness accepted (§11.9); C1 run 2026-12-14: preventive stop after 8 of 30 bursts, incomplete,
-criterion 4 not evaluable (§11.10), awaiting review; C2, B and A not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+criterion 4 not evaluable (§11.10); evidence accepted, stability verdict not (D-187). C2 run 2026-12-14, capped at 8 bursts (D-187):
+preventive stop after burst 5, no session object surviving the collection, growth 91 % allocator-retained memory, closure of C
+with documented limitations recommended (§11.11), awaiting review; B and A not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -3122,7 +3124,7 @@ server cannot tell apart from one where it passes.
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
 
-## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10)
+## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11)
 
 **Obligations recovered.**
 - **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
@@ -3740,7 +3742,7 @@ During the run, the emergency conditions above apply. Chromium is sandboxed and 
   real run is C1 (no observer), then C2. An observer failure is logged and never reaches a session, and a final step
   without an answer marks the campaign incomplete.
 
-### 11.10 C1: authoritative server soak (2026-12-14; incomplete: preventive stop after burst 8; awaiting review)
+### 11.10 C1: authoritative server soak (2026-12-14; incomplete: preventive stop after burst 8; evidence accepted, stability verdict not accepted, D-187)
 
 **Run.**
 - `d85run.py --soak c1` exactly as in §11.9, inside the 2 GiB scope without swap.
@@ -3852,3 +3854,175 @@ collection is inferred from them.
   - the walk's budget would be about 1500 MiB less the scope's use, about 700 MiB at the C1 stopping point.
 - Expected: it will also stop near burst 7 or 8, and its criterion-4 windows will not be evaluable. Its value is the
   attribution of the growth up to that point, not an acceptance verdict.
+
+### 11.11 C2: diagnostic server soak (2026-12-14; incomplete: preventive stop after burst 5 of 8; awaiting review)
+
+**Operator direction before the run (D-187).**
+- The C1 evidence is accepted (§11.10): function, containment and cleanup over 32 sessions. Its stability verdict is
+  not: criterion 4 was not evaluated, and the growth showed no stabilization.
+- C2 runs at most **8 bursts** instead of 30. This is the only harness change, and it is test-only.
+- Unchanged: the workload, the `iso-4` reference, the runtime, the light observer, the 4080 s deadline, the safeguards
+  (1600 MiB preventive stop, 1792 MiB abort, 2 GiB scope, no swap) and the final order (15/60/300 s readings, cycle
+  walk with its budget, the single collection).
+- Release scope: trusted-LAN retrocomputing, not high-density multi-tenant operation. The incomplete 30-burst criterion
+  is not by itself release-blocking.
+
+**Harness change.**
+- `soak.SOAKS` gives each soak its burst count: C1 30, C2 8. `--soak c2` accepts only 8 bursts.
+- The deadline is still computed for 30 bursts, so it stays 3480 s for C1 and 4080 s for C2.
+- 41 tests pass with `-W error::ResourceWarning`. The one new test covers a preventive stop in C2's last burst: no
+  further burst, and the final steps run once, in order.
+
+**Run.**
+- Same command as §11.9, with `--soak c2`. Runtime as in C1: CPython 3.14.4 (`3.14.4-1ubuntu0.2`, thresholds
+  (2000, 10, 0)), Playwright 1.65.3, Chromium headless shell revision 1255.
+- Preflight: 8.48 GiB available on the host, PSI 0.
+- The first burst also checked the observer with real sessions. Its records were complete at every point, it took
+  2 to 11 ms per reading, and no collection ran during a reading.
+- **The preventive stop latched from burst 5's own `memory.peak`: 1611 MiB** (sampled maximum 1559 MiB).
+  - Burst 5 finished, and burst 6 was not started.
+  - The 15, 60 and 300 s readings, the walk and the collection followed once, in order.
+  - No emergency abort. The run took 536 s against 4080 s. Exit status 2: incomplete.
+- C2 stopped three bursts earlier than C1. Each burst's peak depends on the transient load and the server's state
+  before it, and C2 also carries its observer. C1 and C2 are not compared one for one (§11.2).
+
+**Functional results, containment and cleanup** (5 bursts, 20 sessions).
+- Every burst:
+  - equivalence with `iso-4` at 0 differences;
+  - client exit 0 and every Chromium tree released;
+  - no owned process left after the idle.
+- 20 "Chromium closed" lines, no process left alive, and no internal error.
+- Containment: 0 violations over 292 owned processes. Scope `memory.events`: 0. No leftovers.
+- Host: at least 7161 MiB available, PSI 0. Longest document 14.3 to 15.5 s (configuration C), as in C1.
+
+**Server process at the 15 s idle points and the final steps (MiB).**
+- "From system" is the glibc arena heap (`mallinfo2`: `arena`); it splits into "in use" and "free retained".
+- "Outside" is private anonymous memory minus the arena heap: Python's object-allocator arenas, thread stacks and
+  other mappings. The light observer does not separate them.
+- "Ended alive" counts ended sessions whose session object is still alive.
+
+| point | private anon | from system | in use | free retained | outside | arenas | ended / ended alive |
+|---|---|---|---|---|---|---|---|
+| start (burst 1 before) | 34 | 12 | 10 | 1 | 22 | 3 | 0 / 0 |
+| burst 1 | 221 | 189 | 18 | 171 | 32 | 37 | 4 / 4 |
+| burst 2 | 378 | 338 | 98 | 240 | 40 | 37 | 8 / 8 |
+| burst 3 | 461 | 412 | 52 | 360 | 49 | 37 | 12 / 10 |
+| burst 4 | 603 | 554 | 71 | 483 | 49 | 37 | 16 / 14 |
+| burst 5 | 656 | 606 | 39 | 568 | 50 | 37 | 20 / 18 |
+| final 60 s, 300 s, pre | 658 | 606 | 39 | 568 | 52 | 37 | 20 / 18 |
+| after the walk | 711 | 650 | 39 | 611 | 61 | 37 | 20 / 18 |
+| after the collection | 481 | 421 | 12 | 409 | 60 | 37 | 20 / 0 |
+
+`sys.getallocatedblocks()`, an indicator only: 0.22 M at start, 0.41 to 0.53 M at the idle points, 0.26 M after
+the collection. OS threads: 9 at start and at every idle point.
+
+**Natural collection behaviour.**
+- 164 automatic collections, all incremental (generation 1 in the callback): 23 at start-up and 27 to 30 per burst.
+  - 210,454 objects collected, 258 ms in total; the longest pause was 69 ms.
+  - None ran during any idle interval: neither the 15 s between bursts nor the 300 s after the last burst. An idle
+    server allocates too little to start an increment.
+  - No automatic full collection, as D-186 expected for 3.14's incremental collector.
+- **Ended-session backlog.**
+  - Of 20 ended sessions, 2 were freed naturally, both in burst 3 and 4.0 s after they ended.
+  - The rest built up: 4, 8, 10, 14, 18 ended sessions alive at the 15 s points, about 3.5 per burst.
+  - The oldest had waited 521 s at the pre-diagnostic reading. The 300 s idle freed none.
+- **The single diagnostic collection** collected 53,449 objects in 66 ms and freed all 18 sessions, 302 to 523 s
+  after they ended (median 419 s).
+  - **No session-owned object of any kind survived** (criterion 1, C2 part: met).
+  - glibc heap in use fell from 39 to 12 MiB, against 10 MiB at start-up. This is an allocator figure for Python
+    and native allocations together. It is not D-182 criterion 2.
+
+**Memory attribution** (the pre-diagnostic point: 658 MiB private anonymous memory, +624 MiB over start-up).
+
+| mechanism | MiB | share | evidence |
+|---|---|---|---|
+| allocator-retained free memory (glibc, 37 arenas) | +567 | 91 % | free retained 1 -> 568, rising every burst; arena count fixed at 37 from burst 1 |
+| — of which pinned by uncollected garbage | 185 | | the arena heap returned to the system after the collection (606 -> 421) |
+| — of which retained after the collection | 409 | | free memory inside the arenas that glibc did not return |
+| delayed reclamation (heap in use held by ended sessions' cyclic garbage) | +27 | 4 % | freed by the collection (39 -> 12) |
+| heap in use above start-up after the collection | +2 | <1 % | 12 against 10 |
+| outside the glibc arenas | +30 | 5 % | not separated by the light observer; +38 after the walk and collection, about 9 of it added by the walk |
+| reachable session state | 0 | | no session object survived the collection |
+
+**Reading.**
+- The growth is mostly memory that glibc keeps after the objects in it are freed. Heap in use stays between 18 and
+  98 MiB at the idle points and shows no trend. Free retained memory rises every burst.
+- Delayed reclamation affects memory beyond its own size. About 27 MiB of garbage left in use held the tops of the arena
+  heaps, so the free memory below them could not be returned. Collecting it returned 185 MiB (229 MiB including the
+  walk's own 44 MiB).
+- After the collection, 409 MiB stays free inside the arenas without being returned. This is allocator retention
+  and fragmentation.
+- The process stays at its high-water mark while idle. Nothing is collected without allocation, so nothing is
+  returned to the system.
+
+**Cycle attribution** (the walk; diagnostic only, kept apart from the natural readings).
+- Budget 787 MiB. It covered 114,763 tracked objects in 1.4 s, with automatic collection suspended for the walk.
+  - 0 collections during the walk, and the collector state was restored afterwards.
+  - The walk added 52 MiB RSS, about 44 MiB of it in the arena heap. Both were mostly returned after the collection
+    (the last two table rows).
+- Garbage: 38.4 MiB by object size, a lower bound; 23.3 MiB of it is `bytes`.
+  - 443 cyclic components and 192 retention roots; 178 roots reach session objects.
+
+| class | cycles | sessions reached | bytes reached | bytes reached only through it | sole holder |
+|---|---|---|---|---|---|
+| S1 (guard and its server) | 18 | 18 (guard, server, planner, session, strategy) | 22.5 MiB | 4.0 MiB | the session core of 10 sessions |
+| S2 (`to_page` closure) | 18 | 10-11 (store, strategy, Playwright browser and context) | 15.5 MiB | 2.2 MiB | the store of 9 sessions |
+| P1 (Playwright per-call stack capture) | 9 | 1 | 5.9 MiB | 4.9 MiB | 1 browser and worker |
+| other (398 cycles, 14,426 objects: Playwright's internal object graph, frames) | 398 | Playwright objects of 17-18 sessions, the session core of 7 | 18.1 MiB | 4.9 MiB | Playwright objects of 17 sessions |
+
+- Each ended session is held by more than one independent class. Breaking any one class (S1 or S2) would not by itself
+  have freed the sessions, which is consistent with D-186's decision to leave S1 and S2 unchanged.
+- In D, which looked at one session shortly after it ended, P1 dominated (§11.8). Here the sessions had ended 300 to
+  520 s earlier, and P1 held only one of them. The increments that ran during later bursts had reached most P1
+  frame cycles. S1, S2 and Playwright's own object cycles held the rest.
+- The walk classed one Playwright browser and one context as live. The path ran from a Playwright `Frame` that the
+  walk treats as a root, because it is referenced from outside the tracked graph. The collection freed both, so they
+  were not reachable session state. This is a limitation of the walk, recorded as such.
+
+**Criteria (D-182, D-185).**
+- 1, release: met. Every burst's Chromium trees and threads ended, and no session object survived the collection.
+- 2, Python-tracked live heap within 20 MiB: **not measured**, because there is no tracemalloc. The glibc heap in use
+  after the collection (+2 MiB) is reported under its own name and does not substitute for it.
+- 3, characterized retention: allocator retention, delayed reclamation and its pinning effect are attributed. 30 to
+  38 MiB outside the glibc arenas remain unseparated.
+- 4, plateau: **not evaluable** (5 bursts). Over C2's own points, heap in use shows no trend, the ended backlog
+  rises by about 3.5 sessions per burst, and free retained memory rises by 69 to 123 MiB per burst.
+- 5, peaks: 1611 MiB at most, below the 1792 MiB abort, with 437 MiB headroom to 2 GiB. Server peak 707 MiB.
+
+**Concrete ownership or resource leak: none found.**
+- No session object, thread, process or cgroup member outlived the collection or the cleanup checks.
+- Heap in use returned to within 2 MiB of start-up.
+- Separately, an operational property: reclamation depends on allocation. An idle server never collects its ended
+  sessions or returns their memory. Memory therefore stays at the high-water mark of the preceding turnover.
+  - This is not an ownership defect: the objects are unreachable garbage.
+  - It is a deployment limitation.
+
+**Remaining limitations.**
+- Long-term boundedness is not established. C1 ran 8 of 30 bursts and C2 5 of 8, and criterion 4 could be evaluated
+  in neither.
+- Under continuous turnover of four concurrent sessions, the server's private memory grew from 33 to 714 MiB over 32
+  sessions (C1). The 1600 MiB envelope (server, four Chromium trees, harness) was reached after 20 to 32 sessions in
+  this workload.
+- 409 MiB of free memory stayed in glibc after the collection, and the arena count fixed at 37 in the first burst.
+  Whether that figure levels off under longer turnover is not measured.
+- D-182 criterion 2 stays unmeasured. 30 to 38 MiB outside the glibc arenas stay unseparated.
+- One runtime only (CPython 3.14.4, Playwright 1.65.3) and one host. The figures do not show the absence of leaks
+  outside this workload.
+
+**Recommendation (for the operator; awaiting review).**
+- **Close C with documented limitations.** The growth is predominantly allocator-retained memory (91 %), plus cyclic
+  garbage whose reclamation is delayed and which pins part of that memory. No session state stays reachable, and no
+  concrete ownership or resource leak was found.
+- Under the release scope of D-187 (trusted-LAN retrocomputing, a few clients), the incomplete 30-burst criterion is
+  not release-blocking.
+- The release notes should state:
+  - the high-water behaviour;
+  - the server memory to expect under turnover;
+  - that idle time returns nothing;
+  - that long-term boundedness is not claimed.
+- Memory optimization is deferred until after release (D-187). Options, none of them proposed or authorized now:
+  - a collection when a session ends or when idle;
+  - limiting the glibc arena count;
+  - a Playwright comparison for P1 and its object cycles;
+  - breaking S1 and S2.
+- B (client long-session soak) does not depend on this outcome and needs its own authorization.

@@ -1059,7 +1059,9 @@ to 1.1-1.2x (parity for RGB555 on a 24-bit band) with large memory and decode sa
 representations still fail the repaint criterion in a rendering condition the server cannot distinguish. `auto` stays
 balanced for RGB565 and availability for RGB555, PAL8 and RGB888; cache policy and fit prediction unchanged
 (`docs/d/D8-VALIDATION.md` §10.8). D8.7 plan approved (§11 there, D-185); stage D (session ownership review) closed with no correction (§11.8, D-186);
-stage C harness prepared (§11.9); C1 stopped preventively after 8 of 30 bursts, incomplete (§11.10).
+stage C harness prepared (§11.9); C1 stopped preventively after 8 of 30 bursts, incomplete (§11.10); C2 (at most 8 bursts, D-187)
+stopped after 5: growth mostly allocator-retained memory and delayed cyclic garbage, no surviving session object; closure
+with documented limitations recommended (§11.11).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as
