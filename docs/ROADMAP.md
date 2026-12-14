@@ -1047,7 +1047,8 @@ accounted outside the image budget), cache eviction and clean exits. Bounded pre
 to NORMAL cycle at 8 bpp; severe-pressure states remain unshown. Compares are screen compares only at 24 bpp (P233) and
 32 bpp (P3); at 8 and 16 bpp they are shadow compares. 16 MiB is deferred and physically unvalidated, not failed;
 Windows 95, the 486 and non-MMX CPUs are static-check or intended targets only, not release blockers. No production
-policy changed. Next: D8.5 (server concurrency and resources), not begun.
+policy changed. D8.5 (server concurrency and resources) is in progress on the host: 1 and 2 sessions measured, isolation
+equivalent to single-session runs, 4-session ceiling proposed and awaiting approval (`docs/d/D8-VALIDATION.md` §9.1, §9.2).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

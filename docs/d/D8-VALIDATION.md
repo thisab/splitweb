@@ -10,7 +10,7 @@ validation (D-172, §6); final checks become D8.8. D8.4 accepted and closed (202
 8, 16 and 32 bpp (§8.2.5); the P233 with 32 MiB physical at 800x600, 8, 16 and 24 bpp (§8.3.12); 16 MiB, Windows 95, 486 and
 non-MMX are physically unvalidated.**
 Baseline `55717c1` (D7 accepted and closed); decisions through D-181.
-D8.4 is closed (§8.5); D8.5 and later stages have not begun (D8.5 plan: §9). Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+D8.4 is closed (§8.5); D8.5 is in progress on the host (plan §9; first checkpoint, 1 and 2 sessions, §9.1; proposed 4-session ceiling §9.2, not run); later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -1770,7 +1770,7 @@ observation, which D8.7 covers.
 mode; the mode for D8.7 is chosen with that campaign. One monitor is shared by both machines, so no display or hardware
 change is requested before a stage needs one.
 
-## 9. D8.5 server concurrency and resources (plan recovered 2026-12-14; not begun)
+## 9. D8.5 server concurrency and resources (plan recovered 2026-12-14; first host checkpoint §9.1, §9.2)
 
 **Scope (unchanged, §1 to §3, `docs/d/D7-CLOSURE.md` C4, gate G8).** Mandatory: basic concurrent-session isolation and
 the rejected-candidate gallery workload. Optional, only if the mandatory measurements justify them: scalability
@@ -1824,3 +1824,133 @@ stopped by its pid.
 **Acceptance (from §3).** All isolation requirements met with 0 problems in every checker stream; per-session memory
 released; peak RSS recorded; the gallery completes within the server's limits alone and beside other sessions; the
 negative controls behave as expected. Anything not met is reported as missing evidence, not as a pass.
+
+### 9.1 First host checkpoint: 1 and 2 sessions (2026-12-14; awaiting operator review)
+
+All host **[host]**, loopback, Chromium sandboxed, each run inside a `systemd-run --user --scope` with `MemoryMax=2G`
+and `MemorySwapMax=0`. No physical job and no production change. Test code only:
+`server/tests/gallery.py`, `server/tests/obs_browse.py`, `server/tests/d85run.py`, `server/tests/test_d85.py`, and
+two routes added to `server/tests/pagesrv.py`.
+
+**Gallery fixture.** `gallery.py` generates every image from integer arithmetic alone (hashed value noise, fractal
+sums, gradients, edge patterns, dot fields). It uses no third-party material, and the images are labelled "not
+photographs". The pixels and PNG bytes depend only on (kind, width, height, seed); a test pins one SHA-256. Set 1 has
+12 images and set 2 has 8, from 48x48 to 1000x200. `--manifest` lists each image's D6.2 classification and its SSIM at
+every ladder factor (1.5, 2, 3, 4) against the unchanged floor of 0.80. The sets cover photographs that pass the floor
+(noise photos, gradients), photographs rejected at every factor (textures, dots: the rejected-candidate case of §9),
+one that passes only at x1.5, and images protected by compression ratio (edges) or by size (48x48).
+`pagesrv.py` serves `/gallery?set=N` and `/gimg?...` (no caching).
+
+**Harness.** `d85run.py run` starts the page server (port 8097) and the browsing server (port 8094, `--log-images`)
+through `obs_browse.py`. That observer wraps two server hooks and only adds log lines (strategy counters, per-image
+records, Chromium pid); it changes no decision. The harness then runs `tools/synthetic/check.py` clients, either one
+after another (isolated) or all at once (concurrent). Four configurations have different negotiated limits and
+viewports:
+
+| | format | image budget / decode reserve | viewport | server options | script |
+|---|---|---|---|---|---|
+| A | RGB565 (balanced) | 8,000,000 / 1,333,333 | 760x498 | | long: both gallery sets, text, back, resize, reload, boxes, back |
+| B | RGB555 | 1,500,000 / 250,000 | 612x366 | | short: set 2, text, back |
+| C | PAL8 | 2,000,000 / 333,333 | 640x400 | `--no-jpeg` | long |
+| D | RGB565 | 4,000,000 / 666,666 | 800x500 | `--no-deflate`, document budget 400,000 | short |
+
+The harness samples every 0.25 s: cgroup `memory.current`, anon and file, each process tree's RSS, each session's
+Chromium tree, `MemAvailable` and memory PSI. It aborts and stops its own processes, by pid, when any of these holds:
+the cgroup exceeds 1.75 GiB, available memory falls below 4 GiB, PSI some10 exceeds 20, the process tree exceeds 40
+per session, or the run exceeds 900 s. It refuses to start outside a scope of at most 2 GiB, or with free memory below
+6 GiB, or with a busy port. It never runs more than four configurations.
+
+`d85run.py compare` checks semantic equivalence field by field. The fields are:
+- per client document: URL, size, flags, cost, image ids registered and freed, placeholders, problems, exit code;
+- per server document: object count, bytes, U, encoded bytes per codec, registered, reused, freed, placeholders;
+- per image record: every field except encode time;
+- every non-timing strategy counter;
+- the page outcome lines, with only durations and RSS figures masked.
+
+Timings and memory are reported side by side but never compared for equality.
+
+**Reproducibility and negative controls.**
+- Three isolated reference runs (two of A then B, one of A, B, C, D in one server): A 1540 fields, B 482, 0
+  differences. C and D have their isolated references from the third run:
+  - C (PAL8, no JPEG): 8 documents, all DEFLATE, no SSIM. Each gallery document takes 11.6 to 13.8 s alone, inside
+    the 60 s page deadline.
+  - D: 3 documents, JPEG, 3 SSIM runs, 2 reductions, within its 400,000-byte document budget.
+- Non-vacuity, in unit tests: 14 single-field mutations are each caught under their own field name, and a dropped
+  document is caught.
+- On the server: A running a reordered script against the reference gives 1019 of 1540 fields different.
+- Refusal: with `--max-sessions 2` and two sessions live, a third client got "too many sessions" (status 2). The server
+  logged SERVER_BUSY, started no Chromium for it, and the process tree had the same 17 processes before and after.
+
+**Isolation (2 concurrent sessions, 2 runs).**
+- A against its isolated reference: 0 of 1540 fields differ. B: 0 of 482 differ. This covers U, ids, registrations,
+  reuses, frees, encoded sizes per codec, every image decision and every strategy counter.
+- The sessions overlapped for 5.9 and 6.1 s. A completed 5 documents after B's session ended, with no difference.
+- Every stream had 0 problems and exit 0. Each run ended with no leftover process, its Chromium trees gone, and the
+  server exiting with 0.
+
+**Image quality (D6.2 policy unchanged).** The decisions are identical isolated and concurrent, so this is a property
+of the policy, not of concurrency.
+- A (RGB565, balanced) reduced the passing photographs by x1.5 (SSIM 0.996 to 0.999). It kept the rejected textures
+  and dots at full size, sent the edge pattern as DEFLATE, and protected the 48x48 image.
+- Strategy counters for A: 9 classified, 7 photographs, 8 SSIM runs, 12 reductions, 2 protected by compression, 3
+  views not met.
+- B (RGB555, availability) runs no SSIM.
+- Analysis time for A, isolated against concurrent: classification 86 against 92 to 94 ms; SSIM 273 against 286 to
+  295 ms; total encode 1.15 against 1.17 to 1.19 s.
+- The first document's wall time rises during overlap: A 2.85 s to 3.7 to 3.9 s; B 1.4 s to 3.5 to 3.7 s. That is
+  CPU contention, not a different result.
+- This gallery is smaller than the D6.2 review gallery (20 images, not 40 photographs). Its SSIM counts and times are
+  not comparable one-to-one with D6.2 §9.
+- Human visual judgement stays in D8.7.
+
+**Resources** (cgroup `memory.peak` is authoritative; RSS sums count shared pages more than once).
+
+| run | cgroup memory.peak | server process peak | per-session Chromium+driver RSS peak | after release (cgroup / server RSS; baseline about 52 MiB) |
+|---|---|---|---|---|
+| 1 session (A alone; A then B sequential) | 408 to 470 MiB | 115 to 119 MiB | A 673, B 633 MiB | 210 MiB / 104 to 115 MiB |
+| 2 concurrent (A+B) | 601 and 647 MiB | 149 MiB | A 674 to 681, B 631 to 634 MiB | 288 to 297 MiB / 148 to 149 MiB |
+| 4 sessions sequential (A, B, C, D) | 431 MiB | 151 MiB | A 680, B 631, C 677, D 640 MiB | 227 MiB / 141 MiB |
+Throughout: host available memory at least 8.5 GiB, PSI 0, and no `memory.events` high or max events.
+
+**Findings.**
+- No defect demonstrated.
+- Each session's Chromium tree exits when the session ends.
+- The server process keeps 50 to 100 MiB above its start-up baseline after release. It does not grow per session: across four sequential sessions in one
+  server it was 120, 106, 140 and 141 MiB after each release. It stepped up once during C (PAL8) and then stayed
+  flat. §9's "recorded margin" is therefore set at 100 MiB above the start-up baseline. Four points do not exclude a
+  slow leak; long sessions are D8.7's.
+- The 4-session ceiling proposal is in §9.2.
+
+### 9.2 Proposed resource ceiling for the 4-session campaign (2026-12-14; not run, awaiting approval)
+
+**Measured.**
+- `memory.peak` was 408 to 470 MiB for one session and 601 to 647 MiB for two. Each added concurrent session adds
+  150 to 240 MiB to the cgroup. Each Chromium tree's RSS is 630 to 680 MiB, but most of that is shared file-mapped
+  pages.
+- The scope's file charge never exceeded 13 MiB, because Chromium's binary pages were already cached under another
+  cgroup. If they are evicted and read again from inside the scope, up to the headless shell's on-disk size (282 MB)
+  may be charged as clean, reclaimable page cache.
+
+**Estimate for A, B, C and D at once [model].**
+- 470 + 3 x 190 = about 1.0 GiB.
+- With the largest increment measured: 470 + 3 x 240 = about 1.2 GiB.
+- Adding the worst-case file charge: about 1.5 GiB.
+- The server process (151 MiB peak) is inside these figures.
+
+**Proposal.** Keep the existing `MemoryMax=2G` with `MemorySwapMax=0`: no increase is requested.
+- The harness keeps its abort limits: cgroup 1.75 GiB, host available memory 4 GiB, PSI some10 20, 40 processes per
+  session, 900 s.
+- A three-session step (A, B, C) comes first. It stops before four if its `memory.peak` exceeds 1.3 GiB, which is the
+  point where adding a fourth session at the largest increment would pass 1.5 GiB. The four-session step (A, B, C, D)
+  then runs twice. It includes the refusal probe at `--max-sessions 4`, a fifth client, and it is the
+  gallery-beside-three-sessions run of §9.
+- A lower ceiling (1.5 GiB) would cover the anonymous estimate. It would leave no margin for the abort limit before
+  kernel reclaim, so it is not proposed.
+
+**Acceptance.**
+- Each session's comparison with its isolated reference shows 0 differences.
+- Every stream has 0 problems.
+- The fifth session is refused with no Chromium started.
+- Every run ends with no leftover process and server RSS within 100 MiB of baseline.
+- Any difference, including one caused by deadlines under CPU contention (8 host threads), is reported as found and
+  not normalised.
