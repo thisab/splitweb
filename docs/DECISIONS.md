@@ -7103,3 +7103,30 @@ long as possible.
 **Limits.** The 32 MiB results hold for this machine, driver and mode, and for the workloads run; behaviour under
 pressure is unknown until R7 is approved and run.
 
+## D-180 · 2026-12-14 · D8.4 R7 closed: R7A accepted, R7B cancelled, R7C run; guard semantics corrected
+
+**Decision.**
+1. **R7A is accepted** as evidence of dynamic memory-controller adaptation under moderate pressure at 32 MiB, and the
+   unverified behaviour under severe pressure (CONSTRAINED, DEGRADED, large L1, controller-caused placeholders,
+   rendering after a trim) stays a documented coverage limitation. The missing shadow comparisons stay missing evidence.
+2. **R7B is cancelled**; no pressure above what was demonstrated; no threshold is lowered or raised to reproduce a
+   transition. One R7C job with a ceiling of 4 MiB was authorized and run (§8.3.6): the controller stayed NORMAL, which is
+   recorded as a limitation.
+3. **The job-wide limits of the test-mode pressure helper are trip-wires, not bounds.** They are evaluated at the start of
+   each job-mode command and after each chunk; paging between samples can exceed them (R7A: 1.44 MB against 256 KiB).
+   Every job-mode stop halts growth for the rest of the job and releases the held memory at once. Documentation does not
+   claim a hard cumulative bound. The decision logic is a portable module with a host test.
+4. **No production policy changes**: the memory-budget policy (D-153) and the rendering policies are unchanged.
+
+**Alternatives.**
+- **Run R7B (12 MiB).** Not chosen (operator): the headroom measured is too close to the V_eff and further pressure
+  would measure the operating system's paging.
+- **Lower the thresholds or add pressure until PRESSURED is reproduced.** Not chosen: the aim is the controller's behaviour
+  at its own thresholds, and a transition that depends on the machine's state is recorded as such.
+- **Keep the per-chunk-only check.** Not chosen: pressure accumulated between commands was seen only after one more
+  allocation (a 1.08 s stall in R7A).
+
+**Rationale.** The evidence is kept apart from what was not shown, and the safeguard says what it does.
+
+**Limits.** The guard remains a test instrument for this machine; the PRESSURED transition of R7A was not reproduced.
+

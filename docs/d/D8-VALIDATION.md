@@ -8,7 +8,7 @@ geometry passed at 800x600 and 640x480, 8 and 16 bpp. Manual visual acceptance a
 not passed: they are deferred to one consolidated operator campaign in D8.7 (D-176, §6.2). D8.7 human exploratory
 validation (D-172, §6); final checks become D8.8. D8.4 re-planned (§8, D-177): the P3 933 campaign is prepared and
 is closed (8, 16 and 32 bpp met, §8.2.5); the reduced-RAM P233 stage is proposed (§8.3, D-178); Windows 95, 486 and non-MMX are recorded as unvalidated.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-179.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-180.
 D8.4: the P3 stage is closed (§8.2.5); the reduced-RAM P233 stage has not begun; D8.5 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
@@ -1318,7 +1318,7 @@ policy is preserved**, and no rendering or memory-management policy is changed b
 slower or retains fewer images. The 818 ms paint stays an **observation**: it is not a confirmed product defect or an
 OS limitation without evidence.
 
-### 8.3.3 R7: bounded memory pressure at 800x600, 8 bpp (proposed; awaits the operator's approval; not run)
+### 8.3.3 R7: bounded memory pressure at 800x600, 8 bpp (proposal; R7A run, R7B cancelled, R7C run: §8.3.5, §8.3.6)
 
 **Objective.** Exercise the D7.1 controller's dynamic behaviour, not operating-system exhaustion: the transitions out of
 NORMAL, the lowering of the local decoded-cache ceiling `L_soft`, evictions and placeholders, continued navigation,
@@ -1422,7 +1422,8 @@ prompt release of the artificial pressure on an abort, and the V_eff at every le
 swap and page-out limits from the start of each `grow` command, halted only on a second latency stop, and kept the held
 memory after a stop. **A test-mode-only change was therefore made** (`client-win32/src/test.c`, opt-in keyword
 `mempress grow N job`; commit `8b70b47`; no production source file changed): the paging baseline is taken at the first such
-command and the 256 KiB swap and 64 page-out limits are cumulative over the job, the first latency stop halts growth, any
+command and the 256 KiB swap and 64 page-out limits are measured from it over the job (trip-wires on sampled counters,
+not bounds; see §8.3.6, which also records the corrections made after this run), the first latency stop halts growth, any
 stop other than the target releases everything at once and keeps growth halted, and the log carries `veff`. The
 per-command limits are unchanged. The executable changed from `26ec47faac766814` to `cf01947e2a45bfeb` (+1,024 B); `check_exe`
 passes. Scripts without the keyword behave as before. The P233 was prepared as before: `MEMDIAG` pre-read (available
@@ -1476,6 +1477,95 @@ pages, page-ins +2,012.
    its own approval. If it is not approved, the rendering comparison under dynamic cache limits stays recorded as not done
    in R7.
 3. No further pressure test at 16 or 24 bpp is proposed (§8.3.4); the 16 bpp pass will state whether anything differs.
+
+### 8.3.6 Safeguard review, R7C results and the R7 acceptance scope [hw, 2026-12-14]
+
+**Operator decisions.** R7A is accepted as evidence of dynamic memory-controller adaptation under moderate pressure on the
+physical 32 MiB P233: NORMAL to PRESSURED, `L_soft` reduced to A/2, L1 trimmed with soft evictions, navigation continued,
+accounting correct, recovery to NORMAL, resources cleaned up. **R7B is cancelled**: no pressure above what was
+demonstrated; CONSTRAINED, DEGRADED and severe-pressure behaviour remain documented coverage limitations. The missing
+shadow comparisons of R7A remain missing evidence. R7C (one job, at most 4 MiB) was authorized after this review.
+
+**Safeguard review (the cumulative 256 KiB swap limit against the observed +1.44 MB at the 4 MiB level).**
+- *When the counters are sampled.* Each `memadv_sample` call reads `GlobalMemoryStatus` and the PerfStats registry values
+  afresh (synchronously, at the call). The helper samples at the start of a command, after every chunk and at the end of
+  the command; the controller samples at paint boundaries (at least 500 ms apart) and when idle (1 s).
+- *Baseline.* The job baseline is taken once, at the first `mempress grow N job` of the process, and persists until the
+  process ends (not reset by `release`).
+- *Where the R7A growth occurred.* **Outside any `mempress` command.** The 4 MiB command (8 chunks, 135 ms) saw 0 B of swap
+  growth and 0 page-outs since the baseline at each of its samples; the +1,437,696 B first appears in the sample taken
+  after the 3 s wait that followed the command (and the controller's own escalation, from its samples, took place in
+  that window). The page-out counter did not move (12) while the swap-in-use counter rose, so what grew was the swap
+  occupancy, not the counted page-outs. The exact moment of the growth inside that 3 s is **not resolved**: R7C sampled at
+  0, 250, 500 ms and 1, 2, 3 s and saw no comparable growth (4,034,560 to 4,038,656 B), so it did not reproduce it.
+- *Did a later command observe pressure accumulated between commands?* **Not before allocating.** In R7A the limits were
+  evaluated only after a chunk was allocated, so the next command's first chunk was allocated first (it took 1,084 ms and
+  tripped the latency stop; the job swap limit would also have tripped on that same sample). This was a gap and is fixed
+  (below): the limits are now also evaluated at the start of every job-mode command, before any allocation.
+- *Does the protection match its documented semantics?* The baseline and the thresholds did; the wording "cumulative
+  bound" did not. **They are trip-wires on sampled counters, not hard bounds**: paging by the operating system between two
+  samples is not seen until the next sample and can exceed the limits, as it did in R7A (1.44 MB against 256 KiB, 5.6
+  times). No hard cumulative swap bound is claimed. What actually limited the exposure in R7A: the ceiling, the 250 ms
+  step stop (which acted), the 20 s stop, the allocation-failure stop, the immediate release and the sticky halt.
+
+**Independent review of the `test.c` change** (made by the lead against the diff and the original code; no separate
+reviewer was used: the project's `code-reviewer` role is available on request). Findings, all fixed, with the portable
+decision logic moved to `src/mpguard.c` and a host test (`tests/test_mpguard.c`):
+1. the job limits were not evaluated at command entry (above);
+2. a stop with nothing held (an allocation failure on the first chunk) did not set the sticky halt, so a later
+   `release` would have re-enabled growth: every job-mode stop now sets it;
+3. the logged swap delta used a signed cast that could overflow: replaced by a saturating signed difference;
+4. the job state was not reset in `test_release`: now reset;
+5. a notice is logged when the job baseline lacks reliable paging counters (the job limits are then inactive).
+Verified: *scope*: the code is reachable only from the `-t` script interpreter (`mempress`), no production source
+changed, the import list is identical to the accepted executable, `check_exe` passes; *compatibility*: without the `job`
+keyword the flow is that of the earlier helper (the only visible changes are `veff=` fields appended to the `mempress grow` and
+`memadv` log lines, which the existing evaluators match as "the rest of the line"); *initialization and reset*: statics
+are zero-initialized, set only by `job`, reset at `test_release`; *release on every stop path*: time, allocation failure,
+latency, per-command swap, per-command page-outs, job swap and job page-outs (also at start) all set the halt and, in
+job mode, release everything at once; a non-`job` `grow` keeps the earlier behaviour (held until `release`) and is not
+used in R7; *leaks*: no new allocations, chunks freed by `test_release`. Host checks: `make check` (all client host
+suites under a 2 GiB memory scope, the 486 instruction check and `check_exe`) passes; `test_mpguard` passes. The
+rebuilt executable is `822b754d4ff68ea7`.
+
+**R7C results.** Starting conditions differed from R7A (available memory 6.7 MiB against 2.5, swap in use 4.0 MiB already, disk
+cache 11.3 MiB), so the session negotiated A = 9,672,704 B (Strategy E: V_eff 15,794,176 B; the raw rule would again give
+0) against 6,236,160 B in R7A. `RESULT: ok`, 0 errors, **0 checks skipped**, heap and GDI 0. The 4 MiB level was reached
+(8 chunks, max step 76 ms, 151 ms, job swap growth 0 B), no safeguard triggered, nothing was released early.
+| Point | Held | V_eff (memadv) | State | L_soft | Disk cache; L1 | Evictions; placeholders | Swap in use; page-outs | Repaint; navigation; compare |
+|---|---|---|---|---|---|---|---|---|
+| pre | 0 | 15,183,872 | NORMAL | 9,672,704 (= A) | 11.48 MB; 235 KB | 0; none | 4.03 MB; 15 | first load 3.24 s; compare identical |
+| 0, 250, 500 ms | 4,096 KiB | 10,985,472 | NORMAL | 9,672,704 | 11.48 MB; 235 KB | 0 | 4.034 to 4.039 MB; 15 | |
+| 1 to 3 s | 4,096 KiB | 10,981,376 | NORMAL | 9,672,704 | same | 0 | 4.039 MB; 15 | |
+| after 3 repaints | 4,096 KiB | 10,977,280 | NORMAL | 9,672,704 | same | 0 | 4.039 MB; 15 | 66.7 ms; compare identical |
+| next page (`many`) | 4,096 KiB | 10,936,320 | NORMAL | 9,672,704 | 11.48 MB; 261 KB | 0; none new | 4.092 MB; 15 | 235 ms (40 decodes); compare identical |
+| released | 0 | 15,134,720 | NORMAL | 9,672,704 | same | 0 | 4.092 then 4.219 MB; 15 | |
+| 30 s and after | 0 | 15,126,528 to 15,130,624 | NORMAL | 9,672,704 | same | 0 | 4.219 MB; 15 | 55 ms; compare identical; 66.7 ms |
+The controller took 36 samples with 0 escalations, 0 recoveries, 0 soft evictions; G3 held (server U 179,041, 195,746,
+195,746; client 179,041 then 195,746); L <= A - U; imgstat evictions 0, memory failures 0, FAILED 0. `MEMDIAG`
+after the job: available 6,504 KiB (6,724 before), page-outs 18 (15), swap file 16 to 20 MiB with 4.22 MiB in use
+(Windows' own), defective pages 0, disk cache 11.5 MiB.
+**The controller did not reach PRESSURED within the approved 4 MiB ceiling: a coverage limitation**, not a defect and not
+a reason to raise the pressure or to lower a threshold. V_eff fell by 4.2 MB (free memory 4.9 to 0.7 MiB) without swap growth,
+so neither the evidence rule nor the capacity rule (T of about 10.2 MiB against A) had a reason to act. The R7A
+transition therefore depended on the machine's state at the time (little free memory, then asynchronous swap growth); it
+was **not reproduced**. The four `compare` checks are real (not skipped; each follows a repaint, and the one after the
+page change follows 40 fresh decodes), but they were taken with 4 MiB of artificial pressure held and the controller
+NORMAL, **not in a PRESSURED or trimmed state**: the rendering comparison after a cache trim stays **not done**. The
+`compare` command has no negative control of its own.
+
+**Final R7 acceptance scope.**
+- *Demonstrated (R7A, accepted):* a NORMAL to PRESSURED to RECOVERING to NORMAL cycle on qualified swap growth at 4 MiB
+  of artificial pressure; `L_soft` A to A/2 and back to A; L1 trimmed from 235 KB to 30 KB with 3 soft evictions;
+  navigation and repaints continued (36 to 80 ms); G3 5 of 5; heap and GDI 0; the job-wide safeguards acted (an abort on the
+  first 1.08 s step with immediate release).
+- *Demonstrated (R7C):* rendering integrity (4 shadow compares, 0 skipped) and accounting (G3, L <= A - U) with 4 MiB held,
+  controller NORMAL; recovery and cleanup; the guard corrections.
+- *Not demonstrated (documented limitations):* the CONSTRAINED and DEGRADED states, behaviour with a large L1, controller-
+  caused image placeholders, rendering comparison after a trim, reproducibility of the PRESSURED transition, and any
+  behaviour under severe pressure.
+- No SplitWeb defect found. No policy was changed. R7B is cancelled; no further pressure test is planned at this memory
+  size (and none at 16 or 24 bpp unless the evidence there would differ materially, with its own approval).
 
 ### 8.4 Legacy targets without hardware (M6, C1, C5)
 
