@@ -2994,3 +2994,90 @@ cap, which is part of that configuration. Not a 486, Windows 95, 15 or 32 bpp re
 **Stage 2 approval (operator, 2026-12-14).** The recommended 42-job 16 bpp matrix is approved: Block C (RGB565 control,
 12 jobs), Block D (RGB555 fallback with page 01, 18 jobs), Block E (PAL8 `-m 2`, 12 jobs), at 1024x768, 16 bpp
 (5-6-5), set by the operator; criteria, exception and procedure as in §10.3 and its amendment.
+
+### 10.6 C3 stage 2: 16 bpp [hw] (2026-12-14; awaiting operator review)
+
+**Configuration.** The operator set 1024x768 at 16 bpp; `SYSINFO` before and after: 1024x768, 16 bits, 65,020 KB,
+family 5 revision 0x0403, Windows 4.10.2222 A. Every Block C and D job verified the native 5-6-5 path (with the
+odd-column workaround, as in D8.3), and logged its session: RGB565 `auto` (C), RGB555 with `PixelFormat=rgb555` (D),
+PAL8 with the stand-in palette under `-m 2` (E). 42 jobs, all `RESULT: ok`, CRCs equal, heap and GDI 0 at exit; 6 min 24
+s in all. The 18 page-12 scroll marks all satisfy the exception (first decodes of images 2 to 4, no eviction); no other
+stop condition. The availability heaps equal D6.2's (1,647,814; 1,627,372; 1,422,782; 1,004,767; 874,506 B).
+
+| Cell | First paint busy, ms: reps (median) | Wall, ms | Decode, ms | Cached repaint, ms: reps (median) | Scroll, ms | Heap, B |
+|---|---|---|---|---|---|---|
+| C RGB565 p12 availability | 970, 852, 1009 (970) | 1233 | 230.1 | 136.8, 144.7, 137.2 (137.2) | 36.2 | 1,647,814 |
+| C RGB565 p12 balanced | 615, 749, 635 (635) | 1062 | 72.6 | 134.2, 131.0, 131.0 (131.0) | 36.6 | 669,016 |
+| C RGB565 p14 availability | 810, 708, 767 (767) | 975 | 238.5 | 126.2, 129.2, 126.4 (126.4) | 17.8 | 1,422,782 |
+| C RGB565 p14 balanced | 475, 554, 578 (554) | 827 | 119.1 | 119.8, 125.5, 125.6 (125.5) | 17.9 | 713,940 |
+| D RGB555 p12 availability | 722, 861, 864 (861) | 1091 | 235.5 | 142.3, 142.9, 144.4 (142.9) | 36.7 | 1,627,372 |
+| D RGB555 p12 balanced | 712, 624, 626 (626) | 967 | 73.0 | 171.6, 173.0, 179.2 (173.0) | 36.3 | 657,038 |
+| D RGB555 p14 availability | 743, 617, 715 (715) | 841 | 237.4 | 127.2, 128.8, 129.5 (128.8) | 17.9 | 1,422,782 |
+| D RGB555 p14 balanced | 444, 561, 635 (561) | 908 | 118.4 | 149.7, 146.6, 150.0 (149.7) | 17.9 | 725,204 |
+| D RGB555 p01 availability (control) | 301, 410, 409 (409) | 801 | 30.2 | 113.4, 117.1, 109.9 (113.4) | 18.3 | 247,295 |
+| D RGB555 p01 balanced (identical) | 415, 514, 407 (415) | 821 | 31.0 | 118.1, 112.4, 114.8 (114.8) | 18.2 | 247,291 |
+| E PAL8 p12 availability | 692, 747, 773 (747) | 1135 | 209.3 | 136.9, 139.8, 136.3 (136.9) | 31.6 | 1,004,767 |
+| E PAL8 p12 balanced | 595, 569, 592 (592) | 981 | 61.3 | 168.7, 172.9, 168.6 (168.7) | 31.5 | 406,128 |
+| E PAL8 p14 availability | 726, 800, 719 (726) | 1016 | 232.4 | 125.9, 119.2, 125.5 (125.5) | 18.8 | 874,506 |
+| E PAL8 p14 balanced | 556, 569, 552 (556) | 924 | 113.5 | 143.0, 139.6, 142.8 (142.8) | 19.2 | 430,223 |
+
+Ratios balanced/availability (medians; "sep." = every balanced first-paint repetition below every availability one):
+
+| Session | Page | First paint busy | Wall | Decode | Cached repaint | Scroll | Heap |
+|---|---|---|---|---|---|---|---|
+| RGB565 | 12 / 14 | 0.655 sep. / 0.722 sep. | 0.861 / 0.848 | 0.315 / 0.499 | 0.955 / 0.992 | 1.012 / 1.002 | 0.406 / 0.502 |
+| RGB555 fallback | 12 / 14 | 0.727 sep. / 0.785 | 0.886 / 1.080 | 0.310 / 0.499 | **1.211 / 1.162** | 0.990 / 1.001 | 0.404 / 0.510 |
+| RGB555 page 01 (identical) | 01 | 1.015 | 1.025 | 1.026 | 1.012 | 0.992 | 1.000 |
+| PAL8 `-m 2` | 12 / 14 | 0.793 sep. / 0.766 sep. | 0.864 / 0.909 | 0.293 / 0.489 | **1.232 / 1.138** | 0.998 / 1.025 | 0.404 / 0.492 |
+
+Relative ranges: first paint busy 3-34 % (page 01 26-27 %), wall up to 32 %; repaint, scroll (one 16 %), heap and decode
+mostly 0-6 % (decode up to 40 % from one repetition per cell).
+- Image budget and streams as at 24 bpp for the same representation: RGB565 encoded 256,490 to 228,676 B (page 12) and
+  46,934 to 33,364 B (page 14), U 258,218 to 230,404 and 46,998 to 33,428 B; RGB555 and PAL8 as in §10.4 and §10.5. No
+  eviction, refusal or memory failure in any job. Quality decisions as in §10.4 (same four reductions).
+- Rendering path: RGB565, no software draw and no workspace in any cell (native GDI path); RGB555 balanced, software
+  strips only (26 and 34 draws), PAL8 balanced, software strips only (219 and 139), GDI instead 0, workspace 11,264 B.
+
+**Criteria (§10.3).**
+- **RGB565 (control, criterion 6):** 2 met (repaint 0.955 and 0.992), 3 met (0.655 and 0.722, both separated), 4 met.
+  `balanced` stays justified for RGB565, as D6.2 §11.1 found.
+- **RGB555 fallback at 16 bpp:** 1 met; **2 not met** (repaint 1.211 and 1.162); 3 met (0.727 separated, 0.785); 4 met;
+  5 met (page 01 within 0.95-1.05 on every metric). Not "balanced acceptable". E5 roughly halved the penalty (D6.2
+  §11.1, GDI: 2.30x and 1.97x) but did not remove it on the 5-6-5 band.
+- **PAL8 `-m 2` at 16 bpp:** 1 met; **2 not met** (1.232 and 1.138); 3 met (both separated); 4 met; 5 not part of the
+  block. Not "balanced acceptable". The penalty fell from 2.14x and 1.61x (D6.2 §11.2) to 1.23x and 1.14x.
+
+**First-paint variability at 16 bpp.** Within cells it is as large as at 24 bpp (ranges up to 34 %; the page 01 control's
+availability repetitions 301 to 410 ms). The control's medians agree this time (1.015), where at 24 bpp they did not
+(0.807): the same variability, with a different draw of three repetitions. First-paint differences below about 20 % are
+therefore not resolved by this method at either depth; the larger separated gains (RGB565 p12 and p14, PAL8 at both
+depths, RGB555 p12) exceed it.
+
+### 10.7 Consolidated C3 result and proposed D8.6 closure (2026-12-14; awaiting operator review)
+
+| Negotiated representation (where it arises) | Measured on the P233 | Repaint ratio | Criteria | Recommended `auto` |
+|---|---|---|---|---|
+| RGB565 (verified native 5-6-5, 16 bpp) | 16 bpp | 0.96 / 0.99 | control met (2-4) | **balanced** (unchanged) |
+| RGB555 (24 bpp default; 16 bpp fallback; 15 and 32 bpp) | 24 bpp: strips on a 24-bit band; 16 bpp fallback: strips on a 5-6-5 band | 24: 0.96 / 1.01; 16: 1.21 / 1.16 | 24: 5 failed; 16: 2 failed; 15/32 bpp (GDI) not measured | **availability** (unchanged) |
+| PAL8 (8 bpp displays; small profile on any display) | small profile at 24 and 16 bpp | 24: 1.19 / 1.10; 16: 1.23 / 1.14 | 2 failed at both | **availability** (unchanged) |
+| RGB888 | not offered by the production client (D-160) | - | not measurable | availability (unchanged; no evidence) |
+
+- **E5 changed the trade materially but not decisively.** The recurring repaint penalty of balanced fell from 1.4-2.3x
+  (D6.2) to 1.1-1.2x for the RGB555 fallback and PAL8 on high colour, and to parity for RGB555 on a 24-bit band.
+- **Memory and decode benefits are large and consistent** in every representation: heap after first paint -49 to -60 %,
+  decode -50 to -71 %, decoded image bytes -33 to -55 %, encoded -10 to -54 %, U and L lower; first paint shorter where
+  measurable beyond the noise.
+- **Configuration-specific evidence for post-release policy work:** balanced meets the repaint criterion for an RGB555
+  session only when the client draws it into a 24-bit BGR band with the software stretch. The server cannot tell that
+  session from the RGB555 fallback, which fails the criterion, or from 15 and 32 bpp displays drawn through GDI.
+  Telling them apart would need renderer or display information in the session, which is out of scope (D-183).
+
+**Proposed D8.6 closure verdict: keep.** No change to `--image-resize auto` (balanced for RGB565, availability for
+PAL8, RGB555 and RGB888); no change to the cache policy or the fit prediction (C6, D-183). No production code changed in
+D8.6.
+
+**Limitations.** One P233 (Pentium MMX 233, 64 MiB, Windows 98 Lite, one SiS driver), 1024x768 with a 1024x700 window,
+three repetitions per cell, two image pages and one control page from one capture; first paint resolved only above
+about 20 %; the page-12 scroll figure includes first decodes under both policies; PAL8 measured only under the 2 MiB
+profile on high-colour displays (8 bpp unchanged since D6.2 §10, where balanced was a gain); 15 and 32 bpp, a 486,
+Windows 95 and 16 MiB machines not measured.
