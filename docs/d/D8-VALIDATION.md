@@ -12,10 +12,11 @@ non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182,
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
 server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7. D8.6 accepted and
 closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and fit prediction unchanged.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-185.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-186.
 D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
-16 bpp (§10.4 to §10.7), no policy change. D8.7 plan approved (§11, §11.7, D-185); stage D (session ownership review) complete,
-awaiting review (§11.8); C, B and A not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+16 bpp (§10.4 to §10.7), no policy change. D8.7 plan approved (§11, §11.7, D-185); stage D (session ownership review) accepted and closed
+with no correction (§11.8, D-186); stage C harness prepared and validated without Chromium (§11.9), awaiting review;
+C1, C2, B and A not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -3121,7 +3122,7 @@ server cannot tell apart from one where it passes.
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
 
-## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; stage D complete and awaiting review, §11.8)
+## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9)
 
 **Obligations recovered.**
 - **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
@@ -3409,7 +3410,7 @@ files, and the release packages.
   speculative ownership correction, protocol or policy change, adaptive quality, W9xRunner work, Ryzen use, system
   configuration change, or publication.
 
-### 11.8 D results: session ownership review (2026-12-14; awaiting review)
+### 11.8 D results: session ownership review (2026-12-14; accepted and closed with no correction, D-186)
 
 **Runtime, verified on the host.**
 - The server runs on CPython 3.14.4: the Ubuntu package `3.14.4-1ubuntu0.2`, built with GCC 15.2, with the GIL, not a
@@ -3549,3 +3550,192 @@ small cycles of types and functions that do not concern the session.
   - `--stop-cgroup-mib` currently lowers the emergency abort, so clients are ended mid-burst. The approved
     preventive stop instead stops launching bursts at 1600 MiB, while the 1.75 GiB abort stays;
   - the light observer level and the 15, 60 and 300 s idle readings are still to be written.
+
+### 11.9 C preparation: server soak harness (2026-12-14; validated without Chromium; awaiting review)
+
+**Stage D acceptance carried forward (D-186).** For C and B, these are kept apart:
+- **collectible cyclic garbage**: objects that only a collection frees;
+- **reachable retained session state**: objects that a live reference keeps;
+- **delayed reclamation**: garbage, with its buffers, waiting for the collector;
+- **allocator-retained free memory**: memory freed to glibc but not returned to the system;
+- **operationally unacceptable growth**: growth beyond the C margins or the safeguards.
+
+Finding no reachable session state in one diagnostic session does not show that memory stays bounded. P1 builds up
+during active sessions as well as after they end.
+
+**Dependency policy (D-186).**
+- C runs on the current runtime: CPython 3.14.4 (incremental collector) and Playwright 1.65.3. Each run records the
+  exact versions and build.
+- Interpreter and Playwright comparisons are deferred if C meets its criteria.
+- If C fails through cyclic-garbage accumulation or related growth, they may be reconsidered before release:
+  - first, whether a later Playwright removes P1;
+  - one variable at a time;
+  - each with separate approval.
+- S1 and S2 are not changed without evidence of a meaningful benefit.
+
+**Tooling (test-only; no production change).**
+- `server/tests/soak.py`: the fixed configuration and the pure decisions (deadline, safeguards, plateau test).
+- `server/tests/obs_light.py`: the C2 light observer.
+- `server/tests/d85run.py`:
+  - `run --soak c1|c2`;
+  - the per-burst work separated from the loop's decisions;
+  - the final phase;
+  - the run's runtime record;
+  - `--preventive-stop-mib`, `--abort-cgroup-mib` and `--deadline-s`. The former `--stop-cgroup-mib`, which only
+    lowered the abort, is removed.
+- `server/tests/obs_browse.py`: the `D85_DIAG=light` mode.
+- `server/tests/cyclewalk.py`: attribution by cycle class.
+- Tests: `test_soak.py`, `test_obs_light.py`.
+- D8.5 behaviour is unchanged: up to 3 bursts, the `--diag` and `--diag-cycles` modes.
+
+**Execution (not run).** Both runs use the D8.5 isolated reference (`iso-4`, as §9.10 and §9.11). No production code
+has changed since it was made.
+- C1, authoritative: `systemd-run --user --scope -q -p MemoryMax=2G -p MemorySwapMax=0 timeout 3780
+  .venv/bin/python -I server/tests/d85run.py run --mode concurrent --configs A,B,C,D --reference <iso-4 run>
+  --gallery-files --soak c1 --out <c1 run>`.
+- C2, diagnostic: the same command with `timeout 4380`, `--soak c2` and its own output directory.
+- `--soak` fixes the configuration and refuses anything else:
+  - 30 bursts of A, B, C and D (120 sessions), with 15 s idle between bursts;
+  - the hash-checked gallery files;
+  - `--session-bus remove` (the verified containment environment);
+  - no refusal probe, variant, `--diag`, `--diag-cycles`, unbounded scope, or limit or deadline option.
+- C1 starts the server without any `D85_DIAG` mode: a stray variable in the environment is removed. It has only the
+  D8.5 per-document record lines that the equivalence check needs, as in §9.10. C2 adds the light observer.
+- They run one after the other, never together. C2 does not start before C1 is reviewed.
+
+**Overall deadline.**
+- The deadline is an emergency abort measured from the harness start:
+  - **3480 s (58 min) for C1**: 120 s start-up + 30 x 100 s per burst cycle + 360 s for the final readings;
+  - **4080 s (68 min) for C2**: the same plus 600 s for the final diagnostic steps.
+- The 100 s cycle budget is twice the 48-52 s measured in D8.5 (§9.10, §9.11); the margin allows for slowing under
+  growth.
+- A burst starts only if its cycle budget and the final phase still fit before the deadline. Otherwise the campaign
+  ends incomplete, with the final readings taken.
+- The outer `timeout` adds 300 s for stopping and cleanup checks (3780 s and 4380 s). On SIGTERM the harness stops
+  what it started.
+- Expected: about 26 minutes of bursts and 5 minutes of final readings (C1). C2 adds the walk and the collection.
+
+**Stop and abort semantics** (`soak.Safeguards`, checked on every sample every 0.25 s, and on each burst's own
+`memory.peak`).
+- **Preventive stop, 1600 MiB in the scope.**
+  - It latches on the first sample, or the first burst peak, at or above 1600 MiB, and nothing clears it.
+  - No further burst starts. The burst in progress finishes while no emergency condition holds.
+  - The 15, 60 and 300 s readings are still taken, and in C2 the final diagnostic steps too.
+  - The run's exit status is 2: incomplete.
+- **Emergency abort** (exit status 1). Its conditions:
+  - scope above 1792 MiB (1.75 GiB);
+  - host available memory below 4 GiB;
+  - PSI some avg10 above 20 %;
+  - more than 40 processes per session in the server tree;
+  - an owned process outside the scope;
+  - incomplete cleanup before a burst;
+  - owned processes left after a burst's idle;
+  - a divergent, failed or unreleased burst;
+  - the overall deadline.
+  It is checked during a burst too. The clients are ended at once, nothing else starts, and the final phase is not
+  run.
+- Both conditions latch. There is no automatic retry and no limit increase. A campaign cut short is a finding, not
+  a pass.
+
+**Light observer (C2 only).**
+- At each reading it records:
+  - process memory (`smaps_rollup`: RSS, anonymous, private, swap; OS threads);
+  - glibc totals over every arena (`mallinfo2`: heap in use, free retained, mmapped, top releasable) and the arena
+    count;
+  - collector counters, events since the last reading (count by generation, objects collected, duration), the
+    cumulative totals and the young count;
+  - session-owned objects by kind, owned by running or ended sessions: session, worker, Chromium wrapper, guard and
+    its server, planner, strategy, the three Playwright objects, store and pages;
+  - ended-session objects still alive and the oldest one's age;
+  - sessions freed since the last reading, with the delay from end to free;
+  - Python threads by role (Chromium worker and watchdog threads show cleanup).
+- Readings are taken at each burst's start, after its release and at its 15 s idle, then at 60 and 300 s after the
+  last burst.
+- **Ownership.**
+  - Objects are named only by weak references in an id table. The table's callback removes the entry and records
+    the free; it holds no reference to the object.
+  - Recent collection events are bounded (20,000) and recent session frees too (4,096).
+  - Tests show that registering changes no reference count and that a registered buffer is freed at once.
+- **Overhead.**
+  - About 0.3 ms and 1 KiB of log per reading on the host, rising with the arena count through `malloc_info`.
+  - The table costs about 0.4 KiB per object still alive, and the event list at most about 2 MiB.
+  - One callback per collection.
+  - Weak-reference callbacks run when observed objects are freed, but they do not change what is collected.
+  - The per-burst readings make small allocations and may themselves advance an increment. Collections during a
+    reading are recorded.
+- **Not measured.** Python-tracked live memory, because there is no tracemalloc:
+  - `sys.getallocatedblocks()` is recorded as an indicator only (a block count, not bytes);
+  - glibc's heap in use is an allocator figure that covers Python and native allocations, and is reported under its
+    own name. It does not replace a tracemalloc figure.
+  - D-182 criterion 2 (Python-tracked memory within 20 MiB of start-up after a collection) is therefore **not
+    evaluated in C2**.
+  - **Proposed verification, needing approval:** after C, one bounded tracemalloc run with the §9.11 method
+    (tracemalloc from start-up, one frame, one collection after the last reading). Its burst count is for the
+    operator to fix; §9.11 used three. Its figures are diagnostic only and never compared with C1.
+
+**Final C2 order.** Each step runs once. The order is enforced by the harness and again by the observer, which refuses
+anything out of order.
+1. Natural-behaviour readings complete: the 300 s reading.
+2. `final pre`: the pre-diagnostic reading.
+3. `cyclewalk`: automatic collection suspended for the walk only, then restored. Its memory budget is 1600 - 100 MiB
+   minus the scope's current use (about 260 bytes per tracked object). If the estimate exceeds the budget, the walk is
+   skipped and the skip recorded. It reports:
+   - the garbage and the cycles;
+   - by class (P1, S1, S2, other): objects and bytes reached, and those reached only through that class;
+   - its own duration, the RSS it added, and collector counters unchanged during it.
+   It keeps no references afterwards.
+4. `final-gc`: the only collection of the run, with its count and duration, then a reading and the surviving
+   ended-session objects by kind (zero required). If a session survives, its referrer types are recorded.
+
+The walk's results are kept separate from the natural-behaviour readings. No collection is forced during the bursts or
+the idle interval.
+
+**Criteria computed from the records** (D-185; in `summary.json`, `criteria`).
+- **C1:** the private anonymous memory of the server process at each burst's 15 s idle point. The maximum over bursts
+  21-30 may exceed the maximum over bursts 11-20 by at most 64 MiB.
+- **C2, at the same points:**
+  - glibc heap in use: at most +16 MiB;
+  - ended-session objects alive: no growth;
+  - free retained heap and arena count reported as trends;
+  - private anonymous memory reported but never compared with C1;
+  - zero surviving ended-session objects after the collection.
+- **Both:** release after every burst, and peaks below the abort with the headroom to 2 GiB.
+- A window with any missing burst cannot be evaluated, and is never a pass. D-182 criteria 1 to 5 stand as accepted,
+  including the provisional live-heap margin and the unexplained residual.
+- A pass shows bounded behaviour within this workload and duration. It does not show the absence of leaks.
+
+**Resource preflight.** The harness refuses to start unless:
+- it runs in a scope with `memory.max` at most 2 GiB and `memory.swap.max` 0;
+- at least 8 GiB is available on the host;
+- PSI some avg10 is at most 5 %;
+- ports 8094 and 8097 are free.
+During the run, the emergency conditions above apply. Chromium is sandboxed and every process is stopped by pid.
+
+**Validation (no Chromium).**
+- 40 tests pass, run with `-W error::ResourceWarning`: `test_soak` 19, `test_obs_light` 8, `test_cyclewalk` 2,
+  `test_d85` 11.
+- Simulated campaigns with a fake clock and fake bursts:
+  - C2 runs 30 bursts and the final order exactly once;
+  - C1 runs with no diagnostic request, and no control file is written.
+- Negative controls:
+  - the preventive stop latches from a sample (burst 12) and from a burst peak (burst 7): no further burst, no client
+    ended, final readings taken, criteria not evaluable;
+  - an emergency abort at 1800 MiB during burst 5: clients ended in the burst, nothing after it;
+  - an abort after a preventive stop;
+  - the deadline before a burst and during the run;
+  - incomplete cleanup before burst 3;
+  - a containment violation;
+  - `--soak` with each forbidden option, more than 3 bursts without `--soak`, 31 bursts, and a preventive stop not
+    below the abort;
+  - a stray `D85_DIAG` that must not reach C1;
+  - observer ownership and buffer release;
+  - no collection outside the final step;
+  - out-of-order and repeated final steps;
+  - a walk over its budget;
+  - walk then collection: the walk frees nothing, keeps nothing, and leaves the collector state as it was;
+  - the class attribution of synthetic P1, S1 and S2 cycles;
+  - criteria plateau pass and fail.
+- `D85_DIAG=light` was imported in the server's interpreter and answered one control line.
+- **Not exercised:** the real per-burst path after its reorganisation, and the observer with real sessions. Their first
+  real run is C1 (no observer), then C2. An observer failure is logged and never reaches a session, and a final step
+  without an answer marks the campaign incomplete.

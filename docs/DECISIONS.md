@@ -7342,3 +7342,38 @@ high-colour displays; 15 and 32 bpp, 8 bpp palette displays (since D6.2), a 486,
 **Rationale.** D is cheap and decides whether the soak runs on corrected code. The server soak needs no operator and
 bounds the memory question before the physical and human stages. The margins and safeguards were fixed before any
 measurement.
+
+## D-186 · 2026-12-14 · D8.7 stage D closed with no correction; dependencies fixed for the soak
+
+**Decision.**
+1. **Stage D is accepted and closed with no production correction** (`docs/d/D8-VALIDATION.md` §11.8):
+   - the CPython 3.14.4 collector reading (automatic collections are increments; there is no automatic full
+     collection);
+   - the reference cycles P1 (Playwright's per-call stack capture), S1 (network guard and its server, with the log
+     closure) and S2 (the recursive closure of `to_page`).
+2. **Readings kept apart in C and B:** collectible cyclic garbage, reachable retained session state, delayed
+   reclamation, allocator-retained free memory, and operationally unacceptable growth. The absence of reachable
+   session state in one diagnostic session does not establish bounded memory use. P1 also builds up during active
+   sessions.
+3. **Dependencies.** The soak runs on CPython 3.14.4 and Playwright 1.65.3, and each run records the exact versions and
+   build.
+   - Interpreter and Playwright comparisons are deferred if the soak meets its criteria.
+   - If it fails through cyclic-garbage accumulation or related growth, they may be reconsidered before release:
+     whether a later Playwright removes P1 first, one variable at a time, each separately approved.
+   - No installation, upgrade, interpreter replacement or system change is authorized.
+   - S1 and S2 are not changed without evidence of a meaningful benefit.
+4. **C harness preparation is authorized (test-only).** It covers:
+   - 30 bursts with a fixed overall deadline;
+   - a latching preventive stop at 1600 MiB, separate from the emergency abort above 1792 MiB;
+   - final readings at 15, 60 and 300 s;
+   - the light observer;
+   - in C2 only, one cycle walk followed by the single diagnostic collection.
+   C1 carries no diagnostic instrumentation.
+
+**Alternatives.**
+- **Break S1 and S2 now.** Not chosen: P1 reaches the same objects, so nothing would be released earlier.
+- **Compare with CPython 3.14.5 or a later Playwright before the soak.** Not chosen: two variables, and an installation
+  the soak may show to be unnecessary. The current runtime is the one to be validated.
+
+**Rationale.** Validating the runtime actually in use answers the release question directly. A dependency change is
+kept for the case where the soak shows it to be needed.
