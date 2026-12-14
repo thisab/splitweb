@@ -1016,6 +1016,11 @@ evidence only, a combined 486 / Windows 95 / 16 MiB campaign deferred and not a 
 The release documentation distinguishes physically validated, OS-limited physical, forced-scalar, static-check,
 intended-target and untested configurations and claims no verified support for Windows 95 or the 486. The instruction-set
 baseline is not raised.
+**D8.4 P3 933, first display mode (2026-12-14): 1280x1024 at 32 bpp, Windows 98 SE, met** (`docs/d/D8-VALIDATION.md`
+§8.2.2): nine jobs, all RESULT ok with heap and GDI 0 at exit; 32-bit BGRX band detected, rendering and masks correct,
+software stretch correctly not used (GDI), 5 of 5 reference pages with the client's and planner's accounting equal,
+10 of 10 lifecycle cycles. Other display modes of the P3 (15 and 8 bpp, others) wait for the operator; the reduced-RAM
+P233 stage follows the P3 review.
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

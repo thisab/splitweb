@@ -929,6 +929,44 @@ apply except where the operator extends them for this matrix.
 **Prepared.** A local job tool (untracked) builds each job from the same fixtures, evaluates the identity, result
 and eligibility lines, and keeps compact summaries. It has not been run: no hardware has been accessed.
 
+### 8.2.2 P3 results: 1280x1024 at 32 bpp [hw, 2026-12-14]
+
+**Configuration.** Pentium III (family 6, model 8, stepping 6), 523,260 KB physical, Windows 4.10 build 2222 ("A"),
+the operator's mode 1280x1024 at 32 bpp, no palette device. The graphics adapter and driver names were not reported
+by the operator and are not recorded. Client build `dfa536b` (exe sha256 prefix `26ec47faac766814`, the D8.3
+build, unchanged since), on revision `b2e7882` of the repository. Runner 0.2.0 on its own nested root; identity by
+`SYSINFO` and by each job's `info` line (never the P233's 65,020 KiB). One job at a time, nine in all (`SYSINFO` twice:
+the first run's log was not read by the evaluation script, a script defect and not a device result), no P233 job, no display change. The server of
+each network job ran in a LAN port of the 8094-8096 range, the browsing server in a 2 GiB scope, and was stopped by its
+own pid.
+
+| Job | Result | Measurements and observations |
+|---|---|---|
+| `SYSINFO` | identity recorded | CPU, memory, Windows and display as above; timer 1,193,180 Hz |
+| `TC` | ok, 0 errors, 0 skipped, heap and GDI 0 | the real mode is within the scope, indicator hidden; the pretended-mode messages equal the host's; band **32-bit BGRX** detected; probe pixels red, green, blue, white read back as BGRX |
+| `TB` | ok | `dibcheck` and `dibmap` skipped by design (the band is not a 5-6-5 DIB section); no failure |
+| `TR` | ok | 16 compares **screen identical**; heap and GDI 0; imgstat 27 paints, 4 decodes, 0 failed; MMX routines ran in the JPEG decode (96 calls on the 64x48 image) |
+| `TM` | ok | mask self-test 150 cases, 37,800 pixels, 0 wrong; 7 mask verifications over 8 documents, worst level error 0, 0 wrong, 0 changed outside; MASK2 drawable; viewport band blit 8.55 ms |
+| `TE` | ok | **software stretch not used (display depth)**: 0 attempts, 0 workspace, 0 soft draws, `ssdiff` not available; the GDI-forced and automatic modes both draw through GDI: 21.48 and 21.55 ms per full repaint at 640x400; 6 compares identical |
+| `REF` | ok | 5 of 5 reference pages loaded, scrolled and navigated (3,533, 551, 519, 279 and 444 records); 0 failed decodes, 0 refusals, 0 memory failures; **G3 holds: the client's U equals the planner's U on all 5 documents** (23,291, 23,539, 45,482, 101,573, 146,988); negotiated image budget 160,745,472, decode reserve 26,790,912; document wait 2.3-7.0 s each (21.5 s in all, includes the server's Chromium load); full repaint median 13.4 ms (range 11.7-18.4 ms, n = 15) at a 612x366 viewport in 2 bands of 1280x204; program heap peak 1,013,789 B, 0 allocation failures; GDI peak 62; private commit 3.2 MiB; system available physical stable (401,848 to 400,072 KiB) |
+| `LIFE` | ok | 10 stale-`FD_CLOSE` reuse cycles: each queued `FD_CLOSE` of the old socket was ignored although the new socket reused the same handle (10 of 10 reused); 12 `ready` and 4 `idle` state checks as expected; the genuine ends (end, end-later, reset, drop) ended as expected; no spurious peer close; longest input call 2.4 ms, message-loop gap at most 70.6 ms; 446,210 bytes received |
+
+All nine jobs ended with RESULT ok, 0 errors, 0 skipped checks, heap and GDI 0 at exit. The runner returned to idle,
+no server or scope remained, the P233 was not addressed.
+
+**Acceptance verdict (§8.2, for this mode only): met.**
+- Identity recorded, with the adapter, driver and mode list marked as not yet reported.
+- Band layout, colour handling and mask rendering: correct (identical compares, 0 wrong mask pixels, probe pixels).
+- Software-stretch eligibility: not eligible, as expected for a 32-bit band; the GDI fallback renders correctly and
+  no strip workspace is allocated.
+- Reference pages 5 of 5, G3 5 of 5, lifecycle 10 of 10, resources returned.
+- MMX routines ran in a JPEG decode on this CPU; this says nothing about 486 or non-MMX processors.
+
+**Limits.** One adapter and driver (unnamed) at one resolution; the 32-bpp GDI path only; timings are context with
+no target and no comparison with the P233 is claimed (different CPU, display and driver). `TP` does not apply at this
+depth. 15 bpp, 8 bpp and the remaining formats are not run. The strips path was not exercised on this machine,
+because its eligibility rules exclude 32 bpp; the production policy is unchanged.
+
 ### 8.3 Reduced-RAM P233 (M7; outline, detailed after the P3 review)
 
 - **Order.** Physical modules first (32 then 16 MiB) if they can be obtained conveniently and safely: no
