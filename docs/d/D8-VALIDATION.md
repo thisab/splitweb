@@ -2924,3 +2924,69 @@ in first paint busy, 17 % in wall time and 7.5 % in decode, so first-paint diffe
 measurement's variability. The format is **not** classified as "balanced acceptable". The page 14 first-paint gain is the
 stronger signal; the decode, heap, encoded-size and cached-repaint results are stable (ranges 0-4 %) and stand. Repaint
 at 24 bpp is now at parity (D6.2 era: 1.44x).
+
+### 10.5 C3 stage 1, Block B and the consolidated 24 bpp result [hw] (2026-12-14; awaiting operator review)
+
+**Block B: PAL8 with `-m 2` at 24 bpp.** Same machine, mode and client; identity after the stage unchanged (1024x768,
+24 bpp, 65,020 KB). Every job logged the 2 MiB profile (`-m`, drawing-buffer cap 65,536 B) and HELLO PAL8 with the
+stand-in palette, A 19,974,144, `max_images` 256, `max_message` 16,384. 12 jobs, all `RESULT: ok`, CRCs equal, heap and
+GDI 0 at exit; 2 min 14 s. The six page-12 scroll marks satisfy the exception (first decodes of images 2 to 4, no
+eviction). The availability heaps equal D6.2 §11.2's exactly (1,004,767 and 874,506 B).
+
+| Cell | First paint busy, ms: reps (median) | Wall, ms | Decode, ms | Cached repaint, ms: reps (median) | Scroll, ms | Heap after first paint, B |
+|---|---|---|---|---|---|---|
+| page 12 availability | 950, 1044, 996 (996) | 1336 | 210.2 | 207.6, 201.4, 203.7 (203.7) | 45.3 | 1,004,767 |
+| page 12 balanced | 751, 763, 762 (762) | 1089 | 60.7 | 242.1, 240.6, 242.9 (242.1) | 45.4 | 406,128 |
+| page 14 availability | 812, 893, 824 (824) | 1218 | 231.4 | 180.1, 186.2, 178.5 (180.1) | 33.0 | 874,506 |
+| page 14 balanced | 739, 759, 759 (759) | 1024 | 112.2 | 196.8, 202.5, 197.4 (197.4) | 34.1 | 430,223 |
+
+Ratios balanced/availability (medians): page 12 first paint busy 0.765 (complete separation), wall 0.815, decode 0.289,
+**cached repaint 1.189**, scroll 1.001, heap 0.404; page 14 0.921 (complete separation), 0.841, 0.485, 1.096, 1.036,
+0.492. Relative ranges: first paint 2-10 %, decode up to 25 % (one repetition each), repaint, scroll and heap 0-4 %.
+- Image budget (`imgstat`): U 325,204 to 190,805 B and 199,715 to 92,240 B; L 937,360 to 461,860 B and 627,628 to
+  279,560 B; no eviction or refusal. Streams: encoded 323,476 to 189,077 B and 199,651 to 92,176 B, all DEFLATE;
+  decoded totals 3,897,340 to 2,605,804 B and 627,564 to 279,496 B. Quality decisions: the same four reductions as
+  Block A (same crops; factors and SSIM_y as in §10.4).
+- Rendering path: balanced, software strips only (page 12: 28 draws at first paint, 340 after the timed part; page 14:
+  14 and 187; many draws because the 2 MiB profile caps the drawing buffer at 65,536 B, about 21 rows of a 24-bit band),
+  GDI instead 0, workspace ready, 11,264 B. In both blocks the balanced heap includes this workspace (the difference
+  between the program-heap figure and D6.2's decode-time figure is exactly 11,264 B).
+
+**Criteria (§10.3), PAL8 on a 24 bpp display.** 1 met; **2 not met** (page 12 cached repaint 1.189; page 14 1.096,
+scroll 1.001 and 1.036); 3 met (page 12 0.765 with complete separation, page 14 0.921); 4 met; 5 not part of this
+block (no page 01 PAL8 cell in the approved matrix; the Block A control applies to the method). Not classified as
+"balanced acceptable". E5 reduced the PAL8 high-colour penalty (D6.2 §11.2 at 16 bpp, GDI: 2.14x and 1.61x) but did
+not remove it at 24 bpp: availability draws PAL8 1:1 through GDI cheaply, while balanced stretches in many small bands.
+
+**Consolidated 24 bpp verdict.**
+
+| Session (representation, how obtained) | Software path | Repaint ratio p12 / p14 | First paint busy ratio p12 / p14 | Heap ratio | Criteria | Classification |
+|---|---|---|---|---|---|---|
+| RGB555, `auto` (the 24 bpp default, D-160) | yes, 0 GDI fallbacks | 0.964 / 1.014 | 0.878 / 0.655 | 0.40 / 0.51 | 1-4 met, 5 failed | not "balanced acceptable" (timing inconclusive at the measured variability) |
+| PAL8, `-m 2` (small profile on a high-colour display) | yes, 0 GDI fallbacks | 1.189 / 1.096 | 0.765 / 0.921 | 0.40 / 0.49 | 2 failed | not "balanced acceptable" |
+
+Both results support keeping `auto` = availability for RGB555 and PAL8. For RGB555 at 24 bpp the recurring cost that
+motivated D6.2's choice is gone (repaint at parity), and memory and decode fall by half or more; that is
+configuration-specific evidence for post-release policy work, not a basis for a default change, because an RGB555
+session may also come from 15 or 32 bpp displays drawn through GDI, and the first-paint gain is not established beyond
+the variability shown by the identical-content control.
+
+**Measurement limitations.** Three repetitions per cell; first-paint busy and wall times vary by up to 20-30 % between
+repetitions and by 17-19 % between identical streams (Block A control), so first-paint differences below about 20 % are
+not resolved; repaint, scroll, heap and decode are stable to 0-4 %. One P233, one display driver (SiS), Windows 98
+Lite, 64 MiB, 1024x768 with a 1024x700 window (D-167's ratios used 960x640). Two image pages and one control page; the
+page-12 scroll figure includes first decodes under both policies. The PAL8 cells use the 2 MiB profile's drawing-buffer
+cap, which is part of that configuration. Not a 486, Windows 95, 15 or 32 bpp result.
+
+**16 bpp (stage 2) proposal.**
+- Block C (RGB565 control, 12 jobs): necessary. It checks that `auto` = balanced for RGB565 is still justified on the
+  current client (criterion 6).
+- Block D (RGB555 fallback, 12 jobs for pages 12 and 14): necessary. The 16 bpp software path (5-6-5 band with the
+  odd-column workaround) differs from the 24 bpp one, and D-167's 1.23x at 16 bpp sits above the 1.10 limit, so the
+  result cannot be inferred from 24 bpp. Page 01 (6 jobs) is the second identical-content control; it is not needed
+  for a verdict that may be decided by criterion 2, but it shows whether the first-paint variability repeats at 16 bpp.
+- Block E (PAL8 `-m 2`, 12 jobs): necessary. 16 bpp is where D6.2 measured the PAL8 penalty that set `auto` to
+  availability (§11.2), so it is the direct post-E5 test of the original reason.
+- **Minimum sufficient matrix: 36 jobs** (C 12, D 12 without page 01, E 12). **Recommended: the approved 42** (with
+  page 01 in D): stage 1 jobs took about 10 s each, so the difference is about one minute of machine time.
+- One operator intervention: 1024x768 at 16 bpp (5-6-5). Identity and `MEMDIAG` before and after.
