@@ -151,6 +151,7 @@
 #include "pal.h"
 #include "rxloop.h"
 #include "uitext.h"
+#include "mpguard.h"
 
 static int screen_readable(void);
 static void palette_state(void);
@@ -625,9 +626,12 @@ static void *mp_chunks[MP_MAX_CHUNKS];
 static int mp_nchunks;
 static const char *mp_halted;   /* the stop that halted growth, until release */
 static int mp_latency_stops;
-/* "mempress grow N job" (D8.4 R7): the paging baseline is taken once, at the first such command of the process, so the
- * swap and page-out limits are cumulative over the whole job; the first latency stop halts growth; and any stop other
- * than the target releases everything held at once. Without the keyword the behaviour above is unchanged. */
+/* "mempress grow N job" (D8.4 R7): the paging baseline is taken once, at the first such command of the process, and
+ * the swap and page-out limits (mpguard.c) are measured from it over the whole job: at the start of every such
+ * command (before any chunk is allocated) and after every chunk. They are trip-wires on sampled counters, not bounds:
+ * paging by the system between two samples is seen only at the next one. The first latency stop halts growth, and
+ * any stop other than the target releases everything held at once and keeps growth halted for the rest of the job.
+ * Without the keyword the behaviour above is unchanged. */
 static mc_snapshot mp_job0;
 static int mp_job_set, mp_job_aborted;     /* an abort keeps growth halted until the job ends */
 static unsigned long mp_job_max_step_us, mp_job_alloc_us;
@@ -651,6 +655,10 @@ static void mempress_release_n(int count)
 void test_release(void)
 {
     mempress_release_n(mp_nchunks);
+    mp_job_set = mp_job_aborted = 0;
+    mp_job_max_step_us = mp_job_alloc_us = 0;
+    mp_halted = 0;
+    mp_latency_stops = 0;
     shadow_free();
     line_at = 0;            /* it points into the workspace */
     waiting = 0;
@@ -2544,8 +2552,15 @@ static void mempress_cmd(char *p)
         if (job && !mp_job_set) {
             mp_job0 = sn0;
             mp_job_set = 1;
+            if (!mp_job0.paging_reliable)
+                log_line("mempress job: the paging counters are not reliable; the job-wide swap and page-out limits are inactive");
+        } else if (job) {
+            /* growth that happened since the baseline, between commands: seen before another chunk is allocated */
+            int w = mpg_exceeded(&mp_job0, &sn0);
+            if (w != MPG_NONE)
+                stop = w == MPG_SWAP ? "job_swap_growth_at_start" : "job_page_outs_at_start";
         }
-        while (mp_nchunks < target) {
+        while (lstrcmpA(stop, "target_reached") == 0 && mp_nchunks < target) {
             LONGLONG ts = clock_now();
             unsigned long us;
             sw_u8 *blk;
@@ -2574,15 +2589,10 @@ static void mempress_cmd(char *p)
                 stop = "step_latency_250ms";
                 break;
             }
-            if (job && mp_job0.paging_reliable && sn.paging_reliable) {
-                if (sn.swap_in_use > mp_job0.swap_in_use
-                    && sn.swap_in_use - mp_job0.swap_in_use > MC_SWAP_GROWTH_THRESH) {
-                    stop = "job_swap_growth";
-                    break;
-                }
-                if ((sw_u32)(sn.page_outs - mp_job0.page_outs) > MC_PAGEOUT_GROWTH_THRESH
-                    && (sw_u32)(sn.page_outs - mp_job0.page_outs) < 0x10000000UL) {
-                    stop = "job_page_outs";
+            if (job) {
+                int w = mpg_exceeded(&mp_job0, &sn);
+                if (w != MPG_NONE) {
+                    stop = w == MPG_SWAP ? "job_swap_growth" : "job_page_outs";
                     break;
                 }
             }
@@ -2615,9 +2625,9 @@ static void mempress_cmd(char *p)
                  (unsigned long)sn.page_outs, (unsigned long)mc_effective_avail(&sn, 0, 0));
         if (job) {
             log_line("mempress job: since the first grow swap %ld B, page-outs %lu, allocation steps max %lu us, total %lu us",
-                     (long)((long)sn.swap_in_use - (long)mp_job0.swap_in_use),
+                     mpg_swap_delta(&mp_job0, &sn),
                      (unsigned long)(sw_u32)(sn.page_outs - mp_job0.page_outs), mp_job_max_step_us, mp_job_alloc_us);
-            if (mp_halted && mp_nchunks > 0) {
+            if (mp_halted) {
                 int had = mp_nchunks;
                 mp_job_aborted = 1;     /* growth stays halted for the rest of the job, also after a release */
                 mempress_release_n(mp_nchunks);

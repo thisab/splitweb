@@ -56,7 +56,7 @@ SW_REPLAY_PORT ?= 8096
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_pal8_inverse sw_inflate \
           sw_jpeg sw_jmem sw_store sw_jsimd sw_cpu
 APPSRC  = main doc view draw test perf net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
-          imgmem caps prepass memctrl memadv rxloop netid sstretch
+          imgmem caps prepass memctrl memadv mpguard rxloop netid sstretch
 HOSTCC ?= cc
 # the palette host tests run with the sanitizers where the host compiler has them
 SANFL  ?= -g -fsanitize=address,undefined
@@ -70,7 +70,7 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 all: $(B)/SPLITWEB.EXE
 
 $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/uitext.h src/pal.h src/palcore.h \
-                   src/imgmem.h src/caps.h src/prepass.h src/memctrl.h src/memadv.h src/rxloop.h src/netid.h src/sstretch.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
+                   src/imgmem.h src/caps.h src/prepass.h src/memctrl.h src/memadv.h src/mpguard.h src/rxloop.h src/netid.h src/sstretch.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
                    $(LIBDIR)/include/splitweb.h $(LIBDIR)/src/sw_codec.h $(LIBDIR)/src/sw_pal8_inverse.h $(CODEC_INPUTS) Makefile
 	mkdir -p $(B)/obj
 	for f in $(CODECSRC); do \
@@ -191,6 +191,9 @@ hosttest: $(B)/host/tp.a
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include \
 	    -o $(B)/test_sstretch src/sstretch.c tests/test_sstretch.c
 	$(B)/test_sstretch
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include \
+	    -o $(B)/test_mpguard src/mpguard.c tests/test_mpguard.c
+	$(B)/test_mpguard
 
 # The Windows 9x memory diagnostic (diag/memdiag.c, docs/d/D5-WIN9X-MEMORY.md): independent of
 # the client and the library; Windows 95 imports and the 486/387 baseline are checked.
