@@ -10,7 +10,7 @@ validation (D-172, §6); final checks become D8.8. D8.4 accepted and closed (202
 8, 16 and 32 bpp (§8.2.5); the P233 with 32 MiB physical at 800x600, 8, 16 and 24 bpp (§8.3.12); 16 MiB, Windows 95, 486 and
 non-MMX are physically unvalidated.**
 Baseline `55717c1` (D7 accepted and closed); decisions through D-181.
-D8.4 is closed (§8.5); D8.5 is in progress on the host (plan §9): functional isolation accepted (§9.1, §9.3); Chromium containment explained and verified in the test environment, contained four-session run (§9.6, §9.7); residual memory characterized, margin not met (§9.8); verdict proposed (§9.9). Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+D8.4 is closed (§8.5); D8.5 is in progress on the host (plan §9): functional isolation accepted (§9.1, §9.3); Chromium containment explained and verified in the test environment, contained four-session run (§9.6, §9.7); containment accepted; repeated bursts in one server: functional results identical, residual +191, +185 and -20 MiB per burst, not stabilized after one burst, D8.5 open (§9.8 to §9.10). Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -2088,7 +2088,7 @@ production change is made here.
   contained re-measurement of four sessions, which also records the residual margin from that measurement. Long
   sessions stay D8.7's.
 
-### 9.6 Containment: mechanism, environment adjustment, verification (2026-12-14)
+### 9.6 Containment: mechanism, environment adjustment, verification (2026-12-14; accepted)
 
 **Mechanism [host, observed].**
 - Requester:
@@ -2166,7 +2166,7 @@ production change is made here.
   - the refusal was genuine, with no Chromium started for the refused client.
   - Two more diagnostic runs of the same pair: 0 violations, 0 problems.
 
-### 9.7 Contained four-session run and corrected resource figures (2026-12-14)
+### 9.7 Contained four-session run and corrected resource figures (2026-12-14; accepted)
 
 **Contained four-session run (A, B, C, D, `--probe-refusal --max-sessions 4`; authoritative, no diagnostics).**
 - Containment: 0 violations over 62 owned processes (51 Chromium), no unit started, `cgroup.procs` complete at every
@@ -2267,7 +2267,7 @@ Proposed minimum design (not run):
 - A fourth, diagnostic, burst may follow to split the final figure.
 - About 3 minutes, test code only (a `--bursts` option).
 
-### 9.9 Deployment implications and proposed D8.5 verdict (2026-12-14; for the operator)
+### 9.9 Deployment implications and proposed D8.5 verdict (2026-12-14; containment accepted, residual continued in §9.10)
 
 **Deployment.**
 - When a user session bus is reachable through `DBUS_SESSION_BUS_ADDRESS`, Playwright's Chromium (build 1255) moves
@@ -2296,3 +2296,101 @@ Proposed minimum design (not run):
 
   In both cases the deployment note stays, and a supported production containment configuration remains future
   work.
+
+### 9.10 Repeated bursts in one server (2026-12-14; awaiting operator review)
+
+**Setup (authorized; authoritative, no diagnostics).**
+- One server process, contained (`--session-bus remove`), in the 2 GiB scope with the 1.75 GiB abort and the other
+  safeguards. The 60 s page deadline is unchanged.
+- Three bursts of A, B, C and D at once (`d85run.py --bursts 3 --reference <isolated A, B, C, D run>`), with identical
+  fixtures and scripts and no refusal probe.
+- Before each burst the harness checks that every session's Chromium has ended and that no owned process other than
+  the server is alive.
+- Recorded:
+  - the server's memory before each burst, right after release, and after 15 s idle (also at 30 and 60 s after the
+    last burst), with `/proc/<pid>/smaps_rollup` read-only;
+  - each burst's own aggregate peak, through a descriptor-local reset of the scope's `memory.peak`;
+  - the server's peak.
+- No forced collection, `malloc_trim`, allocator setting, restart or production change.
+
+**Functional and containment results.**
+- All three bursts match the isolated reference: A 0 of 1540, B 0 of 482, C 0 of 1540, D 0 of 482 fields.
+- Every stream had 0 problems and every client exited with 0.
+- Each burst's 4 sessions were new (ids 1 to 4, 5 to 8, 9 to 12). All four were busy at once for 9.3, 5.6 and 6.2 s.
+- Containment: 0 violations over 176 owned processes and no Chromium unit started.
+- Cleanup was complete before each burst and at the end.
+- Longest document: 19.0 s in burst 1. Bursts 2 and 3 were faster (14.6 s at most) because the test page server had
+  already generated the gallery, so that generation no longer competed for CPU.
+- No safeguard fired and there were no `memory.events`. PSI was 0, and host available memory was at least 7.2 GiB.
+
+**Memory.**
+
+| | server RSS | private dirty (anonymous) | shared clean | change from the previous point |
+|---|---|---|---|---|
+| start (idle) | 53 MiB | 32 MiB | 14 MiB | |
+| after burst 1 (release; 15 s later the same) | 244 MiB | 221 MiB | 19 MiB | +191 MiB |
+| after burst 2 (release; 15 s later the same) | 429 MiB | 406 MiB | 19 MiB | +185 MiB |
+| after burst 3 (release; 15, 30, 60 s later the same) | 409 MiB | 386 MiB | 19 MiB | -20 MiB |
+
+| burst | server RSS before | server peak | burst aggregate peak (scope `memory.peak`) |
+|---|---|---|---|
+| 1 | 53 MiB | 285 MiB | 1474 MiB |
+| 2 | 244 MiB | 452 MiB | 1539 MiB |
+| 3 | 429 MiB | 505 MiB | **1731 MiB** |
+
+- The test harness and its page server held 361 to 364 MiB throughout.
+- The residual is private anonymous memory of the server process. Shared mappings and file pages hardly change.
+- Idle time changes nothing within 60 s.
+
+**Interpretation.**
+- Not a bounded mark reached after one burst. The second burst added as much as the first (+185 MiB). §9.1 found the
+  residual flat across sequential single sessions; that does not carry over to concurrent bursts.
+- Not shown to be cumulative either. The third burst added nothing (-20 MiB) although the server's peak reached
+  505 MiB, so memory left by earlier sessions was reused or freed during it.
+- Consistent with, but not shown here:
+  - session objects that survive as cyclic garbage until an automatic full collection, which can span bursts (§9.8:
+    about 36 MiB for two sessions);
+  - glibc retaining freed heap in its per-thread arenas.
+  - Without a heap breakdown in this authoritative run, neither share is measured, and the 409 to 429 MiB is **not**
+    classified as allocator retention.
+- Three bursts cannot show the absence of a slow leak; long sessions stay in D8.7.
+
+**Resource consequence.**
+- Under repeated four-session turnover, the server's peak grows with its residual, and the third burst's aggregate
+  peak came within 61 MiB of the 1.75 GiB abort.
+- The 2 GiB ceiling holds the workload as measured, but without margin for further turnover in this test
+  configuration. About 360 MiB of it is the test page server's own memory.
+- The original 100 MiB residual margin is not met. Server RSS stays 356 to 376 MiB above its start after bursts 2
+  and 3.
+
+**Minimum further diagnostic (proposed, not run).** One diagnostic three-burst run, identical to the above except:
+- The gallery is served from files generated once before the run (identical bytes, checked by hash) instead of being
+  generated by the harness during burst 1. This removes about 300 MiB of harness memory from the scope and keeps the
+  run clear of the abort. Server, fixtures and scripts are unchanged.
+- The observer (`obs_browse.py`, `--diag`) logs:
+  - every automatic garbage collection (generation, objects collected; through `gc.callbacks`, observation only);
+  - at each recording point: live session objects (weak set), glibc heap in use, free but retained, arenas, and Python
+    blocks.
+- One diagnostic collection only after the final 60 s observation, so the bursts run as in the authoritative case.
+
+This would split the residual at each point into live heap, sessions awaiting collection, and retained free heap, and
+show whether a full collection ran during burst 3.
+
+**Proposed residual-memory criterion (for the operator, not applied).**
+- A fixed RSS margin does not fit a Python server whose allocator keeps freed memory, so the criterion would be
+  replaced by:
+  - (1) no reachable session state: after a diagnostic full collection at idle, no session object is alive and the
+    glibc heap in use is within 20 MiB of its value at start;
+  - (2) the rest of the residual is accounted for as retained free heap or collectable garbage;
+  - (3) no new high over consecutive identical bursts after the second: the residual after burst k is no higher than
+    the highest before it.
+- (1) and (2) come from the mechanism found in §9.8, not from these numbers. (3) is shaped like the observed sequence,
+  so it should be confirmed by the diagnostic run and by D8.7's long sessions before it counts as evidence.
+- Server sizing for deployment would use measured peaks (here up to 505 MiB for the server process after three
+  four-session bursts) rather than a residual margin.
+
+**Recommendation.**
+- Keep D8.5 open; run the one diagnostic three-burst run above.
+- Close D8.5 if it shows no reachable session state and accounts for the residual, adopting the criterion above.
+  Otherwise propose the specific cause-finding step it points to.
+- Alternatively, the operator may close D8.5 with the residual documented as unresolved and carried into D8.7.

@@ -1050,8 +1050,9 @@ Windows 95, the 486 and non-MMX CPUs are static-check or intended targets only, 
 policy changed. D8.5 (server concurrency and resources) is in progress on the host: isolation equivalent to single-session
 runs at 2, 3 and 4 sessions and the fifth session refused (accepted). Chromium's move into its own systemd unit was
 explained and prevented in the test environment; a contained four-session run peaked at 1401 MiB inside the 2 GiB
-ceiling. The server's residual memory after release is above the proposed margin (verdict pending,
-`docs/d/D8-VALIDATION.md` §9.6 to §9.9; deployment note `docs/RUNNING.md` §5.8).
+ceiling (accepted). Over three repeated four-session bursts in one server the results stayed identical, but the server's
+residual memory rose by 191 and 185 MiB and then fell by 20 MiB; D8.5 stays open for one diagnostic run
+(`docs/d/D8-VALIDATION.md` §9.6 to §9.10; deployment note `docs/RUNNING.md` §5.8).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as
