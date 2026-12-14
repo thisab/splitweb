@@ -7224,3 +7224,48 @@ residual but not its long-term bound, so the bound is tested where long runs bel
 **Limits.** Host only (8 cores, 18 GiB); generated gallery fixture, not photographs; three bursts; sampling-based
 containment detection.
 
+
+## D-183 · 2026-12-14 · D8.6 C6 closed with a keep verdict; C3 matrix approved for staged execution with criteria fixed before measuring
+
+**Decision.**
+1. **C6 is accepted and closed: keep** (`docs/d/D8-VALIDATION.md` §10.1). The current cache policy, planner and
+   empty-client fit prediction of the resize stage stay as they are. The evidence:
+   - the 18 historical H runs reproduce exactly on the current code;
+   - no placeholder of any kind in 36,000 documents at the physically validated memory profiles (32 MiB at 800x600 at
+     8, 16 and 24 bpp; 64 MiB at its capped and lowest typical logged budgets), with correct fit predictions;
+   - no measured benefit from a change at any supported profile.
+2. **Fit-prediction errors and planner lifecycle decisions are distinct.** The 12 historical extra placeholders are a
+   planner lifecycle outcome (a reused image's decoded cost counts from `BEGIN_DOCUMENT`, before the previous document's
+   images may be freed), not a fit-prediction action; the prediction's false positives are recorded as such.
+3. **Re-registration of a reuse that does not fit** (free before `BEGIN_DOCUMENT`, register again after) stays a
+   post-release idea for small-memory profiles. It is not implemented.
+4. **C3 is approved for staged execution** on the P233 (target pc1 only) with its original 64 MiB, at 1024x768, 24 bpp
+   first, then 16 bpp after a separate review; three repetitions per cell; the D6.2 replay streams (content identical to
+   D6.2's) and the D6.2 §10 method. The criteria and their interpretation are fixed in §10.3 before any measurement and
+   are not changed after results are seen.
+5. **Representation is not display depth.** Cells are defined by the negotiated representation under D-160 (RGB555 at
+   24 bpp by default; RGB565 control, RGB555 fallback and forced PAL8 at 16 bpp; forced PAL8 at 24 bpp), and the
+   rendering path actually used is verified per job. A result for a representation on one display does not establish
+   the result for every session that negotiates it: RGB555 also arrives from 15 and 32 bpp displays, which draw through
+   GDI, and PAL8 from 8 bpp displays and the small profile.
+6. **No policy change in D8.6.** If balanced helps only under rendering conditions the server cannot tell apart, this is
+   recorded as evidence for post-release policy work. Renderer-capability negotiation, new session metadata, protocol
+   changes, adaptive quality profiles and hardware calibration are out of scope. A keep verdict for C3 is acceptable
+   even if individual configurations benefit from balanced.
+
+**Alternatives.**
+- **A cache-aware fit prediction.** Not chosen: no benefit at supported profiles, and where the extra placeholders
+  occur it would lower resolution to solve a room problem that a full-resolution registration solves.
+- **The planner re-registration now.** Not chosen: it touches the release rules for a case absent from every supported
+  profile.
+- **Running C3 at 800x600 with the current 32 MiB module.** Not chosen: the pages would need new preparation and lose
+  comparability with D6.2 and D-167; the operator visit for the module change allows 1024x768 at no extra cost.
+- **The full 16 bpp matrix without review.** Not chosen: the 24 bpp results may show that a smaller campaign suffices.
+
+**Rationale.** C6 asked whether placeholders occur at supported profiles that an isolated visit does not produce; they
+do not. C3 asks whether E5 changed the balanced-versus-availability trade; criteria stated in advance keep the answer
+independent of the results, and the representation rules keep a favourable result on one display from being
+generalized to displays the server cannot distinguish.
+
+**Limits.** C6: one synthetic workload whose photographs cannot be reduced; model, not hardware. C3: one P233, one
+display driver, two images pages and a control page; not a 486, Windows 95, 15 or 32 bpp result.

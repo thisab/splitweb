@@ -11,8 +11,8 @@ validation (D-172, §6); final checks become D8.8. D8.4 accepted and closed (202
 non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182, §9.12): server isolation with four
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
 server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-182.
-D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is open: the C6 host re-evaluation is complete with a keep proposal (§10.1), and the C3 matrix is proposed with no physical job submitted (§10.2). Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+Baseline `55717c1` (D7 accepted and closed); decisions through D-183.
+D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is open: C6 is accepted and closed with a keep verdict (§10.1, D-183); the C3 matrix is approved for staged execution, 24 bpp first (§10.2, §10.3), no physical job submitted yet. Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -2652,7 +2652,7 @@ no default changes without approval").**
 **Out of scope.** Adaptive quality profiles and automatic hardware calibration (post-release); a repeat of D8.5; any
 default change without a measured keep/change record and operator approval.
 
-### 10.1 C6 re-evaluation [host, model] (2026-12-14; proposed, awaiting operator review)
+### 10.1 C6 re-evaluation [host, model] (2026-12-14; accepted and closed: keep, D-183)
 
 **Method.** Host only, no Chromium, no policy change. The frozen D8.1 H workload (§4.5) and its scripts, unmodified
 (hashes equal to the frozen copies), on the current code: planner, encoder, the planner test's model and the design
@@ -2724,7 +2724,7 @@ P233; `max_images` 1,024):
   photographs). The model raised no invariant failure (U <= A - max(R, D), image count, release rules) in 59 sessions.
 - Cost: the 59-session matrix took 15 min, peak RSS 177 MiB, in the 2 GiB scope; one process at a time.
 
-**Proposed verdict: keep.** The cache-aware fit prediction (C6) is not needed for release: no placeholder of any kind
+**Verdict: keep** (proposed; accepted by the operator 2026-12-14, D-183). The cache-aware fit prediction (C6) is not needed for release: no placeholder of any kind
 occurs at the supported profiles, the empty-client prediction is correct in all 36,000 documents there, and the extra
 placeholders appear only below half of the smallest budget logged at 32 MiB. Where they do occur, a cache-aware
 prediction is the wrong instrument: these photographs cannot be reduced, and when they can, it would trade resolution
@@ -2736,7 +2736,7 @@ Limits: one synthetic workload (its photographs are not reducible, and its large
 client area, which makes it conservative for the planner); the D8.4 reference pages used at most 157 KB of U per
 document at 32 MiB.
 
-### 10.2 C3 experimental matrix (2026-12-14; proposed, no physical job submitted)
+### 10.2 C3 experimental matrix (2026-12-14; approved for staged execution, D-183; criteria and procedure in §10.3)
 
 **Recovered inputs.**
 - D6.2 §4.1: `auto` is `balanced` for RGB565 only, because a stretched draw on the RGB555 fallback (§11.1) and of PAL8 on
@@ -2822,3 +2822,53 @@ The agent changes no display setting.
 blocks and 40 min for the 16 bpp blocks, plus identity checks and the mode change. Host: the replay and page servers
 only (no Chromium), well under 200 MiB, in the 2 GiB scope, stopped by pid; client run directory on the P233's local
 disk, no screenshots or dumps. One job at a time; stop at the first unexpected failure.
+
+### 10.3 C3 criteria, interpretation and procedure (fixed 2026-12-14, before any measurement; D-183)
+
+**Changes from §10.2 on approval.** Three repetitions for every cell, page 01 included, and page 01 run with both of its
+streams (identical content) so that criterion 5 can be evaluated: blocks A and D have 18 jobs each, blocks B, C and E
+12. Stage 1 (24 bpp, blocks A and B): 30 jobs. Stage 2 (16 bpp, blocks C, D and E; after review, possibly reduced): 42
+jobs. Identity (`SYSINFO`) and `MEMDIAG` before and after each stage.
+
+**Measurements per job** (the D6.2 §10 script, unchanged in its timed part; window 1024x700):
+- first paint: `perf <cell>-first` busy ms (the D6.2 §10 figure), wall ms beside it; decode time and decodes from the
+  per-image decode lines;
+- cached repaint: the mean of the job's 12 full repaints; scroll: the mean of its 10 scrolls of 40 rows;
+- heap after first paint: `program heap requested live` (the D6.2 figure); image-budget use: the library charge
+  (encoded and RAW blocks, decoded copies) after first paint and `imgstat` (A, R, U, L, evictions) after the timed part;
+- rendering path: `stretch report` after the first paint and after the timed part (software draws, pixels, strips,
+  workspace state and bytes, GDI instead without workspace or by geometry), and the software stretch workspace in `mem`;
+- validity: `RESULT: ok`, decoded-pixel CRCs equal to the host decoder, heap and GDI 0 at exit, identity (64 MiB,
+  Windows 4.10.2222, display mode) and the session representation line in every job;
+- per stream, from the host: images, reductions with factor and SSIM_y, encoded and decoded bytes, codec per image.
+
+**Aggregation.** Each repetition is recorded. Per cell: median, minimum, maximum and relative range ((max - min) /
+median). Per page and metric: ratio of the balanced median to the availability median. No repetition is excluded or
+replaced except for a documented experimental reason (identity or representation mismatch, invalid CRC, a job that did
+not complete, a timed block marked contaminated by the runner: re-decode during repaint or placeholders drawn); such a
+case stops the campaign and is reported before anything is repeated. More repetitions only with operator approval, and
+then for every cell of the comparison concerned.
+
+**Criteria for a change proposal** (per session format; all on both pages 12 and 14):
+1. validity as above in every job; for balanced cells of RGB555 and PAL8 on a 16 or 24 bpp display, software draws
+   above zero and GDI instead 0 (without workspace and by geometry), with the workspace ready; for RGB565, no software
+   draw and no workspace (the native GDI path, D-167);
+2. cached repaint and scroll: ratio at most 1.10;
+3. first paint, **meaningful improvement**: on at least one of the two pages, the ratio is at most 0.90 **and** every
+   balanced repetition is below every availability repetition (with three against three, complete separation has a
+   probability of 1 in 20 when there is no difference); on the other page the ratio is at most 1.05;
+4. heap after first paint: ratio at most 1.00; decoded bytes (host, deterministic) not higher;
+5. page 01 (identical content): every ratio between 0.95 and 1.05;
+6. RGB565 control: balanced meets 2 to 4; if not, it is reported as a finding against the current default.
+
+A criterion is decided on the stated quantities. Where a cell's relative range exceeds 15 %, the outcome is reported
+with that variability beside it and is not reinterpreted. Decode time, wall time, scroll and image-budget figures are
+reported for interpretation. A format that meets 1 to 5 is recorded as "balanced acceptable on this display and path";
+it supports a proposal only for the sessions the server can identify as that case, which today excludes RGB555 (also 15
+and 32 bpp displays through GDI) and PAL8 (also 8 bpp displays and the small profile), so such a result is recorded as
+evidence for post-release policy work (D-183).
+
+**Procedure.** pc1 only, named in every call; status (alive, idle, target pc1) before every job; one job at a time; the
+replay and page servers on the host in a 2 GiB scope, stopped by pid; no Chromium; no memory pressure; stop at the first
+failure. Stage 1 starts only after the operator confirms the 64 MiB module, the Windows boot, the runner and the display
+at 1024x768, 24 bpp, and `SYSINFO` confirms the CPU (family 5 model 4), 65,020 KiB physical and the mode.
