@@ -23,12 +23,13 @@ Unlike remote-framebuffer approaches (VNC, RDP, Browservice), Splitweb sends a
 >   the current version and carries no compatibility guarantee. All components in the tree
 >   implement 0.4 only: the protocol document, vectors, reference client, libsplitweb, the
 >   Win32 client (since C2f) and the browsing and synthetic servers (since C2g, step g3).
-> - Validation limits: only one machine has physically tested 0.4 (Pentium MMX 233 with
->   Windows 98). Those runs used the synthetic server and local test pages on the browsing
->   server (D1–D4); browsing real websites with 0.4 is host-tested only. PAL8 on-screen
->   fidelity was not independently verified. Windows 95 and 486-class hardware are not
->   physically validated. The manual-net 0.3-B package is incompatible with the current
->   servers.
+> - Validation limits: protocol 0.4 has run physically on two Windows 98 machines (Pentium MMX 233,
+>   Pentium III 933), with scripted navigation of the five reference websites through the
+>   browsing server (`docs/d/D8-VALIDATION.md`); free manual browsing awaits the operator's
+>   acceptance (D8.7). On-screen pixels were read back only at 24 bpp (Pentium MMX 233) and
+>   32 bpp (Pentium III); at 8 and 16 bpp the checks compare the client's own shadow copy.
+>   Windows 95, 486-class hardware and 16 MiB of RAM are not physically validated. The
+>   manual-net 0.3-B package is incompatible with the current servers.
 > - Connections are not encrypted or authenticated (see "Deployment and security").
 > - No binary release exists. The public release waits for checkpoint E (protocol 0.4);
 >   see [`docs/RELEASING.md`](docs/RELEASING.md).
@@ -163,7 +164,7 @@ RAW, DEFLATE or JPEG per image (policy in `docs/IMAGES.md` §11).
 
 ## 1. Implemented and physically validated
 
-**Browsing** (server `server/browse.py` with the Win32 client, validated with protocol 0.3; the current 0.4 pair is host-tested only for real websites):
+**Browsing** (server `server/browse.py` with the Win32 client, validated with protocol 0.3; the current 0.4 pair by scripted navigation of the five reference websites on the Pentium MMX 233 and the Pentium III 933, D8; free manual browsing acceptance pending, D8.7):
 - Typed addresses, with or without `https://`; redirects are followed and the effective
   address is shown.
 - Clickable links, with a hand cursor and the destination in the status strip.
@@ -200,18 +201,20 @@ DEFLATE and JPEG decoding to PAL8 on an 8-bit palette display (§17), where the 
 screen were **not verified** (no screen read-back on that display); and the controlled decoder
 benchmark, 192 cases with all outputs identical to the host reference
 ([`docs/d/D-DECODER-BENCHMARK.md`](docs/d/D-DECODER-BENCHMARK.md)). In one client run a large JPEG
-to PAL8 took about 1.3 s, during which painting waits. Responsiveness measurements belong to checkpoint D. The Pentium III has not run
-protocol 0.4.
+to PAL8 took about 1.3 s, during which painting waits. Responsiveness measurements belong to checkpoint D. Later validation (D8, `docs/d/D8-VALIDATION.md`) added
+long sessions, accounting and reference websites on the Pentium MMX 233, the Pentium III 933 with protocol 0.4, and the
+Pentium MMX 233 with 32 MiB of physical RAM.
 
 | Machine | Operating system | Role |
 |---|---|---|
-| Pentium MMX 233, 64 MB | Windows 98 (a reduced "Lite" build) | primary performance reference; 24 and 16 bits and 256 colours |
+| Pentium MMX 233, 64 MB (also run with 32 MB) | Windows 98 (a reduced "Lite" build) | primary performance reference; 24 and 16 bits and 256 colours |
 | Pentium III 933 MHz, 512 MB | Windows 98 SE | functional reference; client milestones and manual browsing acceptance |
 
 - A Windows 98 run does **not** establish Windows 95, Windows ME, 486DX-class CPU,
   16-bit-runtime or low-memory compatibility. None of these has been tested, except that the Pentium MMX 233 has run the
-  validation workloads with 32 MiB of physical RAM (images at a reduced budget; see `docs/d/D8-VALIDATION.md` §8.3.1);
-  16 MiB has not been tried.
+  validation workloads with 32 MiB of physical RAM at 800x600 and 8, 16 and 24 bpp (full browsing with a reduced image
+  budget; `docs/d/D8-VALIDATION.md` §8.3.12). 16 MiB is physically unvalidated: deferred, not failed and not declared
+  unsupported (D-181).
 - For those targets, compatibility is checked statically: imports are on the Windows 95
   API list and instructions are within the 486 and 387 sets (`make check` in
   `client-win32`). That is not a test on the real system.
@@ -220,7 +223,10 @@ protocol 0.4.
   *OS-limited physical* (the OS limits usable RAM; installed RAM stated), *forced-scalar* (the scalar decoder forced on a
   CPU that has MMX; not a non-MMX processor), *static compatibility check*, *intended compatibility target* and
   *untested*. Windows 95 and the 486DX with x87 are intended targets with static checks only: no functional or
-  performance validation exists, and none is claimed (D-177).
+  performance validation exists, and none is claimed (D-177). In short, three levels (D-181): *physically demonstrated*
+  (the machines and modes listed here), *static verification* (Windows 95 imports, the 486/387 instruction set, the
+  forced-scalar decoder) and *architectural compatibility* (Windows 95 and ME, 486 and non-MMX CPUs, 16 MiB: intended,
+  not run). The missing physical validation of these targets is documented and is not a release blocker.
 
 ### Display requirements
 
@@ -232,9 +238,13 @@ correctly (D-168; classes as refined by D-169).
 | Class | Configurations |
 |---|---|
 | Intended | a functional driver with at least 256 colours (8, 15, 16, 24 or 32 bpp) and the GDI operations above, at 640x480 or more (the minimum supported resolution will be set by D8 usability and rendering validation, not assumed) |
-| Physically validated | 1024x768 at 8 bpp (256-colour palette), 16 bpp (5-6-5) and 24 bpp, Pentium MMX 233 with Windows 98 Lite and its driver; 800x600 and 640x480 at 8 and 16 bpp on the same machine (automated checks; manual visual acceptance pending, D-176); 1280x1024 at 32 bpp (GDI path), 16 bpp (5-6-5, software stretch eligible) and 8 bpp (256-colour palette), Pentium III 933 with Windows 98 SE and its driver (one adapter; no 15 bpp mode offered) |
-| Untested | the rest of the intended scope: 15 and 24 bpp on the P3 (its driver offers neither), 15 bpp anywhere, other drivers and 32-bpp adapters (validation continuing, D8.4); other drivers and graphics cards; resolutions other than 1024x768, down to 640x480; Windows 95 and ME; 486-class processors |
+| Physically validated | 1024x768 at 8 bpp (256-colour palette), 16 bpp (5-6-5) and 24 bpp, Pentium MMX 233 with Windows 98 Lite and its driver; 800x600 and 640x480 at 8 and 16 bpp on the same machine (automated checks; manual visual acceptance pending, D-176); 800x600 at 8, 16 and 24 bpp on the same machine with 32 MiB of physical RAM (D-181); 1280x1024 at 32 bpp (GDI path), 16 bpp (5-6-5, software stretch eligible) and 8 bpp (256-colour palette), Pentium III 933 with Windows 98 SE and its driver (one adapter; no 15 bpp mode offered) |
+| Untested | the rest of the intended scope: 15 and 24 bpp on the P3 (its driver offers neither), 15 bpp anywhere; other drivers, graphics cards and 32-bpp adapters; resolutions other than those listed above, down to 640x480; Windows 95 and ME; 486-class processors |
 | Unsupported | the generic Windows Standard VGA driver in 16-colour mode, and any display with fewer than 256 colours; resolutions below 640x480 |
+
+In the automated checks, displayed pixels were read back from the screen only at 24 bpp (Pentium MMX 233) and 32 bpp
+(Pentium III 933); at 8 and 16 bpp the drivers do not allow it, and the checks compare the client's shadow copy of the
+window, which is not a reading of the screen.
 
 Unsupported configurations are outside the testing and compatibility scope. The client detects a display with fewer
 than 256 colours or smaller than 640x480 at start-up and warns about it, saying what to change in Control Panel,

@@ -203,15 +203,17 @@ logged at session start.
 
 ### 4.7 Worked budgets
 
-**[M] V is measured only for 64 MiB** (21 768 KiB available; Pentium MMX 233, Windows 98,
-checkpoint B). The other V values are assumptions, to be replaced by measurements. All values
-are in MiB.
+**[M] V is measured for 64 MiB** (21 768 KiB available; Pentium MMX 233, Windows 98,
+checkpoint B) **and for 32 MiB** (D8.4, the same machine with 32 MiB physical: V as the cache-aware
+V_eff of Strategy E, D-153, at each session start; the raw available memory was only 0.2 to 1.5 MiB,
+so the raw rule would give A = 0). The other V values are assumptions, to be replaced by
+measurements; 16 MiB is physically unvalidated (D-181). All values are in MiB.
 
 | RAM | P (OS) | 0.30 P | V | profile, O | H | V − O − W − H | **A** | R | L2 max | max_decoded | codecs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 8 | 7.6 | 2.28 | 1.5 (assumed) | 2, 0.74 | 2 | −1.6 (−1.29 without JPEG) | **0** | 0 | 0 | 0 | none: images are placeholders, "Insufficient memory for images" |
 | 16 | 15.6 | 4.68 | 6 (assumed) | 4, 1.59 | 2 | 2.04 | **2.04** | 0.34 | 1.70 | 1.91 | DEFLATE, JPEG |
-| 32 | 31.6 | 9.48 | 14 (assumed) | 8, 3.46 | 2 | 8.17 | **8.17** | 1.36 | 6.81 | 7.66 | DEFLATE, JPEG |
+| 32 | 31.5 | 9.45 | 11.8–15.1 (measured V_eff) | 8, 3.46 | 2 | 5.9–9.2 | **5.9–9.2** | 0.99–1.54 | 4.96–7.69 | 5.58–8.65 | DEFLATE, JPEG |
 | 64 | 63.5 | 19.05 | 21.26 (measured) | 8, 3.46 | 3.97 | 13.45 | **13.45** | 2.24 | 11.21 | 12.61 | DEFLATE, JPEG |
 | 128 | 127.5 | 38.25 | 75 (assumed) | 8, 3.46 | 7.97 | 63.2 | **38.25** | 6.38 | 31.87 | 16 (cap) | DEFLATE, JPEG |
 

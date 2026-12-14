@@ -6,10 +6,11 @@ socket-handle reuse corrected (D-171, D-173; §5). D8.3 automated portion accept
 start-up detection of unsupported modes (D-174) and the initial-window fit (D-175) accepted. Physical rendering and
 geometry passed at 800x600 and 640x480, 8 and 16 bpp. Manual visual acceptance and the physical 16-colour check are
 not passed: they are deferred to one consolidated operator campaign in D8.7 (D-176, §6.2). D8.7 human exploratory
-validation (D-172, §6); final checks become D8.8. D8.4 re-planned (§8, D-177): the P3 933 campaign is prepared and
-is closed (8, 16 and 32 bpp met, §8.2.5); the reduced-RAM P233 stage is proposed (§8.3, D-178); Windows 95, 486 and non-MMX are recorded as unvalidated.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-180.
-D8.4: the P3 stage is closed (§8.2.5); the reduced-RAM P233 stage has not begun; D8.5 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+validation (D-172, §6); final checks become D8.8. D8.4 accepted and closed (2026-12-14, D-181, §8.5): the P3 933 at
+8, 16 and 32 bpp (§8.2.5); the P233 with 32 MiB physical at 800x600, 8, 16 and 24 bpp (§8.3.12); 16 MiB, Windows 95, 486 and
+non-MMX are physically unvalidated.**
+Baseline `55717c1` (D7 accepted and closed); decisions through D-181.
+D8.4 is closed (§8.5); D8.5 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -80,6 +81,9 @@ a decision, with a tested message, on start-up detection of < 256 colours, or th
 16/32 MiB: V measured, IMAGES.md 4.7 updated from measurement, A > 0 at 16 MiB with DEFLATE and JPEG. The P3 933
 criteria are fixed in §8.2; each result is stated in one evidence category (§8.1, D-177); configurations that cannot
 be provided are recorded as unvalidated, with no claim of support.
+
+Status at closure (D-181): V measured at 32 MiB (as V_eff, Strategy E) and IMAGES.md §4.7 updated; the P3 and the 32 MiB
+P233 criteria met (§8.2.5, §8.3.12); "A > 0 at 16 MiB" not evaluated (16 MiB deferred: missing evidence, not a pass).
 
 **D8.5**: ≥ 4 concurrent sessions with different negotiated limits: each session's U, ids and frees match a
 single-session run of the same script; no cross-session image or state; per-session memory released after
@@ -652,7 +656,7 @@ prefix). Every job reported RESULT ok with 0 errors, 0 skipped checks, and heap 
     above 30,000 px).
   - Connection dialog: 405x298 at (0,38), inside the 800x572 work area, with all 8 identified controls inside it.
   - Minimum tracking size 320x200 (report only): address bar 71 px, viewport 292x86, no overlap.
-- **`TR`, `TM`.** Every compare identical. Mask checks: worst level error 0, 0 wrong pixels.
+- **`TR`, `TM`.** Every compare identical (shadow compares: no screen read-back at this depth). Mask checks: worst level error 0, 0 wrong pixels.
 - **Reference pages.** The five D-007 sites were typed into the address bar at the default window. Each loaded
   (31-138 images held, 0 refused, 0 memory failures), was laid out at the viewport width (612 px), and scrolled to
   1,500 px or to its end. Layout was unchanged throughout. The server peaked at 492 MB, inside a 2 GiB memory scope.
@@ -675,7 +679,7 @@ the matrix continued (D-175).
     minimum tracking size, and the frame took the minimum at its corner, as designed and as the host tests expect.
     The test hook wrongly required containment there; it now requires it only when the work area holds the
     minimum (`dfa536b`). That run's other steps passed, and `TC` was repeated on `dfa536b`.
-- **`TR`, `TM`.** RESULT ok. All 23 compares identical (16 in TR, 7 in TM). All 7 mask checks: 0 wrong pixels.
+- **`TR`, `TM`.** RESULT ok. All 23 shadow compares identical (16 in TR, 7 in TM; no screen read-back at this depth). All 7 mask checks: 0 wrong pixels.
 - **Reference pages.** 5 of 5 loaded through the address bar (31-150 images held, 0 refused). Each was laid out at
   612 px and scrolled. The server peaked at 304 MB, inside a 2 GiB scope.
 
@@ -699,7 +703,7 @@ Every job reported RESULT ok with 0 errors, 0 skipped checks, and heap and GDI 0
   - Each reference page scrolled to 1,500 px or to its end.
   - The `window fit` cases repeat the 800x600x16 results (D-175).
 - **Indexed colour.** The identity palette came from the halftone palette, and its 256 system entries were verified
-  at realization. TR's display-class palette expectation holds. All 23 compares are identical (16 in TR, 7 in TM),
+  at realization. TR's display-class palette expectation holds. All 23 shadow compares are identical (16 in TR, 7 in TM),
   and all 7 mask checks have 0 wrong pixels.
 - **Resource cleanup.** Heap and GDI were 0 at exit in all five jobs (GDI peak 9-58 objects). TR's 10-cycle and TM's
   5-cycle open/release loops completed.
@@ -716,7 +720,7 @@ at exit.
 - **Geometry.** As at 640x480x8: the initial frame was fitted to 640x452 at (0,0); the address bar is 391 px (399
   maximized); the viewport is 612x338 (620x346 maximized); the far corner of the tall fixture was reached; the
   Connection dialog is 405x298 inside the work area with all 8 controls inside it; no overlap.
-- **Rendering.** All 23 compares are identical (16 in TR, 7 in TM), and all 7 mask checks have 0 wrong pixels.
+- **Rendering.** All 23 shadow compares are identical (16 in TR, 7 in TM), and all 7 mask checks have 0 wrong pixels.
 - **Reference pages.** 5 of 5 (31-139 images, 0 refused), at 612 px, scrolled. The server ran on port 8095, because
   the manual-assessment server held 8094, and peaked at 300 MB inside a 2 GiB scope.
 
@@ -751,7 +755,7 @@ hold the requested viewport". The checks then run at the smaller viewport, which
 - **Geometry at 640x480.** Navigation controls and address bar intact, menu bar on one line, the Connection dialog
   inside the work area, viewport 612x338 (620x346 maximized), both scroll bars reaching the far corner.
 - **Rendering.** Indexed colour with a verified identity palette; direct colour through the verified 5-6-5 path. All
-  compares identical, 0 wrong mask pixels.
+  shadow compares identical (no screen read-back at 8 or 16 bpp on this driver), 0 wrong mask pixels.
 
 **Not passed; deferred to D8.7 (D-176, §6.2).** These are not passed:
 - the physical 16-colour check (`TC16`);
@@ -771,7 +775,7 @@ functions on the reviewed Windows 95 list).
 **Servers.** Every browsing server ran in a 2 GiB memory scope (peak 492 MB) and was stopped by its own pid. The
 manual-assessment server was stopped after the decision to defer the manual checks; it had received no connection.
 
-## 8. D8.4 legacy hardware and operating systems (re-planned 2026-12-13, D-177; P3 stage closed 2026-12-14; reduced-RAM P233 stage proposed, D-178)
+## 8. D8.4 legacy hardware and operating systems (re-planned 2026-12-13, D-177; accepted and closed 2026-12-14, D-181, §8.5)
 
 **Scope** (§1: D7-CLOSURE M6, M7, C1, C5; C2 moved here from D8.3). Windows 95, the 486DX and 16/32 MiB are
 conditional support requirements: validated before support is declared, otherwise recorded as unvalidated with no
@@ -978,7 +982,7 @@ no palette session has been set up, so the PAL8 form needs `TB8`. This was a gap
 
 **Acceptance verdict (§8.2, for this mode only): met.**
 - Identity recorded, with the adapter, driver and mode list marked as not yet reported.
-- Band layout, colour handling and mask rendering: correct (identical compares, 0 wrong mask pixels, probe pixels).
+- Band layout, colour handling and mask rendering: correct (identical screen compares, 0 wrong mask pixels, probe pixels).
 - Software-stretch eligibility: not eligible, as expected for a 32-bit band; the GDI fallback renders correctly and
   no strip workspace is allocated.
 - Reference pages 5 of 5, G3 5 of 5, lifecycle 10 of 10, resources returned.
@@ -1128,7 +1132,7 @@ evidence: this adapter and driver, Windows 98 SE, 1280x1024, one machine (Pentiu
 establish 486, Windows 95, 16-bit runtime or low-memory compatibility (§8.1). Statements made for 32 and 16 bpp about
 physical screen pixels are not made: screen read-back exists only at 32 bpp.
 
-### 8.3 Reduced-RAM P233 (M7; plan accepted 2026-12-14, D-178; 32 MiB results in §8.3.1)
+### 8.3 Reduced-RAM P233 (M7; plan accepted 2026-12-14, D-178; 32 MiB results in §8.3.1 to §8.3.10; closed §8.3.12)
 
 **Status.** Procedure accepted by the operator (2026-12-14); the 32 MiB campaign ran after the operator confirmed the module, the boot and the runner (results: §8.3.1). The budget formula below is corrected there (Strategy E, V_eff). The operator has a physical 32 MiB module for the P233. Whether a 16 MiB module
 exists, and whether Windows 98 SE can run adequately on 16 MiB with the loaded drivers, networking and the runner, is
@@ -1599,8 +1603,8 @@ Every client job reported `RESULT: ok`, 0 errors, **0 checks skipped**, heap and
 |---|---|
 | `TC` | ok; screen 800x600, 16 bits, no palette |
 | `TB` | probe `00f8e0071f00ffff` = **5-6-5 band** (960,000 B); the odd-column 5-6-5 workaround engaged, as at 64 MiB; strip check passed; `dibcheck` 824 cases and 680 edge cases, 0 failed, negative control found (1 of 1) |
-| `TR`, `TM` | 16 and 7 compares identical; mask self-test 150 cases and 7 verify passes, 0 wrong pixels |
-| `TE` | strips eligible (13 soft draws, 0 GDI fallbacks); `ssdiff` MUT 0: 0 of 256,000 differ (6 soft draws, so not vacuous), MUT 1: 2,048 differ, MUT 2: 4,896 differ (controls found); PAL8 `ssdiff` 0 differ; 6 compares identical |
+| `TR`, `TM` | 16 and 7 shadow compares identical; mask self-test 150 cases and 7 verify passes, 0 wrong pixels |
+| `TE` | strips eligible (13 soft draws, 0 GDI fallbacks); `ssdiff` MUT 0: 0 of 256,000 differ (6 soft draws, so not vacuous), MUT 1: 2,048 differ, MUT 2: 4,896 differ (controls found); PAL8 `ssdiff` 0 differ; 6 shadow compares identical |
 | `TW` | workspace 10,816 B (strip 8,192, 800 columns): program heap 150,643 against 139,827 with GDI forced (difference = the workspace exactly); library charge unchanged (120,464 B), so the workspace is outside the image budget; heap 0 at exit |
 | `REF` | HELLO RGB565, **A 8,468,480 B** = V_eff 14,589,952 - O - W_max - H (raw-V counterfactual: 0); 5 of 5 pages; **G3 5 of 5** (U 24,120 / 24,371 / 48,915 / 107,877 / 147,767); 0 refused, 0 evictions, 0 memory failures, no placeholders |
 | `P1` | A 8,062,976 B; 24 documents, **G3 24 of 24**; 0 evictions, 0 memory failures; 3 designed `UNAVAILABLE` placeholders |
@@ -1643,7 +1647,7 @@ budget is expected behaviour, not a defect. The comparisons cited are shadow com
 read-back. The explanation and the evidence for the synthetic `sites2` appearance stand as recorded. The memory-
 management and rendering policies are unchanged.
 
-### 8.3.10 P233 results at 32 MiB, 800x600, 24 bpp [hw, 2026-12-14] (awaiting operator review)
+### 8.3.10 P233 results at 32 MiB, 800x600, 24 bpp [hw, 2026-12-14] (accepted, §8.3.12)
 
 **Configuration.** The operator set 800x600 at 24 bpp; module, client (`822b754d4ff68ea7`) and policies as in §8.3.8;
 repository revision `5ea3dce`. `SYSINFO` before and after: the same identity, 800x600 at 24 bits, no palette. A reduced
@@ -1674,10 +1678,10 @@ and is split in two bands per viewport.
 **Proposed classification:** full browsing functionality with a reduced image budget at 32 MiB, 800x600, 24 bpp. No
 SplitWeb defect found; no production code changed.
 
-### 8.3.11 Consolidated 32 MiB verdict (proposed), remaining D8.4 limitations, 16 MiB assessment (2026-12-14)
+### 8.3.11 Consolidated 32 MiB verdict, remaining D8.4 limitations, 16 MiB assessment (2026-12-14; accepted, §8.3.12)
 
-**Verdict proposed for the operator.** On the P233 with 32 MiB physical, Windows 98 Lite, at 800x600: **full browsing
-functionality with a reduced image budget at 8, 16 and 24 bpp.** Strategy E negotiated A = 6.2 to 9.0 MB where the raw
+**Verdict (accepted, §8.3.12).** On the P233 with 32 MiB physical, Windows 98 Lite, at 800x600: **full browsing
+functionality with a reduced image budget at 8, 16 and 24 bpp.** Strategy E negotiated A = 6.2 to 9.7 MB (R7 session starts included) where the raw
 rule gives 0; G3 held on every document of every job; eviction and placeholders behaved as designed at the artificial
 `P1B` budget; heap and GDI were 0 at every exit; the strip path and its workspace were correct and accounted outside the
 image budget at 16 and 24 bpp; dynamic adaptation under moderate pressure was shown once (R7A, 8 bpp). No SplitWeb defect
@@ -1712,6 +1716,24 @@ session would negotiate A = 0, with Windows paging continuously.
   first boot and runner viability, then `SYSINFO`, `MEMDIAG`, `TC` and one `REF`, stopping at the first sustained paging
   (page-outs or swap growth per job above an agreed limit), with no pressure helper.
 
+### 8.3.12 Operator acceptance: 24 bpp, the consolidated 32 MiB campaign, 16 MiB deferred (2026-12-14)
+
+- **Accepted:** the 32 MiB, 800x600, 24 bpp results (§8.3.10), and the consolidated 32 MiB campaign at 800x600 at 8, 16 and
+  24 bpp (§8.3.1 to §8.3.11) on this machine. Established at 32 MiB physical: functional browsing with images, automatic
+  budget adaptation, correct accounting, rendering-path correctness, cache eviction and resource cleanup. The production
+  implementation and policies are unchanged.
+- **Screen and shadow compares stay distinct.** The 24 bpp screen compares are physical screen read-back evidence;
+  the 8 and 16 bpp compares are shadow compares (the window's shadow bitmap against an offscreen rendering), not a reading
+  of the screen.
+- **16 MiB is deferred:** not run before the first release, recorded as **physically unvalidated**, neither failed nor
+  unsupported. `SYSTEM.INI` is not modified. The D8.4 criterion "A > 0 at 16 MiB" is therefore not evaluated (missing
+  evidence, not a pass).
+- **Coverage limitations accepted and kept** as listed in §8.3.11 (severe pressure states, rendering comparison after a
+  controller-induced trim, PRESSURED reproducibility, limited screen read-back, limited resolution and session-duration
+  coverage, host-only corrected abort paths, unavailable display formats, unavailable legacy hardware). They are not
+  turned into physical results. Long-session and human visual acceptance stay in D8.7.
+- **Physical configuration:** the operator may restore the original 64 MiB module in the P233.
+
 ### 8.4 Legacy targets without hardware (M6, C1, C5)
 
 - **Windows 95.** Import compatibility stays a static check (`check_exe`, USER32 80 functions on the reviewed list).
@@ -1727,5 +1749,23 @@ session would negotiate A = 0, with Windows paging continuously.
 **Evidence and limits.** Tags as in §1. A result on one configuration is not claimed for another: Windows 98 Lite is
 not Windows 95, the P233 and P3 are not 486s, and forced-scalar is not a non-MMX CPU.
 
-**Needs an operator decision before the P3 campaign begins.** The confirmations and actions of §8.2, in particular
-the runner arrangement (item 3) and whether the P3 already has a runner installed.
+The operator decisions that §8.2 required before the P3 campaign were made; the campaign ran and closed (§8.2.5).
+
+### 8.5 D8.4 closure (2026-12-14, D-181)
+
+D8.4 is accepted and closed. Absence of physical Windows 95, 486 or non-MMX validation is **not a release blocker**
+(D-177, D-181). Support statements keep three levels apart:
+
+| Level | Meaning | Configurations |
+|---|---|---|
+| Physically demonstrated | run on the named machine, system, driver and mode, with the installed RAM stated | Pentium MMX 233, Windows 98 Lite, SiS driver: 1024x768 at 8, 16 and 24 bpp, 800x600 and 640x480 at 8 and 16 bpp (64 MiB); 800x600 at 8, 16 and 24 bpp (32 MiB physical). Pentium III 933, Windows 98 SE: 1280x1024 at 8, 16 and 32 bpp (512 MB) |
+| Static verification | checked in the build, not run on the target | Windows 95 imports (`check_exe`); 486DX/387 instruction allow-list; the scalar decoder (also run forced-scalar on MMX CPUs, which is not a non-MMX CPU) |
+| Architectural compatibility (intended) | designed for, neither run nor statically proven beyond the above | Windows 95 and ME; 486DX with x87 and non-MMX Pentium; 16 MiB; other drivers and adapters; 15 bpp |
+
+**Screen read-back by machine and mode** (`info: screen read-back`): yes at 24 bpp on the P233 and at 32 bpp on the P3;
+no at 8 and 16 bpp on both. Elsewhere `compare` is a shadow compare, and displayed pixels are evidenced only by
+observation, which D8.7 covers.
+
+**Next physical configuration.** The P233 may return to 64 MiB. D8.5 is a server stage and needs no particular display
+mode; the mode for D8.7 is chosen with that campaign. One monitor is shared by both machines, so no display or hardware
+change is requested before a stage needs one.

@@ -1040,6 +1040,14 @@ budget 6.2 to 7.0 MiB (Strategy E, cache-aware; the raw-availability rule would 
 holding (5 of 5 reference pages, 24 of 24 synthetic documents twice), no memory failure, designed placeholders only,
 median paint equal to 64 MiB, cleanup confirmed by `MEMDIAG` (12 page-outs in the stage). The optional pressure test
 (R7) was not run (it needs separate approval); one paint of 818 ms is unexplained; the 16 MiB decision is deferred.
+**D8.4 accepted and closed (2026-12-14, D-181, `docs/d/D8-VALIDATION.md` §8.3.12, §8.5).** The P233 at 32 MiB physical,
+800x600, at 8, 16 and 24 bpp: functional browsing with images, Strategy E budgets of 6.2 to 9.7 MB where the raw rule
+gives 0, G3 on every document, correct rendering paths (5-6-5 and 24-bit BGR bands, software stretch with workspace
+accounted outside the image budget), cache eviction and clean exits. Bounded pressure (R7) showed one NORMAL to PRESSURED
+to NORMAL cycle at 8 bpp; severe-pressure states remain unshown. Compares are screen compares only at 24 bpp (P233) and
+32 bpp (P3); at 8 and 16 bpp they are shadow compares. 16 MiB is deferred and physically unvalidated, not failed;
+Windows 95, the 486 and non-MMX CPUs are static-check or intended targets only, not release blockers. No production
+policy changed. Next: D8.5 (server concurrency and resources), not begun.
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

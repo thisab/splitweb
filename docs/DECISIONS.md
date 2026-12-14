@@ -7130,3 +7130,38 @@ pressure is unknown until R7 is approved and run.
 
 **Limits.** The guard remains a test instrument for this machine; the PRESSURED transition of R7A was not reproduced.
 
+
+## D-181 · 2026-12-14 · D8.4 closed: 32 MiB at 800x600 (8, 16, 24 bpp) accepted; 16 MiB deferred; three levels of support claim
+
+**Decision.**
+1. **D8.4 is accepted and closed.** The P3 933 stage (8, 16 and 32 bpp, D-178) and the P233 campaign at 32 MiB physical at
+   800x600 and 8, 16 and 24 bpp (D-179, D-180) are accepted. At 32 MiB they establish functional browsing with images,
+   automatic budget adaptation (Strategy E), correct client and server accounting, rendering-path correctness, cache
+   eviction and resource cleanup. The production implementation and its memory-management and rendering policies are
+   unchanged.
+2. **Screen compares and shadow compares are reported separately.** A screen compare reads the physical screen back
+   (available at 24 bpp on the P233 and 32 bpp on the P3); a shadow compare reads the window's shadow bitmap (8 and 16 bpp
+   on both machines). A shadow compare is not reported as screen evidence.
+3. **16 MiB is deferred** and not run before the first release; it is recorded as physically unvalidated, neither failed
+   nor unsupported. `SYSTEM.INI` is not modified. The D8.4 criterion "A > 0 at 16 MiB" stays unevaluated.
+4. **No release blocker** from the absence of physical Windows 95, 486 or non-MMX validation. Support statements use
+   three levels: *physically demonstrated* (named machine, system, driver, mode and installed RAM), *static verification*
+   (imports, instruction allow-list, forced-scalar decoding) and *architectural compatibility* (intended, not run).
+5. **The D8.4 coverage limitations are kept** (severe pressure states, rendering after a controller-induced trim,
+   PRESSURED reproducibility, limited screen read-back, limited resolution and session-duration coverage, host-only
+   corrected abort paths of the test helper, display formats the drivers do not offer, unavailable legacy hardware).
+   Long-session and human visual acceptance remain in D8.7.
+6. The P233 may return to 64 MiB. Further display or hardware changes are requested only when a stage needs them; the
+   two machines share one monitor.
+
+**Alternatives.**
+- **Run 16 MiB before the release.** Not chosen: the likely outcome is paging-dominated, with sustained writes to the
+  machine's flash storage, on a configuration that is not the Windows 95/486 target; it is not a release criterion.
+- **Use `MaxPhysPage` in `SYSTEM.INI` for an OS-limited 16 MiB run.** Not chosen: it changes a working system and gives
+  OS-limited evidence only.
+- **Count shadow compares as display evidence.** Not chosen: they do not read the pixels the driver put on the screen.
+
+**Rationale.** The 32 MiB evidence covers the functions the reduced-memory stage was planned to show; what it does not
+cover is stated, not inferred from configurations that were not run.
+
+**Limits.** One machine per configuration, one resolution at 32 MiB, short jobs; Windows 98 Lite is not Windows 95.
