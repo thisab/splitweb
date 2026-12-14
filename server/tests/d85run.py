@@ -185,6 +185,8 @@ class Run:
         self.abort_cg = ABORT_CGROUP
         self.checker = containment.Checker(os.getpid(), containment.own_cgroup())
         self.stop_contain = threading.Event()
+        self.contain_lock = threading.Lock()
+        self.client_dir = self.out
         if a.stop_cgroup_mib:
             if (a.stop_cgroup_mib << 20) > ABORT_CGROUP:
                 raise SystemExit("--stop-cgroup-mib may only lower the 1.75 GiB abort limit")
@@ -257,7 +259,7 @@ class Run:
         self.client_lines[name] = []
 
         def read():
-            with open(self.out / f"client-{name}.log", "w") as f:
+            with open(self.client_dir / f"client-{name}.log", "w") as f:
                 f.write(f"# {' '.join(cmd[2:])}\n")
                 for line in p.stdout:
                     t = self.now()
@@ -374,7 +376,9 @@ class Run:
         """Every process this harness starts, and their descendants, stay in this scope;
         the first one seen outside stops the run."""
         while not self.stop_contain.is_set():
-            for v in self.checker.scan(self.now()):
+            with self.contain_lock:
+                found = self.checker.scan(self.now())
+            for v in found:
                 if not self.abort:
                     self.abort = f"containment: pid {v['pid']} ({v['comm']}) outside the scope"
                     self.kill_clients()
@@ -389,6 +393,118 @@ class Run:
         res = self.checker.terminate(left) if left else {}
         return {"owned_alive_after_stop": [(pid, names[pid]) for pid, _ in left], "terminated": res}
 
+    # -- repeated bursts (one server, D8-VALIDATION §9.10)
+    def smaps(self, pid):
+        """Read-only /proc/PID/smaps_rollup: resident, proportional, private and shared kB."""
+        out = {}
+        try:
+            with open(f"/proc/{pid}/smaps_rollup") as f:
+                for line in f:
+                    k, _, v = line.partition(":")
+                    if v.strip().endswith("kB"):
+                        out[k.strip()] = int(v.split()[0])
+        except (OSError, ValueError):
+            return None
+        keep = ("Rss", "Pss", "Pss_Anon", "Pss_File", "Shared_Clean", "Shared_Dirty", "Private_Clean",
+                "Private_Dirty", "Anonymous", "Swap")
+        return {k: out[k] for k in keep if k in out}
+
+    def server_state(self, tag):
+        s = self.sample()
+        return {"tag": tag, "t": self.now(), "server_rss_kib": s["server_rss_kib"], "cg_current": s["cg_current"],
+                "cg_anon": s["cg_anon"], "harness_rss_kib": s["harness_rss_kib"],
+                "server_tree_procs": s["server_tree_procs"], "smaps_kib": self.smaps(self.server.pid)}
+
+    def owned_extra(self):
+        """Owned processes alive other than this harness and the server (clients, drivers, Chromium)."""
+        with self.contain_lock:
+            self.checker.scan(self.now())
+            alive = self.checker.alive()
+            return [(pid, self.checker.owned[(pid, st)]["comm"]) for pid, st in alive
+                    if (pid, st) != self.checker.root and pid != self.server.pid]
+
+    def peak_fd(self):
+        """memory.peak opened and reset for this descriptor only (cgroup v2): the burst's own peak."""
+        try:
+            fd = os.open(self.cg / "memory.peak", os.O_RDWR)
+            os.write(fd, b"reset\n")
+            return fd
+        except OSError:
+            return None
+
+    def idle(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not self.abort:
+            time.sleep(0.25)
+
+    def run_bursts(self, names, script_of, info):
+        a = self.a
+        ref = json.loads((Path(a.reference) / "summary.json").read_text())
+        bursts = info["bursts"] = []
+        sid_rx = re.compile(r"\[(\d+)\]")
+        for k in range(1, a.bursts + 1):
+            rel, extra = self.wait_released(), self.owned_extra()
+            if not rel or extra:
+                self.abort = f"burst {k}: incomplete cleanup before it: released {rel}, alive {extra}"
+                break
+            b = {"burst": k, "before": self.server_state("before")}
+            bursts.append(b)
+            fd = self.peak_fd()
+            self.client_dir = self.out / f"burst-{k}"
+            self.client_dir.mkdir(exist_ok=True)
+            self.clients, self.client_lines = {}, {}
+            s0 = len(self.samples)
+            with self.lock:
+                l0 = len(self.server_lines)
+            b["t_start"] = self.now()
+            started = [self.start_client(n, CONFIGS[n], script_of[n]) for n in names]
+            for p, th in started:
+                p.wait(RUN_TIMEOUT_S)
+                th.join(10)
+            b["released"] = self.wait_released()
+            b["after_release"] = self.server_state("after release")
+            if fd is not None:
+                os.lseek(fd, 0, 0)
+                b["cgroup_peak_burst"] = int(os.read(fd, 64))
+                os.close(fd)
+            samples = list(self.samples[s0:])
+            with self.lock:
+                lines = list(self.server_lines[l0:])
+            sids = {int(m.group(1)) for t, l in lines if "connection from" in l for m in [sid_rx.search(l)] if m}
+            blines = [(t, l) for t, l in lines if (m := sid_rx.search(l)) and int(m.group(1)) in sids]
+            binfo = {"args": vars(a), "burst": k, "exit_codes": {n: q.returncode for n, q in self.clients.items()}}
+            summ = summarize(self.client_dir, binfo, dict(self.client_lines), blines, samples, names)
+            (self.client_dir / "summary.json").write_text(json.dumps(summ, indent=1, sort_keys=True))
+            b["sessions"] = sorted(sids)
+            b["server_peak_kib"] = max((x["server_rss_kib"] for x in samples), default=None)
+            b["sampled_cg_peak"] = max((x["cg_current"] or 0 for x in samples), default=None)
+            b["all_busy_s"] = summ["all_busy_s"]
+            b["clients"] = {n: {"exit": summ["clients"][n]["exit"], "problems": summ["clients"][n]["problems"],
+                                "docs": len(summ["clients"][n]["docs"])} for n in names}
+            b["max_doc_ms"] = {n: max((d["ms"] for d in summ["server"][n].get("docs", [])), default=None)
+                               for n in names}
+            b["equivalence"] = {}
+            for n in names:
+                d, cnt = diff(ref, summ, n)
+                b["equivalence"][n] = {"fields": cnt, "differ": len(d), "first": d[:3]}
+            bad = [n for n in names if b["equivalence"][n]["differ"] or b["clients"][n]["problems"] != 0
+                   or b["clients"][n]["exit"] != 0]
+            if not b["released"] or bad:
+                self.abort = self.abort or f"burst {k}: released {b['released']}, divergent or failed {bad}"
+            if self.abort:
+                break
+            self.idle(15)
+            b["after_15s"] = self.server_state("idle 15 s")
+            if k == a.bursts:
+                self.idle(15)
+                b["after_30s"] = self.server_state("idle 30 s")
+                self.idle(30)
+                b["after_60s"] = self.server_state("idle 60 s")
+            b["owned_extra_after_idle"] = self.owned_extra()
+            if b["owned_extra_after_idle"]:
+                self.abort = self.abort or f"burst {k}: owned processes left {b['owned_extra_after_idle']}"
+                break
+
     # -- the campaign
     def run(self):
         a = self.a
@@ -400,6 +516,8 @@ class Run:
         max_sessions = a.max_sessions or (len(names) if a.mode == "concurrent" else 1)
         if max_sessions > MAX_SESSIONS_EVER:
             raise SystemExit("--max-sessions above four")
+        if a.bursts and (a.mode != "concurrent" or not a.reference or a.bursts > 3 or a.probe_refusal or a.diag):
+            raise SystemExit("--bursts: concurrent mode, --reference, at most 3, no probe, no --diag")
         cth = threading.Thread(target=self.contain, daemon=True)
         cth.start()
         self.start_web()
@@ -413,7 +531,9 @@ class Run:
         probe = None
         trace = info["release_trace"] = []    # isolated mode: state after each session ends
         try:
-            if a.mode == "isolated":
+            if a.bursts:
+                self.run_bursts(names, script_of, info)
+            elif a.mode == "isolated":
                 for n in names:
                     p, th = self.start_client(n, CONFIGS[n], script_of[n])
                     p.wait(RUN_TIMEOUT_S)
@@ -721,6 +841,21 @@ def report_run(s):
                      f"{ar['server_tree_procs']} processes, server RSS {ar['server_rss_kib'] >> 10} MiB "
                      f"(baseline {bl.get('server_rss_kib', 0) >> 10} MiB); harness and page server RSS "
                      f"{ar.get('harness_rss_kib', 0) >> 10} MiB (baseline {bl.get('harness_rss_kib', 0) >> 10} MiB)")
+    for b in i.get("bursts") or []:
+        M = lambda st, key="server_rss_kib": ((st or {}).get(key) or 0) >> 10
+        sm = lambda st: {k: v >> 10 for k, v in ((st or {}).get("smaps_kib") or {}).items()
+                         if k in ("Rss", "Private_Dirty", "Private_Clean", "Shared_Clean", "Anonymous")}
+        eq = {n: f"{e['differ']}/{e['fields']}" for n, e in b["equivalence"].items()}
+        lines.append(f"  burst {b['burst']}: sessions {b['sessions']}, clients {b['clients']}, all busy {b['all_busy_s']} s, "
+                     f"equivalence {eq}, max doc ms {b['max_doc_ms']}")
+        lines.append(f"    server RSS before {M(b['before'])} MiB {sm(b['before'])}; burst cgroup peak "
+                     f"{(b.get('cgroup_peak_burst') or 0) >> 20} MiB (sampled {(b['sampled_cg_peak'] or 0) >> 20}); "
+                     f"server peak {(b['server_peak_kib'] or 0) >> 10} MiB")
+        for key in ("after_release", "after_15s", "after_30s", "after_60s"):
+            if b.get(key):
+                lines.append(f"    {key}: server RSS {M(b[key])} MiB {sm(b[key])}; cgroup {(b[key]['cg_current'] or 0) >> 20} "
+                             f"MiB, harness {M(b[key], 'harness_rss_kib')} MiB, tree {b[key]['server_tree_procs']}")
+        lines.append(f"    released {b['released']}, owned processes left after idle {b.get('owned_extra_after_idle')}")
     for r in i.get("release_trace") or []:
         lines.append(f"  after {r['after']}: released {r['released']}, server RSS {(r['server_rss_kib'] or 0) >> 10} MiB, "
                      f"cgroup {(r['cg_current'] or 0) >> 20} MiB, anon {(r['cg_anon'] or 0) >> 20} MiB, "
@@ -826,6 +961,9 @@ def main():
     r.add_argument("--session-bus", choices=("remove", "keep"), default="remove",
                    help="server environment: remove DBUS_SESSION_BUS_ADDRESS (default) or keep it "
                         "(negative control: the browser then moves itself to its own systemd scope)")
+    r.add_argument("--bursts", type=int, default=0,
+                   help="repeat the concurrent set this many times (at most 3) in one server, 15 s idle between")
+    r.add_argument("--reference", help="isolated reference run for the per-burst equivalence check")
     r.add_argument("--diag", action="store_true",
                    help="DIAGNOSTIC run: the server logs heap and session-object figures (obs_browse.py)")
     r.add_argument("--stop-cgroup-mib", type=int, default=0,
