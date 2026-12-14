@@ -12,7 +12,7 @@ non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182,
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
 server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7.**
 Baseline `55717c1` (D7 accepted and closed); decisions through D-182.
-D8.4 is closed (§8.5); D8.5 is closed (§9.12); the D8.6 plan is recovered (§10), not begun. Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is open: the C6 host re-evaluation is complete with a keep proposal (§10.1), and the C3 matrix is proposed with no physical job submitted (§10.2). Later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -2600,7 +2600,7 @@ natural ownership or lifecycle correction.
 **Deployment.** The containment caveat stays (`docs/RUNNING.md` §5.8). Sizing uses the authoritative measured peaks,
 with headroom, not the residual or a systemd limit on the server.
 
-## 10. D8.6 conditional policy reassessment: plan recovered (2026-12-14; not begun)
+## 10. D8.6 conditional policy reassessment: plan recovered (2026-12-14; C6 and C3 preparation in §10.1, §10.2)
 
 **Objectives and criteria (D7-CLOSURE §8.2 C3 and C6; §3 above: "a recorded keep/change proposal with measurements;
 no default changes without approval").**
@@ -2651,3 +2651,174 @@ no default changes without approval").**
 
 **Out of scope.** Adaptive quality profiles and automatic hardware calibration (post-release); a repeat of D8.5; any
 default change without a measured keep/change record and operator approval.
+
+### 10.1 C6 re-evaluation [host, model] (2026-12-14; proposed, awaiting operator review)
+
+**Method.** Host only, no Chromium, no policy change. The frozen D8.1 H workload (§4.5) and its scripts, unmodified
+(hashes equal to the frozen copies), on the current code: planner, encoder, the planner test's model and the design
+profiles have not changed since the frozen baseline. A separate local harness drives the same workload through the same
+calls and records, per document: the empty-client fit prediction that the resize stage uses (`imgresize.doc_demand`
+against the negotiated limits; `Strategy.fit` acts only when it says "does not fit"); the planner's decisions in the
+session state and in an isolated visit; cache occupancy, registrations, reuses and frees; and, for every placeholder an
+isolated visit does not have, the state at `BEGIN_DOCUMENT` and an offline counterfactual on a copy of the planner. The
+production planner is only observed.
+
+**Reproduction.** All 18 runs of the D8.1 H stage reproduce exactly (every field of every run equal to the D8.1 output;
+6 min 23 s, peak RSS 304 MiB). The C6 case (16 MiB design profile, A x 0.5 = 1,069,547, PAL8, seed CRC-32 of
+`ram16/0.5/pal8`): 322 pressure-rule documents, 863 heavy-to-heavy transitions, 12 extra placeholders, all "reuse does
+not fit", 0 isolated-visit placeholders, 0 restoration failures. The behaviour is deterministic and reproducible.
+
+**Exact condition of the 12 placeholders.** In all 12 the image is a 960x650 photograph (`bigphoto`), registered earlier
+as JPEG in its preferred form (about 44 KB), still registered, and not referred to by the previous document. Its
+decoded cost (624,064 B, 58 % of A) counts in D from `BEGIN_DOCUMENT`, which lowers the room to A - 624,064 = 445,483 B.
+Before `BEGIN_DOCUMENT` only images that no paintable document refers to may be freed; the previous document's images
+(343,525 to 546,714 B) stay, so the reuse cannot fit and becomes `CACHE_FULL` (12 placeholders in 8 documents; 4 of the
+8 documents lose two photographs). This follows the specified release rules (PROTOCOL.md §10.5, D-137 U1): it is a
+planner outcome in a byte-limited cache, not an invariant failure. Offline counterfactual: planned as a new registration
+after `BEGIN_DOCUMENT`, when the previous document's images may be freed, each of the 12 images fits.
+
+**Attribution to the fit prediction.** None of the 12 is caused by the fit prediction acting: every synthetic photograph
+of the workload fails the 0.80 fidelity floor at every ladder factor (SSIM_y 0.10 to 0.62), so the resize stage cannot
+reduce any image in it, and the workload never runs it. Measured as a predictor, the empty-client prediction said
+"fits" for each of the 8 documents (a false positive: it cannot see the previous document's images). A cache-aware
+prediction could only have avoided them by reducing the photograph, which then registers under a new key at a lower
+resolution; the counterfactual shows that the same image fits at full resolution as a new registration.
+
+**Results by profile** (1,000 visits per session; supported profiles three seeds each, one of them the historical
+navigation sequence, so every profile is paired on it; limits as logged in `HELLO` by the production client on the
+P233; `max_images` 1,024):
+
+| Profile (session format) | A / R / max_decoded (B) | Docs | Placeholders (extra) | Pressure docs | Registrations RAW/DEFLATE/JPEG | Frees | Peak U, U+D (% of A) | Fit prediction: correct / false positive / false negative |
+|---|---|---:|---|---:|---|---:|---|---|
+| 32 MiB, 800x600x8, lowest A logged (PAL8) | 6,236,160 / 1,039,360 / 5,846,400 | 3,000 | 0 (0) | 0 | 357/318/12 | 0 | 44.0, 54.0 | 3,000 / 0 / 0 |
+| 32 MiB, 800x600x8, highest A logged (PAL8) | 7,206,912 / 1,201,152 / 6,756,480 | 3,000 | 0 (0) | 0 | 357/318/12 | 0 | 38.0, 46.7 | 3,000 / 0 / 0 |
+| 32 MiB, 800x600x16 (RGB565; and the RGB555 fallback) | 8,062,976 / 1,343,829 / 7,559,040 | 3,000 each | 0 (0) | 0 | 330/246/111 | 0 | 14.9, 30.4 | 3,000 / 0 / 0 each |
+| 32 MiB, 800x600x16, `REF` start (RGB565) | 8,468,480 / 1,411,413 / 7,939,200 | 3,000 | 0 (0) | 0 | 330/246/111 | 0 | 14.2, 28.9 | 3,000 / 0 / 0 |
+| 32 MiB, 800x600x24 (RGB555, D-160) | 9,041,920 / 1,506,986 / 8,476,800 | 3,000 | 0 (0) | 0 | 330/246/111 | 0 | 13.3, 27.1 | 3,000 / 0 / 0 |
+| 64 MiB, A at 0.30 P (the D8.1 reference; PAL8, RGB565, RGB555) | 19,974,144 / 3,329,024 / 16,777,216 | 3,000 each | 0 (0) | 0 | as above per format | 0 | PAL8 13.7, 16.9; RGB 6.0, 12.3 | 3,000 / 0 / 0 each |
+| 64 MiB, lowest typical A logged (PAL8, RGB565, RGB555) | 13,431,040 / 2,238,506 / 12,591,600 | 3,000 each | 0 (0) | 0 | as above per format | 0 | PAL8 20.4, 25.1; RGB 9.0, 18.2 | 3,000 / 0 / 0 each |
+| 16 MiB control x 1.0 (all formats) | 2,139,095 / 356,515 / 2,002,780 | 1,000 each | 0 (0) | 0 | (evictions occur) | 4,611-9,099 | up to 83.2, 100 | 1,000 / 0 / 0 each |
+| 16 MiB control x 0.5, PAL8 (the C6 case) | 1,069,547 / 356,515 / 1,069,547 | 1,000 | 12 (12, "reuse does not fit") | 322 | 8,585/5,896/1,883 | 16,301 | 66.7, 100 | 992 / 8 / 0 |
+| 16 MiB control x 0.5, RGB555 / RGB565 | as above | 1,000 each | 487 / 468 (0; all `TOO_LARGE`) | 0 | | | 66.7, 100 | 1,000 / 0 / 0 each |
+| 16 MiB control x 0.25 (all formats) | 534,773 / 356,515 / 534,773 | 1,000 each | 736-773 (0) | 589-698 | | | 33.3, 70-78 | 1,000 / 0 / 0 each |
+
+- 32 and 64 MiB (36 sessions, 36,000 documents): no placeholder of any kind, no pressure-rule document, no free. Each session
+  registers each of the workload's 229 distinct images once (ids end at 230) and reuses it thereafter; the whole
+  workload fits the cache with room to spare. The fit prediction is correct in every document. The largest image
+  decodes to 624,064 B (PAL8) or 1,248,064 B (RGB555/RGB565), 10.0 % and 15.5 % of the lowest A logged for its format.
+- Sensitivity (not physical configurations; the historical sequence): A x 0.5 of every supported profile, 0
+  placeholders. A x 0.25 of the lowest 32 MiB 8 bpp A (1,559,040 B): 2 extra placeholders in 1,000 visits, by the same
+  condition (`bigphoto` reused after `heavyC`); 0 for every other profile and format at x 0.25. For PAL8 the onset lies between 25 % and
+  50 % of the lowest A logged at 32 MiB.
+- Prediction classes. A false positive is a document predicted to fit that received a cache placeholder (`CACHE_FULL`
+  for lack of room); a false negative is a document predicted not to fit that the session placed entirely. Documents
+  predicted not to fit because an image has no eligible form (`TOO_LARGE`; RGB at 16 MiB x 0.5 and every format at
+  x 0.25) are correct predictions: reducing such an image is the availability policy's purpose. Documents predicted to
+  fit that the planner placed with pressure forms (320 in the C6 case) are codec-form choices, not placeholders. False
+  negatives: 0 in every run. False positives: 8 documents in the C6 case and 2 at the x 0.25 onset, all "reuse does not
+  fit".
+- Expected policy decisions, unchanged and present in the isolated visits as well: `TOO_LARGE` ("no eligible form") for
+  images above max_decoded, "does not fit (bytes)" and "does not fit (decoded)" at x 0.25, and the pressure rule.
+- Image representations: PAL8 1 byte per decoded pixel, RGB555 and RGB565 2; at every supported profile every form of
+  every image is eligible. Codec use follows the session format (PAL8 mostly RAW and DEFLATE; RGB with JPEG for the
+  photographs). The model raised no invariant failure (U <= A - max(R, D), image count, release rules) in 59 sessions.
+- Cost: the 59-session matrix took 15 min, peak RSS 177 MiB, in the 2 GiB scope; one process at a time.
+
+**Proposed verdict: keep.** The cache-aware fit prediction (C6) is not needed for release: no placeholder of any kind
+occurs at the supported profiles, the empty-client prediction is correct in all 36,000 documents there, and the extra
+placeholders appear only below half of the smallest budget logged at 32 MiB. Where they do occur, a cache-aware
+prediction is the wrong instrument: these photographs cannot be reduced, and when they can, it would trade resolution
+for a room problem that a new full-resolution registration solves. The planner's reuse rule (`BEGIN_DOCUMENT` room
+for a reused image) is the mechanism; changing it (for example, freeing a reuse that does not fit before
+`BEGIN_DOCUMENT` and registering it again after) would touch the release rules and is not proposed: it has no measured
+benefit at any supported profile. It is recorded as a post-release candidate for byte-limited profiles (16 MiB, D-181).
+Limits: one synthetic workload (its photographs are not reducible, and its largest image is wider than the 800x600
+client area, which makes it conservative for the planner); the D8.4 reference pages used at most 157 KB of U per
+document at 32 MiB.
+
+### 10.2 C3 experimental matrix (2026-12-14; proposed, no physical job submitted)
+
+**Recovered inputs.**
+- D6.2 §4.1: `auto` is `balanced` for RGB565 only, because a stretched draw on the RGB555 fallback (§11.1) and of PAL8 on
+  a 16 bpp display (§11.2) raised the cached repaint 1.6-2.3x, while first paint changed by -11 % to +1 %; 24 bpp kept
+  availability by D-160.
+- D-167 (E5): software strips for RGB555 and PAL8 sources on verified 5-6-5 and 24-bit BGR bands; explicitly selected
+  `balanced` now repaints at 1.23x (16 bpp) and 1.02x (24 bpp) of `availability`, against 2.13x and 1.44x, measured on
+  RGB555 sessions with the D6.2 page-12 streams in a 960x640 window. First paint was not claimed. Strips are not used on 15- and
+  32-bit bands, for RGB565, or for PAL8 on a palette display.
+- **Representation, not display depth.** The production client never negotiates RGB888 (D-160; no setting). A 24 bpp
+  display gives an RGB555 session, and so do 15 and 32 bpp displays. The "RGB888 at 24 bpp" case of the brief is
+  therefore the RGB555 session at 24 bpp. RGB555 on a 16 bpp display needs `[images] PixelFormat=rgb555` (the fallback
+  when the 5-6-5 check fails); PAL8 on a high-colour display needs the 2 MiB budget profile (`-m 2`, or a machine of
+  about 16 MiB).
+- **Workloads, host-checked.** The D6.2 replay streams regenerate byte-identical with the current code (page 12: 27
+  images incl. two large photographs; page 14: one 961x651 photograph; page 01: no-reduction control; RGB555, RGB565 and
+  PAL8 with the `-m 2` limits). `availability` gives the same content as `off` for all three pages, and the output of
+  both modes is the same under the 32 MiB, 64 MiB and design-table limits; only the document's address differs. No
+  Chromium is involved. Per page and mode:
+
+| Stream | Images reduced | Encoded (B) | Decoded total (B) |
+|---|---:|---:|---:|
+| RGB555 page 12, availability / balanced | 0 / 3 | 236,048 / 205,454 | 7,777,240 / 5,194,340 |
+| RGB555 page 14, availability / balanced | 0 / 1 | 46,934 / 33,364 | 1,252,524 / 557,256 |
+| RGB565 page 12, availability / balanced | 0 / 3 | 256,490 / 228,676 | 7,777,240 / 5,194,340 |
+| RGB565 page 14 | 0 / 1 | 46,934 / 33,364 | 1,252,524 / 557,256 |
+| PAL8 (`-m 2`) page 12 | 0 / 3 | 323,476 / 189,077 | 3,897,340 / 2,605,804 |
+| PAL8 (`-m 2`) page 14 | 0 / 1 | 199,651 / 92,176 | 627,564 / 279,496 |
+| page 01, every mode and format | 0 | identical streams | |
+
+**Physical configuration.** P233 with the 64 MiB module restored, **1024x768**, 24 bpp first, then 16 bpp; 8 bpp not
+needed (E5 does not change the palette display; D6.2 §10 stands). 1024x768 is the resolution of D6.2 §10-§11 and of
+D-167, and the replay pages were prepared for its 1,008-pixel client area. At 800x600 the photographs would exceed the
+client area and the pages would have to be prepared again, losing the comparison with every earlier figure; the
+operator must be at the machine for the module change in any case, so the mode change adds no visit. The 32 MiB
+campaign is not repeated. The P3 is not used.
+
+**Matrix.** D6.2 §10 method: the production executable, one cell per job, first paint, 12 cached full repaints, 10
+scrolls of 40 rows, heap after the first paint, decoded-pixel CRCs against the host decoder; window 1024x700. Added at
+the end of each job, after the timed part: `imgstat` (U, L against A), `mem` (program heap, software stretch
+workspace) and `stretch report` (software and GDI draws). Three repetitions per cell (two for page 01), seeded random
+order within a display mode, identity (`SYSINFO`: 64 MiB, Windows 4.10.2222, display mode) before and after each mode,
+`MEMDIAG` before and after.
+
+| Block | Session (how obtained) | Cells | Jobs |
+|---|---|---|---:|
+| 24 bpp, A | RGB555 (`auto`, the production 24 bpp session) | pages 12, 14 x availability, balanced; page 01 | 14 |
+| 24 bpp, B | PAL8 with `-m 2` (the small-profile session on a high-colour display) | pages 12, 14 x availability, balanced | 12 |
+| 16 bpp, C | RGB565 (`auto`, control) | pages 12, 14 x availability, balanced | 12 |
+| 16 bpp, D | RGB555 fallback (`PixelFormat=rgb555`) | pages 12, 14 x availability, balanced; page 01 | 14 |
+| 16 bpp, E | PAL8 with `-m 2` | pages 12, 14 x availability, balanced | 12 |
+
+64 jobs plus 8 identity and memory jobs. Metrics per cell: first paint (busy, wall), decode time, cached repaint, scroll,
+heap after first paint, software stretch workspace, U and L against A, image registrations and evictions (none expected
+at 64 MiB), the server-side encoded and decoded sizes and reductions (table above; quality decisions are the fidelity
+floor's, recorded per reduced image), and path eligibility (soft draws, GDI fallbacks).
+
+**Comparison.** Per page, the median of the repetitions; the balanced/availability ratio per metric, paired by
+repetition order; the D6.2 §11 and D-167 values beside them (same pages, same window for D6.2; D-167's window was
+960x640, so its ratios are compared in direction and size only).
+
+**Acceptance criteria for a change proposal** (stated before measuring; all on both pages 12 and 14, for the session
+format concerned):
+1. every job `RESULT: ok`, CRCs equal, heap and GDI 0 at exit; the software path used for every stretched RGB555 or
+   PAL8 draw (GDI fallbacks 0), the workspace present only in sessions that stretch;
+2. cached repaint and scroll: balanced at most 1.10x availability;
+3. first paint: balanced at least 10 % shorter on one page and no more than 5 % longer on the other;
+4. heap after the first paint and decoded bytes not higher with balanced;
+5. page 01: every metric within 5 % between the two streams (identical content);
+6. RGB565 (control): balanced still meets 2-4; if it does not, that is reported as a finding against the current default.
+
+If the criteria hold, a change is still bounded by what the server can tell: `RGB555` also arrives from 15 and 32 bpp
+displays, where the band uses GDI and the D6.2 penalty is expected to remain (unmeasured on the P233; the P3 is not
+used), and `PAL8` from 8 bpp displays (balanced a measured gain, D6.2 §10) as well as from the small profile on high
+colour. A proposal would name the exact `auto` rule, the configurations measured, those it would also reach unmeasured,
+and the expected gain and cost; it would not be implemented in D8.6. Repaint improvements alone do not justify it.
+
+**Operator interventions.** (1) Replace the module with the original 64 MiB, set 1024x768 at 24 bpp, boot and confirm
+the runner; (2) after the 24 bpp blocks, set 1024x768 at 16 bpp (5-6-5); (3) afterwards, any mode the operator prefers.
+The agent changes no display setting.
+
+**Duration and resources.** P233 jobs of this kind have taken about 45 s each end to end: about 30 min for the 24 bpp
+blocks and 40 min for the 16 bpp blocks, plus identity checks and the mode change. Host: the replay and page servers
+only (no Chromium), well under 200 MiB, in the 2 GiB scope, stopped by pid; client run directory on the P233's local
+disk, no screenshots or dumps. One job at a time; stop at the first unexpected failure.

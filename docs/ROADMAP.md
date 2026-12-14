@@ -1053,7 +1053,7 @@ contained aggregate peak stays within the 2 GiB test ceiling (1401 MiB one burst
 leaves a memory-limited systemd scope on its own; tests contain it, and deployments are cautioned (`docs/RUNNING.md`
 §5.8). The server keeps freed memory after sessions end. A diagnostic run found no session state left reachable;
 long-term boundedness and the session reference cycles go to D8.7, with five resource criteria (`docs/d/D8-VALIDATION.md`
-§9.12). Next: D8.6 conditional policy reassessment (plan recovered, §10 there; not begun).
+§9.12). D8.6 open: C6 re-evaluated on the host with a keep proposal (no placeholder at the supported profiles), C3 matrix proposed, awaiting review (§10.1, §10.2 there).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as
