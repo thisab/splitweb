@@ -1058,7 +1058,7 @@ long-term boundedness and the session reference cycles go to D8.7, with five res
 to 1.1-1.2x (parity for RGB555 on a 24-bit band) with large memory and decode savings, but the RGB555 and PAL8
 representations still fail the repaint criterion in a rendering condition the server cannot distinguish. `auto` stays
 balanced for RGB565 and availability for RGB555, PAL8 and RGB888; cache policy and fit prediction unchanged
-(`docs/d/D8-VALIDATION.md` §10.8).
+(`docs/d/D8-VALIDATION.md` §10.8). D8.7 plan proposed (§11 there; not begun).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

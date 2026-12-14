@@ -14,7 +14,7 @@ server memory characterized with explicit limitations, its long-term boundedness
 closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and fit prediction unchanged.**
 Baseline `55717c1` (D7 accepted and closed); decisions through D-184.
 D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
-16 bpp (§10.4 to §10.7), no policy change. D8.7 has not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+16 bpp (§10.4 to §10.7), no policy change. D8.7 plan proposed (§11); not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -3119,3 +3119,240 @@ server cannot tell apart from one where it passes.
 (`docs/ROADMAP.md` checkpoint F, D-170) as evidence for investigating renderer-aware policy selection. Not authorized:
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
+
+## 11. D8.7 validation plan (proposed 2026-12-14; not begun; awaiting operator approval)
+
+**Obligations recovered.**
+- **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
+  production client and server at release defaults. Findings are classified as in §6, and every release-blocking defect
+  gets a targeted regression validation. Automated evidence does not count toward G10, and the agent never declares it passed.
+- **Manual display checks from D8.3** (D-176, §6.2), none of them passed yet: the 16-colour `TC16`, the start-up warning box, the
+  "Unsupported display" indicator and its clearing, usability at 640x480, visual quality at indexed and direct colour,
+  and window handling.
+- **Client long session** (§4.4, §4.5; `docs/d/D7-CLOSURE.md` M1). A soak longer than G1's 104 documents (about 4 minutes),
+  without repeating the workload matrix. It monitors swap growth, process commit, heap, GDI objects and recovery.
+- **Server resources** (D-182, §9.12). Criteria 1 to 5 are re-evaluated under extended turnover in one server process.
+  Criterion 4 (no materially unexplained cumulative growth) is open. 23 MiB of private growth is unexplained.
+- **Session reference cycles** (§9.11, §9.12). A bounded source-level review. Any correction is reviewed separately.
+
+**A finding that changes how §9.11 is read.** The server runs on CPython 3.14.4. Its collector thresholds are
+(2000, 10, 0), and that third value of 0 matches 3.14's incremental collector. In that collector the old generation
+is scanned in increments during the young collections, and an automatic generation-2 event does not occur. The first
+step of D confirms this model against the official 3.14 documentation. If it holds, "no generation-2 collection" in
+§9.11 is expected behaviour, not evidence that the collector was starved. The question becomes how long ended sessions
+wait for the increments to reach them. C2 measures that. The records of §9.11 stay as written.
+
+**Order: D, C, B, A.**
+- D comes first. It is host-only and cheap, and it decides whether a correction should be proposed before the soak.
+  That way C does not need to run twice.
+- C is host-only and needs no operator.
+- B is automated on the P233 in its current mode.
+- A runs last, on the final candidate (D-172).
+- A release-blocking defect found in A is corrected, then regression-tested. A sub-stage is re-run only if the
+  correction touches what it measured.
+
+### 11.1 D: session ownership review [code; host diagnostic optional]
+
+- **Scope.** The session's lifetime in `server/swcore/session.py`, `server/browsing/worker.py`,
+  `server/browsing/chromium.py` and the session handling in `server/browse.py`.
+- **Ownership questions.** Which objects refer back to the session or worker. Candidates are:
+  - bound methods registered as Playwright event handlers or thread targets;
+  - closures;
+  - stored exceptions and their tracebacks (frames);
+  - planner and strategy back-references;
+  - the per-session caches holding decoded payloads and encoded images.
+- **Optional diagnostic.** One host single-session run, contained in the 2 GiB scope. After the session ends, a
+  referrer walk (`gc.get_referrers`) from the ended session object, with no collection, confirms the cycles found by
+  reading. Test code only.
+- **Output.** For each cycle:
+  - the exact chain, its ownership relations and the resources it retains;
+  - whether it is ordinary cyclic garbage or an ownership defect (something that keeps state reachable or delays a
+    large buffer avoidably);
+  - where justified, a minimal natural correction (for example releasing a handler or a stored exception at session
+    end), its expected benefit and its regression risks.
+- **Not done.** No production change without separate approval. No general Python memory investigation. No forced
+  collection, `malloc_trim`, allocator or collector tuning, or restarts.
+
+### 11.2 C: server repeated-session soak [host]
+
+**Workload.** The D8.5 burst, unchanged:
+- configurations A to D with different negotiated limits, four concurrent sessions per burst, identical fixtures and
+  scripts, 15 s idle between bursts, no refusal probe;
+- the gallery served from files generated once and checked by hash (§9.11), which keeps the harness near 51 MiB
+  instead of about 360 MiB;
+- every burst compared with the isolated reference;
+- one persistent server process, contained in its scope (`--session-bus remove`), at release defaults.
+
+**C1, authoritative.** 30 bursts (120 sessions, about 35 minutes), then an idle observation with readings at 15 s,
+60 s and 300 s. No observer.
+- Recorded at each point: `smaps_rollup` (RSS, private anonymous, shared).
+- Recorded per burst: aggregate peak (descriptor-local `memory.peak` reset), server peak, equivalence with the reference,
+  containment, cleanup.
+
+**C2, diagnostic.** The same 30 bursts with a light observer:
+- automatic collections through `gc.callbacks` (generation, collected, duration), observation only;
+- session-owned object counts (weak sets);
+- `sys.getallocatedblocks()`;
+- glibc `mallinfo2` (in use, free retained, arenas);
+- `smaps_rollup`;
+- no tracemalloc;
+- one diagnostic full collection, only after the final idle reading, with readings before and after (the criterion-1
+  method of §9.11).
+
+C2 needs a small test-only change: a "light" observer level in `server/tests/obs_browse.py` with its own test. A
+tracemalloc run follows only if C2 leaves growth unexplained, and only with separate approval.
+
+C1 and C2 are never compared one for one. Every resource conclusion rests on C1.
+
+**Expected consumption.**
+- Burst aggregate peaks of 1.17 to 1.45 GiB with gallery files (§9.11). The server reached 531 MiB RSS after three
+  bursts.
+- If retention is bounded, peaks should stay near 1.5 GiB.
+- If growth continues as it did in bursts 1 and 2 (160 to 200 MiB per burst), the stage stop fires within a few
+  bursts. That outcome is itself the finding.
+
+**Limits and abort conditions.** Most are already in `d85run.py`:
+- a 2 GiB scope with `MemorySwapMax=0`, no ceiling increase;
+- abort at 1.75 GiB in the scope, plus a stage stop at 1600 MiB (`--stop-cgroup-mib 1600`);
+- host available memory below 4 GiB, or PSI some10 above 20 %;
+- more than 40 owned processes per session;
+- any owned process outside the scope;
+- cleanup incomplete before a burst;
+- any burst divergent from the reference, a stream problem or a client failure.
+Before the start, at least 8 GiB must be available on the host. Loopback only, ports 8094 to 8097. Chromium is
+sandboxed. Processes are stopped by pid.
+
+**Criteria proposed (D-182 criteria 1 to 5 made concrete; margins for the operator to approve).**
+1. **Release.** After every burst, every session's Chromium tree and threads have ended (C1, C2). After the final
+   diagnostic collection, no session-owned object is alive (C2).
+2. **No reachable session state.** After that collection, glibc heap in use is within 20 MiB of its start-up reading
+   (C2). This stays a provisional diagnostic criterion.
+3. **Characterized retention.** Post-collection memory above start-up is attributed by mechanism (glibc retained free
+   heap and arenas, Python allocator), and the remainder is reported (C2).
+4. **No materially unexplained cumulative growth.** A plateau test at the idle points: the maximum over bursts 21 to 30
+   does not exceed the maximum over bursts 11 to 20 by more than:
+   - 64 MiB of private anonymous memory (C1);
+   - 16 MiB of glibc heap in use (C2);
+   - zero live session objects, that is, never more than the bursts 11 to 20 maximum (C2).
+   The retained free heap and the arena count are reported with their trend. Growth beyond the margins is a failure,
+   not a pass with notes.
+5. **Peaks.** Every burst's aggregate peak stays below the 1.75 GiB abort, with headroom against 2 GiB reported. The
+   server process peak is recorded for deployment sizing (C1).
+
+C2 also reports natural collector behaviour: the number and kind of collections, and how long ended sessions take to
+be collected. Success is not decided by RSS alone or by one diagnostic collection.
+
+### 11.3 B: client long-session soak [hw, P233, current mode]
+
+**Configuration.**
+- Client side: the P233 with 64 MiB at 1024x768 and 16 bpp, unchanged. The production executable `822b754d4ff68ea7`
+  runs a test script with bounded logging (`-l`).
+- Server side: the browsing server on the host at release defaults, with one session at a time. It is contained in the
+  2 GiB scope and listens on the LAN only for this trusted-LAN test, as in D8.1 P2.
+
+**Workload (about 60 minutes, about 50 cycles, about 400 documents, twice M1's 200).**
+- Each cycle opens local fixture pages from the test page server (text, mixed images, the gallery).
+- It includes Back twice, Forward once, one reload, scrolling through each page and one `paint`.
+- `mem`, `gdi` and `imgstat` run at a fixed script point.
+- Every fifth cycle visits the five D-007 reference sites once. That bounds external requests, and live content is not
+  used for timing.
+- Every fifth cycle also runs `disconnect` and a reconnect, giving about 10 new server sessions in all.
+- `MEMDIAG` runs before and after.
+- On the host, the server's memory is sampled over the run. That is supplementary single-session evidence for C, not
+  part of its criteria.
+
+**Criteria proposed.**
+- `RESULT ok`. Heap and GDI 0 at exit.
+- Process commit at the cycle point varies by at most 64 KiB after cycle 1 (G1).
+- Live heap at the cycle point returns to its baseline within ±16 KiB (M1).
+- GDI object count at the cycle point is constant.
+- Median document time on fixture pages: the last third is at most 1.15x the first third (G1).
+- The client's encoded total equals the server's on every document (G3).
+- Every reconnect opens a new session without a spurious close (D8.2).
+- No placeholder on fixture pages that an isolated visit does not show.
+- Cumulative swap growth is recorded (D8.1 saw 968 KiB). It is flagged above 4 MiB.
+
+**Limits.** This exceeds the default job limits of `docs/d/D-READINESS.md` §1.1, so it needs a separate authorization:
+- one job, timeout 75 minutes;
+- compact per-cycle output, under 32 KiB in total;
+- a bounded log file;
+- payload under 2 MiB;
+- no screenshots.
+
+**Abort conditions.** The first `FAIL` line, a `wait` timeout, a client exit, the runner timeout, any server-side scope
+abort (as in C), or the operator stopping it. Nothing is retried automatically.
+
+**Reused, not repeated.** G1 (8 bpp), the 50 reconnects of D8.2, the 32 MiB sessions of D8.4, and C3 at 16 and 24 bpp.
+
+### 11.4 A: human visual and functional acceptance (G10) [operator, P233]
+
+Every block uses the production client started by hand and the server at release defaults, contained, on the LAN for
+the session. Logging is bounded. The operator's observations are the evidence.
+
+On-screen pixels are evidenced only by what the operator sees. Where automated compares run at 8 or 16 bpp, they are
+shadow compares, and they are reported separately. Screen read-back exists only at 24 bpp.
+
+**A1, release default mode.**
+- Free exploratory browsing on sites the operator chooses (no prescribed list), for as long as the operator judges
+  representative. At least one hour of normal use is suggested.
+- Observed:
+  - text layout and readability;
+  - image quality and position;
+  - scrolling and repaint;
+  - navigation, Back and Forward;
+  - links, forms and the supported controls (address bar);
+  - responsiveness;
+  - visual anomalies;
+  - expected placeholders and unsupported features.
+- Also observed: window resizing, maximizing and restoring, and direct-colour visual quality.
+- The server's memory is sampled for the length of the session.
+
+**A2, 640x480 at 16 bpp, then at 8 bpp.** Usability of the navigation controls, the address bar, the menus (mouse and
+Alt keys), the Connection dialog, the viewport, and scrolling with the bars and the keyboard. Indexed-colour quality
+is compared with direct colour on the same pages.
+
+**A3, 16 colours, last.**
+- `TC16` through the runner (automated).
+- The production client started by hand: the warning box and the indicator.
+- The return to a supported mode, by reboot: the indicator clears.
+
+**Evidence per block.** The mode from an `info` line, the client revision and executable hash, bounded logs, and the
+operator's observations classified as in §6. URLs are recorded only where useful and not personal. No credentials. No
+screenshots unless the operator approves them.
+
+### 11.5 Operator interventions (manual; distinct from automated runner jobs)
+
+| # | Before | Manual action by the operator | Automated around it |
+|---|---|---|---|
+| 1 | B | confirm the P233 at 64 MiB, 1024x768x16, runner up (no presence needed during B) | identity check, the B job |
+| 2 | A1 | switch the shared monitor to the P233; start the production client by hand; browse; record observations | identity check and `info` line |
+| 3 | A2 | set 640x480 at 16 bpp, then at 8 bpp (reboot only if the driver needs one); observe | identity and `info` per mode |
+| 4 | A3 | reboot into the 16-colour mode; start the production client by hand; observe | `TC16` through the runner |
+| 5 | end | reboot into the release default mode; confirm the indicator clears | final identity check |
+
+In total: one monitor switch, three display-mode changes and two or three reboots. D and C need nothing from the
+operator. No P3 validation is requested: no open criterion needs it.
+
+**Decisions needed before execution.**
+- The sub-stage order.
+- For C: the light observer level (test code), the single end-of-run diagnostic collection in C2 only, and the
+  criterion-4 margins.
+- For B: the long job, the LAN listener for the test, and the limited reference-site visits.
+- For A: which mode is the release default (1024x768 at 16 bpp, the current mode, needs no change; 24 bpp would add one
+  change), the operator's schedule, and whether screenshots are allowed.
+- For D: any correction found is approved separately, and the operator decides whether C runs on the corrected code.
+
+### 11.6 Before release
+
+**To be resolved in D8.7.** G10, the manual display checks of §6.2, the client long session, server criterion 4 (with
+criteria 1, 2, 3 and 5 re-checked under the soak), and the session-cycle review.
+
+**D8.8.** G9, the final checks of `docs/d/D7-CLOSURE.md` §10, run on the candidate accepted in D8.7: build and
+instruction checks, library tests and sanitizers, vectors and the differential, `reuse lint`, a licence scan of changed
+files, and the release packages.
+
+**Documented limitations, not blockers** (D-177, D-181, D-182, D-184):
+- Configurations not physically validated: 16 MiB, Windows 95 and ME, a 486, non-MMX CPUs, 15 bpp and other drivers.
+- Not shown: severe pressure states.
+- The containment caveat for deployments (`docs/RUNNING.md` §5.8).
+- The coverage of the C3 measurements.
