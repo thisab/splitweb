@@ -1028,8 +1028,12 @@ driver offers no 15 bpp mode.
 **D8.4 P3 933, third display mode (2026-12-14): 1280x1024 at 8 bpp, indexed palette device, met** (`docs/d/D8-VALIDATION.md`
 §8.2.4): PAL8 with the verified identity palette (256 of 256 exact), `TP` palette checks with 0 stale indices, PAL8 pixel
 check `TB8` 1,672 cases with 0 wrong and a negative control (equal to the P233 record), GDI path (software stretch
-correctly absent), 5 of 5 reference pages with accounting equal, 10 of 10 lifecycle cycles. Remaining on the P3: 24 bpp
-where the driver offers it.
+correctly absent), 5 of 5 reference pages with accounting equal, 10 of 10 lifecycle cycles.
+**D8.4 P3 933 stage closed (2026-12-14, D-178, `docs/d/D8-VALIDATION.md` §8.2.5):** the driver offers 8, 16 and 32 bpp
+only, all met; 15 and 24 bpp are recorded as unavailable on this driver (not failed); the strip-workspace accounting
+question is resolved (column map of the wider band). **Next: reduced-RAM P233 (§8.3), proposed:** physical 32 MiB first, in one
+operator intervention; 16 MiB is exploratory only, separately approved, and not a release criterion. Waits for the
+operator to install the module and confirm that Windows has booted.
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

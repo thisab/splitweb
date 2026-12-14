@@ -7,9 +7,9 @@ start-up detection of unsupported modes (D-174) and the initial-window fit (D-17
 geometry passed at 800x600 and 640x480, 8 and 16 bpp. Manual visual acceptance and the physical 16-colour check are
 not passed: they are deferred to one consolidated operator campaign in D8.7 (D-176, §6.2). D8.7 human exploratory
 validation (D-172, §6); final checks become D8.8. D8.4 re-planned (§8, D-177): the P3 933 campaign is prepared and
-waits for the operator; reduced-RAM P233 follows its review; Windows 95, 486 and non-MMX are recorded as unvalidated.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-177.
-D8.4 and later stages have not begun (no hardware has been accessed for D8.4). Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+is closed (8, 16 and 32 bpp met, §8.2.5); the reduced-RAM P233 stage is proposed (§8.3, D-178); Windows 95, 486 and non-MMX are recorded as unvalidated.**
+Baseline `55717c1` (D7 accepted and closed); decisions through D-178.
+D8.4: the P3 stage is closed (§8.2.5); the reduced-RAM P233 stage has not begun; D8.5 and later stages have not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -771,7 +771,7 @@ functions on the reviewed Windows 95 list).
 **Servers.** Every browsing server ran in a 2 GiB memory scope (peak 492 MB) and was stopped by its own pid. The
 manual-assessment server was stopped after the decision to defer the manual checks; it had received no connection.
 
-## 8. D8.4 legacy hardware and operating systems (re-planned 2026-12-13, D-177; P3 campaign prepared, not begun)
+## 8. D8.4 legacy hardware and operating systems (re-planned 2026-12-13, D-177; P3 stage closed 2026-12-14; reduced-RAM P233 stage proposed, D-178)
 
 **Scope** (§1: D7-CLOSURE M6, M7, C1, C5; C2 moved here from D8.3). Windows 95, the 486DX and 16/32 MiB are
 conditional support requirements: validated before support is declared, otherwise recorded as unvalidated with no
@@ -803,7 +803,7 @@ A result is stated in exactly one category.
 The initial release may proceed without physical Windows 95 or 486 validation, provided its documentation does not
 claim verified support for them. The instruction-set baseline is not raised.
 
-### 8.2 P3 933 campaign (prepared; waits for the operator; the machine has not been accessed)
+### 8.2 P3 933 campaign (closed 2026-12-14; 8, 16 and 32 bpp met; §8.2.5)
 
 **Purpose.** A second physical platform: a different CPU generation, graphics adapter and driver, hence different
 destination-band formats, display modes and timing. Compatibility and regression only: the P233 performance campaign
@@ -1094,25 +1094,149 @@ ports 8096 and 8095 and was stopped by its own pid.
 - PAL8 drawing exact against the source (`TB8`, 1,672 cases, negative control found) and equal to the P233 record.
 - GDI path (software stretch correctly absent), masks, scene compares, lifecycle and the five reference pages pass with
   accounting equal; heap and GDI 0 at exit in every job.
-- Not covered: physical screen pixels (no read-back); adapter and driver names; 24 bpp (not yet asked of the
-  operator); 15 bpp recorded as unavailable on this driver (not failed).
+- Not covered: physical screen pixels (no read-back); adapter and driver names; 24 bpp and 15 bpp (not offered by
+  this driver, recorded as unavailable and not failed, §8.2.5).
 
-### 8.3 Reduced-RAM P233 (M7; outline, detailed after the P3 review)
+### 8.2.5 P3 stage closure (2026-12-14)
 
-- **Order.** Physical modules first (32 then 16 MiB) if they can be obtained conveniently and safely: no
-  disassembly, troubleshooting or purchases solely for the matrix. Otherwise a `MaxPhysPage` limit, proposed by the
-  lead with backup and restore procedures and applied only after the operator approves it.
-- **Honesty.** Windows and the client must both report the memory actually available (`info`, and an independent
-  `SYSINFO`). An OS-limited result is labelled as such (§8.1), with the installed RAM stated.
-- **Tests.** Start-up and connection; realistic browsing; negotiated image budgets (IMAGES.md 4.7); mixed codecs
-  (DEFLATE and JPEG, A > 0 at 16 MiB); cache eviction and recovery; temporary placeholders; resource cleanup;
-  responsiveness; the D8.1 pressure subset only at the controller's own thresholds, with no aggressive artificial
-  pressure at 16 MiB.
-- **Runner overhead, measured independently.** The runner's resident footprint is measured without the client: the
-  available memory reported by `SYSINFO` or `MEMDIAG` with no runner, with the runner idle and with the runner
-  running a trivial job. The first of these needs the operator to start the program by hand. The client's figures are
-  then read net of it.
-- **Restoration.** The original configuration is restored and confirmed with an `info` line.
+**Display depths.** [operator] The P3's driver offers 8, 16 and 32 bpp only. Neither 15 nor 24 bpp is offered. The
+adapter and driver names and versions were not reported and are not recorded.
+
+| Depth | Format (measured) | Path | Result | Section |
+|---|---|---|---|---|
+| 32 bpp | 32-bit BGRX | GDI (software stretch not used) | met | §8.2.2 |
+| 16 bpp | 16-bit 5-6-5, odd-column workaround engaged | native 5-6-5; strips eligible and exercised | met | §8.2.3 |
+| 8 bpp | PAL8, identity palette from the halftone palette | GDI (palette display) | met | §8.2.4 |
+| 15 bpp | not offered by the driver | not run | **unavailable, not failed** | none |
+| 24 bpp | not offered by the driver | not run | **unavailable, not failed** | none |
+
+The unavailable depths are recorded as *untested* in the sense of §8.1 for this adapter and driver (no mode to test),
+not as a failure and not as a limitation of the client. 24 bpp was physically validated on the P233 (D6.1, D7) and
+stays so for that machine only; 15 bpp has no physical evidence on any machine and stays *untested* (README). No
+claim is made that either works on another adapter. No further P3 test or display change is planned.
+
+**The strip-workspace accounting discrepancy is resolved** (review in §8.2.3, `56ba0e4` and `f71976a`). The 512 B
+difference between the 11,264 B recorded earlier at 1,024 columns and the 11,776 B measured here at 1,280 columns is
+the column map, `(2 * columns + 3) & ~3` bytes: 256 more columns, 512 B more. A device job on the P3 at 16 bpp
+confirmed it: the program heap differed by exactly 11,776 B between GDI-forced and strip sessions, the library charge
+was unchanged, and the heap was 0 at exit. It is not an allocation of another kind and not a defect; the workspace is
+outside the image budget and the D7.1 controller by D-167. The same review corrected a documentation figure for the
+maximum workspace (21,504 B at 4,096 columns), and the 8 bpp session added no accounting difference (workspace 0 B).
+
+**Stage verdict (operator).** All available P3 depths passed; the P3 campaign is accepted and complete. Scope of the
+evidence: this adapter and driver, Windows 98 SE, 1280x1024, one machine (Pentium III 933, 512 MiB). A P3 run does not
+establish 486, Windows 95, 16-bit runtime or low-memory compatibility (§8.1). Statements made for 32 and 16 bpp about
+physical screen pixels are not made: screen read-back exists only at 32 bpp.
+
+### 8.3 Reduced-RAM P233 (M7; plan proposed 2026-12-14, D-178; waits for the 32 MiB module)
+
+**Status.** Proposed, not begun. The operator has a physical 32 MiB module for the P233. Whether a 16 MiB module
+exists, and whether Windows 98 SE can run adequately on 16 MiB with the loaded drivers, networking and the runner, is
+unknown. **32 MiB physical is the priority and the only configuration planned in detail.** 16 MiB is an exploratory
+operating-limit test (below), is not a release criterion, and needs a separate approval.
+
+**Evidence category (§8.1).** 32 MiB with the module installed is *physically validated* for this machine, Windows 98
+Lite, driver and mode, with the installed RAM stated. An OS-limited run (`MaxPhysPage`) is *OS-limited physical*, states
+the installed RAM, and is not a claim about a machine that has less RAM installed. The previous P233 evidence at
+64 MiB (D8.1, G1 to G5) is the reference; it is not repeated.
+
+**What is already settled by design, and what this campaign measures.** The negotiated budget follows IMAGES.md §4:
+A = min(0.30 P, V - O - W_max - H, manual), with profile 8 for P of 24 MiB or more (O about 3.46 MiB), W_max 384 KiB
+with JPEG (48 KiB with DEFLATE only), H = max(2 MiB, P/16), and A_min = 128 KiB. For P of about 32 MiB the cap
+0.30 P is about 9.4 MiB, A reaches it at V of about 15.3 MiB, and A is at least A_min only if V is at least about 6.0
+MiB (5.6 MiB with DEFLATE only); below that A = 0 and every image is a placeholder with "Insufficient memory for
+images". The V of 14 MiB in the §4.7 table for 32 MiB is an **assumption**; V has never been measured at 32 MiB, and
+the D7.1 controller (scaled over P of 32 to 63 MiB) has never run on hardware at the 32 MiB end. At 64 MiB, V seen by
+the client at session start ranged from about 16 to 31 MiB (disk cache dependent), so V at 32 MiB cannot be predicted
+from it. The campaign records what the machine actually offers and checks that the client's behaviour follows the
+rules for that V.
+
+**Single operator intervention (the only one planned for the 32 MiB stage).** The lead needs the shared monitor on the
+P233 and the module changed once. No DOS interaction at any point.
+1. **Shut down** Windows normally on the P233 and power it off. Replace the installed module with the 32 MiB one (the
+   only module installed during this stage; keep the original safe; the P233's other settings stay as they are).
+2. **Power on and boot Windows 98 normally** (not Safe Mode). If the BIOS reports a changed memory size, accept its
+   default; note the memory count the BIOS shows. If Windows runs a disk check or detects hardware, let it finish.
+   Change no BIOS, Windows, virtual-memory, driver or display setting.
+3. **Let the machine settle for about two minutes at the idle desktop** with no extra programs open, and with the
+   runner started the way it always starts. This keeps the available-memory reading free of start-up activity.
+4. **Switch the shared monitor to the P233. Leave the display mode as it is.** Preferred, if it is the mode it already
+   uses: **1024x768 at 16 bpp (5-6-5)**, the mode last used for the P233 (native path, strips eligible; band memory is
+   modest), so that the only changed variable is RAM. If the mode differs, do not change it; tell the lead the mode.
+5. **Read, do not change** (Control Panel, System): the RAM figure on the General tab (for example "32.0 MB RAM"), and
+   on the Performance tab the memory, System Resources percentage and the virtual-memory line. Tell the lead those
+   values, and whether virtual memory is "managed by Windows" (it must stay so).
+6. **Tell the lead**: "32 MiB installed, Windows booted, runner running", the BIOS memory count, the figures of step 5
+   and the display mode. Nothing else is needed until the stage report. If the machine does not boot, hangs, or the
+   runner does not appear, stop and report the symptom; the lead attempts no repair.
+
+**Lead preparation after that message (no further operator action).** A local job tool for the P233 target (explicit
+`--target` of the P233 with the targets file on every call; the default configuration still addresses the abandoned
+top-level root and must never be used), requiring family 5 model 4 and a physical memory of about 32 MiB, and failing
+closed on any other routing. Identity is revalidated after any runner restart.
+
+**Campaign (minimum sufficient; one job at a time, the jobs are short and bounded, about ten).**
+| Step | Job | What it establishes |
+|---|---|---|
+| R0 | `status`, `SYSINFO` | identity (family 5 model 4, Windows build), OS-visible physical and available memory, load, the display mode actually in use |
+| R1 | `MEMDIAG` (D5, read-only report) | VMM and VCache counters, swap-file and page-out figures, with the runner idle between jobs; the baseline for R5 |
+| R2 | client `info` and a start with the synthetic server | the client's physical and available memory agree with `SYSINFO` (the same page counts, within the change between two reads); profile chosen; HELLO values: negotiated A, R, max_encoded, max_decoded, codecs listed. Compared with the formula above for the V measured. Repeated once for the variation of V |
+| R3 | `TC`, `TR`, `TM` | start-up, rendering regression, masks at this RAM (RESULT ok, heap and GDI 0) |
+| R4 | `REF`: the five D-007 pages | real navigation, scrolling and paints; `imgstat` after each page; G3 (client U equals planner U) per document; heap and GDI peaks |
+| R5 | reduced D8.1 `p1`: byte-limited synthetic mixed codecs (DEFLATE and JPEG), 3 cycles, no `mempress` | allocation and cache behaviour at the negotiated budget: evictions, `DECODE_NO_MEMORY`, placeholders, recovery on the next page; the controller state log (`memctrl`) |
+| R6 | degradation: a page whose decoded images exceed the budget | graceful "Image cache full" or placeholders, no crash, no FAILED image, recovery after navigation |
+| R7 | controller subset, only if R2 to R5 pass and the operator is warned first | at most one bounded `mempress grow` with an explicit ceiling at a fraction of the V measured, a stop condition and the controller's own thresholds (D-177 item 5); no pressure beyond the controller's thresholds |
+| R8 | `MEMDIAG` again about ten seconds after the last job exit | cleanup: available memory back near the R1 value, swap file not left grown, accounts 0 |
+
+Stop conditions for every job: a failed RESULT, a hang or runner unresponsive, memory failures beyond the designed
+placeholder behaviour, sustained swap growth (page-outs growing from one sample to the next across the controller's
+own dwell), or available memory below the controller's own floor. The first unexpected failure stops the stage; no
+automatic retry; the lead reports and waits. Disk writes stay minimal (one small log per job, no BMP or screenshot
+job), and the swap file is Windows' own (not changed, not resized).
+
+**Runner and system overhead, measured independently.** What the client sees as V already includes the system, the
+drivers and the runner. The runner's own share cannot be separated by a job, since a job runs under the runner. The
+first measure is therefore (a) the difference of V between the R0/R2 reads with the runner serving a job, and (b) the
+64 MiB references. A baseline with no runner (the operator stops the runner and starts `SYSINFO` by hand, from a
+folder where a job left it) is **optional**, requested only if the margin between V and the 6.0 MiB threshold, or the
+cap at 15.3 MiB, is within the runner's likely footprint (1 to 2 MiB). It would be a second, small operator action.
+
+**Acceptance for 32 MiB (this machine, this mode).**
+- M1 Honesty: the OS, `SYSINFO` and the client agree on physical and available memory; the installed RAM is stated.
+- M2 Adaptation: the negotiated A, R and the codec list equal the formula for the V measured (no manual override), or
+  the deviation is explained; A of 0 with placeholders is an expected, valid outcome if V is below the threshold.
+- M3 Every job ends with RESULT ok, 0 skipped, heap and GDI 0; G3 holds on the five reference pages.
+- M4 Graceful degradation: memory failures are the designed `Image cache full` or placeholder behaviour, never a crash,
+  a FAILED image or an unhandled allocation failure; recovery after navigation.
+- M5 Cleanup: accounts return to 0 and the OS's available memory returns near its idle value.
+- M6 Responsiveness is **recorded, not graded**: full-repaint median, paint maximum, document wait (D8.1 method)
+  against the 64 MiB references. A ratio above 2 triggers an investigation of whether the cause is the client or
+  Windows paging; it is not a failure by itself.
+
+**SplitWeb defect or OS limitation.** The classification is by evidence, not by outcome: a defect is a client heap or
+GDI leak, an accounting mismatch (G3), A not following the rule for the V measured, an unhandled allocation failure,
+a controller transition against its documented thresholds, or a crash inside the client; each needs its own
+regression test before any change (D8.4 rule). An OS limitation is slowness or refusal explained by paging (page-out
+counters, swap growth), system-resource exhaustion that the client's own counts do not explain, the OS, driver and
+runner footprint lowering V, or a failure that reproduces without the client. The `MEMDIAG` counters, the client's
+`mem` and `memctrl` lines and the runner status are read together before a verdict; an unexplained case is reported
+as unexplained, not assigned.
+
+**16 MiB (exploratory; separate approval; not a release criterion).** Proposed only after the 32 MiB report.
+- If a physical 16 MiB module exists and the operator wants to try it: the same single-intervention pattern, the
+  first question being whether Windows, its drivers and the runner run at all. A refusal to boot or an unusable system
+  is a valid, recorded result (the OS limit), not a defect.
+- Otherwise `MaxPhysPage` in the `[386Enh]` section of `SYSTEM.INI` with the 32 MiB module installed (the value is a
+  hexadecimal count of 4 KiB pages: 16 MiB would be `1000`; to be confirmed against the Microsoft documentation before
+  it is proposed). It would be proposed with the exact edit, a backup copy of `SYSTEM.INI` made first, and the restore
+  step, and applied only after the operator approves it; the edit is made by the operator in Windows (no DOS), followed
+  by one reboot, and the original file is restored and confirmed with an `info` line afterwards. The result is
+  *OS-limited physical* with 32 MiB installed stated. Pressure stays minimal (R7 is not run): at 16 MiB the rule
+  (profile 4, O about 1.6 MiB) needs V of about 4.1 MiB for A to reach A_min, and the §4.7 table's V of 6 MiB is an
+  assumption; "A = 0, placeholders, navigation still works" is a plausible graceful outcome to verify.
+
+**Restoration.** At the end of the stage the operator restores the original RAM configuration when convenient; an
+`info` line and `SYSINFO` confirm it. No Windows, BIOS or driver setting is changed by the lead at any point.
 
 ### 8.4 Legacy targets without hardware (M6, C1, C5)
 

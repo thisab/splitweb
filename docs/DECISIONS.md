@@ -7028,3 +7028,39 @@ configuration from standing in for another, and the stage order puts the cheapes
 
 **Limits.** None of the categories above is a pass of a stage; the stage results will be recorded in D8-VALIDATION
 as they are produced.
+
+## D-178 · 2026-12-14 · D8.4 P3 stage closed; reduced-RAM P233 stage: 32 MiB physical first, 16 MiB exploratory only
+
+**Decision.**
+1. **The P3 stage is closed.** The P3's driver offers 8, 16 and 32 bpp only; all three passed (D8-VALIDATION §8.2.2 to
+   §8.2.4). 15 and 24 bpp are recorded as *unavailable on this adapter and driver*, neither failed nor tested, and no
+   further P3 test or display change is planned. The strip-workspace accounting question is resolved (§8.2.3,
+   §8.2.5): the 512 B is the column map of the wider band, not a discrepancy.
+2. **Reduced-RAM P233 stage (M7) is planned around a physical 32 MiB module**, in one operator intervention (module
+   change, normal boot, the display mode left as it is, read-only reports), with the campaign of §8.3: identity and
+   memory honesty, negotiated budget against the rule for the V measured, allocation and cache behaviour, graceful
+   degradation, cleanup, and responsiveness recorded without a target.
+3. **16 MiB is an exploratory operating-limit test, not a release criterion.** It needs a separate approval, whether
+   by a physical module (if one exists) or by `MaxPhysPage` with a backup and restore of `SYSTEM.INI`; the result is
+   stated as OS-limited physical with the installed RAM. An inability of Windows 98 SE with the loaded drivers and the
+   runner to operate at 16 MiB is a valid recorded result, not a SplitWeb defect.
+4. **Defects and OS limitations are separated by evidence** (page-out and swap counters, the client's own counts, the
+   runner status), and an unexplained case is reported as unexplained. A client defect found is corrected only with
+   its own regression test and review.
+
+**Alternatives.**
+- **Start at 16 MiB.** Not chosen: with an unknown OS, driver and runner footprint a failure to boot or run would
+  say nothing about the client, and it would mix several dimensions.
+- **Use `MaxPhysPage` instead of the 32 MiB module.** Not chosen: a physical module is available, and the category
+  *physically validated* is stronger than *OS-limited physical*; `MaxPhysPage` stays the means for 16 MiB.
+- **Measure the runner overhead with a mandatory no-runner baseline.** Not chosen: it needs a second operator action;
+  it is requested only if the result lies within the runner's likely footprint of a threshold.
+- **Grade responsiveness against a fixed target.** Not chosen: the stage is a compatibility and graceful-degradation
+  check, not a performance campaign; a large ratio to the 64 MiB reference triggers an investigation instead.
+
+**Rationale.** The evidence order follows what the hardware allows and keeps one variable (installed RAM) changing per
+step. Preserving normal Windows virtual-memory behaviour keeps the result about the machine as it would be used.
+
+**Limits.** Windows 98 Lite on the P233 does not establish Windows 95, a 486, a 16-bit runtime or any other machine
+with less RAM (§8.1). The thresholds quoted for the budget are the IMAGES.md §4 rules; the V values at 16 and 32 MiB
+in its table are assumptions until this stage measures them.
