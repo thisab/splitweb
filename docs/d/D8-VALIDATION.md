@@ -935,8 +935,8 @@ and eligibility lines, and keeps compact summaries. It has not been run: no hard
 the operator's mode 1280x1024 at 32 bpp, no palette device. The graphics adapter and driver names were not reported
 by the operator and are not recorded. Client build `dfa536b` (exe sha256 prefix `26ec47faac766814`, the D8.3
 build, unchanged since), on revision `b2e7882` of the repository. Runner 0.2.0 on its own nested root; identity by
-`SYSINFO` and by each job's `info` line (never the P233's 65,020 KiB). One job at a time, nine in all (`SYSINFO` twice:
-the first run's log was not read by the evaluation script, a script defect and not a device result), no P233 job, no display change. The server of
+`SYSINFO` and by each job's `info` line (never the P233's 65,020 KiB). One job at a time, nine in all (`SYSINFO` twice, see
+"Evaluation-script defect" below), no P233 job, no display change. The server of
 each network job ran in a LAN port of the 8094-8096 range, the browsing server in a 2 GiB scope, and was stopped by its
 own pid.
 
@@ -953,6 +953,25 @@ own pid.
 
 All nine jobs ended with RESULT ok, 0 errors, 0 skipped checks, heap and GDI 0 at exit. The runner returned to idle,
 no server or scope remained, the P233 was not addressed.
+
+**Evaluation-script defect (not a device result).** The first `SYSINFO` job completed on the P3 (exit 0, log collected
+by the runner). The local job tool then read the program's standard output, which `SYSINFO` leaves empty because it
+writes only `SYSINFO.LOG`, and so overwrote the identity record with an empty file. The device behaved correctly. The
+tool was corrected to read the collected log from the local result store by job id, and `SYSINFO` was run a second
+time to produce the record used by every later job's identity comparison. No device result, count or verdict depends
+on the first run. The job count above (nine) includes both.
+
+**Skipped checks versus checks that do not apply.** The client's `RESULT` line counts *skipped checks*: assertions
+a script asked for that the display could not perform, namely `compare` and `wshot` where the display cannot be read
+back and there is no shadow, and palette commands that expect an identity palette on a display that has none. Any
+such skip means a verification did not happen and is reported as missing evidence, never as a pass. Checks that are
+**intentionally inapplicable** to a band or display class are different. They are logged as `skipped` or `not
+available`, are not counted, and are not missing evidence, because the design excludes them. At 1280x1024 at 32 bpp
+these were `dibcheck` and `dibmap` (they exercise the 5-6-5 DIB path only), `ssdiff` (it needs the strip path, which a
+32-bit band does not use), and the palette checks (`TP` is not run on a direct-colour display). Reading the verdict:
+"0 checks skipped" says every requested assertion ran, and the inapplicable lines say which assertions the mode does not
+have. For each later mode the expected inapplicable checks are fixed in advance by the table of expected behaviour
+(§8.2): for example `TP` runs only at 8 bpp, and `dibcheck`, `dibmap` and `ssdiff` only on a 5-6-5 or 24-bit band.
 
 **Acceptance verdict (§8.2, for this mode only): met.**
 - Identity recorded, with the adapter, driver and mode list marked as not yet reported.
