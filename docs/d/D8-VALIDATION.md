@@ -883,6 +883,7 @@ physically validated result for that adapter, driver and mode only (§8.1).
 | `SYSINFO` | identity: CPU, RAM, Windows, display, timers | once |
 | `TC` | display classification (D-174), no start-up box in test mode | default |
 | `TB` | `dibcheck` and `dibmap`: native 5-5-5 and 5-6-5 destination band, read back; detection of the band format | each |
+| `TB8` | `dibcheck` for PAL8 on a 256-colour display with the identity palette (1,672 cases, negative control); added 2026-12-14 (the matrix had listed only `TB`) | 8 bpp |
 | `TR`, `TM` | rendering regression (identical compares, 0 wrong mask pixels), masks | each |
 | `TP` | 8-bit palette: identity palette, realization, stale-index checks | 8 bpp |
 | `TE` | software-stretch eligibility on the band in use (D-167): logs, `stretch` counters, strips against GDI (`ssdiff`), `compare`; GDI paired paints as context | each |
@@ -971,7 +972,9 @@ these were `dibcheck` and `dibmap` (they exercise the 5-6-5 DIB path only), `ssd
 32-bit band does not use), and the palette checks (`TP` is not run on a direct-colour display). Reading the verdict:
 "0 checks skipped" says every requested assertion ran, and the inapplicable lines say which assertions the mode does not
 have. For each later mode the expected inapplicable checks are fixed in advance by the table of expected behaviour
-(§8.2): for example `TP` runs only at 8 bpp, and `dibcheck`, `dibmap` and `ssdiff` only on a 5-6-5 or 24-bit band.
+(§8.2): for example `TP` and the PAL8 `dibcheck` (`TB8`) run only at 8 bpp, and the 5-6-5 `dibcheck`, `dibmap` and `ssdiff` only on a
+5-6-5 or 24-bit band. (The 8 bpp form of `dibcheck` exists and is not inapplicable at 8 bpp: plain `TB` skips it there because
+no palette session has been set up, so the PAL8 form needs `TB8`. This was a gap of the P3 matrix, not a defect of the client.)
 
 **Acceptance verdict (§8.2, for this mode only): met.**
 - Identity recorded, with the adapter, driver and mode list marked as not yet reported.
@@ -1053,6 +1056,46 @@ with no target and no comparison with the P233 is claimed. 15 bpp is not offered
 - **Scope of the equivalence claim.** The strip-versus-GDI comparison (`ssdiff`, with its negative controls) holds for the
   band's bits and the window's shadow. This mode cannot be read back from the screen, so no claim is made about the
   physical screen pixels.
+
+### 8.2.4 P3 results: 1280x1024 at 8 bpp, indexed (palette device) [hw, 2026-12-14]
+
+**Configuration.** The operator set 256 colours. The P3's runner had restarted again (instance id changed): identity
+was revalidated with `SYSINFO` before any client job (family 6 model 8 stepping 6, 523,260 KB, Windows 4.10 build 2222
+"A"; display 1280x1024, 8 bits per pixel, palette yes) and by every job's `info` line (`is_p233` false and identity
+match true in all nine). Client `26ec47faac766814` (unchanged), repository revision `f71976a`. One job at a time on the
+P3 only; no P233 job, no display change by the lead. Adapter and driver names were not reported and are not recorded.
+**Classification by measurement:** "8 bits per pixel x 1 plane, palette device yes (256 entries)", band "compatible
+bitmap" 1280x819 (1,048,320 B), negotiated format **PAL8 with the identity palette**; the identity palette was built
+from the halftone palette and verified (256 system entries equal, 256 indices show their colour, 256 on their own entry).
+The screen cannot be read back at this depth, so `compare` uses the shadow (raw indices); the equivalence claim does not
+extend to physical screen pixels.
+
+| Job | Result | Measurements and observations |
+|---|---|---|
+| `SYSINFO` | identity recorded | as above; timer 1,193,180 Hz |
+| `TC` | ok, 0 errors, 0 skipped, heap and GDI 0 | real mode within the intended scope; the pretended modes (4 bpp, 320x200, 640x400 at 1 bpp) give flags 1, 2 and 3 with the D-174 messages; "software stretch not used (a palette display)" |
+| `TP` | ok, 0 errors, 0 skipped, heap and GDI 0 | identity palette verified (256 of 256 on their own entry, largest channel error 0); index and colour tables both exact; the system-colour (background) palette: 256 indices show the nearest system colour, 0 stale; the script-forced stand-in fallback (generation 2) verified (256 system entries equal, 256 indices show their colour; 249 on their own entry, the stand-in layout's figure, not compared with another machine); palette events and activations (WM_QUERYNEWPALETTE, WM_PALETTECHANGED) as expected; seams 0; solid fill and text 0 pixels not nearest; foreground realization mean 62 us (largest 162 us), verification 47 us; cached lookup 63 ns against 3,437 ns cold; PAL8 draw of 640x16 about 88 us (index table) and 90 us (colour table); activation 6.1 and 14.6 ms with a 0.7 ms repaint |
+| `TB` | ok | `dibcheck` and `dibmap` skipped by design in this script (no palette session; see the correction in §8.2) |
+| `TB8` | ok, 0 errors, 0 skipped, heap and GDI 0 | PAL8 `dibcheck`: **1,672 cases (960 integer or 1:1), 5,589,196 visible pixels checked against the source, 0 wrong**, 0 outside the visible part; non-integer ratios 485,712 pixels, 0 beyond the destination pixel's footprint neighbours; negative control (one pixel changed) found. These figures equal the D6.1 P233 record (1,672 cases, 0 wrong) |
+| `TR` | ok | 16 compares **shadow identical (raw indices)**; heap and GDI 0; imgstat 27 paints, 4 decodes, 0 failed |
+| `TM` | ok | mask self-test on the palette band: 150 cases, 37,800 pixels, worst level error 0, 0 wrong, 0 changed outside the clip; 18,900 MASK2 pixels "not drawable here" (palette band, as designed); heap and GDI 0 |
+| `TE` | ok | software stretch **not used (palette display)**: 0 attempts, 0 workspace, 0 soft draws, `ssdiff` not available (no `ssdiff` negative control applies, since no strip path exists on this band); GDI-forced and automatic paints equal in kind and time (1,978 and 1,987 us per full repaint); every compare shadow identical |
+| `REF` | ok, 0 errors, 0 skipped, heap and GDI 0 | HELLO negotiated **PAL8 (identity palette)**; 5 of 5 reference pages (3,533, 555, 519, 272 and 511 records); **G3: the client's U equals the planner's U for 5 of 5 documents** (26,539, 26,752, 38,242, 138,567, 156,664); imgstat FAILED 0 and no refusals; program heap peak 488,238 B (391 allocations, 0 failures), library charge 415,016 B live, GDI peak 59; software stretch workspace 0 B; 43 paints, max 28.2 ms (decoding) |
+| `LIFE` | ok, 0 errors, 0 skipped, heap and GDI 0 | 10 of 10 stale-`FD_CLOSE` reuse cycles (the old handle reused each time), no spurious close |
+
+**Evaluation notes.** The first plan listed `TB` as the pixel check for every mode; at 8 bpp the PAL8 check is `TB8`
+(§8.2 table corrected above). `TB`'s skip was the design's behaviour, so the gap was in the script matrix, and it was
+closed by running `TB8` in the same session, with no further display change. The server for `REF` and `LIFE` ran on LAN
+ports 8096 and 8095 and was stopped by its own pid.
+
+**Acceptance verdict (§8.2, for this mode only): met.**
+- Indexed format and palette handling verified on the P3 driver: identity palette from the halftone palette, 256 of 256
+  exact, realization, activation, background and fallback paths, 0 stale indices.
+- PAL8 drawing exact against the source (`TB8`, 1,672 cases, negative control found) and equal to the P233 record.
+- GDI path (software stretch correctly absent), masks, scene compares, lifecycle and the five reference pages pass with
+  accounting equal; heap and GDI 0 at exit in every job.
+- Not covered: physical screen pixels (no read-back); adapter and driver names; 24 bpp (not yet asked of the
+  operator); 15 bpp recorded as unavailable on this driver (not failed).
 
 ### 8.3 Reduced-RAM P233 (M7; outline, detailed after the P3 review)
 

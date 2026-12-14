@@ -1024,7 +1024,12 @@ P233 stage follows the P3 review.
 **D8.4 P3 933, second display mode (2026-12-14): 1280x1024 at 16 bpp, measured 5-6-5, met** (`docs/d/D8-VALIDATION.md`
 §8.2.3): native 5-6-5 path verified (driver needs the odd-column workaround), software stretch eligible and exercised,
 strips equal to GDI on the compared pixels with a negative control, 5 of 5 reference pages, accounting equal. The
-driver offers no 15 bpp mode. Remaining on the P3: 8 bpp (with `TP`) and 24 bpp where offered.
+driver offers no 15 bpp mode.
+**D8.4 P3 933, third display mode (2026-12-14): 1280x1024 at 8 bpp, indexed palette device, met** (`docs/d/D8-VALIDATION.md`
+§8.2.4): PAL8 with the verified identity palette (256 of 256 exact), `TP` palette checks with 0 stale indices, PAL8 pixel
+check `TB8` 1,672 cases with 0 wrong and a negative control (equal to the P233 record), GDI path (software stretch
+correctly absent), 5 of 5 reference pages with accounting equal, 10 of 10 lifecycle cycles. Remaining on the P3: 24 bpp
+where the driver offers it.
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as
