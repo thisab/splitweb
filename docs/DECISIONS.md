@@ -7037,10 +7037,16 @@ as they are produced.
    further P3 test or display change is planned. The strip-workspace accounting question is resolved (§8.2.3,
    §8.2.5): the 512 B is the column map of the wider band, not a discrepancy.
 2. **Reduced-RAM P233 stage (M7) is planned around a physical 32 MiB module**, in one operator intervention (module
-   change, normal boot, the display mode left as it is, read-only reports), with the campaign of §8.3: identity and
+   change, normal boot, the display resolution and colour depth kept unchanged, system and memory information taken
+   through `SYSINFO` and `MEMDIAG` with minimal manual checks), with the campaign of §8.3: identity and
    memory honesty, negotiated budget against the rule for the V measured, allocation and cache behaviour, graceful
    degradation, cleanup, and responsiveness recorded without a target.
-3. **16 MiB is an exploratory operating-limit test, not a release criterion.** It needs a separate approval, whether
+3. **Results are stated in one of three classes:** full browsing functionality with a reduced image budget;
+   controlled degradation (placeholders, functional text navigation), where a zero image budget satisfies graceful
+   degradation but does not establish full browsing functionality at that memory size; or a failure or
+   resource-management defect. The optional pressure test (R7) needs its own operator approval.
+   **16 MiB is an exploratory operating-limit test, not a release criterion**; its decision is deferred until the 32 MiB
+   results exist. It needs a separate approval, whether
    by a physical module (if one exists) or by `MaxPhysPage` with a backup and restore of `SYSTEM.INI`; the result is
    stated as OS-limited physical with the installed RAM. An inability of Windows 98 SE with the loaded drivers and the
    runner to operate at 16 MiB is a valid recorded result, not a SplitWeb defect.

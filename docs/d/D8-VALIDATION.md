@@ -1130,7 +1130,7 @@ physical screen pixels are not made: screen read-back exists only at 32 bpp.
 
 ### 8.3 Reduced-RAM P233 (M7; plan proposed 2026-12-14, D-178; waits for the 32 MiB module)
 
-**Status.** Proposed, not begun. The operator has a physical 32 MiB module for the P233. Whether a 16 MiB module
+**Status.** Procedure accepted by the operator (2026-12-14); not begun; waits for the operator's confirmation that the module is installed, Windows has booted and the runner is operational. The operator has a physical 32 MiB module for the P233. Whether a 16 MiB module
 exists, and whether Windows 98 SE can run adequately on 16 MiB with the loaded drivers, networking and the runner, is
 unknown. **32 MiB physical is the priority and the only configuration planned in detail.** 16 MiB is an exploratory
 operating-limit test (below), is not a release criterion, and needs a separate approval.
@@ -1160,17 +1160,17 @@ P233 and the module changed once. No DOS interaction at any point.
    Change no BIOS, Windows, virtual-memory, driver or display setting.
 3. **Let the machine settle for about two minutes at the idle desktop** with no extra programs open, and with the
    runner started the way it always starts. This keeps the available-memory reading free of start-up activity.
-4. **Switch the shared monitor to the P233. Leave the display mode as it is.** Preferred, if it is the mode it already
-   uses: **1024x768 at 16 bpp (5-6-5)**, the mode last used for the P233 (native path, strips eligible; band memory is
-   modest), so that the only changed variable is RAM. If the mode differs, do not change it; tell the lead the mode.
-5. **Read, do not change** (Control Panel, System): the RAM figure on the General tab (for example "32.0 MB RAM"), and
-   on the Performance tab the memory, System Resources percentage and the virtual-memory line. Tell the lead those
-   values, and whether virtual memory is "managed by Windows" (it must stay so).
-6. **Tell the lead**: "32 MiB installed, Windows booted, runner running", the BIOS memory count, the figures of step 5
-   and the display mode. Nothing else is needed until the stage report. If the machine does not boot, hangs, or the
+4. **Switch the shared monitor to the P233. Keep its existing resolution and colour depth unchanged** (operator
+   decision), so that the installed RAM is the primary experimental variable. The lead reads the mode actually in use
+   from `SYSINFO` and the client's `info` line; the operator is not asked to report it.
+5. **Tell the lead**: "32 MiB installed, Windows booted, runner running", and the memory count the BIOS showed if it
+   was noticed. Memory, Windows and virtual-memory information is taken by the lead through `SYSINFO` and `MEMDIAG`
+   (physical and available memory, the counters, the swap-file figures), not by manual reads in Control Panel. Nothing
+   else is needed until the stage report. Virtual memory is left as Windows manages it; a manual look is requested
+   only if the two tools leave a question open. If the machine does not boot, hangs, or the
    runner does not appear, stop and report the symptom; the lead attempts no repair.
 
-**Lead preparation after that message (no further operator action).** A local job tool for the P233 target (explicit
+**Lead preparation after that message (no further operator action; the P233 is not accessed before it).** A local job tool for the P233 target (explicit
 `--target` of the P233 with the targets file on every call; the default configuration still addresses the abandoned
 top-level root and must never be used), requiring family 5 model 4 and a physical memory of about 32 MiB, and failing
 closed on any other routing. Identity is revalidated after any runner restart.
@@ -1185,7 +1185,7 @@ closed on any other routing. Identity is revalidated after any runner restart.
 | R4 | `REF`: the five D-007 pages | real navigation, scrolling and paints; `imgstat` after each page; G3 (client U equals planner U) per document; heap and GDI peaks |
 | R5 | reduced D8.1 `p1`: byte-limited synthetic mixed codecs (DEFLATE and JPEG), 3 cycles, no `mempress` | allocation and cache behaviour at the negotiated budget: evictions, `DECODE_NO_MEMORY`, placeholders, recovery on the next page; the controller state log (`memctrl`) |
 | R6 | degradation: a page whose decoded images exceed the budget | graceful "Image cache full" or placeholders, no crash, no FAILED image, recovery after navigation |
-| R7 | controller subset, only if R2 to R5 pass and the operator is warned first | at most one bounded `mempress grow` with an explicit ceiling at a fraction of the V measured, a stop condition and the controller's own thresholds (D-177 item 5); no pressure beyond the controller's thresholds |
+| R7 | controller subset, **optional and subject to a separate operator approval** (not covered by the approval of this procedure); proposed only if R2 to R6 pass, and the operator is warned first | at most one bounded `mempress grow` with an explicit ceiling at a fraction of the V measured, a stop condition and the controller's own thresholds (D-177 item 5); no pressure beyond the controller's thresholds |
 | R8 | `MEMDIAG` again about ten seconds after the last job exit | cleanup: available memory back near the R1 value, swap file not left grown, accounts 0 |
 
 Stop conditions for every job: a failed RESULT, a hang or runner unresponsive, memory failures beyond the designed
@@ -1201,10 +1201,22 @@ first measure is therefore (a) the difference of V between the R0/R2 reads with 
 folder where a job left it) is **optional**, requested only if the margin between V and the 6.0 MiB threshold, or the
 cap at 15.3 MiB, is within the runner's likely footprint (1 to 2 MiB). It would be a second, small operator action.
 
+**Outcome classes (operator, 2026-12-14).** Every result is stated in exactly one of three classes, never merged:
+1. **Full browsing functionality with a reduced image budget:** A is above 0, images are decoded and shown within A,
+   text and navigation work, and any "Image cache full" or placeholder is the designed response to a budget that is
+   too small for a page.
+2. **Controlled degradation:** images are placeholders ("Insufficient memory for images", or per-image placeholders)
+   and text navigation stays functional. **A zero image budget may satisfy the graceful-degradation criteria, but it
+   does not establish full browsing functionality at that memory size**; it is reported as class 2, and the memory
+   size is not stated as supported for browsing with images.
+3. **Failure or resource-management defect:** a crash, hang, leak, accounting mismatch, unhandled allocation failure,
+   or a controller transition against its documented thresholds (separated from OS limits as below).
+
 **Acceptance for 32 MiB (this machine, this mode).**
-- M1 Honesty: the OS, `SYSINFO` and the client agree on physical and available memory; the installed RAM is stated.
+- M1 Honesty: `SYSINFO`, `MEMDIAG` and the client agree on physical and available memory; the installed RAM is stated.
 - M2 Adaptation: the negotiated A, R and the codec list equal the formula for the V measured (no manual override), or
-  the deviation is explained; A of 0 with placeholders is an expected, valid outcome if V is below the threshold.
+  the deviation is explained; A of 0 with placeholders is a valid class 2 outcome if V is below the threshold, and is
+  then not a statement of full browsing functionality.
 - M3 Every job ends with RESULT ok, 0 skipped, heap and GDI 0; G3 holds on the five reference pages.
 - M4 Graceful degradation: memory failures are the designed `Image cache full` or placeholder behaviour, never a crash,
   a FAILED image or an unhandled allocation failure; recovery after navigation.
@@ -1222,7 +1234,7 @@ runner footprint lowering V, or a failure that reproduces without the client. Th
 `mem` and `memctrl` lines and the runner status are read together before a verdict; an unexplained case is reported
 as unexplained, not assigned.
 
-**16 MiB (exploratory; separate approval; not a release criterion).** Proposed only after the 32 MiB report.
+**16 MiB (exploratory; separate approval; not a release criterion).** The decision is deferred until the 32 MiB results are available (operator, 2026-12-14); nothing below is requested now.
 - If a physical 16 MiB module exists and the operator wants to try it: the same single-intervention pattern, the
   first question being whether Windows, its drivers and the runner run at all. A refusal to boot or an unusable system
   is a valid, recorded result (the OS limit), not a defect.
