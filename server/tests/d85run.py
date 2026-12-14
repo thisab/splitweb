@@ -276,6 +276,7 @@ class Run:
              "cg_anon": int(ms.get("anon", 0)), "cg_file": int(ms.get("file", 0)),
              "server_tree_procs": len(tree), "server_tree_rss_kib": sum(tab[p][2] for p in tree),
              "server_rss_kib": tab[srv][2] if srv in tab else 0, "sessions": per,
+             "harness_rss_kib": tab[os.getpid()][2] if os.getpid() in tab else 0,   # harness + page server
              "avail_kib": meminfo_kib(), "psi_some10": psi_some10(),
              "cgroup_procs": len((cg_read(self.cg, "cgroup.procs") or "").split())}
         return s
@@ -655,7 +656,8 @@ def report_run(s):
                      f"file {ar.get('cg_file', 0) >> 20} MiB (baseline {(bl.get('cg_current') or 0) >> 20} MiB, anon "
                      f"{bl.get('cg_anon', 0) >> 20}, file {bl.get('cg_file', 0) >> 20}); server tree "
                      f"{ar['server_tree_procs']} processes, server RSS {ar['server_rss_kib'] >> 10} MiB "
-                     f"(baseline {bl.get('server_rss_kib', 0) >> 10} MiB)")
+                     f"(baseline {bl.get('server_rss_kib', 0) >> 10} MiB); harness and page server RSS "
+                     f"{ar.get('harness_rss_kib', 0) >> 10} MiB (baseline {bl.get('harness_rss_kib', 0) >> 10} MiB)")
     for r in i.get("release_trace") or []:
         lines.append(f"  after {r['after']}: released {r['released']}, server RSS {(r['server_rss_kib'] or 0) >> 10} MiB, "
                      f"cgroup {(r['cg_current'] or 0) >> 20} MiB, anon {(r['cg_anon'] or 0) >> 20} MiB, "
