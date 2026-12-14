@@ -38,6 +38,29 @@ def gallery_png(kind, w, h, seed):
     return _gallery().image_png(kind, w, h, seed)
 
 
+GALLERY_FILES = None      # {file name: bytes} when the gallery is served from files
+
+
+def use_gallery_files(d):
+    """Serve the gallery from files written by `gallery.py --write` instead of generating it.
+    Every file is read once and checked against index.json; a mismatch raises. Returns
+    {file name: sha256}."""
+    import hashlib
+    import json
+    from pathlib import Path
+    global GALLERY_FILES
+    d = Path(d)
+    index = json.loads((d / "index.json").read_text())
+    files = {}
+    for name, sha in index.items():
+        data = (d / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != sha:
+            raise ValueError(f"gallery file {name}: SHA-256 differs from index.json")
+        files[name] = data
+    GALLERY_FILES = files
+    return dict(index)
+
+
 def photo_png(w, h, seed):
     """W x H RGB, the same bytes for the same arguments on every host: smooth colour waves
     and a little noise (at 600 x 450 the server prefers JPEG even for a PAL8 session)."""
@@ -112,7 +135,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             w, h = (min(max(int(q.get(k, ["64"])[0]), 1), 1024) for k in ("w", "h"))
             if kind not in gallery.KINDS:
                 return self.page(404, "<!DOCTYPE html><title>no such kind</title><p>No such image kind.</p>")
-            data = gallery_png(kind, w, h, int(q.get("seed", ["1"])[0]))
+            seed = int(q.get("seed", ["1"])[0])
+            if GALLERY_FILES is not None:       # strict: never generated when files are in use
+                data = GALLERY_FILES.get(gallery.file_name(kind, w, h, seed))
+                if data is None:
+                    return self.page(404, "<!DOCTYPE html><title>not in files</title><p>Not in the gallery files.</p>")
+            else:
+                data = gallery_png(kind, w, h, seed)
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(data)))

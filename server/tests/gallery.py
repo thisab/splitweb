@@ -163,6 +163,10 @@ def image_png(kind, w, h, seed):
     return png(image(kind, w, h, seed))
 
 
+def file_name(kind, w, h, seed):
+    return f"{kind}-{w}x{h}-{seed}.png"
+
+
 def src(kind, w, h, seed):
     return f"/gimg?kind={kind}&w={w}&h={h}&seed={seed}"
 
@@ -203,9 +207,27 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--manifest", action="store_true")
     ap.add_argument("--set", type=int, choices=sorted(SETS))
+    ap.add_argument("--write", metavar="DIR", help="write every set's images as PNG files plus index.json "
+                                                     "(file name -> SHA-256 of its bytes)")
     a = ap.parse_args()
+    if a.write:
+        import json
+        from pathlib import Path
+        d = Path(a.write)
+        d.mkdir(parents=True, exist_ok=True)
+        index = {}
+        for n in sorted(SETS):
+            for it in SETS[n]:
+                name = file_name(*it)
+                if name not in index:
+                    data = image_png(*it)
+                    (d / name).write_bytes(data)
+                    index[name] = hashlib.sha256(data).hexdigest()
+        (d / "index.json").write_text(json.dumps(index, indent=1, sort_keys=True))
+        print(f"{len(index)} images written")
+        sys.exit(0)
     if not a.manifest:
-        ap.error("nothing to do (--manifest)")
+        ap.error("nothing to do (--manifest or --write)")
     for n in ([a.set] if a.set else sorted(SETS)):
         for it, sha, c, ss in manifest(n):
             print(f"set {n} {it[0]:8s} {it[1]}x{it[2]} seed {it[3]}: sha256 {sha[:16]} "

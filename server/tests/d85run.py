@@ -187,6 +187,9 @@ class Run:
         self.stop_contain = threading.Event()
         self.contain_lock = threading.Lock()
         self.client_dir = self.out
+        self.gallery_info = None
+        self.diag_ctl = self.out / "diag-ctl.txt"
+        self.diag_seq = 0
         if a.stop_cgroup_mib:
             if (a.stop_cgroup_mib << 20) > ABORT_CGROUP:
                 raise SystemExit("--stop-cgroup-mib may only lower the 1.75 GiB abort limit")
@@ -214,6 +217,15 @@ class Run:
     # -- processes
     def start_web(self):
         import pagesrv
+        if self.a.gallery_files:
+            # Generated once by a short-lived process (its memory ends with it), then every file
+            # checked against the index; the page server never generates while files are in use.
+            d = self.out / "gallery-files"
+            subprocess.run([PY, "-I", str(HERE / "gallery.py"), "--write", str(d)], check=True,
+                           stdout=subprocess.DEVNULL, timeout=300)
+            index = pagesrv.use_gallery_files(d)
+            self.gallery_info = {"files": len(index), "bytes": sum((d / n).stat().st_size for n in index),
+                                 "pinned_photo_800x600_11": index.get("photo-800x600-11.png", "")[:16]}
         self.web = pagesrv.start(WEB_PORT)
 
     def start_server(self, max_sessions):
@@ -224,7 +236,11 @@ class Run:
             # Test environment only (D8-VALIDATION §9.6): without a session-bus address the
             # browser does not ask the user's systemd for its own scope, so it stays in this one.
             env.pop("DBUS_SESSION_BUS_ADDRESS", None)
-        if self.a.diag:
+        if self.a.diag and self.a.bursts:
+            env["D85_DIAG"] = "points"  # point-mode diagnostics (obs_browse.py); not authoritative
+            env["D85_DIAG_CTL"] = str(self.diag_ctl)
+            self.diag_ctl.write_text("")
+        elif self.a.diag:
             env["D85_DIAG"] = "1"       # diagnostic lines (obs_browse.py); not an authoritative measurement
         self.server = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                        cwd=str(ROOT), bufsize=1, env=env)
@@ -432,6 +448,21 @@ class Run:
         except OSError:
             return None
 
+    def diag_point(self, tag, timeout=120):
+        """Point-mode diagnostics: ask the server for one recording point and wait for it."""
+        if not (self.a.diag and self.a.bursts):
+            return None
+        self.diag_seq += 1
+        n = self.diag_seq
+        with open(self.diag_ctl, "a") as f:
+            f.write(f"{n} {tag}\n")
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.server_has(rf"d85 point done {n}$"):
+                return True
+            time.sleep(0.2)
+        return False
+
     def idle(self, seconds):
         end = time.monotonic() + seconds
         while time.monotonic() < end and not self.abort:
@@ -449,6 +480,7 @@ class Run:
                 break
             b = {"burst": k, "before": self.server_state("before")}
             bursts.append(b)
+            b["diag"] = {"before": self.diag_point(f"b{k} before")}
             fd = self.peak_fd()
             self.client_dir = self.out / f"burst-{k}"
             self.client_dir.mkdir(exist_ok=True)
@@ -467,6 +499,7 @@ class Run:
                 os.lseek(fd, 0, 0)
                 b["cgroup_peak_burst"] = int(os.read(fd, 64))
                 os.close(fd)
+            b["diag"]["after release"] = self.diag_point(f"b{k} after release")
             samples = list(self.samples[s0:])
             with self.lock:
                 lines = list(self.server_lines[l0:])
@@ -495,11 +528,17 @@ class Run:
                 break
             self.idle(15)
             b["after_15s"] = self.server_state("idle 15 s")
+            b["diag"]["idle 15 s"] = self.diag_point(f"b{k} idle 15 s")
             if k == a.bursts:
                 self.idle(15)
                 b["after_30s"] = self.server_state("idle 30 s")
+                b["diag"]["idle 30 s"] = self.diag_point(f"b{k} idle 30 s")
                 self.idle(30)
                 b["after_60s"] = self.server_state("idle 60 s")
+                b["diag"]["idle 60 s"] = self.diag_point(f"b{k} idle 60 s full")
+                if a.diag:          # the only collection of the run: after the last observation
+                    b["diag"]["final-gc"] = self.diag_point("final-gc")
+                    b["after_final_gc"] = self.server_state("after diagnostic gc")
             b["owned_extra_after_idle"] = self.owned_extra()
             if b["owned_extra_after_idle"]:
                 self.abort = self.abort or f"burst {k}: owned processes left {b['owned_extra_after_idle']}"
@@ -516,8 +555,8 @@ class Run:
         max_sessions = a.max_sessions or (len(names) if a.mode == "concurrent" else 1)
         if max_sessions > MAX_SESSIONS_EVER:
             raise SystemExit("--max-sessions above four")
-        if a.bursts and (a.mode != "concurrent" or not a.reference or a.bursts > 3 or a.probe_refusal or a.diag):
-            raise SystemExit("--bursts: concurrent mode, --reference, at most 3, no probe, no --diag")
+        if a.bursts and (a.mode != "concurrent" or not a.reference or a.bursts > 3 or a.probe_refusal):
+            raise SystemExit("--bursts: concurrent mode, --reference, at most 3, no probe")
         cth = threading.Thread(target=self.contain, daemon=True)
         cth.start()
         self.start_web()
@@ -554,7 +593,7 @@ class Run:
             info["released"] = self.wait_released()
             time.sleep(2)
             info["after_release"] = self.samples[-1] if self.samples else None
-            if a.diag:              # let the server's idle-time diagnostic collection run first
+            if a.diag and not a.bursts:     # let the server's idle-time diagnostic collection run first
                 end = time.monotonic() + 30
                 while time.monotonic() < end and not self.server_has(r"d85 diag .*after gc"):
                     time.sleep(0.5)
@@ -576,6 +615,7 @@ class Run:
             info["containment"] = self.checker.summary()
             info["containment"]["session_bus"] = self.a.session_bus
         info["abort"] = self.abort
+        info["gallery_files"] = self.gallery_info
         info["exit_codes"] = {n: p.returncode for n, p in self.clients.items()}
         info["refusal_probe"] = probe
         info["cgroup_peak"] = cg_int(self.cg, "memory.peak")
@@ -851,7 +891,7 @@ def report_run(s):
         lines.append(f"    server RSS before {M(b['before'])} MiB {sm(b['before'])}; burst cgroup peak "
                      f"{(b.get('cgroup_peak_burst') or 0) >> 20} MiB (sampled {(b['sampled_cg_peak'] or 0) >> 20}); "
                      f"server peak {(b['server_peak_kib'] or 0) >> 10} MiB")
-        for key in ("after_release", "after_15s", "after_30s", "after_60s"):
+        for key in ("after_release", "after_15s", "after_30s", "after_60s", "after_final_gc"):
             if b.get(key):
                 lines.append(f"    {key}: server RSS {M(b[key])} MiB {sm(b[key])}; cgroup {(b[key]['cg_current'] or 0) >> 20} "
                              f"MiB, harness {M(b[key], 'harness_rss_kib')} MiB, tree {b[key]['server_tree_procs']}")
@@ -964,6 +1004,8 @@ def main():
     r.add_argument("--bursts", type=int, default=0,
                    help="repeat the concurrent set this many times (at most 3) in one server, 15 s idle between")
     r.add_argument("--reference", help="isolated reference run for the per-burst equivalence check")
+    r.add_argument("--gallery-files", action="store_true",
+                   help="serve the gallery from files generated once before the run (hash-checked)")
     r.add_argument("--diag", action="store_true",
                    help="DIAGNOSTIC run: the server logs heap and session-object figures (obs_browse.py)")
     r.add_argument("--stop-cgroup-mib", type=int, default=0,

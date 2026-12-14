@@ -4,6 +4,7 @@ comparison detects every kind of divergence it claims to compare (negative contr
 leaving durations and memory figures out of the equivalence. Run from server/ as the
 other tests."""
 import copy
+from pathlib import Path
 import shutil
 import subprocess
 import time
@@ -67,6 +68,42 @@ class GalleryTest(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+    def test_gallery_files(self):
+        """`gallery.py --write` files serve the same bytes; a changed file is refused; nothing outside
+        the files is generated while they are in use."""
+        import json
+        import tempfile
+        import pagesrv
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("gallery.py")), "--write", d],
+                           check=True, stdout=subprocess.DEVNULL)
+            idx = pagesrv.use_gallery_files(d)
+            try:
+                self.assertEqual(len(idx), sum(len(v) for v in G.SETS.values()))
+                self.assertEqual(idx["photo-800x600-11.png"][:16], "cbee935c7ad1177d")
+                srv = pagesrv.start()
+                try:
+                    port = srv.server_address[1]
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}{G.src('dots', 640, 480, 13)}") as r:
+                        self.assertEqual(r.read(), G.image_png("dots", 640, 480, 13))
+                    with self.assertRaises(urllib.error.HTTPError) as e:     # valid kind, not in the files
+                        urllib.request.urlopen(f"http://127.0.0.1:{port}{G.src('photo', 33, 33, 1)}")
+                    e.exception.close()
+                    self.assertEqual(e.exception.code, 404)
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+            finally:
+                pagesrv.GALLERY_FILES = None
+            f = Path(d) / "edges-640x480-15.png"
+            f.write_bytes(f.read_bytes()[:-1] + b"\0")
+            with self.assertRaises(ValueError):
+                pagesrv.use_gallery_files(d)
+            pagesrv.GALLERY_FILES = None
+            self.assertEqual(json.loads((Path(d) / "index.json").read_text())["edges-640x480-15.png"],
+                             idx["edges-640x480-15.png"])
 
 
 CLIENT = """# --format rgb565 ...

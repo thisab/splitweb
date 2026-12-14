@@ -21,6 +21,20 @@ still reachable from cyclic garbage. These lines change nothing the server decid
 but the collection does change the process's memory, so a diagnostic run's figures are not
 the authoritative ones.
 
+Point mode, with D85_DIAG=points and D85_DIAG_CTL=FILE (the repeated-burst diagnostic,
+D8-VALIDATION §9.11): tracemalloc runs from start-up (one frame); automatic garbage
+collections are observed through gc.callbacks (never triggered or tuned); session-owned
+objects (session, worker, Chromium wrapper, planner, resizing strategy, pages) are counted
+through weak sets. The harness appends "SEQ TAG" lines to FILE; for each the server logs
+  d85 point {...}      process (RSS, private anonymous, threads), Python (tracemalloc current,
+                       peak and own overhead, allocated blocks), live session-owned objects,
+                       collector statistics and the full collections since the last point,
+                       glibc heap and arenas (mallinfo2, malloc_info), Pillow's block statistics;
+                       with a "full" tag also a tracemalloc snapshot summary (numpy's domain
+                       and the largest source files)
+and for the tag "final-gc", only: one point, one gc.collect(), one point, and the
+referrer types of any session object still alive. Nothing else collects.
+
 Usage: as server/browse.py (same options), e.g.
   .venv/bin/python server/tests/obs_browse.py --plaintext --port 8094 --log-images ...
 """
@@ -156,6 +170,164 @@ def _diag_loop():
         except Exception as e:      # observation only
             S.log(0, f"d85 diag failed: {e!r}")
 
+
+# ------------------------------------------------------------------ point mode
+
+_OWNED = {}             # kind -> WeakSet of session-owned objects
+_GC_EVENTS = []         # (t, generation, collected, ms) of collections of generation >= 1
+_GC_T0 = [0.0]
+
+
+def _own(kind, obj):
+    if obj is not None:
+        try:
+            _OWNED.setdefault(kind, weakref.WeakSet()).add(obj)
+        except TypeError:       # no weak reference possible: not counted
+            pass
+
+
+def _gc_cb(phase, info):
+    if phase == "start":
+        _GC_T0[0] = time.perf_counter()
+    elif info.get("generation", 0) >= 1 and len(_GC_EVENTS) < 20000:
+        _GC_EVENTS.append((round(time.monotonic(), 3), info["generation"], info.get("collected", 0),
+                           round((time.perf_counter() - _GC_T0[0]) * 1000, 2)))
+
+
+def _malloc_totals():
+    out = {}
+    try:
+        libc = ctypes.CDLL(None)
+        buf, size = ctypes.c_char_p(), ctypes.c_size_t()
+        libc.open_memstream.restype = ctypes.c_void_p
+        fp = libc.open_memstream(ctypes.byref(buf), ctypes.byref(size))
+        libc.malloc_info(0, ctypes.c_void_p(fp))
+        libc.fclose(ctypes.c_void_p(fp))
+        xml = ctypes.string_at(buf, size.value).decode("ascii", "replace")
+        libc.free(buf)
+        tail = xml[xml.rfind("</heap>"):]               # the totals over every arena
+        for typ in ("fast", "rest"):
+            m = re.search(rf'<total type="{typ}" count="(\d+)" size="(\d+)"', tail)
+            if m:
+                out[f"free_{typ}_bytes"] = int(m.group(2))
+        for typ in ("current", "max"):
+            m = re.search(rf'<system type="{typ}" size="(\d+)"', tail)
+            if m:
+                out[f"system_{typ}"] = int(m.group(1))
+        out["arenas"] = len(re.findall(r"<heap nr=", xml))
+    except (OSError, AttributeError, ValueError) as e:
+        out["error"] = repr(e)
+    return out
+
+
+def _proc_self():
+    out = {}
+    with open("/proc/self/smaps_rollup") as f:
+        for line in f:
+            k, _, v = line.partition(":")
+            if k in ("Rss", "Anonymous", "Private_Dirty", "Shared_Clean"):
+                out[k] = int(v.split()[0]) * 1024
+    with open("/proc/self/status") as f:
+        for line in f:
+            if line.startswith("Threads:"):
+                out["os_threads"] = int(line.split()[1])
+    return out
+
+
+def _point(seq, tag, full=False, since=[0.0]):
+    import tracemalloc
+    d = {"seq": seq, "tag": tag} | _proc_self()
+    cur, peak = tracemalloc.get_traced_memory()
+    d.update({"py_traced": cur, "py_traced_peak": peak, "tracemalloc_overhead": tracemalloc.get_tracemalloc_memory(),
+              "py_blocks": sys.getallocatedblocks(),
+              "owned_alive": {k: len(v) for k, v in sorted(_OWNED.items())},
+              "py_threads": sorted(t.name.split("-")[0] for t in threading.enumerate()),
+              "gc_stats": gc.get_stats(), "gc_count": gc.get_count(),
+              "gc_events_since_last": [e for e in _GC_EVENTS if e[0] > since[0]]})
+    since[0] = time.monotonic()
+    d.update(_heap())
+    d.update(_malloc_totals())
+    try:
+        from PIL import Image
+        d["pillow_blocks"] = Image.core.get_stats()
+    except Exception as e:
+        d["pillow_blocks"] = repr(e)
+    if full:
+        snap = tracemalloc.take_snapshot()
+        try:
+            import numpy
+            dom = numpy.lib.tracemalloc_domain
+        except Exception:
+            dom = None
+        traces = snap.traces
+        d["snapshot_total"] = sum(t.size for t in traces)
+        d["snapshot_numpy_domain"] = sum(t.size for t in traces if t.domain == dom) if dom is not None else None
+        by_file = {}
+        for st in snap.statistics("filename"):
+            fn = st.traceback[0].filename
+            key = "/".join(Path(fn).parts[-2:])              # no absolute paths in the log
+            by_file[key] = by_file.get(key, 0) + st.size
+        d["snapshot_top_files"] = sorted(by_file.items(), key=lambda kv: -kv[1])[:15]
+        del snap, traces
+    S.log(0, "d85 point " + json.dumps(d, sort_keys=True, default=str))
+
+
+def _points_loop(ctl):
+    done = 0
+    while True:
+        time.sleep(0.2)
+        try:
+            lines = Path(ctl).read_text().splitlines() if Path(ctl).exists() else []
+            for line in lines[done:]:
+                seq, _, tag = line.partition(" ")
+                if tag == "final-gc":
+                    _point(int(seq), "before gc", full=True)
+                    n = gc.collect()
+                    S.log(0, f"d85 point gc collected {n}")
+                    _point(int(seq), "after gc", full=True)
+                    ws = _OWNED.get("session")
+                    objs = list(ws)[:2] if ws else []
+                    here = sys._getframe()
+                    for obj in objs:        # what still refers to a surviving session (none expected)
+                        refs = [type(r).__name__ for r in gc.get_referrers(obj)
+                                if r is not objs and r is not here and r is not ws
+                                and not isinstance(r, weakref.ref)]
+                        S.log(0, "d85 point referrers of a session: " + json.dumps(sorted(refs)))
+                    del objs, here
+                    S.log(0, f"d85 point done {seq}")
+                else:
+                    _point(int(seq), tag, full=tag.endswith(" full"))
+                    S.log(0, f"d85 point done {seq}")
+                done += 1
+        except Exception as e:      # observation only
+            S.log(0, f"d85 point failed: {e!r}")
+            done += 1
+
+
+if os.environ.get("D85_DIAG") == "points":
+    import tracemalloc
+    tracemalloc.start(1)
+    gc.callbacks.append(_gc_cb)
+    _after_hello_pts = browse.BrowseSession.after_hello
+
+    def after_hello_points(self):
+        _after_hello_pts(self)
+        _own("session", self)
+        w = getattr(self, "worker", None)
+        _own("worker", w)
+        _own("browser", getattr(w, "browser", None))
+        _own("planner", getattr(self, "planner", None))
+        _own("strategy", getattr(self, "strategy", None))
+
+    _log_images_pts = S.Session.log_images
+
+    def log_images_points(self, plan):
+        _log_images_pts(self, plan)
+        _own("page", getattr(self, "last_page", None))
+
+    browse.BrowseSession.after_hello = after_hello_points
+    S.Session.log_images = log_images_points
+    threading.Thread(target=_points_loop, args=(os.environ["D85_DIAG_CTL"],), daemon=True, name="d85-points").start()
 
 if os.environ.get("D85_DIAG") == "1":
     _after_hello_obs = browse.BrowseSession.after_hello
