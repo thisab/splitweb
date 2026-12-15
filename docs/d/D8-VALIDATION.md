@@ -12,13 +12,15 @@ non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182,
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
 server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7. D8.6 accepted and
 closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and fit prediction unchanged.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-187.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-188.
 D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
 16 bpp (§10.4 to §10.7), no policy change. D8.7 plan approved (§11, §11.7, D-185); stage D (session ownership review) accepted and closed
 with no correction (§11.8, D-186); stage C harness accepted (§11.9); C1 run 2026-12-14: preventive stop after 8 of 30 bursts, incomplete,
 criterion 4 not evaluable (§11.10); evidence accepted, stability verdict not (D-187). C2 run 2026-12-14, capped at 8 bursts (D-187):
-preventive stop after burst 5, no session object surviving the collection, growth 91 % allocator-retained memory, closure of C
-with documented limitations recommended (§11.11), awaiting review; B and A not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+preventive stop after burst 5, no session object surviving the collection, growth 91 % allocator-retained memory (§11.11).
+C accepted and closed with limitations (D-188). B run 2026-12-14 on the P233: 389 documents, RESULT ok, G3 on every document,
+10 reconnects, document time flat; cycle-point memory in two stable states set by the reference-site rounds; awaiting
+review (§11.12). A not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -3124,7 +3126,7 @@ server cannot tell apart from one where it passes.
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
 
-## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11)
+## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12)
 
 **Obligations recovered.**
 - **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
@@ -3354,12 +3356,19 @@ criteria 1, 2, 3 and 5 re-checked under the soak), and the session-cycle review.
 **D8.8.** G9, the final checks of `docs/d/D7-CLOSURE.md` §10, run on the candidate accepted in D8.7: build and
 instruction checks, library tests and sanitizers, vectors and the differential, `reuse lint`, a licence scan of changed
 files, and the release packages.
+- `reuse lint` did not run for the D8.7 commits from `6f25c2b` on: the tool is not installed on the development host,
+  and installing it is left to D8.8 (D-188). D8.8 runs it over the whole candidate.
 
-**Documented limitations, not blockers** (D-177, D-181, D-182, D-184):
+**Documented limitations, not blockers** (D-177, D-181, D-182, D-184, D-188):
 - Configurations not physically validated: 16 MiB, Windows 95 and ME, a 486, non-MMX CPUs, 15 bpp and other drivers.
 - Not shown: severe pressure states.
 - The containment caveat for deployments (`docs/RUNNING.md` §5.8).
 - The coverage of the C3 measurements.
+- Server memory under session turnover (§11.10, §11.11):
+  - C1 and C2 are incomplete stability campaigns, not passes.
+  - The growth is collectible cyclic garbage and allocator-retained memory.
+  - An idle server keeps its high-water mark, observed on CPython 3.14.4 and Playwright 1.65.3 only.
+  - Long-term boundedness is not shown.
 
 ### 11.7 Operator approval of the plan (2026-12-14, D-185)
 
@@ -3855,7 +3864,7 @@ collection is inferred from them.
 - Expected: it will also stop near burst 7 or 8, and its criterion-4 windows will not be evaluable. Its value is the
   attribution of the growth up to that point, not an acceptance verdict.
 
-### 11.11 C2: diagnostic server soak (2026-12-14; incomplete: preventive stop after burst 5 of 8; awaiting review)
+### 11.11 C2: diagnostic server soak (2026-12-14; incomplete: preventive stop after burst 5 of 8; C accepted and closed with limitations, D-188)
 
 **Operator direction before the run (D-187).**
 - The C1 evidence is accepted (§11.10): function, containment and cleanup over 32 sessions. Its stability verdict is
@@ -4026,3 +4035,159 @@ the collection. OS threads: 9 at start and at every idle point.
   - a Playwright comparison for P1 and its object cycles;
   - breaking S1 and S2.
 - B (client long-session soak) does not depend on this outcome and needs its own authorization.
+
+### 11.12 B: client long-session soak (2026-12-14; run on the P233; awaiting review)
+
+**Operator direction (D-188).**
+- C accepted and closed with limitations (§11.6).
+- B authorized as approved:
+  - one job on the P233 at 64 MiB, 1024x768 and 16 bpp;
+  - about 60 minutes with a 75-minute timeout, about 400 documents and 10 reconnects;
+  - the workload, safeguards, criteria, payload and output limits of §11.3.
+
+**Adaptation forced by the client (D-188).**
+- The candidate client reads at most 16,383 bytes of test script; more is silently truncated. §11.3's workload needs
+  21.9 KB even in compact form, and changing the buffer would change the candidate executable.
+- Operator choice: keep G3 on every document. Scrolling is reduced to the gallery and the first mixed-images page of
+  each cycle.
+- To fit, fixture addresses are typed without a scheme (`127.1:8097/<alias>`), and the script uses LF line endings.
+  - The server's typed-address resolution (D-085) tries HTTPS, then loads `http://127.0.0.1:8097/...`.
+  - The four aliases are served by the test page server: text, mixed images, gallery set 1, boxes.
+- MEMDIAG before and after is not run: each would be a further physical job. The client's own counters (`mem`,
+  `memctrl`, swap included) are used instead.
+
+**Run.**
+- **Identity, checked before submission and in the job:**
+  - runner alive and idle; P233 answering;
+  - Windows 4.10.2222, 65,020 KiB physical memory, 1024x768 at 16 bpp;
+  - executable `822b754d4ff68ea7`.
+- **Server.** The browsing server at release defaults plus the test origin `127.0.0.1:8097`.
+  - It listens on the trusted-LAN address only, port 8094. The page server listens on loopback only.
+  - It runs in a 2 GiB scope without swap and without a session-bus address. Containment was checked every 0.1 s.
+  - Host safeguards as in C. It was stopped by pid after the job.
+- **Negotiated session:** production initial window (viewport 612x366, not maximized), RGB565, image budget
+  14,321,920, document budget 838,860.
+- **Workload:**
+  - 46 cycles: text, mixed images (`d1a`), gallery set 1, Back twice, Forward, reload, boxes;
+  - after each document, its wait and `imgstat`;
+  - timed scrolls with repaint (`scrolltime`): 3 x 600 rows on the first mixed-images page, 7 x 700 on the gallery;
+  - at the cycle point: `paint`, `mem`, `memctrl`, then 15 s idle;
+  - reference sites after cycles 10, 20, 30 and 40 (4 rounds, 20 visits);
+  - disconnect and reconnect after cycles 5, 9, 14, 18, 23, 28, 32, 37, 41 and 46, then one document in the eleventh
+    session.
+- **Size:**
+  - script 15,948 bytes, payload under 0.5 MiB;
+  - log 492,244 bytes (6,541 lines), written in 32 KiB blocks;
+  - no screenshots.
+- **Job:** 1,208 s (20.1 min), exit 0. The runner was idle afterwards. No host abort.
+
+**Results.**
+- `RESULT: ok (0 errors, 0 checks skipped)`, no `FAIL` line.
+- At exit: heap 0 and GDI objects 0 (peak 68, created 367).
+- **Documents:** 389 (369 fixture, 20 site).
+  - **G3: all 389 paired with the server's documents, 0 encoded-total differences**, no unpaired session and no
+    fragment answers.
+- **Reconnects: 10 of 10.**
+  - The server saw 11 sessions. Each closed as "connection closed by the client": 10 from `disconnect`, 1 at exit.
+  - Client: 10 closes "by the test script", `netstate idle` 10/10 and `ready` 11/11.
+  - Messages of earlier attempts ignored: 0, none with a reused handle. Retirement slots waiting: 0. Attempts
+    refused: 0.
+  - No spurious close.
+- **Placeholders on fixture pages:** none in cycle 1 and none later.
+- **Document time** (fixture pages, a session's first document excluded; median, first third of cycles against the
+  last third):
+  - 1,078 against 1,081 ms, ratio 1.003;
+  - by slot, 0.993 to 1.021.
+- **Not pooled with fixture pages:**
+  - a session's first document: 1.08 to 1.22 s, no trend;
+  - per scroll: mixed images 44.2 against 44.2 ms, gallery 44.7 against 44.6 ms;
+  - sites: Wikipedia 3.4-5.5 s, Hacker News 2.3-3.8 s, GitHub 3.2-3.7 s, g1 6.7-8.8 s, Discourse 4.5-5.2 s.
+- **Responsiveness:** longest input call 78.6 ms; longest message-loop gap 293 ms over 17,958 probes.
+- **Data:** 5.55 MB received.
+
+**Cycle-point memory.** Measured after the boxes page, `paint`, `mem` and `memctrl`. Equivalent states are
+compared, as the plan requires.
+
+| state | cycles | live program heap | process commit | GDI objects | decoded copies (library) |
+|---|---|---|---|---|---|
+| baseline | 36 (1-10, 15-20, 24-30, 33-40, 42-46) | 4,279,090-4,279,179 B (spread 89 B) | 6,456 KiB (spread 0) | 20 | 21 (4,260,136-4,260,240 B charged) |
+| after a site round, same session | 10 (11-14, 21-23, 31-32, 41) | 4,588,092-4,591,410 B (spread 3.3 KB) | 6,752-6,760 KiB (spread 8) | 68 | 37-38 (4,570,960-4,574,320 B) |
+
+- The second state occurs in exactly the cycles between a site round and the next reconnect, 10 of 10, and never
+  otherwise. It is constant within itself, and it ends at every reconnect.
+- The site pages' decoded images (16-17 copies, about 310 KB) stay in the session's image store, within its
+  14.3 MB budget, until the session ends. GDI objects rise by 48 with them, and both return to baseline together.
+- Neither state grows. This is per-session retention of what the session displayed, released with the session. It is
+  not a leak.
+- Literal reading over every cycle (states mixed): commit spread 304 KiB, heap deviation 312 KB, GDI {20, 68}. These
+  exceed the margins only because the cycle point after a site round is not an equivalent state.
+- Within each state, the G1 and M1 criteria are met:
+  - commit at most 8 KiB, against a 64 KiB margin;
+  - heap within 89 B and 3.3 KB of the state's value, against ±16 KiB;
+  - GDI constant.
+- After the last session (text page shown, before exit): heap 125,098 B, commit 2,396 KiB (2,192 at start),
+  GDI 14 (4 at start). At exit: 0 and 0.
+
+**Swap and the memory controller.**
+- Swap: 2,260 KiB at the controller's first reading, 2,848 KiB at cycle 1, 2,900 KiB from cycle 11, 2,896 KiB at the
+  end.
+  - Growth: +636 KiB from the first reading and +48 KiB after cycle 1, flat from cycle 11.
+  - This is below the 4 MiB flag. D8.1 recorded 968 KiB.
+- The controller stayed NORMAL at every cycle point.
+- The system's "available physical" reading (16 to 264 KiB) reflects Windows 98's cache use. It is not a pressure
+  signal.
+
+**Host side (supplementary to C; not its criteria).**
+- Scope peak 937 MiB (sampled maximum 893). Host available memory at least 7,665 MiB, PSI 0. The server tree reached
+  at most 11 processes. Scope `memory.events`: 0.
+- Containment: 0 violations over 606 owned processes in 10,780 scans.
+  - The longest scan gap was 2.6 s against the 0.1 s interval, while the harness was busy.
+  - 6 short-lived processes ended before their cgroup was read.
+- Cleanup: nothing left after the stop. Server exit 0.
+- Server private anonymous memory at each session's end, one session at a time (MiB): 69, 84, 144, 167, 174, 173, 177,
+  178, 178, 178, 178. The start-up figure was 33 and the maximum 186.
+  - It levelled off from the eighth session in this sequential workload.
+  - This does not generalize to the concurrent turnover of C or to other runtimes.
+- Harness artefacts, with no effect on the job:
+  - The port check after the stop ran while the harness's own page-server socket was still open. The ports were free
+    once the harness exited.
+  - Two evaluator parsing errors were corrected, and the evaluation was re-run from the same records.
+
+**External failures, not product defects.**
+- meta.discourse.org answered HTTP 403 on 3 of its 4 visits. The server classed it as "upstream error, HTTP 403: the
+  site's own page is shown" and delivered that page as the document: paired, exact, no client failure. The first visit
+  returned the content.
+- Wikipedia redirected to `/wiki/I486`, as in D8.1.
+- No verification was bypassed.
+
+**Criteria (§11.3).**
+
+| criterion | result |
+|---|---|
+| `RESULT ok`, heap and GDI 0 at exit | met |
+| commit within 64 KiB after cycle 1 | met within each equivalent state (0 and 8 KiB); 304 KiB across the two states, explained above |
+| live heap within ±16 KiB | met within each state (89 B, 3.3 KB); across states 312 KB, explained |
+| GDI constant at the cycle point | constant within each state (20, 68) |
+| document time, last third at most 1.15x the first | met: 1.003 |
+| G3 on every document | met: 389 of 389 |
+| every reconnect a new session, no spurious close | met: 10 of 10 |
+| no extra placeholder on fixture pages | met |
+| swap growth recorded, flagged above 4 MiB | +636 KiB, not flagged |
+
+**Limitations.**
+- The job ran 20 minutes, not about 60:
+  - documents took about 1.1 s on the P233;
+  - the 15 s idle per cycle had been set conservatively against the client watchdog before that speed was known;
+  - no further job was run.
+- The document count (389) is as planned. Time-dependent effects beyond 20 minutes are not observed.
+- Scrolling covers the gallery and the first mixed-images page only (D-188). Four site rounds instead of about ten.
+- One job:
+  - P233, Windows 98 Lite, 64 MiB, 16 bpp only;
+  - the production initial window, not maximized;
+  - no MEMDIAG.
+- The "first `FAIL`" abort can only be applied after the run, because the client continues after a failure. None
+  occurred.
+
+**Recommendation (for the operator).** Accept B with these limitations. No client defect or leak was found. The one
+deviation from the literal criteria is a second equivalent state, set by the reference-site rounds: stable, and
+released at every reconnect. A follows, operator only.

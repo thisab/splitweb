@@ -7411,3 +7411,34 @@ kept for the case where the soak shows it to be needed.
 **Rationale.** C2's value is the attribution of growth up to the stopping point, not an acceptance verdict, and eight
 bursts cover the range C1 could reach. Bounding the release question by the deployment target avoids open-ended
 memory work while keeping any real leak visible.
+
+## D-188 · 2026-12-14 · D8.7 stage C closed with limitations; B adapted to the client's script limit
+
+**Decision.**
+1. **Stage C is accepted and closed with limitations** (`docs/d/D8-VALIDATION.md` §11.10, §11.11).
+   - C1 and C2 stay recorded as incomplete stability campaigns, not passes.
+   - Accepted mechanisms: collectible cyclic garbage with delayed reclamation, and allocator-retained memory.
+   - Long-term boundedness remains unproven.
+   - Idle retention (the high-water mark kept while idle) is documented as observed on CPython 3.14.4 and Playwright
+     1.65.3, without generalization.
+2. **Before release:** no further server-memory campaign, dependency comparison, cycle correction, or collector or
+   allocator tuning. Optimization is deferred until after release.
+3. **B adapted, by operator choice.** The candidate client reads at most 16,383 bytes of test script, and §11.3's
+   workload needs 21.9 KB.
+   - Kept: 46 cycles of the same eight documents, G3 on every document, 10 reconnects and about 390 documents.
+   - Reduced: scrolling to the gallery and the first mixed-images page of each cycle, and reference sites to four
+     rounds.
+   - Fixture addresses are typed without a scheme, through the server's address resolution.
+   - MEMDIAG is not run, because the authorization covers one physical job.
+4. **`reuse lint`** could not run for the D8.7 commits (the tool is absent on the development host). It is recorded
+   for D8.8, which runs it over the whole candidate. Installing it was not authorized in D8.7.
+
+**Alternatives.**
+- **Enlarge the client's script buffer.** Not chosen: it changes the candidate executable that B and A validate.
+- **Split the soak into several jobs or client runs.** Not chosen: B measures one long-lived client process, and one
+  job was authorized.
+- **Full scrolling with G3 only at cycle points.** Offered and not chosen. The operator kept G3 on every document.
+
+**Rationale.** The memory mechanisms found in C bear on deployment sizing, not on correctness, under the trusted-LAN
+release scope (D-187). B's adaptation keeps its central measurements: one long session, the encoded-total check and
+reconnection. The candidate stays unchanged.
