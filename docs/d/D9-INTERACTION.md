@@ -1,6 +1,6 @@
 # D9: page interaction, protocol 0.5 (design)
 
-Status: **design approved with corrections (D-192); protocol draft revised before freezing (D-193); not implemented.** The eight decisions of §8 are approved,
+Status: **design approved with corrections (D-192); protocol draft revised before freezing (D-193); protocol 0.5 frozen in `docs/PROTOCOL.md` with final corrections (D-194); implementation in progress.** The eight decisions of §8 are approved,
 subject to the specification corrections listed there. The normative text is `docs/d/D9-PROTOCOL-0.5.md`, with draft
 vectors in `protocol/vectors-0.5/`; it is under protocol review. Where this design and that draft differ, the draft
 holds. After the review, `docs/PROTOCOL.md` and `protocol/vectors/` change first, and the code follows.

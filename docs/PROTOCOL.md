@@ -1,4 +1,4 @@
-# Splitweb display protocol, version 0.4
+# Splitweb display protocol, version 0.5
 
 This document is the normative specification of the wire protocol between a Splitweb
 server, which runs a web engine and owns page state, and a Splitweb client, which draws a
@@ -11,9 +11,10 @@ carried by a channel defined in §6.1: in this version, plaintext TCP on a trust
 
 Every protocol change starts in this document and in `protocol/vectors/`, and only then
 goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward; D-114 for the
-0.x series; D-124 to D-129 for 0.4).
+0.x series; D-124 to D-129 for 0.4; D-191 to D-194 for 0.5).
 
-**Status: experimental, version 0.4** (D-114 to D-116, D-124 to D-129; frozen 2026-12-09). Splitweb has no installed base: every
+**Status: experimental, version 0.5** (D-114 to D-116, D-124 to D-129; 0.4 frozen 2026-12-09; 0.5, page
+interaction, D-191 to D-194, frozen 2026-12-16). Splitweb has no installed base: every
 client and server is built from this repository. While the major version is 0:
 - this document describes one version, the current one;
 - any change may break compatibility, and every change to the wire format or to the
@@ -34,7 +35,11 @@ Changes are still made here and in `protocol/vectors/` first, with their rationa
   `docs/m2/MASK_PROPOSAL.md`, as of commit `9391363`;
 - version 0.3 (coverage masks implemented) as of commit `a29648b`;
 - the 0.4 candidate, `docs/c1/PROTOCOL-0.4-CANDIDATE.md`, kept as a historical design
-  reference and merged here as §4.3–§4.7, §5.6, §9.4, §9.10 and §10.5.
+  reference and merged here as §4.3–§4.7, §5.6, §9.4, §9.10 and §10.5;
+- version 0.4 as of commit `f53af09`;
+- the 0.5 draft, `docs/d/D9-PROTOCOL-0.5.md`, kept as a historical design reference with its
+  review, and merged here, with the final corrections of D-194, as §5.9 (feature 13), §9.1
+  (SAME_PAGE), §9.5, §9.8, §10.3, §10.9 (RESTORE) and §10.10–§10.14.
 
 **Implementation status (informative).** Scroll position (§10.9, feature 8) is
 implemented as of 0.2. Coverage masks (§9.9, features 9 and 10) are implemented as of
@@ -42,6 +47,12 @@ implemented as of 0.2. Coverage masks (§9.9, features 9 and 10) are implemented
 client draws them and lists them where its display allows (0.x-M2, D-117; accepted
 2026-12-09 after host and physical validation); the servers do not enable them yet, since they produce no masks (§5.9;
 `docs/ROADMAP.md`, checkpoint 0.x-M3).
+
+**0.5 (page interaction, informative).** Version 0.5 adds feature 13 INTERACTION: buttons,
+checkboxes and text fields as regions, `INPUT_TEXT`, `INTERACTION_RESULT`, refreshes of the
+same page load (`BEGIN_DOCUMENT` SAME_PAGE, `SCROLL_TO` RESTORE) and one late recapture. The
+`CLICK` layout changes in every session (§10.3). Design and rationale: `docs/d/D9-INTERACTION.md`.
+Implementation proceeds in the order decoder, libsplitweb, server, Win32 client (D-194).
 
 **0.4 clarifications.** §4.6.4 (D-145, 2026-12-11): the islow IDCT floor and the provisional
 numerical bounds are removed; fidelity measures are informative. No wire change.
@@ -532,7 +543,8 @@ NOT use a feature that is not enabled.
 | 10 | MASKS_2BPP | MASK2 resources (§9.9); requires 9 |
 | 11 | IMAGE_DEFLATE | the server may register images with codec DEFLATE (§4.5) |
 | 12 | IMAGE_JPEG | the server may register pixel images with codec JPEG (§4.6) |
-| 13–0x6FFF | reserved | |
+| 13 | INTERACTION | §9.5 regions of every kind; `INPUT_TEXT` (§10.10); `INTERACTION_RESULT` (§10.11); interaction processing (§10.12); the late recapture (§10.13); `BEGIN_DOCUMENT` SAME_PAGE (§9.1); `SCROLL_TO` RESTORE (§10.9); requires 8 |
+| 14–0x6FFF | reserved | |
 | 0x7000–0x7FFF | platform-specific | |
 | 0x8000–0xFFFE | experimental | |
 
@@ -540,7 +552,7 @@ NOT use a feature that is not enabled.
   `PROTOCOL_VIOLATION`.
 - A feature id that appears twice in one list is a `PROTOCOL_VIOLATION`.
 - **Dependencies.** A list that contains a feature without the feature it requires (10
-  without 9) is a `PROTOCOL_VIOLATION`, in `HELLO` and in `HELLO_ACK`. The receiver
+  without 9, 13 without 8) is a `PROTOCOL_VIOLATION`, in `HELLO` and in `HELLO_ACK`. The receiver
   checks this when it decodes the list, before any other use of it.
 - Features are otherwise independent. The server enables any subset of the client's list
   that it implements and that satisfies the dependencies; enabling none is valid.
@@ -548,6 +560,9 @@ NOT use a feature that is not enabled.
   meeting §9.9.5 for MASK1, and for MASK2 on its display. For IMAGE_DEFLATE and IMAGE_JPEG
   it means being able to decode any conforming stream of that codec whose `decoded_cost` is
   at most `max_decoded`, with the decoding workspace it sets aside for this.
+- **INTERACTION requires SCROLL_POSITION** because a refresh keeps the user's scroll
+  position through `SCROLL_TO` RESTORE. Without INTERACTION a session behaves as in 0.4:
+  LINK regions only, and `CLICK` follows links, with the 0.5 `CLICK` layout (§10.3).
 
 ### 5.10 Unknown and unimplemented capability values
 
@@ -629,7 +644,7 @@ plaintext. The default secure port **8090** stays reserved for it.
 
 ### 6.2 Versions
 
-The protocol version is `major.minor`. This document defines **0.4**.
+The protocol version is `major.minor`. This document defines **0.5**.
 
 - **While the major is 0, any change may break compatibility** with every earlier
   version, except the preamble (§6.3). Every change to the wire format, or to the meaning
@@ -803,6 +818,7 @@ u8  payload[length]
 | 0x010A | DOWNLOAD_ACCEPT | C → S, feature 7 | §10.8 |
 | 0x010B | DOWNLOAD_CREDIT | C → S, feature 7 | §10.8 |
 | 0x010C | DOWNLOAD_CANCEL | C → S, feature 7 | §10.8 |
+| 0x010D | INPUT_TEXT | C → S, feature 13 | §10.10 |
 | 0x0201 | HELLO_ACK | S → C | §6.4 |
 | 0x0202 | BEGIN_DOCUMENT | S → C | §9.1 |
 | 0x0203 | END_DOCUMENT | S → C | §9.1 |
@@ -811,6 +827,7 @@ u8  payload[length]
 | 0x0206 | DOWNLOAD_DATA | S → C, feature 7 | §10.8 |
 | 0x0207 | DOWNLOAD_END | S → C, feature 7 | §10.8 |
 | 0x0208 | SCROLL_TO | S → C, feature 8 | §10.9 |
+| 0x0209 | INTERACTION_RESULT | S → C, feature 13 | §10.11 |
 | 0x0301 | RECT | S → C | §9.3 |
 | 0x0302 | TEXT | S → C | §9.3 |
 | 0x0303 | DRAW_IMAGE | S → C | §9.3 |
@@ -901,7 +918,7 @@ END_DOCUMENT
 - Objects (`0x03xx` and `0x83xx`) MUST be sent in non-decreasing `paint_order`; clients MAY
   rely on this and append without sorting.
 - Outside a document the server sends only `HELLO_ACK`, `ERROR`, `PING`, `PONG`,
-  `FREE_IMAGE`, optional messages and, with DOWNLOADS, `DOWNLOAD_OFFER`,
+  `FREE_IMAGE`, optional messages, with INTERACTION `INTERACTION_RESULT`, and, with DOWNLOADS, `DOWNLOAD_OFFER`,
   `DOWNLOAD_DATA` and `DOWNLOAD_END`. Download messages never appear inside a document. Inside a document only the frames above, `PING`,
   `PONG`, optional messages and a fatal `ERROR` may appear. Documents do not nest.
 - With SCROLL_POSITION, `SCROLL_TO` appears inside or outside a document as §10.9 says.
@@ -919,13 +936,24 @@ END_DOCUMENT
 | width | `fx` | document width; at most the viewport width (wider pages are clamped) |
 | height | `fx` | document height |
 | background | `color` | canvas color |
-| flags | `u16` | bit 0 WIDTH_CLAMPED, bit 1 TRUNCATED (§9.8); others 0 |
+| flags | `u16` | bit 0 WIDTH_CLAMPED, bit 1 TRUNCATED (§9.8), bit 2 SAME_PAGE (feature 13, below); others 0 |
 | cost | `u32` | the document cost (§9.8) of the objects that follow |
 | url | `bstr16` (ascii) | final URL: non-ASCII characters percent-encoded, host in IDNA form |
 | title | `bstr16` (charset) | unrepresentable characters replaced by `?` |
 
 **END_DOCUMENT** (`0x0203`): `u32 revision` (equal to BEGIN's), `u32 object_count`
 (number of objects sent in the document, optional ones included), `u32 build_ms`.
+
+**Page loads and SAME_PAGE (feature 13).**
+- A **page load** is the browser document the server shows, from the navigation that created
+  it until the next. Such a navigation is a `NAVIGATE`, `BACK`, `FORWARD` or `RELOAD`, a link
+  or form followed, or a navigation the page started. Every document of the session shows one
+  page load.
+- **SAME_PAGE** says that this document shows the same page load as the previous document of
+  the session. Every `target_node` the two documents share names the same element. The server
+  sets it for the refreshes of §10.12 step 6 and §10.13, and for a relayout of the same page
+  load after `RESIZE`. A document of a new page load never has it; neither does a reload.
+- Violations: SAME_PAGE without INTERACTION; SAME_PAGE on the first document of the session.
 
 ### 9.2 Common object header and types
 
@@ -1112,15 +1140,66 @@ how the element is drawn.
 | header | | §9.2 |
 | bounds | `fxrect` | one rectangle; an element that wraps sends one region per line box |
 | kind | `u8` | 1 LINK, 2 BUTTON, 3 TEXT_INPUT, 4 CHECKBOX, 5 SELECT; 0 invalid; 6–0x7F reserved; 0x80–0xFF experimental |
-| action | `u8` | 1 REMOTE_CLICK; 0 invalid; 2–0xFF reserved |
-| flags | `u16` | per-kind state; 0 in this version |
-| target_node | `u32` | the server's id for the element, opaque to the client; 0 = none |
-| href | `bstr16` (ascii) | LINK: the URL for display, at most 1024 bytes. Other kinds: empty |
+| action | `u8` | 1 REMOTE_CLICK, 2 TEXT_ENTRY; 0 invalid; 3–0xFF reserved |
+| flags | `u16` | per kind, below |
+| target_node | `u32` | the element's id (below); 0 = none |
+| text | `bstr16` | per kind, below. Called `href` in 0.4 |
 
-- In this version the server emits LINK regions only. Clients MUST accept every defined kind and
-  MAY treat any REMOTE_CLICK region like a link.
+**Per kind** (flag bits not listed are 0):
+
+| kind | action | flags | text |
+|---|---|---|---|
+| LINK | REMOTE_CLICK | none | the URL for display, ascii, at most 1024 bytes |
+| BUTTON | REMOTE_CLICK | bit 0 SUBMIT: the button submits a form (informative) | empty |
+| CHECKBOX | REMOTE_CLICK | bit 0 CHECKED; bit 1 RADIO | empty |
+| TEXT_INPUT | TEXT_ENTRY | bit 0 MULTILINE; bit 1 PASSWORD; bit 2 TRUNCATED; bit 3 LOSSY | the field's current value in the session charset, at most 1024 bytes; **empty if PASSWORD** |
+| SELECT | REMOTE_CLICK | none | empty. Not sent by 0.5 servers; accepted by clients |
+
+An experimental kind (0x80–0xFF) has any action, any flags and an ascii `text` of at most
+1024 bytes; clients without a use for it ignore it.
+
+**target_node:**
+- With INTERACTION, every region has a non-zero `target_node`. Without it, `target_node` is
+  opaque and may be 0, as in 0.4.
+- A value names one element of one page load (§9.1). Documents with SAME_PAGE keep the value
+  for the same element. The server never reuses a value for another element within the
+  session.
+- Every region of one element (several line boxes) has the same `target_node`.
+- Values have no meaning outside the session: a new connection starts afresh.
+
+**TEXT_INPUT values:**
+- **Encoding.** The text follows §3.1 for the session charset: no control character
+  (U+0000–U+001F, U+007F, U+0080–U+009F, or the bytes that map to them); in a single-byte
+  charset, no byte whose mapping is undefined; in `utf-8`, only well-formed sequences. One
+  exception: with MULTILINE, a line break is the pair CR LF (0x0D 0x0A). A CR or LF outside
+  such a pair, or any line break without MULTILINE, is not allowed.
+- **LOSSY:** the value had characters the session charset cannot represent, or other control
+  characters. The server replaces them with `?` (control characters, such as a tab, with a
+  space).
+- **TRUNCATED:** `text` holds only the beginning of the value, possibly nothing. The server
+  cuts at a character boundary, so that `text` is at most 1024 bytes; in `utf-8` the result
+  may be shorter. The values of one document total at most 16384 bytes; beyond that, the
+  server sends empty values with TRUNCATED set.
+- **PASSWORD:** `text` MUST be empty. A password field's value is never transmitted in any
+  form: not as region text, not as `TEXT` or `SEMANTIC_TEXT`. Its pixels show only the
+  browser's masking characters.
+
+**Violations:**
+- a reserved kind, action or flag bit;
+- an action that does not match the kind as the table says (except experimental kinds);
+- non-empty `text` for BUTTON, CHECKBOX or SELECT, or with PASSWORD;
+- more than 1024 bytes of `text`;
+- LINK or experimental `text` that is not ascii;
+- TEXT_INPUT `text` that breaks the encoding rules above;
+- TEXT_INPUT values of one document totalling more than 16384 bytes;
+- with INTERACTION, `target_node` 0;
+- without INTERACTION, a kind other than LINK.
+
+**Other rules:**
+- Clients MUST accept every defined kind.
 - REMOTE_CLICK: a click inside the region is sent as `CLICK` (§10.3); nothing else happens
   locally.
+- TEXT_ENTRY: a click opens the client's text entry (§10.14). It is never sent as `CLICK`.
 - When an element is drawn as an image, its regions and its descendants' regions are still
   sent, above the image in paint order.
 
@@ -1174,7 +1253,7 @@ The **cost** of a document is the sum of its objects' costs:
 |---|---|
 | any object | 32 |
 | TEXT | + `byte_count`, + 4 × `char_count` unless IMPLICIT |
-| INTERACTIVE_REGION | + length of `href` |
+| INTERACTIVE_REGION | + length of `text` (a TEXT_INPUT value therefore counts like text) |
 | SEMANTIC_TEXT | + length of `text` |
 
 Fonts and images are not counted: fonts are bounded by §8.2, images by the image budget (§10.5).
@@ -1414,21 +1493,38 @@ or a non-fatal `ERROR`.
 
 ### 10.3 CLICK (`0x0103`)
 
+**CLICK** (C → S), 34 bytes:
+
 | Field | Type | Meaning |
 |---|---|---|
 | revision | `u32` | the document the user clicked on |
 | layer_id | `u32` | 0 = document, or the `LAYER` hit |
 | x, y | `fx`, `fx` | the point in document space, computed with that layer's mapping (§9.6) |
 | button | `u8` | 0 primary; others reserved |
-| reserved | `u8` | 0 |
+| flags | `u8` | 0 |
+| seq | `u32` | with INTERACTION: the interaction's number (§10.11); without it, 0 |
+| target_node | `u32` | with INTERACTION: the `target_node` of the region hit; without it, 0 |
+| scroll_x, scroll_y | `fx`, `fx` | the client's scroll position of the document when the user clicked, ≥ 0 |
 
-The server MUST ignore a click whose revision is not the latest document it sent. Otherwise
-it replays the click in its engine and, if a navigation results, sends the new document.
+**Violations:**
+- a reserved button or flag bit;
+- negative scroll;
+- with INTERACTION: `seq` that is 0, or not greater than the `seq` of the previous `CLICK`
+  or `INPUT_TEXT` of the session; `target_node` 0 (clicks outside regions are not sent);
+- without INTERACTION, a non-zero `seq` or `target_node`;
+- a truncated or over-long payload.
+
+**Without INTERACTION:** the server MUST ignore a click whose revision is not the latest
+document it sent. Otherwise it replays the click in its engine and, if a navigation
+results, sends the new document.
+
+**With INTERACTION:** §10.11 and §10.12.
 
 ### 10.4 RESIZE (`0x0104`) and BACK (`0x0105`)
 
 `RESIZE`: `u16 width`, `u16 height` (VIEWPORT ranges); the server lays the page out again
-and sends a new document. `BACK`: empty payload; session history back, ignored when there
+and sends a new document. With INTERACTION, that document shows the same page load and has
+SAME_PAGE (§9.1). `BACK`: empty payload; session history back, ignored when there
 is no previous entry.
 
 ### 10.5 Image budget
@@ -1587,7 +1683,9 @@ the last drops the entries after it. The client keeps no history.
 
 The client processes every frame that arrives after `STOP`, `RELOAD` or a navigation
 request; nothing in transit is discarded. A `CLICK` on a document that has since been
-replaced is ignored by its revision (§10.3). The URL a client shows as the current one is
+replaced is ignored by its revision (§10.3); with INTERACTION it is answered STALE
+(§10.12). With INTERACTION, these requests also end an interaction that has no document yet
+(§10.12 step 7). The URL a client shows as the current one is
 the `url` of the document it shows; a client MUST NOT present a URL it requested as the
 current one before a document with that URL arrives.
 
@@ -1773,7 +1871,7 @@ How a client stores files is described in its profile (`docs/clients/`).
 | revision | `u32` | the document it applies to |
 | x | `fx` | horizontal scroll position in document coordinates, ≥ 0 |
 | y | `fx` | vertical scroll position in document coordinates, ≥ 0 |
-| reason | `u8` | 0 INITIAL, 1 FRAGMENT; 2 RESTORE is reserved; others reserved |
+| reason | `u8` | 0 INITIAL, 1 FRAGMENT, 2 RESTORE (feature 13); others reserved |
 | flags | `u8` | bit 0 URL_ONLY; others 0 |
 | url | `bstr16` (ascii) | the new URL to show; empty = unchanged. Encoded as `BEGIN_DOCUMENT.url`, at most 1024 bytes |
 
@@ -1787,6 +1885,15 @@ The payload is 16 bytes plus the length of `url`.
   - The client applies it at `END_DOCUMENT`, instead of the top; a client that renders
     progressively MAY apply it earlier. A document stopped or abandoned before its
     `END_DOCUMENT` applies nothing.
+- **RESTORE** (feature 13) appears only inside a document with SAME_PAGE (§9.1), with
+  `revision` equal to that document's.
+  - `x` = `y` = 0; `flags` 0 and `url` empty.
+  - The client applies it at `END_DOCUMENT`: it keeps the scroll position it had, clamped
+    to the new document as below, instead of going to the top. A client that renders
+    progressively MAY apply it earlier.
+  - Servers send it only in refreshes (§10.12 step 6, §10.13).
+- **At most one `SCROLL_TO` of any reason per document**: INITIAL and RESTORE exclude each
+  other.
 - **FRAGMENT** appears only outside a document.
   - If `revision` equals the last completed document's, the client scrolls to `(x, y)`
     without changing the document. With URL_ONLY it keeps its scroll position and only
@@ -1808,12 +1915,14 @@ The payload is 16 bytes plus the length of `url`.
 
 **Violations:**
 - `x < 0` or `y < 0`;
-- a reserved `reason` (including 2);
+- a reserved `reason`;
 - reserved `flags` bits;
 - INITIAL outside a document, or FRAGMENT inside one;
-- INITIAL whose `revision` is not that of the document it appears in;
+- INITIAL or RESTORE whose `revision` is not that of the document it appears in;
 - INITIAL with URL_ONLY or a non-empty `url`;
-- a second INITIAL in one document;
+- a second `SCROLL_TO` in one document;
+- RESTORE without INTERACTION, outside a document, or in a document without SAME_PAGE;
+- RESTORE with a non-zero `x` or `y`, with flags, or with a `url`;
 - `url` longer than 1024 bytes, or not ASCII;
 - a truncated or over-long payload;
 - `SCROLL_TO` in a session without feature 8.
@@ -1828,6 +1937,319 @@ The payload is 16 bytes plus the length of `url`.
   viewport size;
 - when the fragment names no element, the server sends no INITIAL for a new document,
   and FRAGMENT with URL_ONLY for the same document.
+
+### 10.10 INPUT_TEXT (`0x010D`, C → S, feature 13)
+
+Text entered for one TEXT_INPUT region. The payload is 16 bytes plus the length of `text`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| revision | `u32` | the document whose region the user edited (§10.14: the latest one in which the field was unchanged) |
+| seq | `u32` | the interaction's number (§10.11) |
+| target_node | `u32` | that region's `target_node` |
+| flags | `u8` | bit 0 SUBMIT: submit the field's form after the text (§10.12) |
+| reserved | `u8` | 0 |
+| text | `bstr16` (charset) | the field's new value, at most 1024 bytes |
+
+**text** follows §3.1 for the session charset: no control character (U+0000–U+001F, U+007F,
+U+0080–U+009F, or the bytes that map to them); in a single-byte charset, no byte whose
+mapping is undefined; in `utf-8`, only well-formed sequences. One exception: a line break is
+the pair CR LF (0x0D 0x0A); a CR without LF, or an LF without CR, is not allowed. Whether the
+field accepts line breaks is checked by the server (§10.12 step 4), not by the decoder.
+
+**Violations:**
+- `text` over 1024 bytes, or breaking the rules above;
+- reserved flag bits or a non-zero reserved byte;
+- `seq` that is 0, or not greater than the `seq` of the previous `CLICK` or `INPUT_TEXT` of
+  the session;
+- `target_node` 0;
+- a truncated or over-long payload;
+- the message without INTERACTION.
+
+### 10.11 INTERACTION_RESULT (`0x0209`, S → C, feature 13)
+
+The end of one interaction. 10 bytes.
+
+| Field | Type | Meaning |
+|---|---|---|
+| seq | `u32` | the `seq` of the `CLICK` or `INPUT_TEXT` it ends |
+| outcome | `u8` | below |
+| flags | `u8` | bit 0 NOT_SUBMITTED (below); others 0 |
+| revision | `u32` | the revision of the latest document completed when the result is sent; 0 if none |
+
+| outcome | Name | Meaning |
+|---|---|---|
+| 0 | NO_CHANGE | dispatched; the page settled, and nothing visible differs from the document shown |
+| 1 | REFRESHED | dispatched; a refresh of the same page was sent (a SAME_PAGE document) |
+| 2 | NAVIGATED | dispatched; it led to a navigation: its document was sent, or, for a fragment of the same document, a `SCROLL_TO` FRAGMENT |
+| 3 | STALE | not dispatched: nothing was clicked or entered. The target is not as the client showed it, or the interaction expired before its dispatch (§10.12). A document may precede: a refresh, or the page after it navigated by itself. For an `INPUT_TEXT`, the element may have received focus (§10.12 step 5) |
+| 4 | REFUSED | not dispatched: the target does not accept it (a password field, a disabled or read-only control, a kind that does not match, a point outside the target, a line break for a single-line field, SUBMIT for a multi-line field) |
+| 5 | SUPERSEDED | ended by a later `NAVIGATE`, `BACK`, `FORWARD`, `RELOAD` or `STOP` before any document of it was begun; it may have been dispatched |
+| 6 | FAILED | dispatched; the page did not settle, or its document could not be begun, within the deadline (§10.12). A non-fatal `ERROR` may precede |
+
+7–0xFF are reserved.
+
+**NOT_SUBMITTED** (flag bit 0): the result of an `INPUT_TEXT` with SUBMIT whose text was
+entered, but whose Enter key was not sent because the field no longer qualified after the
+text was entered (§10.12 step 5). It is set only with NO_CHANGE, REFRESHED, NAVIGATED or
+FAILED.
+
+**Session rules (both peers):**
+- **One at a time.**
+  - A client has at most one interaction outstanding, from sending its `CLICK` or
+    `INPUT_TEXT` until it receives the result.
+  - A server that receives a `CLICK` or `INPUT_TEXT` before it has sent the result of the
+    previous one has received a `PROTOCOL_VIOLATION`. A conforming client sends its next
+    interaction only after the result arrived, so it reaches the server after the server
+    sent that result.
+  - The server therefore holds at most one interaction, and never stores results waiting to
+    be sent.
+- **Exactly once.** Every `CLICK` and `INPUT_TEXT` of a session with INTERACTION receives
+  exactly one `INTERACTION_RESULT`, unless the connection ends first. A request that is a
+  violation receives none: the connection ends. When the connection ends, both peers drop
+  the outstanding interaction; nothing is resent on a new connection (§10.14).
+- **After its documents.** The result is sent after everything the interaction produced:
+  its document's `END_DOCUMENT`, a `SCROLL_TO` FRAGMENT, a non-fatal `ERROR`, download offers
+  (§10.8). It never appears inside a document.
+- **Bounded time.** It is sent within the interaction deadline (§10.12, "Deadlines").
+- **seq.** It restarts with each session. A client starts at any value ≥ 1 and increases it
+  with every interaction. A client that has used 0xFFFFFFFF sends no further interaction in
+  that session.
+
+**Violations (checked by the decoder, from the server's stream alone):**
+- an `INTERACTION_RESULT` inside a document;
+- a reserved outcome or flag bit;
+- NOT_SUBMITTED with STALE, REFUSED or SUPERSEDED;
+- `seq` 0, or not greater than the `seq` of the previous result of the session;
+- `revision` other than that of the latest completed document (0 if none);
+- REFRESHED unless a document completed since the previous result (or since the session
+  started), and the latest one has SAME_PAGE;
+- NAVIGATED without a document completed, or a `SCROLL_TO` FRAGMENT, since the previous
+  result;
+- the message without INTERACTION.
+
+**Checked by the client only:** a result whose `seq` is not that of its outstanding
+interaction, a result while none is outstanding, or NOT_SUBMITTED on the result of anything
+but an `INPUT_TEXT` with SUBMIT, is a `PROTOCOL_VIOLATION`.
+
+### 10.12 Interaction processing (server, normative)
+
+The server handles requests one at a time, in the order received. With INTERACTION, a
+`CLICK` or `INPUT_TEXT` is processed as follows.
+
+**Deadlines.** The values are normative maxima; a server MAY use shorter ones.
+- **Origin.** An interaction's time runs from its receipt: the moment the server has read its
+  whole frame.
+- **Waiting.** The interaction waits behind the requests received before it (step 1), and
+  that wait counts against its deadlines. Requests received after it wait behind it, except
+  those of step 7.
+- **Expiry before dispatch.** The server MUST NOT begin the dispatch (step 5) later than
+  **10 s** after the origin. It checks this immediately before the dispatch, after step 4. An
+  interaction past that point is not dispatched: the answer is STALE, with no refresh of its
+  own.
+- **Completion.** The result is sent at most **60 s** after the origin. When the deadline
+  passes during step 6, the server stops waiting: a document not yet begun is not sent, and
+  the answer is FAILED. A document begun before then is completed first (§10.7), so its
+  result follows its `END_DOCUMENT`.
+
+**1. Admission.**
+- A `CLICK` or `INPUT_TEXT` waits for the requests received before it. It never abandons
+  them. A load in progress ends first, and the interaction then finds a newer document (step
+  2).
+- A late recapture (§10.13) that has not begun its document is cancelled. A begun document
+  is completed first, as every document is (§10.7).
+
+**2. Revision.**
+- A `CLICK` MUST name the latest completed document. Otherwise the answer is STALE, with no
+  refresh: a newer document was already sent.
+- An `INPUT_TEXT` MAY name an older document of the same page load: one followed only by
+  SAME_PAGE documents. The target is then checked against the latest document: it must have a
+  TEXT_INPUT region with that `target_node`, **whose value and flags have not changed since
+  the named document**. The server compares the whole value, not only the region's possibly
+  shortened `text`.
+  - Otherwise the answer is STALE, with no refresh: the client has the newer document.
+  - A revision of another page load is always STALE, with no refresh.
+
+**3. Target, against the document.**
+- `target_node` MUST name a region of that document, of a kind the message suits: for `CLICK`,
+  LINK, BUTTON or CHECKBOX; for `INPUT_TEXT`, TEXT_INPUT without PASSWORD.
+- For a `CLICK`, the point MUST lie inside one of that element's regions, in the layer given.
+- Otherwise the answer is REFUSED.
+
+**4. Target, against the live page, then the actual hit target**, in this order, with no
+other work in between, and immediately before the dispatch:
+1. The browser still shows the page load of the latest document. If the page navigated by
+   itself since, the server sends a document of the page as it is now (a new page load: no
+   SAME_PAGE), and the answer is STALE.
+2. The element still exists, is connected, is rendered (it has a box, and is not
+   `visibility: hidden`), and has the same kind. A checkbox is still a checkbox.
+3. The element is not disabled. For `INPUT_TEXT` it is not read-only, and it is **not a
+   password field at this moment**, whatever its region said. Otherwise the answer is
+   REFUSED.
+4. *`CLICK` only:*
+   1. The browser is scrolled to the client's `scroll_x`, `scroll_y`, and the scroll actually
+      reached is read back. If it differs by more than 1 px on either axis, the answer is
+      STALE.
+   2. The viewport point is computed from the layer, the point and the scroll actually
+      reached. It must lie inside the viewport.
+   3. **Hit test.** The browser's own hit test at that viewport point (the topmost element
+      that receives pointer events) MUST be the target element or a descendant of it, in the
+      composed tree. A target that has merely the point inside its box, but is covered by
+      another element, fails.
+5. *`INPUT_TEXT` only:* with a line break, the element MUST be multi-line; with SUBMIT, it
+   MUST be single-line. Otherwise the answer is REFUSED.
+6. *`INPUT_TEXT` only:* the element's current value MUST still be the value captured for the
+   latest document (the whole value), and its single- or multi-line state unchanged. The
+   server never overwrites a value the user has not seen.
+- Any other failure in this step is STALE. The server first sends a refresh of the page as it
+  is (step 6), so that the client sees it.
+
+**5. Dispatch.**
+- `CLICK`: a primary button press and release at the viewport point.
+- `INPUT_TEXT`, in this order, each part only if the previous one succeeded:
+  1. **Focus** the element. The dispatch begins here: focusing may run page code.
+  2. **Check again** that the element still qualifies, as step 4 items 1 to 3, 5 and 6 say,
+     and that it is now the focused element (the active element of its document, in the
+     composed tree). Otherwise nothing is entered: the answer is STALE, preceded, as step 4
+     says, by a document of the page as it is (a new page load after a navigation; otherwise a
+     refresh, if anything visible differs).
+  3. **Enter** the text: replace the element's whole value with `text`, firing the input
+     events a user's typing fires.
+  4. **With SUBMIT, check before Enter** that no navigation has started since the focus, and
+     that the element is still connected, rendered, the focused element, single-line, not
+     disabled, not read-only and not a password field. Only then send an Enter key press and
+     release. Otherwise no key is sent; the interaction continues with step 6, and its
+     result has NOT_SUBMITTED. The server never sends Enter to any other element, and never
+     after the page has replaced or moved focus away from the target.
+
+**6. Completion.**
+- **Navigation.** If the dispatch starts a navigation, the answer is a document of the new
+  page load (no SAME_PAGE; its usual history entry; INITIAL or top), then NAVIGATED. A
+  navigation to a fragment of the same document sends `SCROLL_TO` FRAGMENT (§10.9) instead,
+  then NAVIGATED.
+- **Otherwise, the page settles:** no layout or DOM change for 500 ms, at most 5 s. A page
+  that has not settled after 5 s is captured as it is.
+- **Refresh.** The page is then captured again and compared with the document shown. If
+  anything visible differs, the server sends a **refresh**, then REFRESHED. A refresh is:
+  - a full document of the same page load, with a new revision and SAME_PAGE;
+  - the same `target_node` values for the same elements;
+  - a `SCROLL_TO` RESTORE inside it;
+  - no new history entry, unless the page itself added one (`history.pushState`), which
+    `BEGIN_DOCUMENT.url` then shows.
+- **No change.** If nothing visible differs, nothing is sent, then NO_CHANGE.
+- A navigation the page starts after the result has been sent is not followed by a document
+  until the next request. The next interaction then finds it (step 4 item 1).
+- **Bounds.** At most one document is sent per interaction. The server never refreshes
+  continuously.
+
+**7. Superseding.**
+- A `NAVIGATE`, `BACK`, `FORWARD`, `RELOAD` or `STOP` received while an interaction has no
+  result yet ends it:
+  - If no document of the interaction has begun, the answer is SUPERSEDED. It is sent before
+    anything the later request produces.
+  - If its document has begun, the document is completed (§10.7), its result is sent as
+    usual, and the later request is processed after it.
+- `RESIZE` does not supersede an interaction: it waits its turn.
+- **Disconnect.** When the connection closes, the interaction is abandoned at whatever step it
+  is. Nothing is sent, and nothing carries over to a new connection.
+
+**8. Logging.** Neither peer records any of the following in a log, trace or diagnostic:
+- the `text` of an `INPUT_TEXT`, or a TEXT_INPUT value;
+- **the query or fragment of a URL.** A form submitted with GET carries its entered values in
+  the next URL's query, so a logged URL would reveal them. This applies to every URL of the
+  session, typed or followed: a URL is recorded as its scheme, host and path only; whether it
+  had a query, and its length, may be recorded.
+
+The length of a text, `seq`, `target_node` and the outcome may be recorded. The URLs sent in
+the protocol itself (`BEGIN_DOCUMENT.url`, `SCROLL_TO.url`) are not logs: the client shows them.
+
+### 10.13 Late recapture (feature 13)
+
+After a document of a new page load, the server MAY check the page **once** and send one
+refresh (§10.12 step 6: SAME_PAGE, RESTORE).
+
+- **Origin:** the moment the server has sent that document's `END_DOCUMENT`.
+- **Timing.** The check (its capture of the page) begins at most 5 s after the origin. If the
+  refresh's `BEGIN_DOCUMENT` has not been sent 10 s after the origin, the recapture is
+  abandoned and sends nothing.
+- **Condition.** The refresh is sent only if the page changed visibly, for example images that
+  loaded since, or text added.
+- **Cancellation.** Any `NAVIGATE`, `CLICK`, `INPUT_TEXT`, `RESIZE`, `BACK`, `FORWARD`,
+  `RELOAD` or `STOP` received before the refresh's `BEGIN_DOCUMENT` has been sent cancels it:
+  nothing of it is sent, it is not retried, and the request is handled at once, as if no
+  recapture had been planned. `PING`, `PONG`, `CLIENT_ERROR` and the download messages do not
+  cancel it.
+- **Begun.** Once its `BEGIN_DOCUMENT` has been sent, the refresh is completed (§10.7) before
+  any later request is handled. That request then finds a newer document: a `CLICK` naming the
+  previous revision is STALE, with no refresh; an `INPUT_TEXT` stays valid if its field did not
+  change (§10.12 step 2).
+- **No result message.** It is not an interaction: no `INTERACTION_RESULT` is sent for it.
+- **At most one** per page load, and none once any of the requests listed above has been
+  received during that page load.
+
+### 10.14 Client behaviour for interaction (normative where marked)
+
+**Text entry.**
+- The client opens a modal text entry for a TEXT_ENTRY region, showing:
+  - the region's `text`;
+  - when the session uses the plaintext transport (§6.1), a visible notice, every time the
+    entry opens, that the text is sent **unencrypted** to the Splitweb server (MUST);
+  - when TRUNCATED or LOSSY, a notice that sending replaces the whole value, including what
+    could not be shown (MUST).
+- **Password fields.** For PASSWORD, the client MUST NOT open the entry, and MUST NOT send
+  `INPUT_TEXT`. It says that password fields are not supported.
+- **Encoding.** The client sends only text that is valid for `INPUT_TEXT` in the session
+  charset, at most 1024 bytes. Characters it cannot convert are not replaced silently: it
+  tells the user, and sends nothing until the text can be converted. Single-line entries
+  accept no line break.
+- **Own copy.** The entry keeps its own copy of the value and of the region's `revision`,
+  `target_node` and flags. It never refers to the document's storage, which a new document
+  replaces.
+- **Invalidation (MUST).** The client closes an open entry without sending anything, and tells
+  the user that the text was not sent, when:
+  - a document without SAME_PAGE begins: another page load;
+  - a SAME_PAGE document completes in which that `target_node` has no TEXT_INPUT region, or
+    has one with PASSWORD;
+  - the connection closes.
+- **A changed field (MUST).** When a SAME_PAGE document completes in which the region still
+  exists without PASSWORD:
+  - if its `text` and flags equal the entry's copy, the entry takes that document's revision;
+  - otherwise the field changed on the page while the entry was open. The client takes the new
+    value, flags and revision into its copy, shows the user that the field changed together
+    with its new value, and sends nothing until the user confirms again with that notice
+    shown. A changed MULTILINE flag applies at once to the line-break rule. The client never
+    sends text that would replace a value the user has not been shown.
+- **Sending.** When the user confirms, the client sends `INPUT_TEXT` with the entry's revision.
+  If an interaction is outstanding, the confirmed entry waits for that result, and is then
+  sent at once. While it waits, the rules above still apply to it: another page load, a
+  disconnect or a vanished field drops it, and a changed field returns it to the user for
+  confirmation; in each case nothing is sent and the user is told.
+- **No resend.** A client MUST NOT send again, on its own, a `CLICK` or `INPUT_TEXT` that was
+  outstanding when the connection closed. The page may already have acted on it, such as a
+  form submitted.
+
+**Outstanding interaction.**
+- The client shows that an interaction is outstanding (its status text), and does not send
+  another one until the result arrives.
+- `NAVIGATE`, `BACK`, `FORWARD`, `RELOAD` and `STOP` remain available. `STOP` ends a pending
+  interaction with SUPERSEDED (§10.12 step 7).
+- A result with NOT_SUBMITTED is reported to the user: the text was entered, but the form was
+  not submitted.
+
+**Logging.** The client records no entered text, no TEXT_INPUT value, and no query or fragment
+of a URL (§10.12 step 8).
+
+**Memory accounting.**
+- A region keeps its `flags` and `target_node`: 6 more bytes per region in the reference
+  client. Its `text` is in the document cost (§9.8), so `document_budget` bounds it as before.
+- The interaction state is bounded independently of any document:
+  - one outstanding interaction (`seq`, kind, revision, flags);
+  - one text entry: its copy of the value (1024 bytes), the edited text (1024 bytes), the
+    conversion buffer, and the dialog's own resources;
+  - at most one `INPUT_TEXT` waiting to be sent (16 + 1024 bytes).
+  - The client counts this fixed amount in the overhead it subtracts before choosing
+    `document_budget`.
+- Without INTERACTION, none of this exists.
 
 ## 11. Conformance
 
@@ -1897,3 +2319,20 @@ An implementation of 0.4 meets the following:
   an engineering measurement (§4.6.4).
 - **a server** sends only the combinations of §4.4, keeps §10.5, and never omits a pixel
   image without an `IMAGE_PLACEHOLDER`.
+
+### 11.5 Interaction
+
+An implementation of 0.5 with INTERACTION meets the following:
+- **its decoder** validates §9.1 (SAME_PAGE), §9.5, §10.3, §10.9 (RESTORE), §10.10 and
+  §10.11, from one direction of one session. As for every vector, a stream may contain several
+  faults: the checker reports each one and continues, ignoring the faulty frame for the checks
+  of later frames (it does not raise the last `seq`, and it counts as neither a result nor a
+  document). A real peer stops at the first fault, since every violation is fatal.
+- **a server** processes interactions as §10.12 and §10.13 say;
+- **a client** meets §10.14.
+
+The rules that need both directions or the browser's state (one interaction at a time, the
+result answering the outstanding `seq`, exactly once, ordering after documents, superseding,
+deadlines, staleness and the hit test, revalidation before entry and before Enter,
+text-entry invalidation and changed fields, no resend, nothing confidential in logs) cannot be
+shown by a single-direction vector; they are tested by host tests of the server and the client.

@@ -1157,14 +1157,15 @@ Revised priorities (D-139 to D-141) and the consolidated investigation list for 
 work first, then cheaper algorithms, open-source JPEG acceleration, MMX, dispatch, future
 platforms): §6.5 of the notes; open-source reuse research: `docs/d/D-UPSTREAM-REUSE.md`.
 
-### D9: page interaction, protocol 0.5 (first-release requirement, D-191; design approved with corrections, D-192; protocol draft revised before freezing, D-193, under review; not implemented)
+### D9: page interaction, protocol 0.5 (first-release requirement, D-191; design approved with corrections, D-192; protocol draft revised before freezing, D-193; protocol 0.5 frozen with final corrections, D-194; implementation in progress)
 Buttons and checkboxes; native text entry, field editing and form submission; click coordinates with the scroll
 context; protection against stale targets; a full-document refresh after interaction that keeps history and the
 scroll position where appropriate; at most one bounded late recapture after loading. Not included: incremental
 patches, continuous refresh, drop-down lists, password fields over plaintext, CAPTCHA-specific mechanisms, frame
 interaction, audio and video. Proposal: `docs/d/D9-INTERACTION.md` (protocol changes, compatibility, client memory,
-regression plan). Normative draft for protocol review: `docs/d/D9-PROTOCOL-0.5.md`, draft vectors
-`protocol/vectors-0.5/`. Order: protocol review, then `docs/PROTOCOL.md` and the vectors, then the code. G10 is repeated with
+regression plan). Normative text: `docs/PROTOCOL.md` 0.5 (the draft `docs/d/D9-PROTOCOL-0.5.md` is kept as a
+reference). Implementation order (D-194): reference decoder and vectors, libsplitweb and differential checks,
+server, Win32 client, integrated host regression. G10 is repeated with
 interaction after D9; D8.8 follows.
 
 ### E: physical validation, documentation, package and release preparation

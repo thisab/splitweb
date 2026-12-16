@@ -1,8 +1,8 @@
-# Protocol 0.5: normative changes for page interaction (draft for protocol review)
+# Protocol 0.5: normative changes for page interaction (draft, merged)
 
-Status: **draft, revised after the pre-freeze review (D-193); not in force; not implemented.** `docs/PROTOCOL.md`
-still defines 0.4, and every implementation is 0.4. The review and what it changed are listed at the end
-("Review before freezing").
+Status: **merged into `docs/PROTOCOL.md`, which defines 0.5 (frozen 2026-12-16, D-194).** This draft is kept as a
+historical design reference with its review. Where it differs from PROTOCOL.md, PROTOCOL.md holds. The final
+corrections made at the freeze are listed at the end ("Final corrections at the freeze").
 
 - **How it is applied.** Each section below replaces, or adds, the `docs/PROTOCOL.md` section it names. After review,
   the sections are merged into PROTOCOL.md and the draft vectors in `protocol/vectors-0.5/` join `protocol/vectors/`.
@@ -535,3 +535,22 @@ finding and its correction follows.
      - INTERACTION requires 8.
      - SAME_PAGE and RESTORE are violations without 13.
      - The client's interaction state is a fixed amount outside `document_budget`, and absent without the feature.
+
+## Final corrections at the freeze (D-194)
+
+The operator accepted the draft and its expectations subject to five corrections, applied in `docs/PROTOCOL.md`:
+
+1. **Deadlines** (§10.12 "Deadlines"). An interaction's time runs from its receipt; waiting behind earlier requests
+   counts. The dispatch never begins later than 10 s after receipt (otherwise STALE, nothing dispatched), and the
+   result is sent within 60 s of receipt, except that a begun document is completed first.
+2. **Revalidation of text targets** (§10.12 step 5). After the focus, the element is checked again (still eligible,
+   unchanged value, now the focused element) before anything is entered. Before Enter, it is checked again; if it no
+   longer qualifies, Enter is not sent and the result carries the new flag NOT_SUBMITTED (§10.11; vectors 08, 09).
+3. **No silent overwrite** (§10.12 steps 2 and 4, §10.14). An older revision is accepted only if the field's value
+   and flags did not change since it; the live value must equal the captured one. A client whose open entry sees
+   the field change shows the new value and requires a new confirmation.
+4. **URLs in logs** (§10.12 step 8). A GET form puts entered values in the next URL's query, so no log records the
+   query or fragment of any URL.
+5. **Late recapture** (§10.13). Origin at `END_DOCUMENT`; the check begins within 5 s; nothing is sent after 10 s;
+   cancellation by any request listed there before its `BEGIN_DOCUMENT`, with no retry; a begun refresh completes
+   first.

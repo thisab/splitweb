@@ -7746,3 +7746,55 @@ any code is written, which is when a protocol change is cheapest.
 storage, ambiguous completion, an entry that could outlive its page, text rules that ignored two of the session
 charsets, and a feature that silently depended on another. Each correction makes a rule checkable, by a decoder or
 by the peer that receives the message.
+
+## D-194 · 2026-12-16 · Protocol 0.5 frozen with five final corrections; D9 implementation order
+
+**Decision.**
+1. **The 0.5 draft and its expectations are accepted** subject to five corrections, applied as the draft is merged
+   into `docs/PROTOCOL.md`, which now defines 0.5 (frozen 2026-12-16):
+   - **Deadlines** (§10.12 "Deadlines"). An interaction's time runs from the server's receipt of its whole frame.
+     Waiting behind earlier requests counts. The dispatch never begins later than 10 s after receipt; an interaction
+     past that point is answered STALE without being dispatched. The result is sent within 60 s of receipt; past
+     that, a document not yet begun is not sent and the answer is FAILED, while a begun document is completed first.
+   - **Revalidation of text targets** (§10.12 step 5). The dispatch of an `INPUT_TEXT` is split into focus, a check
+     that the element still qualifies and is now the focused element, the entry of the text, and, with SUBMIT, a
+     further check before Enter (no navigation started, same element connected, focused, single-line, enabled,
+     writable, not a password). A failed check before entry is STALE with nothing entered. A failed check before
+     Enter sends no key; the result carries the new flag bit 0 NOT_SUBMITTED (§10.11), allowed only with
+     dispatched outcomes.
+   - **No silent overwrite** (§10.12 steps 2 and 4, §10.14). An `INPUT_TEXT` naming an older revision of the same
+     page load is accepted only if the field's value and flags have not changed since it; the server compares whole
+     values. Immediately before the dispatch, the live value must equal the value captured for the latest
+     document, and the single- or multi-line state must be unchanged. A client whose open or confirmed-but-waiting
+     entry sees its field change in a SAME_PAGE document shows the new value and requires a new confirmation; an
+     unchanged field moves the entry to the new revision.
+   - **URLs in logs** (§10.12 step 8, §10.14). A form submitted with GET carries the entered values in the next
+     URL's query. No log, trace or diagnostic of either peer records the query or fragment of any URL of the
+     session; URLs are recorded as scheme, host and path, with at most the presence and length of a query.
+   - **Late recapture** (§10.13). Origin at the `END_DOCUMENT` of the page load's document; the check begins
+     within 5 s; nothing is sent if the refresh has not begun 10 s after the origin. Any navigation request,
+     `CLICK`, `INPUT_TEXT` or `RESIZE` received before its `BEGIN_DOCUMENT` cancels it for good and is handled at
+     once; keepalive, `CLIENT_ERROR` and download messages do not. A begun refresh is completed before the request.
+   - Vectors: 08 gains a valid NOT_SUBMITTED result; 09 moves its reserved-flag case to bit 1 and gains
+     NOT_SUBMITTED with STALE. The other corrections are session rules, which vectors cannot show (§11.5).
+2. **Implementation order:** reference decoder and vectors; libsplitweb and differential checks; server; Win32
+   client with its native text dialog; integrated host regression. Each is committed locally as a checkpoint.
+   No 0.4 compatibility layer, drop-down lists, frame interaction, challenge-specific logic, audio or video,
+   continuous refresh or incremental patches. G10 and release stay on hold until human acceptance.
+
+**Alternatives.**
+- **One deadline from the dispatch.** Not chosen. Time spent waiting behind a slow or failed load would not count,
+  and a click could be replayed long after the user made it.
+- **A new outcome for an expired interaction.** Not chosen. STALE already means "not dispatched; try again", which
+  is what the user must do.
+- **Report a skipped Enter as STALE or REFUSED.** Not chosen. The text was entered, so those outcomes, which mean
+  "not dispatched", would be false; a flag keeps the outcome truthful and tells the user what did not happen.
+- **Compare values by the transmitted, possibly truncated text only.** Not chosen. A change beyond 1024 bytes, or one
+  hidden by LOSSY replacement, would be overwritten unseen.
+- **Redact only URLs that follow an interaction.** Not chosen. A value may have been entered before, or typed in an
+  address; redacting every query is simpler and leaves no case to track.
+
+**Rationale.** Each correction closes a window between what the user saw and what the server does: time (an
+interaction that waited too long), focus handlers and input events (the element that receives the text or the Enter),
+concurrent page changes (a value replaced unseen), and indirect disclosure (values copied into logged URLs). They are
+narrow: one flag bit, no new message, and session rules that the host tests check.
