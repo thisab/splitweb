@@ -293,6 +293,7 @@ int ia_result_msg(const sw_msg_result *r);
 void ia_test_arm(int mode, const char *text);
 int ia_test_last(sw_u8 *outcome, sw_u8 *flags);
 int ia_test_boxes(void);
+int ia_test_boxes_open(void);
 int ia_test_entry_open(void);
 unsigned long ia_test_results(void);
 const char *ia_test_outcome_name(sw_u8 o);

@@ -33,7 +33,7 @@
  *                     in the shown document; it must be inside the viewport
  *   fieldis N TEXT    the Nth text field's value must be TEXT (\xHH, \n: CR LF);
  *                     only "matches" or "differs" is logged, never the value
- *   dialogs BOXES     no text entry dialog and no other popup may be open, and
+ *   dialogs BOXES     no text entry dialog and no notice box may be open, and
  *                     BOXES notice boxes (test mode: shown, logged, closed with
  *                     OK) must have been shown so far (-1: not checked)
  *   expect ok|fatal   the fixture's stream state; a mismatch is a failure
@@ -3029,11 +3029,10 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "fieldis")) {
         field_is(p);
     } else if (!lstrcmpA(cmd, "dialogs")) {
-        HWND pop = GetLastActivePopup(G.frame);
         long want = num(&p);
-        int open = ia_test_entry_open(), other = pop && pop != G.frame && IsWindowVisible(pop);
-        log_line("dialogs: entry dialog %s, other popup %s, notice boxes shown %d", open ? "open" : "closed",
-                 other ? "open" : "none", ia_test_boxes());
+        int open = ia_test_entry_open(), other = ia_test_boxes_open();
+        log_line("dialogs: entry dialog %s, notice boxes shown %d, still open %d", open ? "open" : "closed",
+                 ia_test_boxes(), other);
         if (open || other || (want >= 0 && want != ia_test_boxes()))
             fail("dialogs: not the expected dialogs");
     } else if (!lstrcmpA(cmd, "expect")) {

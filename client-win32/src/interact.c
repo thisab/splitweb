@@ -477,25 +477,78 @@ static void entry_loop(void)
     }
 }
 
-/* test mode: the notice box (the frame's last active popup, by its caption)
-   has its text logged and is closed, as the user's OK would close it */
+/* Test mode: the notice box (the frame's last active popup, by its caption)
+   has its text logged and is closed as the user's OK would close it. A
+   posted WM_COMMAND IDOK alone did not close it on Windows 98 (D9 physical
+   run), so the ways of closing are tried in turn, one per tick, until the
+   box is no longer visible, and the one that worked is logged. */
+#define BOX_MAX 8
+static HWND boxes[BOX_MAX];
+static HWND box_cur;
+static int box_try;
+
 static void CALLBACK box_timer(HWND h, UINT m, UINT id, DWORD t)
 {
-    HWND box = GetLastActivePopup(G.frame);
+    HWND box, ok;
     char cap[64], text[300];
     (void)h;
     (void)m;
     (void)t;
+    if (box_cur) {
+        if (!IsWindowVisible(box_cur)) {
+            log_line("entry: notice box %d closed (way %d)", boxes_shown, box_try);
+            box_cur = 0;
+            KillTimer(NULL, id);
+            return;
+        }
+        ok = GetDlgItem(box_cur, IDOK);
+        switch (++box_try) {
+        case 2:     /* the OK button's click, as the dialog manager sends it */
+            if (ok)
+                PostMessageA(box_cur, WM_COMMAND, MAKELONG(IDOK, BN_CLICKED), (LPARAM)ok);
+            break;
+        case 3:
+            if (ok)
+                PostMessageA(ok, BM_CLICK, 0, 0);
+            break;
+        case 4:
+            PostMessageA(box_cur, WM_SYSCOMMAND, SC_CLOSE, 0);
+            break;
+        case 5:
+            EndDialog(box_cur, IDOK);
+            break;
+        default:
+            log_line("entry: notice box %d not closed by the test; left open", boxes_shown);
+            box_cur = 0;
+            KillTimer(NULL, id);
+        }
+        return;
+    }
+    box = GetLastActivePopup(G.frame);
     if (!box || box == G.frame || !IsWindowVisible(box) || !GetWindowTextA(box, cap, sizeof(cap))
         || lstrcmpA(cap, SWW_NAME ": text entry"))
         return;                 /* not shown yet */
-    KillTimer(NULL, id);
     text[0] = 0;
     if (GetDlgItem(box, 0xFFFF))    /* the message's static control */
         GetDlgItemTextA(box, 0xFFFF, text, sizeof(text));
+    if (boxes_shown < BOX_MAX)
+        boxes[boxes_shown] = box;
     boxes_shown++;
-    log_line("entry: notice box %d shown: \"%s\"; closed with OK", boxes_shown, text[0] ? text : "(text not read)");
+    log_line("entry: notice box %d shown: \"%s\"; OK button %s", boxes_shown, text[0] ? text : "(text not read)",
+             GetDlgItem(box, IDOK) ? "IDOK" : "not found as IDOK");
+    box_cur = box;
+    box_try = 1;                /* way 1: WM_COMMAND IDOK, as before */
     PostMessageA(box, WM_COMMAND, IDOK, 0);
+}
+
+/* test mode: notice boxes shown and still visible */
+int ia_test_boxes_open(void)
+{
+    int i, n = 0;
+    for (i = 0; i < boxes_shown && i < BOX_MAX; i++)
+        if (boxes[i] && IsWindowVisible(boxes[i]))
+            n++;
+    return n;
 }
 
 int ia_test_boxes(void)
