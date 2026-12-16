@@ -28,8 +28,10 @@
 #                   connection settings checks and the 8-bit palette module
 #                   against a palette display mock, and of the coverage masks:
 #                   the portable composition, and the renderer against a GDI
-#                   mock and reference pixels from refclient, and the software
-#                   stretch into strips (D-167) (hosttest)
+#                   mock and reference pixels from refclient, the software
+#                   stretch into strips (D-167), and the interaction state
+#                   against a 0.5 stream from the reference encoder (test_ia,
+#                   D-196) (hosttest)
 #   make clean
 #
 # The library is compiled with its own strict flags (-za); the backend needs
@@ -37,7 +39,7 @@
 # inline x87: any floating point becomes OpenWatcom run-time calls. Project-owned code uses
 # none; the vendored libjpeg float IDCT is linked but not selected
 # (docs/d/D-UPSTREAM-REUSE.md section 5). The library is the active
-# protocol 0.4 one (C2f); the vendored zlib and libjpeg decoder subsets are
+# protocol 0.5 one (D9); the vendored zlib and libjpeg decoder subsets are
 # compiled unchanged with the library's codec flags (D-133).
 
 LIBDIR  = ../libsplitweb
@@ -56,7 +58,7 @@ SW_REPLAY_PORT ?= 8096
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_pal8_inverse sw_inflate \
           sw_jpeg sw_jmem sw_store sw_jsimd sw_cpu
 APPSRC  = main doc view draw test perf net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
-          imgmem caps prepass memctrl memadv mpguard rxloop netid sstretch addrsel
+          imgmem caps prepass memctrl memadv mpguard rxloop netid sstretch addrsel ia interact
 HOSTCC ?= cc
 # the palette host tests run with the sanitizers where the host compiler has them
 SANFL  ?= -g -fsanitize=address,undefined
@@ -70,7 +72,7 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 all: $(B)/SPLITWEB.EXE
 
 $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/uitext.h src/pal.h src/palcore.h \
-                   src/imgmem.h src/caps.h src/prepass.h src/memctrl.h src/memadv.h src/mpguard.h src/rxloop.h src/netid.h src/sstretch.h src/addrsel.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
+                   src/imgmem.h src/caps.h src/prepass.h src/memctrl.h src/memadv.h src/mpguard.h src/rxloop.h src/netid.h src/sstretch.h src/addrsel.h src/ia.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
                    $(LIBDIR)/include/splitweb.h $(LIBDIR)/src/sw_codec.h $(LIBDIR)/src/sw_pal8_inverse.h $(CODEC_INPUTS) Makefile
 	mkdir -p $(B)/obj
 	for f in $(CODECSRC); do \
@@ -196,6 +198,10 @@ hosttest: $(B)/host/tp.a
 	$(B)/test_mpguard
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -o $(B)/test_addrsel src/addrsel.c tests/test_addrsel.c
 	$(B)/test_addrsel
+	$(PYTHON) tests/gen_ia.py $(B)/ia.bin
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
+	    -o $(B)/test_ia src/ia.c $(HOSTLIB) tests/test_ia.c $(B)/host/tp.a
+	$(B)/test_ia $(B)/ia.bin
 
 # The Windows 9x memory diagnostic (diag/memdiag.c, docs/d/D5-WIN9X-MEMORY.md): independent of
 # the client and the library; Windows 95 imports and the 486/387 baseline are checked.

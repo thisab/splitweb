@@ -73,4 +73,12 @@ const char *ui_bits_unit(int bits);
    width, height. */
 void ui_fit_window(const long wa[4], long x, long y, long pref_w, long pref_h, long min_w, long min_h, long out[4]);
 
+/* A log line without the query or fragment of any URL (PROTOCOL.md 10.14,
+   D-194): a '?' or '#' that follows a character other than white space,
+   a quote, '<', '>', '(' or '[', and the run of characters after it up to
+   the next white space, quote, '<' or '>', become the mark and the run's
+   length, as "?<12>" (the server's rule). Writes at most CAP - 1 bytes
+   and a terminator into OUT; a line that does not fit is cut. */
+void ui_redact(char *out, unsigned cap, const char *in);
+
 #endif

@@ -62,14 +62,13 @@ Useful options (`--help` lists them all; the server's docstring lists every page
 | `--image-resize MODE` | adaptive image resolution (D6.2): `auto` (default: `balanced` for `RGB565` sessions, `availability` for `PAL8`/`RGB555`/`RGB888`; pass `balanced` explicitly when the `PAL8` clients are known to render indexed colour efficiently, i.e. 8 bpp displays), `off`, `availability` (reduce photographs only so that they can be shown), `balanced` (also bound decode and paint work: ≤ 250 000 px per image, ≤ 500 000 per screen), `speed` (100 000 / 250 000). Needs `IMAGE_STRETCH`; text, UI, line art and small images are never reduced |
 | `--offer-timeout S` | unanswered download offers expire (default 300 s) |
 
-The protocol is experimental (current version 0.4, spoken by every component in this tree; D-114 to D-116): the client, the synthetic server and
+The protocol is experimental (current version 0.5, spoken by every component in this tree; D-114 to D-116, D-194): the client, the synthetic server and
 the browsing server must be built from the same commit's protocol version. A client of
 another version is refused, and its status strip names both versions; the manual
 packages must be rebuilt whenever the protocol changes.
 
-Since checkpoint C2g (step g3) the synthetic and browsing servers speak protocol 0.4, like
-the Win32 client (since C2f, client version 0.4-A). A client built from the current tree
-speaks the same protocol as both servers. On the host, the network scripts are checked against
+Since D9 the synthetic and browsing servers and the Win32 client (version 0.5-A) speak
+protocol 0.5. A client built from the current tree speaks the same protocol as both servers. On the host, the network scripts are checked against
 the synthetic server; on hardware the 0.4 client has run against the synthetic server only (one
 Pentium MMX 233, 2026-12-11). Local fixture mode also works.
 

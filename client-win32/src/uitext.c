@@ -195,3 +195,42 @@ void ui_fit_window(const long wa[4], long x, long y, long pref_w, long pref_h, l
     fit_axis(wa[0], wa[2], x, pref_w, min_w, &out[0], &out[2]);
     fit_axis(wa[1], wa[3], y, pref_h, min_h, &out[1], &out[3]);
 }
+
+static int ends_run(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v' || c == '"'
+           || c == '\'' || c == '<' || c == '>';
+}
+
+void ui_redact(char *out, unsigned cap, const char *in)
+{
+    unsigned at = 0;
+    const char *p = in;
+    if (!cap)
+        return;
+    while (*p && at + 1 < cap) {
+        if ((*p == '?' || *p == '#') && p > in && !ends_run(p[-1]) && p[-1] != '(' && p[-1] != '['
+            && p[1] && !ends_run(p[1])) {
+            unsigned long n = 0;
+            char num[16];
+            int k = 0;
+            out[at++] = *p++;
+            while (*p && !ends_run(*p)) {
+                n++;
+                p++;
+            }
+            do
+                num[k++] = (char)('0' + n % 10);
+            while ((n /= 10) != 0 && k < 15);
+            if (at + 1 < cap)
+                out[at++] = '<';
+            while (k > 0 && at + 1 < cap)
+                out[at++] = num[--k];
+            if (at + 1 < cap)
+                out[at++] = '>';
+            continue;
+        }
+        out[at++] = *p++;
+    }
+    out[at] = 0;
+}

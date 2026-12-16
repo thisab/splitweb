@@ -1,6 +1,6 @@
 # Client profile: Win32 (Windows 95, 98 and ME)
 
-This profile describes how the native client in `client-win32/` implements protocol 0.4
+This profile describes how the native client in `client-win32/` implements protocol 0.5
 (`docs/PROTOCOL.md`) on Windows 95, 98 and ME. It is not normative for other clients: the
 protocol never depends on anything here. Statements marked **to verify** have not yet been
 checked on the original Windows 95 release. Each one has a fallback, and the client must
@@ -112,14 +112,14 @@ missed, for example, `pmaddwd` and the MMX extensions):
 | LIMITS | from the budget computation of IMAGES.md §4: `image_budget` A, `decode_reserve` R, `max_encoded`, `max_decoded`, `max_images`, `document_budget` and `max_message`, from the memory profile and the machine's memory; `[images]` keys can only lower them |
 | FONT | one entry per usable face (below) |
 | PEER_INFO | `"splitweb-win32 <version>"`, platform `"windows-95"`, `"windows-98"` or `"windows-me"` from `GetVersionEx` |
-| FEATURES | STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION, the mask features below, and IMAGE_DEFLATE and IMAGE_JPEG as the budget tier allows (none when A = 0 or `Codecs` is empty). Planned: IMPLICIT_ADVANCES once the client has advance tables (2.5d); SEMANTIC_TEXT once text selection exists; DEGRADED_TEXT only if the user chooses it in the INI file (off by default) |
+| FEATURES | STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION, INTERACTION (D-196), the mask features below, and IMAGE_DEFLATE and IMAGE_JPEG as the budget tier allows (none when A = 0 or `Codecs` is empty). Planned: IMPLICIT_ADVANCES once the client has advance tables (2.5d); SEMANTIC_TEXT once text selection exists; DEGRADED_TEXT only if the user chooses it in the INI file (off by default) |
 
 The client defines no platform-specific TLVs or messages.
 
 ### Images (protocol 0.4)
 
-The code is host-validated (C2f, accepted 2026-12-10; client version 0.4-A). The client
-speaks protocol 0.4 only, like every server in this tree (since C2g step g3). On the host the network
+The code is host-validated (C2f, accepted 2026-12-10; client version 0.4-A). Since D9 the client
+(version 0.5-A) speaks protocol 0.5 only; its image paths are those of 0.4. On the host the network
 scripts are checked against the synthetic server, and local fixture mode works; on hardware the
 client has run against the synthetic server only (below).
 
@@ -553,8 +553,8 @@ next navigation reconnects.
 
 In network mode every address goes to the server: Enter and Go send `NAVIGATE`, a click
 on a link sends `CLICK`, Back sends `BACK`, and the address bar shows the URL the server
-announces. The client speaks protocol 0.4 only (from C2f; the servers speak 0.4 since C2g step g3, and a 0.3 peer refuses it at the preamble): it sends its preamble and `HELLO` at once (§6.4,
-D-114), listing STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS and SCROLL_POSITION. The navigation controls are
+announces. The client speaks protocol 0.5 only (since D9, client 0.5-A; a peer of another version refuses it at the preamble): it sends its preamble and `HELLO` at once (§6.4,
+D-114), listing STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION and INTERACTION. The navigation controls are
 part of every session: Forward and Reload are enabled once a
 document has arrived and send `FORWARD` and `RELOAD`; Stop is enabled while a request has
 no answer or a document is arriving, and sends `STOP`. After a `STOP` that has nothing to
@@ -751,6 +751,54 @@ against drawing whole), `mask on|off`, `mask mark`, `mask expect drawn|none`,
 checks read the band in memory; none writes a file. Script TM and fixture S10
 (`tests/gen_scenes.py`).
 
+## Interaction (protocol 0.5, feature 13; D9, host-validated)
+
+How this client meets `PROTOCOL.md` §10.14 (D-196). Not yet run on hardware (**to verify**).
+- **State.** `src/ia.c` holds the session's interaction state without Win32 calls: one
+  outstanding interaction and its `seq` (from 1), the client-only result checks of §10.11 (a
+  result while none is outstanding, of another `seq`, or NOT_SUBMITTED on anything but a
+  submitted text: `PROTOCOL_VIOLATION`, and the session closes), and one text entry with its own
+  copy of the field. `tests/test_ia.c` runs it against a stream of six documents
+  (`tests/gen_ia.py`, checked by the reference decoder). `src/interact.c` shows the state and
+  sends what it says.
+- **Clicks.** A LINK, BUTTON or CHECKBOX region sends `CLICK` with the next `seq`, the region's
+  `target_node`, the point and the scroll position. Until its result arrives no other
+  interaction is sent: the status strip says that the click was not sent. Address, Back,
+  Forward, Reload and Stop stay available; a result after them does not end the loading state
+  they started. The result is reported in the status strip: nothing changed, the page was
+  updated, not done (STALE or REFUSED, with the reason), or no answer in time (FAILED); a
+  navigation shows its document. SELECT regions and password fields are not acted on, and
+  the status strip says so.
+- **Text entry.** A text field opens the "Enter text" dialog, built in memory like the
+  Connection dialog: a single-line `EDIT` with "Send and submit" (Enter; INPUT_TEXT with
+  SUBMIT), "Send only" and Cancel, or a multi-line one (Enter is a line break) with Send and
+  Cancel. Every opening shows "NOT ENCRYPTED" over the plaintext transport; a value sent
+  TRUNCATED or LOSSY, or one with characters the ANSI code page lacks, adds the notice that
+  sending replaces the whole value. The text is converted to windows-1252 without replacement;
+  a character windows-1252 lacks, a line break in a single-line field, a tab or more than 1024
+  bytes is refused with a message in the dialog. Password fields open nothing.
+- **While the entry is open or waits.** The connection is read while the dialog is open.
+  Another page load, the field's disappearance or change to a password field, and a
+  disconnection close the dialog, or drop a confirmed entry that waits for a result, and a
+  message box says that the text was not sent. A changed value or flags reopen the dialog with
+  the new value and a notice (what was typed is discarded). A confirmed entry waits for an
+  outstanding result and is then sent; a navigation request or Stop drops it. Nothing
+  outstanding is sent again after a reconnection.
+- **SAME_PAGE.** A refresh keeps the scroll position while it arrives; with `SCROLL_TO`
+  RESTORE it keeps the position it had, clamped to the new document, and without it shows the top.
+- **Logs.** `log_line` writes the query and fragment of every URL as their length (`?<12>`),
+  the server's rule; the status texts it records are covered too. No entered text or field
+  value is logged.
+- **Memory.** The entry's buffers are one heap block of 10,268 bytes, allocated when a session
+  enables INTERACTION. That block and an 8 KiB allowance for the dialog are added to O
+  (IMAGES.md §4.5) whenever INTERACTION is offered, before the image budget is computed. A
+  region record takes 28 bytes instead of 20 (`flags`, `target_node`). The interaction code
+  adds about 8.5 KB of code, 4.9 KB of constant text and 4.5 KB of static data (the dialog
+  template, the test-mode text) to the turbo-mmx executable.
+- **Test mode.** `entry MODE [TEXT]` answers the next dialog (`send`, `submit`, `cancel`, or
+  `open` to leave it to a document or the connection; `\n` is a line break) and logs which
+  notices it showed; `result OUTCOME [notsubmitted]` checks the last result.
+
 ## Memory
 
 - Display tree: records in blocks allocated as the document grows, within the
@@ -781,8 +829,10 @@ checks read the band in memory; none writes a file. Script TM and fixture S10
 
 - Hit testing walks interactive regions (§9.5) from the highest paint order. A region in
   a layer is tested in screen coordinates and converted back with the layer's formula.
-- **Link cursor (D-095).** Over a region the cursor is a hand and the status strip shows
-  "Link: " and the region's `href`; elsewhere the arrow and the status text come back.
+- **Link cursor (D-095).** Over a region that can be acted on the cursor is a hand and the
+  status strip describes it: "Link: " and the URL, a button, a check box, a text field (never
+  its value); password fields and drop-down lists keep the arrow and say they are not
+  supported (D-196). Elsewhere the arrow and the status text come back.
   The hand is the system's `IDC_HAND` (resource 32649) where `LoadCursor` finds it
   (Windows 98, 2000 and later); Windows 95 has none, and the client then makes its own
   32x32 monochrome hand with `CreateCursor` (destroyed at exit). The log names the one
@@ -794,6 +844,7 @@ checks read the band in memory; none writes a file. Script TM and fixture S10
   when it is not. Hover is local only: nothing is sent to the server, and no CSS
   `:hover` effect is drawn.
 - A click inside a REMOTE_CLICK region sends `CLICK` with the region's layer and the point
-  in document space (§10.3). A click elsewhere does nothing.
+  in document space (§10.3), and with INTERACTION its `seq` and `target_node`; a TEXT_ENTRY
+  region opens the text entry (above). A click elsewhere does nothing.
 - The address bar is a native `EDIT` control. Enter sends `NAVIGATE`, with the text
   converted to windows-1252. The Back button sends `BACK`.

@@ -17,7 +17,7 @@
 #include "netid.h"
 
 #define SWW_NAME    "Splitweb"
-#define SWW_VERSION "0.4-A"
+#define SWW_VERSION "0.5-A"
 #define SWW_FRAME_W 640     /* the initial frame where the work area holds it (D8.3) */
 #define SWW_FRAME_H 480
 #define SWW_MIN_W   320     /* the minimum tracking size */
@@ -28,6 +28,7 @@
 /* WM_APP + 3 and + 4: no longer used (the socket and lookup messages below, D-171) */
 #define WM_APP_DLOFFER (WM_APP + 5)  /* a download offer waits for the user's choice */
 #define WM_APP_REPORTS (WM_APP + 6)  /* image reports of a paint wait to be sent */
+#define WM_APP_IA      (WM_APP + 7)  /* interaction: a notice, or an entry shown again (interact.c) */
 /* one message number per connection attempt, NETID_SLOTS of each kind used in
    turn, so that a message queued for an earlier socket or lookup is never
    taken for the current one's, even with the same handle (netid.h, D-171) */
@@ -275,7 +276,24 @@ void dlw_test_autoclose(int on);
 void dlw_test_focus_dest(int on);
 int dlw_test_layout(void);
 HWND dlw_window(void);
-void net_click(const sw_hit *hit, sw_u32 revision, sw_i32 scroll_x, sw_i32 scroll_y);
+int net_click(const sw_hit *hit, sw_u32 revision, sw_u32 seq, sw_i32 scroll_x, sw_i32 scroll_y);
+int net_input_text(sw_u32 revision, sw_u32 seq, sw_u32 target, sw_u8 flags, const sw_u8 *text, sw_u32 len);
+
+/* interact.c: interaction (feature 13) */
+unsigned long ia_fixed_bytes(void);
+int ia_enabled(void);
+void ia_session(int on);
+void ia_shutdown(void);
+void ia_net_closed(void);
+void ia_nav_sent(void);
+void ia_app(WPARAM w);
+void ia_click(const sw_hit *hit, sw_u32 revision, sw_i32 scroll_x, sw_i32 scroll_y);
+void ia_doc_began(int same_page);
+void ia_doc_ended(int same_page);
+int ia_result_msg(const sw_msg_result *r);
+void ia_test_arm(int mode, const char *text);
+int ia_test_last(sw_u8 *outcome, sw_u8 *flags);
+const char *ia_test_outcome_name(sw_u8 o);
 void net_resized(void);
 void net_check_caps(const char *why);
 void net_pong(sw_u32 token);
@@ -331,6 +349,7 @@ LRESULT CALLBACK view_proc(HWND h, UINT m, WPARAM w, LPARAM l);
 void view_document_changed(void);
 void view_scroll_to(sw_i32 y, int update);
 void view_place(sw_i32 x, sw_i32 y);
+void view_same_page(int on);
 void view_pan_to(sw_i32 x, int update);
 int view_hit(int c, int r, sw_hit *hit);
 void view_click(int c, int r);

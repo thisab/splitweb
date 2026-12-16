@@ -7853,3 +7853,62 @@ load from the loader id matches §9.1 directly. Running every check in the isola
 changing what the checks read (D-192). Comparing converted documents keeps refreshes to visible changes, and
 capturing from the top of the page makes a refresh comparable with the load it follows.
 
+
+## D-196 · 2026-12-16 · D9 Win32 client interaction: portable state, native text entry, notices, accounting
+
+**Decision.** The Win32 client implements protocol 0.5 interaction (PROTOCOL.md §10.14) as follows:
+1. **Offer.** HELLO lists INTERACTION (13) with SCROLL_POSITION (8) in every session; the client version becomes
+   0.5-A. Without INTERACTION enabled, a click on a LINK sends `CLICK` with `seq` and `target_node` 0, as in 0.4,
+   and other region kinds do nothing.
+2. **Portable state.** The session's interaction state (one outstanding interaction and its `seq`, the result
+   checks of §10.11 that only the client can make, one text entry with its own copy of value, revision,
+   `target_node` and flags, the effect of each document on it, the text rules) is a module without Win32 calls
+   (`src/ia.c`), host-tested against a stream built with the reference encoder. The Win32 part (`src/interact.c`)
+   shows that state and sends what it says.
+3. **Clicks.** LINK, BUTTON and CHECKBOX regions with REMOTE_CLICK send `CLICK` with the next `seq`, the region's
+   `target_node` and the scroll position. While a result is awaited a further click is not sent and the status
+   strip says so; navigation controls stay available. SELECT and experimental kinds are not acted on; the status
+   strip and the hover text say that drop-down lists and password fields are not supported. The hand cursor marks
+   only regions that can be acted on, and the hover text never shows a field's value.
+4. **Text entry.** A TEXT_ENTRY region opens a modal dialog built in memory (`DialogBoxIndirectParamA`, standard
+   USER32 controls), single- or multi-line after MULTILINE. Every opening over the plaintext transport shows that
+   the text is sent unencrypted; TRUNCATED, LOSSY, or characters the ANSI code page cannot show add the notice that
+   sending replaces the whole value. A single-line field offers "Send and submit" (SUBMIT, the default button) and
+   "Send only"; a multi-line field only "Send". The text is converted from the ANSI code page to windows-1252
+   with `WideCharToMultiByte` and its used-default flag: what cannot be converted, line breaks in a single-line
+   field, other control characters and more than 1024 bytes are refused with a message in the dialog, and
+   nothing is sent.
+5. **Documents during an entry.** The network is read while the dialog is open. Another page load, a vanished
+   field, a field that became a password field, or a disconnect closes the dialog or drops the confirmed entry,
+   and a message box says that the text was not sent. A changed value or flags reopen the dialog with the new
+   value and a notice; what the user had typed is discarded, so text never replaces a value the user has not
+   seen. A confirmed entry waits for an outstanding result; a navigation request or STOP sent meanwhile drops it.
+6. **SAME_PAGE and RESTORE.** A SAME_PAGE document keeps the scroll position while it is received; at its
+   `END_DOCUMENT`, RESTORE keeps the position it had at `BEGIN_DOCUMENT`, clamped, and its absence shows the top.
+7. **Logs.** Every log line passes through the rule of the server's logs: the query and fragment of a URL become
+   their length. No entered text and no field value is logged; a field is named by its `target_node`.
+8. **Memory.** The entry's copy and the conversion buffers are one heap block (10,268 bytes), allocated when a
+   session enables INTERACTION and freed when one does not. That block and an 8 KiB allowance for the dialog's
+   windows and edit buffer are added to O, the overhead subtracted before the image budget is computed
+   (IMAGES.md §4.5), whenever INTERACTION is offered. `document_budget` is unchanged: region texts stay in the
+   document cost.
+9. **Test mode.** Script commands `entry MODE [TEXT]` (send, submit, cancel, or leave open) answer the next
+   dialog and log which notices it showed, never the value; `result OUTCOME [notsubmitted]` checks the last result.
+
+**Alternatives.**
+- **A modeless entry window.** Not chosen. A modal dialog keeps the page from being clicked while text is edited,
+  so one entry and one interaction at a time follow from the window structure; the socket messages are still
+  dispatched by the dialog's message loop.
+- **Keep the user's typing when the field changes.** Not chosen. Merging the user's text with a value that changed
+  on the page would send text the user did not compose against a value the user did not see; showing the new
+  value and asking again is what §10.14 requires and the simplest rule.
+- **Send a waiting entry after a navigation request.** Not chosen. The text would be sent for the page the user
+  is leaving, which the request is about to replace; dropping it and saying so is simpler than relying on the
+  server's STALE answer.
+- **Redact only the URL fields that are logged.** Not chosen. The status texts, which the log also records, carry
+  URLs too; one rule in `log_line` covers every path.
+- **Static buffers.** Not chosen. They would exist without the feature, which §10.14 excludes.
+
+**Rationale.** The protocol rules that need state are tested where they are decided, on the host, independent of
+Windows. The dialog uses only controls and calls present on the original Windows 95. The notices are those §10.14
+requires at every opening, and each case in which nothing is sent is reported to the user.

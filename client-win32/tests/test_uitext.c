@@ -272,6 +272,33 @@ int main(void)
               "1 bit, other counts bits");
     }
 
+    {
+        /* no query or fragment of a URL in a log line (10.14), as the server writes it */
+        static const char *const cases[][2] = {
+            { "network: NAVIGATE http://a.example/s?q=secret+words", "network: NAVIGATE http://a.example/s?<14>" },
+            { "Done: http://a.example/p#frag", "Done: http://a.example/p#<4>" },
+            { "x http://a.example/?a=1#b y", "x http://a.example/?<5> y" },
+            { "href \"http://a.example/?k=v\"; CLICK", "href \"http://a.example/?<3>\"; CLICK" },
+            { "Is a Splitweb server listening on that port?", "Is a Splitweb server listening on that port?" },
+            { "what ? no", "what ? no" },
+            { "(?x) [#y] ?z", "(?x) [#y] ?z" },
+            { "a?b", "a?<1>" },
+            { "", "" },
+        };
+        char out[64], tiny[8];
+        unsigned i;
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            ui_redact(out, sizeof(out), cases[i][0]);
+            if (strcmp(out, cases[i][1]))
+                printf("  got \"%s\", want \"%s\"\n", out, cases[i][1]);
+            check(!strcmp(out, cases[i][1]), "redacted log line");
+        }
+        ui_redact(tiny, sizeof(tiny), "u?abcdefghij");
+        check(!strcmp(tiny, "u?<10>"), "redaction cut to the buffer, never the query");
+        ui_redact(tiny, 3, "u?abcdefghij");
+        check(!strcmp(tiny, "u?"), "redaction in a two-byte buffer");
+    }
+
     printf("uitext: %d checks, %d failures\n", runs, fails);
     return fails != 0;
 }

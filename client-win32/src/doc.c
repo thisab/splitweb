@@ -221,6 +221,11 @@ static void caps_compute(int net)
     {
         sw_u32 other = caps_other(pf, (sw_u32)G.draw_cap);
         sw_u32 kappa = 0, rcache = 0, v_eff;
+        /* the interaction state is fixed and outside the document's (10.14) */
+        if (c->features & SW_FEATURE_BIT(SW_FEAT_INTERACTION)) {
+            other += (sw_u32)ia_fixed_bytes();
+            log_line("interaction: %lu bytes of its state counted in O", ia_fixed_bytes());
+        }
         memadv_sample(&G.memadv, &G.mc_init_sn);
         read_overrides(&c->over);
         caps_budget_compute(&G.b_orig, (sw_u32)G.phys, G.mc_init_sn.phys_free, other, &c->over);
@@ -620,9 +625,24 @@ static struct {
     sw_i32 x, y;
 } initial;
 
+/* A document of the same page load (SAME_PAGE, 9.1, feature 13): the scroll
+   position when it began, kept while it is received; RESTORE (10.9) keeps it,
+   clamped, at its END_DOCUMENT, which otherwise shows it at the top. */
+static struct {
+    int same;
+    int restore;
+    sw_u32 revision;
+    sw_i32 x, y;
+} keep;
+
 /* SCROLL_TO (10.9): the decoder has checked it and says whether it applies. */
 static void scroll_to(const sw_msg_scroll_to *t)
 {
+    if (t->disposition == SW_SCROLL_KEEP) {
+        keep.restore = 1;
+        keep.revision = t->revision;
+        return;
+    }
     if (t->disposition == SW_SCROLL_AT_END) {
         initial.valid = 1;
         initial.revision = t->revision;
@@ -689,6 +709,12 @@ static void message(void)
         break;
     case SW_OP_BEGIN_DOCUMENT:
         initial.valid = 0;
+        keep.same = (m->u.begin.flags & SW_DOC_SAME_PAGE) != 0;
+        keep.restore = 0;
+        keep.x = G.sx;
+        keep.y = G.sy;
+        view_same_page(keep.same);
+        ia_doc_began(keep.same);
         if (G.net)
             sww_status("Receiving a document from the server ...");
         else
@@ -701,8 +727,17 @@ static void message(void)
             view_place(initial.x, initial.y);
             log_line("network: INITIAL position %ld,%ld, at %ld,%ld", (long)initial.x, (long)initial.y,
                      (long)G.sx, (long)G.sy);
+        } else if (keep.same) {
+            view_document_changed();        /* the new document, where the old one was */
+            if (keep.restore && keep.revision == m->u.end.revision)
+                view_place(keep.x, keep.y);
+            else
+                view_place(0, 0);
+            log_line("network: same page load%s, at %ld,%ld", keep.restore ? ", position kept" : "",
+                     (long)G.sx, (long)G.sy);
         }
         initial.valid = 0;
+        view_same_page(0);
         if (G.net) {
             char u[SWW_URL_MAX + 1];
             const sw_doc *d = sw_session_document(G.s);
@@ -724,6 +759,18 @@ static void message(void)
                        G.step ? " (F8: next document of the stream, if any)" : "");
         }
         sww_indicator();            /* "page shortened" follows the document shown (D-191 C4) */
+        if (G.net)
+            ia_doc_ended(keep.same);
+        keep.same = keep.restore = 0;
+        break;
+    case SW_OP_INTERACTION_RESULT:
+        if (!G.net)
+            break;              /* a local fixture has no interaction */
+        if (!ia_result_msg(&m->u.result)) {
+            G.fatal = 1;
+            answer(SW_ERR_PROTOCOL_VIOLATION, SW_OP_INTERACTION_RESULT);
+            net_close("the server's interaction result broke the protocol");
+        }
         break;
     case SW_OP_ERROR: {
         char t[201];

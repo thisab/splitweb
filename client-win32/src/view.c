@@ -11,6 +11,7 @@
 #include <string.h>
 #include "sw_win.h"
 #include "pal.h"
+#include "ia.h"
 
 #ifndef WM_MOUSEWHEEL
 #define WM_MOUSEWHEEL 0x020A
@@ -20,6 +21,7 @@
 
 static sw_u32 shown_revision;
 static int shown_valid;
+static int same_page;           /* a SAME_PAGE document is received: no jump to the top */
 static int press_c = -1, press_r = -1;
 
 static sw_i32 max_y(void)
@@ -149,9 +151,11 @@ void view_cursor_release(void)
 }
 
 /* The pointer is over the viewport: the cursor follows the hover state. */
+static int hover_act;            /* the hovered region can be acted on */
+
 static void apply_cursor(void)
 {
-    SetCursor(G.hover ? view_link_cursor() : view_arrow_cursor());
+    SetCursor(G.hover && hover_act ? view_link_cursor() : view_arrow_cursor());
 }
 
 static void hover(int c, int r);
@@ -211,7 +215,8 @@ void view_document_changed(void)
         if (G.doc_h < 0)
             G.doc_h = 0;
         if (!shown_valid || d->revision != shown_revision) {
-            G.sx = G.sy = 0;
+            if (!same_page)
+                G.sx = G.sy = 0;
             shown_revision = d->revision;
             shown_valid = 1;
         }
@@ -343,6 +348,13 @@ void view_scroll_to(sw_i32 y, int update)
 /* Places the document shown at (x, y) device pixels, clamped to it (an INITIAL
  * position, PROTOCOL.md 10.9): a new document is repainted whole anyway, so
  * nothing is copied. */
+/* While a document of the same page load is received (SAME_PAGE, 9.1), its
+ * new revision keeps the scroll position, clamped; doc.c places it at the end. */
+void view_same_page(int on)
+{
+    same_page = on;
+}
+
 void view_place(sw_i32 x, sw_i32 y)
 {
     G.sx = x < 0 ? 0 : x > max_x() ? max_x() : x;
@@ -407,19 +419,34 @@ void view_click(int c, int r)
     sw_u8 b[64];
     sw_writer w;
     const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
+    const sw_rec_region *g;
     if (!view_hit(c, r, &hit)) {
         log_line("click %d,%d: no region", c, r);
         return;
     }
-    href_text(&hit, href, sizeof(href));
+    g = (const sw_rec_region *)sw_rec_body(hit.region);
+    /* only a link's text is a URL; a text field's is its value, never logged */
+    if (g->kind == SW_RK_LINK)
+        href_text(&hit, href, sizeof(href));
+    else
+        href[0] = 0;
     if (G.net) {
-        /* the server follows the link (CLICK, 10.3): its href is shown only */
-        log_line("click %d,%d: layer %lu, point %ld,%ld fx, href \"%s\"", c, r,
-                 (unsigned long)hit.layer_id, (long)hit.x, (long)hit.y, href);
-        if (G.net_state == NET_READY) {
-            net_click(&hit, d->revision, scroll_fx(G.sx), scroll_fx(G.sy));
-            sww_status("Following %s ...", href[0] ? href : "the link");
+        /* the server acts on the page (CLICK, 10.3): a link's href is shown only */
+        log_line("click %d,%d: layer %lu, point %ld,%ld fx, kind %u, target %lu, href \"%s\"", c, r,
+                 (unsigned long)hit.layer_id, (long)hit.x, (long)hit.y, (unsigned)g->kind,
+                 (unsigned long)g->target_node, href);
+        if (G.net_state != NET_READY)
+            return;
+        if (ia_enabled()) {
+            ia_click(&hit, d->revision, scroll_fx(G.sx), scroll_fx(G.sy));
+        } else if (g->kind == SW_RK_LINK) {
+            if (net_click(&hit, d->revision, 0, scroll_fx(G.sx), scroll_fx(G.sy)))
+                sww_status("Following %s ...", href[0] ? href : "the link");
         }
+        return;
+    }
+    if (g->kind != SW_RK_LINK) {
+        log_line("click %d,%d: kind %u: no action in a local fixture", c, r, (unsigned)g->kind);
         return;
     }
     sw_w_init(&w, b, sizeof(b), 65536UL);
@@ -434,14 +461,15 @@ void view_click(int c, int r)
 static void hover(int c, int r)
 {
     sw_hit hit;
-    if (view_hit(c, r, &hit)) {
-        char t[300];
-        lstrcpyA(t, "Link: ");
-        href_text(&hit, t + 6, (int)sizeof(t) - 6);
+    int k = IA_D_NONE;
+    char t[300];
+    if (view_hit(c, r, &hit))
+        k = ia_describe((const sw_rec_region *)sw_rec_body(hit.region), sw_rec_bytes(hit.region), t, sizeof(t));
+    if (k != IA_D_NONE)
         hover_on(t);
-    } else {
+    else
         hover_off();
-    }
+    hover_act = k == IA_D_ACT;
     apply_cursor();
 }
 

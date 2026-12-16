@@ -496,6 +496,7 @@ void net_shutdown(void)
     net_down = 1;
     if (G.net_state != NET_IDLE)
         net_close(0);
+    ia_shutdown();
     if (wsa_ok)
         WSACleanup();
     wsa_ok = 0;
@@ -575,14 +576,16 @@ static sw_u16 clamp16(int v, int lo, int hi)
 }
 
 /* Features this client implements and lists in HELLO (5.9, 5.10). The
-   navigation controls need none; the mask features only as the renderer
+   navigation controls need none; INTERACTION goes with SCROLL_POSITION,
+   which it requires (D-194); the mask features only as the renderer
    supports them on this display now (D-117). all: every feature it
    implements, whatever the display (a fixture, a recorded stream). */
 sw_u16 net_offered_features(int all)
 {
     int caps = all ? (MASK_CAP_1BPP | MASK_CAP_2BPP) : mask_caps();
     sw_u16 f = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH)
-                        | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS) | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION));
+                        | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS) | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION)
+                        | SW_FEATURE_BIT(SW_FEAT_INTERACTION));
     if (caps & MASK_CAP_1BPP)
         f = (sw_u16)(f | SW_FEATURE_BIT(SW_FEAT_MASKS));
     if ((caps & MASK_CAP_1BPP) && (caps & MASK_CAP_2BPP))
@@ -698,6 +701,7 @@ void net_navigate(const char *url)
         out_begin(&w);
         sw_enc_navigate(&w, SW_CS_WINDOWS_1252, (const sw_u8 *)url, (sw_u32)n);
         if (out_end(&w, "NAVIGATE")) {
+            ia_nav_sent();
             G.loading = 1;
             log_line("network: NAVIGATE %s", url);
             sww_status("Requesting %s ...", url);
@@ -720,6 +724,7 @@ void net_back(void)
     out_begin(&w);
     sw_enc_back(&w);
     if (out_end(&w, "BACK")) {
+        ia_nav_sent();
         G.loading = 1;
         log_line("network: BACK");
         sww_status("Going back ...");
@@ -743,6 +748,7 @@ static int send_control(sw_u16 op)
         sw_enc_stop(&w);
     if (!out_end(&w, name))
         return 0;
+    ia_nav_sent();      /* STOP too: it supersedes a pending interaction */
     log_line("network: %s", name);
     return 1;
 }
@@ -782,19 +788,34 @@ void net_stop(void)
     sww_nav_buttons();
 }
 
-void net_click(const sw_hit *hit, sw_u32 revision, sw_i32 scroll_x, sw_i32 scroll_y)
+/* CLICK (10.3): seq 0 without INTERACTION, else the interaction's (the
+   target is the hit region's). 1 if it was encoded. */
+int net_click(const sw_hit *hit, sw_u32 revision, sw_u32 seq, sw_i32 scroll_x, sw_i32 scroll_y)
 {
     sw_writer w;
     if (G.net_state != NET_READY)
-        return;
+        return 0;
     out_begin(&w);
-    sw_enc_click(&w, revision, hit, 0, scroll_x, scroll_y);
-    if (out_end(&w, "CLICK")) {
-        G.loading = 1;      /* if the region is a link, a document follows */
-        log_line("network: CLICK revision %lu layer %lu at %ld,%ld fx", (unsigned long)revision,
-                 (unsigned long)hit->layer_id, (long)hit->x, (long)hit->y);
-        sww_nav_buttons();
-    }
+    sw_enc_click(&w, revision, hit, seq, scroll_x, scroll_y);
+    if (!out_end(&w, "CLICK"))
+        return 0;
+    G.loading = 1;      /* if the region is a link, a document follows */
+    log_line("network: CLICK revision %lu layer %lu at %ld,%ld fx, scroll %ld,%ld fx, seq %lu",
+             (unsigned long)revision, (unsigned long)hit->layer_id, (long)hit->x, (long)hit->y, (long)scroll_x,
+             (long)scroll_y, (unsigned long)seq);
+    sww_nav_buttons();
+    return 1;
+}
+
+/* INPUT_TEXT (10.10): the text is never logged. 1 if it was encoded. */
+int net_input_text(sw_u32 revision, sw_u32 seq, sw_u32 target, sw_u8 flags, const sw_u8 *text, sw_u32 len)
+{
+    sw_writer w;
+    if (G.net_state != NET_READY)
+        return 0;
+    out_begin(&w);
+    sw_enc_input_text(&w, SW_CS_WINDOWS_1252, revision, seq, target, flags, text, len);
+    return out_end(&w, "INPUT_TEXT");
 }
 
 void net_resized(void)
@@ -857,6 +878,7 @@ void net_ready(sw_u32 max_message, sw_u16 ping_interval)
         ui_features(names, sizeof(names), (unsigned long)G.s->dec.features);
         log_line("network: HELLO_ACK, features enabled: %s", names);
     }
+    ia_session(net_feature(SW_FEAT_INTERACTION));
     sww_status("Connected to %s:%u (%s).%s", G.server, (unsigned)G.port, G.tr->name, doc_images_note());
     sww_title();
     sww_nav_buttons();
@@ -892,6 +914,7 @@ void net_close(const char *why)
     out_len = out_off = 0;
     pending_len = -1;
     resize_due = 0;
+    ia_net_closed();    /* nothing outstanding is sent again (10.14) */
     doc_net_closed();
     if (why) {
         const char *dl = dl_lost_note();

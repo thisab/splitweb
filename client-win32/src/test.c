@@ -270,14 +270,17 @@ void log_close(void)
 
 void log_line(const char *fmt, ...)
 {
-    char b[1100];
+    char raw[1100], b[1100];
     va_list ap;
     DWORD n;
     if (!logf && !out)
         return;
     va_start(ap, fmt);
-    n = (DWORD)wvsprintfA(b, fmt, ap);
+    wvsprintfA(raw, fmt, ap);
     va_end(ap);
+    /* no query or fragment of any URL is recorded (10.14, D-194) */
+    ui_redact(b, sizeof(b) - 2, raw);
+    n = (DWORD)lstrlenA(b);
     b[n++] = '\r';
     b[n++] = '\n';
     if (!logbuf) {          /* no buffer: written at once */
@@ -2857,6 +2860,43 @@ static void run(char *line)
         log_line("scrolltime: %ld scrolls of %ld rows, %lu us each, sy now %ld; %lu copied, %lu repainted (%s)",
                  n, dy, clock_us(t) / (unsigned long)n, (long)G.sy, G.scroll_copies - c0,
                  G.scroll_full_paints - f0, G.scroll_full ? "full repaint" : "copy");
+    } else if (!lstrcmpA(cmd, "entry")) {
+        /* entry MODE [TEXT]: the next text entry is answered by the script.
+         * MODE send, submit (TEXT, \xHH escapes, \n a line break: CR LF),
+         * cancel, or open (left open: a document or the connection closes it) */
+        char *mode = word(&p), *text = tw->type_text;
+        int k = 0, m = !mode ? -1 : !lstrcmpA(mode, "send") ? 0 : !lstrcmpA(mode, "submit") ? 1
+                : !lstrcmpA(mode, "cancel") ? 2 : !lstrcmpA(mode, "open") ? 3 : -1;
+        while (*p && k < SWW_EDIT_MAX - 2) {
+            if (p[0] == '\\' && p[1] == 'x' && hexval(p[2]) >= 0 && hexval(p[3]) >= 0) {
+                text[k++] = (char)(hexval(p[2]) * 16 + hexval(p[3]));
+                p += 4;
+            } else if (p[0] == '\\' && p[1] == 'n') {
+                text[k++] = '\r';
+                text[k++] = '\n';
+                p += 2;
+            } else {
+                text[k++] = *p++;
+            }
+        }
+        text[k] = 0;
+        if (m < 0)
+            fail("entry: MODE is send, submit, cancel or open");
+        else
+            ia_test_arm(m, text);
+    } else if (!lstrcmpA(cmd, "result")) {
+        /* result OUTCOME [notsubmitted]: the last INTERACTION_RESULT */
+        char *want = word(&p), *ns = word(&p);
+        sw_u8 o, f;
+        if (!ia_test_last(&o, &f)) {
+            fail("result: none received");
+        } else if (!want || lstrcmpA(want, ia_test_outcome_name(o))
+                   || ((f & SW_RESULT_NOT_SUBMITTED) != 0) != (ns && !lstrcmpA(ns, "notsubmitted"))) {
+            log_line("result: %s%s", ia_test_outcome_name(o), (f & SW_RESULT_NOT_SUBMITTED) ? " notsubmitted" : "");
+            fail("result: not the expected one");
+        } else {
+            log_line("result: %s as expected", want);
+        }
     } else if (!lstrcmpA(cmd, "click")) {
         long x = num(&p);
         mark = G.net_events;
