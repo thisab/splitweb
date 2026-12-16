@@ -23,6 +23,9 @@
 #   make release    build/release: a release-candidate package with every licence and
 #                   notice file, checked from the produced zip (docs/RELEASING.md 4, D-157);
 #                   never published by the build
+#   make netia      the client's portable core as a TCP client of the browsing
+#                   server with local pages: interaction scenarios (D-196);
+#                   needs Chromium, run inside a memory scope
 #   make check      import and instruction checks of the executable, and the
 #                   host tests of the download file-name rules, the
 #                   connection settings checks and the 8-bit palette module
@@ -67,7 +70,7 @@ TPFL    = -q -bt=nt -4r -fpc -ox -za -fr $(CODEC)
 APPFL   = -q -bt=nt -4r -fpc -ox -wx -we -I$(LIBDIR)/include -Isrc $(JPEG_DEF)
 OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 
-.PHONY: all fixtures fixtures-net netcheck fixturecheck package release check hosttest clean
+.PHONY: all fixtures fixtures-net netcheck netia fixturecheck package release check hosttest clean
 
 all: $(B)/SPLITWEB.EXE
 
@@ -165,7 +168,7 @@ hosttest: $(B)/host/tp.a
 	    -o $(B)/test_prepass src/prepass.c src/caps.c src/imgmem.c $(HOSTLIB) tests/test_prepass.c $(B)/host/tp.a
 	$(B)/test_prepass
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
-	    -o $(B)/hello_dump src/caps.c src/palcore.c $(HOSTLIB) tests/hello_dump.c $(B)/host/tp.a
+	    -o $(B)/hello_dump src/caps.c src/palcore.c src/ia.c $(HOSTLIB) tests/hello_dump.c $(B)/host/tp.a
 	$(PYTHON) tests/check_hello.py $(B)/hello_dump $(B)/hello
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include \
 	    -o $(B)/test_imgmem src/imgmem.c tests/test_imgmem.c
@@ -202,6 +205,14 @@ hosttest: $(B)/host/tp.a
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
 	    -o $(B)/test_ia src/ia.c $(HOSTLIB) tests/test_ia.c $(B)/host/tp.a
 	$(B)/test_ia $(B)/ia.bin
+
+# The client's portable core (caps.c, libsplitweb, ia.c) as a TCP client of server/browse.py
+# with the local test pages (D9, D-196): interaction scenarios and the server's log hygiene.
+# Needs Chromium; not part of check. Run it inside a memory scope (AGENTS.md, host safety).
+netia: $(B)/host/tp.a
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
+	    -o $(B)/net_ia src/ia.c src/caps.c src/imgmem.c src/palcore.c $(HOSTLIB) tests/net_ia.c $(B)/host/tp.a
+	$(PYTHON) tests/run_net_ia.py $(B)/net_ia $(B)/netia
 
 # The Windows 9x memory diagnostic (diag/memdiag.c, docs/d/D5-WIN9X-MEMORY.md): independent of
 # the client and the library; Windows 95 imports and the 486/387 baseline are checked.

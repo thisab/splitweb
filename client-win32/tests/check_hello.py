@@ -1,4 +1,4 @@
-"""The client's HELLO decoded by refclient 0.4 (C2f f5; C2F plan 10).
+"""The client's HELLO decoded by refclient at the current protocol version (C2f f5; C2F plan 10).
 
 Usage: python3 check_hello.py HELLO_DUMP OUTDIR
 
@@ -48,7 +48,7 @@ def main():
             bad.append(f"{name}: PALETTE present only with PAL8")
     for b in bad:
         print("FAIL:", b)
-    print(f"hello: {n} HELLOs decoded by refclient 0.4, {len(bad)} failures")
+    print(f"hello: {n} HELLOs decoded by refclient {P.VERSION[0]}.{P.VERSION[1]}, {len(bad)} failures")
     return 1 if bad or n == 0 else 0
 
 

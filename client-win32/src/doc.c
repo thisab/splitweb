@@ -8,6 +8,7 @@
 #include <string.h>
 #include "sw_win.h"
 #include "rxloop.h"
+#include "ia.h"
 
 /* --------------------------------------------------------------- memory */
 

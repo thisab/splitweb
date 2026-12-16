@@ -50,20 +50,11 @@
 #define POST_NOTE   1
 #define POST_REOPEN 2
 
-#define EDIT_MAX    2048     /* the EDIT control's limit in the ANSI code page */
-/* the dialog's own resources: its windows, the EDIT control's text and
-   undo buffers; an allowance, not a measurement */
-#define DIALOG_ALLOWANCE (8UL * 1024UL)
-
-struct ia_mem {
-    ia_entry e;
-    char edit[EDIT_MAX + 1];     /* the text read from the dialog */
-    WCHAR wide[EDIT_MAX + 1];    /* conversion between code pages */
-    char conv[EDIT_MAX + 1];     /* the converted text */
-};
+#define EDIT_MAX IA_EDIT_MAX
+#define WIDE(b) ((LPWSTR)(b)->wide)
 
 static ia_state S;
-static struct ia_mem *M;
+static ia_buffers *M;
 static HWND dlg;                 /* the open entry's dialog */
 static int dlg_lossy;            /* the value shown lost characters in the code page */
 static int nav_since;            /* a navigation request since the interaction began */
@@ -73,11 +64,6 @@ static sw_u8 last_outcome = 0xFF, last_flags;
 /* test mode (tests: "entry MODE TEXT") */
 static int t_mode = -1;          /* -1 none; 0 send; 1 send and submit; 2 cancel; 3 leave open */
 static char t_text[EDIT_MAX + 1];
-
-unsigned long ia_fixed_bytes(void)
-{
-    return (unsigned long)sizeof(struct ia_mem) + DIALOG_ALLOWANCE;
-}
 
 int ia_enabled(void)
 {
@@ -108,12 +94,12 @@ static const char *outcome_name(sw_u8 o)
 void ia_session(int on)
 {
     if (on && !M) {
-        M = (struct ia_mem *)mem_alloc(0, sizeof(struct ia_mem));
+        M = (ia_buffers *)mem_alloc(0, sizeof(ia_buffers));
         if (!M)
             log_line("interaction: no memory for the text entry (%lu bytes): text fields cannot be filled in",
-                     (unsigned long)sizeof(struct ia_mem));
+                     (unsigned long)sizeof(ia_buffers));
     } else if (!on && M) {
-        mem_free(0, M, sizeof(struct ia_mem));
+        mem_free(0, M, sizeof(ia_buffers));
         M = 0;
     }
     ia_start(&S, on, M ? &M->e : 0);
@@ -121,13 +107,13 @@ void ia_session(int on)
     last_outcome = 0xFF;
     if (on)
         log_line("interaction: enabled; state %lu bytes (entry, conversion buffers), %lu with the dialog allowance",
-                 (unsigned long)sizeof(struct ia_mem), ia_fixed_bytes());
+                 (unsigned long)sizeof(ia_buffers), ia_fixed_bytes());
 }
 
 void ia_shutdown(void)
 {
     if (M && !dlg) {
-        mem_free(0, M, sizeof(struct ia_mem));
+        mem_free(0, M, sizeof(ia_buffers));
         M = 0;
     }
     S.e = 0;
@@ -294,8 +280,8 @@ static void value_to_edit(char *out)
         out[n] = 0;
         return;
     }
-    k = n ? MultiByteToWideChar(1252, 0, (const char *)v, n, M->wide, EDIT_MAX) : 0;
-    m = k > 0 ? WideCharToMultiByte(CP_ACP, 0, M->wide, k, out, EDIT_MAX, NULL, &lost) : 0;
+    k = n ? MultiByteToWideChar(1252, 0, (const char *)v, n, WIDE(M), EDIT_MAX) : 0;
+    m = k > 0 ? WideCharToMultiByte(CP_ACP, 0, WIDE(M), k, out, EDIT_MAX, NULL, &lost) : 0;
     if (n && m <= 0) {
         /* no conversion: ascii only, the rest shown as '?' */
         for (i = 0; i < n; i++) {
@@ -323,8 +309,8 @@ static int edit_text(HWND d, const char **out)
         return -1;
     }
     if (GetACP() != 1252 && n) {
-        k = MultiByteToWideChar(CP_ACP, 0, M->edit, n, M->wide, EDIT_MAX);
-        n = k > 0 ? WideCharToMultiByte(1252, 0, M->wide, k, M->conv, EDIT_MAX, NULL, &lost) : 0;
+        k = MultiByteToWideChar(CP_ACP, 0, M->edit, n, WIDE(M), EDIT_MAX);
+        n = k > 0 ? WideCharToMultiByte(1252, 0, WIDE(M), k, M->conv, EDIT_MAX, NULL, &lost) : 0;
         if (n <= 0 || lost) {
             SetDlgItemTextA(d, IDC_ERROR, "The text has characters that windows-1252 cannot represent: change "
                             "them. Nothing is sent until then.");

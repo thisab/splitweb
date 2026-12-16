@@ -3,6 +3,11 @@
 #include <string.h>
 #include "ia.h"
 
+unsigned long ia_fixed_bytes(void)
+{
+    return (unsigned long)sizeof(ia_buffers) + IA_DIALOG_ALLOWANCE;
+}
+
 void ia_start(ia_state *s, int on, ia_entry *e)
 {
     memset(s, 0, sizeof(*s));

@@ -2,7 +2,8 @@
  * 16, 32 and 64 MiB and displays of 8 and 16 bits, the client preamble and
  * HELLO as net.c sends them over a network session (caps_compute(1) in doc.c:
  * one pixel format, PAL8 with the stand-in palette at 8 bits or in profile 2,
- * the codecs of the budget's tier, both mask features; the faces of doc.c),
+ * the codecs of the budget's tier, both mask features, INTERACTION with its
+ * state counted in O; the faces of doc.c),
  * written to OUTDIR/H<mib>_<bpp>.BIN. Each line of stdout describes one file
  * for tests/check_hello.py, which decodes it with refclient 0.4:
  *   NAME format=N features=a,b,... max_message=N document_budget=N
@@ -18,6 +19,7 @@
 #include <string.h>
 #include "caps.h"
 #include "palcore.h"
+#include "ia.h"
 
 static const struct { sw_u16 id; const char *family; sw_u8 style; } faces[12] = {
     { 1, "Arial", 0 }, { 2, "Arial", 1 }, { 3, "Arial", 2 }, { 4, "Arial", 3 },
@@ -46,10 +48,13 @@ static int dump(const char *dir, const char *name, unsigned mib, unsigned avail,
     sw_u8 format = (sw_u8)(pal8 ? SW_PF_PAL8 : SW_PF_RGB555);
     char path[1024];
     FILE *f;
-    caps_budget_compute(&b, mib * CAPS_MIB, avail * CAPS_MIB, caps_other(pf, pf->draw_cap), o);
+    /* INTERACTION is offered: its fixed state is in O (doc.c, D-196) */
+    caps_budget_compute(&b, mib * CAPS_MIB, avail * CAPS_MIB,
+                        caps_other(pf, pf->draw_cap) + (sw_u32)ia_fixed_bytes(), o);
     caps_limits(&l, pf, &b);
     offer = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_STICKY_LAYERS) | SW_FEATURE_BIT(SW_FEAT_IMAGE_STRETCH)
                      | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS) | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION)
+                     | SW_FEATURE_BIT(SW_FEAT_INTERACTION)
                      | SW_FEATURE_BIT(SW_FEAT_MASKS) | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP)
                      | caps_codec_features(&b));
     sw_w_init(&w, out, sizeof(out), l.max_message);

@@ -63,6 +63,23 @@ typedef struct ia_entry {
     sw_u8 text[SW_INPUT_TEXT_MAX];    /* the confirmed text */
 } ia_entry;
 
+/* The entry's buffers, one heap block allocated when a session enables
+   INTERACTION (interact.c): its copy, the dialog's text, and the conversions
+   between the ANSI code page and windows-1252 (wide: UTF-16 code units). */
+#define IA_EDIT_MAX 2048        /* the EDIT control's limit in the ANSI code page */
+typedef struct ia_buffers {
+    ia_entry e;
+    char edit[IA_EDIT_MAX + 1];
+    sw_u16 wide[IA_EDIT_MAX + 1];
+    char conv[IA_EDIT_MAX + 1];
+} ia_buffers;
+/* the dialog's own resources: its windows, the EDIT control's text and undo
+   buffers; an allowance, not a measurement */
+#define IA_DIALOG_ALLOWANCE (8UL * 1024UL)
+/* The fixed amount counted in the overhead O before the budgets are chosen
+   whenever INTERACTION is offered (10.14). */
+unsigned long ia_fixed_bytes(void);
+
 typedef struct ia_state {
     int on;                    /* INTERACTION is enabled in the session */
     int busy;                  /* an interaction is outstanding */

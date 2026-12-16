@@ -7894,6 +7894,10 @@ capturing from the top of the page makes a refresh comparable with the load it f
    document cost.
 9. **Test mode.** Script commands `entry MODE [TEXT]` (send, submit, cancel, or leave open) answer the next
    dialog and log which notices it showed, never the value; `result OUTCOME [notsubmitted]` checks the last result.
+10. **Host integration.** A POSIX harness (`make netia`) runs the same portable code (`caps.c`, libsplitweb,
+   `ia.c`) as a TCP client of the browsing server with local test pages, including one whose fields change,
+   vanish or become password fields while a confirmed text waits. The buffer layout and the fixed amount are
+   defined in `ia.h`, so the client, its HELLO test (`hello_dump`) and the harness count the same O.
 
 **Alternatives.**
 - **A modeless entry window.** Not chosen. A modal dialog keeps the page from being clicked while text is edited,

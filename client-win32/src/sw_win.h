@@ -280,7 +280,6 @@ int net_click(const sw_hit *hit, sw_u32 revision, sw_u32 seq, sw_i32 scroll_x, s
 int net_input_text(sw_u32 revision, sw_u32 seq, sw_u32 target, sw_u8 flags, const sw_u8 *text, sw_u32 len);
 
 /* interact.c: interaction (feature 13) */
-unsigned long ia_fixed_bytes(void);
 int ia_enabled(void);
 void ia_session(int on);
 void ia_shutdown(void);

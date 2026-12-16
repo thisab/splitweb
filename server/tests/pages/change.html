@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Change</title>
+<style>body { font: 16px "Liberation Sans", sans-serif; margin: 8px; } .row { margin: 8px 0; }</style></head>
+<body>
+<form action="result.html" method="get">
+<div class="row">Field: <input id="f" name="f" type="text" value="start"></div>
+<div class="row">Goes: <input id="g" type="text" value="soon gone"></div>
+<div class="row">Hides: <input id="h" type="text" value="soon hidden"></div>
+<div class="row"><button id="set" type="button" onclick="document.getElementById('f').value = 'set by the page'">Set</button>
+  <button id="remove" type="button" onclick="document.getElementById('g').remove()">Remove</button>
+  <button id="mask" type="button" onclick="document.getElementById('h').type = 'password'">Mask</button>
+  <button id="other" type="button" onclick="document.title = 'other ' + (++window.n)">Other</button></div>
+</form>
+<script>
+window.n = 0;
+// with ?late, the field changes by itself after the load (before the late recapture)
+if (location.search.indexOf('late') >= 0)
+  addEventListener('load', () => setTimeout(() => { document.getElementById('f').value = 'changed late'; }, 800));
+</script>
+</body></html>

@@ -798,6 +798,15 @@ How this client meets `PROTOCOL.md` §10.14 (D-196). Not yet run on hardware (**
 - **Test mode.** `entry MODE [TEXT]` answers the next dialog (`send`, `submit`, `cancel`, or
   `open` to leave it to a document or the connection; `\n` is a line break) and logs which
   notices it showed; `result OUTCOME [notsubmitted]` checks the last result.
+- **Host harness (`make netia`).** `tests/net_ia.c` runs the client's portable core (`caps.c`
+  HELLO and session parameters, libsplitweb, `ia.c`, the view's hit test) as a TCP client of
+  `server/browse.py` with the local test pages; `tests/run_net_ia.py` runs five scenarios: a
+  password field, a check box refresh with RESTORE, a text that waits for a click's result and
+  is sent with the new revision, SUBMIT navigating, multi-line text, a field changed, removed
+  or masked by the page while the text waits, a navigation dropping it, the late recapture
+  changing an open entry's field, STALE on a field changed by its focus, and NOT_SUBMITTED. It
+  also checks that the server's log holds no typed text, value, or URL query. The windows,
+  the dialog and Winsock are not exercised on the host.
 
 ## Memory
 
