@@ -183,12 +183,12 @@ def parse_list(out):
     regs = []
     for l in out:
         m = re.match(r"\s+(\w+)#(\d+) target (\d+) at (-?\d+),(-?\d+) (\d+)x(\d+) flags 0x(\w+) action (\d+)"
-                     r"(?: href \"(.*)\"| label \"(.*)\")?$", l)
+                     r"(?: layer (\d+))?(?: href \"(.*)\"| label \"(.*)\")?$", l)
         if m:
             regs.append({"kind": m.group(1), "n": int(m.group(2)), "target": int(m.group(3)), "x": int(m.group(4)),
                          "y": int(m.group(5)), "w": int(m.group(6)), "h": int(m.group(7)),
-                         "flags": int(m.group(8), 16), "action": int(m.group(9)), "href": m.group(10),
-                         "label": (m.group(11) or "").strip()})
+                         "flags": int(m.group(8), 16), "action": int(m.group(9)), "layer": int(m.group(10) or 0),
+                         "href": m.group(11), "label": (m.group(12) or "").strip()})
     return regs
 
 
