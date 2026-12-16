@@ -24,6 +24,21 @@
  *                      pass|closed|-, value=TEXT (the entry's copy), field:N=TEXT
  *                      (the Nth text field of the shown document), docs=N,
  *                      restore=N (RESTORE documents seen), same=0|1 (last document)
+ * Host campaigns on real sites (D9 G10 investigation; test code only):
+ *   NET_IA_VIEWPORT=WxH  the viewport offered (default 640x400)
+ *   STEP "-"           read the steps from standard input, one per line; each
+ *                      step ends with a line "@done MS" (its duration)
+ *   list:KIND          the regions of KIND (link, button, checkbox, text, select)
+ *                      by Nth: target, bounds (px), flags; a link's address
+ *                      without its query and fragment (their length only); for
+ *                      buttons and check boxes the text drawn inside them; never
+ *                      a field's value
+ *   clickn:KIND#N[=O]  as click, scrolled so that the region's centre is in the
+ *                      viewport (CLICK carries that scroll position)
+ *   back, forward      BACK or FORWARD, then wait for the document
+ *   result?            wait for the result (if none yet) and report it
+ *   stats              the shown document: revision, size, images, placeholders
+ *                      by reason, regions
  * Every step prints what it saw; never a typed text or a field's value (the
  * expectations compare them). Exit status: 0 if every expectation held. */
 #define _POSIX_C_SOURCE 200112L
@@ -57,6 +72,7 @@ static ia_buffers B;
 static sw_u8 fonts[2048 + SW_HEADER_SIZE];
 static sw_u32 fonts_len;
 static sw_u32 peer_max = 8192;
+static int vw = 640, vh = 400;       /* NET_IA_VIEWPORT */
 
 /* what was seen */
 static unsigned long docs, restores, results_seen;
@@ -133,7 +149,7 @@ static int session_open(void)
                      | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS) | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION)
                      | SW_FEATURE_BIT(SW_FEAT_INTERACTION) | caps_codec_features(&b));
     caps_session_params(&p, pf, &b, &l, offer, SW_PF_RGB555, SW_FORMAT_BIT(SW_PF_RGB555), 0);
-    p.dec.viewport_width = 640;
+    p.dec.viewport_width = (sw_u16)vw;
     p.fonts = fonts + SW_HEADER_SIZE;
     p.fonts_len = fonts_len;
     memset(&env, 0, sizeof(env));
@@ -146,7 +162,7 @@ static int session_open(void)
         return 0;
     sw_w_init(&w, out, sizeof(out), 8192);
     sw_enc_preamble(&w, SW_VERSION_MAJOR, SW_VERSION_MINOR);
-    caps_hello(&w, 640, 400, SW_PF_RGB555, 0, &l, fonts + SW_HEADER_SIZE, fonts_len, "splitweb-win32 net_ia",
+    caps_hello(&w, vw, vh, SW_PF_RGB555, 0, &l, fonts + SW_HEADER_SIZE, fonts_len, "splitweb-win32 net_ia",
                "windows-98", offer);
     return out_end(&w, "HELLO");
 }
@@ -450,6 +466,174 @@ static void expect(char *kv)
     }
 }
 
+/* ------------------------------------------- real-site campaign steps */
+
+static void put_safe(const sw_u8 *t, sw_u32 n, int url)
+{
+    sw_u32 i;
+    for (i = 0; i < n && i < 160; i++) {
+        if (url && (t[i] == '?' || t[i] == '#')) {
+            printf("%c<%lu>", t[i], (unsigned long)(n - i - 1));
+            return;
+        }
+        putchar(t[i] >= 32 && t[i] < 127 && t[i] != '"' ? t[i] : '.');
+    }
+}
+
+/* the text drawn inside a region (main-layer approximation): up to 60 bytes */
+static void label_of(const sw_doc *d, const sw_rec_region *g)
+{
+    const sw_rec *r;
+    sw_iter it;
+    int n = 0;
+    for (r = sw_doc_first(d, &it); r && n < 60; r = sw_doc_next(&it)) {
+        const sw_rec_text *t;
+        if (r->type != SW_REC_TEXT)
+            continue;
+        t = (const sw_rec_text *)sw_rec_body(r);
+        if (t->x >= g->bounds.x && t->x < g->bounds.x + g->bounds.w && t->baseline >= g->bounds.y
+            && t->baseline <= g->bounds.y + g->bounds.h + 64) {
+            sw_u32 k = t->byte_count < (sw_u32)(60 - n) ? t->byte_count : (sw_u32)(60 - n);
+            put_safe(sw_rec_bytes(r), k, 0);
+            putchar(' ');
+            n += (int)k + 1;
+        }
+    }
+}
+
+static void list_regions(const char *k)
+{
+    const sw_doc *d = sw_session_document(S);
+    int pw, kind = kind_of(k, &pw), n;
+    const sw_rec *r;
+    if (!d || kind < 0) {
+        CHECK(0, "list: a document and a known kind");
+        return;
+    }
+    for (n = 1; (r = nth(kind, pw, n)) != 0; n++) {
+        const sw_rec_region *g = (const sw_rec_region *)sw_rec_body(r);
+        printf("  %s#%d target %lu at %ld,%ld %ldx%ld flags 0x%x action %u", k, n, (unsigned long)g->target_node,
+               (long)sw_fx_round(g->bounds.x), (long)sw_fx_round(g->bounds.y), (long)sw_fx_round(g->bounds.w),
+               (long)sw_fx_round(g->bounds.h), (unsigned)g->flags, (unsigned)g->action);
+        if (kind == SW_RK_LINK) {
+            printf(" href \"");
+            put_safe(sw_rec_bytes(r), g->text_len, 1);
+            printf("\"");
+        } else if (kind == SW_RK_BUTTON || kind == SW_RK_CHECKBOX) {
+            printf(" label \"");
+            label_of(d, g);
+            printf("\"");
+        }
+        printf("\n");
+    }
+    printf("  list %s: %d\n", k, n - 1);
+}
+
+/* clickn: the region's centre brought into the viewport by the scroll the CLICK carries */
+static void click_scrolled(char *arg)
+{
+    char *eq = strchr(arg, '='), *hash = strchr(arg, '#');
+    int pw, kind;
+    const sw_rec *r;
+    const sw_rec_region *g;
+    const sw_doc *d = sw_session_document(S);
+    sw_hit hit;
+    sw_i32 cx, cy, sy, maxy;
+    sw_u32 seq;
+    sw_writer w;
+    long t0 = now_ms();
+    if (eq)
+        *eq++ = 0;
+    if (!hash || !d) {
+        CHECK(0, "clickn:KIND#N and a document");
+        return;
+    }
+    *hash = 0;
+    kind = kind_of(arg, &pw);
+    r = kind < 0 ? 0 : nth(kind, pw, atoi(hash + 1));
+    if (!r) {
+        CHECK(0, "the region exists");
+        return;
+    }
+    g = (const sw_rec_region *)sw_rec_body(r);
+    cx = sw_fx_round(g->bounds.x + g->bounds.w / 2);
+    cy = sw_fx_round(g->bounds.y + g->bounds.h / 2);
+    maxy = sw_fx_round(d->height) - vh;
+    sy = cy - vh / 2;
+    if (sy > maxy)
+        sy = maxy;
+    if (sy < 0)
+        sy = 0;
+    if (cx >= vw || !sw_hit_test(d, sy, cx, cy - sy, &hit)
+        || ((const sw_rec_region *)sw_rec_body(hit.region))->target_node != g->target_node) {
+        printf("  clickn: target %lu not hit at %ld,%ld (scroll %ld)\n", (unsigned long)g->target_node, (long)cx,
+               (long)(cy - sy), (long)sy);
+        CHECK(0, "the view's hit test finds the region");
+        return;
+    }
+    if (ia_begin(&IA, IA_CLICK, 0, &seq) != IA_OK) {
+        printf("  click not sent: an interaction is outstanding\n");
+        return;
+    }
+    sw_w_init(&w, out, sizeof(out), peer_max);
+    sw_enc_click(&w, d->revision, &hit, seq, 0, sy > 0x1FFFFF ? 0x7FFFFFC0L : sy * 64);
+    if (!out_end(&w, "CLICK")) {
+        ia_unsend(&IA);
+        return;
+    }
+    printf("  CLICK seq %lu target %lu revision %lu at %ld,%ld scroll %ld\n", (unsigned long)seq,
+           (unsigned long)g->target_node, (unsigned long)d->revision, (long)cx, (long)(cy - sy), (long)sy);
+    have_result = 0;
+    pump(70000, result_in);
+    CHECK(have_result, "a result arrived");
+    if (have_result)
+        printf("  result %s after %ld ms\n", outcome_name(last.outcome), now_ms() - t0);
+    if (eq && have_result)
+        CHECK(!strcmp(eq, outcome_name(last.outcome)), "the expected outcome");
+}
+
+static void stats(void)
+{
+    const sw_doc *d = sw_session_document(S);
+    const sw_rec *r;
+    sw_iter it;
+    unsigned long img = 0, ph[5] = { 0, 0, 0, 0, 0 }, reg = 0;
+    if (!d) {
+        printf("  stats: no document\n");
+        return;
+    }
+    for (r = sw_doc_first(d, &it); r; r = sw_doc_next(&it)) {
+        if (r->type == SW_REC_IMAGE)
+            img++;
+        else if (r->type == SW_REC_REGION)
+            reg++;
+        else if (r->type == SW_REC_PLACEHOLDER) {
+            sw_u8 k = ((const sw_rec_placeholder *)sw_rec_body(r))->reason;
+            ph[k < 5 ? k : 0]++;
+        }
+    }
+    printf("  stats: docs %lu revision %lu height %ld records %lu images %lu regions %lu placeholders "
+           "TOO_LARGE %lu CACHE_FULL %lu UNAVAILABLE %lu DECODING_FAILED %lu other %lu; results %lu\n", docs,
+           (unsigned long)d->revision, (long)sw_fx_round(d->height), (unsigned long)d->records, img, reg, ph[1], ph[2],
+           ph[3], ph[4], ph[0], results_seen);
+}
+
+static void nav(int fwd)
+{
+    sw_writer w;
+    sw_w_init(&w, out, sizeof(out), peer_max);
+    if (fwd)
+        sw_enc_forward(&w);
+    else
+        sw_enc_back(&w);
+    if (out_end(&w, fwd ? "FORWARD" : "BACK")) {
+        entry_event("NAVIGATE", ia_drop_waiting(&IA, IA_WHY_NAV));
+        want_docs = docs + 1;
+        pump(70000, docs_reached);
+        CHECK(docs >= want_docs, "the document arrived");
+    }
+}
+
 static void step(char *s)
 {
     /* never a typed text or a value: confirm and the value expectations without them */
@@ -459,7 +643,15 @@ static void step(char *s)
         printf("%.*s\n", (int)(strchr(s, '=') ? strchr(s, '=') - s : (long)strlen(s)), s);
     else
         printf("%s\n", s);
-    if (!strncmp(s, "go:", 3)) {
+    if (!strncmp(s, "list:", 5)) {
+        list_regions(s + 5);
+    } else if (!strncmp(s, "clickn:", 7)) {
+        click_scrolled(s + 7);
+    } else if (!strcmp(s, "back") || !strcmp(s, "forward")) {
+        nav(s[0] == 'f');
+    } else if (!strcmp(s, "stats")) {
+        stats();
+    } else if (!strncmp(s, "go:", 3)) {
         sw_writer w;
         sw_w_init(&w, out, sizeof(out), peer_max);
         sw_enc_navigate(&w, SW_CS_WINDOWS_1252, (const sw_u8 *)s + 3, (sw_u32)strlen(s + 3));
@@ -513,6 +705,14 @@ static void step(char *s)
             send_waiting();
     } else if (!strcmp(s, "cancel")) {
         ia_cancel(&IA);
+    } else if (!strcmp(s, "result?")) {
+        /* campaign: wait for the result, report it, expect nothing */
+        long t0 = now_ms();
+        if (!have_result)
+            pump(70000, result_in);
+        printf("  result %s%s after %ld ms\n", have_result ? outcome_name(last.outcome) : "NONE",
+               have_result && (last.flags & SW_RESULT_NOT_SUBMITTED) ? " NOT_SUBMITTED" : "", now_ms() - t0);
+        have_result = 0;
     } else if (!strncmp(s, "result=", 7)) {
         char *ns = strchr(s, '/');
         if (ns)
@@ -534,7 +734,13 @@ int main(int argc, char **argv)
     struct sockaddr_in a;
     int i;
     if (argc < 2) {
-        fprintf(stderr, "usage: net_ia PORT STEP...\n");
+        fprintf(stderr, "usage: net_ia PORT STEP... (or -: steps from standard input)\n");
+        return 2;
+    }
+    if (getenv("NET_IA_VIEWPORT"))
+        sscanf(getenv("NET_IA_VIEWPORT"), "%dx%d", &vw, &vh);
+    if (vw < 64 || vw > 4096 || vh < 64 || vh > 4096) {
+        fprintf(stderr, "net_ia: NET_IA_VIEWPORT out of range\n");
         return 2;
     }
     fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -552,8 +758,21 @@ int main(int argc, char **argv)
     }
     pump(10000, got_hello);
     CHECK(hello_ok && IA.on, "the session enables INTERACTION");
-    for (i = 2; i < argc && !fatal && !closed; i++)
-        step(argv[i]);
+    if (argc == 3 && !strcmp(argv[2], "-")) {
+        static char line[4096];
+        fflush(stdout);
+        while (!fatal && !closed && fgets(line, sizeof(line), stdin)) {
+            long t0 = now_ms();
+            line[strcspn(line, "\r\n")] = 0;
+            if (line[0])
+                step(line);
+            printf("@done %ld\n", now_ms() - t0);
+            fflush(stdout);
+        }
+    } else {
+        for (i = 2; i < argc && !fatal && !closed; i++)
+            step(argv[i]);
+    }
     CHECK(!fatal, "the stream never broke the protocol");
     close(fd);
     sw_session_release(S);
