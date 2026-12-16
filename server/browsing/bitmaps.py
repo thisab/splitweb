@@ -33,7 +33,15 @@ The pixels come from a source, asked once for all the boxes in resolve():
 - ShotSource: a full-page screenshot already taken (tests, stored captures);
 - BandSource: screenshots of horizontal bands of the live page that cover the boxes,
   merged when they are close (checkpoint 3.2): the page area without bitmaps is never
-  captured.
+  captured. Since D-191 (C2) each band is taken through the viewport, in tiles no larger
+  than it: the page is scrolled to the tile and captured as it is shown, without
+  captureBeyondViewport, whose cost grew to minutes on some long pages (G10 A1-04: 154 s
+  for one call). Fixed and sticky elements that do not belong to the tile are faded out
+  while it is taken (opacity only: no layout change), so they are not baked into crops
+  further down the page. A tile the page cannot scroll to (content scrolled inside an
+  element) is taken the former way. One call slower than SLOW_CAPTURE_S, or the request's
+  deadline coming within DEADLINE_MARGIN_S, stops the capture: the boxes not yet taken
+  become UNAVAILABLE placeholders, and the document is still sent.
 """
 import io
 import time
@@ -57,6 +65,70 @@ BAND_MERGE_PX = 1_000_000
 BAND_MAX_HEIGHT = 8192      # px: bounds one capture's decoded size (8192 x 640 x 3 = 15 MB)
 
 
+SLOW_CAPTURE_S = 5.0        # one screenshot call taking longer stops the capture (C2)
+DEADLINE_MARGIN_S = 3.0     # no capture call is started this close to the request's deadline
+
+# Fixed and sticky elements, and the page's scroll, while tiles are taken (C2). The list is kept
+# on the document under a non-enumerable key; opacity is set and restored through the browser's
+# own accessors (C3).
+OVERLAYS_JS = r"""([op, arg]) => {
+  const K = '__swOverlays';
+  const getSt = [];
+  for (const C of [self.HTMLElement, self.SVGElement, self.MathMLElement]) {
+    const d = C && Object.getOwnPropertyDescriptor(C.prototype, 'style');
+    if (d && d.get) getSt.push(d.get);
+  }
+  const styleOf = (el) => { for (const g of getSt) { try { const s = g.call(el); if (s) return s; } catch (e) {} } return null; };
+  const P = CSSStyleDeclaration.prototype;
+  const restore = () => {
+    const list = document[K] || [];
+    for (const o of list) if (o.hidden) {
+      const st = styleOf(o.el);
+      if (st) { if (o.v) P.setProperty.call(st, 'opacity', o.v, o.p); else P.removeProperty.call(st, 'opacity'); }
+      o.hidden = false;
+    }
+  };
+  if (op === 'list') {
+    restore();
+    const roots = [document], list = [];
+    for (let i = 0; i < roots.length; i++)
+      for (const el of roots[i].querySelectorAll('*')) {
+        if (el.shadowRoot) roots.push(el.shadowRoot);
+        if (list.length >= 500) continue;
+        try {
+          const pos = getComputedStyle(el).position;
+          if (pos !== 'fixed' && pos !== 'sticky') continue;
+          const r = el.getBoundingClientRect();
+          if (!(r.width > 0 && r.height > 0)) continue;
+          list.push({el, hidden: false, rect: [r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY]});
+        } catch (e) {}
+      }
+    Object.defineProperty(document, K, {value: list, configurable: true, writable: true, enumerable: false});
+    return {scroll: [scrollX, scrollY], rects: list.map(o => o.rect)};
+  }
+  if (op === 'hide') {
+    restore();
+    const list = document[K] || [];
+    let n = 0;
+    for (const i of arg) {
+      const o = list[i], st = o && styleOf(o.el);
+      if (!st) continue;
+      o.v = P.getPropertyValue.call(st, 'opacity'); o.p = P.getPropertyPriority.call(st, 'opacity');
+      P.setProperty.call(st, 'opacity', '0', 'important'); o.hidden = true; n++;
+    }
+    return n;
+  }
+  if (op === 'end') { restore(); delete document[K]; return true; }
+  return null;
+}"""
+SCROLL_JS = r"""([x, y]) => new Promise(done => {
+  window.scrollTo(x, y);
+  let fin = false;
+  const f = () => { if (!fin) { fin = true; done([scrollX, scrollY]); } };
+  requestAnimationFrame(() => requestAnimationFrame(f)); setTimeout(f, 100);
+})"""
+
+
 class ShotSource:
     """The pixels of a full-page screenshot (decoded PIL image)."""
     def __init__(self, img):
@@ -75,10 +147,20 @@ class BandSource:
     method "cdp" sends Page.captureScreenshot directly (clip, captureBeyondViewport,
     PNG; browser_protocol.json): no per-call preparation. "playwright" uses
     page.screenshot(), which prepares every call (animations paused, caret hidden)."""
-    def __init__(self, page, width, height, merge_px=BAND_MERGE_PX, cdp=None, method="cdp"):
+    def __init__(self, page, width, height, merge_px=BAND_MERGE_PX, cdp=None, method="viewport",
+                 viewport=None, deadline=None):
+        """method: "viewport" (D-191 C2, needs cdp and viewport {"width", "height"}), "cdp" (the
+        former capture beyond the viewport) or "playwright". deadline: time.monotonic() value
+        after which no capture is started (less DEADLINE_MARGIN_S), or None."""
         self.page, self.width, self.height, self.merge_px = page, width, height, merge_px
-        self.cdp, self.method = cdp, method if cdp is not None else "playwright"
+        if cdp is None:
+            method = "playwright"
+        elif method == "viewport" and not (viewport and viewport.get("width") and viewport.get("height")):
+            method = "cdp"
+        self.cdp, self.method, self.viewport, self.deadline = cdp, method, viewport, deadline
         self.stats = {"captures": 0, "captured_px": 0, "capture_ms": 0}
+        if method == "viewport":
+            self.stats.update({"tiles": 0, "fallback_tiles": 0, "overlays": 0, "capture_stopped": None})
 
     def bands(self, boxes):
         """[(x0, y0, x1, y1)] covering the boxes: boxes sorted by top, merged while the
@@ -100,6 +182,11 @@ class BandSource:
         t0 = time.monotonic()
         res = {}
         pending = list(boxes)
+        if self.method == "viewport":
+            try:
+                return self.grab_viewport(boxes)
+            finally:
+                self.stats["capture_ms"] += int((time.monotonic() - t0) * 1000)
         for band in self.bands(boxes):
             bx0, by0, bx1, by1 = band
             png = self.shot(bx0, by0, bx1 - bx0, by1 - by0)
@@ -117,6 +204,129 @@ class BandSource:
         self.stats["capture_ms"] += int((time.monotonic() - t0) * 1000)
         return res
 
+
+    def bands_viewport(self, boxes, vw, vh):
+        """Bands for the viewport capture: boxes merged while the band stays within one tile
+        (vw x vh), since a tile's cost is mostly the call; a box larger than a tile is a band of
+        its own, taken in several tiles."""
+        out = []
+        for x0, y0, x1, y1 in sorted(boxes, key=lambda b: (b[1], b[0])):
+            if out:
+                bx0, by0, bx1, by1 = out[-1]
+                nx0, ny0, nx1, ny1 = min(bx0, x0), by0, max(bx1, x1), max(by1, y1)
+                if ny1 - ny0 <= vh and nx1 - nx0 <= vw:
+                    out[-1] = (nx0, ny0, nx1, ny1)
+                    continue
+            out.append((x0, y0, x1, y1))
+        return out
+
+    def grab_viewport(self, boxes):
+        """C2: each band in tiles of at most the viewport's size, each taken where the page shows
+        it. The page's scroll and its fixed and sticky elements are restored afterwards."""
+        from PIL import Image
+        st = self.stats
+        vw, vh = int(self.viewport["width"]), int(self.viewport["height"])
+        res = {}
+        pending = list(boxes)
+        info = self.page.evaluate(OVERLAYS_JS, ["list", None])
+        sx0, sy0 = (int(round(v)) for v in info["scroll"])
+        over = info["rects"]
+        st["overlays"] = len(over)
+        hidden = None
+        self.at = (sx0, sy0)                    # the page's scroll now
+        try:
+            for band in self.bands_viewport(boxes, vw, vh):
+                if st["capture_stopped"]:
+                    break
+                bx0, by0, bx1, by1 = band
+                canvas = Image.new("RGB", (bx1 - bx0, by1 - by0))
+                done_y = by0                    # rows of tiles taken so far reach down to here
+                for ty in range(by0, by1, vh):
+                    row = True
+                    for tx in range(bx0, bx1, vw):
+                        tile = (tx, ty, min(bx1, tx + vw), min(by1, ty + vh))
+                        img = None
+                        if not st["capture_stopped"]:
+                            img, hidden = self.tile(tile, sx0, sy0, vw, vh, over, hidden)
+                        if img is None:
+                            row = False
+                            break
+                        canvas.paste(img, (tile[0] - bx0, tile[1] - by0))
+                        del img
+                    if not row:
+                        break
+                    done_y = min(by1, ty + vh)
+                if done_y <= by0:
+                    continue
+                st["captures"] += 1
+                st["captured_px"] += canvas.width * (done_y - by0)
+                rest = []
+                for b in pending:               # what lies in the rows taken (all of it, or up to a stop)
+                    if bx0 <= b[0] and by0 <= b[1] and b[2] <= bx1 and b[3] <= done_y:
+                        res[b] = canvas.crop((b[0] - bx0, b[1] - by0, b[2] - bx0, b[3] - by0))
+                    else:
+                        rest.append(b)
+                pending = rest
+                del canvas
+        finally:
+            try:
+                self.page.evaluate(OVERLAYS_JS, ["end", None])
+                self.page.evaluate(SCROLL_JS, [sx0, sy0])
+            except Exception:
+                pass
+        return res
+
+    def tile(self, tile, sx0, sy0, vw, vh, over, hidden):
+        """The pixels of one tile (x0, y0, x1, y1), or None when the capture has stopped. Returns
+        (image, indices of the overlays now faded)."""
+        from PIL import Image
+        st = self.stats
+        if self.deadline is not None and time.monotonic() > self.deadline - DEADLINE_MARGIN_S:
+            st["capture_stopped"] = "deadline"
+            return None, hidden
+        x0, y0, x1, y1 = tile
+        t0 = time.monotonic()
+        if sx0 <= x0 and x1 <= sx0 + vw and sy0 <= y0 and y1 <= sy0 + vh:
+            target, want = (sx0, sy0), ()       # shown as at the snapshot: nothing changed
+        else:
+            target = (x0, y0)
+            want = tuple(i for i, r in enumerate(over)
+                         if not (r[0] < x1 and x0 < r[2] and r[1] < y1 and y0 < r[3]))
+        if target != self.at:
+            self.at = tuple(int(round(v)) for v in self.page.evaluate(SCROLL_JS, list(target)))
+        ax, ay = self.at
+        if ax <= x0 and x1 <= ax + vw and ay <= y0 and y1 <= ay + vh:
+            if want != hidden:
+                if want:
+                    self.page.evaluate(OVERLAYS_JS, ["hide", list(want)])
+                else:
+                    self.page.evaluate(OVERLAYS_JS, ["hide", []])
+                hidden = want
+            import base64
+            r = self.cdp.send("Page.captureScreenshot", {
+                "format": "png", "captureBeyondViewport": False,
+                "clip": {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0, "scale": 1}})
+            png = base64.b64decode(r["data"])
+        else:                                   # the page does not scroll there
+            if hidden:
+                self.page.evaluate(OVERLAYS_JS, ["hide", []])
+                hidden = ()
+            st["fallback_tiles"] += 1
+            png = self.shot_beyond(x0, y0, x1 - x0, y1 - y0)
+        st["tiles"] += 1
+        if time.monotonic() - t0 > SLOW_CAPTURE_S:
+            st["capture_stopped"] = "slow"
+        img = Image.open(io.BytesIO(png)).convert("RGB")
+        if img.size != (x1 - x0, y1 - y0):
+            img = img.resize((x1 - x0, y1 - y0))
+        return img, hidden
+
+    def shot_beyond(self, x, y, w, h):
+        import base64
+        r = self.cdp.send("Page.captureScreenshot", {
+            "format": "png", "captureBeyondViewport": True,
+            "clip": {"x": x, "y": y, "width": w, "height": h, "scale": 1}})
+        return base64.b64decode(r["data"])
 
     def shot(self, x, y, w, h):
         if self.method == "cdp":
@@ -142,22 +352,26 @@ class Bitmaps:
         for e in natural or ():
             self.natural.setdefault((e[0], e[1]), []).append(e)
         self.requests = []          # (top, left, seq, kind, box, over_page_share, target)
+        self.unloaded = set()       # boxes of images not loaded at the capture (C1)
         self.images = {}            # key -> imgplan.ImageIn, in planner order
         self.kinds = {}             # key -> kind of the first request that made it
         self.stats = {"bitmaps": 0, "bitmap_kinds": {}, "bitmap_reused": 0, "bitmap_refused": 0,
                       "bitmap_bytes": 0, "not_captured": {}, "capture_failed": 0,
                       "boxes": [], "boxes_dropped": 0}
 
-    def request(self, kind, x, y, w, h, clip, target):
+    def request(self, kind, x, y, w, h, clip, target, unavailable=False):
         """Asks for the page's pixels of box (x, y, w, h) px, cut by clip. target receives
         the DRAW_IMAGE object at resolve(), or None for a glyph that could not be captured.
         False: no image is made for it (no source, an invalid box, or MAX_PAGE_SHARE
-        for a fallback other than <img>)."""
+        for a fallback other than <img>). unavailable: an image that was not loaded at the
+        capture (convert.UNLOADED_ATTR, D-191 C1): an UNAVAILABLE placeholder, never a crop."""
         if self.source is None:
             return False
         box = self.pixel_box(x, y, w, h, clip)
         if box is None:
             return False
+        if unavailable:
+            self.unloaded.add(box)
         x0, y0, x1, y1 = box
         over_page_share = bool(self.page_area and (x1 - x0) * (y1 - y0) > MAX_PAGE_SHARE * self.page_area)
         if over_page_share:
@@ -318,7 +532,10 @@ class Bitmaps:
         reason, order = {}, []
         for _, _, _, _, box, over_page_share, _ in reqs:
             if box not in reason:
-                if over_page_share and limits.room != 0:
+                if box in self.unloaded:
+                    reason[box] = G.UNAVAILABLE
+                    st["unloaded"] = st.get("unloaded", 0) + 1
+                elif over_page_share and limits.room != 0:
                     reason[box] = G.UNAVAILABLE
                 else:  # C1 takes precedence when the client has no image room.
                     reason[box] = limits.admit(box, box[2] - box[0], box[3] - box[1],

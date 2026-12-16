@@ -113,8 +113,32 @@ NATURAL_JS = r"""() => {
 FONTS_READY_JS = """(ms) => Promise.race([document.fonts.ready.then(() => 'ready'),
   new Promise(r => setTimeout(() => r('timeout'), ms))])"""
 
+# Element styles are reached through the browser's own accessors, never through the element's
+# properties: a page may redefine `style` on its elements (YouTube's yt-attributed-string returns a
+# Symbol, G10 A1-05) or name a form control "style". Each element is guarded on its own, so an
+# element whose style cannot be set is skipped and counted, and the capture goes on (D-191, C3).
+NATIVE_STYLE_JS = r"""
+  const SW_STYLE = (() => {
+    const get = [];
+    for (const C of [self.HTMLElement, self.SVGElement, self.MathMLElement]) {
+      const d = C && Object.getOwnPropertyDescriptor(C.prototype, 'style');
+      if (d && d.get) get.push(d.get);
+    }
+    const set = CSSStyleDeclaration.prototype.setProperty;
+    return (el, prop, value, prio) => {
+      for (const g of get) {
+        let st;
+        try { st = g.call(el); } catch (e) { continue; }
+        if (st) { set.call(st, prop, value, prio); return true; }
+      }
+      return false;
+    };
+  })();
+"""
+
 # Maps families to Liberation and disables kerning and ligatures (M2 text validation).
 MAP_FONTS_JS = r"""(budget_ms) => {
+""" + NATIVE_STYLE_JS + r"""
   const CSS = '*, *::before, *::after { font-kerning: none !important; ' +
     'font-variant-ligatures: none !important; font-feature-settings: "kern" 0, "liga" 0 !important; }' +
     // a pseudo-element with a font of its own: an inline style cannot reach it, so the
@@ -158,13 +182,16 @@ MAP_FONTS_JS = r"""(budget_ms) => {
     for (const el of els) {
       if ((read & 127) === 0 && performance.now() - t0 > budget_ms) { stopped = true; break; }
       read++;
-      const k = kind(getComputedStyle(el).fontFamily);
-      for (const p of ['before', 'after', 'marker']) {
-        const cs = getComputedStyle(el, '::' + p);
-        if (cs.content === 'none' || cs.content === 'normal') continue;
-        const pk = kind(cs.fontFamily);
-        if (pk) marks.push([el, p, pk]);
-      }
+      let k;
+      try {
+        k = kind(getComputedStyle(el).fontFamily);
+        for (const p of ['before', 'after', 'marker']) {
+          const cs = getComputedStyle(el, '::' + p);
+          if (cs.content === 'none' || cs.content === 'normal') continue;
+          const pk = kind(cs.fontFamily);
+          if (pk) marks.push([el, p, pk]);
+        }
+      } catch (e) { counts.read_failed = (counts.read_failed || 0) + 1; continue; }
       if (!k) { counts.icon++; continue; }
       counts[k.toLowerCase()]++;
       own.push([el, k]);
@@ -177,8 +204,16 @@ MAP_FONTS_JS = r"""(budget_ms) => {
     st.textContent = CSS;
     (root === document ? (document.head || document.documentElement) : root).appendChild(st);
   }
-  for (const [el, p, k] of marks) { el.setAttribute('data-sw-' + p, k); counts.pseudo++; }
-  for (const [el, k] of own) el.style.setProperty('font-family', '"Liberation ' + k + '"', 'important');
+  const setAttr = Element.prototype.setAttribute;
+  counts.style_failed = 0;
+  for (const [el, p, k] of marks) {
+    try { setAttr.call(el, 'data-sw-' + p, k); counts.pseudo++; } catch (e) { counts.style_failed++; }
+  }
+  for (const [el, k] of own) {
+    let ok = false;
+    try { ok = SW_STYLE(el, 'font-family', '"Liberation ' + k + '"', 'important'); } catch (e) { ok = false; }
+    if (!ok) counts.style_failed++;
+  }
   counts.ms = Math.round(performance.now() - t0);
   return counts;
 }"""
@@ -289,11 +324,138 @@ RESOLVE_COLORS_JS = r"""(list) => {
 # elements are made visible inline before the capture; content-visibility: hidden
 # (content hidden on purpose, also hidden=until-found) is left alone.
 REVEAL_JS = r"""() => { let n = 0;
+""" + NATIVE_STYLE_JS + r"""
   const visit = root => { for (const e of root.querySelectorAll('*')) {
-    if (getComputedStyle(e).contentVisibility === 'auto') {
-      e.style.setProperty('content-visibility', 'visible', 'important'); n++; }
+    try {
+      if (getComputedStyle(e).contentVisibility === 'auto' && SW_STYLE(e, 'content-visibility', 'visible', 'important'))
+        n++;
+    } catch (err) { /* this element only (D-191, C3) */ }
     if (e.shadowRoot) visit(e.shadowRoot); } };
   visit(document); return n; }"""
+
+
+# Lazy images (G10 A1-01 to A1-03, D-191 C1). Chromium fetches a loading="lazy" image only near
+# the viewport, and many sites set an image's source from a script only when it scrolls into view;
+# the capture does not scroll, so such images were cut from the page empty. Before the capture:
+# lazy images are made eager and waited for; if images still look unloaded, one scroll pass in
+# steps of the viewport's height goes down to the page height measured before it (a feed that
+# grows as it is scrolled is not followed) and back to where the page was; then a last wait.
+# Every step is bounded, and the whole within the time the request has left. An image still
+# loading, or without any source, at the capture is marked and sent as an UNAVAILABLE placeholder
+# instead of a crop of whatever is behind it.
+ACQUIRE_MAX_S = 9.0          # at most, in all
+LAZY_WAIT_MS = 3000          # waiting for the images made eager, at most
+SCROLL_PASS_MS = 3000        # the scroll pass, at most
+SCROLL_STEPS_MAX = 60        # viewport heights, at most
+SCROLL_STEP_MS = 60          # after each step (two animation frames first)
+FINAL_WAIT_MS = 3000         # after the pass, at most
+CAPTURE_RESERVE_S = 20.0     # of the request's deadline, left for capture and conversion
+UNLOADED_ATTR = "data-sw-unloaded"
+
+LAZY_JS = r"""(op) => {
+  const roots = [document];
+  for (let i = 0; i < roots.length; i++)
+    for (const el of roots[i].querySelectorAll('*'))
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+  const imgs = [];
+  for (const r of roots) for (const e of r.querySelectorAll('img')) imgs.push(e);
+  const setAttr = Element.prototype.setAttribute, getAttr = Element.prototype.getAttribute,
+        delAttr = Element.prototype.removeAttribute, rect = Element.prototype.getBoundingClientRect;
+  const d = (C, k) => Object.getOwnPropertyDescriptor(C.prototype, k).get;
+  const complete = d(HTMLImageElement, 'complete'), nw = d(HTMLImageElement, 'naturalWidth'),
+        nh = d(HTMLImageElement, 'naturalHeight'), cur = d(HTMLImageElement, 'currentSrc');
+  const state = (e) => { try {
+      const b = rect.call(e);
+      if (!(b.width >= 1 && b.height >= 1)) return null;
+      const c = complete.call(e), w = nw.call(e), src = cur.call(e) || '';
+      return {strict: !c || (w === 0 && !src),
+              suspect: b.width >= 32 && b.height >= 32 && (!c || w <= 2 || nh.call(e) <= 2 || src.startsWith('data:'))};
+    } catch (err) { return null; } };
+  if (op === 'eager') {
+    let n = 0;
+    for (const e of imgs) try { if (getAttr.call(e, 'loading') === 'lazy') { setAttr.call(e, 'loading', 'eager'); n++; } } catch (err) {}
+    return n;
+  }
+  if (op === 'count') {
+    let strict = 0, suspect = 0;
+    for (const e of imgs) { const s = state(e); if (s) { strict += s.strict; suspect += s.suspect; } }
+    return {imgs: imgs.length, strict, suspect};
+  }
+  if (op === 'mark') {
+    let n = 0;
+    for (const e of imgs) try {
+      delAttr.call(e, 'data-sw-unloaded');
+      const s = state(e);
+      if (s && s.strict) { setAttr.call(e, 'data-sw-unloaded', '1'); n++; }
+    } catch (err) {}
+    return n;
+  }
+  return null;
+}"""
+# waits for the images with a box that are still loading, at most ms
+LAZY_WAIT_JS = r"""(ms) => new Promise(done => {
+  const t0 = performance.now();
+  const imgs = [...document.images].filter(e => { try {
+    const b = e.getBoundingClientRect(); return !e.complete && b.width >= 1 && b.height >= 1; } catch (err) { return false; } });
+  if (!imgs.length) return done(0);
+  let left = imgs.length;
+  const one = () => { if (--left <= 0) done(Math.round(performance.now() - t0)); };
+  for (const e of imgs) { e.addEventListener('load', one, {once: true}); e.addEventListener('error', one, {once: true}); }
+  setTimeout(() => done(-1), ms);
+})"""
+SCROLL_PASS_JS = r"""async ({max_steps, max_ms, step_ms}) => {
+  const t0 = performance.now(), d = document.documentElement;
+  const sx = scrollX, sy = scrollY, h0 = d.scrollHeight, vh = Math.max(1, innerHeight);
+  const frame = () => new Promise(r => { let done = false; const f = () => { if (!done) { done = true; r(); } };
+    requestAnimationFrame(() => requestAnimationFrame(f)); setTimeout(f, 100); });
+  let steps = 0;
+  for (let y = 0; y < h0 && steps < max_steps && performance.now() - t0 < max_ms; y += vh) {
+    window.scrollTo(sx, y); steps++;
+    await frame();
+    await new Promise(r => setTimeout(r, step_ms));
+  }
+  window.scrollTo(sx, sy);
+  await frame();
+  return {steps, h0, h1: d.scrollHeight, ms: Math.round(performance.now() - t0)};
+}"""
+
+
+def acquire_images(page, budget_s=ACQUIRE_MAX_S):
+    """C1: makes lazy images load, within budget_s seconds; returns what was done (for the
+    log). Never fails the capture: a page that refuses the scripts keeps its images as they
+    are, and the marking still runs."""
+    t0 = time.monotonic()
+    res = {"eager": 0, "pass": None, "wait_ms": []}
+    left = lambda: budget_s - (time.monotonic() - t0)
+
+    def ms(cap):
+        return int(max(0.0, min(cap / 1000.0, left())) * 1000)
+
+    try:
+        res["eager"] = page.evaluate(LAZY_JS, "eager")
+        if res["eager"] and ms(LAZY_WAIT_MS) > 0:
+            res["wait_ms"].append(page.evaluate(LAZY_WAIT_JS, ms(LAZY_WAIT_MS)))
+        before = page.evaluate(LAZY_JS, "count")
+        res["before"] = before
+        if before and before.get("suspect") and ms(SCROLL_PASS_MS) > 0:
+            res["pass"] = page.evaluate(SCROLL_PASS_JS, {"max_steps": SCROLL_STEPS_MAX,
+                                                         "max_ms": ms(SCROLL_PASS_MS), "step_ms": SCROLL_STEP_MS})
+            res["eager"] += page.evaluate(LAZY_JS, "eager") or 0
+            if ms(FINAL_WAIT_MS) > 0:
+                res["wait_ms"].append(page.evaluate(LAZY_WAIT_JS, ms(FINAL_WAIT_MS)))
+    except Exception as e:                  # the page's own state: logged, never fatal
+        res["error"] = str(e).splitlines()[0][:120]
+    res["ms"] = int((time.monotonic() - t0) * 1000)
+    return res
+
+
+def mark_unloaded(page):
+    """Marks every image still loading or without a source (UNLOADED_ATTR), just before the
+    snapshot reads the attributes; returns how many."""
+    try:
+        return page.evaluate(LAZY_JS, "mark") or 0
+    except Exception:
+        return 0
 
 
 def over_white(c):
@@ -302,7 +464,7 @@ def over_white(c):
     return tuple(int(round(v * a + 255 * (1 - a))) for v in (r, g, b))
 
 
-def capture(page, cdp, full_shot=False, natural=False):
+def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S):
     """Snapshot of the loaded page: dict for to_page(), plus timings in ms. With
     full_shot, also a screenshot of the whole page (up to SCREENSHOT_MAX_HEIGHT) when it
     has content for bitmaps, for converting the capture later without the page;
@@ -310,6 +472,7 @@ def capture(page, cdp, full_shot=False, natural=False):
     `natural`, the intrinsic sizes of the images are read too (log only, D6 P0)."""
     from .worker import settle
     t = {}
+    lazy = acquire_images(page, max(0.0, min(ACQUIRE_MAX_S, acquire_s))) if acquire_s is not None else None
     t0 = time.monotonic()
     revealed = page.evaluate(REVEAL_JS)
     if revealed:
@@ -328,6 +491,7 @@ def capture(page, cdp, full_shot=False, natural=False):
             nat = page.evaluate(NATURAL_JS)
         except Exception:               # log only: never fail a capture for it
             nat = []
+    unloaded = mark_unloaded(page)
     t0 = time.monotonic()
     snap = cdp.send("DOMSnapshot.captureSnapshot", {"computedStyles": STYLE_PROPS,
                                                     "includePaintOrder": True})
@@ -365,7 +529,7 @@ def capture(page, cdp, full_shot=False, natural=False):
         t["screenshot_ms"] = int((time.monotonic() - t0) * 1000)
     return {"snapshot": snap, "screenshot": shot, "mapped": mapped, "colors": colors,
             "revealed": revealed, "title": page.title(), "url": page.url, "layout": layout,
-            "viewport": page.viewport_size, "natural": nat}, t
+            "viewport": page.viewport_size, "natural": nat, "lazy": lazy, "unloaded": unloaded}, t
 
 
 ANCHOR_SCAN = 64     # nodes after a target without a box searched for one
@@ -472,6 +636,21 @@ class Converter:
             if n not in layout_of:
                 layout_of[n] = li
                 style_of[n] = [strings[i] if i >= 0 else "" for i in lay["styles"][li]]
+        # Overflow viewport propagation (CSS Overflow 3 §3.3): the root element's overflow applies to
+        # the viewport, and, when the root's is visible, the body's does instead; the element it came
+        # from then has a used value of visible, whatever its computed style says. Neither clips the
+        # page's content (a body of height 0 with overflow: auto, as on YouTube, would hide it all).
+        to_viewport = set()
+        root = next((n for n in range(min(len(names), len(parent))) if names[n] == "HTML"
+                     and 0 <= parent[n] < len(names) and names[parent[n]] == "#document"), -1)
+        if root >= 0:
+            to_viewport.add(root)
+            rs = style_of.get(root)
+            if rs is None or (rs[S["overflow-x"]] in ("visible", "") and rs[S["overflow-y"]] in ("visible", "")):
+                body = next((n for n in range(root + 1, len(names)) if names[n] == "BODY"
+                             and n < len(parent) and parent[n] == root), -1)
+                if body >= 0:
+                    to_viewport.add(body)
         paint = lay.get("paintOrders") or [0] * len(lay["nodeIndex"])
         self.memo = {}
         doc_w, doc_h = doc.get("contentWidth", 0), doc.get("contentHeight", 0)
@@ -497,11 +676,20 @@ class Converter:
             in that element's bitmap (the shapes and text of an inline SVG)."""
             return replaced_or_inside(parent[n] if 0 <= n < len(parent) else -1)
 
-        def bitmap(kind, order, phase, x, y, w, h, clip):
+        def bitmap(kind, order, phase, x, y, w, h, clip, unavailable=False):
             def target(o):
                 if o is not None:
                     add(order, phase, o, clip)
-            return bm.request(kind, x, y, w, h, clip, target)
+            return bm.request(kind, x, y, w, h, clip, target, unavailable=unavailable)
+
+        unloaded_attr = strings.index(UNLOADED_ATTR) if cap.get("unloaded") and UNLOADED_ATTR in strings else -1
+
+        def unloaded(n):
+            """Node n is an <img> marked as not loaded at the capture (C1)."""
+            if unloaded_attr < 0 or n >= len(attrs):
+                return False
+            a = attrs[n]
+            return any(a[i] == unloaded_attr for i in range(0, len(a) - 1, 2))
 
         def content_state(n):
             """(clip rect px or None, invisible) for the contents of node n."""
@@ -513,7 +701,7 @@ class Converter:
             s = style_of.get(n)
             if s and s[S["opacity"]] in ("0",):
                 invisible = True
-            if s and n in layout_of and (s[S["overflow-x"]] not in ("visible", "")
+            if s and n in layout_of and n not in to_viewport and (s[S["overflow-x"]] not in ("visible", "")
                                          or s[S["overflow-y"]] not in ("visible", "")):
                 x, y, w, h = lay["bounds"][layout_of[n]]
                 bt, br, bb, bl = (px(s[S[f"border-{k}-width"]]) for k in ("top", "right", "bottom", "left"))
@@ -632,7 +820,8 @@ class Converter:
                 # a positioned box drawn over links hides them from clicks
                 blockers.append((order, intersect(clip, (x, y, w, h)) if clip else (x, y, w, h)))
             if is_replaced(names[n]):
-                bitmap(names[n].lower(), order, 1, x, y, w, h, clip)
+                bitmap(names[n].lower(), order, 1, x, y, w, h, clip,
+                       unavailable=names[n] == "IMG" and unloaded(n))
         # text boxes
         def run_text(k, li):
             """(styles, raw text, body, face, size, kept) of text box k, or None if it has
@@ -958,7 +1147,7 @@ class Converter:
                 pass
         return got
 
-    def prepare(self, cap, page=None, cdp=None):
+    def prepare(self, cap, page=None, cdp=None, deadline=None, method="viewport"):
         """Chooses where bitmap pixels come from, before to_page(): the capture's
         full-page screenshot if it has one, else the live page (band screenshots of
         the requested boxes only; the page must keep the snapshot's layout until
@@ -972,7 +1161,8 @@ class Converter:
             self.source = ShotSource(Image.open(io.BytesIO(cap["screenshot"])).convert("RGB"))
         elif page is not None:
             self.source = BandSource(page, int(math.ceil(doc.get("contentWidth", 0))),
-                                     int(math.ceil(doc.get("contentHeight", 0))), cdp=cdp)
+                                     int(math.ceil(doc.get("contentHeight", 0))), cdp=cdp, method=method,
+                                     viewport=cap.get("viewport"), deadline=deadline)
         else:
             self.source = None
 

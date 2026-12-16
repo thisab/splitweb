@@ -127,6 +127,7 @@ def emulated_session(a):
     s.budget, s.fmt = 838860, a.format
     s.limits = limits_of(a)
     s.planner, s.fonts, s.revision = G.Planner(s.limits), {}, 0
+    s.policy = policy_of(a)     # Session.build() reads the session's encoding policy (DEFLATE, JPEG)
     s.cmax, s.vw, s.a = 65536, a.width, SimpleNamespace(log_images=False)
     return s
 

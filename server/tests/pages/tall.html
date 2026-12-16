@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>A tall page</title>
+<style>body{margin:0;font:14px sans-serif} img{display:block}</style></head>
+<body>
+<p>A tall page with many elements and images spread over it (D-191 C2).</p>
+<div id="rows"></div>
+<script>
+const rows = document.getElementById('rows');
+for (let k = 0; k < 4000; k++) {
+  const d = document.createElement('div');
+  d.textContent = 'Row ' + k + ': some text in a row of a long list of items, with a few more words.';
+  if (k % 250 === 0) { const i = document.createElement('img'); i.width = 160; i.height = 100; i.alt = '';
+    i.src = '/photo?w=160&h=100&seed=' + (100 + k); d.append(i); }
+  rows.append(d);
+}
+</script>
+</body></html>

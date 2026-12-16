@@ -1,20 +1,25 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>layout shift</title>
-<style>body { margin: 8px; font-family: Arial, sans-serif; } img { display: block; width: 300px; height: 120px; }</style></head>
+<style>body { margin: 8px; font-family: Arial, sans-serif; } img { display: block; width: 300px; height: 120px; }
+#gap { height: 1200px; }</style></head>
 <body>
-<p>The first time the window is resized after loading, this page inserts a tall block
-above its image, so the image moves.</p>
+<p>The first time the window is resized or scrolled after loading, this page inserts a
+tall block above its image, so the image moves. The image starts below the first
+screen, so capturing it scrolls the page.</p>
+<div id="gap"></div>
 <img id="pic" src="sprite.png" alt="">
 <p>Text under the image.</p>
 <script>
   let moved = false;
-  addEventListener('resize', () => {
+  function move() {
     if (moved) return;
     moved = true;
     const d = document.createElement('div');
     d.style.height = '200px';
     d.textContent = 'Inserted block';
     document.body.insertBefore(d, document.getElementById('pic'));
-  });
+  }
+  addEventListener('resize', move);
+  addEventListener('scroll', move);
 </script>
 </body></html>

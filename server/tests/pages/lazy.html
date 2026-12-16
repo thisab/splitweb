@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Lazy images</title>
+<style>body{margin:0;font:16px sans-serif} .at{position:absolute;left:20px} img{display:block}</style></head>
+<body style="height:10000px">
+<p class="at" style="top:10px">Lazy images (D-191 C1): native lazy loading, script-driven loading, and images that stay unloaded.</p>
+<img id="near" class="at" style="top:60px" loading="lazy" src="/photo?w=300&h=200&seed=1" width="300" height="200" alt="">
+<img id="far1" class="at" style="top:3000px" loading="lazy" src="/photo?w=300&h=200&seed=2" width="300" height="200" alt="">
+<img id="far2" class="at" style="top:6000px" loading="lazy" src="/photo?w=300&h=200&seed=3" width="300" height="200" alt="">
+<img id="js1" class="at" style="top:7000px" data-src="/photo?w=300&h=200&seed=4" width="300" height="200" alt="">
+<img id="js2" class="at" style="top:8000px" data-src="/photo?w=300&h=200&seed=5" width="300" height="200" alt=""
+     src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+<img id="nosrc" class="at" style="top:5000px;background:#cbcbcb" width="300" height="200" alt="">
+<img id="spacer" class="at" style="top:300px;left:400px" width="100" height="40" alt=""
+     src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==">
+<script>
+const io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) {
+  const i = e.target; i.src = i.dataset.src; io.unobserve(i); } });
+for (const i of document.querySelectorAll('img[data-src]')) io.observe(i);
+// an image still loading at the capture: added after the load event, answered after 15 s
+addEventListener('load', () => { const i = new Image(120, 90); i.id = 'slow'; i.className = 'at'; i.alt = '';
+  i.style.top = '400px'; i.src = '/slow?s=15&to=grad.png'; document.body.append(i); });
+</script>
+</body></html>

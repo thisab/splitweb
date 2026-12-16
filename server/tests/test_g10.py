@@ -1,0 +1,271 @@
+"""G10 remediation (D-191): the capture defects found in human acceptance (D8-VALIDATION §11.15), on
+local pages rendered by Chromium (needs the sandbox; no ulimit -v):
+- C1, lazy images: native and script-driven lazy loading acquired within bounds; an image still
+  loading, or without a source, sent as an UNAVAILABLE placeholder, never as a crop of what is
+  behind it; a feed that grows as it is scrolled is not followed; the page's scroll restored;
+- C2, viewport capture: the same pixels as the former capture beyond the viewport; fixed and
+  sticky elements not baked into crops further down; images taller than the viewport stitched;
+  the capture stopped by the request's deadline or by a slow call, with placeholders and a
+  document still produced; a tall page within bounds;
+- C3, page-controlled element properties: elements whose `style` a page redefines do not stop
+  the capture, and get their font mapping through the browser's own accessors;
+- X3: tests/compare.py's emulated session builds a document again.
+Run from server/: ../.venv/bin/python -m unittest tests.test_g10
+"""
+import io
+import os
+import sys
+import time
+import unittest
+from types import SimpleNamespace
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+
+
+def photo_key(w, h, seed):
+    from PIL import Image
+    import pagesrv
+    from swcore.imgsrc import pixel_key
+    return pixel_key(Image.open(io.BytesIO(pagesrv.photo_png(w, h, seed))).convert("RGB"))
+
+
+class G10Test(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from browsing.chromium import Browser
+        from browsing.fonts import Fonts
+        from browsing.netguard import Policy
+        import pagesrv
+        cls.srv = pagesrv.start()
+        cls.port = cls.srv.server_address[1]
+        cls.fonts = Fonts()
+        cls.browser = Browser(Policy([("127.0.0.1", cls.port)]), 640, 480)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.srv.shutdown()
+
+    def load(self, name):
+        """As the worker loads a page: a fresh tab, the load event, then network idle (bounded)."""
+        from browsing.worker import SETTLE_MAX_MS
+        from playwright.sync_api import TimeoutError as PT
+        b = self.browser
+        b.fresh_page()
+        b.page.goto(f"http://127.0.0.1:{self.port}/{name}", wait_until="load", timeout=30000)
+        try:
+            b.page.wait_for_load_state("networkidle", timeout=SETTLE_MAX_MS)
+        except PT:
+            pass
+        return b.page
+
+    def convert(self, cap, method="viewport", deadline=None, fmt=4):
+        from browsing.convert import Converter
+        from render import CLIENT_FACES
+        from swcore import imgenc as E
+        b = self.browser
+        conv = Converter(self.fonts, CLIENT_FACES, E.Policy(fmt, deflate=True, jpeg=True))
+        conv.prepare(cap, page=b.page, cdp=b.cdp, deadline=deadline, method=method)
+        return conv.to_page(cap, cap["url"])
+
+    def box(self, sel):
+        r = self.browser.page.evaluate(
+            "(s) => { const r = document.querySelector(s).getBoundingClientRect();"
+            " return [r.left + scrollX, r.top + scrollY, r.width, r.height]; }", sel)
+        x0, y0 = round(r[0]), round(r[1])
+        return tuple(v * 64 for v in (x0, y0, round(r[0] + r[2]) - x0, round(r[1] + r[3]) - y0))
+
+    def image_at(self, page, sel):
+        """The image drawn at the box of the element sel (its ImageIn)."""
+        from swcore.session import P
+        want = self.box(sel)
+        for o in page.objects:
+            if o["op"] == P.DRAW_IMAGE and o["dest"] == want:
+                return page.images[o["image_id"]]
+        self.fail(f"no DRAW_IMAGE at the box of {sel} {want}")
+
+    def scroll(self):
+        return self.browser.page.evaluate("() => [scrollX, scrollY]")
+
+    # ------------------------------------------------------------------ C1
+
+    def test_lazy_images_acquired(self):
+        from browsing.convert import ACQUIRE_MAX_S, capture
+        from swcore import imgplan as G
+        page = self.load("lazy.html")
+        before = page.evaluate("() => [...document.images].filter(i => i.complete && i.naturalWidth > 2).length")
+        t0 = time.monotonic()
+        cap, _ = capture(page, self.browser.cdp)
+        took = time.monotonic() - t0
+        lz = cap["lazy"]
+        self.assertLessEqual(lz["ms"], ACQUIRE_MAX_S * 1000 + 500, lz)
+        self.assertLess(took, ACQUIRE_MAX_S + 10)
+        self.assertGreaterEqual(lz["eager"], 3, lz)
+        self.assertIsNotNone(lz["pass"], lz)               # the script-driven images needed it
+        self.assertEqual(self.scroll(), [0, 0])            # restored
+        doc, st = self.convert(cap)
+        for sel, seed in (("#near", 1), ("#far1", 2), ("#far2", 3), ("#js1", 4), ("#js2", 5)):
+            im = self.image_at(doc, sel)
+            self.assertEqual(im.key, photo_key(300, 200, seed), sel)     # the photograph itself
+        for sel in ("#nosrc", "#slow"):                    # no source; still loading
+            im = self.image_at(doc, sel)
+            self.assertIsNone(im.candidate, sel)
+            self.assertEqual(im.reason, G.UNAVAILABLE, sel)
+        self.assertIsNotNone(self.image_at(doc, "#spacer").candidate)   # a loaded 1x1 spacer stays a crop
+        self.assertEqual(st.get("unloaded"), 2, st)
+        self.assertLess(before, 5)                         # the page really was lazy before
+
+    def test_acquisition_within_the_time_given(self):
+        """No time left: nothing is waited for, and an image that is not there is a placeholder,
+        never an empty crop."""
+        from browsing.convert import capture
+        from swcore import imgplan as G
+        page = self.load("lazy.html")
+        cap, _ = capture(page, self.browser.cdp, acquire_s=0.0)
+        self.assertLess(cap["lazy"]["ms"], 1000, cap["lazy"])
+        self.assertIsNone(cap["lazy"]["pass"])
+        doc, st = self.convert(cap)
+        im = self.image_at(doc, "#js1")                    # its script never ran: not in view
+        self.assertEqual((im.candidate, im.reason), (None, G.UNAVAILABLE))
+        for sel, seed in (("#far1", 2), ("#far2", 3)):     # either the photograph or a placeholder
+            im = self.image_at(doc, sel)
+            self.assertTrue(im.key == photo_key(300, 200, seed) or im.reason == G.UNAVAILABLE, sel)
+
+    def test_endless_feed_not_followed(self):
+        from browsing.convert import SCROLL_STEPS_MAX, capture
+        page = self.load("feed.html")
+        self.assertEqual(page.evaluate("feedBatches()"), 1)
+        cap, _ = capture(page, self.browser.cdp)
+        ps = cap["lazy"]["pass"]
+        self.assertIsNotNone(ps)
+        vh = page.viewport_size["height"]
+        self.assertLessEqual(ps["steps"], min(SCROLL_STEPS_MAX, -(-ps["h0"] // vh)))
+        self.assertLessEqual(page.evaluate("feedBatches()"), 2)    # at most the batch at its end
+        self.assertEqual(self.scroll(), [0, 0])
+
+    def test_scroll_position_restored(self):
+        """A page shown scrolled (a fragment) is captured and left where it was."""
+        from browsing.convert import capture
+        page = self.load("lazy.html")
+        page.evaluate("() => window.scrollTo(0, 2500)")
+        cap, _ = capture(page, self.browser.cdp)
+        self.assertEqual(self.scroll(), [0, 2500])
+        self.convert(cap)
+        self.assertEqual(self.scroll(), [0, 2500])
+
+    # ------------------------------------------------------------------ C2
+
+    def test_viewport_capture_matches_former_method(self):
+        """The same crops, pixel for pixel, as the capture beyond the viewport, on pages without
+        fixed or sticky elements: the fidelity fixture and a generated gallery (several viewport
+        heights, many images)."""
+        from browsing.convert import capture
+        for name in ("fidelity.html", "gallery?set=1"):
+            page = self.load(name)
+            cap, _ = capture(page, self.browser.cdp)
+            old, st_old = self.convert(cap, method="cdp")
+            new, st_new = self.convert(cap, method="viewport")
+            keys = lambda d: sorted(k for k, im in d.images.items() if im.candidate is not None)
+            self.assertTrue(keys(old), name)
+            self.assertEqual(keys(new), keys(old), name)
+            self.assertGreater(st_new["tiles"], 0, name)
+            self.assertEqual(st_new["fallback_tiles"], 0, name)
+            self.assertEqual(self.scroll(), [0, 0], name)
+
+    def test_fixed_and_sticky_not_in_crops(self):
+        page = self.load("overlays.html")
+        from browsing.convert import capture
+        cap, _ = capture(page, self.browser.cdp)
+        doc, st = self.convert(cap)
+        self.assertGreaterEqual(st["overlays"], 2, st)
+        self.assertEqual(self.image_at(doc, "#logo").key, photo_key(40, 40, 30))    # inside the fixed header
+        for sel, w, h, seed in (("#a", 300, 200, 31), ("#b", 300, 200, 32), ("#c", 300, 700, 33),
+                                ("#d", 600, 200, 34)):
+            self.assertEqual(self.image_at(doc, sel).key, photo_key(w, h, seed), sel)
+        self.assertEqual(self.scroll(), [0, 0])
+        self.assertEqual(page.evaluate("() => [getComputedStyle(bar).opacity, bar.style.getPropertyValue('opacity')]"),
+                         ["1", ""])                        # restored, no inline opacity left
+
+    def test_capture_stopped_by_deadline_and_slow_call(self):
+        from browsing import bitmaps
+        from browsing.convert import capture
+        from swcore import imgplan as G
+        page = self.load("overlays.html")
+        cap, _ = capture(page, self.browser.cdp)
+        doc, st = self.convert(cap, deadline=time.monotonic())          # no time left
+        self.assertEqual(st["capture_stopped"], "deadline")
+        ims = [im for im in doc.images.values()]
+        self.assertTrue(ims and all(im.candidate is None and im.reason == G.UNAVAILABLE for im in ims))
+        self.assertTrue(doc.objects)                                    # the document is still made
+        saved = bitmaps.SLOW_CAPTURE_S
+        bitmaps.SLOW_CAPTURE_S = 0.0                                    # every call "slow"
+        try:
+            doc, st = self.convert(cap)
+        finally:
+            bitmaps.SLOW_CAPTURE_S = saved
+        self.assertEqual(st["capture_stopped"], "slow")
+        made = [im for im in doc.images.values() if im.candidate is not None]
+        refused = [im for im in doc.images.values() if im.candidate is None]
+        self.assertTrue(made and refused)
+        self.assertTrue(all(im.reason == G.UNAVAILABLE for im in refused))
+        self.assertEqual(self.scroll(), [0, 0])
+
+    def test_tall_page(self):
+        from browsing.convert import capture
+        page = self.load("tall.html")
+        t0 = time.monotonic()
+        cap, _ = capture(page, self.browser.cdp)
+        doc, st = self.convert(cap)
+        took = time.monotonic() - t0
+        self.assertGreater(doc.h // 64, 40000)
+        for k in range(0, 4000, 250):
+            self.assertIn(photo_key(160, 100, 100 + k), doc.images)
+        self.assertLess(took, 30.0, st)
+        self.assertIsNone(st["capture_stopped"])
+
+    # ------------------------------------------------------------------ C3
+
+    def test_page_controlled_style(self):
+        from browsing.convert import capture
+        from swcore.session import P
+        page = self.load("hostile.html")
+        cap, _ = capture(page, self.browser.cdp)
+        self.assertEqual(cap["mapped"].get("style_failed"), 0, cap["mapped"])
+        fams = page.evaluate("() => ['#s1', '#s2', '#s3', '#s4'].map(s => getComputedStyle(document.querySelector(s)).fontFamily)")
+        self.assertTrue(all("Liberation Serif" in f for f in fams), fams)
+        doc, st = self.convert(cap)
+        texts = b" ".join(o["text"] for o in doc.objects if o["op"] == P.TEXT)
+        self.assertIn(b"Symbol", texts)
+        self.assertIn(photo_key(120, 80, 40), doc.images)
+
+    def test_body_overflow_belongs_to_the_viewport(self):
+        # found by the A1 host recheck: once the capture no longer failed (A1-05), YouTube's
+        # page converted to nothing, its zero-height body taken as a clipping box
+        from browsing.convert import capture
+        from swcore.session import P
+        page = self.load("viewport-overflow.html")
+        cap, _ = capture(page, self.browser.cdp)
+        doc, st = self.convert(cap)
+        clip = {o["text"].split()[0]: o["clip"] for o in doc.objects if o["op"] == P.TEXT}
+        self.assertIsNone(clip.get(b"Text", "missing"))     # the body clips nothing
+        self.assertIsNotNone(clip.get(b"Clipped"))          # other boxes still clip
+        self.assertIn(photo_key(120, 80, 41), doc.images)
+
+    # ------------------------------------------------------------------ X3
+
+    def test_compare_tool_session(self):
+        from browsing.convert import capture
+        import compare
+        page = self.load("fidelity.html")
+        cap, _ = capture(page, self.browser.cdp)
+        doc, _ = self.convert(cap, fmt=2)
+        a = SimpleNamespace(format=2, image_budget=3 << 20, decode_reserve=1 << 20, width=640, height=480)
+        r = compare.protocol_bytes(doc, a)
+        self.assertGreater(r["bytes"], 0)
+        self.assertGreater(r["image_bytes"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

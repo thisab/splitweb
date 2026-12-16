@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>viewport overflow</title>
+<style>
+  /* As on YouTube: the body has no height and its own overflow; the page lives in a
+     block child. The body's overflow belongs to the viewport (CSS Overflow 3, 3.3), so
+     the body does not clip, and Chromium shows everything. */
+  html { overflow: visible; }
+  body { margin: 0; height: 0; overflow-x: auto; overflow-y: scroll; }
+  #app { display: block; height: 600px; font: 16px Arial, sans-serif; }
+  #inner { height: 40px; overflow: hidden; }
+</style></head>
+<body>
+<div id="app">
+  <p>Text inside the application element.</p>
+  <img src="/photo?w=120&h=80&seed=41" width="120" height="80" alt="">
+  <div id="inner"><p>Inside a clipping box.</p><p style="margin-top: 200px">Clipped below its box.</p></div>
+</div>
+</body></html>

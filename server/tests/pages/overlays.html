@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Fixed and sticky overlays</title>
+<style>body{margin:0;font:16px sans-serif} img{display:block;margin:0 0 0 20px}
+#bar{position:fixed;top:0;left:0;right:0;height:60px;background:#f00;color:#fff;z-index:5}
+#stick{position:sticky;top:60px;height:40px;background:#00f;color:#fff;z-index:4}
+.gap{height:1500px}</style></head>
+<body>
+<div id="bar">A fixed header <img id="logo" src="/photo?w=40&h=40&seed=30" width="40" height="40" alt="" style="display:inline;margin:0"></div>
+<div style="height:80px"></div>
+<div id="stick">A sticky bar</div>
+<img id="a" src="/photo?w=300&h=200&seed=31" width="300" height="200" alt="">
+<div class="gap"></div>
+<img id="b" src="/photo?w=300&h=200&seed=32" width="300" height="200" alt="">
+<div class="gap"></div>
+<img id="c" src="/photo?w=300&h=700&seed=33" width="300" height="700" alt="">
+<div class="gap"></div>
+<img id="d" src="/photo?w=600&h=200&seed=34" width="600" height="200" alt="">
+<div class="gap"></div>
+</body></html>

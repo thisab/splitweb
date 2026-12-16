@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Page-controlled element properties</title>
+<style>body{font:16px Georgia, serif}</style></head>
+<body>
+<p>Elements whose own properties a page has redefined (D-191 C3).</p>
+<sym-style id="s1">A custom element whose style getter returns a Symbol.</sym-style>
+<null-style id="s2">A custom element whose style getter returns null.</null-style>
+<p id="s3">An element with its own style property set to undefined.</p>
+<form id="f"><input name="style" value="named style"> <span id="s4">Text in a form with a control named style.</span></form>
+<img src="/photo?w=120&h=80&seed=40" width="120" height="80" alt="">
+<script>
+customElements.define('sym-style', class extends HTMLElement { get style() { return Symbol('style'); } });
+customElements.define('null-style', class extends HTMLElement { get style() { return null; } });
+Object.defineProperty(document.getElementById('s3'), 'style', {value: undefined});
+</script>
+</body></html>

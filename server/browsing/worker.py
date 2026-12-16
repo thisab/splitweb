@@ -283,7 +283,10 @@ class Worker(threading.Thread):
         while True:
             t1 = time.monotonic()
             with self.stage(job, "capture"):
-                cap, tm = capture(b.page, b.cdp, natural=getattr(self.a, "log_images", False))
+                from .convert import ACQUIRE_MAX_S, CAPTURE_RESERVE_S
+                left = self.cur["deadline"] - time.monotonic() if self.cur else ACQUIRE_MAX_S + CAPTURE_RESERVE_S
+                cap, tm = capture(b.page, b.cdp, natural=getattr(self.a, "log_images", False),
+                                  acquire_s=max(0.0, min(ACQUIRE_MAX_S, left - CAPTURE_RESERVE_S)))
             t2 = time.monotonic()
             with self.stage(job, "convert"):
                 fonts, face_info, policy, limits, *rest = self.convert_args
@@ -291,7 +294,7 @@ class Worker(threading.Thread):
                     from swcore.imgsrc import CandidateStore
                     self.store = CandidateStore(policy, limits)
                 conv = Converter(fonts, face_info, policy, limits, self.store, rest[0] if rest else None)
-                conv.prepare(cap, page=b.page, cdp=b.cdp)
+                conv.prepare(cap, page=b.page, cdp=b.cdp, deadline=self.cur["deadline"] if self.cur else None)
                 page, st = conv.to_page(cap, cap["url"])
                 self.store.page_done()
             t3 = time.monotonic()
@@ -327,10 +330,12 @@ class Worker(threading.Thread):
                  f"{st['chars']} chars, {st['replaced_chars']} replaced, "
                  f"{st['fallback_glyphs']} fallback glyphs, {st['icon_runs']} icon-font runs omitted, "
                  f"{st['clipped_out']} clipped out, {st['frames_skipped']} frames not shown, "
+                 f"lazy images {lazy_note(cap)}; "
                  f"{st['bitmaps']} bitmaps {st['bitmap_kinds']} ({st['bitmap_reused']} reused, "
                  f"not captured {st['not_captured'] or 0}, {st['capture_failed']} capture failures, "
                  f"{st['bitmap_bytes']} bytes stored; "
-                 f"{st.get('captures', 0)} captures of {st.get('captured_px', 0)} px in {st.get('capture_ms', 0)} ms; "
+                 f"{st.get('captures', 0)} captures of {st.get('captured_px', 0)} px in {st.get('capture_ms', 0)} ms"
+                 f"{tiles_note(st)}; "
                  f"store {len(self.store.entries)} images, {self.store.stored_bytes()} bytes, "
                  f"{self.store.stats['encoded']} encoded in {self.store.stats['encode_ms']:.0f} ms), "
                  f"{st['links']} links in {st['regions']} regions ({st['regions_covered']} covered), "
@@ -393,6 +398,30 @@ class Worker(threading.Thread):
 
 
 NEAR_EMPTY_CHARS = 64      # an HTTP 200 page with fewer characters and no images ...
+
+
+def tiles_note(st):
+    """The viewport capture of a document, for the log (D-191 C2)."""
+    if "tiles" not in st:
+        return ""
+    out = f" ({st['tiles']} tiles, {st['fallback_tiles']} beyond the viewport, {st['overlays']} fixed or sticky"
+    if st.get("capture_stopped"):
+        out += f", capture stopped: {st['capture_stopped']}"
+    return out + ")"
+
+
+def lazy_note(cap):
+    """The lazy-image acquisition of a capture, for the log (D-191 C1)."""
+    lz = cap.get("lazy")
+    if not lz:
+        return "not acquired"
+    ps = lz.get("pass")
+    out = f"{lz.get('eager', 0)} made eager, " + (
+        f"scroll pass {ps['steps']} steps {ps['ms']} ms height {ps['h0']}->{ps['h1']}, " if ps else "no scroll pass, ")
+    out += f"{cap.get('unloaded', 0)} unloaded at capture, {lz.get('ms', 0)} ms"
+    if lz.get("error"):
+        out += f" (stopped: {lz['error']})"
+    return out
 
 
 def main_document(r):

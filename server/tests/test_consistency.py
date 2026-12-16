@@ -1,6 +1,6 @@
 """Capture consistency (P3, D-118): a page whose layout moves while its bitmaps are
-captured (here: the band screenshot resizes the viewport, and the page inserts a block
-on its first resize) is captured once more; the second capture is stable and shown.
+captured (here: the viewport capture scrolls to the image, and the page inserts a block
+above it on its first scroll or resize) is captured once more; the second capture is stable and shown.
 Through server/browse.py and the reference checker (0 problems). Local pages only
 (tests/pagesrv.py); needs the Chromium sandbox (no ulimit -v). Run from server/."""
 import os
