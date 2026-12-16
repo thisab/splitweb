@@ -8054,3 +8054,21 @@ server's own timing made an interaction impossible. A 0.5 client that never send
 unaffected; a newer client sending it to an older server gets REFUSED. The version stays 0.5: no message, field or value
 changes its meaning (SUBMIT still means Enter after the text); the server accepts one more combination and checks a
 click once more after the scroll. Splitweb has no installed base, and the 0.5-A package was not released.
+
+## D-201 · 2026-12-16 · D-200 accepted; 0.5 kept as a pre-release correction; targeted physical job; remaining findings
+
+**Decision.** The operator accepts the multi-line Enter semantics and the click-safety corrections of D-200, and
+the second capture of the refresh that precedes a STALE result. Protocol 0.5 is kept: D-200 is recorded as a
+pre-release correction, and no backward compatibility with the 0.5-A package is required. One targeted job on the
+Pentium MMX 233 (64 MiB, 1024x768, 16 bpp, local test pages only) validates the candidate with SHA-256 prefix
+`e37d6cdc45d34874`: multi-line submission, the line-break restrictions, the dialog's behaviour and the click-safety
+cases. Before G10 resumes, three findings are investigated with minimal general corrections proposed: interactive
+regions of fixed and sticky elements against what the browser can click; images missing after Back, separated by
+cause (late loading, movement during the capture, budget, unavailable resources) within the existing limits; and
+DuckDuckGo's 32x32 button, with the site's own 418 page treated as the site's. The G10 package is not rebuilt yet.
+
+**Alternatives.** Incrementing the minor version for D-200: not chosen; Splitweb has no installed base and 0.5-A was
+not released.
+
+**Rationale.** The corrections are validated on the target before the remaining findings change the capture again.
+

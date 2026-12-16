@@ -14,8 +14,9 @@ goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward; D-114 
 0.x series; D-124 to D-129 for 0.4; D-191 to D-194 for 0.5, amended by D-200).
 
 **Status: experimental, version 0.5** (D-114 to D-116, D-124 to D-129; 0.4 frozen 2026-12-09; 0.5, page
-interaction, D-191 to D-194, frozen 2026-12-16; server processing amended by D-200, wire format
-unchanged). Splitweb has no installed base: every
+interaction, D-191 to D-194, frozen 2026-12-16; amended before any release by D-200, a pre-release
+correction of the server's processing that keeps the wire format and the version, with no backward
+compatibility required). Splitweb has no installed base: every
 client and server is built from this repository. While the major version is 0:
 - this document describes one version, the current one;
 - any change may break compatibility, and every change to the wire format or to the
