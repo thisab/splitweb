@@ -33,9 +33,11 @@ const char *ui_indicator(int net_plaintext);
 /* What the indicator shows (UI_IND_MAX bytes, terminator included): the
    connection's indicator, then "unsupported display" while DISP_FLAGS (from
    ui_display_class) is set, so that navigation messages never hide that the
-   display mode is unsupported (D-174); "" when neither applies. */
-#define UI_IND_MAX 64
-void ui_indicator_text(char *out, unsigned cap, int net_plaintext, int disp_flags);
+   display mode is unsupported (D-174), then "page shortened" while DOC_SHORT is
+   set: the document shown was shortened by the server to fit this client
+   (TRUNCATED) or is incomplete here (D-191 C4); "" when none applies. */
+#define UI_IND_MAX 80
+void ui_indicator_text(char *out, unsigned cap, int net_plaintext, int disp_flags, int doc_short);
 
 /* The names of the features set in BITS, a feature mask as the library keeps
    it (SW_FEATURE_BIT: bit N - 1 = feature N), separated by ", ", or "none";

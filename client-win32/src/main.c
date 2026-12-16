@@ -22,6 +22,7 @@
 #include "sw_win.h"
 #include "pal.h"
 #include "uitext.h"
+#include "addrsel.h"
 
 sww_app G;
 
@@ -125,9 +126,12 @@ void sww_title(void)
 void sww_indicator(void)
 {
     char s[UI_IND_MAX], now[UI_IND_MAX];
+    const sw_doc *d;
     if (!G.conn)
         return;
-    ui_indicator_text(s, sizeof(s), G.net && !G.net_refused, G.disp_flags);
+    d = G.s ? sw_session_document(G.s) : 0;
+    ui_indicator_text(s, sizeof(s), G.net && !G.net_refused, G.disp_flags,
+                      d && (d->incomplete || (d->flags & 2)));      /* TRUNCATED or incomplete (D-191 C4) */
     GetWindowTextA(G.conn, now, sizeof(now));
     if (lstrcmpA(now, s)) {
         SetWindowTextA(G.conn, s);
@@ -373,8 +377,31 @@ static void go(void)
 
 /* --------------------------------------------------------------- window */
 
+static addrsel addr_sel;    /* when the address bar selects all its text (addrsel.h, D-191 C4) */
+
 static LRESULT CALLBACK addr_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+    LRESULT r;
+    DWORD a = 0, b = 0;
+    switch (m) {
+    case WM_LBUTTONDOWN:
+        addrsel_down(&addr_sel, GetFocus() == h);
+        break;
+    case WM_SETFOCUS:
+        r = CallWindowProcA(G.addr_proc, h, m, w, l);
+        if (addrsel_setfocus(&addr_sel) == ADDRSEL_ALL)
+            SendMessageA(h, EM_SETSEL, 0, -1);
+        return r;
+    case WM_LBUTTONUP:
+        r = CallWindowProcA(G.addr_proc, h, m, w, l);
+        SendMessageA(h, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+        if (addrsel_up(&addr_sel, a == b) == ADDRSEL_ALL)
+            SendMessageA(h, EM_SETSEL, 0, -1);
+        return r;
+    case WM_KILLFOCUS:
+        addrsel_killfocus(&addr_sel);
+        break;
+    }
     if (m == WM_KEYDOWN && w == VK_RETURN) {
         go();
         return 0;

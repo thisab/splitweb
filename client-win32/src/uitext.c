@@ -58,7 +58,7 @@ const char *ui_indicator(int net_plaintext)
     return net_plaintext ? "Unencrypted connection" : "";
 }
 
-void ui_indicator_text(char *out, unsigned cap, int net_plaintext, int disp_flags)
+void ui_indicator_text(char *out, unsigned cap, int net_plaintext, int disp_flags, int doc_short)
 {
     unsigned at;
     if (!cap)
@@ -66,7 +66,9 @@ void ui_indicator_text(char *out, unsigned cap, int net_plaintext, int disp_flag
     out[0] = 0;
     at = put(out, 0, cap, ui_indicator(net_plaintext));
     if (disp_flags)
-        put(out, at, cap, at ? ", unsupported display" : "Unsupported display");
+        at = put(out, at, cap, at ? ", unsupported display" : "Unsupported display");
+    if (doc_short)
+        put(out, at, cap, at ? ", page shortened" : "Page shortened");
 }
 
 /* by feature number (PROTOCOL.md 5.4; 6 is reserved) */

@@ -151,22 +151,31 @@ int main(void)
         /* the permanent indicator (D-174): the connection's, then the display's */
         {
             char ind[UI_IND_MAX], t2[12];
-            ui_indicator_text(ind, sizeof(ind), 0, 0);
+            ui_indicator_text(ind, sizeof(ind), 0, 0, 0);
             check(!strcmp(ind, ""), "indicator: neither");
-            ui_indicator_text(ind, sizeof(ind), 1, 0);
+            ui_indicator_text(ind, sizeof(ind), 1, 0, 0);
             check(!strcmp(ind, "Unencrypted connection"), "indicator: connection only, as before");
-            ui_indicator_text(ind, sizeof(ind), 0, UI_DISP_FEW_COLOURS);
+            ui_indicator_text(ind, sizeof(ind), 0, UI_DISP_FEW_COLOURS, 0);
             check(!strcmp(ind, "Unsupported display"), "indicator: display only");
-            ui_indicator_text(ind, sizeof(ind), 0, UI_DISP_SMALL);
+            ui_indicator_text(ind, sizeof(ind), 0, UI_DISP_SMALL, 0);
             check(!strcmp(ind, "Unsupported display"), "indicator: small screen");
-            ui_indicator_text(ind, sizeof(ind), 1, UI_DISP_FEW_COLOURS | UI_DISP_SMALL);
+            ui_indicator_text(ind, sizeof(ind), 1, UI_DISP_FEW_COLOURS | UI_DISP_SMALL, 0);
             check(!strcmp(ind, "Unencrypted connection, unsupported display"), "indicator: both");
+            /* a shortened document (D-191 C4), alone and after the others */
+            ui_indicator_text(ind, sizeof(ind), 0, 0, 1);
+            check(!strcmp(ind, "Page shortened"), "indicator: shortened page only");
+            ui_indicator_text(ind, sizeof(ind), 1, 0, 1);
+            check(!strcmp(ind, "Unencrypted connection, page shortened"), "indicator: connection and shortened page");
+            ui_indicator_text(ind, sizeof(ind), 0, UI_DISP_SMALL, 1);
+            check(!strcmp(ind, "Unsupported display, page shortened"), "indicator: display and shortened page");
+            ui_indicator_text(ind, sizeof(ind), 1, UI_DISP_FEW_COLOURS | UI_DISP_SMALL, 1);
+            check(!strcmp(ind, "Unencrypted connection, unsupported display, page shortened"), "indicator: all three");
             check(strlen(ind) < UI_IND_MAX - 1, "indicator: the longest fits");
             memset(t2, 'x', sizeof(t2));
-            ui_indicator_text(t2, 8, 1, 1);
+            ui_indicator_text(t2, 8, 1, 1, 1);
             check(strlen(t2) == 7 && t2[8] == 'x', "indicator: truncated and terminated");
             t2[0] = 'y';
-            ui_indicator_text(t2, 0, 1, 1);
+            ui_indicator_text(t2, 0, 1, 1, 1);
             check(t2[0] == 'y', "indicator: a zero-byte buffer is not written");
         }
         /* a driver that reports nothing: 0 bits and 0x0 count as outside the scope */

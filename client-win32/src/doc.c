@@ -710,6 +710,9 @@ static void message(void)
             doc_url(u);
             sww_status("Done: %s%s", u, d && d->incomplete ? " (incomplete: over this client's limits)"
                        : d && (d->flags & 2) ? " (shortened by the server to fit this client)" : "");
+            if (d && (d->incomplete || (d->flags & 2)))
+                log_line("network: document %lu shown shortened (%s)", G.docs,
+                         d->incomplete ? "incomplete here" : "TRUNCATED by the server");
             log_line("network: document %lu, revision %lu, %s, %lu records", G.docs,
                      (unsigned long)m->u.end.revision, u, d ? (unsigned long)d->records : 0UL);
             G.net_events++;
@@ -720,6 +723,7 @@ static void message(void)
             sww_status("Done: local fixture, document %lu%s.", G.docs,
                        G.step ? " (F8: next document of the stream, if any)" : "");
         }
+        sww_indicator();            /* "page shortened" follows the document shown (D-191 C4) */
         break;
     case SW_OP_ERROR: {
         char t[201];
