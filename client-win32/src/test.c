@@ -2689,6 +2689,37 @@ static const sw_rec *nth_region(const char *k, int n)
     return 0;
 }
 
+/* scrolltime: the area the next paint must redraw (the window's update region), in rows of the
+   view's width, rounded; a region too complex for the buffer is counted by its bounding box */
+static unsigned long upd_boxed;     /* steps counted by the bounding box */
+
+static unsigned long update_rows(void)
+{
+    static DWORD buf[1024];         /* RGNDATA: a 32-byte header and up to 254 rectangles */
+    RGNDATA *rd = (RGNDATA *)buf;
+    HRGN h = CreateRectRgn(0, 0, 0, 0);
+    unsigned long area = 0, k;
+    int kind;
+    if (!h)
+        return 0;
+    kind = GetUpdateRgn(G.view, h, FALSE);
+    if (kind == SIMPLEREGION || kind == COMPLEXREGION) {
+        if (GetRegionData(h, sizeof(buf), rd) && rd->rdh.iType == RDH_RECTANGLES
+            && rd->rdh.nCount <= (sizeof(buf) - sizeof(RGNDATAHEADER)) / sizeof(RECT)) {
+            const RECT *r = (const RECT *)rd->Buffer;
+            for (k = 0; k < rd->rdh.nCount; k++)
+                area += (unsigned long)(r[k].right - r[k].left) * (unsigned long)(r[k].bottom - r[k].top);
+        } else {
+            RECT b;
+            GetUpdateRect(G.view, &b, FALSE);
+            area = (unsigned long)(b.right - b.left) * (unsigned long)(b.bottom - b.top);
+            upd_boxed++;
+        }
+    }
+    DeleteObject(h);
+    return G.vw > 0 ? (area + (unsigned long)G.vw / 2) / (unsigned long)G.vw : 0;
+}
+
 /* clickr KIND N: the region's centre, in the scrolled layer or a fixed one */
 static void click_region(char *p)
 {
@@ -2964,18 +2995,42 @@ static void run(char *line)
                  n, clock_us(t) / (unsigned long)n, G.bands, G.drawn_records, G.culled_records,
                  G.text_pieces);
     } else if (!lstrcmpA(cmd, "scrolltime")) {
+        /* scrolltime N DY: N scrolls of DY rows, each painted at once. Per step: the elapsed
+           time of the scroll and its paint (the update region's measurement left out), and the
+           rows the paint redrew (the strip uncovered, what fixed layers need, or all of them
+           with scrollmode full) */
         long dy;
-        unsigned long c0 = G.scroll_copies, f0 = G.scroll_full_paints;
+        unsigned long c0 = G.scroll_copies, f0 = G.scroll_full_paints, b0 = upd_boxed, us, r,
+                      tot = 0, mn = 0, mx = 0, rows = 0, rmn = 0, rmx = 0;
         n = num(&p);
         dy = num(&p);
         if (n < 1)
             n = 1;
-        t = clock_now();
-        for (i = 0; i < n; i++)
-            view_scroll_to(G.sy + dy, 1);
-        log_line("scrolltime: %ld scrolls of %ld rows, %lu us each, sy now %ld; %lu copied, %lu repainted (%s)",
-                 n, dy, clock_us(t) / (unsigned long)n, (long)G.sy, G.scroll_copies - c0,
-                 G.scroll_full_paints - f0, G.scroll_full ? "full repaint" : "copy");
+        for (i = 0; i < n; i++) {
+            t = clock_now();
+            view_scroll_to(G.sy + dy, 0);
+            us = clock_us(t);
+            r = update_rows();
+            t = clock_now();
+            UpdateWindow(G.view);
+            us += clock_us(t);
+            tot += us;
+            rows += r;
+            if (!i || us < mn)
+                mn = us;
+            if (us > mx)
+                mx = us;
+            if (!i || r < rmn)
+                rmn = r;
+            if (r > rmx)
+                rmx = r;
+        }
+        log_line("scrolltime: %ld scrolls of %ld rows, %lu us each (min %lu, max %lu), sy now %ld; %lu copied, "
+                 "%lu repainted (%s); rows redrawn per step %lu (min %lu, max %lu) of %d%s",
+                 n, dy, tot / (unsigned long)n, mn, mx, (long)G.sy, G.scroll_copies - c0,
+                 G.scroll_full_paints - f0, G.scroll_full ? "full repaint" : "copy",
+                 (rows + (unsigned long)n / 2) / (unsigned long)n, rmn, rmx, G.vh,
+                 upd_boxed != b0 ? " (some by bounding box)" : "");
     } else if (!lstrcmpA(cmd, "entry")) {
         /* entry MODE [TEXT]: the next text entry is answered by the script.
          * MODE send, submit (TEXT, \xHH escapes, \n a line break: CR LF),
