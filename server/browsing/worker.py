@@ -534,6 +534,19 @@ def tiles_note(st):
     return out + ")"
 
 
+def unloaded_note(cap):
+    """How many images were unloaded at the capture, and why (F2 a): still loading, or without a
+    source; how many of them lie below the scroll pass's height; the page's height then."""
+    sp = cap.get("unloaded_split") or {}
+    out = f"{cap.get('unloaded', 0)} unloaded at capture"
+    if "height" not in sp:
+        return out
+    parts = [f"{sp.get('loading', 0)} loading", f"{sp.get('nosrc', 0)} without a source"]
+    if sp.get("below") is not None:
+        parts.append(f"{sp['below']} below the pass")
+    return out + f" ({', '.join(parts)}; height {sp['height']} at marking)"
+
+
 def lazy_note(cap):
     """The lazy-image acquisition of a capture, for the log (D-191 C1)."""
     lz = cap.get("lazy")
@@ -543,11 +556,11 @@ def lazy_note(cap):
     if lz.get("light"):
         out = (f"{lz.get('eager', 0)} made eager, {lz.get('waited', 0)} loading waited for "
                f"({', '.join('timed out' if m < 0 else f'{m} ms' for m in lz.get('wait_ms', ())) or 'no wait'}), no scroll pass, "
-               f"{cap.get('unloaded', 0)} unloaded at capture, {lz.get('ms', 0)} ms")
+               f"{unloaded_note(cap)}, {lz.get('ms', 0)} ms")
         return out + (f" (stopped: {lz['error']})" if lz.get("error") else "")
     out = f"{lz.get('eager', 0)} made eager, " + (
         f"scroll pass {ps['steps']} steps {ps['ms']} ms height {ps['h0']}->{ps['h1']}, " if ps else "no scroll pass, ")
-    out += f"{cap.get('unloaded', 0)} unloaded at capture, {lz.get('ms', 0)} ms"
+    out += f"{unloaded_note(cap)}, {lz.get('ms', 0)} ms"
     if lz.get("error"):
         out += f" (stopped: {lz['error']})"
     return out

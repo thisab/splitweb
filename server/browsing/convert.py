@@ -420,7 +420,8 @@ FINAL_WAIT_MS = 3000         # after the pass, at most
 CAPTURE_RESERVE_S = 20.0     # of the request's deadline, left for capture and conversion
 UNLOADED_ATTR = "data-sw-unloaded"
 
-LAZY_JS = r"""(op) => {
+LAZY_JS = r"""(arg) => {
+  const op = typeof arg === 'string' ? arg : arg[0], below = typeof arg === 'string' ? null : arg[1];
   const roots = [document];
   for (let i = 0; i < roots.length; i++)
     for (const el of roots[i].querySelectorAll('*'))
@@ -455,13 +456,20 @@ LAZY_JS = r"""(op) => {
     return n;
   }
   if (op === 'mark') {
-    let n = 0;
+    // the split is for the log (F2 a): still loading, or complete without any source; of
+    // these, how many lie below the scroll pass's height `below` (never reached by it)
+    let n = 0, loading = 0, nosrc = 0, deep = 0;
     for (const e of imgs) try {
       delAttr.call(e, 'data-sw-unloaded');
       const s = state(e);
-      if (s && s.strict) { setAttr.call(e, 'data-sw-unloaded', '1'); n++; }
+      if (s && s.strict) {
+        setAttr.call(e, 'data-sw-unloaded', '1'); n++;
+        if (s.loading) loading++; else nosrc++;
+        if (below !== null && rect.call(e).top + scrollY >= below) deep++;
+      }
     } catch (err) {}
-    return n;
+    return {n, loading, nosrc, below: below === null ? null : deep,
+            height: Math.round(document.documentElement.scrollHeight)};
   }
   return null;
 }"""
@@ -546,14 +554,20 @@ def acquire_images(world, budget_s=ACQUIRE_MAX_S, scroll=True):
     return res
 
 
-def mark_unloaded(world, op="mark"):
+def mark_unloaded(world, op="mark", below=None):
     """Marks every image still loading or without a source (UNLOADED_ATTR), just before the
-    snapshot reads the attributes; returns how many. op "unmark" removes the marks again,
-    right after the snapshot (the page is left as it was)."""
+    snapshot reads the attributes; returns {"n", "loading", "nosrc", "below", "height"}: how
+    many, split into still loading and complete without a source, how many of them lie below
+    `below` (the height the scroll pass reached; None without a pass) and the page's height
+    at marking (log only). op "unmark" removes the marks again, right after the snapshot (the
+    page is left as it was), and returns how many."""
     try:
-        return world.run(LAZY_JS, op) or 0
+        r = world.run(LAZY_JS, [op, below])
     except Exception:
-        return 0
+        r = None
+    if op != "mark":
+        return r or 0
+    return r if isinstance(r, dict) else {"n": 0}
 
 
 def over_white(c):
@@ -621,7 +635,8 @@ def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S, 
             nat = world.run(NATURAL_JS)
         except Exception:               # log only: never fail a capture for it
             nat = []
-    unloaded = mark_unloaded(world)
+    split = mark_unloaded(world, below=((lazy or {}).get("pass") or {}).get("h0"))
+    unloaded = split.get("n", 0)
     t0 = time.monotonic()
     try:
         snap = cdp.send("DOMSnapshot.captureSnapshot", {"computedStyles": STYLE_PROPS,
@@ -663,7 +678,8 @@ def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S, 
         t["screenshot_ms"] = int((time.monotonic() - t0) * 1000)
     return {"snapshot": snap, "screenshot": shot, "mapped": mapped, "colors": colors,
             "revealed": revealed, "title": page.title(), "url": page.url, "layout": layout,
-            "viewport": page.viewport_size, "natural": nat, "lazy": lazy, "unloaded": unloaded}, t
+            "viewport": page.viewport_size, "natural": nat, "lazy": lazy, "unloaded": unloaded,
+            "unloaded_split": split}, t
 
 
 ANCHOR_SCAN = 64     # nodes after a target without a box searched for one

@@ -115,6 +115,12 @@ class G10Test(unittest.TestCase):
             self.assertEqual(im.reason, G.UNAVAILABLE, sel)
         self.assertIsNotNone(self.image_at(doc, "#spacer").candidate)   # a loaded 1x1 spacer stays a crop
         self.assertEqual(st.get("unloaded"), 2, st)
+        sp = cap["unloaded_split"]                         # the split, for the log (F2 a)
+        self.assertEqual((sp["n"], sp["loading"], sp["nosrc"], sp["below"]), (2, 1, 1, 0), sp)
+        self.assertGreater(sp["height"], 0, sp)
+        from browsing.worker import lazy_note
+        self.assertIn("2 unloaded at capture (1 loading, 1 without a source, 0 below the pass; height ",
+                      lazy_note(cap))
         self.assertLess(before, 5)                         # the page really was lazy before
 
     def test_acquisition_within_the_time_given(self):
@@ -126,6 +132,7 @@ class G10Test(unittest.TestCase):
         cap, _ = capture(page, self.browser.cdp, acquire_s=0.0)
         self.assertLess(cap["lazy"]["ms"], 1000, cap["lazy"])
         self.assertIsNone(cap["lazy"]["pass"])
+        self.assertIsNone(cap["unloaded_split"]["below"])   # no pass: no height to compare with
         doc, st = self.convert(cap)
         im = self.image_at(doc, "#js1")                    # its script never ran: not in view
         self.assertEqual((im.candidate, im.reason), (None, G.UNAVAILABLE))
