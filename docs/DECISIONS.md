@@ -7673,3 +7673,76 @@ it crops is where the snapshot put it, and replaces what it cannot verify with a
 reuse bounds the server already has (the request deadline, one recapture), and isolated-world execution removes the
 page's ability to alter what the capture reads. The interaction corrections close the gaps the review found before
 any code is written, which is when a protocol change is cheapest.
+
+## D-193 · 2026-12-16 · R1 and isolated-world execution accepted on host evidence; protocol 0.5 draft revised before freezing
+
+**Decision.**
+1. **R1 and isolated-world execution are accepted on host evidence** (`docs/d/D8-VALIDATION.md` §11.17, §11.18).
+   - Physical validation stays pending until D9 is complete.
+   - The documented capture-consistency limitations and the remaining placeholders are kept as recorded:
+     - bitmaps still moving after the recapture are sent as placeholders;
+     - boxes the page can no longer be scrolled to are placeholders;
+     - images still unloaded at capture are placeholders;
+     - the relocation pass costs time on long pages.
+   - No further capture optimization or real-site campaigns are made now.
+2. **The protocol 0.5 draft is revised before it is frozen** (`docs/d/D9-PROTOCOL-0.5.md`, "Review before
+   freezing"):
+   - **Pending interactions.**
+     - The BUSY outcome is removed.
+     - A second `CLICK` or `INPUT_TEXT` before the previous result is a protocol violation, which the server can
+       detect.
+     - An interaction waits behind a load, then finds the newer document.
+     - The server holds at most one interaction and no queued results.
+   - **Sequence and completion.**
+     - `seq` strictly increases within a session.
+     - The result carries the latest completed revision, which a decoder checks.
+     - REFRESHED and NAVIGATED require their document (or, for a fragment, `SCROLL_TO` FRAGMENT) since the previous
+       result.
+     - Exactly-once is defined per session, including disconnects.
+   - **Races.**
+     - Superseding applies at any step before an interaction's document begins. A begun document completes and
+       reports normally.
+     - A page that navigated by itself yields a document of the new page, and STALE.
+     - A disconnect abandons the interaction, and clients never resend on their own.
+     - The live target must be rendered as well as hit.
+   - **Text entry.**
+     - `BEGIN_DOCUMENT` gains flag bit 2 SAME_PAGE, so the client can tell a refresh from another page load.
+     - The open entry is invalidated by another page load, by its field's disappearance or change to a password
+       field, or by a disconnect.
+     - The entry keeps its own copy of the value.
+   - **Encoding and confidentiality.**
+     - Region values and `INPUT_TEXT` follow §3.1 for the session charset (`utf-8` well-formedness, no C1 controls, no
+       undefined bytes), with CR LF as the only control exception.
+     - TRUNCATED means a prefix cut at a character boundary, possibly empty.
+     - Values total at most 16,384 bytes per document, a decoder-checked limit.
+     - Password values are excluded from every message.
+     - The plaintext notice appears at every opening.
+   - **Features and memory.**
+     - INTERACTION requires SCROLL_POSITION (8), since refreshes use `SCROLL_TO` RESTORE.
+     - SAME_PAGE and RESTORE are violations without INTERACTION.
+     - The client's interaction state is a fixed amount outside `document_budget`, absent without the feature.
+   - **Vectors.**
+     - Draft vectors 02, 03, 05 to 10 and 12 are revised; vectors 13 to 15 are added.
+     - `EXPECTED.md` separates assembly validity (`vecasm --check`) from decoder conformance, which no decoder has
+       verified yet, and from session conformance, which vectors cannot show.
+3. **Implementation does not begin** until the operator has reviewed the revised draft and its expectations.
+   A1.LOG and the exact X2 action remain pending; they do not block the protocol review.
+
+**Alternatives.**
+- **Keep BUSY and bound the stored results** (for example at one). Not chosen. A conforming client never has a
+  second interaction outstanding, so BUSY would exist only for faulty clients. A violation the server can detect is
+  simpler and stores nothing. A click during a load is answered by waiting, then STALE, which tells the user the same
+  thing.
+- **Let the client infer a refresh from `SCROLL_TO` RESTORE** instead of a flag. Not chosen. RESTORE arrives after
+  `BEGIN_DOCUMENT`, so the client would learn only inside the document whether its entry is still valid. Relayouts
+  after `RESIZE` carry no RESTORE either. A flag in `BEGIN_DOCUMENT` is known at once and costs a reserved bit.
+- **Keep "previous valid message" in the `seq` rules.** Not chosen. Every violation is fatal, so a peer never sees
+  a message after one. The decoder's way of continuing past faults is a convention of the checker, stated with the
+  vectors.
+- **Make INTERACTION independent of SCROLL_POSITION.** Not chosen. Without `SCROLL_TO`, a refresh would send the
+  user to the top of the page after every interaction.
+
+**Rationale.** The review closes the gaps that would otherwise surface during implementation: unbounded server
+storage, ambiguous completion, an entry that could outlive its page, text rules that ignored two of the session
+charsets, and a feature that silently depended on another. Each correction makes a rule checkable, by a decoder or
+by the peer that receives the message.

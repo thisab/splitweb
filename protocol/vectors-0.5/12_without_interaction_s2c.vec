@@ -1,8 +1,11 @@
 #! direction=s2c preamble=no max_message=65536 charset=1 features=8 viewport=640x400
-# DRAFT 0.5. A session without INTERACTION: a BUTTON region and INTERACTION_RESULT are
-# violations; a LINK region with target 0 is valid.
+# DRAFT 0.5. A session without INTERACTION: a LINK region with target 0 is valid; a BUTTON
+# region, SAME_PAGE, RESTORE and INTERACTION_RESULT are violations.
 frame 0x0202 { u32 1  fx 640 400  u8 255 255 255 0  u16 0  u32 85  bstr16 "https://example.org/"  bstr16 "A" }
 frame 0x0304 { u32 1 0 1 u8 0  fx 10 10 100 20  u8 1 1 u16 0  u32 0  bstr16 "https://example.org/a" }   # valid
 frame 0x0304 { u32 2 0 2 u8 0  fx 10 40 80 24   u8 2 1 u16 0  u32 0  bstr16 "" }                        # BUTTON without INTERACTION
 frame 0x0203 { u32 1 2 5 }
-frame 0x0209 { u32 1  u8 0 0  u32 1 }                               # INTERACTION_RESULT without INTERACTION
+frame 0x0202 { u32 2  fx 640 400  u8 255 255 255 0  u16 4  u32 0  bstr16 "https://example.org/"  bstr16 "A" }   # SAME_PAGE without INTERACTION
+frame 0x0208 { u32 2  fx 0 0  u8 2  u8 0  bstr16 "" }               # RESTORE without INTERACTION
+frame 0x0203 { u32 2 0 5 }
+frame 0x0209 { u32 1  u8 0 0  u32 2 }                               # INTERACTION_RESULT without INTERACTION

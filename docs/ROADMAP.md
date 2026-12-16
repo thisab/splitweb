@@ -1066,7 +1066,8 @@ with documented limitations accepted, C closed (D-188); B (client long session, 
 release on hold (§11.15, D-190); classifications accepted, corrections C1 to C4 and the X3 repair implemented and
 checked on the host, G10 still open, page interaction made a first-release milestone (D9, below) (§11.16, D-191);
 C1 to C4 accepted provisionally on host results, R1 corrected by per-bitmap owner verification with capture
-scripts in an isolated world, A1 addresses rechecked; physical validation pending (§11.17, D-192).
+scripts in an isolated world, A1 addresses rechecked (§11.17, D-192); accepted on host evidence, physical validation
+pending until D9 is complete (§11.18, D-193).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as
@@ -1156,7 +1157,7 @@ Revised priorities (D-139 to D-141) and the consolidated investigation list for 
 work first, then cheaper algorithms, open-source JPEG acceleration, MMX, dispatch, future
 platforms): §6.5 of the notes; open-source reuse research: `docs/d/D-UPSTREAM-REUSE.md`.
 
-### D9: page interaction, protocol 0.5 (first-release requirement, D-191; design approved with corrections, D-192; protocol draft under review, not implemented)
+### D9: page interaction, protocol 0.5 (first-release requirement, D-191; design approved with corrections, D-192; protocol draft revised before freezing, D-193, under review; not implemented)
 Buttons and checkboxes; native text entry, field editing and form submission; click coordinates with the scroll
 context; protection against stale targets; a full-document refresh after interaction that keeps history and the
 scroll position where appropriate; at most one bounded late recapture after loading. Not included: incremental

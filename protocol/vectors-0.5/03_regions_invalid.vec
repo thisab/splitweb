@@ -1,14 +1,19 @@
 #! direction=s2c preamble=no max_message=65536 charset=1 features=8,13 viewport=640x400
-# DRAFT 0.5. Regions that break 9.5, one fault each.
+# DRAFT 0.5. Regions that break 9.5, one fault each (windows-1252 session).
 frame 0x0202 {
   u32 1  fx 640 400  u8 255 255 255 0  u16 0
-  u32 1224                            # cost: 6 x 32 + 6 + 1 + 1025
+  u32 1417                            # cost: 11 x 32 + 6 + 1 + 1025 + 4 + 3 + 3 + 2 + 21
   bstr16 "https://example.org/bad"  bstr16 "Bad"
 }
-frame 0x0304 { u32 1 0 1 u8 0  fx 10 10 200 24  u8 3 2 u16 2  u32 201  bstr16 "secret" }   # PASSWORD with a value
-frame 0x0304 { u32 2 0 2 u8 0  fx 10 40 80 24   u8 2 1 u16 0  u32 202  bstr16 "x" }        # BUTTON with text
-frame 0x0304 { u32 3 0 3 u8 0  fx 10 70 200 24  u8 3 2 u16 0  u32 203  u16 1025 fill8 1025 0x61 }  # value over 1024 bytes
-frame 0x0304 { u32 4 0 4 u8 0  fx 10 100 16 16  u8 4 1 u16 0x10 u32 204 bstr16 "" }       # CHECKBOX reserved flag bit
-frame 0x0304 { u32 5 0 5 u8 0  fx 10 130 200 24 u8 3 1 u16 0  u32 205  bstr16 "" }        # TEXT_INPUT with REMOTE_CLICK
-frame 0x0304 { u32 6 0 6 u8 0  fx 10 160 80 24  u8 2 1 u16 0  u32 0    bstr16 "" }        # target_node 0 with INTERACTION
-frame 0x0203 { u32 1 6 5 }
+frame 0x0304 { u32 1 0 1 u8 0    fx 10 10 200 24   u8 3 2 u16 2  u32 201  bstr16 "secret" }   # PASSWORD with a value
+frame 0x0304 { u32 2 0 2 u8 0    fx 10 40 80 24    u8 2 1 u16 0  u32 202  bstr16 "x" }        # BUTTON with text
+frame 0x0304 { u32 3 0 3 u8 0    fx 10 70 200 24   u8 3 2 u16 0  u32 203  u16 1025 fill8 1025 0x61 }  # value over 1024 bytes
+frame 0x0304 { u32 4 0 4 u8 0    fx 10 100 16 16   u8 4 1 u16 0x10 u32 204 bstr16 "" }       # CHECKBOX reserved flag bit
+frame 0x0304 { u32 5 0 5 u8 0    fx 10 130 200 24  u8 3 1 u16 0  u32 205  bstr16 "" }        # TEXT_INPUT with REMOTE_CLICK
+frame 0x0304 { u32 6 0 6 u8 0    fx 10 160 80 24   u8 2 1 u16 0  u32 0    bstr16 "" }        # target_node 0 with INTERACTION
+frame 0x0304 { u32 7 0 7 u8 0    fx 10 190 200 24  u8 3 2 u16 0  u32 207  bstr16 "a\r\nb" }  # CR LF without MULTILINE
+frame 0x0304 { u32 8 0 8 u8 0    fx 10 220 200 48  u8 3 2 u16 1  u32 208  bstr16 "a\nb" }    # MULTILINE, LF without CR
+frame 0x0304 { u32 9 0 9 u8 0    fx 10 280 200 24  u8 3 2 u16 0  u32 209  bstr16 "a\x01b" }  # a control byte
+frame 0x0304 { u32 10 0 10 u8 0  fx 10 310 200 24  u8 3 2 u16 0  u32 210  bstr16 "a\x81" }   # byte 0x81, undefined in windows-1252
+frame 0x0304 { u32 11 0 11 u8 0  fx 10 340 100 20  u8 1 1 u16 0  u32 211  bstr16 "https://example.org/\xe9" }  # LINK not ascii
+frame 0x0203 { u32 1 11 5 }

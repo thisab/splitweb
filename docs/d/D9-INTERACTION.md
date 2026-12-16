@@ -1,6 +1,6 @@
 # D9: page interaction, protocol 0.5 (design)
 
-Status: **design approved with corrections (D-192); not implemented.** The eight decisions of §8 are approved,
+Status: **design approved with corrections (D-192); protocol draft revised before freezing (D-193); not implemented.** The eight decisions of §8 are approved,
 subject to the specification corrections listed there. The normative text is `docs/d/D9-PROTOCOL-0.5.md`, with draft
 vectors in `protocol/vectors-0.5/`; it is under protocol review. Where this design and that draft differ, the draft
 holds. After the review, `docs/PROTOCOL.md` and `protocol/vectors/` change first, and the code follows.
@@ -178,18 +178,25 @@ This replaces the silent ignore of 0.4 for interaction messages. A CLICK on a LI
   geometry hash differs), the server sends one refresh with `SCROLL_TO RESTORE`.
 - Never more than once per load; never after an interaction.
 
-### 4.5 Completion, races and dialogs (added by the review, D-192)
+### 4.5 Completion, races and dialogs (added by the review, D-192; revised before freezing, D-193)
+The normative rules are in `docs/d/D9-PROTOCOL-0.5.md` §10.11 to §10.14. In short:
 - **Completion.** Every CLICK or INPUT_TEXT with INTERACTION ends with one `INTERACTION_RESULT` (0x0209): NO_CHANGE,
-  REFRESHED, NAVIGATED, STALE, REFUSED, BUSY, SUPERSEDED or FAILED. An interaction that changes nothing visible
-  therefore still ends explicitly (NO_CHANGE), and the client leaves its waiting state.
-- **One at a time.** The client keeps at most one interaction outstanding; the server answers BUSY to another, and to
-  one that arrives during a load or a refresh. Results come in request order.
-- **Navigation races.** NAVIGATE, BACK, FORWARD, RELOAD or STOP during an interaction ends it with SUPERSEDED, and an
-  unfinished refresh is abandoned as a load is.
-- **Stale revisions.** A CLICK must name the latest document. A text entry may name an older revision of the same
+  REFRESHED, NAVIGATED, STALE, REFUSED, SUPERSEDED or FAILED. An interaction that changes nothing visible therefore
+  still ends explicitly (NO_CHANGE), and the client leaves its waiting state.
+- **One at a time.**
+  - The client keeps at most one interaction outstanding. A second one before the result is a protocol violation,
+    which the server can detect.
+  - An interaction that arrives during a load waits for it, then finds a newer document (STALE).
+  - The server never stores pending results. The BUSY outcome of the first draft is removed (D-193).
+- **Navigation races.** NAVIGATE, BACK, FORWARD, RELOAD or STOP before an interaction's document has begun ends it
+  with SUPERSEDED. A begun document is completed and reports normally.
+- **Stale revisions.** A CLICK must name the latest document. A text entry may name an older revision of the same page
   load (a refresh may arrive while the dialog is open); it is then checked against the latest document.
-- **Open text dialogs.** A document that arrives while the dialog is open does not close it. The text is sent when the
-  user confirms, after any outstanding interaction has ended; the server decides whether it is stale.
+- **Open text dialogs.** `BEGIN_DOCUMENT` gains SAME_PAGE.
+  - A document of another page load closes the dialog without sending, and so does a refresh in which the field is
+    gone or has become a password field, or a disconnect.
+  - Otherwise the dialog stays open, and the server decides staleness.
+  - Nothing is resent after a reconnect.
 - **Bounds.** At most one document per interaction, settling at most 5 s, everything within the request deadline
   (60 s). The late recapture (§4.4) is cancelled by any request and is never repeated.
 

@@ -3127,7 +3127,7 @@ server cannot tell apart from one where it passes.
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
 
-## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12; B accepted with limitations, D-189, §11.13; A prepared, §11.14; G10 not accepted, §11.15, D-190; remediation C1 to C4, §11.16, D-191; R1 corrected, D9 design approved, §11.17, D-192)
+## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12; B accepted with limitations, D-189, §11.13; A prepared, §11.14; G10 not accepted, §11.15, D-190; remediation C1 to C4, §11.16, D-191; R1 corrected, D9 design approved, §11.17, D-192; R1 accepted on host evidence, 0.5 draft revised, §11.18, D-193)
 
 **Obligations recovered.**
 - **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
@@ -4636,3 +4636,25 @@ protocol review.
   changed the server only.
 - Still awaited from the operator: A1.LOG and the exact X2 action.
 - Next: protocol review of the 0.5 draft, then the D9 implementation, then G10 again (A1 to A3).
+
+### 11.18 R1 accepted on host evidence; protocol 0.5 draft revised before freezing (2026-12-16, D-193)
+
+- **Accepted:** R1 and isolated-world execution, on the host evidence of §11.17.
+  - Physical validation stays pending until D9 is complete.
+  - G10 stays open and the release on hold.
+- **Kept as documented limitations** (§11.17):
+  - bitmaps still moving after the recapture are placeholders (DuckDuckGo: 8);
+  - boxes the page can no longer be scrolled to are placeholders (g1 home: 1);
+  - images still unloaded at capture are placeholders (C1 bound; g1 RJ article: 7);
+  - the relocation pass costs time on long pages (the unsolved list: 22.3 s).
+  - No further capture optimization or real-site campaign is made now.
+- **Protocol 0.5.** The draft and its vectors were reviewed before freezing, on bounded pending interactions,
+  sequencing and completion, races, text-entry invalidation, encoding and confidentiality, client memory, and the
+  feature disabled. The findings and corrections are in `docs/d/D9-PROTOCOL-0.5.md` ("Review before freezing") and
+  D-193.
+- **Draft vectors.** There are now 15.
+  - All pass `vecasm --check` (assembly validity).
+  - Their document costs and object counts were recomputed from the assembled bytes.
+  - Decoder conformance is not verified: no 0.5 decoder exists. `protocol/vectors-0.5/EXPECTED.md` states this.
+- **Pending from the operator:** review of the revised draft and of `EXPECTED.md`; A1.LOG; the exact X2 action.
+- **Not done:** no implementation, no physical job, no production change.

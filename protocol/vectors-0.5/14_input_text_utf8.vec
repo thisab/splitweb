@@ -1,0 +1,9 @@
+#! direction=c2s preamble=no max_message=65536 charset=6 features=8,13
+# DRAFT 0.5. INPUT_TEXT in a utf-8 session (10.10, 3.1): well-formed text with CR LF is
+# valid; ill-formed sequences and C1 controls are not.
+frame 0x010D { u32 3 1 104  u8 0 0  bstr16 "caf\xc3\xa9\r\n\xe2\x82\xac 5" }   # valid: e acute, CR LF, euro sign
+frame 0x010D { u32 3 2 104  u8 0 0  bstr16 "a\xc3" }               # a truncated sequence
+frame 0x010D { u32 3 3 104  u8 0 0  bstr16 "\xc0\xaf" }            # overlong form of '/'
+frame 0x010D { u32 3 4 104  u8 0 0  bstr16 "\xed\xa0\x80" }        # a surrogate (U+D800)
+frame 0x010D { u32 3 5 104  u8 0 0  bstr16 "a\xc2\x85" }           # C1 control U+0085
+frame 0x010D { u32 3 6 104  u8 0 0  bstr16 "\xff" }                # not a UTF-8 byte

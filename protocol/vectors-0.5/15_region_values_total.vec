@@ -1,0 +1,22 @@
+#! direction=s2c preamble=no max_message=65536 charset=1 features=8,13 viewport=640x400
+# DRAFT 0.5. TEXT_INPUT values total at most 16384 bytes per document (9.5): sixteen values
+# of 1024 bytes are valid; one byte more in the same document is not.
+frame 0x0202 { u32 1  fx 640 900  u8 255 255 255 0  u16 0  u32 16929  bstr16 "https://example.org/many"  bstr16 "Many" }   # cost: 17 x 32 + 16384 + 1
+frame 0x0304 { u32 1 0 1 u8 0  fx 10 10 200 24  u8 3 2 u16 0  u32 301  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 2 0 2 u8 0  fx 10 40 200 24  u8 3 2 u16 0  u32 302  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 3 0 3 u8 0  fx 10 70 200 24  u8 3 2 u16 0  u32 303  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 4 0 4 u8 0  fx 10 100 200 24  u8 3 2 u16 0  u32 304  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 5 0 5 u8 0  fx 10 130 200 24  u8 3 2 u16 0  u32 305  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 6 0 6 u8 0  fx 10 160 200 24  u8 3 2 u16 0  u32 306  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 7 0 7 u8 0  fx 10 190 200 24  u8 3 2 u16 0  u32 307  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 8 0 8 u8 0  fx 10 220 200 24  u8 3 2 u16 0  u32 308  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 9 0 9 u8 0  fx 10 250 200 24  u8 3 2 u16 0  u32 309  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 10 0 10 u8 0  fx 10 280 200 24  u8 3 2 u16 0  u32 310  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 11 0 11 u8 0  fx 10 310 200 24  u8 3 2 u16 0  u32 311  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 12 0 12 u8 0  fx 10 340 200 24  u8 3 2 u16 0  u32 312  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 13 0 13 u8 0  fx 10 370 200 24  u8 3 2 u16 0  u32 313  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 14 0 14 u8 0  fx 10 400 200 24  u8 3 2 u16 0  u32 314  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 15 0 15 u8 0  fx 10 430 200 24  u8 3 2 u16 0  u32 315  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 16 0 16 u8 0  fx 10 460 200 24  u8 3 2 u16 0  u32 316  u16 1024 fill8 1024 0x61 }
+frame 0x0304 { u32 17 0 17 u8 0  fx 10 490 200 24  u8 3 2 u16 0  u32 317  bstr16 "b" }   # 16385 bytes of values
+frame 0x0203 { u32 1 17 5 }

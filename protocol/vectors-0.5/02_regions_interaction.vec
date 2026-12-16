@@ -1,6 +1,7 @@
 #! direction=s2c preamble=no max_message=65536 charset=1 features=8,13 viewport=640x400
-# DRAFT 0.5. One region of every kind with INTERACTION (9.5): ids, flags, values. A password
-# field's region carries no value. SELECT is accepted though 0.5 servers do not send it.
+# DRAFT 0.5. One region of every kind with INTERACTION (9.5): ids, flags, values. A TRUNCATED
+# value is a prefix of any length. A password field's region carries no value. SELECT is
+# accepted though 0.5 servers do not send it.
 frame 0x0202 {                        # BEGIN_DOCUMENT
   u32 1  fx 640 400  u8 255 255 255 0  u16 0
   u32 265                             # cost: 7 x 32 + 21 + 4 + 16
@@ -10,7 +11,7 @@ frame 0x0304 { u32 1 0 1 u8 0  fx 10 10 100 20   u8 1 1 u16 0  u32 101  bstr16 "
 frame 0x0304 { u32 2 0 2 u8 0  fx 10 40 80 24    u8 2 1 u16 1  u32 102  bstr16 "" }        # BUTTON, SUBMIT
 frame 0x0304 { u32 3 0 3 u8 0  fx 10 70 16 16    u8 4 1 u16 3  u32 103  bstr16 "" }        # CHECKBOX, CHECKED|RADIO
 frame 0x0304 { u32 4 0 4 u8 0  fx 10 100 200 24  u8 3 2 u16 0  u32 104  bstr16 "caf\xe9" } # TEXT_INPUT, TEXT_ENTRY
-frame 0x0304 { u32 5 0 5 u8 0  fx 10 130 300 60  u8 3 2 u16 13 u32 105  bstr16 "line one\r\nline ?" }  # MULTILINE|TRUNCATED|LOSSY
+frame 0x0304 { u32 5 0 5 u8 0  fx 10 130 300 60  u8 3 2 u16 13 u32 105  bstr16 "line one\r\nline ?" }  # MULTILINE|TRUNCATED|LOSSY, 16 bytes
 frame 0x0304 { u32 6 0 6 u8 0  fx 10 200 200 24  u8 3 2 u16 2  u32 106  bstr16 "" }        # PASSWORD: never a value
 frame 0x0304 { u32 7 0 7 u8 0  fx 10 230 120 24  u8 5 1 u16 0  u32 107  bstr16 "" }        # SELECT
 frame 0x0203 { u32 1 7 5 }
