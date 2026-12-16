@@ -32,6 +32,10 @@ body{margin:0;font:16px/20px sans-serif;background:#fff}
 <div id="under"><a id="unl" href="/result.html?t=un">under</a></div>
 <div id="over"></div>
 <script>
+// ?flat: the same content without fixed elements (absolute where they stand at scroll 0), for comparisons
+if (location.search === '?flat')
+  for (const e of document.querySelectorAll('*'))
+    if (getComputedStyle(e).position === 'fixed') e.style.position = 'absolute';
 var c = document.getElementById('hc').getContext('2d'); c.fillStyle = '#0f0'; c.fillRect(0, 0, 40, 30);
 c = document.getElementById('lc').getContext('2d'); c.fillStyle = '#00f'; c.fillRect(0, 0, 200, 30);
 </script>

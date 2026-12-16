@@ -114,6 +114,18 @@ class FixedConvertTest(unittest.TestCase):
         for b, c in want.items():
             self.assertEqual(got.get(b), c, (b, got))
 
+    def test_flat_equivalent(self):
+        """fixedlayers.html?flat, the comparison page of the physical scroll timing: the same objects
+        at scroll 0, with no layer and no fixed element left (the scroll cost of layers alone)."""
+        from swcore.session import P
+        page, st = self.convert("fixedlayers.html")
+        flat, fst = self.convert("fixedlayers.html?flat")
+        self.assertEqual((len(self.layers(flat)), fst.get("layer_fallbacks") or {}), (0, {}))
+        self.assertTrue(all(o["parent_id"] == 0 for o in flat.objects))
+        drawn = lambda pg: sorted((o["op"], o.get("bounds") or o.get("dest")) for o in pg.objects
+                                  if o["op"] in (P.RECT, P.DRAW_IMAGE))
+        self.assertEqual(drawn(flat), drawn(page))
+
     def test_scrolled_capture(self):
         """A capture taken scrolled: the layers' children are normalised by the snapshot's scroll
         offset (the same coordinates as at scroll 0); the document's objects keep document
