@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>moving</title>
+<style> body { margin: 0; font: 16px Arial, sans-serif; } img { display: block; margin: 20px; } .gap { height: 600px; } </style></head>
+<body>
+<!-- The block above the images changes height every 200 ms, so everything below it moves
+     while the page is captured. -->
+<div id="pulse" style="height: 0"></div>
+<img id="m0" src="/photo?w=200&h=120&seed=60" width="200" height="120" alt="">
+<div class="gap"></div><img id="m1" src="/photo?w=210&h=125&seed=61" width="210" height="125" alt="">
+<div class="gap"></div><img id="m2" src="/photo?w=220&h=130&seed=62" width="220" height="130" alt="">
+<div class="gap"></div><img id="m3" src="/photo?w=230&h=135&seed=63" width="230" height="135" alt="">
+<script>
+  let big = false;
+  setInterval(() => { big = !big; document.getElementById('pulse').style.height = big ? '37px' : '0'; }, 200);
+</script>
+</body></html>

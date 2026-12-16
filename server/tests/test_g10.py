@@ -253,6 +253,158 @@ class G10Test(unittest.TestCase):
         self.assertIsNotNone(clip.get(b"Clipped"))          # other boxes still clip
         self.assertIn(photo_key(120, 80, 41), doc.images)
 
+    # ------------------------------------------------------------------ R1, isolated world
+
+    def no_capture_beyond(self):
+        """Records every Page.captureScreenshot sent with captureBeyondViewport (A1-04): none may be."""
+        cdp, seen = self.browser.cdp, []
+        real = cdp.send
+
+        def send(method, params=None):
+            if method == "Page.captureScreenshot" and (params or {}).get("captureBeyondViewport"):
+                seen.append(params)
+            return real(method, params)
+        cdp.send = send
+        self.addCleanup(lambda: delattr(cdp, "send"))
+        return seen
+
+    def world_box(self, sel):
+        """box() measured in the capture's world (for a page that replaced the methods in its own)."""
+        from browsing.world import World
+        r = World.of(self.browser.cdp).run(
+            "(s) => { const r = document.querySelector(s).getBoundingClientRect();"
+            " return [r.left + scrollX, r.top + scrollY, r.width, r.height]; }", sel)
+        x0, y0 = round(r[0]), round(r[1])
+        return tuple(v * 64 for v in (x0, y0, round(r[0] + r[2]) - x0, round(r[1] + r[3]) - y0))
+
+    def registered(self, doc):
+        """{dest box: key} of the images drawn with pixels; and the boxes sent as placeholders."""
+        from swcore.session import P
+        got, ph = {}, []
+        for o in doc.objects:
+            if o["op"] == P.DRAW_IMAGE:
+                im = doc.images[o["image_id"]]
+                (got.__setitem__(o["dest"], im.key) if im.candidate is not None else ph.append(o["dest"]))
+        return got, ph
+
+    def test_scroll_reactive_page_never_mismatched(self):
+        # the capture's scrolling makes the page insert blocks above its images: the first
+        # capture sends no crop of the wrong place (moved ones are placeholders), the second
+        # (as the worker takes it, without acquisition) has every image right
+        from browsing.convert import capture
+        want = {photo_key(200 + 20 * i, 120 + 10 * i, 50 + i) for i in range(6)}
+        beyond = self.no_capture_beyond()
+        page = self.load("reactive.html")
+        cap, _ = capture(page, self.browser.cdp)
+        doc, st = self.convert(cap)
+        got, ph = self.registered(doc)
+        self.assertGreater(st["moved"], 0, st)
+        self.assertTrue(set(got.values()) <= want, "a crop that is no image of the page")
+        self.assertEqual(len(got) + len(ph), 6)
+        self.assertEqual(self.scroll(), [0, 0])
+        cap, _ = capture(page, self.browser.cdp, acquire_s=None)
+        doc, st = self.convert(cap)
+        got, ph = self.registered(doc)
+        self.assertEqual((st["moved"], ph), (0, []), st)
+        self.assertEqual(set(got.values()), want)
+        for i in range(6):          # each at its element's place now
+            self.assertEqual(self.image_at(doc, f"#p{i}").key, photo_key(200 + 20 * i, 120 + 10 * i, 50 + i))
+        self.assertEqual(page.evaluate("() => [getComputedStyle(bar).opacity, bar.style.getPropertyValue('opacity'),"
+                                       " stick.style.getPropertyValue('opacity')]"), ["1", "", ""])
+        self.assertEqual(beyond, [])
+
+    def test_page_that_keeps_moving(self):
+        # content above the images changes height every 200 ms: every crop sent is verified
+        # (the image itself, nothing shifted), the others are placeholders
+        from browsing.convert import capture
+        want = {photo_key(200 + 10 * i, 120 + 5 * i, 60 + i) for i in range(4)}
+        beyond = self.no_capture_beyond()
+        page = self.load("moving.html")
+        for _ in range(2):
+            cap, _ = capture(page, self.browser.cdp)
+            doc, st = self.convert(cap)
+            got, ph = self.registered(doc)
+            self.assertTrue(set(got.values()) <= want, (st, "a shifted crop was sent"))
+            self.assertEqual(len(got) + len(ph), 4)
+            self.assertEqual(len(ph), st["moved"] + st["unreachable"], st)
+        self.assertGreater(st["checks"], 0, st)
+        self.assertEqual(beyond, [])
+
+    def test_growing_feed_verified(self):
+        # the capture reaching the bottom makes the feed append: the images already in the
+        # snapshot do not move, so all are verified and none is lost
+        from browsing.convert import capture
+        page = self.load("feed.html")
+        cap, _ = capture(page, self.browser.cdp)
+        doc, st = self.convert(cap)
+        got, ph = self.registered(doc)
+        self.assertEqual(st["moved"], 0, st)
+        self.assertGreater(len(got), 0)
+        n = page.evaluate("() => feedBatches()") * 10
+        self.assertTrue(set(got.values()) <= {photo_key(200, 120, 10 + k) for k in range(n)}, "unexpected crop")
+
+    def test_scripts_in_isolated_world(self):
+        # the page replaces querySelectorAll, getBoundingClientRect, setAttribute, getAttribute,
+        # getComputedStyle, img.complete and scrollTo in its own world: the capture is unaffected
+        from browsing.convert import capture
+        page = self.load("tamper.html")
+        cap, _ = capture(page, self.browser.cdp)
+        self.assertGreaterEqual(cap["lazy"]["eager"], 1, cap["lazy"])
+        self.assertGreater(sum(cap["mapped"].get(k, 0) for k in ("sans", "serif", "mono")), 0, cap["mapped"])
+        doc, st = self.convert(cap)
+        self.assertGreaterEqual(st["overlays"], 1, st)
+        from swcore.session import P
+        want = self.world_box("#far")
+        ims = [doc.images[o["image_id"]] for o in doc.objects if o["op"] == P.DRAW_IMAGE and o["dest"] == want]
+        self.assertEqual([im.key for im in ims], [photo_key(180, 100, 70)])
+        self.assertEqual(page.evaluate("() => document.querySelectorAll('img').length"), 0)   # still the page's own
+
+    def test_state_restored_on_failure(self):
+        # a failure in the middle of the capture: scroll, overlay styles, the snapshot marks and
+        # the capture's world are left as they were
+        from browsing import bitmaps
+        from browsing.convert import capture
+        from browsing.world import World
+        page = self.load("overlays.html")
+        cap, _ = capture(page, self.browser.cdp)
+        real, calls = bitmaps.BandSource.tile, []
+
+        def failing(self_, *a, **k):
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError("injected")
+            return real(self_, *a, **k)
+        bitmaps.BandSource.tile = failing
+        try:
+            with self.assertRaises(RuntimeError):
+                self.convert(cap)
+        finally:
+            bitmaps.BandSource.tile = real
+        self.assertEqual(self.scroll(), [0, 0])
+        self.assertEqual(page.evaluate("() => [...document.querySelectorAll('*')].filter(e => e.style &&"
+                                       " e.style.getPropertyValue('opacity')).length"), 0)
+        self.assertEqual(page.evaluate("() => document.querySelectorAll('[data-sw-unloaded]').length"), 0)
+        self.assertEqual(World.of(self.browser.cdp).run("() => typeof globalThis.__swAnchors"), "undefined")
+
+    def test_unreachable_box_is_a_placeholder(self):
+        # the page shrinks when scrolled, so the window can no longer reach the second image's
+        # box: a placeholder at once, never a capture beyond the viewport (A1-04)
+        from browsing.convert import capture
+        from swcore import imgplan as G
+        from swcore.session import P
+        beyond = self.no_capture_beyond()
+        page = self.load("unreachable.html")
+        cap, _ = capture(page, self.browser.cdp)
+        t0 = time.monotonic()
+        doc, st = self.convert(cap)
+        self.assertLess(time.monotonic() - t0, 5)
+        self.assertEqual(self.image_at(doc, "#near").key, photo_key(120, 80, 80))
+        far = [doc.images[o["image_id"]] for o in doc.objects
+               if o["op"] == P.DRAW_IMAGE and o["dest"][1] >= 2000 * 64]
+        self.assertEqual([(im.candidate, im.reason) for im in far], [(None, G.UNAVAILABLE)])
+        self.assertEqual(st["unreachable"] + st["moved"], 1, st)
+        self.assertEqual(beyond, [])
+
     # ------------------------------------------------------------------ X3
 
     def test_compare_tool_session(self):

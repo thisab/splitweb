@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tamper</title>
+<style> body { margin: 0; font: 16px Arial, sans-serif; } #bar { position: fixed; top: 0; left: 0; right: 0; height: 30px; background: #444; } </style></head>
+<body>
+<div id="bar"></div>
+<p style="margin-top: 40px">After loading, this page replaces methods and getters that scripts commonly use.</p>
+<div style="height: 3000px"></div>
+<img id="far" loading="lazy" src="/photo?w=180&h=100&seed=70" width="180" height="100" alt="">
+<script>
+  addEventListener('load', () => {
+    Document.prototype.querySelectorAll = function () { return []; };
+    Element.prototype.querySelectorAll = function () { return []; };
+    Element.prototype.getBoundingClientRect = () => ({x: 0, y: 0, left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0});
+    Element.prototype.setAttribute = function () {};
+    Element.prototype.getAttribute = function () { return null; };
+    window.getComputedStyle = () => { throw new Error('tampered'); };
+    Object.defineProperty(HTMLImageElement.prototype, 'complete', {get() { return true; }});
+    window.scrollTo = function () {};
+  });
+</script>
+</body></html>

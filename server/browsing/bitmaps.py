@@ -128,6 +128,29 @@ SCROLL_JS = r"""([x, y]) => new Promise(done => {
   requestAnimationFrame(() => requestAnimationFrame(f)); setTimeout(f, 100);
 })"""
 
+# Bitmap owners (D-191 R1), in the capture's world: the elements and text nodes whose boxes
+# the bitmaps come from, resolved from the snapshot's backendNodeIds (DOM.resolveNode), kept
+# in the world (invisible to the page) while the capture runs, measured in document
+# coordinates. A text node's box is that of a Range over it, as the snapshot gives it.
+VERIFY_GROUP = "splitweb-verify"
+_RECT = r"""const rect = (e) => { try {
+    if (!e || !e.isConnected) return null;
+    let r;
+    if (e.nodeType === 3) { const g = document.createRange(); g.selectNodeContents(e); r = g.getBoundingClientRect(); }
+    else if (e.nodeType === 1) r = e.getBoundingClientRect();
+    else return null;
+    return [r.left + scrollX, r.top + scrollY, r.width, r.height];
+  } catch (err) { return null; } };"""
+ANCHORS_STASH_JS = "function (...els) { " + _RECT + " globalThis.__swAnchors = els; return els.map(rect); }"
+ANCHORS_MEASURE_JS = "(idx) => { " + _RECT + " const els = globalThis.__swAnchors || []; return idx.map(i => rect(els[i])); }"
+ANCHORS_END_JS = "() => { delete globalThis.__swAnchors; return 0; }"
+ANCHOR_TOLERANCE_PX = 1.0
+
+
+def close(m, ref, tol=ANCHOR_TOLERANCE_PX):
+    """Two boxes (x, y, w, h) equal within tol px on every side."""
+    return len(m) == 4 and all(abs(a - b) <= tol for a, b in zip(m, ref))
+
 
 class ShotSource:
     """The pixels of a full-page screenshot (decoded PIL image)."""
@@ -156,8 +179,15 @@ class BandSource:
         if cdp is None:
             method = "playwright"
         elif method == "viewport" and not (viewport and viewport.get("width") and viewport.get("height")):
-            method = "cdp"
+            viewport = page.viewport_size if page is not None else None   # never beyond the viewport
+            if not (viewport and viewport.get("width") and viewport.get("height")):
+                raise ValueError("viewport capture without a viewport size")
         self.cdp, self.method, self.viewport, self.deadline = cdp, method, viewport, deadline
+        self.world = None
+        if cdp is not None:
+            from .world import World
+            self.world = World.of(cdp)
+        self.anchor_of, self.refs, self.k0, self.bad, self.why = {}, {}, None, set(), {}
         self.stats = {"captures": 0, "captured_px": 0, "capture_ms": 0}
         if method == "viewport":
             self.stats.update({"tiles": 0, "fallback_tiles": 0, "overlays": 0, "capture_stopped": None})
@@ -208,47 +238,115 @@ class BandSource:
     def bands_viewport(self, boxes, vw, vh):
         """Bands for the viewport capture: boxes merged while the band stays within one tile
         (vw x vh), since a tile's cost is mostly the call; a box larger than a tile is a band of
-        its own, taken in several tiles."""
+        its own, taken in several tiles. Boxes inside the snapshot's viewport are never merged
+        with others: they are taken without scrolling, where fixed and sticky elements stand as
+        the snapshot saw them."""
+        sx0, sy0 = self.at
+        inside = lambda b: sx0 <= b[0] and b[2] <= sx0 + vw and sy0 <= b[1] and b[3] <= sy0 + vh
         out = []
-        for x0, y0, x1, y1 in sorted(boxes, key=lambda b: (b[1], b[0])):
-            if out:
-                bx0, by0, bx1, by1 = out[-1]
-                nx0, ny0, nx1, ny1 = min(bx0, x0), by0, max(bx1, x1), max(by1, y1)
-                if ny1 - ny0 <= vh and nx1 - nx0 <= vw:
-                    out[-1] = (nx0, ny0, nx1, ny1)
-                    continue
-            out.append((x0, y0, x1, y1))
+        for group in ([b for b in boxes if inside(b)], [b for b in boxes if not inside(b)]):
+            start = len(out)
+            for x0, y0, x1, y1 in sorted(group, key=lambda b: (b[1], b[0])):
+                if len(out) > start:
+                    bx0, by0, bx1, by1 = out[-1]
+                    nx0, ny0, nx1, ny1 = min(bx0, x0), by0, max(bx1, x1), max(by1, y1)
+                    if ny1 - ny0 <= vh and nx1 - nx0 <= vw:
+                        out[-1] = (nx0, ny0, nx1, ny1)
+                        continue
+                out.append((x0, y0, x1, y1))
         return out
 
+    def verify(self, anchor_of, refs, k0):
+        """Bitmap owners to check (D-191 R1): anchor_of {box: {anchor}}, refs {anchor:
+        (backendNodeId, (x, y, w, h) px at the snapshot, strong)}, k0 the snapshot's LAYOUT_JS."""
+        self.anchor_of, self.refs, self.k0 = anchor_of, refs, k0
+
+    def anchors_start(self, boxes):
+        """Resolves the anchors of the boxes into the capture's world and fixes the reference
+        each one must keep while its boxes are captured: its snapshot box when the live box
+        still matches it (always required of a strong anchor: a replaced element or a text
+        node, whose live box is the snapshot's), otherwise, for another element, its live box
+        if the page's layout key has not changed since the snapshot. Returns {anchor: index}
+        and marks the anchors that cannot be verified (self.bad)."""
+        st = self.stats
+        aids = sorted({a for b in boxes for a in self.anchor_of.get(b, ())})
+        st["anchors"] = len(aids)
+        if not aids:
+            return {}
+        objs = []
+        for i, a in enumerate(aids):
+            if self.deadline is not None and time.monotonic() > self.deadline - DEADLINE_MARGIN_S:
+                objs.extend([None] * (len(aids) - i))
+                st["capture_stopped"] = "deadline"
+                break
+            objs.append(self.world.resolve(self.refs[a][0], VERIFY_GROUP))
+        m0 = self.world.call(ANCHORS_STASH_JS, objs, VERIFY_GROUP) or []
+        from .convert import LAYOUT_JS
+        k1 = self.world.run(LAYOUT_JS)
+        self.ref = {}
+        for i, a in enumerate(aids):
+            _, snap_box, strong = self.refs[a]
+            m = m0[i] if i < len(m0) else None
+            if m and close(m, snap_box):
+                self.ref[a] = tuple(snap_box)
+            elif not strong and m and k1 == self.k0:
+                self.ref[a] = tuple(m)
+            else:
+                self.bad.add(a)
+        return {a: i for i, a in enumerate(aids)}
+
+    def anchors_check(self, aids, index):
+        """Measures the anchors now (document coordinates) and marks those not at their reference."""
+        todo = [a for a in aids if a not in self.bad]
+        if not todo:
+            return
+        rects = self.world.run(ANCHORS_MEASURE_JS, [index[a] for a in todo]) or []
+        self.stats["checks"] += 1
+        for a, m in zip(todo, rects):
+            if not (m and close(m, self.ref[a])):
+                self.bad.add(a)
+
     def grab_viewport(self, boxes):
-        """C2: each band in tiles of at most the viewport's size, each taken where the page shows
-        it. The page's scroll and its fixed and sticky elements are restored afterwards."""
+        """C2 with R1: each band in tiles of at most the viewport's size, each taken where the
+        page shows it, its owners' boxes checked just before and just after each tile. A box
+        whose owner moved, or that the page cannot scroll to, gets no pixels (self.why). The
+        page's scroll, its fixed and sticky elements and the capture's world are restored on
+        every exit."""
         from PIL import Image
         st = self.stats
         vw, vh = int(self.viewport["width"]), int(self.viewport["height"])
         res = {}
         pending = list(boxes)
-        info = self.page.evaluate(OVERLAYS_JS, ["list", None])
-        sx0, sy0 = (int(round(v)) for v in info["scroll"])
-        over = info["rects"]
-        st["overlays"] = len(over)
+        world = self.world
+        st.update({"anchors": 0, "checks": 0, "moved": 0, "unreachable": 0})
+        self.bad = set()
+        sx0 = sy0 = None
         hidden = None
-        self.at = (sx0, sy0)                    # the page's scroll now
         try:
+            info = world.run(OVERLAYS_JS, ["list", None])
+            sx0, sy0 = (int(round(v)) for v in info["scroll"])
+            over = info["rects"]
+            st["overlays"] = len(over)
+            self.at = (sx0, sy0)                # the page's scroll now
+            index = self.anchors_start(boxes) if self.anchor_of else {}
             for band in self.bands_viewport(boxes, vw, vh):
                 if st["capture_stopped"]:
                     break
                 bx0, by0, bx1, by1 = band
+                inband = [b for b in pending if bx0 <= b[0] and by0 <= b[1] and b[2] <= bx1 and b[3] <= by1]
+                aids = sorted({a for b in inband for a in self.anchor_of.get(b, ())})
                 canvas = Image.new("RGB", (bx1 - bx0, by1 - by0))
                 done_y = by0                    # rows of tiles taken so far reach down to here
+                unreachable = False
                 for ty in range(by0, by1, vh):
                     row = True
                     for tx in range(bx0, bx1, vw):
                         tile = (tx, ty, min(bx1, tx + vw), min(by1, ty + vh))
                         img = None
                         if not st["capture_stopped"]:
-                            img, hidden = self.tile(tile, sx0, sy0, vw, vh, over, hidden)
-                        if img is None:
+                            img, hidden = self.tile(tile, sx0, sy0, vw, vh, over, hidden, aids, index)
+                        if img is None or img == "unreachable":
+                            unreachable = img == "unreachable"
                             row = False
                             break
                         canvas.paste(img, (tile[0] - bx0, tile[1] - by0))
@@ -256,29 +354,42 @@ class BandSource:
                     if not row:
                         break
                     done_y = min(by1, ty + vh)
-                if done_y <= by0:
-                    continue
-                st["captures"] += 1
-                st["captured_px"] += canvas.width * (done_y - by0)
                 rest = []
                 for b in pending:               # what lies in the rows taken (all of it, or up to a stop)
-                    if bx0 <= b[0] and by0 <= b[1] and b[2] <= bx1 and b[3] <= done_y:
-                        res[b] = canvas.crop((b[0] - bx0, b[1] - by0, b[2] - bx0, b[3] - by0))
+                    if b not in inband:
+                        rest.append(b)
+                    elif b[3] <= done_y:
+                        if self.anchor_of.get(b, set()) & self.bad:
+                            self.why[b] = "moved"
+                            st["moved"] += 1
+                        else:
+                            res[b] = canvas.crop((b[0] - bx0, b[1] - by0, b[2] - bx0, b[3] - by0))
+                    elif unreachable:
+                        self.why[b] = "unreachable"
+                        st["unreachable"] += 1
                     else:
                         rest.append(b)
                 pending = rest
+                if done_y > by0:
+                    st["captures"] += 1
+                    st["captured_px"] += canvas.width * (done_y - by0)
                 del canvas
         finally:
-            try:
-                self.page.evaluate(OVERLAYS_JS, ["end", None])
-                self.page.evaluate(SCROLL_JS, [sx0, sy0])
-            except Exception:
-                pass
+            for f in (lambda: world.run(OVERLAYS_JS, ["end", None]),
+                      lambda: sx0 is not None and world.run(SCROLL_JS, [sx0, sy0]),
+                      lambda: world.run(ANCHORS_END_JS),
+                      lambda: world.release(VERIFY_GROUP)):
+                try:
+                    f()
+                except Exception:
+                    pass
         return res
 
-    def tile(self, tile, sx0, sy0, vw, vh, over, hidden):
-        """The pixels of one tile (x0, y0, x1, y1), or None when the capture has stopped. Returns
-        (image, indices of the overlays now faded)."""
+    def tile(self, tile, sx0, sy0, vw, vh, over, hidden, aids=(), index=None):
+        """The pixels of one tile (x0, y0, x1, y1); None when the capture has stopped,
+        "unreachable" when the page cannot scroll there (never captured beyond the viewport: that
+        call's cost grows with the page, D-190 A1-04). Returns (image, indices of the overlays now
+        faded). The anchors aids are measured just before and just after the capture."""
         from PIL import Image
         st = self.stats
         if self.deadline is not None and time.monotonic() > self.deadline - DEADLINE_MARGIN_S:
@@ -293,26 +404,23 @@ class BandSource:
             want = tuple(i for i, r in enumerate(over)
                          if not (r[0] < x1 and x0 < r[2] and r[1] < y1 and y0 < r[3]))
         if target != self.at:
-            self.at = tuple(int(round(v)) for v in self.page.evaluate(SCROLL_JS, list(target)))
+            self.at = tuple(int(round(v)) for v in self.world.run(SCROLL_JS, list(target)))
         ax, ay = self.at
-        if ax <= x0 and x1 <= ax + vw and ay <= y0 and y1 <= ay + vh:
-            if want != hidden:
-                if want:
-                    self.page.evaluate(OVERLAYS_JS, ["hide", list(want)])
-                else:
-                    self.page.evaluate(OVERLAYS_JS, ["hide", []])
-                hidden = want
-            import base64
-            r = self.cdp.send("Page.captureScreenshot", {
-                "format": "png", "captureBeyondViewport": False,
-                "clip": {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0, "scale": 1}})
-            png = base64.b64decode(r["data"])
-        else:                                   # the page does not scroll there
-            if hidden:
-                self.page.evaluate(OVERLAYS_JS, ["hide", []])
-                hidden = ()
+        if not (ax <= x0 and x1 <= ax + vw and ay <= y0 and y1 <= ay + vh):
             st["fallback_tiles"] += 1
-            png = self.shot_beyond(x0, y0, x1 - x0, y1 - y0)
+            return "unreachable", hidden
+        if want != hidden:
+            self.world.run(OVERLAYS_JS, ["hide", list(want)])
+            hidden = want
+        if aids:
+            self.anchors_check(aids, index)
+        import base64
+        r = self.cdp.send("Page.captureScreenshot", {
+            "format": "png", "captureBeyondViewport": False,
+            "clip": {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0, "scale": 1}})
+        png = base64.b64decode(r["data"])
+        if aids:
+            self.anchors_check(aids, index)
         st["tiles"] += 1
         if time.monotonic() - t0 > SLOW_CAPTURE_S:
             st["capture_stopped"] = "slow"
@@ -353,18 +461,22 @@ class Bitmaps:
             self.natural.setdefault((e[0], e[1]), []).append(e)
         self.requests = []          # (top, left, seq, kind, box, over_page_share, target)
         self.unloaded = set()       # boxes of images not loaded at the capture (C1)
+        self.anchor_of, self.refs = {}, {}  # bitmap owners to verify (R1)
+        self.k0 = None              # the snapshot's LAYOUT_JS (R1)
         self.images = {}            # key -> imgplan.ImageIn, in planner order
         self.kinds = {}             # key -> kind of the first request that made it
         self.stats = {"bitmaps": 0, "bitmap_kinds": {}, "bitmap_reused": 0, "bitmap_refused": 0,
-                      "bitmap_bytes": 0, "not_captured": {}, "capture_failed": 0,
+                      "bitmap_bytes": 0, "not_captured": {}, "not_verified": {}, "capture_failed": 0,
                       "boxes": [], "boxes_dropped": 0}
 
-    def request(self, kind, x, y, w, h, clip, target, unavailable=False):
+    def request(self, kind, x, y, w, h, clip, target, unavailable=False, owner=None):
         """Asks for the page's pixels of box (x, y, w, h) px, cut by clip. target receives
         the DRAW_IMAGE object at resolve(), or None for a glyph that could not be captured.
         False: no image is made for it (no source, an invalid box, or MAX_PAGE_SHARE
         for a fallback other than <img>). unavailable: an image that was not loaded at the
-        capture (convert.UNLOADED_ATTR, D-191 C1): an UNAVAILABLE placeholder, never a crop."""
+        capture (convert.UNLOADED_ATTR, D-191 C1): an UNAVAILABLE placeholder, never a crop.
+        owner: (anchor, backendNodeId, (x, y, w, h) px in the snapshot, strong), the node whose
+        box this is, verified while it is captured (D-191 R1)."""
         if self.source is None:
             return False
         box = self.pixel_box(x, y, w, h, clip)
@@ -379,6 +491,10 @@ class Bitmaps:
             if kind != "img":
                 return False
         self.requests.append((y0, x0, len(self.requests), kind, box, over_page_share, target))
+        if owner is not None:
+            aid, bid, ref, strong = owner
+            self.anchor_of.setdefault(box, set()).add(aid)
+            self.refs[aid] = (bid, ref, strong)
         return True
 
     def pixel_box(self, x, y, w, h, clip):
@@ -542,7 +658,10 @@ class Bitmaps:
                                                shrink=strat is not None and kinds_of[box] <= RESIZABLE_KINDS)
                 order.append(box)
         boxes = [b for b in order if reason[b] is None]
+        if boxes and hasattr(self.source, "verify"):
+            self.source.verify(self.anchor_of, self.refs, self.k0)
         pixels = self.source.grab(set(boxes)) if boxes else {}
+        why_lost = getattr(self.source, "why", {})
         made = {}                   # box -> content key
         if strat is not None and pixels:
             made = self.adapt(strat, boxes, pixels, kinds_of, limits, reason)
@@ -564,8 +683,12 @@ class Bitmaps:
             key = made.get(box)
             if key is None:
                 why = reason[box]
-                if why is None:                     # captured nothing: the source failed
-                    st["capture_failed"] += 1
+                if why is None:                     # captured nothing: the source failed,
+                    lost = why_lost.get(box)        # or verified it was not as the snapshot (R1)
+                    if lost:
+                        st["not_verified"][lost] = st["not_verified"].get(lost, 0) + 1
+                    else:
+                        st["capture_failed"] += 1
                     if glyph:
                         target(None)                # "?" in the text (D-137 U5)
                         continue

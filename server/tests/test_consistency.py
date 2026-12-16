@@ -46,8 +46,8 @@ class ConsistencyTest(unittest.TestCase):
         self.assertEqual(log.count("layout changed during the capture"), 1, log[-3000:])
         self.assertNotIn("layout changed again", log)
         self.assertIn("captured again (the layout changed)", log)
-        # the shift page was checked twice (the first capture, then the second)
-        self.assertGreaterEqual(log.count("layout check: started"), 2)
+        # the shift page's bitmap owners were verified in both captures (D-191 R1)
+        self.assertGreaterEqual(log.count("owners verified"), 2)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ import threading
 import time
 from contextlib import contextmanager
 from urllib.parse import urldefrag
+from .world import World
 
 SETTLE_MAX_MS = 3000
 RELAYOUT_MS = 300           # at most, after a viewport change (settle())
@@ -54,17 +55,19 @@ SIGNATURE_JS = """() => [document.documentElement.scrollWidth, document.document
 TWO_FRAMES_JS = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))"
 
 
-def settle(page, max_ms=RELAYOUT_MS):
+def settle(page, max_ms=RELAYOUT_MS, world=None):
     """After a viewport change: two animation frames (the new layout is painted), then
     until the page's size and element count stop changing for one poll, at most max_ms.
     Pages that lay themselves out again from a resize handler with a delay longer than
-    this are captured before that."""
+    this are captured before that. The scripts run in the capture's world when given
+    (world.World), else in the page's (tools)."""
+    run = world.run if world is not None else page.evaluate
     t0 = time.monotonic()
-    page.evaluate(TWO_FRAMES_JS)
-    sig = page.evaluate(SIGNATURE_JS)
+    run(TWO_FRAMES_JS)
+    sig = run(SIGNATURE_JS)
     while (time.monotonic() - t0) * 1000 + STABLE_POLL_MS <= max_ms:
         page.wait_for_timeout(STABLE_POLL_MS)
-        now = page.evaluate(SIGNATURE_JS)
+        now = run(SIGNATURE_JS)
         if now == sig:
             break
         sig = now
@@ -253,7 +256,7 @@ class Worker(threading.Thread):
 
     def handle(self, job):
         """job: gen, url, alt (http alternative or None), reload, referer."""
-        from .convert import Converter, capture, LAYOUT_JS
+        from .convert import Converter, capture
         self.check(job)
         b = self.browser
         b.guard.resume()
@@ -280,13 +283,18 @@ class Worker(threading.Thread):
         # work is done again at the newest size (at most MAX_RELAYOUTS times; the
         # session checks the size of the result once more, D-097).
         relayouts = recaptures = 0
+        acquire, acquired = True, None      # lazy images: once per layout, not for a recapture (R1)
         while True:
             t1 = time.monotonic()
             with self.stage(job, "capture"):
                 from .convert import ACQUIRE_MAX_S, CAPTURE_RESERVE_S
                 left = self.cur["deadline"] - time.monotonic() if self.cur else ACQUIRE_MAX_S + CAPTURE_RESERVE_S
                 cap, tm = capture(b.page, b.cdp, natural=getattr(self.a, "log_images", False),
-                                  acquire_s=max(0.0, min(ACQUIRE_MAX_S, left - CAPTURE_RESERVE_S)))
+                                  acquire_s=max(0.0, min(ACQUIRE_MAX_S, left - CAPTURE_RESERVE_S)) if acquire else None)
+            if acquire:
+                acquire, acquired = False, cap.get("lazy")
+            elif cap.get("lazy") is None:
+                cap["lazy"] = acquired
             t2 = time.monotonic()
             with self.stage(job, "convert"):
                 fonts, face_info, policy, limits, *rest = self.convert_args
@@ -299,25 +307,24 @@ class Worker(threading.Thread):
                 self.store.page_done()
             t3 = time.monotonic()
             self.check(job)
-            # The bitmaps were cut from the live page after the snapshot: if the layout
-            # they depend on moved in between, they may not match it (P3).
-            if st["bitmaps"]:
-                with self.stage(job, "layout check"):
-                    now = b.page.evaluate(LAYOUT_JS)
-                if now != cap["layout"]:
-                    was = cap["layout"]
-                    if recaptures < MAX_RECAPTURES:
-                        recaptures += 1
-                        self.log(f"layout changed during the capture (size {was[0]}x{was[1]} -> {now[0]}x{now[1]}, "
-                                 f"{was[2]} -> {now[2]} replaced elements): capturing again")
-                        note += ", captured again (the layout changed)"
-                        continue
-                    self.log(f"layout changed again during the second capture (size {now[0]}x{now[1]}): "
-                             f"shown as captured; its bitmaps may not match its text")
-                    note += ", layout still changing"
+            # The bitmaps are cut from the live page after the snapshot; each one's owner was
+            # checked just before and after its tile (P3, D-191 R1). Moved ones got no pixels:
+            # captured again once, then sent as placeholders, never as a mismatched crop.
+            moved = st.get("not_verified", {}).get("moved", 0)
+            if moved:
+                if recaptures < MAX_RECAPTURES:
+                    recaptures += 1
+                    self.log(f"layout changed during the capture ({moved} bitmaps not where the snapshot "
+                             f"had them): capturing again")
+                    note += ", captured again (the layout changed)"
+                    continue
+                self.log(f"layout changed again during the second capture: {moved} bitmaps not where the "
+                         f"snapshot had them, sent as placeholders")
+                note += f", {moved} bitmaps not shown (the page kept moving)"
             if tuple(self.viewport()) == size or relayouts + 1 >= MAX_RELAYOUTS:
                 break
             relayouts += 1
+            acquire = True
             note += f", laid out again for {self.viewport()[0]}x{self.viewport()[1]}"
             with self.stage(job, "layout"):
                 size = self.fit_viewport()
@@ -354,7 +361,9 @@ class Worker(threading.Thread):
         w, h = self.viewport()
         if (b.page.viewport_size or {}) != {"width": w, "height": h}:
             b.resize(w, h)
-            settle(b.page)
+            w_ = World.of(b.cdp)
+            w_.fresh()
+            settle(b.page, world=w_)
         return (w, h)
 
     def navigate(self, job):
@@ -404,7 +413,9 @@ def tiles_note(st):
     """The viewport capture of a document, for the log (D-191 C2)."""
     if "tiles" not in st:
         return ""
-    out = f" ({st['tiles']} tiles, {st['fallback_tiles']} beyond the viewport, {st['overlays']} fixed or sticky"
+    out = (f" ({st['tiles']} tiles, {st['overlays']} fixed or sticky; {st.get('anchors', 0)} owners verified "
+           f"in {st.get('checks', 0)} checks, {st.get('moved', 0)} bitmaps moved, "
+           f"{st.get('unreachable', 0)} unreachable by scrolling")
     if st.get("capture_stopped"):
         out += f", capture stopped: {st['capture_stopped']}"
     return out + ")"

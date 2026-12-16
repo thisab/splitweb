@@ -64,6 +64,7 @@ class Browser:
                                                     service_workers="block", java_script_enabled=True,
                                                     color_scheme=color_scheme)
             self.page = self.context.new_page()
+            self.page.on("crash", self.crashed)
             self.cdp = self.page.context.new_cdp_session(self.page)
             self.bcdp = self.browser.new_browser_cdp_session()
             self.pids = self.processes()
@@ -78,10 +79,22 @@ class Browser:
         vp = self.page.viewport_size
         old = self.page
         self.page = self.context.new_page()
+        self.page.on("crash", self.crashed)
         if vp:
             self.page.set_viewport_size(vp)
         self.cdp = self.context.new_cdp_session(self.page)
         old.close()
+
+    def crashed(self, page):
+        """A tab whose renderer ended (the worker's watchdog, or a crash) is closed at once.
+        Playwright fails its own pending calls on such a tab, but not CDP commands sent
+        through a CDP session (the capture's scripts, screenshots and snapshot, D-192): those
+        would wait for an answer that never comes. Closing the tab ends them with an error."""
+        self.log("renderer ended: tab closed")
+        try:
+            page.close()
+        except Exception:
+            pass
 
     def processes(self):
         """[(type, pid)] of the browser's processes (SystemInfo.getProcessInfo)."""

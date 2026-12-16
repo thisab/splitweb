@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>reactive</title>
+<style>
+  body { margin: 0; font: 16px Arial, sans-serif; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; height: 40px; background: #334; z-index: 2; }
+  #stick { position: sticky; top: 40px; height: 30px; background: #cc8; z-index: 1; }
+  img { display: block; margin: 20px; }
+  .gap { height: 700px; }
+</style></head>
+<body>
+<div id="bar"></div>
+<div style="height: 40px"></div>
+<div id="stick">A sticky line</div>
+<div id="top"></div>
+<!-- The page reacts to the capture's scrolling, once each: the first scroll inserts a block
+     above every image, and #p3 coming into view inserts another. -->
+<img id="p0" src="/photo?w=200&h=120&seed=50" width="200" height="120" alt="">
+<div class="gap"></div><img id="p1" src="/photo?w=220&h=130&seed=51" width="220" height="130" alt="">
+<div class="gap"></div><img id="p2" src="/photo?w=240&h=140&seed=52" width="240" height="140" alt="">
+<div class="gap"></div><img id="p3" src="/photo?w=260&h=150&seed=53" width="260" height="150" alt="">
+<div class="gap"></div><img id="p4" src="/photo?w=280&h=160&seed=54" width="280" height="160" alt="">
+<div class="gap"></div><img id="p5" src="/photo?w=300&h=170&seed=55" width="300" height="170" alt="">
+<p>End.</p>
+<script>
+  const top_ = document.getElementById('top');
+  const insert = (h, text) => { const d = document.createElement('div'); d.style.height = h + 'px'; d.textContent = text; top_.appendChild(d); };
+  let scrolled = false;
+  addEventListener('scroll', () => { if (!scrolled) { scrolled = true; insert(150, 'Inserted on scroll'); } });
+  let seen = false;
+  new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting && !seen) { seen = true; insert(90, 'Inserted on view'); } })
+    .observe(document.getElementById('p3'));
+</script>
+</body></html>

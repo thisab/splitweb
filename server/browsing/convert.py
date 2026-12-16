@@ -381,6 +381,11 @@ LAZY_JS = r"""(op) => {
     for (const e of imgs) { const s = state(e); if (s) { strict += s.strict; suspect += s.suspect; } }
     return {imgs: imgs.length, strict, suspect};
   }
+  if (op === 'unmark') {
+    let n = 0;
+    for (const r of roots) for (const e of r.querySelectorAll('[data-sw-unloaded]')) try { delAttr.call(e, 'data-sw-unloaded'); n++; } catch (err) {}
+    return n;
+  }
   if (op === 'mark') {
     let n = 0;
     for (const e of imgs) try {
@@ -420,10 +425,16 @@ SCROLL_PASS_JS = r"""async ({max_steps, max_ms, step_ms}) => {
 }"""
 
 
-def acquire_images(page, budget_s=ACQUIRE_MAX_S):
-    """C1: makes lazy images load, within budget_s seconds; returns what was done (for the
-    log). Never fails the capture: a page that refuses the scripts keeps its images as they
-    are, and the marking still runs."""
+SCROLL_AT_JS = "() => [scrollX, scrollY]"
+SCROLL_TO_JS = "([x, y]) => { scrollTo(x, y); return [scrollX, scrollY]; }"
+
+
+def acquire_images(world, budget_s=ACQUIRE_MAX_S):
+    """C1, the acquisition phase (separate from the consistent capture, D-191 R1): makes
+    lazy images load, within budget_s seconds, in the capture's world (world.World); returns
+    what was done (for the log). The page's own scripts run meanwhile and may react to the
+    scroll pass: the capture that follows starts from the state this leaves. Never fails the
+    capture; the scroll position is restored on every exit."""
     t0 = time.monotonic()
     res = {"eager": 0, "pass": None, "wait_ms": []}
     left = lambda: budget_s - (time.monotonic() - t0)
@@ -431,29 +442,38 @@ def acquire_images(page, budget_s=ACQUIRE_MAX_S):
     def ms(cap):
         return int(max(0.0, min(cap / 1000.0, left())) * 1000)
 
+    at = None
     try:
-        res["eager"] = page.evaluate(LAZY_JS, "eager")
+        res["eager"] = world.run(LAZY_JS, "eager")
         if res["eager"] and ms(LAZY_WAIT_MS) > 0:
-            res["wait_ms"].append(page.evaluate(LAZY_WAIT_JS, ms(LAZY_WAIT_MS)))
-        before = page.evaluate(LAZY_JS, "count")
+            res["wait_ms"].append(world.run(LAZY_WAIT_JS, ms(LAZY_WAIT_MS)))
+        before = world.run(LAZY_JS, "count")
         res["before"] = before
         if before and before.get("suspect") and ms(SCROLL_PASS_MS) > 0:
-            res["pass"] = page.evaluate(SCROLL_PASS_JS, {"max_steps": SCROLL_STEPS_MAX,
-                                                         "max_ms": ms(SCROLL_PASS_MS), "step_ms": SCROLL_STEP_MS})
-            res["eager"] += page.evaluate(LAZY_JS, "eager") or 0
+            at = world.run(SCROLL_AT_JS)
+            res["pass"] = world.run(SCROLL_PASS_JS, {"max_steps": SCROLL_STEPS_MAX,
+                                                     "max_ms": ms(SCROLL_PASS_MS), "step_ms": SCROLL_STEP_MS})
+            res["eager"] += world.run(LAZY_JS, "eager") or 0
             if ms(FINAL_WAIT_MS) > 0:
-                res["wait_ms"].append(page.evaluate(LAZY_WAIT_JS, ms(FINAL_WAIT_MS)))
+                res["wait_ms"].append(world.run(LAZY_WAIT_JS, ms(FINAL_WAIT_MS)))
     except Exception as e:                  # the page's own state: logged, never fatal
         res["error"] = str(e).splitlines()[0][:120]
+    finally:
+        if at is not None:                  # the pass restores it itself; this covers its failure
+            try:
+                world.run(SCROLL_TO_JS, at)
+            except Exception:
+                pass
     res["ms"] = int((time.monotonic() - t0) * 1000)
     return res
 
 
-def mark_unloaded(page):
+def mark_unloaded(world, op="mark"):
     """Marks every image still loading or without a source (UNLOADED_ATTR), just before the
-    snapshot reads the attributes; returns how many."""
+    snapshot reads the attributes; returns how many. op "unmark" removes the marks again,
+    right after the snapshot (the page is left as it was)."""
     try:
-        return page.evaluate(LAZY_JS, "mark") or 0
+        return world.run(LAZY_JS, op) or 0
     except Exception:
         return 0
 
@@ -464,37 +484,73 @@ def over_white(c):
     return tuple(int(round(v * a + 255 * (1 - a))) for v in (r, g, b))
 
 
+SETTLE_MS = 1000         # after acquisition: at most this long until the layout stops changing
+SETTLE_POLL_MS = 100
+
+
+def settle_layout(world, max_ms=SETTLE_MS):
+    """After the acquisition: waits until two readings of LAYOUT_JS SETTLE_POLL_MS apart agree,
+    at most max_ms; returns the time taken. Pages that keep changing are captured anyway:
+    the bitmaps are verified one by one (bitmaps.BandSource)."""
+    t0 = time.monotonic()
+    try:
+        was = world.run(LAYOUT_JS)
+        while (time.monotonic() - t0) * 1000 + SETTLE_POLL_MS <= max_ms:
+            time.sleep(SETTLE_POLL_MS / 1000)
+            now = world.run(LAYOUT_JS)
+            if now == was:
+                break
+            was = now
+    except Exception:
+        pass
+    return int((time.monotonic() - t0) * 1000)
+
+
 def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S):
     """Snapshot of the loaded page: dict for to_page(), plus timings in ms. With
     full_shot, also a screenshot of the whole page (up to SCREENSHOT_MAX_HEIGHT) when it
     has content for bitmaps, for converting the capture later without the page;
     otherwise the converter takes the pixels it needs from the live page (prepare()). With
-    `natural`, the intrinsic sizes of the images are read too (log only, D6 P0)."""
+    `natural`, the intrinsic sizes of the images are read too (log only, D6 P0).
+
+    Two phases (D-191 R1): acquisition (acquire_images, skipped with acquire_s None, as for a
+    second capture of the same load), during which the page may react freely, then a settle
+    and the consistent capture, whose bitmaps the converter verifies against this snapshot
+    (bitmaps.BandSource). Every script runs in the capture's isolated world (world.World)."""
     from .worker import settle
+    from .world import World
+    world = World.of(cdp)
+    world.fresh()                   # this document's world (the page may have navigated)
     t = {}
-    lazy = acquire_images(page, max(0.0, min(ACQUIRE_MAX_S, acquire_s))) if acquire_s is not None else None
+    lazy = acquire_images(world, max(0.0, min(ACQUIRE_MAX_S, acquire_s))) if acquire_s is not None else None
+    if lazy and (lazy.get("pass") or lazy.get("eager")):
+        t["settle_ms"] = settle_layout(world)
     t0 = time.monotonic()
-    revealed = page.evaluate(REVEAL_JS)
+    revealed = world.run(REVEAL_JS)
     if revealed:
-        settle(page)        # the revealed content's own layout replaces its placeholder size
+        settle(page, world=world)   # the revealed content's own layout replaces its placeholder size
     t["reveal_ms"] = int((time.monotonic() - t0) * 1000)
     t0 = time.monotonic()
-    mapped = page.evaluate(MAP_FONTS_JS, MAP_FONTS_BUDGET_MS)
+    mapped = world.run(MAP_FONTS_JS, MAP_FONTS_BUDGET_MS)
     # web fonts still loading: waited for, within FONTS_READY_MS (the mapped faces are
     # local; this matters for icon fonts and for the pixels of glyph bitmaps)
-    t["fonts_ready"] = page.evaluate(FONTS_READY_JS, FONTS_READY_MS)
+    t["fonts_ready"] = world.run(FONTS_READY_JS, FONTS_READY_MS)
     t["fonts_ms"] = int((time.monotonic() - t0) * 1000)
-    layout = page.evaluate(LAYOUT_JS)
+    layout = world.run(LAYOUT_JS)
     nat = []
     if natural:
         try:
-            nat = page.evaluate(NATURAL_JS)
+            nat = world.run(NATURAL_JS)
         except Exception:               # log only: never fail a capture for it
             nat = []
-    unloaded = mark_unloaded(page)
+    unloaded = mark_unloaded(world)
     t0 = time.monotonic()
-    snap = cdp.send("DOMSnapshot.captureSnapshot", {"computedStyles": STYLE_PROPS,
-                                                    "includePaintOrder": True})
+    try:
+        snap = cdp.send("DOMSnapshot.captureSnapshot", {"computedStyles": STYLE_PROPS,
+                                                        "includePaintOrder": True})
+    finally:
+        if unloaded:
+            mark_unloaded(world, "unmark")
     t["snapshot_ms"] = int((time.monotonic() - t0) * 1000)
     shot = None
     strings, doc = snap["strings"], snap["documents"][0]
@@ -510,7 +566,7 @@ def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S):
             if k < len(st_) and st_[k] >= 0:
                 vals.add(leading_color(strings[st_[k]]))
     unread = sorted(v for v in vals if v and parse_color(v) is None)
-    colors = page.evaluate(RESOLVE_COLORS_JS, unread) if unread else {}
+    colors = world.run(RESOLVE_COLORS_JS, unread) if unread else {}
     t["colors_ms"] = int((time.monotonic() - t0) * 1000)
     names = doc["nodes"].get("nodeName", [])
     lay = doc["layout"]
@@ -658,6 +714,7 @@ class Converter:
         bm = Bitmaps(self.source, self.policy, self.limits, self.store,
                      page_area=max(1.0, doc_w * doc_h), viewport=cap.get("viewport"),
                      natural=cap.get("natural"), strategy=self.strategy)
+        bm.k0 = cap.get("layout")
         replaced_memo = {}          # node -> the node or one of its ancestors is replaced
 
         def replaced_or_inside(n):
@@ -676,11 +733,25 @@ class Converter:
             in that element's bitmap (the shapes and text of an inline SVG)."""
             return replaced_or_inside(parent[n] if 0 <= n < len(parent) else -1)
 
-        def bitmap(kind, order, phase, x, y, w, h, clip, unavailable=False):
+        bids = nodes.get("backendNodeId", [])
+
+        def owner(n):
+            """The node a bitmap of node n is verified by (D-191 R1): n itself, or for a
+            pseudo-element its element; strong if its live box is its snapshot box by
+            construction (a text node, or a replaced element)."""
+            a = n
+            if 0 <= a < len(names) and names[a].startswith("::") and a < len(parent) and parent[a] >= 0:
+                a = parent[a]
+            if not (0 <= a < len(bids)) or a not in layout_of:
+                return None
+            return (a, bids[a], tuple(lay["bounds"][layout_of[a]]), names[a] == "#text" or is_replaced(names[a]))
+
+        def bitmap(kind, order, phase, x, y, w, h, clip, unavailable=False, node=None):
             def target(o):
                 if o is not None:
                     add(order, phase, o, clip)
-            return bm.request(kind, x, y, w, h, clip, target, unavailable=unavailable)
+            return bm.request(kind, x, y, w, h, clip, target, unavailable=unavailable,
+                              owner=owner(node) if node is not None else None)
 
         unloaded_attr = strings.index(UNLOADED_ATTR) if cap.get("unloaded") and UNLOADED_ATTR in strings else -1
 
@@ -807,7 +878,7 @@ class Converter:
             if has_fill and (s[S["mask-image"]] not in ("none", "") or s[S["-webkit-mask-image"]] not in ("none", "")):
                 # a color shaped by a mask (icons): a bitmap when small, else not drawn
                 has_fill = False
-                if not (w <= ICON_MAX and h <= ICON_MAX and bitmap("mask", order, 1, x, y, w, h, clip)):
+                if not (w <= ICON_MAX and h <= ICON_MAX and bitmap("mask", order, 1, x, y, w, h, clip, node=n)):
                     st["masked"] += 1
             if has_fill or any_border:
                 add(order, 0, {"op": P().RECT, "bounds": (fx(x), fx(y), fx(w), fx(h)),
@@ -821,7 +892,7 @@ class Converter:
                 blockers.append((order, intersect(clip, (x, y, w, h)) if clip else (x, y, w, h)))
             if is_replaced(names[n]):
                 bitmap(names[n].lower(), order, 1, x, y, w, h, clip,
-                       unavailable=names[n] == "IMG" and unloaded(n))
+                       unavailable=names[n] == "IMG" and unloaded(n), node=n)
         # text boxes
         def run_text(k, li):
             """(styles, raw text, body, face, size, kept) of text box k, or None if it has
@@ -902,7 +973,7 @@ class Converter:
                     tcol = sc
                     st["stroke_text"] += 1
                 elif clips_text(n) or (shadow and shadow[3] > 0):
-                    if bitmap("effect", paint[li], 2, x, y, w, h, clip):
+                    if bitmap("effect", paint[li], 2, x, y, w, h, clip, node=n):
                         st["effect_text"] += 1
                         continue
                     alt = rgba(s[S["color"]])     # no bitmap: the color, if visible
@@ -916,7 +987,7 @@ class Converter:
             if face is None:
                 # a font the mapping left alone (an icon font, or a page font it did not
                 # reach): one line of it as a bitmap, else left out
-                if not (h <= ICON_MAX and bitmap("font", paint[li], 2, x, y, w, h, clip)):
+                if not (h <= ICON_MAX and bitmap("font", paint[li], 2, x, y, w, h, clip, node=n)):
                     st["icon_runs"] += 1
                 continue
             kind, bold, italic, ttf = face
@@ -1083,7 +1154,7 @@ class Converter:
                         o["text"] = bytes(t)
                         st["replaced_chars"] += 1
                 st["glyph_chars"] += g1 - g0 + 1
-                if not bm.request("glyph", gx0, gy0, gx1 - gx0, gy1 - gy0, clip, target):
+                if not bm.request("glyph", gx0, gy0, gx1 - gx0, gy1 - gy0, clip, target, owner=owner(n)):
                     target(None)
             st["texts"] += len({id(o) for o, _ in texts})
             st["chars"] += len(data)
@@ -1130,6 +1201,7 @@ class Converter:
 
     images = None
     page = None
+    world = None
 
     def measure(self, cap, need):
         """{(font, cluster): [width, left, right, ascent, descent]} for the pairs in
@@ -1140,7 +1212,8 @@ class Converter:
         todo = sorted(need - got.keys())[:max(0, MEASURE_MAX - len(got))]
         if todo and self.page is not None:
             try:
-                for (f, t), m in zip(todo, self.page.evaluate(MEASURE_JS, [list(p) for p in todo])):
+                run = self.world.run if self.world is not None else self.page.evaluate
+                for (f, t), m in zip(todo, run(MEASURE_JS, [list(p) for p in todo])):
                     if m and all(isinstance(v, (int, float)) for v in m):
                         got[(f, t)] = m
             except Exception:       # page gone: the box widths are used instead
@@ -1155,6 +1228,9 @@ class Converter:
         from .bitmaps import BandSource, ShotSource
         self.images = {}
         self.page = page
+        if cdp is not None:
+            from .world import World
+            self.world = World.of(cdp)
         doc = cap["snapshot"]["documents"][0]
         if cap.get("screenshot"):
             from PIL import Image

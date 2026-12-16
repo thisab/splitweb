@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>unreachable</title>
+<style> body { margin: 0; font: 16px Arial, sans-serif; } img { display: block; } </style></head>
+<body>
+<p>The first time this page is scrolled it removes most of its height, so the place where the
+second image was can no longer be scrolled to.</p>
+<img id="near" src="/photo?w=120&h=80&seed=80" width="120" height="80" alt="">
+<div id="spacer" style="height: 2000px"></div>
+<img id="low" src="/photo?w=120&h=80&seed=81" width="120" height="80" alt="">
+<script>
+  let done = false;
+  addEventListener('scroll', () => { if (!done) { done = true; document.getElementById('spacer').style.height = '100px'; } });
+</script>
+</body></html>
