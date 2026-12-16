@@ -61,7 +61,8 @@ def scenarios(base):
                  "confirm:typed-six=ok", "result=REFRESHED", "expect:field:1=typed-six"],
         # entry.html (the P233 script's page): a button keeps the page busy about 3 s; a text
         # confirmed meanwhile waits and is sent after the result; the page sets the field (shown
-        # again), removes another (dropped) or masks a third (dropped)
+        # again), removes another (dropped) or masks a third (dropped); an entry open while a slow
+        # submission is outstanding is closed by the page that arrives
         "entry": [go("entry.html"), "_click:button#1", "open:1", "confirm:typed-seven=wait",
                   "result=REFRESHED", "result=REFRESHED", "expect:field:1=typed-seven",
                   "_click:button#2", "open:1", "confirm:typed-eight=wait", "result=REFRESHED",
@@ -70,7 +71,9 @@ def scenarios(base):
                   "_click:button#3", "open:2", "confirm:typed-nine=wait", "result=REFRESHED",
                   "expect:dropped=gone", "expect:entry=none",
                   "_click:button#4", "open:2", "confirm:typed-nine=wait", "result=REFRESHED",
-                  "expect:dropped=pass", "expect:entry=none"],
+                  "expect:dropped=pass", "expect:entry=none",
+                  "_click:button#5", "open:1", "expect:entry=open", "result=NAVIGATED",
+                  "expect:dropped=load", "expect:entry=none"],
         # the field changes when focused: STALE, nothing entered; Enter withheld when the
         # field loses the focus: NOT_SUBMITTED, accepted only for a submitted text
         "fields": [go("fields.html"), "open:2", "confirm:zzz=ok", "result=STALE",

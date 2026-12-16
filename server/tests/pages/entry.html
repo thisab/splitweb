@@ -10,13 +10,15 @@
   <button id="remove" type="button" onclick="busy(() => { el('b').remove(); })">Busy, remove</button>
   <button id="mask" type="button" onclick="busy(() => { el('c').type = 'password'; })">Busy, mask</button>
   <span id="tick">0</span></div>
+<form class="row" action="/slow" method="get"><input type="hidden" name="s" value="5"><input type="hidden" name="to" value="result.html"><button id="slow" type="submit">Slow</button></form>
 <div class="row"><button id="later" type="button">Later</button></div>
 <div style="height: 1500px"></div>
 <div class="row"><label><input id="low" type="checkbox"> Low</label></div>
 <script>
 // A button keeps the page changing every 200 ms for 2.4 s, so that its result (after the
 // server's settling) comes about 3 s after the click; then it acts on a field. A text
-// confirmed meanwhile waits for that result. The Later button goes 6 s after the load, after
+// confirmed meanwhile waits for that result. Slow submits a form answered after 5 s: an entry
+// opened meanwhile is closed by the page that arrives. The Later button goes 6 s after the load, after
 // the one late recapture: a click on it from the first document is STALE. Low, far below,
 // is a check box for a click while scrolled (SAME_PAGE, RESTORE).
 function el(id) { return document.getElementById(id); }
