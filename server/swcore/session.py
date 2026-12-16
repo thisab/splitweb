@@ -9,13 +9,18 @@ RELOAD, STOP, CLICK hit-testing, downloads with credit, and the adaptation of a 
 the client's faces, pixel format, palette, image limits, max_message and
 document_budget) is here, once. No Chromium import: the synthetic server runs without it.
 
-Protocol 0.4 (C2g g3). Images: a Page carries its images as `imgplan.ImageIn` (content key,
+Protocol 0.5 (D-194): with INTERACTION (feature 13) the session checks and answers CLICK and
+INPUT_TEXT (admission, revision, target, result, superseding, deadline; 10.11, 10.12); the
+live page is the subclass's (dispatch()).
+
+Images (since 0.4, C2g g3): a Page carries its images as `imgplan.ImageIn` (content key,
 candidate forms from `imgenc`, glyph flag, or the placeholder reason of an image that was not
 captured); build() hands them to the session's `imgplan.Planner` in planner order and emits its
 decisions in the order of docs/c2/C2G-SERVER-MIGRATION.md §3.3: frees allowed before the
 document, BEGIN_DOCUMENT, frees and registrations, fonts, records (IMAGE_PLACEHOLDER in place of
 each pixel image not sent), SCROLL_TO, END_DOCUMENT, then the frees its end allows.
 """
+import re
 import select
 import socket
 import socketserver
@@ -48,12 +53,30 @@ U32_MAX = 0xFFFFFFFF
 DOC_OPS = {P.RECT, P.TEXT, P.DRAW_IMAGE, P.INTERACTIVE_REGION, P.LAYER, P.DRAW_MASK,
            P.IMAGE_PLACEHOLDER}
 REPORT_LOG_MAX = 256        # distinct (code, subject) CLIENT_ERRORs logged per session
+# Interaction (feature 13; PROTOCOL.md 10.11 to 10.13)
+NO_CHANGE, REFRESHED, NAVIGATED, STALE, REFUSED, SUPERSEDED, FAILED = range(7)
+OUTCOME_NAMES = ("NO_CHANGE", "REFRESHED", "NAVIGATED", "STALE", "REFUSED", "SUPERSEDED", "FAILED")
+RESULT_BY_S = 59.5          # the result of an interaction, at the latest this long after receipt (60 s)
+TEXT_DOCS_KEPT = 16         # documents of one page load an INPUT_TEXT may name (10.12 step 2)
+SUPERSEDING = {"NAVIGATE", "BACK", "FORWARD", "RELOAD", "STOP"}           # 10.12 step 7
+CANCELS_RECAPTURE = SUPERSEDING | {"CLICK", "INPUT_TEXT", "RESIZE"}       # 10.13
 log_lock = threading.Lock()
+
+
+# PROTOCOL.md 10.12 step 8: no query or fragment of a URL in any log (a form submitted with
+# GET carries its values in the query). Everything logged passes through log(), which
+# replaces a "?" or "#" that follows other characters, and what comes after it up to the
+# next white space or quote, with its length.
+_QUERY = re.compile(r"(?<=[^\s\"'<>(\[])([?#])([^\s\"'<>]+)")
+
+
+def redact(text):
+    return _QUERY.sub(lambda m: f"{m.group(1)}<{len(m.group(2))}>", text)
 
 
 def log(sid, text):
     with log_lock:
-        print(f"{time.strftime('%H:%M:%S')} [{sid}] {text}", flush=True)
+        print(f"{time.strftime('%H:%M:%S')} [{sid}] {redact(str(text))}", flush=True)
 
 
 # ------------------------------------------------------------------- pages
@@ -202,6 +225,14 @@ class Session:
         self.dl_last = 0
         self.ping_token = 0
         self.features = []
+        # interaction (10.11, 10.12): the one without a result yet, its receipt time, the
+        # RESIZE that waits behind it, and the client-message checker (seq rules)
+        self.ia = None
+        self.deferred_resize = None
+        self.c2s = None
+        self.received_at = time.monotonic()
+        self.shown_load = None          # the page load of the latest document (9.1)
+        self.text_docs = {}             # revision -> {target_node: (flags, value_key)}, that load
 
     # transport
     def send(self, data):
@@ -249,6 +280,7 @@ class Session:
             return None
         payload = bytes(self.inbuf[6:6 + n])
         del self.inbuf[:6 + n]
+        self.received_at = self.last_recv     # 10.12: an interaction's time runs from here
         return op, payload
 
     def idle(self):
@@ -310,6 +342,11 @@ class Session:
             first = False
             if op in P.FEATURE_OF and P.FEATURE_OF[op] not in self.features:
                 self.error(1, 1, op, f"{P.NAMES[op]} without the {P.FEATURES[P.FEATURE_OF[op]]} feature")
+            self.before_request(P.NAMES[op], msg)
+            if P.NAMES[op] == "RESIZE" and self.ia is not None:
+                self.deferred_resize = msg      # 10.12 step 7: it waits for the interaction
+                log(self.sid, f"RESIZE {msg['width']}x{msg['height']}: after the interaction")
+                continue
             getattr(self, "on_" + P.NAMES[op].lower(), self.unexpected)(msg)
 
     def unexpected(self, msg):
@@ -360,6 +397,9 @@ class Session:
         offered = set(caps[P.T_FEATURES][0]["features"]) if P.T_FEATURES in caps else set()
         implemented = set(self.FEATURES) - ({P.F_JPEG} if getattr(self.a, "no_jpeg", False) else set())
         self.features = sorted(offered & implemented)    # 5.10: only implemented features
+        if P.F_INTERACTION in self.features and P.F_SCROLL not in self.features:
+            self.features.remove(P.F_INTERACTION)     # 5.9: INTERACTION requires SCROLL_POSITION
+        self.c2s = P.StreamChecker(P.Session("c2s", charset=CHARSET, features=self.features))
         # the encoding policy (IMAGES.md §11) and the image table (§10.5) of the session
         self.policy = E.Policy(self.fmt, tuple(self.palette) if self.fmt == P.PAL8 else (),
                                deflate=P.F_DEFLATE in self.features, jpeg=P.F_JPEG in self.features)
@@ -494,6 +534,7 @@ class Session:
         if self.pending and time.monotonic() >= self.pending[0]:
             self.pending = None
             self.show()
+        self.interaction_tick()
         if self.dl and self.dl.state == "offered" and time.monotonic() >= self.dl.expires:
             self.dl_end(2, "the offer expired")
 
@@ -630,6 +671,13 @@ class Session:
             self.show()
 
     def on_click(self, msg):
+        if self.interacting():
+            self.admit(msg)
+            return
+        problems = []
+        self.c2s.on_click(None, msg, problems)       # seq and target_node 0 without INTERACTION
+        if problems:
+            self.error(1, 1, P.CLICK, "; ".join(problems))
         if not self.sent or msg["revision"] != self.sent[0]:
             return
         x, y, layer = msg["x"], msg["y"], msg["layer_id"]
@@ -649,6 +697,138 @@ class Session:
         log(self.sid, f"CLICK: link to {target}")
         self.go(target)
 
+    # interaction (10.11, 10.12)
+    def interacting(self):
+        return P.F_INTERACTION in self.features
+
+    def before_request(self, name, msg):
+        """Called for every client message before its handler: the late recapture is
+        cancelled by the requests of 10.13, and an interaction without a result is ended by
+        those of 10.12 step 7 (SUPERSEDED, sent before anything the request produces)."""
+        if name in CANCELS_RECAPTURE:
+            self.cancel_recapture()
+        if name in SUPERSEDING and self.ia is not None:
+            log(self.sid, f"interaction {self.ia['seq']}: superseded by {name}")
+            self.abandon_interaction()
+            self.finish(SUPERSEDED)
+
+    def cancel_recapture(self):
+        """Hook: the late recapture planned or running is cancelled (10.13)."""
+
+    def abandon_interaction(self):
+        """Hook: the interaction's work in progress is abandoned (superseded, or past its
+        deadline); nothing of it is sent."""
+
+    def busy(self):
+        """Hook: a request received earlier is still being handled (a load): an interaction
+        waits for it (10.12 step 1)."""
+        return self.pending is not None
+
+    def dispatch(self, ia):
+        """Hook: 10.12 steps 4 to 6 for an interaction that passed steps 2 and 3; it ends with
+        finish(). A server without a live page answers NO_CHANGE."""
+        self.finish(NO_CHANGE)
+
+    def on_input_text(self, msg):
+        self.admit(msg)
+
+    def admit(self, msg):
+        """A CLICK or INPUT_TEXT with INTERACTION: checked as a message of the session (seq,
+        one at a time), then started at once or after the requests before it (step 1)."""
+        op = msg["op"]
+        problems = []
+        (self.c2s.on_click if op == P.CLICK else self.c2s.on_input_text)(None, msg, problems)
+        if problems:
+            self.error(1, 1, op, "; ".join(problems))
+        if self.ia is not None:
+            self.error(1, 1, op, f"{P.NAMES[op]} before the result of interaction {self.ia['seq']} (10.11)")
+        self.ia = {"seq": msg["seq"], "op": op, "msg": msg, "origin": self.received_at, "started": False}
+        what = (f"CLICK at {msg['x'] / 64:.1f},{msg['y'] / 64:.1f} layer {msg['layer_id']}, scroll "
+                f"{msg['scroll_x'] / 64:.0f},{msg['scroll_y'] / 64:.0f}" if op == P.CLICK else
+                f"INPUT_TEXT of {len(msg['text'])} bytes" + (" with SUBMIT" if msg["flags"] & P.INPUT_SUBMIT else ""))
+        log(self.sid, f"interaction {msg['seq']}: {what}, revision {msg['revision']}, target {msg['target_node']}")
+        self.start_interaction()
+
+    def start_interaction(self):
+        ia = self.ia
+        if ia is None or ia["started"] or self.busy():
+            return
+        ia["started"] = True
+        outcome = self.check_document(ia)
+        if outcome is not None:
+            self.finish(outcome)
+            return
+        self.dispatch(ia)
+
+    def check_document(self, ia):
+        """10.12 steps 2 and 3: None if the interaction may go on, else STALE or REFUSED
+        (with no refresh). Sets ia["region"], ia["regions"] and ia["layer"]."""
+        m = ia["msg"]
+        latest = self.sent[0] if self.sent else None
+        tn = m["target_node"]
+        if latest is None:
+            return STALE
+        if ia["op"] == P.CLICK:
+            if m["revision"] != latest:
+                log(self.sid, f"interaction {ia['seq']}: revision {m['revision']} is not the latest ({latest})")
+                return STALE
+        elif m["revision"] != latest:
+            old, new = self.text_docs.get(m["revision"]), self.text_docs.get(latest)
+            if old is None or new is None or tn not in old or tn not in new or old[tn] != new[tn]:
+                log(self.sid, f"interaction {ia['seq']}: revision {m['revision']} is older and the field "
+                              f"changed since, or is of another page load")
+                return STALE
+        regions = [o for o in self.sent[1] if o["op"] == P.INTERACTIVE_REGION and o["target_node"] == tn]
+        if not regions:
+            log(self.sid, f"interaction {ia['seq']}: no region {tn} in document {latest}")
+            return REFUSED
+        r = regions[0]
+        if ia["op"] == P.CLICK:
+            if r["kind"] not in (P.LINK, P.BUTTON, P.CHECKBOX):
+                log(self.sid, f"interaction {ia['seq']}: CLICK on a region of kind {r['kind']}")
+                return REFUSED
+            x, y, layer = m["x"], m["y"], m["layer_id"]
+            if not any(o["parent_id"] == layer and o["bounds"][0] <= x < o["bounds"][0] + o["bounds"][2]
+                       and o["bounds"][1] <= y < o["bounds"][1] + o["bounds"][3] for o in regions):
+                log(self.sid, f"interaction {ia['seq']}: the point is outside the target")
+                return REFUSED
+            ia["layer"] = next(({"mode": o["mode"], "y": o["bounds"][1] / 64, "h": o["bounds"][3] / 64,
+                                 "top": o["sticky_top"] / 64, "limit": o["limit_bottom"] / 64}
+                                for o in self.sent[1] if o["op"] == P.LAYER and o["object_id"] == layer), None)
+        elif r["kind"] != P.TEXT_INPUT or r["flags"] & P.RF_PASSWORD:
+            log(self.sid, f"interaction {ia['seq']}: INPUT_TEXT to a region of kind {r['kind']}"
+                          + (" (password)" if r["kind"] == P.TEXT_INPUT else ""))
+            return REFUSED
+        ia["region"] = r
+        return None
+
+    def finish(self, outcome, flags=0):
+        """Sends the interaction's INTERACTION_RESULT and ends it; a RESIZE that waited is
+        then handled."""
+        ia, self.ia = self.ia, None
+        if ia is None:
+            return
+        rev = self.sent[0] if self.sent else 0
+        self.send(self.frame({"op": P.INTERACTION_RESULT, "seq": ia["seq"], "outcome": outcome,
+                              "flags": flags, "revision": rev}))
+        log(self.sid, f"interaction {ia['seq']}: result {OUTCOME_NAMES[outcome]}"
+                      + (" NOT_SUBMITTED" if flags else "") + f", revision {rev}, "
+                      f"{time.monotonic() - ia['origin']:.2f} s after receipt")
+        if self.deferred_resize is not None:
+            msg, self.deferred_resize = self.deferred_resize, None
+            self.on_resize(msg)
+
+    def interaction_tick(self):
+        """Starts a waiting interaction, and ends one past its deadline with FAILED."""
+        if self.ia is None:
+            return
+        if not self.ia["started"]:
+            self.start_interaction()
+        if self.ia is not None and time.monotonic() - self.ia["origin"] > RESULT_BY_S:
+            log(self.sid, f"interaction {self.ia['seq']}: no result within the deadline")
+            self.abandon_interaction()
+            self.finish(FAILED)
+
     # documents
     def show(self):
         if self.at != self.shown and self.shown >= 0 and self.last_page is not None \
@@ -664,18 +844,30 @@ class Session:
             return
         self.present(page, t0)
 
-    def present(self, page, t0):
-        """Sends page as the document of the entry self.shown."""
+    def present(self, page, t0, same_page=False, restore=False):
+        """Sends page as the document of the entry self.shown. With INTERACTION, same_page:
+        the document shows the page load of the previous one (SAME_PAGE, 9.1), and restore:
+        it is a refresh, which keeps the client's scroll position (SCROLL_TO RESTORE)."""
         url, announced = self.history[self.shown]   # page() may have recorded the final URL
-        frames, objs, st = self.build(page, announced)
+        same_page = same_page and self.interacting() and self.sent is not None
+        restore = restore and same_page
+        frames, objs, st = self.build(page, announced, same_page, restore)
         data = b"".join(frames)
         self.deliver(url, data)
         self.sent = (self.revision, objs)
         self.last_page = page
+        # the text fields of this page load's documents, for INPUT_TEXT (10.12 step 2)
+        if not same_page:
+            self.text_docs = {}
+        self.text_docs[self.revision] = dict(getattr(page, "fields", None) or {})
+        for r in sorted(self.text_docs)[:-TEXT_DOCS_KEPT]:
+            del self.text_docs[r]
+        self.shown_load = getattr(page, "load", None)
         log(self.sid, f"document {self.revision} {announced}: {len(objs)} objects, {len(data)} bytes, "
-                      f"{st}, {int((time.monotonic() - t0) * 1000)} ms")
+                      + ("same page, " if same_page else "") + ("refresh, " if restore else "")
+                      + f"{st}, {int((time.monotonic() - t0) * 1000)} ms")
 
-    def build(self, page, announced):
+    def build(self, page, announced, same_page=False, restore=False):
         st = {"registered": 0, "reused": 0, "freed": 0, "placeholders": {}, "encoded": {},
               "masks_dropped": 0, "dropped": 0, "truncated": False}
         objs = [dict(o) for o in page.objects]
@@ -686,6 +878,9 @@ class Session:
             for o in objs:
                 if o["parent_id"] in sticky:
                     o["parent_id"] = 0
+        if not self.interacting():
+            # 9.5: without INTERACTION, links only (a page converted for another session)
+            objs = [o for o in objs if o["op"] != P.INTERACTIVE_REGION or o["kind"] == P.LINK]
         keep = []
         for o in objs:
             op = o["op"]
@@ -795,14 +990,19 @@ class Session:
             width, flags = self.vw * 64, 1
         if st["truncated"]:
             flags |= 2
+        if same_page:
+            flags |= P.DOC_SAME_PAGE
         begin = self.frame({"op": P.BEGIN_DOCUMENT, "revision": self.revision, "width": width,
                             "height": height, "background": page.bg, "flags": flags, "cost": cost,
                             "url": announced.encode("ascii", "replace"), "title": page.title})
         end = self.frame({"op": P.END_DOCUMENT, "revision": self.revision, "object_count": len(objs),
                           "build_ms": 0})
         initial = []
-        t = fragment_target(page, announced) if P.F_SCROLL in self.features else None
-        if t and t != (0, 0):
+        t = fragment_target(page, announced) if P.F_SCROLL in self.features and not restore else None
+        if restore:
+            initial = [self.frame({"op": P.SCROLL_TO, "revision": self.revision, "x": 0, "y": 0,
+                                   "reason": 2, "flags": 0, "url": b""})]
+        elif t and t != (0, 0):
             initial = [self.frame({"op": P.SCROLL_TO, "revision": self.revision, "x": t[0], "y": t[1],
                                    "reason": 0, "flags": 0, "url": b""})]
             st["initial"] = f"{t[0] / 64:.0f},{t[1] / 64:.0f}"

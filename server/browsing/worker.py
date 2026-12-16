@@ -43,11 +43,15 @@ def same_document(a, b):
 class Result:
     """kind: "page" (a converted page), or for an error: "network" (the site could not be
     reached or was refused), "timeout" (the request passed its deadline) or "internal"
-    (a failure inside the server)."""
-    def __init__(self, gen, page=None, url=None, error=None, size=None, kind=None):
+    (a failure inside the server). load: the page load the page shows (interact.load_key).
+    interaction: for an interaction job, its answer (interact.Interaction.answer); recapture:
+    True for a late recapture (10.13), whose page is None when nothing is to be sent."""
+    def __init__(self, gen, page=None, url=None, error=None, size=None, kind=None, load=None,
+                 interaction=None, recapture=False):
         self.gen, self.page, self.url, self.error = gen, page, url, error
         self.size = size            # (w, h) of the viewport the page was laid out for
         self.kind = kind or ("page" if error is None else "network")
+        self.load, self.interaction, self.recapture = load, interaction, recapture
 
 
 SIGNATURE_JS = """() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight,
@@ -74,8 +78,11 @@ def settle(page, max_ms=RELAYOUT_MS, world=None):
 
 
 class Worker(threading.Thread):
-    def __init__(self, sid, args, viewport, convert_args, current_gen, log):
+    def __init__(self, sid, args, viewport, convert_args, current_gen, log, interaction=False):
         super().__init__(daemon=True, name=f"chromium-{sid}")
+        from .convert import Targets
+        self.interaction = interaction      # the session enabled INTERACTION (feature 13)
+        self.targets = Targets()            # target_node values of the session (9.5)
         self.sid, self.a, self.viewport = sid, args, viewport       # viewport(): (w, h), latest
         self.convert_args, self.current_gen, self.log = convert_args, current_gen, log
         self.jobs, self.results = queue.Queue(), queue.Queue()
@@ -150,9 +157,16 @@ class Worker(threading.Thread):
                 job = self.jobs.get()
                 if job is None:
                     break
-                deadline = time.monotonic() + getattr(self.a, "page_deadline", PAGE_DEADLINE_S)
+                deadline = job.get("deadline") or time.monotonic() + getattr(self.a, "page_deadline",
+                                                                             PAGE_DEADLINE_S)
                 self.cur = {"job": job, "stage": None, "deadline": deadline, "ended": None}
                 try:
+                    if job.get("task") == "interact":
+                        self.interact(job)
+                        continue
+                    if job.get("task") == "recapture":
+                        self.recapture(job)
+                        continue
                     self.handle(job)
                 except Exception as e:
                     self.tab_url = None
@@ -183,16 +197,18 @@ class Worker(threading.Thread):
     @contextmanager
     def stage(self, job, name):
         """A step that may take long: checked against STOP and the deadline before it
-        starts, logged when it starts and when it ends, and watched while it runs."""
+        starts, logged when it starts and when it ends, and watched while it runs. A stage
+        inside another (the captures of an interaction) gives the watch back to the outer one."""
         self.check(job)
         cur = self.cur
         t = time.monotonic()
+        outer = cur.get("stage"), cur.get("t_stage")
         cur["stage"], cur["t_stage"] = name, t
         self.log(f"{name}: started" + (f" {job['url']}" if name == "load" else ""))
         try:
             yield
         finally:
-            cur["stage"] = None
+            cur["stage"], cur["t_stage"] = outer
         self.log(f"{name}: {int((time.monotonic() - t) * 1000)} ms")
 
     def watch(self):
@@ -207,7 +223,7 @@ class Worker(threading.Thread):
                 continue
             now = time.monotonic()
             reason = None
-            if self.stale(cur["job"]):
+            if self.stale(cur["job"]) and not cur["job"].get("soft"):
                 cur.setdefault("stale_at", now)
                 if now - cur["stale_at"] >= CANCEL_GRACE_S:
                     reason = "abandoned"
@@ -279,14 +295,50 @@ class Worker(threading.Thread):
             note = f"load {int((time.monotonic() - t0) * 1000)} ms"
             with self.stage(job, "layout"):
                 size = self.fit_viewport()
+        page, st, cap, tm, size, note, (t1, t2, t3), key = self.capture_loop(job, size, note)
+        self.check(job)
+        mem = b.memory_kib()
+        self.log(f"{cap['url']}: {note}, capture {int((t2 - t1) * 1000)} ms {tm}, "
+                 f"convert {int((t3 - t2) * 1000)} ms; {cap.get('revealed', 0)} content-visibility:auto "
+                 f"revealed; {len(page.objects)} objects "
+                 f"({st['rects']} rects, {st['texts']} texts, {st['images']} images), "
+                 f"{st['chars']} chars, {st['replaced_chars']} replaced, "
+                 f"{st['fallback_glyphs']} fallback glyphs, {st['icon_runs']} icon-font runs omitted, "
+                 f"{st['clipped_out']} clipped out, {st['frames_skipped']} frames not shown, "
+                 f"lazy images {lazy_note(cap)}; "
+                 f"{st['bitmaps']} bitmaps {st['bitmap_kinds']} ({st['bitmap_reused']} reused, "
+                 f"not captured {st['not_captured'] or 0}, {st['capture_failed']} capture failures, "
+                 f"{st['bitmap_bytes']} bytes stored; "
+                 f"{st.get('captures', 0)} captures of {st.get('captured_px', 0)} px in {st.get('capture_ms', 0)} ms"
+                 f"{tiles_note(st)}; "
+                 f"store {len(self.store.entries)} images, {self.store.stored_bytes()} bytes, "
+                 f"{self.store.stats['encoded']} encoded in {self.store.stats['encode_ms']:.0f} ms), "
+                 f"{st['links']} links in {st['regions']} regions ({st['regions_covered']} covered), "
+                 f"{st.get('anchors', 0)} fragment targets; "
+                 f"{st['unknown_colors']} unknown colours, {st['transparent_text']} transparent text runs, "
+                 f"{st['effect_text']} as bitmaps, {st['stroke_text']} stroked; "
+                 f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
+                 f"server {own_rss_kib() // 1024} MB resident")
+        self.log(f"{cap['url']}: outcome: {outcome(self.nav if note != 'relayout' else None, st, note)}")
+        self.post(Result(job["gen"], page=page, url=cap["url"], size=size, load=key))
+
+    def capture_loop(self, job, size, note, acquire=True, cancel=None):
+        """Captures and converts the page in the tab (laid out for size): returns (page,
+        statistics, capture, timings, size, note, (t1, t2, t3), page load). acquire: the lazy
+        images are acquired first (C1); cancel: a function that stops the bitmap capture."""
+        from .convert import Converter, capture
         # A RESIZE that arrives during the capture or conversion is followed here: the
         # work is done again at the newest size (at most MAX_RELAYOUTS times; the
         # session checks the size of the result once more, D-097).
+        b = self.browser
         relayouts = recaptures = 0
-        acquire, acquired = True, None      # lazy images: once per layout, not for a recapture (R1)
+        acquired = None                     # lazy images: once per layout, not for a recapture (R1)
         while True:
+            from .interact import load_key
             t1 = time.monotonic()
             with self.stage(job, "capture"):
+                key = load_key(b.cdp)       # answered by the renderer: inside a watched stage
+                self.targets.page_load(key)
                 from .convert import ACQUIRE_MAX_S, CAPTURE_RESERVE_S
                 left = self.cur["deadline"] - time.monotonic() if self.cur else ACQUIRE_MAX_S + CAPTURE_RESERVE_S
                 cap, tm = capture(b.page, b.cdp, natural=getattr(self.a, "log_images", False),
@@ -301,8 +353,10 @@ class Worker(threading.Thread):
                 if self.store is None:
                     from swcore.imgsrc import CandidateStore
                     self.store = CandidateStore(policy, limits)
-                conv = Converter(fonts, face_info, policy, limits, self.store, rest[0] if rest else None)
-                conv.prepare(cap, page=b.page, cdp=b.cdp, deadline=self.cur["deadline"] if self.cur else None)
+                conv = Converter(fonts, face_info, policy, limits, self.store, rest[0] if rest else None,
+                                 interaction=self.interaction, targets=self.targets)
+                conv.prepare(cap, page=b.page, cdp=b.cdp, deadline=self.cur["deadline"] if self.cur else None,
+                             cancel=cancel)
                 page, st = conv.to_page(cap, cap["url"])
                 self.store.page_done()
             t3 = time.monotonic()
@@ -328,31 +382,79 @@ class Worker(threading.Thread):
             note += f", laid out again for {self.viewport()[0]}x{self.viewport()[1]}"
             with self.stage(job, "layout"):
                 size = self.fit_viewport()
-        self.check(job)
-        mem = b.memory_kib()
-        self.log(f"{cap['url']}: {note}, capture {int((t2 - t1) * 1000)} ms {tm}, "
-                 f"convert {int((t3 - t2) * 1000)} ms; {cap.get('revealed', 0)} content-visibility:auto "
-                 f"revealed; {len(page.objects)} objects "
-                 f"({st['rects']} rects, {st['texts']} texts, {st['images']} images), "
-                 f"{st['chars']} chars, {st['replaced_chars']} replaced, "
-                 f"{st['fallback_glyphs']} fallback glyphs, {st['icon_runs']} icon-font runs omitted, "
-                 f"{st['clipped_out']} clipped out, {st['frames_skipped']} frames not shown, "
-                 f"lazy images {lazy_note(cap)}; "
-                 f"{st['bitmaps']} bitmaps {st['bitmap_kinds']} ({st['bitmap_reused']} reused, "
-                 f"not captured {st['not_captured'] or 0}, {st['capture_failed']} capture failures, "
-                 f"{st['bitmap_bytes']} bytes stored; "
-                 f"{st.get('captures', 0)} captures of {st.get('captured_px', 0)} px in {st.get('capture_ms', 0)} ms"
-                 f"{tiles_note(st)}; "
-                 f"store {len(self.store.entries)} images, {self.store.stored_bytes()} bytes, "
-                 f"{self.store.stats['encoded']} encoded in {self.store.stats['encode_ms']:.0f} ms), "
-                 f"{st['links']} links in {st['regions']} regions ({st['regions_covered']} covered), "
-                 f"{st.get('anchors', 0)} fragment targets; "
-                 f"{st['unknown_colors']} unknown colours, {st['transparent_text']} transparent text runs, "
-                 f"{st['effect_text']} as bitmaps, {st['stroke_text']} stroked; "
-                 f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
-                 f"server {own_rss_kib() // 1024} MB resident")
-        self.log(f"{cap['url']}: outcome: {outcome(self.nav if note != 'relayout' else None, st, note)}")
-        self.post(Result(job["gen"], page=page, url=cap["url"], size=size))
+        return page, st, cap, tm, size, note, (t1, t2, t3), key
+
+    def capture_for(self, job, acquire):
+        """(page, size, page load) of the page in the tab as it is now, for an interaction or a
+        late recapture. The bitmap capture stops as soon as the job is abandoned. The page is
+        scrolled to the top first, as for a load: fixed elements then stand where a load's
+        document has them, and a refresh differs only where the page does."""
+        from .convert import SCROLL_AT_JS, SCROLL_TO_JS
+        size = self.fit_viewport()
+        w_ = World.of(self.browser.cdp)
+        w_.fresh()
+        if w_.run(SCROLL_AT_JS) != [0, 0]:
+            w_.run(SCROLL_TO_JS, [0, 0])
+            settle(self.browser.page, world=w_)
+        page, st, cap, tm, size, note, (t1, t2, t3), key = self.capture_loop(
+            job, size, "", acquire=acquire, cancel=lambda: self.stale(job))
+        self.tab_url = cap["url"]
+        self.last_stats = st
+        self.log(f"captured again: {len(page.objects)} objects, {st['regions']} regions "
+                 f"({st.get('controls', 0)} controls), capture {int((t2 - t1) * 1000)} ms {tm}, "
+                 f"convert {int((t3 - t2) * 1000)} ms{note}{tiles_note(st)}")
+        return page, size, key
+
+    def interact(self, job):
+        """A CLICK or INPUT_TEXT (PROTOCOL.md 10.12 steps 4 to 6): its answer is posted, unless
+        the session abandoned it."""
+        from .interact import Interaction, FAILED, STALE, OUTCOME_NAMES
+        ia = Interaction(self, job)
+        try:
+            with self.stage(job, "interaction"):
+                ans = ia.run()
+        except Exception as e:
+            what = f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
+            if isinstance(e, Abandoned) or self.stale(job) or self.cur["ended"] == "abandoned":
+                self.log(f"interaction {job['seq']}: abandoned")
+                return
+            if isinstance(e, Overdue) or self.cur["ended"] == "deadline":
+                self.log(f"interaction {job['seq']}: deadline passed ({what})")
+            else:
+                self.log(f"interaction {job['seq']}: internal error ({what})")
+            ans = ia.answer(FAILED if ia.dispatched else STALE)
+        self.log(f"interaction {job['seq']}: {OUTCOME_NAMES[ans['outcome']]}"
+                 + (f", {ans['doc']} document" if ans.get("doc") else "")
+                 + (", fragment" if ans.get("fragment") else "")
+                 + (", not submitted" if ans.get("flags") else "")
+                 + f", {time.monotonic() - job['origin']:.2f} s after receipt")
+        self.post(Result(job["gen"], page=ans.get("page"), url=ans.get("url"), size=ans.get("size"),
+                         load=ans.get("load"), error=ans.get("error"), interaction=ans))
+
+    def recapture(self, job):
+        """The late recapture (PROTOCOL.md 10.13): a page of the same page load, posted only
+        if it differs visibly from the document shown and was captured completely; nothing
+        is posted when the job is abandoned or late (the session drops it then anyway)."""
+        from .interact import load_key, same_page
+        try:
+            with self.stage(job, "recapture"):
+                if load_key(self.browser.cdp) != job["load"]:
+                    self.log("late recapture: the page navigated by itself; nothing sent")
+                    return
+                page, size, key = self.capture_for(job, acquire=False)
+            st = self.last_stats
+            if st.get("capture_stopped") or st.get("not_verified", {}).get("moved") or key != job["load"]:
+                self.log("late recapture: the capture was not complete; nothing sent")
+                return
+            if same_page(page, job["shown"]):
+                self.log("late recapture: no visible change")
+                return
+            self.check(job)
+            self.post(Result(job["gen"], page=page, url=page.url, size=size, load=key, recapture=True))
+        except Exception as e:
+            what = f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
+            self.log("late recapture: " + ("cancelled" if isinstance(e, Abandoned) or self.stale(job)
+                                           else f"ended ({what})"))
 
     def fit_viewport(self):
         """Sets the tab to the latest client viewport (a RESIZE may arrive during a load)

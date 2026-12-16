@@ -1,7 +1,7 @@
-"""The protocol 0.4 Python reference (`refclient/splitweb`), the codec of the server core.
+"""The Python reference (`refclient/splitweb`), the codec of the server core.
 
-Since C2g g3 the server speaks protocol 0.4 and imports the reference under its own name,
-`splitweb`.
+The server imports the reference under its own name, `splitweb`, since C2g g3 (protocol 0.4);
+both speak protocol 0.5 since D9 (D-194). The module keeps its name.
 """
 import sys
 from pathlib import Path

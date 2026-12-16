@@ -379,6 +379,7 @@ server (`--plaintext`, `--host`, `--port`, `--ping-interval`, `--max-sessions`,
 |---|---|
 | `--load-timeout S` | seconds to wait for a page's load event (default 30); what arrived by then is shown |
 | `--page-deadline S` | seconds allowed for one request in all (default 60); a request that exceeds it is shown as the error document "The page took too long to process" (D-122) |
+| `--late-recapture S` | with INTERACTION (protocol 0.5): a newly loaded page is checked again S seconds after its document (at most 5, default 2) and refreshed once if it changed (PROTOCOL.md 10.13); 0 disables it |
 | `--allow-test-origin ADDRESS:PORT` | testing only: also allow this exact non-public address and port, for local test pages; repeatable. Never needed to browse websites |
 
 **Network guard.** Each session's Chromium reaches the network only through the server's

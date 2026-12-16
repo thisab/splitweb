@@ -15,7 +15,13 @@ Objects produced:
 - DRAW_IMAGE for <img>, <svg>, <canvas> and <video> boxes, and for small masked icons
   and single lines of text in fonts the mapping left alone (icon fonts), cropped from the screenshot by the selective bitmap fallback
   (browsing/bitmaps.py, D-096), within the capture limits of D-137 U6. The descendants of a
-  replaced element (the shapes and <text> of an inline SVG) are not converted.
+  replaced element (the shapes and <text> of an inline SVG) are not converted;
+- INTERACTIVE_REGION for links (kind LINK) and, with INTERACTION (feature 13, D-194), for
+  buttons, text fields, checkboxes and radio buttons, and elements with cursor: pointer
+  (interactive_kind()), with a target_node per element that stays the same within one page
+  load (Converter.targets); the pixels of form controls are then bitmaps of kind "control",
+  so that values, checkmarks and the browser's password masking are shown as the browser
+  draws them. A password field's value is never put into a region, a text or a log.
 Overflow clipping of ancestors becomes the object's clip rectangle; elements made
 invisible by visibility or opacity 0 are skipped. Partially transparent colors are
 blended over white.
@@ -25,6 +31,7 @@ import io
 import math
 import re
 import time
+import zlib
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 from .chars import classify, glyph_spans
@@ -40,7 +47,7 @@ STYLE_PROPS = [
     "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
     "clip",
     "-webkit-text-fill-color", "-webkit-text-stroke-width", "-webkit-text-stroke-color",
-    "text-shadow", "background-clip", "background-image", "white-space-collapse",
+    "text-shadow", "background-clip", "background-image", "white-space-collapse", "cursor",
 ]
 PRESERVED = {"preserve", "preserve-spaces", "break-spaces"}     # white-space-collapse values
                                                                 # that keep spaces and tabs
@@ -50,6 +57,67 @@ COLOR_PROPS = ["color", "background-color", "border-top-color", "border-right-co
                "-webkit-text-stroke-color"]
 S = {p: i for i, p in enumerate(STYLE_PROPS)}
 REPLACED = {"IMG", "SVG", "CANVAS", "VIDEO"}
+# Interactive regions (PROTOCOL.md 9.5; D9-INTERACTION 3.2, 3.7)
+LINK, BUTTON, TEXT_INPUT, CHECKBOX = 1, 2, 3, 4
+REMOTE_CLICK, TEXT_ENTRY = 1, 2
+RF_SUBMIT = 1                                   # BUTTON
+RF_CHECKED, RF_RADIO = 1, 2                     # CHECKBOX
+RF_MULTILINE, RF_PASSWORD, RF_TRUNCATED, RF_LOSSY = 1, 2, 4, 8     # TEXT_INPUT
+TEXT_TYPES = {"text", "search", "email", "url", "tel", "number", "password"}
+BUTTON_TYPES = {"submit", "button", "reset", "image"}
+INPUT_TYPES = TEXT_TYPES | BUTTON_TYPES | {"hidden", "checkbox", "radio", "file", "color", "date",
+                                           "datetime-local", "month", "week", "time", "range"}
+CONTROLS = {"INPUT", "TEXTAREA", "SELECT", "BUTTON"}
+REGION_TEXT_MAX = 1024
+REGION_VALUES_MAX = 16384
+MAX_CONTROL_REGIONS = 512         # elements other than links, per document, in document order
+
+
+def input_type(value):
+    """The type of an <input> from its attribute, as HTML resolves it (unknown: text)."""
+    t = (value if value is not None else "text").strip().lower()
+    return t if t in INPUT_TYPES else "text"
+
+
+def value_key(value):
+    """The identity of a field's whole value (PROTOCOL.md 10.12 step 2): its length and the
+    CRC-32 of its UTF-16 code units, as INTERACT_JS computes them in the page. Not a
+    secret and never sent; only compared."""
+    return [len(value), zlib.crc32(value.encode("utf-16-le", "surrogatepass"))]
+
+
+def field_text(value, multiline, room):
+    """(bytes, flags) for a TEXT_INPUT value in windows-1252 (9.5): characters it cannot
+    represent become "?", other control characters a space (LOSSY); line breaks are CR LF,
+    and only for MULTILINE; at most min(1024, room) bytes, cut before a CR LF pair is split
+    (TRUNCATED)."""
+    flags, out = 0, bytearray()
+    v = value.replace("\r\n", "\n").replace("\r", "\n")
+    for ch in v:
+        if ch == "\n":
+            if multiline:
+                out += b"\r\n"
+                continue
+            ch, flags = " ", flags | RF_LOSSY
+        c = ord(ch)
+        if c < 0x20 or 0x7F <= c <= 0x9F:
+            out.append(0x20)
+            flags |= RF_LOSSY
+            continue
+        try:
+            b = ch.encode("cp1252")
+        except UnicodeEncodeError:
+            b, flags = b"?", flags | RF_LOSSY
+        out += b
+    cap = max(0, min(REGION_TEXT_MAX, room))
+    if len(out) > cap:
+        out = out[:cap]
+        if out.endswith(b"\r"):
+            out = out[:-1]
+        flags |= RF_TRUNCATED
+    return bytes(out), flags
+
+
 ICON_MAX = 48                     # px: masked boxes up to this size, and text lines in unmapped
                                   # fonts up to this height, become bitmaps
 
@@ -615,12 +683,38 @@ def fragment_targets(names, attrs, strings, layout_of, bounds):
     return out
 
 
+class Targets:
+    """The target_node values of one session (PROTOCOL.md 9.5): one per element of a page
+    load, the same in every document of that load, never reused for another element within
+    the session (the count goes on across loads). Elements are named by their
+    backendNodeId, which is stable while the document lives."""
+    def __init__(self):
+        self.next, self.map, self.load = 1, {}, None
+
+    def page_load(self, key):
+        """Starts naming the elements of the page load key, unless it is the current one."""
+        if key != self.load:
+            self.load, self.map = key, {}
+
+    def of(self, bid):
+        tn = self.map.get(bid)
+        if tn is None:
+            tn = self.map[bid] = self.next
+            self.next = min(self.next + 1, 0xFFFFFFFF)
+        return tn
+
+
 class Converter:
-    def __init__(self, fonts, face_info, policy, limits=None, store=None, strategy=None):
+    def __init__(self, fonts, face_info, policy, limits=None, store=None, strategy=None,
+                 interaction=False, targets=None):
         """policy: the session's imgenc.Policy (format, palette, enabled codecs); limits: its
         imgplan.Limits, which decide the capture limits (D-137 U6), None for none (tools);
-        store: the session's imgsrc.CandidateStore (D-137 U7), a private one when None."""
+        store: the session's imgsrc.CandidateStore (D-137 U7), a private one when None.
+        interaction: the session enabled INTERACTION (regions for controls, control bitmaps).
+        targets: backendNodeId -> target_node, kept by the caller for one page load
+        (Targets); a private one when None."""
         from swcore.imgsrc import CandidateStore
+        self.interaction, self.targets = interaction, targets if targets is not None else Targets()
         self.fonts, self.face_info, self.policy, self.limits = fonts, face_info, policy, limits
         self.fmt, self.palette = policy.fmt, policy.palette
         self.store = store if store is not None else CandidateStore(policy, limits)
@@ -642,7 +736,8 @@ class Converter:
         parent = nodes.get("parentIndex", [])
         attrs = nodes.get("attributes", [])
         base = strings[doc["baseURL"]] if doc.get("baseURL", -1) >= 0 else cap.get("url", "")
-        links, link_ids, link_memo, regions, blockers = {}, {}, {}, [], []
+        links, link_url, link_memo, regions, blockers = {}, {}, {}, [], []
+        rinfo = {}              # target_node -> (kind, flags, text) of the regions
         st["links"] = st["links_other_scheme"] = st["regions_covered"] = 0
         st["transparent_text"] = st["effect_text"] = st["stroke_text"] = 0
         table = cap.get("colors") or {}
@@ -651,9 +746,9 @@ class Converter:
             return parse_color(v, table)
 
         def link_of(n):
-            """The link number of the nearest <a href> containing node n (0: none, or a
-            destination other than http and https)."""
-            path, res = [], 0
+            """The node of the nearest <a href> containing node n (-1: none, or a
+            destination other than http and https; its URL is link_url[node])."""
+            path, res = [], -1
             while 0 <= n < len(names):
                 if n in link_memo:
                     res = link_memo[n]
@@ -666,10 +761,8 @@ class Converter:
                     if href is not None:
                         url = urljoin(base, href.strip())
                         if urlsplit(url).scheme in ("http", "https"):
-                            if url not in link_ids:
-                                link_ids[url] = len(link_ids) + 1
-                                links[link_ids[url]] = url
-                            res = link_ids[url]
+                            link_url[n] = url
+                            res = n
                         else:
                             st["links_other_scheme"] += 1
                         break
@@ -678,14 +771,117 @@ class Converter:
                 link_memo[q] = res
             return res
 
+        bids = nodes.get("backendNodeId", [])
+
         def region(order, n, rect, clip):
-            lid = link_of(n)
-            if not lid:
+            a = link_of(n)
+            if a < 0 or not (0 <= a < len(bids)):
                 return
+            tn = self.targets.of(bids[a])
+            if tn not in rinfo:
+                links[tn] = link_url[a]
+                rinfo[tn] = (LINK, 0, display_url(link_url[a]))
+                targets[tn] = (bids[a], LINK)
             if clip is not None:
                 rect = intersect(clip, rect)
             if rect[2] > 0 and rect[3] > 0:
-                regions.append((order, len(regions), lid, rect))
+                regions.append((order, len(regions), tn, rect))
+
+        # form controls and other clickable elements (INTERACTION, 9.5)
+        def rare(key):
+            d = nodes.get(key) or {}
+            return d.get("index", []), d.get("value", [])
+
+        vi, vv = rare("inputValue")
+        values = {i: strings[v] for i, v in zip(vi, vv) if v >= 0}
+        ti, tv = rare("textValue")
+        values.update({i: strings[v] for i, v in zip(ti, tv) if v >= 0})
+        checked = set(rare("inputChecked")[0])
+        fields = {}             # target_node -> (flags, value_key) of the TEXT_INPUT regions
+        targets = {}            # target_node -> (backendNodeId, kind) of every region
+        room = [REGION_VALUES_MAX]
+        n_controls = [0]
+
+        def attr(n, name):
+            a = attrs[n] if n < len(attrs) else ()
+            return next((strings[a[i + 1]] for i in range(0, len(a) - 1, 2) if strings[a[i]].lower() == name),
+                        None)
+
+        def ancestors(n):
+            n = parent[n] if 0 <= n < len(parent) else -1
+            while 0 <= n < len(names):
+                yield n
+                n = parent[n] if n < len(parent) else -1
+
+        def interactive_kind(n, s):
+            """(kind, flags) of an element the user can act on, or None (D9-INTERACTION 3.2):
+            disabled, read-only, inert and pointer-events: none elements have none, and
+            nothing inside a control (its own shadow content) or a link has one."""
+            name = names[n]
+            if s[S["pointer-events"]] == "none" or attr(n, "inert") is not None:
+                return None
+            up = list(ancestors(n))
+            if any(names[a] in CONTROLS or attr(a, "inert") is not None for a in up):
+                return None
+            if name in CONTROLS and (attr(n, "disabled") is not None or any(
+                    names[a] == "FIELDSET" and attr(a, "disabled") is not None for a in up)):
+                return None
+            in_form = attr(n, "form") is not None or any(names[a] == "FORM" for a in up)
+            if name == "INPUT":
+                t = input_type(attr(n, "type"))
+                if t in TEXT_TYPES:
+                    if attr(n, "readonly") is not None:
+                        return None
+                    return TEXT_INPUT, RF_PASSWORD if t == "password" else 0
+                if t in ("checkbox", "radio"):
+                    return CHECKBOX, (RF_CHECKED if n in checked else 0) | (RF_RADIO if t == "radio" else 0)
+                if t in BUTTON_TYPES:
+                    return BUTTON, RF_SUBMIT if t in ("submit", "image") and in_form else 0
+                return None
+            if name == "TEXTAREA":
+                return None if attr(n, "readonly") is not None else (TEXT_INPUT, RF_MULTILINE)
+            if name == "SELECT":
+                return None
+            if link_of(n) >= 0:
+                return None
+            if name == "BUTTON":
+                t = (attr(n, "type") or "submit").strip().lower()
+                return BUTTON, RF_SUBMIT if t not in ("button", "reset") and in_form else 0
+            if (attr(n, "aria-disabled") or "").strip().lower() == "true":
+                return None
+            if name == "SUMMARY" or "button" in (attr(n, "role") or "").lower().split():
+                return BUTTON, 0
+            if s[S["cursor"]] == "pointer":
+                p = next((a for a in up if a in style_of), -1)
+                if p < 0 or style_of[p][S["cursor"]] != "pointer":
+                    return BUTTON, 0
+            return None
+
+        def control(order, n, rect, clip, kind, flags):
+            if not (0 <= n < len(bids)):
+                return
+            tn = self.targets.of(bids[n])
+            if tn not in rinfo:
+                if n_controls[0] >= MAX_CONTROL_REGIONS:
+                    st["regions_dropped"] = st.get("regions_dropped", 0) + 1
+                    return
+                n_controls[0] += 1
+                text = b""
+                if kind == TEXT_INPUT:
+                    v = values.get(n, "")
+                    if flags & RF_PASSWORD:
+                        fields[tn] = (flags, None)          # never sent, never compared
+                    else:
+                        text, more = field_text(v, flags & RF_MULTILINE, room[0])
+                        flags |= more
+                        room[0] -= len(text)
+                        fields[tn] = (flags, value_key(v))
+                rinfo[tn] = (kind, flags, text)
+                targets[tn] = (bids[n], kind)
+            if clip is not None:
+                rect = intersect(clip, rect)
+            if rect[2] > 0 and rect[3] > 0:
+                regions.append((order, len(regions), tn, rect))
         style_of = {}           # node index -> style list (strings)
         layout_of = {}          # node index -> first layout index
         for li, n in enumerate(lay["nodeIndex"]):
@@ -732,8 +928,6 @@ class Converter:
             """True if a strict ancestor of node n is a replaced element: its content is
             in that element's bitmap (the shapes and text of an inline SVG)."""
             return replaced_or_inside(parent[n] if 0 <= n < len(parent) else -1)
-
-        bids = nodes.get("backendNodeId", [])
 
         def owner(n):
             """The node a bitmap of node n is verified by (D-191 R1): n itself, or for a
@@ -860,6 +1054,9 @@ class Converter:
             order = paint[li]
             if is_replaced(names[n]) or (names[n] == "A" and s[S["display"]] != "inline"):
                 region(order, n, (x, y, w, h), clip)
+            ik = interactive_kind(n, s) if self.interaction else None
+            if ik:
+                control(order, n, (x, y, w, h), clip, *ik)
             fill = rgba(s[S["background-color"]])
             if fill is None:
                 st["unknown_colors"] += 1
@@ -893,6 +1090,11 @@ class Converter:
             if is_replaced(names[n]):
                 bitmap(names[n].lower(), order, 1, x, y, w, h, clip,
                        unavailable=names[n] == "IMG" and unloaded(n), node=n)
+            elif self.interaction and names[n] in ("INPUT", "TEXTAREA", "SELECT") \
+                    and not (names[n] == "INPUT" and input_type(attr(n, "type")) == "hidden"):
+                # the browser's own drawing of the control: its value (password fields
+                # masked by the browser), checkmark or radio dot (D9-INTERACTION 3.2)
+                bitmap("control", order, 1, x, y, w, h, clip, node=n)
         # text boxes
         def run_text(k, li):
             """(styles, raw text, body, face, size, kept) of text box k, or None if it has
@@ -1163,9 +1365,9 @@ class Converter:
         st.update(bm.stats)
         objs.sort(key=lambda e: (e[0], e[1], e[2]))
         out = [o for _, _, _, o in objs]
-        # Link regions after everything drawn, in their content's paint order: the last
-        # region containing a point is the topmost link. Adjacent boxes of one link on a
-        # line are merged.
+        # Regions after everything drawn, in their content's paint order: the last region
+        # containing a point is the topmost one. Adjacent boxes of one element on a line
+        # are merged.
         visible = []
         for order, seq, lid, r in sorted(regions):
             parts = [r]
@@ -1183,12 +1385,14 @@ class Converter:
                     merged[-1] = (lid, (pr[0], pr[1], r[0] + r[2] - pr[0], pr[3]))
                     continue
             merged.append((lid, r))
-        for lid, (x, y, w, h) in merged:
+        for tn, (x, y, w, h) in merged:
+            kind, flags, text = rinfo[tn]
             out.append({"op": P().INTERACTIVE_REGION, "bounds": (fx(x), fx(y), fx(w), fx(h)),
-                        "kind": 1, "action": 1, "flags": 0, "target_node": lid,
-                        "text": display_url(links[lid]), "clip": None, "header_flags": 0,
-                        "parent_id": 0})
+                        "kind": kind, "action": TEXT_ENTRY if kind == TEXT_INPUT else REMOTE_CLICK,
+                        "flags": flags, "target_node": tn, "text": text, "clip": None,
+                        "header_flags": 0, "parent_id": 0})
         st["links"], st["regions"] = len(links), len(merged)
+        st["controls"] = n_controls[0]
         for i, o in enumerate(out):
             o["object_id"], o["paint_order"] = i + 1, i
         title = (cap.get("title") or "").encode("cp1252", "replace")[:255]
@@ -1197,6 +1401,8 @@ class Converter:
         page = Page(announced, title, fx(max(doc_w, 1)), fx(max(doc_h, 1)), bg, fonts,
                     self.images, out, anchors)
         page.links = links      # target_node -> full URL, for CLICK
+        page.fields = fields    # target_node -> (flags, value_key) of the text fields
+        page.targets = targets  # target_node -> (backendNodeId, kind) of every region
         return page, st
 
     images = None
@@ -1220,7 +1426,7 @@ class Converter:
                 pass
         return got
 
-    def prepare(self, cap, page=None, cdp=None, deadline=None, method="viewport"):
+    def prepare(self, cap, page=None, cdp=None, deadline=None, method="viewport", cancel=None):
         """Chooses where bitmap pixels come from, before to_page(): the capture's
         full-page screenshot if it has one, else the live page (band screenshots of
         the requested boxes only; the page must keep the snapshot's layout until
@@ -1239,6 +1445,7 @@ class Converter:
             self.source = BandSource(page, int(math.ceil(doc.get("contentWidth", 0))),
                                      int(math.ceil(doc.get("contentHeight", 0))), cdp=cdp, method=method,
                                      viewport=cap.get("viewport"), deadline=deadline)
+            self.source.cancel = cancel
         else:
             self.source = None
 

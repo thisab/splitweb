@@ -48,6 +48,9 @@ class Browser:
         t0 = time.monotonic()
         self.guard = Guard(policy, self.log).start()
         self.pw = self.browser = self.context = self.page = None
+        self.popups = []            # pages the tab opened (window.open, target=_blank)
+        self.nav_requests = 0       # navigation requests of the tab's main frame so far ...
+        self.nav_done = 0           # ... and those of them that ended (finished or failed)
         try:
             self.pw = sync_playwright().start()
             try:
@@ -64,7 +67,7 @@ class Browser:
                                                     service_workers="block", java_script_enabled=True,
                                                     color_scheme=color_scheme)
             self.page = self.context.new_page()
-            self.page.on("crash", self.crashed)
+            self.watch(self.page)
             self.cdp = self.page.context.new_cdp_session(self.page)
             self.bcdp = self.browser.new_browser_cdp_session()
             self.pids = self.processes()
@@ -79,11 +82,41 @@ class Browser:
         vp = self.page.viewport_size
         old = self.page
         self.page = self.context.new_page()
-        self.page.on("crash", self.crashed)
+        self.watch(self.page)
         if vp:
             self.page.set_viewport_size(vp)
         self.cdp = self.context.new_cdp_session(self.page)
         old.close()
+
+    def watch(self, page):
+        page.on("crash", self.crashed)
+        page.on("popup", lambda p: self.popups.append(p))
+        page.on("request", lambda r, page=page: self.on_request(page, r))
+        page.on("requestfinished", lambda r, page=page: self.on_request(page, r, True))
+        page.on("requestfailed", lambda r, page=page: self.on_request(page, r, True))
+
+    def on_request(self, page, req, ended=False):
+        """Counts the navigations of the tab's main frame (a form submitted, a link followed,
+        a script that sets location), and those that ended: an interaction compares the
+        counts before and after. A redirect is one more request."""
+        try:
+            if page is self.page and req.is_navigation_request() and req.frame == page.main_frame:
+                if ended:
+                    self.nav_done += 1
+                else:
+                    self.nav_requests += 1
+        except Exception:
+            pass
+
+    def close_popups(self):
+        """Closes the pages the tab opened; returns them (closed)."""
+        out, self.popups = self.popups, []
+        for p in out:
+            try:
+                p.close()
+            except Exception:
+                pass
+        return out
 
     def crashed(self, page):
         """A tab whose renderer ended (the worker's watchdog, or a crash) is closed at once.

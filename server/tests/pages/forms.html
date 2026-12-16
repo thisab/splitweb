@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Forms</title>
+<style>
+body { font: 16px "Liberation Sans", sans-serif; margin: 8px; }
+.row { margin: 6px 0; }
+#script { display: inline-block; padding: 4px 10px; background: #def; cursor: pointer; }
+#out { min-height: 20px; }
+</style></head>
+<body>
+<h1>Forms</h1>
+<form id="f" action="result.html" method="get">
+  <div class="row">Search: <input id="q" name="q" type="text" value="hello"></div>
+  <div class="row">Note: <textarea id="note" name="note" rows="2" cols="20">line one
+line two</textarea></div>
+  <div class="row"><label><input id="cb" name="cb" type="checkbox"> Check me</label></div>
+  <div class="row"><label><input id="r1" name="r" type="radio" value="1" checked> One</label>
+    <label><input id="r2" name="r" type="radio" value="2"> Two</label></div>
+  <div class="row">Password: <input id="pw" name="pw" type="password" value="secret-pw"></div>
+  <div class="row">Disabled: <input id="dis" type="text" value="off" disabled>
+    Read-only: <input id="ro" type="text" value="fixed" readonly></div>
+  <div class="row"><button id="go" type="submit">Send</button>
+    <button id="nothing" type="button">Nothing</button>
+    <span id="script" onclick="document.getElementById('out').textContent = 'clicked ' + (++window.n)">Script</span></div>
+</form>
+<div id="out"></div>
+<script>window.n = 0;</script>
+</body></html>

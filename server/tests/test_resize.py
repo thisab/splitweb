@@ -70,7 +70,9 @@ class SessionResizeTest(unittest.TestCase):
         s.last_page = s.shown_size = None
         s.links, s.alt, s.reloading = {}, {}, False
         s.presented, s.submitted = [], []
-        s.present = lambda page, t0: s.presented.append(page)
+        s.present = lambda page, t0, **kw: s.presented.append(page)
+        s.ia = s.recap = s.shown_load = None
+        s.features, s.a = [], SimpleNamespace()
         return s
 
     def run_tick(self, s, results):

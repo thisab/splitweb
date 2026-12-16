@@ -7798,3 +7798,58 @@ by the peer that receives the message.
 interaction that waited too long), focus handlers and input events (the element that receives the text or the Enter),
 concurrent page changes (a value replaced unseen), and indirect disclosure (values copied into logged URLs). They are
 narrow: one flag bit, no new message, and session rules that the host tests check.
+
+## D-195 · 2026-12-16 · D9 server interaction: element identity, checks in the isolated world, refresh comparison
+
+**Decision.** The browsing server implements protocol 0.5 interaction (PROTOCOL.md §9.5, §10.10 to §10.13) as follows:
+1. **Element identity.** A region's `target_node` is allocated per element, named by its `backendNodeId`, for one
+   page load, named by the main frame's id and its `loaderId` (`Page.getFrameTree`). `history.pushState` and
+   fragment navigations keep the loader, so their documents are SAME_PAGE; a load, a reload or a navigation started
+   by the page gets a new loader. The count of `target_node` values goes on across loads, so a value is never
+   reused in a session. A document is SAME_PAGE exactly when its page load is that of the latest document.
+2. **Regions.** Links as in 0.4, now one `target_node` per `<a>` element rather than per URL. With INTERACTION:
+   text-like `<input>` and `<textarea>` (TEXT_INPUT), checkboxes and radio buttons, `<button>`, button-type
+   `<input>`, `<summary>`, `role=button`, and the outermost element whose computed `cursor` is `pointer` outside
+   links and controls (BUTTON), at most 512 per document; disabled, read-only, inert and `pointer-events: none`
+   elements get none. Form controls are drawn as bitmaps of kind `control` (the browser's own value, checkmark
+   and password masking), only with INTERACTION. Values come from the snapshot (`inputValue`, `textValue`) and
+   are converted by the §9.5 rules; a password field's value is never put in a region.
+3. **Whole-value comparison.** A field's value is identified by its length and the CRC-32 of its UTF-16 code
+   units, computed in the server for each document and in the page by the check script. It is compared, never
+   sent or logged, and is not a security measure.
+4. **Checks.** Step 4 of §10.12 runs as one script in the capture's isolated world (D-192) on the element resolved
+   from its `backendNodeId`: connected, rendered, same kind, enabled, then for a click the scroll restored and read
+   back and `document.elementFromPoint` (descending into open shadow roots) at the viewport point, which must be
+   the target or inside it in the composed tree; for text, the field state and its whole value. The dispatch uses
+   `Input.dispatchMouseEvent`, `DOM.focus`, `Input.insertText` and `Input.dispatchKeyEvent`.
+5. **Completion.** A navigation is detected from the tab's main-frame navigation requests and a changed loader. A
+   page opened by the click (`target=_blank`, `window.open`) is closed and its address loaded in the tab, as a
+   navigation; one tab per session remains. Otherwise the page settles (no DOM mutation and no change of size or
+   element count for 500 ms, at most 5 s) and is captured again from the top of the page, as a load is, and the
+   result is compared with the document shown object by object; any difference is a refresh.
+6. **Late recapture** 2 s after the document of a new page load, one capture compared in the same way, sent only
+   when complete and different; the option `--late-recapture` changes the delay (at most 5 s) or disables it (0).
+   A cancelled recapture stops its bitmap capture at the next tile and is never ended by the watchdog.
+7. **Logs.** Every server log line passes through one filter that replaces the query and fragment of anything
+   URL-like with their length, so no path of the code can log them. Entered text and values are logged only as
+   lengths.
+8. **Test client.** `tools/synthetic/check.py` accepts the widest viewport width declared, as the Win32 client does
+   (D-086): a `RESIZE` waits behind an interaction, whose refresh is laid out for the earlier size.
+
+**Alternatives.**
+- **Element identity by a marker attribute written into the page.** Not chosen: the page can read, copy or remove
+  it, and writing it is a mutation the page observes.
+- **Comparing values with a cryptographic hash.** Not chosen: the comparison guards against a changed field, not an
+  adversary, and the project adds no cryptography before its milestone; the value itself is never sent.
+- **Following a link by its URL, as in 0.4.** Not chosen with INTERACTION: §10.12 step 5 dispatches a click, which
+  also runs the page's own handlers; sessions without INTERACTION keep the 0.4 behaviour.
+- **Leaving pages opened by a click in their own tab.** Not chosen: the session shows one tab, and further tabs
+  would hold memory and run scripts unseen.
+- **Comparing captures by a digest of the visible pixels.** Not chosen: a capture already yields the objects a
+  document sends, so comparing them detects exactly the differences a client would draw.
+
+**Rationale.** Element identity from the browser's own node ids needs nothing written into the page, and the page
+load from the loader id matches §9.1 directly. Running every check in the isolated world keeps the page from
+changing what the checks read (D-192). Comparing converted documents keeps refreshes to visible changes, and
+capturing from the top of the page makes a refresh comparable with the load it follows.
+

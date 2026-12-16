@@ -45,7 +45,7 @@ class HttpDiagnosticsTest(unittest.TestCase):
             srv.terminate()
             log = start + srv.communicate(timeout=30)[0]
             web.shutdown()
-        self.assertRegex(log, r"main document: 302 \S+/redirect\?to=/text\.html -> 200 \S+/text\.html \(1 redirect\)")
+        self.assertRegex(log, r"main document: 302 \S+/redirect\?<\d+> -> 200 \S+/text\.html \(1 redirect\)")
         self.assertRegex(log, r"text\.html: outcome: HTTP 200, content")
         self.assertRegex(log, r"main document: 403 \S+/status/403")
         self.assertRegex(log, r"status/403: outcome: upstream error, HTTP 403")

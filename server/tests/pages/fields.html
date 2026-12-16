@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Fields</title>
+<style>body { font: 16px "Liberation Sans", sans-serif; margin: 8px; } .row { margin: 8px 0; }</style></head>
+<body>
+<div class="row">Blur: <input id="blurry" type="text" value="" oninput="document.getElementById('plain').focus()"></div>
+<div class="row">Mutate: <input id="mutate" type="text" value="before" onfocus="this.value = 'changed by focus'"></div>
+<div class="row">Plain: <input id="plain" type="text" value="plain" onkeydown="if (event.key === 'Enter') document.getElementById('echo').textContent = 'enter pressed'"> <span id="echo"></span></div>
+<div class="row">Long: <input id="long" type="text" value=""></div>
+<div class="row">Password: <input id="pw" type="password" value="hidden-value"></div>
+<div class="row"><button id="toggle" type="button" onclick="document.getElementById('cb').checked = !document.getElementById('cb').checked">Toggle</button> <input id="cb" type="checkbox"></div>
+</body></html>

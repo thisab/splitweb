@@ -93,6 +93,17 @@ class World:
             raise ScriptError(r["exceptionDetails"].get("text") or "script error")
         return _value(r.get("result", {}))
 
+    def call_on(self, fn, object_id, arg, group):
+        """fn(object, arg) in this world, by value: arg is a JSON value. Raises ScriptError if
+        it throws."""
+        glob = self._send("Runtime.evaluate", {"expression": "globalThis", "objectGroup": group})
+        r = self.cdp.send("Runtime.callFunctionOn", {
+            "functionDeclaration": fn, "objectId": glob["result"]["objectId"], "returnByValue": True,
+            "awaitPromise": False, "arguments": [{"objectId": object_id}, {"value": arg}]})
+        if "exceptionDetails" in r:
+            raise ScriptError(r["exceptionDetails"].get("text") or "script error")
+        return _value(r.get("result", {}))
+
     def release(self, group):
         try:
             self.cdp.send("Runtime.releaseObjectGroup", {"objectGroup": group})

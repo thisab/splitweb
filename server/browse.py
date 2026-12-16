@@ -9,9 +9,10 @@ temporary profile and a viewport equal to the client's, behind its own network g
 (server/browsing/convert.py) and sent through the shared session (server/swcore).
 RESIZE lays the same page out again at the new size without reloading it.
 
-Phase 1 limits: links are drawn but not clickable; no dynamic updates, forms or
-downloads; characters outside windows-1252 become "?"; CSS background images are not
-drawn. Before accepting connections the server checks its prerequisites (Liberation
+With INTERACTION (feature 13, protocol 0.5, D-194) clicks and entered text are replayed in
+the page (browsing/interact.py), and a page that changes after its load is captured again
+once (late recapture, PROTOCOL.md 10.13). No downloads; characters outside windows-1252
+become "?"; CSS background images are not drawn. Before accepting connections the server checks its prerequisites (Liberation
 fonts, Chromium starting with its sandbox, renderers sandboxed) and exits with a message
 if one is missing.
 """
@@ -23,10 +24,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from swcore.session import Closed, Session, add_common_args, log, norm, same_document, serve  # noqa: E402
+from swcore.session import (Closed, Session, add_common_args, log, norm, same_document, serve,  # noqa: E402
+                            FEATURES, REFUSED)
+from swcore.ref04 import P  # noqa: E402
 from browsing.netguard import Policy  # noqa: E402
 
 LOAD_TIMEOUT_MS = 30000
+RECAP_DELAY_S = 2.0         # late recapture (10.13): the check starts this long after END_DOCUMENT,
+RECAP_START_BY_S = 5.0      # at the latest this long after it,
+RECAP_BEGIN_BY_S = 10.0     # and its document is begun by then, or nothing is sent
 
 
 
@@ -44,6 +50,7 @@ class BrowseSession(Session):
     (browsing/worker.py); a request in progress is self.job, and its result is used only
     if its generation is still current."""
     PEER_NAME = b"splitweb-browse"
+    FEATURES = FEATURES | {P.F_INTERACTION}
 
     def __init__(self, sock, sid, args):
         super().__init__(sock, sid, args)
@@ -55,6 +62,7 @@ class BrowseSession(Session):
         self.alt = {}               # https key -> http alternative for addresses typed without a scheme
         self.links = {}             # target_node -> URL, of the document shown
         self.shown_size = None      # (w, h) the document shown was laid out for
+        self.recap = None           # the late recapture planned: origin, gen (None: not started), load
 
     # ----------------------------------------------------------- hooks
     def after_hello(self):
@@ -63,7 +71,7 @@ class BrowseSession(Session):
         # encoded in the worker thread, into the worker's candidate store
         args = (self.fonts_db(), self.face_info, self.policy, self.limits, self.strategy)
         self.worker = Worker(self.sid, self.a, lambda: (self.vw, self.vh), args,
-                             lambda: self.gen, lambda s: log(self.sid, s))
+                             lambda: self.gen, lambda s: log(self.sid, s), interaction=self.interacting())
         self.worker.start()
         self.worker.ready.wait(120)
         if self.worker.browser is None:
@@ -172,6 +180,13 @@ class BrowseSession(Session):
         if self.worker is None:
             return
         for res in self.worker.take():
+            if res.interaction is not None:
+                if self.ia is not None and res.gen == self.ia.get("gen"):
+                    self.end_interaction(res)
+                continue
+            if res.recapture:
+                self.end_recapture(res)
+                continue
             if not self.job or res.gen != self.job["gen"]:
                 continue        # abandoned: never replaces a newer document
             job, self.job = self.job, None
@@ -188,21 +203,146 @@ class BrowseSession(Session):
                                     "reload": False, "referer": None})
                 continue
             if res.error:
-                from browsing.convert import message_page
-                heading = {"timeout": "The page took too long to process",
-                           "internal": "Internal error in the Splitweb server"}.get(
-                               res.kind, "The page could not be loaded")
-                page = message_page(self.fonts_db(), self.face_info, f"error:{self.next_key()}",
-                                    self.vw, heading, [self.history[idx][1], res.error])
+                page = self.error_page(res, self.history[idx][1])
             else:
                 page = res.page
+                page.load = res.load
                 self.history[idx] = (res.url, res.url)      # the effective URL
+            same = not res.error and res.load is not None and res.load == self.shown_load
             self.at = self.shown = idx
             self.shown_size = res.size if not res.error else (self.vw, self.vh)
             self.links = getattr(page, "links", {})
-            self.present(page, job["t0"])
+            self.present(page, job["t0"], same_page=same)
             if res.error:
                 self.last_page = None   # an error page has no fragments: a link to one loads
+            elif not same:
+                self.plan_recapture()
+        self.recapture_tick()
+
+    def error_page(self, res, url):
+        from browsing.convert import message_page
+        heading = {"timeout": "The page took too long to process",
+                   "internal": "Internal error in the Splitweb server"}.get(res.kind, "The page could not be loaded")
+        return message_page(self.fonts_db(), self.face_info, f"error:{self.next_key()}", self.vw, heading,
+                            [url, res.error])
+
+    # ----------------------------------------------------------- interaction (10.12)
+    def busy(self):
+        return self.job is not None
+
+    def dispatch(self, ia):
+        """Steps 4 to 6 on the worker: the job names the target element by its backend node
+        and carries what the checks compare against (the latest document's page load, the
+        region's kind and flags, the field's value key)."""
+        m, r = ia["msg"], ia["region"]
+        tn = m["target_node"]
+        page = self.last_page
+        info = (getattr(page, "targets", None) or {}).get(tn)
+        if info is None:
+            self.finish(REFUSED)
+            return
+        self.gen += 1
+        ia["gen"] = self.gen
+        job = {"task": "interact", "gen": self.gen, "seq": ia["seq"], "origin": ia["origin"],
+               "deadline": ia["origin"] + 58.0, "load": self.shown_load, "shown": page, "bid": info[0],
+               "kind": r["kind"], "url": "(interaction)"}
+        if ia["op"] == P.CLICK:
+            job.update(op="click", x=m["x"] / 64, y=m["y"] / 64, sx=m["scroll_x"] / 64, sy=m["scroll_y"] / 64,
+                       layer=ia.get("layer"))
+        else:
+            fl = page.fields.get(tn) if getattr(page, "fields", None) else None
+            job.update(op="text", text=m["text"].decode("cp1252").replace("\r\n", "\n"),
+                       submit=bool(m["flags"] & P.INPUT_SUBMIT), vkey=fl[1] if fl else None,
+                       multiline=bool(r["flags"] & P.RF_MULTILINE))
+        self.worker.submit(job)
+
+    def abandon_interaction(self):
+        ia = self.ia
+        if ia is not None and ia.get("gen") == self.gen:
+            self.gen += 1
+            self.worker.interrupt()
+
+    def history_push(self, url):
+        """A new history entry after the one shown, shown now (an interaction's navigation)."""
+        del self.history[self.shown + 1:]
+        self.history.append((url, url))
+        self.at = self.shown = len(self.history) - 1
+
+    def end_interaction(self, res):
+        """The worker's answer: its document or SCROLL_TO FRAGMENT, then the result."""
+        a, ia = res.interaction, self.ia
+        if a.get("doc") == "new":
+            self.history_push(res.url or self.history[self.shown][1])
+            if res.error:
+                page = self.error_page(res, self.history[self.shown][1])
+            else:
+                page = res.page
+                page.load = res.load
+            self.shown_size = res.size or (self.vw, self.vh)
+            self.links = getattr(page, "links", {})
+            self.present(page, ia["origin"])
+            if res.error:
+                self.last_page = None
+            else:
+                self.plan_recapture()
+        elif a.get("doc") == "refresh":
+            page = res.page
+            page.load = res.load
+            if a.get("push"):
+                self.history_push(res.url)      # history.pushState: the page added an entry
+            else:
+                self.history[self.shown] = (res.url, res.url)
+            self.shown_size = res.size
+            self.links = getattr(page, "links", {})
+            self.present(page, ia["origin"], same_page=True, restore=True)
+        elif a.get("fragment"):
+            self.history_push(a["fragment"])
+            self.scroll_to_fragment()
+        self.finish(a["outcome"], a.get("flags", 0))
+
+    # ----------------------------------------------------------- late recapture (10.13)
+    def plan_recapture(self):
+        if self.interacting() and self.shown_load is not None and self.recap_delay() > 0:
+            self.recap = {"origin": time.monotonic(), "gen": None, "load": self.shown_load}
+
+    def recapture_tick(self):
+        rc = self.recap
+        if rc is None or rc["gen"] is not None:
+            return
+        age = time.monotonic() - rc["origin"]
+        if age > RECAP_START_BY_S:
+            log(self.sid, "late recapture: not started in time; none for this page")
+            self.recap = None
+        elif age >= self.recap_delay() and self.job is None and self.ia is None:
+            self.gen += 1
+            rc["gen"] = self.gen
+            self.worker.submit({"task": "recapture", "gen": self.gen, "soft": True, "load": rc["load"],
+                                "shown": self.last_page, "deadline": rc["origin"] + RECAP_BEGIN_BY_S,
+                                "url": "(late recapture)"})
+
+    def recap_delay(self):
+        return min(RECAP_START_BY_S, max(0.0, getattr(self.a, "late_recapture", RECAP_DELAY_S)))
+
+    def cancel_recapture(self):
+        rc, self.recap = self.recap, None
+        if rc is not None and rc["gen"] is not None and rc["gen"] == self.gen:
+            self.gen += 1               # the worker stops at its next check (soft: no renderer ended)
+            log(self.sid, "late recapture: cancelled by a request")
+
+    def end_recapture(self, res):
+        rc = self.recap
+        if rc is None or res.gen != rc["gen"]:
+            return
+        self.recap = None
+        if res.page is None:
+            return
+        if time.monotonic() - rc["origin"] > RECAP_BEGIN_BY_S:
+            log(self.sid, "late recapture: ready too late; nothing sent")
+            return
+        res.page.load = res.load
+        self.history[self.shown] = (res.url, res.url)
+        self.links = getattr(res.page, "links", {})
+        self.present(res.page, rc["origin"], same_page=True, restore=True)
 
     def poll(self, timeout):
         """Waits for the client or for the worker's results."""
@@ -244,6 +384,10 @@ def main():
                     help="seconds to wait for a page's load event (default 30)")
     ap.add_argument("--page-deadline", type=int, default=60,
                     help="seconds a request may take from load to converted page (default 60)")
+    ap.add_argument("--late-recapture", type=float, default=RECAP_DELAY_S, metavar="SECONDS",
+                    help="with INTERACTION, check a newly loaded page again this long after its "
+                         "document (at most 5) and send one refresh if it changed (PROTOCOL.md 10.13); "
+                         "0 disables it (default 2)")
     ap.add_argument("--allow-test-origin", type=parse_origin, action="append", default=[],
                     metavar="ADDRESS:PORT",
                     help="testing only: also allow this exact non-public address and port "

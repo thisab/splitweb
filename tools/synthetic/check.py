@@ -24,6 +24,16 @@ MODE accept (default; credit after every frame, as for data written), reject, ig
 (cancel after N bytes), stall@N (stop granting credit after N bytes, then cancel), or
 hold@N (stop granting credit after N bytes and keep the download open, as a client whose
 writes lag; dlcancel ends it).
+With --interaction (feature 13; it also offers SCROLL_POSITION) the regions of each document
+are listed (target_node, kind, flags, and for a text field the length and CRC-32 of its value,
+never the value), and three more actions exist, each of which waits for INTERACTION_RESULT:
+iclick:X,Y[@SY] clicks the topmost region at that document point with the scroll position SY
+(pixels, default 0); ckind:KIND#N[@SY] clicks the centre of the Nth region (from 1, in the
+order received) of KIND (link, button, text, checkbox); type:N[@REV]=TEXT[!] sends INPUT_TEXT
+for the Nth text field with TEXT (\\n becomes CR LF; x*N is N letters x), SUBMIT with a final
+"!", and the revision REV (a number, or "prev" for the document before the last; default the
+last). iclick and type written with a leading "_" send without waiting (a second interaction
+before the result is a violation the server ends the session for).
 After go, back, forward, reload, resize and click the client waits for END_DOCUMENT,
 ERROR or a SCROLL_TO FRAGMENT (the answer to a fragment of the document shown, when
 SCROLL_POSITION is enabled; --no-scroll does not offer it); after dl for DOWNLOAD_END or
@@ -109,6 +119,7 @@ def main():
     ap.add_argument("--no-scroll", action="store_true", help="do not offer SCROLL_POSITION")
     ap.add_argument("--credit", type=int, default=16384, help="initial download credit")
     ap.add_argument("--max-size", type=int, default=P.U64_MAX)
+    ap.add_argument("--interaction", action="store_true", help="offer INTERACTION (13) and SCROLL_POSITION")
     ap.add_argument("actions", nargs="+")
     a = ap.parse_args()
     vw, vh = (int(x) for x in a.viewport.split("x"))
@@ -118,6 +129,8 @@ def main():
                               (P.F_DOWNLOADS, a.no_downloads), (P.F_SCROLL, a.no_scroll),
                               (P.F_MASKS, a.no_masks), (P.F_MASKS_2BPP, a.no_masks),
                               (P.F_DEFLATE, a.no_deflate), (P.F_JPEG, a.no_jpeg)) if not off]
+    if a.interaction:
+        feats = sorted(set(feats) | {P.F_SCROLL, P.F_INTERACTION})
     if a.max_encoded is None:
         a.max_encoded = max(0, a.image_budget - a.decode_reserve)
     if a.max_decoded is None:
@@ -181,6 +194,9 @@ def main():
     revision = 0
     images = {"registered": [], "freed": [], "placeholders": [], "highest": 0, "drawn": [], "shown": []}
     regions = []        # (bounds, parent) of the INTERACTIVE_REGIONs of the document received
+    full = []           # the INTERACTIVE_REGION messages of the document received
+    revisions = []      # revisions of the documents received
+    seq = [0]
 
     def problem(text):
         count["problems"] += 1
@@ -294,9 +310,14 @@ def main():
                 images["drawn"].append(msg["image_id"])
             if op == P.BEGIN_DOCUMENT:
                 regions.clear()
+                full.clear()
                 images["drawn"] = []     # a document cut before its END leaves none behind
             if op == P.INTERACTIVE_REGION:
                 regions.append((msg["bounds"], msg["parent_id"]))
+                full.append(msg)
+            if op == P.INTERACTION_RESULT:
+                print(f"  RESULT {msg['seq']} {P.OUTCOMES.get(msg['outcome'], msg['outcome'])}"
+                      f"{' NOT_SUBMITTED' if msg['flags'] & 1 else ''} revision {msg['revision']}")
             if op == P.IMAGE_PLACEHOLDER:
                 images["placeholders"].append(P.PLACEHOLDER_REASONS.get(msg["reason"], ("?",))[0])
             if op == P.BEGIN_DOCUMENT:
@@ -305,6 +326,7 @@ def main():
                           f"freed {' '.join(images['freed']) or '-'}")
                     images["registered"], images["freed"] = [], []
                 revision = msg["revision"]
+                revisions.append(revision)
                 print(f"  document {revision}: {msg['url'].decode()} {msg['width'] / 64:.0f}x"
                       f"{msg['height'] / 64:.0f} flags {msg['flags']} cost {msg['cost']}")
             if op == P.ERROR:
@@ -329,6 +351,18 @@ def main():
                 images["registered"], images["freed"], images["placeholders"] = [], [], []
                 images["shown"], images["drawn"] = images["drawn"], []
                 print(f"  position {dec.checker.position}")
+                if a.interaction:
+                    seen = set()
+                    for r in full:
+                        if r["target_node"] in seen:
+                            continue
+                        seen.add(r["target_node"])
+                        k = P.REGION_KINDS.get(r["kind"], r["kind"])
+                        fl = P.fmt_bits_all(r["flags"], P.REGION_FLAGS.get(r["kind"], []))
+                        t = r["text"]
+                        what = (f" value {len(t)} bytes crc {zlib.crc32(t):08x}" if r["kind"] == P.TEXT_INPUT
+                                else f" {t.decode('ascii', 'replace')}" if r["kind"] == P.LINK else "")
+                        print(f"  region {r['target_node']} {k} {fl}{what}")
             if op in (P.DOWNLOAD_OFFER, P.DOWNLOAD_DATA, P.DOWNLOAD_END):
                 on_download(op, msg)
             if op in stop and op != P.SCROLL_TO:   # SCROLL_TO: only a FRAGMENT answers (above)
@@ -350,7 +384,10 @@ def main():
             elif kind == "resize":
                 w, h = (int(x) for x in arg.split("x"))
                 s.sendall(P.encode_frame({"op": P.RESIZE, "width": w, "height": h}))
-                sess.viewport = (w, h)
+                # a document laid out for a wider viewport may still come (one in transit, or
+                # an interaction's refresh, which the RESIZE waits for): the widest width
+                # declared is accepted, as the Win32 client does (D-086)
+                sess.viewport = (max(w, sess.viewport[0]), h)
             elif kind == "click":
                 v = [float(x) for x in arg.split(",")]
                 if len(v) < 3:
@@ -369,6 +406,60 @@ def main():
                                           "x": int(v[0] * 64), "y": int(v[1] * 64), "button": 0,
                                           "flags": 0, "seq": 0, "target_node": 0,
                                           "scroll_x": 0, "scroll_y": 0}))
+            elif kind in ("iclick", "ckind", "type"):
+                if not a.interaction:
+                    raise SystemExit(f"{kind} needs --interaction")
+                if kind == "type":
+                    spec, _, text = arg.partition("=")
+                    sub = text.endswith("!")
+                    text = text[:-1] if sub else text
+                    if text.startswith("x*") and text[2:].isdigit():
+                        text = "x" * int(text[2:])
+                    data = text.replace("\\n", "\r\n").encode("cp1252")
+                    num, _, rv = spec.partition("@")
+                    fields = []
+                    for r in full:
+                        if r["kind"] == P.TEXT_INPUT and r["target_node"] not in fields:
+                            fields.append(r["target_node"])
+                    if not 1 <= int(num) <= len(fields):
+                        print(f"  no text field {num}: not sent")
+                        continue
+                    rev = revision if not rv else revisions[-2] if rv == "prev" else int(rv)
+                    seq[0] += 1
+                    s.sendall(P.encode_frame({"op": P.INPUT_TEXT, "revision": rev, "seq": seq[0],
+                                              "target_node": fields[int(num) - 1], "flags": 1 if sub else 0,
+                                              "reserved": 0, "text": data}))
+                else:
+                    where, _, sy = arg.partition("@")
+                    sy = float(sy or 0)
+                    if kind == "ckind":
+                        kname, _, nth = where.partition("#")
+                        kk = {"link": P.LINK, "button": P.BUTTON, "text": P.TEXT_INPUT, "checkbox": P.CHECKBOX}[kname]
+                        cand = [r for r in full if r["kind"] == kk]
+                        if not 1 <= int(nth or 1) <= len(cand):
+                            print(f"  no {kname} {nth}: not sent")
+                            continue
+                        r = cand[int(nth or 1) - 1]
+                        bx, by, bw, bh = r["bounds"]
+                        x, y = bx + bw // 2, by + bh // 2
+                    else:
+                        px_, py_ = (float(v) for v in where.split(","))
+                        x, y = int(px_ * 64), int(py_ * 64)
+                        hits = [r for r in full if r["bounds"][0] <= x < r["bounds"][0] + r["bounds"][2]
+                                and r["bounds"][1] <= y < r["bounds"][1] + r["bounds"][3]]
+                        if not hits:
+                            print("  no region there: not sent")
+                            continue
+                        r = hits[-1]
+                    seq[0] += 1
+                    s.sendall(P.encode_frame({"op": P.CLICK, "revision": revision, "layer_id": r["parent_id"],
+                                              "x": x, "y": y, "button": 0, "flags": 0, "seq": seq[0],
+                                              "target_node": r["target_node"], "scroll_x": 0,
+                                              "scroll_y": int(sy * 64)}))
+                print(f"  sent seq {seq[0]}")
+                if not nowait:
+                    frames_until({P.INTERACTION_RESULT, P.ERROR})
+                continue
             elif kind in ("forward", "reload"):
                 s.sendall(P.encode_frame({"op": P.FORWARD if kind == "forward" else P.RELOAD}))
             elif kind == "stop":

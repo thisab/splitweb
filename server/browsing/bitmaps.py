@@ -183,6 +183,7 @@ class BandSource:
             if not (viewport and viewport.get("width") and viewport.get("height")):
                 raise ValueError("viewport capture without a viewport size")
         self.cdp, self.method, self.viewport, self.deadline = cdp, method, viewport, deadline
+        self.cancel = None          # a function: True when the capture is no longer wanted
         self.world = None
         if cdp is not None:
             from .world import World
@@ -192,6 +193,15 @@ class BandSource:
         self.stats = {"captures": 0, "captured_px": 0, "capture_ms": 0}
         if method == "viewport":
             self.stats.update({"tiles": 0, "fallback_tiles": 0, "overlays": 0, "capture_stopped": None})
+
+    def stopped(self):
+        """Why no further capture call is started: "deadline" (within DEADLINE_MARGIN_S of
+        it), "cancelled" (self.cancel), or None."""
+        if self.deadline is not None and time.monotonic() > self.deadline - DEADLINE_MARGIN_S:
+            return "deadline"
+        if self.cancel is not None and self.cancel():
+            return "cancelled"
+        return None
 
     def bands(self, boxes):
         """[(x0, y0, x1, y1)] covering the boxes: boxes sorted by top, merged while the
@@ -276,9 +286,10 @@ class BandSource:
             return {}
         objs = []
         for i, a in enumerate(aids):
-            if self.deadline is not None and time.monotonic() > self.deadline - DEADLINE_MARGIN_S:
+            why = self.stopped()
+            if why:
                 objs.extend([None] * (len(aids) - i))
-                st["capture_stopped"] = "deadline"
+                st["capture_stopped"] = why
                 break
             objs.append(self.world.resolve(self.refs[a][0], VERIFY_GROUP))
         m0 = self.world.call(ANCHORS_STASH_JS, objs, VERIFY_GROUP) or []
@@ -465,8 +476,9 @@ class BandSource:
         faded). The anchors aids are measured just before and just after the capture."""
         from PIL import Image
         st = self.stats
-        if self.deadline is not None and time.monotonic() > self.deadline - DEADLINE_MARGIN_S:
-            st["capture_stopped"] = "deadline"
+        why = self.stopped()
+        if why:
+            st["capture_stopped"] = why
             return None, hidden
         x0, y0, x1, y1 = tile
         t0 = time.monotonic()
