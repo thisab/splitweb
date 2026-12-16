@@ -649,7 +649,9 @@ per-pixel work.
 - Source of pixels: every image-like box (`<img>`, `<svg>`, `<canvas>`, `<video>`, small masked
   icons, glyph bitmaps, background-clip text) is a crop of Chromium's own rendering
   (`Page.captureScreenshot` with a clip at `scale` 1, `captureBeyondViewport`;
-  `server/browsing/bitmaps.py`). The resource bytes are never fetched; intrinsic sizes
+  `server/browsing/bitmaps.py`). Since D-191 (C2), each box is scrolled into the viewport in
+  tiles of at most one viewport and captured without `captureBeyondViewport`; fixed and
+  sticky elements that did not cover it are kept out of the crop. The resource bytes are never fetched; intrinsic sizes
   (`naturalWidth`), `srcset` and `<picture>` are never read.
 - Dimensions: the browser context uses `device_scale_factor` 1 and the client's viewport, so one
   CSS pixel is one captured pixel. Captured size = rendered box size (rounded to whole pixels,

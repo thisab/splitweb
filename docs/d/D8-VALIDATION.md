@@ -12,7 +12,7 @@ non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182,
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
 server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7. D8.6 accepted and
 closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and fit prediction unchanged.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-190.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-191.
 D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
 16 bpp (§10.4 to §10.7), no policy change. D8.7 plan approved (§11, §11.7, D-185); stage D (session ownership review) accepted and closed
 with no correction (§11.8, D-186); stage C harness accepted (§11.9); C1 run 2026-12-14: preventive stop after 8 of 30 bursts, incomplete,
@@ -3127,7 +3127,7 @@ server cannot tell apart from one where it passes.
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
 
-## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12; B accepted with limitations, D-189, §11.13; A prepared, §11.14; G10 not accepted, §11.15, D-190)
+## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12; B accepted with limitations, D-189, §11.13; A prepared, §11.14; G10 not accepted, §11.15, D-190; remediation C1 to C4, §11.16, D-191)
 
 **Obligations recovered.**
 - **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
@@ -4336,7 +4336,10 @@ outside the production code. Live sites change between loads; each result descri
 
 **Further observations (not reported by the operator).**
 - **X1.** The Mathematics page is cut off at the client's document budget (838,860 cost units; 27,206 of about
-  32,600 px), and the client gives no sign of it: the TRUNCATED flag (§9.8) is not shown to the user. Also,
+  32,600 px).
+  - The client says so only in the transient "Done" status: "(shortened by the server to fit this client)". The
+    next status message replaces it, and nothing lasting shows it.
+  - Corrected 2026-12-16 (§11.16): the original text said the client gave no sign at all. Also,
   19 of its 23 images were not loaded at capture time (the A1-03 cause).
   - The budget is a known limit (§9.8).
   - The missing indication is a client usability defect, not blocking.
@@ -4388,3 +4391,147 @@ outside the production code. Live sites change between loads; each result descri
 - After the corrections, the A1 addresses are rechecked on the host, then on the P233 by the operator.
 
 **Interaction reassessment.** It is reported to the operator separately, as a proposal. It is not decided here.
+
+### 11.16 G10 remediation: C1 to C4 and X3 (2026-12-16, D-191)
+
+**Operator decision.**
+- The A1 classifications are accepted. A1-01 to A1-05 are release-blocking defects.
+- C1 to C4 and the X3 repair are authorized.
+- G10 stays open and the release stays on hold.
+- Page interaction (I1 to I3) becomes milestone D9, before final acceptance. Its design is in
+  `docs/d/D9-INTERACTION.md`, for review.
+- No physical jobs in this step.
+
+**Corrections implemented** (server `browsing/convert.py`, `browsing/bitmaps.py`, `browsing/worker.py`; client
+`src/uitext.c`, `src/addrsel.c`, `src/main.c`, `src/doc.c`; `server/tests/compare.py`):
+- **C1, lazy images.** Before the snapshot:
+  - `loading="lazy"` images are made eager and waited for, at most 3 s.
+  - If an image box of at least 32x32 px is still unloaded, or holds a placeholder (at most 2 px natural size, or a
+    `data:` source), one scroll pass is made. It moves one viewport height per step, for at most 60 steps and 3 s,
+    and stops at the page height measured when it started, so a feed that grows as it is scrolled is not followed.
+    The scroll position is then restored.
+  - The images are made eager again and waited for, at most 3 s.
+  - The total is at most 9 s, and less when the request's 60 s deadline is nearer: 20 s are kept for the rest of
+    the request. The 60 s deadline is unchanged.
+  - An `<img>` still unloaded at the snapshot is marked. Its box becomes an `UNAVAILABLE` placeholder instead of a
+    crop.
+- **C2, viewport capture.**
+  - Image boxes are captured in tiles of at most one viewport. Each tile is scrolled into the viewport and captured
+    without `captureBeyondViewport`.
+  - A fixed or sticky element is made transparent (inline `opacity: 0 !important`) while a tile is captured, if it
+    did not cover that area at the snapshot's scroll position. Its previous inline value is then restored.
+  - Each tile checks the request deadline (3 s margin). A tile slower than 5 s stops further capturing; boxes
+    already complete keep their pixels.
+  - Scroll position and overlays are restored in every case.
+  - The former method stays as a per-tile fallback where the page cannot scroll to a box.
+- **C3, page-controlled properties.**
+  - The capture scripts read and write `style` through the native getters of the `HTMLElement`, `SVGElement` and
+    `MathMLElement` prototypes, and the native `setAttribute` and `setProperty`.
+  - Each element is guarded on its own: its failures are counted (`read_failed`, `style_failed`) and skip that
+    element only.
+- **C4, client.**
+  - The connection indicator adds "page shortened" ("Page shortened" alone) while the document shown is TRUNCATED
+    or incomplete.
+  - The address bar selects all of its text when it receives the focus: from the keyboard, as before, and from the
+    click that gives the focus, unless that click drags a selection. Clicks in a bar that already has the focus
+    are not changed.
+  - The decisions are a portable module, `src/addrsel.c`, tested on the host.
+- **X3.** `compare.py` sets the session's encoding policy.
+
+**Found by the recheck and corrected in this step: A1-05's second cause.**
+- Once the capture no longer failed, YouTube converted to an empty document: 0 objects, 134 clipped out.
+- Its `body` is 0 px high with `overflow: auto scroll`, and its content is in a block child.
+- By CSS overflow viewport propagation (CSS Overflow 3 §3.3), the body's overflow belongs to the viewport when the
+  root's is `visible`, and the body's used value is `visible`. The converter applied it as a clip of height 0.
+- The root element, and the body when the root's overflow is `visible`, now never clip.
+- Regression test: `viewport-overflow.html`. It fails without the correction.
+
+**Host regression.**
+
+| suite | result |
+|---|---|
+| `server/tests/test_g10.py` (11 tests, local pages) | OK. Covered: native lazy images far below the fold; `IntersectionObserver` images, one starting with a placeholder; an image without a source; an image that loads after the time given (placeholder; acquisition within its bound); an endless feed (not followed); scroll restored; viewport method identical to the former method in every image key (fidelity page, gallery set 1); fixed and sticky elements absent from crops and their style restored; capture stopped by the deadline and by a slow call, completed rows kept; a 4,000-row page; `style` getters returning a Symbol, `null`, `undefined`, and a form input named `style`; viewport overflow; the compare tool's session |
+| full server suite | 274 of 275 OK in the first run. The failure was `test_consistency`, whose page moved its layout only on a viewport resize, which the former method caused. The page now also moves on its first scroll, with its image below the first screen: the D-118 recapture is exercised again and passes. Rerun after the YouTube correction: 276 of 276 OK. |
+| client `make check` | OK: `uitext` 128 checks (truncation indicator combinations), `test_addrsel` 10 checks (focus by click, by keyboard, dragged selection, clicks while focused, focus lost), 486/387 instruction allow-list, imports. |
+
+**Candidate.** `client-win32/build/turbo-mmx/SPLITWEB.EXE` changes from `822b754d4ff68ea7` to `dec0466940e18519`
+(SHA-256 prefix), 477,696 bytes. It has not been run on hardware.
+
+**Real sites, host recheck** (loopback, release defaults, check.py at the A1 HELLO values: 1004x634, RGB565, image
+budget 19,974,144, document budget 838,860; one load per address; live sites change between loads):
+
+| address (A1 finding) | A1 | recheck |
+|---|---|---|
+| g1 home (A1-01) | grey and black image areas | 8 images made eager; 0 unloaded at capture; 53 bitmaps; 11.9 s |
+| g1 article, RS (A1-02) | grey image areas | 8 made eager, scroll pass 26 steps 2.3 s; 0 unloaded; 22.9 s (A1: 8.7 s) |
+| g1 article, RJ (A1-02) | grey image areas | scroll pass 35 steps 3.1 s; 0 unloaded; 15 bottom images `UNAVAILABLE` (below); 29.5 s (A1: 10.4 s) |
+| Goldbach's conjecture (A1-03) | comet graph blank | 0 unloaded; 4.4 s |
+| Mathematics (X1) | 19 of 23 images unloaded; TRUNCATED | 0 unloaded; TRUNCATED at the same budget (27,206 px); 10.2 s |
+| List of unsolved problems (A1-04) | 60 s deadline passed | document sent in 14.2 s: 34 tiles in 3.2 s, TRUNCATED at the document budget |
+| YouTube (A1-05) | internal error | home page shown (masthead, guide, prompt; 11 bitmaps) after the overflow correction |
+| ManualsLib (A1-06) | challenge | the challenge page again (a site refusal) |
+| Google search (A1-07) | `/sorry/` | `/sorry/` again (a site refusal) |
+| Google home, DuckDuckGo, Wikipedia portal, Desargues, the comet file page, Uncle Petros, `wikipedia.org/math` (the site's 404 page), `en.wikipedia.org/wiki/math` (redirected to Mathematics) | shown | shown, 0 unloaded at capture |
+
+- check.py found 0 protocol problems on all 17 addresses.
+- No capture stopped, no capture failure, nothing dropped, and every page well within the 60 s deadline.
+- Scope peak 1,407 MiB, all 17 addresses in one server.
+
+**Remaining missing images, explained.**
+- **15 images at the bottom of the RJ g1 article.**
+  - The bounded scroll pass let the site load its own sections below the article: the page grew from 15,608 px in
+    A1 to 21,461 px, and the bitmaps from 27 to 365, 329 of them glyphs.
+  - The last 15 image boxes passed the per-document capture limit (8 Mpx, D-137 U6 C3). They are sent as
+    `UNAVAILABLE` placeholders: explicit, not a blank crop.
+  - This is a known bound, not a C1 defect.
+- **TRUNCATED pages** (Mathematics, the unsolved list). Nothing below the document budget's cut is sent. This is a
+  known bound (§9.8), now shown by the indicator.
+- **Frames.** g1 pages have 30 to 56 frames (advertising, embeds). Their content is not shown, an architectural
+  limitation.
+- **Lazy-loading leftovers.** None at capture on the 17 addresses.
+
+**Residual found by the recheck: R1, the site reacts to the capture's scrolling.**
+- The viewport method scrolls the page, and sites react to scrolling: sticky headers appear, feed and
+  `IntersectionObserver` sections load. The former method did not scroll.
+- The D-118 layout check then captures again:
+  - in A1, 1 of 19 documents was captured again and none still changed;
+  - in the recheck, 8 of 17 were captured again and 4 still changed after the second capture (DuckDuckGo, g1 home,
+    the RS article, the unsolved list). For those 4 the server logs "its bitmaps may not match its text".
+- One-time reactions (Wikipedia's sticky-header icons) settle on the second capture. Continuous ones (feeds) do not.
+- The recapture also accounts for much of the longer g1 times above.
+- Freezing page scripts during the tiles was probed on a local page:
+  - `Emulation.setScriptExecutionDisabled` is stable in `browser_protocol.json`;
+  - without it, the page's scroll handler and observer fired and the page grew;
+  - with it, the capture's own frame-synchronized scroll wait never completed.
+  - A freeze therefore needs a scroll and wait done outside page scripts. It is not implemented.
+- Classification proposed: a fidelity defect introduced by C2 on pages that react to scrolling, to be corrected
+  before the repeat of G10. Its extent on screen (how many crops actually differ) has not been measured.
+
+**C3, isolated-world evaluation** (local pages, the capture scripts run unchanged in the main world and in a world
+from `Page.createIsolatedWorld` through `Runtime.evaluate`):
+- Without page tampering, the outputs are identical on the hostile, lazy, overlay, fidelity and tall pages (timings
+  aside).
+- With tampering (`querySelectorAll`, `getBoundingClientRect`, `getComputedStyle` and `setAttribute` replaced on
+  the prototypes, `complete` redefined):
+  - the main world returns empty results **silently**: no fonts mapped, no lazy images found, no overlays found;
+  - the isolated world is unaffected.
+- Creating the world costs 2 to 26 ms per document.
+- Needed: one world per document, recreated after each navigation. Argument passing moves from Playwright's
+  `evaluate` to JSON in the expression, at 25 call sites.
+- Conclusion: it can be introduced safely. Proposed for the operator's approval, at the latest at the start of
+  D9, where interaction makes it necessary (`docs/d/D9-INTERACTION.md` §4.5).
+
+**X2, more evidence (operator action still unconfirmed).**
+- The appended text, `eGK7iidk…F644b`, is the end of the Google `/sorry/` address shown just before.
+- The start of that long address was replaced by the typed one, and the end, beyond the field's visible width,
+  remained. The next attempt left one character (`…duckduckgo.come`).
+- This is consistent with a selection covering only part of the text. The operator's exact action is not assumed.
+- With C4, a click that gives the bar the focus selects the whole address.
+
+**Status.**
+- G10 open; release on hold.
+- Next steps:
+  - the operator reviews these results, R1 and the D9 design;
+  - R1 is corrected or accepted;
+  - D9 is implemented after approval;
+  - G10 is repeated (A1 to A3) with the new candidate.

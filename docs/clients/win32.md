@@ -449,7 +449,10 @@ the address bar (`EDIT`) and Go; the viewport, a child window with its own class
 scrollbars; a status strip with the load state, the link under the cursor and errors.
 Downloads have their own window (see Downloads). A menu bar holds Settings, Connection... (see Network mode). Every document coordinate is relative to the viewport. Keyboard:
 Alt+D or F6 for the address bar, F5 Reload, Esc Stop, Alt+Left and Alt+Right for Back
-and Forward. The address bar accepts at most 2 048 bytes after conversion to
+and Forward. The address bar selects its whole text when it receives the focus (D-191):
+from the keyboard, and from the click that gives it the focus, unless that click drags a
+selection of its own. Typing then replaces the address. Clicks in a bar that already has
+the focus place the caret or select as usual. The address bar accepts at most 2 048 bytes after conversion to
 windows-1252, and rejects, never truncates or replaces, what it cannot send. An address
 without a scheme is accepted and sent as typed; the server adds the scheme, `https://`
 first (D-085). In local fixture mode it is looked up as typed, then with `https://`, then
@@ -508,7 +511,10 @@ indicator at the right of the status strip reads **Unencrypted connection**. It 
 the connection between the client and the Splitweb server, not to the website: a page
 fetched over `https://` is still carried unencrypted to the client. Loading messages,
 errors and link texts never replace it. In local fixture mode, or without a connection,
-it is hidden.
+it is hidden. While the document shown is shorter than the page, because the server cut it
+to fit this client's document budget (TRUNCATED) or it ended incomplete, the indicator
+adds **page shortened**, or shows **Page shortened** alone (D-191). The next document
+clears it.
 
 **The server.** For development it is `tools/synthetic/server.py`, started with
 `--plaintext`. It listens on `127.0.0.1:8091` unless `--host` and `--port` say

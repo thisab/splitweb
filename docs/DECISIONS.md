@@ -7510,3 +7510,82 @@ interventions to those §11.5 planned.
 **Rationale.** The automated stages measured correctness and resources on pages whose images were already loaded and
 whose scripts were well-behaved. Human browsing exercised conditions they did not cover: lazy loading, very long
 pages and hostile page scripts.
+
+## D-191 · 2026-12-16 · G10 remediation: corrections C1 to C4 and X3; page interaction (I1 to I3) made a first-release milestone
+
+**Decision.**
+1. **The A1 classifications of D-190 are accepted.** A1-01 to A1-05 are release-blocking defects. G10 stays open
+   and the release stays on hold.
+2. **C1 to C4 and the X3 repair are authorized and implemented** (`docs/d/D8-VALIDATION.md` §11.16):
+   - **C1, lazy images.** Before the snapshot:
+     - lazy images are made eager and waited for;
+     - if image boxes are still unloaded, one scroll pass is made, bounded by the page height measured before it,
+       so an endless feed is not followed; the scroll position is then restored and the images waited for again.
+     - The acquisition has at most 9 s, and less when the request's deadline is nearer. The 60 s request deadline
+       is unchanged.
+     - An image still unloaded at the snapshot is sent as an `UNAVAILABLE` placeholder, not as a crop of the
+       site's empty box.
+   - **C2, viewport capture.**
+     - Image pixels are captured by scrolling each band into the viewport and capturing without
+       `captureBeyondViewport`. Bands are merged only within one viewport.
+     - A fixed or sticky element follows the viewport when a tile is scrolled into it. If the element did not
+       cover that area at the snapshot's scroll position, it is made transparent while the tile is captured, and
+       restored after it. Crops show what the snapshot showed.
+     - Each capture checks the request's deadline. A capture slower than 5 s stops further capturing: the boxes
+       not yet captured keep the rules for images that could not be captured.
+     - The scroll position is restored afterwards.
+     - The former method stays as a fallback for pages that cannot scroll to a box.
+   - **C3, page-controlled properties.**
+     - The capture scripts read and write `style` through the native accessors of the HTML, SVG and MathML element
+       prototypes, and isolate failures per element.
+     - Isolated-world execution was evaluated and found safe and cheap. It is proposed, not yet adopted (§11.16).
+   - **C4, client.**
+     - The connection indicator shows "page shortened" while the document shown was cut by the server (TRUNCATED)
+       or ended incomplete.
+     - The address bar selects all of its text when it receives the focus, as browser address bars conventionally
+       do. This holds from the keyboard, as before, and now also from the click that gives the focus, unless that
+       click drags a selection of its own. Clicks in a bar that already has the focus place the caret or select
+       normally, so editing is not disturbed.
+   - **X3.** `server/tests/compare.py` sets the session's encoding policy.
+   - **A1-05, second cause** (found by the host recheck once the capture no longer failed). The converter follows
+     CSS overflow viewport propagation: the root element never clips its content, and neither does the body when
+     the root's overflow is `visible`. YouTube's 0 px body with `overflow: auto` had hidden the whole page.
+   - **R1, residual.** The viewport capture's scrolling makes some sites change their layout during the capture
+     (feeds, sticky headers). The D-118 recapture then runs more often, and on some pages the layout still
+     differs after it. R1 is recorded as a fidelity defect to correct before G10 is repeated. A freeze of page
+     scripts was probed and is not a drop-in correction (§11.16).
+3. **Page interaction (I1 to I3) becomes a first-release requirement**, as milestone D9 before final acceptance.
+   - Scope:
+     - buttons and checkboxes;
+     - text entry in a native dialog, field editing and form submission;
+     - correct click coordinates and scroll context;
+     - protection against stale targets;
+     - a full-document refresh after interaction;
+     - at most one bounded late recapture after loading.
+   - Excluded: incremental patches, continuous refresh, drop-down lists, password fields over plaintext, CAPTCHA-
+     specific mechanisms, frame interaction, and audio and video.
+   - Browser identification stays honest (D-007).
+   - A minimal protocol 0.5 design is presented for review (`docs/d/D9-INTERACTION.md`). It is not implemented
+     before approval.
+
+**Alternatives.**
+- **C1: scroll the whole page always, or follow the page until its height stops growing.** Not chosen. The first
+  costs time on pages that load everything already. The second follows endless feeds without bound.
+- **C1: keep the crop of an unloaded image.** Not chosen. A crop of the site's placeholder box looks like a defect of
+  the client. An explicit placeholder says what happened.
+- **C2: keep `captureBeyondViewport` with a per-call time bound.** Not chosen. The bound would stop the capture of
+  long pages instead of making it fast. The cost of that parameter grows with the page (154 s for one small box on a
+  39,686 px page).
+- **C2: hide fixed and sticky elements by changing their position or display.** Not chosen. That changes the layout
+  the snapshot described. Transparency does not move anything.
+- **C3: isolated world now, instead of native accessors.** Not chosen for this step. The native accessors close the
+  observed defect with a small, testable change. The isolated world changes how every capture script is run and
+  is proposed separately, with its evaluation.
+- **C4: select all on every click in the address bar.** Not chosen. It would prevent placing the caret to edit an
+  address. Selection happens only on the click that gives the focus.
+- **I1 to I3 after the first release.** Not chosen by the operator. Without interaction, search boxes, consent
+  buttons and simple forms leave common sites unusable.
+
+**Rationale.** The corrections address the traced causes of A1-01 to A1-05 within bounds the server already
+enforces: the 60 s request deadline, the image and document budgets, and no unbounded page expansion. Interaction
+needs a protocol change, so it is designed and reviewed before any implementation.
