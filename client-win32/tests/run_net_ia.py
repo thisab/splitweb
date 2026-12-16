@@ -83,6 +83,14 @@ def scenarios(base):
                      "expect:field:2=typed-eleven\\n", "open:3", "confirm:typed-twelve\\nx!=bad",
                      "expect:entry=open", "confirm:typed-twelve!=ok", "result=REFRESHED",
                      "open:3", "confirm:typed-thirteen\\nx=ok", "result=REFRESHED"],
+        # viewport-fixed layers (fixed layers, phase 1; fixedlayers.html): a click on the banner's
+        # button and on the header's link at their place in their layers after a scroll; a document
+        # link the header does not cover at that scroll; the same link where the header covers it:
+        # the view's own hit test does not reach it (the layer takes the pixel), nothing is sent
+        "fixed": [go("fixedlayers.html"), "list:button", "clickn:button#1@300=NAVIGATED",
+                  go("fixedlayers.html"), "clickn:link#8@200=NAVIGATED",
+                  go("fixedlayers.html"), "clickn:link#3@300=NAVIGATED",
+                  go("fixedlayers.html"), "clickn:link#3@380=nohit"],
         # the field changes when focused: STALE, nothing entered; Enter withheld when the
         # field loses the focus: NOT_SUBMITTED, accepted only for a submitted text
         "fields": [go("fields.html"), "open:2", "confirm:zzz=ok", "result=STALE",

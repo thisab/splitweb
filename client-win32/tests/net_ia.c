@@ -33,8 +33,13 @@
  *                      without its query and fragment (their length only); for
  *                      buttons and check boxes the text drawn inside them; never
  *                      a field's value
- *   clickn:KIND#N[=O]  as click, scrolled so that the region's centre is in the
- *                      viewport (CLICK carries that scroll position)
+ *   clickn:KIND#N[@SY][=O]  as click, scrolled so that the region's centre is in
+ *                      the viewport (CLICK carries that scroll position); a region
+ *                      of a viewport-fixed layer is clicked at its place in the
+ *                      layer (the scroll is SY, default 0, whatever it is: 9.6),
+ *                      with the layer's id; @SY forces the scroll of a document
+ *                      region too; =nohit expects the view's hit test not to
+ *                      reach the region (a layer covers it): nothing is sent
  *   back, forward      BACK or FORWARD, then wait for the document
  *   result?            wait for the result (if none yet) and report it
  *   stats              the shown document: revision, size, images, placeholders
@@ -383,11 +388,14 @@ static int click(char *arg, int wait)
         return 1;
     }
     g = (const sw_rec_region *)sw_rec_body(r);
-    /* its centre on the screen, unscrolled (the pages fit the viewport) */
+    /* its centre on the screen, unscrolled (the pages fit the viewport), through its layer's mapping */
     c = sw_fx_round(g->bounds.x + g->bounds.w / 2);
-    row = sw_fx_round(g->bounds.y + g->bounds.h / 2);
-    CHECK(sw_hit_test(d, 0, c, row, &hit) && ((const sw_rec_region *)sw_rec_body(hit.region))->target_node
-          == g->target_node, "the view's hit test finds the region");
+    row = sw_fx_round(g->bounds.y + g->bounds.h / 2) + sw_layer_offset(d, r->layer, 0);
+    if (!sw_hit_test(d, 0, c, row, &hit)
+        || ((const sw_rec_region *)sw_rec_body(hit.region))->target_node != g->target_node) {
+        CHECK(0, "the view's hit test finds the region");
+        return 1;
+    }
     if (ia_begin(&IA, IA_CLICK, 0, &seq) != IA_OK) {
         printf("  click not sent: an interaction is outstanding\n");
         return 1;
@@ -480,15 +488,17 @@ static void put_safe(const sw_u8 *t, sw_u32 n, int url)
     }
 }
 
-/* the text drawn inside a region (main-layer approximation): up to 60 bytes */
-static void label_of(const sw_doc *d, const sw_rec_region *g)
+/* the text drawn inside a region, of the region's own layer (its coordinates are that layer's): up
+ * to 60 bytes */
+static void label_of(const sw_doc *d, const sw_rec *reg)
 {
+    const sw_rec_region *g = (const sw_rec_region *)sw_rec_body(reg);
     const sw_rec *r;
     sw_iter it;
     int n = 0;
     for (r = sw_doc_first(d, &it); r && n < 60; r = sw_doc_next(&it)) {
         const sw_rec_text *t;
-        if (r->type != SW_REC_TEXT)
+        if (r->type != SW_REC_TEXT || r->layer != reg->layer)
             continue;
         t = (const sw_rec_text *)sw_rec_body(r);
         if (t->x >= g->bounds.x && t->x < g->bounds.x + g->bounds.w && t->baseline >= g->bounds.y
@@ -512,16 +522,17 @@ static void list_regions(const char *k)
     }
     for (n = 1; (r = nth(kind, pw, n)) != 0; n++) {
         const sw_rec_region *g = (const sw_rec_region *)sw_rec_body(r);
-        printf("  %s#%d target %lu at %ld,%ld %ldx%ld flags 0x%x action %u", k, n, (unsigned long)g->target_node,
-               (long)sw_fx_round(g->bounds.x), (long)sw_fx_round(g->bounds.y), (long)sw_fx_round(g->bounds.w),
-               (long)sw_fx_round(g->bounds.h), (unsigned)g->flags, (unsigned)g->action);
+        printf("  %s#%d target %lu at %ld,%ld %ldx%ld flags 0x%x action %u layer %u", k, n,
+               (unsigned long)g->target_node, (long)sw_fx_round(g->bounds.x), (long)sw_fx_round(g->bounds.y),
+               (long)sw_fx_round(g->bounds.w), (long)sw_fx_round(g->bounds.h), (unsigned)g->flags,
+               (unsigned)g->action, (unsigned)r->layer);
         if (kind == SW_RK_LINK) {
             printf(" href \"");
             put_safe(sw_rec_bytes(r), g->text_len, 1);
             printf("\"");
         } else if (kind == SW_RK_BUTTON || kind == SW_RK_CHECKBOX) {
             printf(" label \"");
-            label_of(d, g);
+            label_of(d, r);
             printf("\"");
         }
         printf("\n");
@@ -529,26 +540,33 @@ static void list_regions(const char *k)
     printf("  list %s: %d\n", k, n - 1);
 }
 
-/* clickn: the region's centre brought into the viewport by the scroll the CLICK carries */
+/* clickn: the region's centre brought into the viewport by the scroll the CLICK carries (a layer's
+ * region: at its place in the layer, whatever the scroll, which is SY or 0) */
 static void click_scrolled(char *arg)
 {
-    char *eq = strchr(arg, '='), *hash = strchr(arg, '#');
-    int pw, kind;
+    char *eq = strchr(arg, '='), *hash = strchr(arg, '#'), *at;
+    int pw, kind, found, on_target, nohit = 0;
     const sw_rec *r;
     const sw_rec_region *g;
     const sw_doc *d = sw_session_document(S);
     sw_hit hit;
-    sw_i32 cx, cy, sy, maxy;
+    sw_i32 cx, cy, row, sy, maxy;
+    long forced = -1;
     sw_u32 seq;
     sw_writer w;
     long t0 = now_ms();
-    if (eq)
+    if (eq) {
         *eq++ = 0;
+        nohit = !strcmp(eq, "nohit");
+    }
     if (!hash || !d) {
         CHECK(0, "clickn:KIND#N and a document");
         return;
     }
     *hash = 0;
+    at = strchr(hash + 1, '@');
+    if (at)
+        forced = atol(at + 1);
     kind = kind_of(arg, &pw);
     r = kind < 0 ? 0 : nth(kind, pw, atoi(hash + 1));
     if (!r) {
@@ -559,15 +577,30 @@ static void click_scrolled(char *arg)
     cx = sw_fx_round(g->bounds.x + g->bounds.w / 2);
     cy = sw_fx_round(g->bounds.y + g->bounds.h / 2);
     maxy = sw_fx_round(d->height) - vh;
-    sy = cy - vh / 2;
+    if (maxy < 0)
+        maxy = 0;
+    sy = r->layer ? 0 : cy - vh / 2;
+    if (forced >= 0)
+        sy = (sw_i32)forced;
     if (sy > maxy)
         sy = maxy;
     if (sy < 0)
         sy = 0;
-    if (cx >= vw || !sw_hit_test(d, sy, cx, cy - sy, &hit)
-        || ((const sw_rec_region *)sw_rec_body(hit.region))->target_node != g->target_node) {
+    row = cy + sw_layer_offset(d, r->layer, sy);
+    found = cx < vw && sw_hit_test(d, sy, cx, row, &hit);
+    on_target = found && ((const sw_rec_region *)sw_rec_body(hit.region))->target_node == g->target_node;
+    if (nohit) {
+        /* nothing may be sent for it: no hit, or a hit in a layer (the layer covers the document's region) */
+        int covered = !found || hit.layer_id != 0;
+        printf("  clickn: target %lu %s at %ld,%ld (scroll %ld)\n", (unsigned long)g->target_node,
+               !covered ? "hit in the document" : found ? "not hit (a layer's region is there)" : "not hit (covered or empty)",
+               (long)cx, (long)row, (long)sy);
+        CHECK(covered && !on_target, "the view's hit test does not reach the region (a layer covers it)");
+        return;
+    }
+    if (!on_target) {
         printf("  clickn: target %lu not hit at %ld,%ld (scroll %ld)\n", (unsigned long)g->target_node, (long)cx,
-               (long)(cy - sy), (long)sy);
+               (long)row, (long)sy);
         CHECK(0, "the view's hit test finds the region");
         return;
     }
@@ -581,8 +614,9 @@ static void click_scrolled(char *arg)
         ia_unsend(&IA);
         return;
     }
-    printf("  CLICK seq %lu target %lu revision %lu at %ld,%ld scroll %ld\n", (unsigned long)seq,
-           (unsigned long)g->target_node, (unsigned long)d->revision, (long)cx, (long)(cy - sy), (long)sy);
+    printf("  CLICK seq %lu target %lu revision %lu at %ld,%ld layer %lu scroll %ld\n", (unsigned long)seq,
+           (unsigned long)g->target_node, (unsigned long)d->revision, (long)cx, (long)row,
+           (unsigned long)hit.layer_id, (long)sy);
     have_result = 0;
     pump(70000, result_in);
     CHECK(have_result, "a result arrived");
