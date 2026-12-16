@@ -272,6 +272,8 @@ static int stream(const char *path)
                 check(ia_confirm(&s, (const sw_u8 *)"a\r\nb", 4, 0) == IA_OK && e.state == IA_ENTRY_WAITING
                       && !e.submit, "a line break without SUBMIT");
                 e.state = IA_ENTRY_OPEN;
+                check(ia_confirm(&s, (const sw_u8 *)"a\nb", 3, 0) == IA_BAD_TEXT && e.state == IA_ENTRY_OPEN,
+                      "a bare LF in a multi-line field is refused");
                 check(ia_confirm(&s, (const sw_u8 *)"a", 1, 1) == IA_OK && e.state == IA_ENTRY_WAITING && e.submit,
                       "SUBMIT of a multi-line field without a line break (D-200)");
                 e.state = IA_ENTRY_OPEN;
@@ -281,6 +283,7 @@ static int stream(const char *path)
                   && text_is(&e, "line one\r\nline two"), "flags alone changed: confirmation again");
             ia_cancel(&s);
             check(e.state == IA_ENTRY_NONE, "cancelled");
+            check(ia_confirm(&s, (const sw_u8 *)"x", 1, 0) == IA_NO_ENTRY, "no open entry: nothing to confirm");
             /* field 5 is gone: an entry on it would drop at the next SAME_PAGE document;
                open one on the stale copy to test the new page load */
             e.state = IA_ENTRY_OPEN;

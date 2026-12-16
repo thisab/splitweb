@@ -39,6 +39,7 @@
 #define IDC_SUBMIT  307
 
 #define TIMER_TEST  78       /* test mode: the script answers the entry */
+#define TIMER_TEST_END 79    /* test mode: checks the outcome of the posted Enter, then cancels */
 
 /* the dialog's results */
 #define R_SENT     1         /* confirmed (sent or waiting) */
@@ -301,6 +302,8 @@ static void value_to_edit(char *out)
         dlg_lossy = 1;
 }
 
+static const char *edit_why;     /* which check of edit_text refused (log only; a fixed string) */
+
 /* The dialog's text as windows-1252 in M->conv: its length, or -1 with the
    reason shown in the dialog. */
 static int edit_text(HWND d, const char **out)
@@ -309,7 +312,9 @@ static int edit_text(HWND d, const char **out)
     const char *why;
     BOOL lost = FALSE;
     *out = M->edit;
+    edit_why = "";
     if (n >= EDIT_MAX) {
+        edit_why = "too long";
         SetDlgItemTextA(d, IDC_ERROR, "The text is too long: the limit is 1024 bytes.");
         return -1;
     }
@@ -317,6 +322,7 @@ static int edit_text(HWND d, const char **out)
         k = MultiByteToWideChar(CP_ACP, 0, M->edit, n, WIDE(M), EDIT_MAX);
         n = k > 0 ? WideCharToMultiByte(1252, 0, WIDE(M), k, M->conv, EDIT_MAX, NULL, &lost) : 0;
         if (n <= 0 || lost) {
+            edit_why = "not windows-1252";
             SetDlgItemTextA(d, IDC_ERROR, "The text has characters that windows-1252 cannot represent: change "
                             "them. Nothing is sent until then.");
             return -1;
@@ -325,6 +331,7 @@ static int edit_text(HWND d, const char **out)
     }
     why = ia_text_problem((const sw_u8 *)*out, (sw_u32)n, (M->e.flags & SW_RF_MULTILINE) != 0);
     if (why) {
+        edit_why = "ia_text_problem";
         SetDlgItemTextA(d, IDC_ERROR, why);
         return -1;
     }
@@ -347,23 +354,83 @@ static void submit_state(HWND d)
     EnableWindow(GetDlgItem(d, IDC_SUBMIT), !brk);
 }
 
+/* After a refusal: the message shown and repainted, the beep, the focus back in the
+   edit, and fixed facts about the message control (its text is a fixed client string). */
+static void refused(HWND d, const char *path)
+{
+    HWND e = GetDlgItem(d, IDC_ERROR);
+    char b[160];
+    RECT rc;
+    int len;
+    log_line("interaction: entry refused (%s)", path);
+    if (!IsWindowVisible(e))
+        ShowWindow(e, SW_SHOW);
+    InvalidateRect(e, NULL, TRUE);
+    UpdateWindow(e);
+    MessageBeep(MB_ICONEXCLAMATION);
+    SetFocus(GetDlgItem(d, IDC_EDIT));
+    b[0] = 0;
+    GetDlgItemTextA(d, IDC_ERROR, b, sizeof(b));
+    len = GetWindowTextLengthA(e);
+    GetClientRect(e, &rc);
+    log_line("interaction: refusal message: %s, %d characters, %s, client height %ld",
+             b[0] ? "set" : "empty", len, IsWindowVisible(e) ? "visible" : "not visible",
+             (long)(rc.bottom - rc.top));
+    if (G.test) {
+        log_line("entry: refused: \"%s\"", b);
+        PostMessageA(d, WM_COMMAND, IDCANCEL, 0);   /* the script continues */
+    }
+}
+
 static void confirm(HWND d, int submit)
 {
     const char *t;
-    int n = edit_text(d, &t), r;
+    int n, r;
+    if (!M || M->e.state != IA_ENTRY_OPEN) {
+        log_line("interaction: entry confirm with no open entry");
+        EndDialog(d, R_DROPPED);
+        return;
+    }
+    log_line("interaction: confirm requested (%s), %d bytes", submit ? "send and submit" : "send",
+             GetWindowTextLengthA(GetDlgItem(d, IDC_EDIT)));
+    n = edit_text(d, &t);
     if (n < 0) {
-        MessageBeep(MB_ICONEXCLAMATION);
-        SetFocus(GetDlgItem(d, IDC_EDIT));
+        char w[40];
+        wsprintfA(w, "edit_text: %s", edit_why);
+        refused(d, w);
         return;
     }
     r = ia_confirm(&S, (const sw_u8 *)t, (sw_u32)n, submit);
     if (r == IA_BAD_TEXT) {
-        SetDlgItemTextA(d, IDC_ERROR, submit && (M->e.flags & SW_RF_MULTILINE)
+        int ml = (M->e.flags & SW_RF_MULTILINE) != 0;
+        SetDlgItemTextA(d, IDC_ERROR, submit && ml
                         ? "A text with a line break cannot be submitted with Enter: use Send."
                         : "This field accepts no line break.");
+        refused(d, submit && ml ? "ia_confirm: submit with a line break, multi-line"
+                : "ia_confirm: line break in a single-line field");
         return;
     }
     EndDialog(d, r == IA_NO_ENTRY ? R_DROPPED : R_SENT);
+}
+
+/* test mode: the state of "Send and submit" after the text was set from the script */
+static void test_submit_state(HWND d)
+{
+    submit_state(d);
+    log_line("entry: send and submit %s", IsWindowEnabled(GetDlgItem(d, IDC_SUBMIT)) ? "enabled" : "disabled");
+}
+
+/* test mode: after the posted Enter; the dialog is still open only if the Enter did not confirm it */
+static void test_enter_end(HWND d)
+{
+    int n = GetDlgItemTextA(d, IDC_EDIT, M->edit, EDIT_MAX + 1), i, brk = 0;
+    KillTimer(d, TIMER_TEST_END);
+    for (i = 0; i < n; i++)
+        if (M->edit[i] == '\r' || M->edit[i] == '\n')
+            brk = 1;
+    log_line("entry: after Enter: the text %s a line break, send and submit %s; dialog still open",
+             brk ? "has" : "has no", IsWindowEnabled(GetDlgItem(d, IDC_SUBMIT)) ? "enabled" : "disabled");
+    PostMessageA(d, WM_COMMAND, IDCANCEL, 0);
 }
 
 /* test mode: what the dialog shows (never the value), then the script's answer */
@@ -390,11 +457,14 @@ static void test_answer(HWND d)
            the default button acts, as for the user's key */
         HWND e = GetDlgItem(d, IDC_EDIT);
         SetDlgItemTextA(d, IDC_EDIT, t_text);
+        test_submit_state(d);
         SetFocus(e);
         PostMessageA(e, WM_KEYDOWN, VK_RETURN, 0x001C0001L);
         PostMessageA(e, WM_KEYUP, VK_RETURN, 0xC01C0001L);
+        SetTimer(d, TIMER_TEST_END, 600, NULL);
     } else {
         SetDlgItemTextA(d, IDC_EDIT, t_text);
+        test_submit_state(d);
         PostMessageA(d, WM_COMMAND, t_mode == 1 ? IDC_SUBMIT : IDOK, 0);
     }
     t_mode = -1;
@@ -445,6 +515,8 @@ static BOOL CALLBACK entry_proc(HWND d, UINT m, WPARAM w, LPARAM l)
     case WM_TIMER:
         if (w == TIMER_TEST)
             test_answer(d);
+        else if (w == TIMER_TEST_END)
+            test_enter_end(d);
         return TRUE;
     case WM_COMMAND:
         switch (LOWORD(w)) {

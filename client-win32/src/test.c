@@ -2981,7 +2981,10 @@ static void run(char *line)
          * MODE send, submit (TEXT, \xHH escapes, \n a line break: CR LF),
          * cancel, open (left open: a document or the connection closes it), or reopen (left
          * open until the field changes and the entry is shown again, then TEXT is sent), or
-         * enter (TEXT, then the Enter key in the edit control: the default button acts) */
+         * enter (TEXT, then the Enter key in the edit control: the default button acts).
+         * In test mode a refused confirmation (e.g. submit with a line break) is logged and the
+         * dialog is cancelled, and so is an enter that left the dialog open (a line break in a
+         * multi-line field), so the script continues. */
         char *mode = word(&p), *text = tw->type_text;
         int k = 0, m = !mode ? -1 : !lstrcmpA(mode, "send") ? 0 : !lstrcmpA(mode, "submit") ? 1
                 : !lstrcmpA(mode, "cancel") ? 2 : !lstrcmpA(mode, "open") ? 3 : !lstrcmpA(mode, "reopen") ? 4
