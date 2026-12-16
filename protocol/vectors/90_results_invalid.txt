@@ -1,0 +1,98 @@
+stream s2c, 348 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 1
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: "https://example.org/form"
+  title: "Form"
+#2 INTERACTION_RESULT op=0x0209 len=10
+  seq: 1
+  outcome: NO_CHANGE
+  flags: []
+  revision: 0
+  !! INTERACTION_RESULT inside a document
+#3 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 0
+  build_ms: 5
+#4 INTERACTION_RESULT op=0x0209 len=10
+  seq: 3
+  outcome: NO_CHANGE
+  flags: []
+  revision: 1
+#5 INTERACTION_RESULT op=0x0209 len=10
+  seq: 4
+  outcome: RESERVED(7)
+  flags: []
+  revision: 1
+  !! outcome 7 is reserved
+#6 INTERACTION_RESULT op=0x0209 len=10
+  seq: 5
+  outcome: NO_CHANGE
+  flags: [bit1]
+  revision: 1
+  !! undefined INTERACTION_RESULT flags set
+#7 INTERACTION_RESULT op=0x0209 len=10
+  seq: 0
+  outcome: NO_CHANGE
+  flags: []
+  revision: 1
+  !! seq 0 is invalid
+#8 INTERACTION_RESULT op=0x0209 len=10
+  seq: 3
+  outcome: NO_CHANGE
+  flags: []
+  revision: 1
+  !! seq 3 is not greater than the previous 3
+#9 INTERACTION_RESULT op=0x0209 len=10
+  seq: 6
+  outcome: NO_CHANGE
+  flags: []
+  revision: 2
+  !! revision 2 is not the latest completed document (1)
+#10 INTERACTION_RESULT op=0x0209 len=10
+  seq: 7
+  outcome: REFRESHED
+  flags: []
+  revision: 1
+  !! REFRESHED without a document since the previous result
+#11 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 2
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: "https://example.org/form"
+  title: "Form"
+#12 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 0
+  build_ms: 5
+#13 INTERACTION_RESULT op=0x0209 len=10
+  seq: 8
+  outcome: REFRESHED
+  flags: []
+  revision: 2
+  !! REFRESHED after a document without SAME_PAGE
+#14 INTERACTION_RESULT op=0x0209 len=10
+  seq: 9
+  outcome: NO_CHANGE
+  flags: []
+  revision: 2
+#15 INTERACTION_RESULT op=0x0209 len=10
+  seq: 10
+  outcome: NAVIGATED
+  flags: []
+  revision: 2
+  !! NAVIGATED without a document or a FRAGMENT since the previous result
+#16 INTERACTION_RESULT op=0x0209 len=10
+  seq: 11
+  outcome: STALE
+  flags: [NOT_SUBMITTED]
+  revision: 2
+  !! NOT_SUBMITTED with STALE, which was not dispatched
+-- 16 frames, 10 problems

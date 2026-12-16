@@ -366,7 +366,9 @@ def main():
                     v.append(hits[-1])
                 s.sendall(P.encode_frame({"op": P.CLICK, "revision": revision,
                                           "layer_id": int(v[2]),
-                                          "x": int(v[0] * 64), "y": int(v[1] * 64), "button": 0}))
+                                          "x": int(v[0] * 64), "y": int(v[1] * 64), "button": 0,
+                                          "flags": 0, "seq": 0, "target_node": 0,
+                                          "scroll_x": 0, "scroll_y": 0}))
             elif kind in ("forward", "reload"):
                 s.sendall(P.encode_frame({"op": P.FORWARD if kind == "forward" else P.RELOAD}))
             elif kind == "stop":

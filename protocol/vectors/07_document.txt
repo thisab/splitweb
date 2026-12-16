@@ -84,9 +84,9 @@ stream s2c, 422 bytes
   bounds: x=16 y=66.5 w=320 h=32
   kind: LINK
   action: REMOTE_CLICK
-  flags: 0
+  flags: []
   target_node: 1234
-  href: "https://example.org/w"
+  text: "https://example.org/w"
   cost: 53
 #9 END_DOCUMENT op=0x0203 len=12
   revision: 1

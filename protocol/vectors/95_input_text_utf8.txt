@@ -1,0 +1,43 @@
+stream c2s, 155 bytes
+#1 INPUT_TEXT op=0x010d len=28
+  revision: 3
+  seq: 1
+  target_node: 104
+  flags: []
+  text: "café\u{000d}\u{000a}€ 5"
+#2 INPUT_TEXT op=0x010d len=18
+  revision: 3
+  seq: 2
+  target_node: 104
+  flags: []
+  text: "a\xc3"
+  !! text: invalid utf-8 at byte 1
+#3 INPUT_TEXT op=0x010d len=18
+  revision: 3
+  seq: 3
+  target_node: 104
+  flags: []
+  text: "\xc0\xaf"
+  !! text: invalid utf-8 at byte 0
+#4 INPUT_TEXT op=0x010d len=19
+  revision: 3
+  seq: 4
+  target_node: 104
+  flags: []
+  text: "\xed\xa0\x80"
+  !! text: invalid utf-8 at byte 0
+#5 INPUT_TEXT op=0x010d len=19
+  revision: 3
+  seq: 5
+  target_node: 104
+  flags: []
+  text: "a\u{0085}"
+  !! text: forbidden character U+0085
+#6 INPUT_TEXT op=0x010d len=17
+  revision: 3
+  seq: 6
+  target_node: 104
+  flags: []
+  text: "\xff"
+  !! text: invalid utf-8 at byte 0
+-- 6 frames, 5 problems

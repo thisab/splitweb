@@ -1,0 +1,21 @@
+stream c2s, 87 bytes
+PREAMBLE magic="SPWB" version=0.5
+#1 HELLO op=0x0101 len=73
+  tlv VIEWPORT (0x0001) len=4
+    size: 640x480
+  tlv PIXEL_FORMATS (0x0002) len=2
+    formats: [RGB555]
+  tlv CHARSETS (0x0004) len=3
+    charsets: [windows-1252]
+  tlv LIMITS (0x0005) len=28
+    max_message: 65536
+    document_budget: none
+    max_images: 1024
+    image_budget: 1048576
+    decode_reserve: 0
+    max_encoded: 1048576
+    max_decoded: 1048576
+  tlv FEATURES (0x0008) len=6
+    features: [STICKY_LAYERS, INTERACTION]
+  !! feature INTERACTION without SCROLL_POSITION, which it requires
+-- 1 frames, 1 problems

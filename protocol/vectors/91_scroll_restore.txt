@@ -1,0 +1,142 @@
+stream s2c, 643 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 1
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: [SAME_PAGE]
+  cost: 0
+  url: "https://example.org/form"
+  title: "Form"
+  !! SAME_PAGE on the first document of the session
+#2 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 0
+  build_ms: 5
+#3 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 2
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: [SAME_PAGE]
+  cost: 0
+  url: "https://example.org/form"
+  title: "Form"
+#4 SCROLL_TO op=0x0208 len=16
+  revision: 2
+  x: 0
+  y: 0
+  reason: RESTORE
+  flags: []
+  url: ""
+  scroll: revision 2 keeps the position at END_DOCUMENT
+#5 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 0
+  build_ms: 5
+#6 SCROLL_TO op=0x0208 len=16
+  revision: 2
+  x: 0
+  y: 0
+  reason: RESTORE
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! RESTORE outside a document
+#7 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 3
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: "https://example.org/form"
+  title: "Form"
+#8 SCROLL_TO op=0x0208 len=16
+  revision: 3
+  x: 0
+  y: 0
+  reason: RESTORE
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! RESTORE in a document without SAME_PAGE
+#9 END_DOCUMENT op=0x0203 len=12
+  revision: 3
+  object_count: 0
+  build_ms: 5
+#10 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 4
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: [SAME_PAGE]
+  cost: 0
+  url: "https://example.org/form"
+  title: "Form"
+#11 SCROLL_TO op=0x0208 len=16
+  revision: 4
+  x: 0
+  y: 5
+  reason: RESTORE
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! RESTORE with a non-zero position
+#12 END_DOCUMENT op=0x0203 len=12
+  revision: 4
+  object_count: 0
+  build_ms: 5
+#13 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 5
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: [SAME_PAGE]
+  cost: 0
+  url: "https://example.org/form"
+  title: "Form"
+#14 SCROLL_TO op=0x0208 len=37
+  revision: 5
+  x: 0
+  y: 0
+  reason: RESTORE
+  flags: []
+  url: "https://example.org/b"
+  scroll: invalid, not applied
+  !! RESTORE with flags or a url
+#15 END_DOCUMENT op=0x0203 len=12
+  revision: 5
+  object_count: 0
+  build_ms: 5
+#16 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 6
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: [SAME_PAGE]
+  cost: 0
+  url: "https://example.org/form"
+  title: "Form"
+#17 SCROLL_TO op=0x0208 len=16
+  revision: 6
+  x: 0
+  y: 100
+  reason: INITIAL
+  flags: []
+  url: ""
+  scroll: applies to revision 6 at END_DOCUMENT
+#18 SCROLL_TO op=0x0208 len=16
+  revision: 6
+  x: 0
+  y: 0
+  reason: RESTORE
+  flags: []
+  url: ""
+  scroll: invalid, not applied
+  !! second SCROLL_TO in one document
+#19 END_DOCUMENT op=0x0203 len=12
+  revision: 6
+  object_count: 0
+  build_ms: 5
+-- 19 frames, 6 problems

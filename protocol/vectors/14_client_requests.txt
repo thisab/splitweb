@@ -1,18 +1,28 @@
-stream c2s, 108 bytes
+stream c2s, 140 bytes
 #1 NAVIGATE op=0x0102 len=18
   url: "example.org/café"
-#2 CLICK op=0x0103 len=18
+#2 CLICK op=0x0103 len=34
   revision: 3
   layer_id: 0
   x: 120.5
   y: 2040.25
   button: primary
-#3 CLICK op=0x0103 len=18
+  flags: []
+  seq: 0
+  target_node: 0
+  scroll_x: 0
+  scroll_y: 1800
+#3 CLICK op=0x0103 len=34
   revision: 3
   layer_id: 1
   x: 30
   y: 15
   button: primary
+  flags: []
+  seq: 0
+  target_node: 0
+  scroll_x: 0
+  scroll_y: 1800
 #4 RESIZE op=0x0104 len=4
   width: 1024
   height: 768

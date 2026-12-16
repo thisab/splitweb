@@ -1,5 +1,5 @@
 #! direction=s2c preamble=no max_message=65536 charset=1 features=8,13 viewport=640x400
-# DRAFT 0.5. SAME_PAGE (9.1) and SCROLL_TO RESTORE (10.9): SAME_PAGE on the first document;
+# SAME_PAGE (9.1) and SCROLL_TO RESTORE (10.9): SAME_PAGE on the first document;
 # RESTORE valid in a SAME_PAGE document; invalid outside a document, in a document without
 # SAME_PAGE, with a position, with a url, or beside another SCROLL_TO.
 frame 0x0202 { u32 1  fx 640 900  u8 255 255 255 0  u16 4  u32 0  bstr16 "https://example.org/form"  bstr16 "Form" }             # SAME_PAGE on the first document

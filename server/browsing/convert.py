@@ -1186,7 +1186,7 @@ class Converter:
         for lid, (x, y, w, h) in merged:
             out.append({"op": P().INTERACTIVE_REGION, "bounds": (fx(x), fx(y), fx(w), fx(h)),
                         "kind": 1, "action": 1, "flags": 0, "target_node": lid,
-                        "href": display_url(links[lid]), "clip": None, "header_flags": 0,
+                        "text": display_url(links[lid]), "clip": None, "header_flags": 0,
                         "parent_id": 0})
         st["links"], st["regions"] = len(links), len(merged)
         for i, o in enumerate(out):
@@ -1244,7 +1244,7 @@ class Converter:
 
 
 def display_url(url):
-    """A URL as ASCII for display (INTERACTIVE_REGION.href): host in IDNA form, other
+    """A URL as ASCII for display (INTERACTIVE_REGION.text): host in IDNA form, other
     non-ASCII characters percent-encoded, at most 1024 bytes."""
     try:
         p = urlsplit(url)

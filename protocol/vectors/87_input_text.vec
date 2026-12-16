@@ -1,5 +1,5 @@
 #! direction=c2s preamble=no max_message=65536 charset=1 features=8,13
-# DRAFT 0.5. INPUT_TEXT (10.10): revision, seq, target_node, flags, reserved, text.
+# INPUT_TEXT (10.10): revision, seq, target_node, flags, reserved, text.
 frame 0x010D { u32 3 1 104  u8 0 0  bstr16 "caf\xe9" }             # windows-1252 e acute
 frame 0x010D { u32 3 2 104  u8 1 0  bstr16 "pentium mmx" }         # SUBMIT
 frame 0x010D { u32 3 3 105  u8 0 0  bstr16 "first\r\nsecond" }     # a line break as CR LF

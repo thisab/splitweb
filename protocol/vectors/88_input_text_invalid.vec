@@ -1,5 +1,5 @@
 #! direction=c2s preamble=no max_message=65536 charset=1 features=8,13
-# DRAFT 0.5. INPUT_TEXT that breaks 10.10, one fault each, after one valid message.
+# INPUT_TEXT that breaks 10.10, one fault each, after one valid message.
 frame 0x010D { u32 3 1 104  u8 0 0  bstr16 "ok" }                  # valid
 frame 0x010D { u32 3 2 104  u8 0 0  u16 1025 fill8 1025 0x61 }    # 1025 bytes
 frame 0x010D { u32 3 3 104  u8 0 0  bstr16 "a\x01b" }              # a control byte

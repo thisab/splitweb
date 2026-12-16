@@ -1,0 +1,35 @@
+stream c2s, 120 bytes
+#1 CLICK op=0x0103 len=34
+  revision: 3
+  layer_id: 0
+  x: 120.5
+  y: 2040.25
+  button: primary
+  flags: []
+  seq: 1
+  target_node: 102
+  scroll_x: 0
+  scroll_y: 1800
+#2 CLICK op=0x0103 len=34
+  revision: 3
+  layer_id: 1
+  x: 30
+  y: 15
+  button: primary
+  flags: []
+  seq: 2
+  target_node: 107
+  scroll_x: 0
+  scroll_y: 1800
+#3 CLICK op=0x0103 len=34
+  revision: 4
+  layer_id: 0
+  x: 10
+  y: 10
+  button: primary
+  flags: []
+  seq: 9
+  target_node: 101
+  scroll_x: 0
+  scroll_y: 0
+-- 3 frames, 0 problems

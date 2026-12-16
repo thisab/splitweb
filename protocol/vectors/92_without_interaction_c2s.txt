@@ -1,0 +1,44 @@
+stream c2s, 143 bytes
+#1 CLICK op=0x0103 len=34
+  revision: 3
+  layer_id: 0
+  x: 10
+  y: 10
+  button: primary
+  flags: []
+  seq: 0
+  target_node: 0
+  scroll_x: 0
+  scroll_y: 0
+#2 CLICK op=0x0103 len=34
+  revision: 3
+  layer_id: 0
+  x: 10
+  y: 10
+  button: primary
+  flags: []
+  seq: 1
+  target_node: 0
+  scroll_x: 0
+  scroll_y: 0
+  !! seq is not 0 without INTERACTION
+#3 CLICK op=0x0103 len=34
+  revision: 3
+  layer_id: 0
+  x: 10
+  y: 10
+  button: primary
+  flags: []
+  seq: 0
+  target_node: 5
+  scroll_x: 0
+  scroll_y: 0
+  !! target_node is not 0 without INTERACTION
+#4 INPUT_TEXT op=0x010d len=17
+  revision: 3
+  seq: 1
+  target_node: 104
+  flags: []
+  text: "a"
+  !! INPUT_TEXT without the INTERACTION feature
+-- 4 frames, 3 problems

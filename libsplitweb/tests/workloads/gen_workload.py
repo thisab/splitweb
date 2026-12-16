@@ -262,7 +262,7 @@ class Gen:
                 objects.append({"op": P.INTERACTIVE_REGION, **hd,
                                 "bounds": ((oid % 600) * 64, y * 64, 80 * 64, 18 * 64),
                                 "kind": 1, "action": 1, "flags": 0, "target_node": oid,
-                                "href": b"/" + bytes(0x61 + i % 26 for i in range(max(0, d - 1)))[:max(0, d - 1)]
+                                "text": b"/" + bytes(0x61 + i % 26 for i in range(max(0, d - 1)))[:max(0, d - 1)]
                                 if d else b""})
             else:
                 objects.append({"op": P.LAYER, **hd, "bounds": (0, 0, 800 * 64, 40 * 64),

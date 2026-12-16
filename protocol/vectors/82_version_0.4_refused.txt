@@ -1,0 +1,4 @@
+stream s2c, 53 bytes
+PREAMBLE magic="SPWB" version=0.5 status=VERSION_UNSUPPORTED
+  reason: "client 0.4 not supported; server speaks 0.5"
+-- 0 frames, 0 problems

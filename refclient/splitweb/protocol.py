@@ -1,4 +1,4 @@
-"""Splitweb protocol 0.4 codec: framing, message schemas, TLV capabilities, encoder,
+"""Splitweb protocol 0.5 codec: framing, message schemas, TLV capabilities, encoder,
 decoder, a stream checker and the canonical description used by the test vectors.
 docs/PROTOCOL.md is the source of truth; section numbers below refer to it.
 
@@ -15,7 +15,7 @@ import struct
 from . import images as IMG
 
 MAGIC = b"SPWB"
-VERSION = (0, 4)
+VERSION = (0, 5)
 HEADER_SIZE = 6
 MIN_MAX_MESSAGE = 8192
 MAX_FONT_IDS = 64
@@ -47,10 +47,10 @@ PAL8, RGB555, RGB565, RGB888, MASK1, MASK2 = 1, 2, 3, 4, 8, 9
 # (6 is reserved: formerly NAVIGATION_CONTROLS)
 FEATURES = {1: "SEMANTIC_TEXT", 2: "STICKY_LAYERS", 3: "IMAGE_STRETCH", 4: "IMPLICIT_ADVANCES",
             5: "DEGRADED_TEXT", 7: "DOWNLOADS", 8: "SCROLL_POSITION", 9: "MASKS", 10: "MASKS_2BPP",
-            11: "IMAGE_DEFLATE", 12: "IMAGE_JPEG"}
+            11: "IMAGE_DEFLATE", 12: "IMAGE_JPEG", 13: "INTERACTION"}
 F_SEMANTIC, F_STICKY, F_STRETCH, F_IMPLICIT, F_DEGRADED, F_DOWNLOADS = 1, 2, 3, 4, 5, 7
-F_SCROLL, F_MASKS, F_MASKS_2BPP, F_DEFLATE, F_JPEG = 8, 9, 10, 11, 12
-FEATURE_REQUIRES = {F_MASKS_2BPP: F_MASKS}
+F_SCROLL, F_MASKS, F_MASKS_2BPP, F_DEFLATE, F_JPEG, F_INTERACTION = 8, 9, 10, 11, 12, 13
+FEATURE_REQUIRES = {F_MASKS_2BPP: F_MASKS, F_INTERACTION: F_SCROLL}
 # §9.9.2: the feature a coverage format needs
 MASK_FEATURE = {MASK1: F_MASKS, MASK2: F_MASKS_2BPP}
 # §4.4: the feature a codec needs (RAW needs none)
@@ -79,8 +79,27 @@ ERROR_CODES = {1: ("PROTOCOL_VIOLATION", "both", True), 2: ("MESSAGE_TOO_LARGE",
 BORDER_STYLES = {0: "none", 1: "solid", 2: "dashed", 3: "dotted"}
 LAYER_MODES = {1: "FIXED", 2: "STICKY"}
 REGION_KINDS = {1: "LINK", 2: "BUTTON", 3: "TEXT_INPUT", 4: "CHECKBOX", 5: "SELECT"}
-REGION_ACTIONS = {1: "REMOTE_CLICK"}
-DOC_FLAGS = ["WIDTH_CLAMPED", "TRUNCATED"]
+REGION_ACTIONS = {1: "REMOTE_CLICK", 2: "TEXT_ENTRY"}
+# §9.5 per kind: the action it takes and its flag names (bit order)
+LINK, BUTTON, TEXT_INPUT, CHECKBOX, SELECT = 1, 2, 3, 4, 5
+REMOTE_CLICK, TEXT_ENTRY = 1, 2
+REGION_ACTION_OF = {LINK: REMOTE_CLICK, BUTTON: REMOTE_CLICK, TEXT_INPUT: TEXT_ENTRY,
+                    CHECKBOX: REMOTE_CLICK, SELECT: REMOTE_CLICK}
+REGION_FLAGS = {LINK: [], BUTTON: ["SUBMIT"], TEXT_INPUT: ["MULTILINE", "PASSWORD", "TRUNCATED", "LOSSY"],
+                CHECKBOX: ["CHECKED", "RADIO"], SELECT: []}
+RF_MULTILINE, RF_PASSWORD, RF_TRUNCATED, RF_LOSSY = 1, 2, 4, 8
+RF_SUBMIT, RF_CHECKED, RF_RADIO = 1, 1, 2
+REGION_TEXT_MAX = 1024
+REGION_VALUES_MAX = 16384     # TEXT_INPUT values per document
+DOC_SAME_PAGE = 4
+DOC_FLAGS = ["WIDTH_CLAMPED", "TRUNCATED", "SAME_PAGE"]
+# §10.10, §10.11
+INPUT_SUBMIT = 1
+INPUT_TEXT_MAX = 1024
+OUTCOMES = {0: "NO_CHANGE", 1: "REFRESHED", 2: "NAVIGATED", 3: "STALE", 4: "REFUSED", 5: "SUPERSEDED",
+            6: "FAILED"}
+NO_CHANGE, REFRESHED, NAVIGATED, STALE, REFUSED, SUPERSEDED, FAILED = range(7)
+RESULT_NOT_SUBMITTED = 1
 TEXT_FLAGS = ["IMPLICIT", "WIDE"]
 DECORATION = ["underline", "strikeout"]
 FONT_STYLE = ["bold", "italic"]
@@ -101,12 +120,13 @@ SEMANTIC_TEXT = 0x8301
 FORWARD, RELOAD, STOP = 0x0107, 0x0108, 0x0109
 DOWNLOAD_ACCEPT, DOWNLOAD_CREDIT, DOWNLOAD_CANCEL = 0x010A, 0x010B, 0x010C
 DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END = 0x0205, 0x0206, 0x0207
+INPUT_TEXT, INTERACTION_RESULT = 0x010D, 0x0209
 SCROLL_TO, DRAW_MASK, IMAGE_PLACEHOLDER = 0x0208, 0x0306, 0x0307
 # Messages of features specified but not implemented here: defined, so not
 # UNSUPPORTED_MESSAGE, but never valid, since their feature is never enabled. None in 0.3.
 UNIMPLEMENTED_OPS = {}
 # §10.9 scroll position
-SCROLL_REASONS = {0: "INITIAL", 1: "FRAGMENT"}
+SCROLL_REASONS = {0: "INITIAL", 1: "FRAGMENT", 2: "RESTORE"}
 SCROLL_URL_ONLY = 1
 SCROLL_URL_MAX = 1024
 
@@ -122,7 +142,12 @@ SCHEMAS = {
     HELLO: ("HELLO", "c2s", [("tlvs", "tlvs")]),
     NAVIGATE: ("NAVIGATE", "c2s", [("url", "bstr16c")]),
     CLICK: ("CLICK", "c2s", [("revision", "u32"), ("layer_id", "u32"), ("x", "fx"), ("y", "fx"),
-                             ("button", "u8"), (None, "res8")]),
+                             ("button", "u8"), ("flags", "u8"), ("seq", "u32"), ("target_node", "u32"),
+                             ("scroll_x", "fx"), ("scroll_y", "fx")]),
+    INPUT_TEXT: ("INPUT_TEXT", "c2s", [("revision", "u32"), ("seq", "u32"), ("target_node", "u32"),
+                                       ("flags", "u8"), (None, "res8"), ("text", "bstr16c")]),
+    INTERACTION_RESULT: ("INTERACTION_RESULT", "s2c", [("seq", "u32"), ("outcome", "u8"), ("flags", "u8"),
+                                                       ("revision", "u32")]),
     RESIZE: ("RESIZE", "c2s", [("width", "u16"), ("height", "u16")]),
     BACK: ("BACK", "c2s", []),
     CLIENT_ERROR: ("CLIENT_ERROR", "c2s", ERROR_FIELDS),
@@ -146,7 +171,7 @@ SCHEMAS = {
                                                                 (None, "res8")]),
     INTERACTIVE_REGION: ("INTERACTIVE_REGION", "s2c", OBJ_HEADER + [
         ("bounds", "fxrect"), ("kind", "u8"), ("action", "u8"), ("flags", "u16"),
-        ("target_node", "u32"), ("href", "bstr16a")]),
+        ("target_node", "u32"), ("text", "bstr16r")]),
     LAYER: ("LAYER", "s2c", OBJ_HEADER + [("bounds", "fxrect"), ("mode", "u8"), (None, "res8"),
                                           ("sticky_top", "fx"), ("limit_bottom", "fx")]),
     DEFINE_FONT: ("DEFINE_FONT", "s2c", [("font_id", "u16"), ("face_id", "u16"), ("size", "fx"),
@@ -181,7 +206,7 @@ SCHEMAS = {
 FEATURE_OF = {DOWNLOAD_ACCEPT: F_DOWNLOADS,
               DOWNLOAD_CREDIT: F_DOWNLOADS, DOWNLOAD_CANCEL: F_DOWNLOADS, DOWNLOAD_OFFER: F_DOWNLOADS,
               DOWNLOAD_DATA: F_DOWNLOADS, DOWNLOAD_END: F_DOWNLOADS, SCROLL_TO: F_SCROLL,
-              DRAW_MASK: F_MASKS}
+              DRAW_MASK: F_MASKS, INPUT_TEXT: F_INTERACTION, INTERACTION_RESULT: F_INTERACTION}
 DOWNLOAD_S2C = {DOWNLOAD_OFFER, DOWNLOAD_DATA, DOWNLOAD_END}
 NAMES = {op: s[0] for op, s in SCHEMAS.items()}
 NAMES.update({op: n for op, (n, _) in UNIMPLEMENTED_OPS.items()})
@@ -232,6 +257,12 @@ def fmt_color(c):
 
 def fmt_bits(v, names):
     return "[" + ", ".join(n for i, n in enumerate(names) if v >> i & 1) + "]"
+
+
+def fmt_bits_all(v, names):
+    """fmt_bits, with the bits that have no name shown as bitN."""
+    return "[" + ", ".join(names[i] if i < len(names) else f"bit{i}"
+                           for i in range(v.bit_length()) if v >> i & 1) + "]"
 
 
 def range_kind(v, std_hi, plat=(0x7000, 0x7FFF), exp=(0x8000, 0xFFFE)):
@@ -308,6 +339,27 @@ def text_problems(text: bytes, charset: int, what: str):
         if c < 0x20 or 0x7F <= c <= 0x9F:
             return [f"{what}: forbidden byte 0x{b:02x}"]
     return []
+
+
+def line_break_problems(text: bytes, what: str, allowed: bool):
+    """§9.5, §10.10: the only control characters allowed are CR LF pairs, and only where
+    line breaks are allowed. Returns (problems, text with each pair replaced by a space)."""
+    if not allowed:
+        if b"\r" in text or b"\n" in text:
+            return [f"{what}: line break without MULTILINE"], text
+        return [], text
+    for i, b in enumerate(text):
+        if b == 0x0A and (i == 0 or text[i - 1] != 0x0D):
+            return [f"{what}: LF without CR"], text
+        if b == 0x0D and (i + 1 == len(text) or text[i + 1] != 0x0A):
+            return [f"{what}: CR without LF"], text
+    return [], text.replace(b"\r\n", b" ")
+
+
+def entered_text_problems(text: bytes, charset: int, what: str, line_breaks: bool):
+    """§9.5 TEXT_INPUT values and §10.10 INPUT_TEXT: §3.1 for the charset, CR LF excepted."""
+    p, rest = line_break_problems(text, what, line_breaks)
+    return p or text_problems(rest, charset, what)
 
 
 # ---------------------------------------------------------------- reading
@@ -414,7 +466,7 @@ def decode_payload(op: int, payload: bytes):
             msg[fname] = r.rect()
         elif ftype == "bstr8a":
             msg[fname] = r.take(r.int("u8"))
-        elif ftype in ("bstr16a", "bstr16c"):
+        elif ftype in ("bstr16a", "bstr16c", "bstr16r"):
             msg[fname] = r.take(r.int("u16"))
         elif ftype == "optclip":
             msg[fname] = r.rect() if msg["header_flags"] & 1 else None
@@ -498,7 +550,7 @@ def encode_payload(msg: dict) -> bytes:
             out += struct.pack("<iiii", *v)
         elif ftype == "bstr8a":
             out += struct.pack("<B", len(v)) + v
-        elif ftype in ("bstr16a", "bstr16c"):
+        elif ftype in ("bstr16a", "bstr16c", "bstr16r"):
             out += struct.pack("<H", len(v)) + v
         elif ftype == "optclip":
             if msg["header_flags"] & 1:
@@ -547,7 +599,7 @@ def document_cost(msg: dict) -> int:
     if op == TEXT:
         c += len(msg["text"]) + (0 if msg["advances"] is None else 4 * msg["char_count"])
     elif op == INTERACTIVE_REGION:
-        c += len(msg["href"])
+        c += len(msg["text"])
     elif op == SEMANTIC_TEXT:
         c += len(msg["text"])
     return c
@@ -653,6 +705,12 @@ class StreamChecker:
         self.cdl_last = 0            # c2s: highest download_id used
         self.completed = None        # the last completed document {"revision", "width", "height"}
         self.position = None         # §10.9 reference: the scroll position, device pixels
+        # §10.3, §10.10, §10.11: the last seq of a frame without problems (a faulty frame is
+        # ignored for the checks of later frames, §11.5)
+        self.last_seq = None
+        self.documents_begun = 0     # §9.1 SAME_PAGE is not allowed on the first document
+        self.docs_since_result = 0   # s2c: documents completed since the previous result
+        self.fragment_since_result = False
 
     def check(self, f: Frame):
         p, m, op = f.problems, f.msg, f.op
@@ -949,9 +1007,76 @@ class StreamChecker:
     def on_navigate(self, f, m, p):
         p += text_problems(m["url"], self.s.charset, "url")
 
+    def interacting(self):
+        return F_INTERACTION in self.s.features
+
+    def check_seq(self, seq, p):
+        if seq == 0:
+            p.append("seq 0 is invalid")
+        elif self.last_seq is not None and seq <= self.last_seq:
+            p.append(f"seq {seq} is not greater than the previous {self.last_seq}")
+
     def on_click(self, f, m, p):
         if m["button"] != 0:
             p.append(f"button {m['button']} is reserved")
+        if m["flags"]:
+            p.append("undefined CLICK flags set")
+        if m["scroll_x"] < 0 or m["scroll_y"] < 0:
+            p.append("negative scroll position")
+        if self.interacting():
+            self.check_seq(m["seq"], p)
+            if m["target_node"] == 0:
+                p.append("target_node 0 with INTERACTION")
+            if not p:
+                self.last_seq = m["seq"]
+        else:
+            if m["seq"]:
+                p.append("seq is not 0 without INTERACTION")
+            if m["target_node"]:
+                p.append("target_node is not 0 without INTERACTION")
+
+    def on_input_text(self, f, m, p):
+        if not self.interacting():
+            return              # the message itself is the violation (§7.1)
+        if len(m["text"]) > INPUT_TEXT_MAX:
+            p.append(f"text longer than {INPUT_TEXT_MAX} bytes")
+        else:
+            p += entered_text_problems(m["text"], self.s.charset, "text", True)
+        if m["flags"] & ~INPUT_SUBMIT:
+            p.append("undefined INPUT_TEXT flags set")
+        self.check_seq(m["seq"], p)
+        if m["target_node"] == 0:
+            p.append("target_node 0 is invalid")
+        if not p:
+            self.last_seq = m["seq"]
+
+    def on_interaction_result(self, f, m, p):
+        if not self.interacting():
+            return              # the message itself is the violation (§7.1)
+        o, fl = m["outcome"], m["flags"]
+        if self.doc is not None:
+            p.append("INTERACTION_RESULT inside a document")
+        if o not in OUTCOMES:
+            p.append(f"outcome {o} is reserved")
+        if fl & ~RESULT_NOT_SUBMITTED:
+            p.append("undefined INTERACTION_RESULT flags set")
+        elif fl and o in (STALE, REFUSED, SUPERSEDED):
+            p.append(f"NOT_SUBMITTED with {OUTCOMES[o]}, which was not dispatched")
+        self.check_seq(m["seq"], p)
+        latest = self.completed["revision"] if self.completed is not None else 0
+        if m["revision"] != latest:
+            p.append(f"revision {m['revision']} is not the latest completed document ({latest})")
+        if o == REFRESHED:
+            if not self.docs_since_result:
+                p.append("REFRESHED without a document since the previous result")
+            elif not self.completed["same_page"]:
+                p.append("REFRESHED after a document without SAME_PAGE")
+        if o == NAVIGATED and not (self.docs_since_result or self.fragment_since_result):
+            p.append("NAVIGATED without a document or a FRAGMENT since the previous result")
+        if not p:
+            self.last_seq = m["seq"]
+            self.docs_since_result = 0
+            self.fragment_since_result = False
 
     def on_resize(self, f, m, p):
         if not (64 <= m["width"] <= 8192 and 48 <= m["height"] <= 8192):
@@ -986,8 +1111,14 @@ class StreamChecker:
             p.append("BEGIN_DOCUMENT inside a document")
         if self.last_revision is not None and m["revision"] <= self.last_revision:
             p.append(f"revision {m['revision']} does not increase (previous {self.last_revision})")
-        if m["flags"] & ~3:
+        if m["flags"] & ~7:
             p.append("undefined BEGIN_DOCUMENT flags set")
+        same_page = bool(m["flags"] & DOC_SAME_PAGE)
+        if same_page and not self.interacting():
+            p.append("SAME_PAGE without INTERACTION")
+        elif same_page and not self.documents_begun:
+            p.append("SAME_PAGE on the first document of the session")
+        self.documents_begun += 1
         if m["width"] < 0 or m["height"] < 0:
             p.append("negative document size")
         if self.s.viewport and m["width"] > self.s.viewport[0] * 64:
@@ -1001,7 +1132,8 @@ class StreamChecker:
         self.last_revision = m["revision"]
         self.doc = {"revision": m["revision"], "objects": 0, "ids": set(), "layers": set(),
                     "order": None, "cost": 0, "announced": m["cost"], "width": m["width"],
-                    "height": m["height"], "initials": 0, "initial": None,
+                    "height": m["height"], "scrolls": 0, "initial": None, "restore": False,
+                    "same_page": same_page, "values": 0,
                     "refs": set(), "refs_all": set(), "registered": set()}
         self.checkpoints = []
         self.checkpoint()
@@ -1023,7 +1155,12 @@ class StreamChecker:
         p += self.budget_problems(d)
         self.doc = None
         self.completed = d
-        self.position = self.clamp(d, *(d["initial"] or (0, 0)))
+        self.docs_since_result += 1
+        if d["restore"]:            # §10.9 RESTORE: the position kept, clamped to the new document
+            x, y = self.position or (0, 0)
+            self.position = self.clamp(d, x * 64, y * 64)
+        else:
+            self.position = self.clamp(d, *(d["initial"] or (0, 0)))
 
     def budget_problems(self, d):
         """§10.5: U <= A - max(R, D) at every point of the document, D over the paintable
@@ -1069,22 +1206,44 @@ class StreamChecker:
             else:
                 if rev != d["revision"]:
                     p.append(f"INITIAL for revision {rev} inside document {d['revision']}")
-                d["initials"] += 1
-                if d["initials"] > 1:
-                    p.append("second INITIAL in one document")
+                d["scrolls"] += 1
+                if d["scrolls"] > 1:
+                    p.append("second SCROLL_TO in one document")
             if flags & SCROLL_URL_ONLY or url:
                 p.append("INITIAL with URL_ONLY or a url")
         elif reason == 1 and d is not None:
             p.append("FRAGMENT inside a document")
+        elif reason == 2:
+            if not self.interacting():
+                p.append("RESTORE without INTERACTION")
+            else:
+                if d is None:
+                    p.append("RESTORE outside a document")
+                else:
+                    if rev != d["revision"]:
+                        p.append(f"RESTORE for revision {rev} inside document {d['revision']}")
+                    if not d["same_page"]:
+                        p.append("RESTORE in a document without SAME_PAGE")
+                    d["scrolls"] += 1
+                    if d["scrolls"] > 1:
+                        p.append("second SCROLL_TO in one document")
+                if m["x"] or m["y"]:
+                    p.append("RESTORE with a non-zero position")
+                if flags or url:
+                    p.append("RESTORE with flags or a url")
         if p:       # this frame's problems, including the feature and its decoding
             f.notes.append("scroll: invalid, not applied")
         elif reason == 0:
             d["initial"] = (m["x"], m["y"])
             f.notes.append(f"scroll: applies to revision {rev} at END_DOCUMENT")
+        elif reason == 2:
+            d["restore"] = True
+            f.notes.append(f"scroll: revision {rev} keeps the position at END_DOCUMENT")
         elif self.completed is None or rev != self.completed["revision"]:
             f.notes.append(f"scroll: ignored (revision {rev} is not the last completed document)")
         else:
             f.notes.append(f"scroll: applies to revision {rev}")
+            self.fragment_since_result = True
             if not flags & SCROLL_URL_ONLY:
                 self.position = self.clamp(self.completed, m["x"], m["y"])
 
@@ -1420,16 +1579,40 @@ class StreamChecker:
             p.append("placeholder dest is empty")
 
     def obj_interactive_region(self, f, m, p):
-        if m["kind"] not in REGION_KINDS:
-            p.append(f"region kind {m['kind']} is {'invalid' if m['kind'] == 0 else 'not defined'}")
-        if m["action"] not in REGION_ACTIONS:
-            p.append(f"region action {m['action']} is {'invalid' if m['action'] == 0 else 'reserved'}")
-        if m["flags"]:
-            p.append("region flags must be 0")
-        if m["kind"] != 1 and m["href"]:
-            p.append("href is only for LINK regions")
-        if len(m["href"]) > 1024:
-            p.append("href longer than 1024 bytes")
+        kind, action, flags, text = m["kind"], m["action"], m["flags"], m["text"]
+        n = len(p)
+        experimental = kind >= 0x80
+        kname = REGION_KINDS.get(kind, f"kind {kind}")
+        if kind not in REGION_KINDS and not experimental:
+            p.append(f"region kind {kind} is {'invalid' if kind == 0 else 'reserved'}")
+        if action not in REGION_ACTIONS:
+            p.append(f"region action {action} is {'invalid' if action == 0 else 'reserved'}")
+        elif kind in REGION_ACTION_OF and action != REGION_ACTION_OF[kind]:
+            p.append(f"action {REGION_ACTIONS[action]} does not match kind {kname}")
+        if kind in REGION_FLAGS and flags >> len(REGION_FLAGS[kind]):
+            p.append(f"undefined {kname} region flags set")
+        if len(text) > REGION_TEXT_MAX:
+            p.append(f"text longer than {REGION_TEXT_MAX} bytes")
+        elif kind == TEXT_INPUT:
+            if flags & RF_PASSWORD and text:
+                p.append("PASSWORD region with a value")
+            else:
+                p += entered_text_problems(text, self.s.charset, "value", bool(flags & RF_MULTILINE))
+        elif kind in (BUTTON, CHECKBOX, SELECT) and text:
+            p.append(f"text must be empty for {kname}")
+        elif any(b > 0x7F or b < 0x20 for b in text):
+            p.append("text is not printable ascii")
+        if self.interacting():
+            if m["target_node"] == 0:
+                p.append("target_node 0 with INTERACTION")
+        elif kind != LINK and (kind in REGION_KINDS or experimental):
+            p.append(f"{kname} region without INTERACTION")
+        if kind == TEXT_INPUT and len(p) == n:
+            d = self.doc
+            if d["values"] + len(text) > REGION_VALUES_MAX:
+                p.append(f"TEXT_INPUT values of the document exceed {REGION_VALUES_MAX} bytes")
+            else:
+                d["values"] += len(text)
 
     def obj_layer(self, f, m, p):
         if m["parent_id"] != 0:
@@ -1754,6 +1937,8 @@ def describe_fields(m: dict, charset: int):
             add(fname, fmt_fx(v))
         elif ftype == "bstr8a" or ftype == "bstr16a":
             add(fname, q(v))
+        elif ftype == "bstr16r":
+            add(fname, q(v, charset) if m["kind"] == TEXT_INPUT else q(v))
         elif ftype == "bstr16c":
             add(fname, q(v, charset))
         elif ftype == "optclip":
@@ -1789,6 +1974,16 @@ def describe_fields(m: dict, charset: int):
             add(fname, REGION_KINDS.get(v, f"RESERVED({v})" if v else "INVALID(0)"))
         elif op == INTERACTIVE_REGION and fname == "action":
             add(fname, REGION_ACTIONS.get(v, f"RESERVED({v})" if v else "INVALID(0)"))
+        elif op == INTERACTIVE_REGION and fname == "flags":
+            add(fname, fmt_bits_all(v, REGION_FLAGS.get(m["kind"], [])))
+        elif op == CLICK and fname == "flags":
+            add(fname, fmt_bits_all(v, []))
+        elif op == INPUT_TEXT and fname == "flags":
+            add(fname, fmt_bits_all(v, ["SUBMIT"]))
+        elif op == INTERACTION_RESULT and fname == "outcome":
+            add(fname, OUTCOMES.get(v, f"RESERVED({v})"))
+        elif op == INTERACTION_RESULT and fname == "flags":
+            add(fname, fmt_bits_all(v, ["NOT_SUBMITTED"]))
         elif op == REGISTER_IMAGE and fname == "codec":
             add(fname, IMG.codec_name(v))
         elif op == IMAGE_PLACEHOLDER and fname == "reason":
@@ -1801,7 +1996,7 @@ def describe_fields(m: dict, charset: int):
         elif op == DEFINE_FONT and fname == "strike":
             add(fname, v or "scalable")
         elif op == BEGIN_DOCUMENT and fname == "flags":
-            add(fname, fmt_bits(v, DOC_FLAGS))
+            add(fname, fmt_bits_all(v, DOC_FLAGS))
         elif op == SEMANTIC_TEXT and fname == "flags":
             add(fname, fmt_bits(v, ["LOSSY"]))
         elif op == CLICK and fname == "button":

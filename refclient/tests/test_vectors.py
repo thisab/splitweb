@@ -128,7 +128,7 @@ class FramingTests(unittest.TestCase):
     def test_preambles(self):
         self.assertEqual(P.client_preamble(1, 0), b"SPWB\x01\x00\x00\x00")
         self.assertEqual(P.server_preamble(1, 1, 0, reason=b"no"), b"SPWB\x01\x00\x01\x00\x02\x00no")
-        self.assertEqual(P.client_preamble(), b"SPWB\x00\x04\x00\x00")   # this codec is 0.4
+        self.assertEqual(P.client_preamble(), b"SPWB\x00\x05\x00\x00")   # this codec is 0.5
 
     def test_short_payload_is_fatal(self):
         data = struct.pack("<IH", 2, P.PING) + b"\0\0" + P.encode_frame({"op": P.PING, "token": 1})
@@ -401,7 +401,7 @@ class CompatibilityTests(unittest.TestCase):
     def test_feature_registry(self):
         h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [5]}))
         self.assertEqual(all_problems(run(P.encode_frame(h), "c2s")), [])
-        for bad, why in ((6, "feature 6 is reserved"), (13, "feature 13 is reserved"),
+        for bad, why in ((6, "feature 6 is reserved"), (14, "feature 14 is reserved"),
                          (0, "feature 0 is invalid")):
             h = hello(*BASIC_HELLO, (P.T_FEATURES, {"features": [bad]}))
             self.assertIn(why, all_problems(run(P.encode_frame(h), "c2s")))
@@ -572,3 +572,51 @@ class ScrollTests(unittest.TestCase):
     def test_invalid_never_applies(self):
         pos = [p for _, p in self.positions("42")]
         self.assertTrue(all(p in (None, (0, 0)) for p in pos), pos)
+
+
+def region(oid, kind, action, flags=0, target=1, text=b""):
+    return {"op": P.INTERACTIVE_REGION, "object_id": oid, "parent_id": 0, "paint_order": oid,
+            "header_flags": 0, "clip": None, "bounds": (0, 0, 640, 640), "kind": kind,
+            "action": action, "flags": flags, "target_node": target, "text": text}
+
+
+class InteractionTests(unittest.TestCase):
+    """0.5 rules (§9.1, §9.5, §10.3, §10.9-§10.11) beyond what one vector isolates."""
+    F = [P.F_SCROLL, P.F_INTERACTION]
+
+    def test_crlf_never_joins_a_sequence(self):
+        # a truncated utf-8 sequence before CR LF stays invalid once the pair is removed
+        self.assertTrue(P.entered_text_problems(b"a\xc3\r\n\xa9", P.UTF8, "t", True))
+        self.assertEqual(P.entered_text_problems(b"caf\xc3\xa9\r\nx", P.UTF8, "t", True), [])
+        self.assertEqual(P.entered_text_problems(b"a\r\nb", 1, "t", False),
+                         ["t: line break without MULTILINE"])
+
+    def test_restore_keeps_the_position(self):
+        doc2 = dict(doc(revision=2), flags=P.DOC_SAME_PAGE, height=700 * 64)
+        restore = {"op": P.SCROLL_TO, "revision": 2, "x": 0, "y": 0, "reason": 2, "flags": 0, "url": b""}
+        frag = {"op": P.SCROLL_TO, "revision": 1, "x": 0, "y": 500 * 64, "reason": 1, "flags": 0, "url": b""}
+        d = P.StreamDecoder(P.Session("s2c", features=self.F, viewport=(800, 600)))
+        d.feed(stream(dict(doc(), height=2000 * 64), end(0), frag))
+        self.assertEqual(d.checker.position, (0, 500))
+        d.feed(stream(doc2, restore, end(0, 2)))
+        self.assertEqual(d.checker.position, (0, 100))        # kept, clamped to 700 - 600
+        self.assertEqual(d.finish(), [])
+
+    def test_experimental_kind_and_values_total_skip_faulty(self):
+        big = b"a" * 1024
+        data = stream(doc(cost=32 * 3 + 3 + 1025 + 1024), region(1, 0x80, 1, 0xFFFF, 9, b"exp"),
+                      region(2, P.TEXT_INPUT, 2, 0, 2, b"a" * 1025), region(3, P.TEXT_INPUT, 2, 0, 3, big),
+                      end(3))
+        probs = all_problems(run(data, features=self.F))
+        self.assertEqual(probs, ["text longer than 1024 bytes"])  # experimental: any flags and action
+        self.assertIn("kind 128 region without INTERACTION",
+                      all_problems(run(stream(doc(cost=35), region(1, 0x80, 1, 0, 0, b"exp"), end(1)))))
+
+    def test_result_counts_only_valid_results(self):
+        res = lambda seq, o, rev: {"op": P.INTERACTION_RESULT, "seq": seq, "outcome": o, "flags": 0,
+                                   "revision": rev}
+        # the second document follows a faulty result: REFRESHED needs a document since the
+        # previous valid result, and the faulty one does not reset that count
+        doc2 = dict(doc(revision=2), flags=P.DOC_SAME_PAGE)
+        data = stream(doc(), end(0), res(1, 0, 1), doc2, end(0, 2), res(2, 9, 2), res(3, 1, 2))
+        self.assertEqual(all_problems(run(data, features=self.F)), ["outcome 9 is reserved"])

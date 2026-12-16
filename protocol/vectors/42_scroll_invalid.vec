@@ -1,7 +1,7 @@
 #! direction=s2c preamble=no max_message=65536 features=8 viewport=640x400
-# Negative. SCROLL_TO violations (10.9): a negative position, the reserved reason 2, a
+# Negative. SCROLL_TO violations (10.9): a negative position, the reserved reason 3, a
 # reserved flag, INITIAL outside a document, FRAGMENT inside one, INITIAL for another
-# revision, a second INITIAL, INITIAL with URL_ONLY and a url, a url of 1025 bytes, a
+# revision, a second INITIAL (a second SCROLL_TO), INITIAL with URL_ONLY and a url, a url of 1025 bytes, a
 # url that is not ascii, a trailing byte, and last a truncated payload, which is fatal.
 frame 0x0202 {
   u32 1  fx 640 2000  u8 255 255 255 0  u16 0  u32 0
@@ -9,7 +9,7 @@ frame 0x0202 {
 }
 frame 0x0203 { u32 1 0 0 }
 frame 0x0208 { u32 1  fx 0 -1  u8 1  u8 0  bstr16 "" }            # negative y
-frame 0x0208 { u32 1  fx 0 10  u8 2  u8 0  bstr16 "" }            # RESTORE is reserved
+frame 0x0208 { u32 1  fx 0 10  u8 3  u8 0  bstr16 "" }            # reason 3 is reserved
 frame 0x0208 { u32 1  fx 0 10  u8 1  u8 2  bstr16 "" }            # reserved flag
 frame 0x0208 { u32 1  fx 0 10  u8 0  u8 0  bstr16 "" }            # INITIAL outside a document
 frame 0x0202 {

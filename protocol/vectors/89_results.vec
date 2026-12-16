@@ -1,5 +1,5 @@
 #! direction=s2c preamble=no max_message=65536 charset=1 features=8,13 viewport=640x400
-# DRAFT 0.5. Interaction results (10.11) in one session, every outcome but the reserved ones:
+# Interaction results (10.11) in one session, every outcome but the reserved ones:
 # a load; a refresh (SAME_PAGE, RESTORE) then REFRESHED; NO_CHANGE; STALE without a refresh;
 # a refresh then STALE; REFUSED; a fragment then NAVIGATED; a new page then NAVIGATED;
 # SUPERSEDED; a non-fatal ERROR then FAILED; NO_CHANGE with NOT_SUBMITTED (D-194).

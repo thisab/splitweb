@@ -194,7 +194,7 @@ def placeholder(x, y, w, h, reason, clip=None, parent=0):
 
 def region(x, y, w, h, href, parent=0):
     return {"op": P.INTERACTIVE_REGION, "bounds": (px(x), px(y), px(w), px(h)), "kind": 1,
-            "action": 1, "flags": 0, "target_node": 0, "href": href, "parent_id": parent}
+            "action": 1, "flags": 0, "target_node": 0, "text": href, "parent_id": parent}
 
 
 def layer(oid, x, y, w, h, mode, sticky_top=0, limit_bottom=0):

@@ -175,7 +175,7 @@ class Session:
 
     def link_target(self, region):
         """The URL a click on a LINK region of the shown document goes to."""
-        return urljoin(self.history[self.shown][1], region["href"].decode("ascii", "replace"))
+        return urljoin(self.history[self.shown][1], region["text"].decode("ascii", "replace"))
 
     def after_hello(self):
         """Called once HELLO_ACK is sent (sessions start their resources here)."""
@@ -639,7 +639,7 @@ class Session:
                 bx, by, bw, bh = o["bounds"]
                 if bx <= x < bx + bw and by <= y < by + bh:
                     hit = o
-        if not hit or not hit["href"]:
+        if not hit or not hit["text"]:
             log(self.sid, f"CLICK at {x / 64:.1f},{y / 64:.1f} layer {layer}: no link")
             return
         target = self.link_target(hit)

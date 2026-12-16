@@ -1,7 +1,9 @@
 # Protocol 0.5: normative changes for page interaction (draft, merged)
 
 Status: **merged into `docs/PROTOCOL.md`, which defines 0.5 (frozen 2026-12-16, D-194).** This draft is kept as a
-historical design reference with its review. Where it differs from PROTOCOL.md, PROTOCOL.md holds. The final
+historical design reference with its review. Its draft vectors are
+`protocol/vectors/` 82 to 96 (01 to 15 here, in order); their decoding was checked against the hand-derived
+expectations before the draft directory was removed. Where it differs from PROTOCOL.md, PROTOCOL.md holds. The final
 corrections made at the freeze are listed at the end ("Final corrections at the freeze").
 
 - **How it is applied.** Each section below replaces, or adds, the `docs/PROTOCOL.md` section it names. After review,

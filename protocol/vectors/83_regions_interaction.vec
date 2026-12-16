@@ -1,5 +1,5 @@
 #! direction=s2c preamble=no max_message=65536 charset=1 features=8,13 viewport=640x400
-# DRAFT 0.5. One region of every kind with INTERACTION (9.5): ids, flags, values. A TRUNCATED
+# One region of every kind with INTERACTION (9.5): ids, flags, values. A TRUNCATED
 # value is a prefix of any length. A password field's region carries no value. SELECT is
 # accepted though 0.5 servers do not send it.
 frame 0x0202 {                        # BEGIN_DOCUMENT

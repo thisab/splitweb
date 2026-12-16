@@ -1,5 +1,5 @@
 #! direction=s2c preamble=no max_message=65536 charset=1 features=8,13 viewport=640x400
-# DRAFT 0.5. Regions that break 9.5, one fault each (windows-1252 session).
+# Regions that break 9.5, one fault each (windows-1252 session).
 frame 0x0202 {
   u32 1  fx 640 400  u8 255 255 255 0  u16 0
   u32 1417                            # cost: 11 x 32 + 6 + 1 + 1025 + 4 + 3 + 3 + 2 + 21

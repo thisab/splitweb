@@ -1,0 +1,78 @@
+stream c2s, 1286 bytes
+#1 INPUT_TEXT op=0x010d len=18
+  revision: 3
+  seq: 1
+  target_node: 104
+  flags: []
+  text: "ok"
+#2 INPUT_TEXT op=0x010d len=1041
+  revision: 3
+  seq: 2
+  target_node: 104
+  flags: []
+  text: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  !! text longer than 1024 bytes
+#3 INPUT_TEXT op=0x010d len=19
+  revision: 3
+  seq: 3
+  target_node: 104
+  flags: []
+  text: "a\x01b"
+  !! text: forbidden byte 0x01
+#4 INPUT_TEXT op=0x010d len=19
+  revision: 3
+  seq: 4
+  target_node: 104
+  flags: []
+  text: "a\x0ab"
+  !! text: LF without CR
+#5 INPUT_TEXT op=0x010d len=19
+  revision: 3
+  seq: 5
+  target_node: 104
+  flags: []
+  text: "a\x0db"
+  !! text: CR without LF
+#6 INPUT_TEXT op=0x010d len=18
+  revision: 3
+  seq: 6
+  target_node: 104
+  flags: []
+  text: "a\x7f"
+  !! text: forbidden byte 0x7f
+#7 INPUT_TEXT op=0x010d len=18
+  revision: 3
+  seq: 7
+  target_node: 104
+  flags: []
+  text: "a\x81"
+  !! text: byte 0x81 is undefined in windows-1252
+#8 INPUT_TEXT op=0x010d len=17
+  revision: 3
+  seq: 8
+  target_node: 104
+  flags: [bit1]
+  text: "a"
+  !! undefined INPUT_TEXT flags set
+#9 INPUT_TEXT op=0x010d len=17
+  revision: 3
+  seq: 9
+  target_node: 104
+  flags: []
+  text: "a"
+  !! reserved byte is not 0
+#10 INPUT_TEXT op=0x010d len=17
+  revision: 3
+  seq: 10
+  target_node: 0
+  flags: []
+  text: "a"
+  !! target_node 0 is invalid
+#11 INPUT_TEXT op=0x010d len=17
+  revision: 3
+  seq: 1
+  target_node: 104
+  flags: []
+  text: "a"
+  !! seq 1 is not greater than the previous 1
+-- 11 frames, 10 problems

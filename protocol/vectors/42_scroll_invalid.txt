@@ -25,11 +25,11 @@ stream s2c, 1536 bytes
   revision: 1
   x: 0
   y: 10
-  reason: RESERVED(2)
+  reason: RESERVED(3)
   flags: []
   url: ""
   scroll: invalid, not applied
-  !! scroll reason 2 is reserved
+  !! scroll reason 3 is reserved
 #5 SCROLL_TO op=0x0208 len=16
   revision: 1
   x: 0
@@ -83,7 +83,7 @@ stream s2c, 1536 bytes
   flags: []
   url: ""
   scroll: invalid, not applied
-  !! second INITIAL in one document
+  !! second SCROLL_TO in one document
 #11 END_DOCUMENT op=0x0203 len=12
   revision: 2
   object_count: 0

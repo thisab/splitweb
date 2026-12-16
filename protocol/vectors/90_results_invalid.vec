@@ -1,5 +1,5 @@
 #! direction=s2c preamble=no max_message=65536 charset=1 features=8,13 viewport=640x400
-# DRAFT 0.5. Interaction results that break 10.11, one fault each. Faulty frames are ignored
+# Interaction results that break 10.11, one fault each. Faulty frames are ignored
 # for the checks of later frames.
 frame 0x0202 { u32 1  fx 640 900  u8 255 255 255 0  u16 0  u32 0  bstr16 "https://example.org/form"  bstr16 "Form" }
 frame 0x0209 { u32 1  u8 0 0  u32 0 }                               # inside a document

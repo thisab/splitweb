@@ -1,0 +1,99 @@
+stream s2c, 434 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 265
+  url: "https://example.org/form"
+  title: "Form"
+#2 INTERACTIVE_REGION op=0x0304 len=60
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  bounds: x=10 y=10 w=100 h=20
+  kind: LINK
+  action: REMOTE_CLICK
+  flags: []
+  target_node: 101
+  text: "https://example.org/a"
+  cost: 53
+#3 INTERACTIVE_REGION op=0x0304 len=39
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  bounds: x=10 y=40 w=80 h=24
+  kind: BUTTON
+  action: REMOTE_CLICK
+  flags: [SUBMIT]
+  target_node: 102
+  text: ""
+  cost: 32
+#4 INTERACTIVE_REGION op=0x0304 len=39
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  bounds: x=10 y=70 w=16 h=16
+  kind: CHECKBOX
+  action: REMOTE_CLICK
+  flags: [CHECKED, RADIO]
+  target_node: 103
+  text: ""
+  cost: 32
+#5 INTERACTIVE_REGION op=0x0304 len=43
+  object_id: 4
+  parent_id: 0
+  paint_order: 4
+  clip: none
+  bounds: x=10 y=100 w=200 h=24
+  kind: TEXT_INPUT
+  action: TEXT_ENTRY
+  flags: []
+  target_node: 104
+  text: "café"
+  cost: 36
+#6 INTERACTIVE_REGION op=0x0304 len=55
+  object_id: 5
+  parent_id: 0
+  paint_order: 5
+  clip: none
+  bounds: x=10 y=130 w=300 h=60
+  kind: TEXT_INPUT
+  action: TEXT_ENTRY
+  flags: [MULTILINE, TRUNCATED, LOSSY]
+  target_node: 105
+  text: "line one\x0d\x0aline ?"
+  cost: 48
+#7 INTERACTIVE_REGION op=0x0304 len=39
+  object_id: 6
+  parent_id: 0
+  paint_order: 6
+  clip: none
+  bounds: x=10 y=200 w=200 h=24
+  kind: TEXT_INPUT
+  action: TEXT_ENTRY
+  flags: [PASSWORD]
+  target_node: 106
+  text: ""
+  cost: 32
+#8 INTERACTIVE_REGION op=0x0304 len=39
+  object_id: 7
+  parent_id: 0
+  paint_order: 7
+  clip: none
+  bounds: x=10 y=230 w=120 h=24
+  kind: SELECT
+  action: REMOTE_CLICK
+  flags: []
+  target_node: 107
+  text: ""
+  cost: 32
+#9 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 7
+  build_ms: 5
+-- 9 frames, 0 problems

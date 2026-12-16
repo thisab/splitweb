@@ -1,0 +1,158 @@
+stream s2c, 1636 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=52
+  revision: 1
+  width: 640
+  height: 400
+  background: #ffffff
+  flags: []
+  cost: 1417
+  url: "https://example.org/bad"
+  title: "Bad"
+#2 INTERACTIVE_REGION op=0x0304 len=45
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  bounds: x=10 y=10 w=200 h=24
+  kind: TEXT_INPUT
+  action: TEXT_ENTRY
+  flags: [PASSWORD]
+  target_node: 201
+  text: "secret"
+  cost: 38
+  !! PASSWORD region with a value
+#3 INTERACTIVE_REGION op=0x0304 len=40
+  object_id: 2
+  parent_id: 0
+  paint_order: 2
+  clip: none
+  bounds: x=10 y=40 w=80 h=24
+  kind: BUTTON
+  action: REMOTE_CLICK
+  flags: []
+  target_node: 202
+  text: "x"
+  cost: 33
+  !! text must be empty for BUTTON
+#4 INTERACTIVE_REGION op=0x0304 len=1064
+  object_id: 3
+  parent_id: 0
+  paint_order: 3
+  clip: none
+  bounds: x=10 y=70 w=200 h=24
+  kind: TEXT_INPUT
+  action: TEXT_ENTRY
+  flags: []
+  target_node: 203
+  text: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  cost: 1057
+  !! text longer than 1024 bytes
+#5 INTERACTIVE_REGION op=0x0304 len=39
+  object_id: 4
+  parent_id: 0
+  paint_order: 4
+  clip: none
+  bounds: x=10 y=100 w=16 h=16
+  kind: CHECKBOX
+  action: REMOTE_CLICK
+  flags: [bit4]
+  target_node: 204
+  text: ""
+  cost: 32
+  !! undefined CHECKBOX region flags set
+#6 INTERACTIVE_REGION op=0x0304 len=39
+  object_id: 5
+  parent_id: 0
+  paint_order: 5
+  clip: none
+  bounds: x=10 y=130 w=200 h=24
+  kind: TEXT_INPUT
+  action: REMOTE_CLICK
+  flags: []
+  target_node: 205
+  text: ""
+  cost: 32
+  !! action REMOTE_CLICK does not match kind TEXT_INPUT
+#7 INTERACTIVE_REGION op=0x0304 len=39
+  object_id: 6
+  parent_id: 0
+  paint_order: 6
+  clip: none
+  bounds: x=10 y=160 w=80 h=24
+  kind: BUTTON
+  action: REMOTE_CLICK
+  flags: []
+  target_node: 0
+  text: ""
+  cost: 32
+  !! target_node 0 with INTERACTION
+#8 INTERACTIVE_REGION op=0x0304 len=43
+  object_id: 7
+  parent_id: 0
+  paint_order: 7
+  clip: none
+  bounds: x=10 y=190 w=200 h=24
+  kind: TEXT_INPUT
+  action: TEXT_ENTRY
+  flags: []
+  target_node: 207
+  text: "a\x0d\x0ab"
+  cost: 36
+  !! value: line break without MULTILINE
+#9 INTERACTIVE_REGION op=0x0304 len=42
+  object_id: 8
+  parent_id: 0
+  paint_order: 8
+  clip: none
+  bounds: x=10 y=220 w=200 h=48
+  kind: TEXT_INPUT
+  action: TEXT_ENTRY
+  flags: [MULTILINE]
+  target_node: 208
+  text: "a\x0ab"
+  cost: 35
+  !! value: LF without CR
+#10 INTERACTIVE_REGION op=0x0304 len=42
+  object_id: 9
+  parent_id: 0
+  paint_order: 9
+  clip: none
+  bounds: x=10 y=280 w=200 h=24
+  kind: TEXT_INPUT
+  action: TEXT_ENTRY
+  flags: []
+  target_node: 209
+  text: "a\x01b"
+  cost: 35
+  !! value: forbidden byte 0x01
+#11 INTERACTIVE_REGION op=0x0304 len=41
+  object_id: 10
+  parent_id: 0
+  paint_order: 10
+  clip: none
+  bounds: x=10 y=310 w=200 h=24
+  kind: TEXT_INPUT
+  action: TEXT_ENTRY
+  flags: []
+  target_node: 210
+  text: "a\x81"
+  cost: 34
+  !! value: byte 0x81 is undefined in windows-1252
+#12 INTERACTIVE_REGION op=0x0304 len=60
+  object_id: 11
+  parent_id: 0
+  paint_order: 11
+  clip: none
+  bounds: x=10 y=340 w=100 h=20
+  kind: LINK
+  action: REMOTE_CLICK
+  flags: []
+  target_node: 211
+  text: "https://example.org/\xe9"
+  cost: 53
+  !! text is not printable ascii
+#13 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 11
+  build_ms: 5
+-- 13 frames, 11 problems

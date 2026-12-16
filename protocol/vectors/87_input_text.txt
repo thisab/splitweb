@@ -1,0 +1,32 @@
+stream c2s, 141 bytes
+#1 INPUT_TEXT op=0x010d len=20
+  revision: 3
+  seq: 1
+  target_node: 104
+  flags: []
+  text: "café"
+#2 INPUT_TEXT op=0x010d len=27
+  revision: 3
+  seq: 2
+  target_node: 104
+  flags: [SUBMIT]
+  text: "pentium mmx"
+#3 INPUT_TEXT op=0x010d len=29
+  revision: 3
+  seq: 3
+  target_node: 105
+  flags: []
+  text: "first\x0d\x0asecond"
+#4 INPUT_TEXT op=0x010d len=16
+  revision: 2
+  seq: 4
+  target_node: 104
+  flags: []
+  text: ""
+#5 INPUT_TEXT op=0x010d len=19
+  revision: 3
+  seq: 5
+  target_node: 104
+  flags: []
+  text: "€ 5"
+-- 5 frames, 0 problems

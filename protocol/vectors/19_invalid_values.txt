@@ -130,11 +130,11 @@ stream s2c, 506 bytes
   bounds: x=0 y=0 w=10 h=10
   kind: RESERVED(9)
   action: REMOTE_CLICK
-  flags: 0
+  flags: []
   target_node: 0
-  href: ""
+  text: ""
   cost: 32
-  !! region kind 9 is not defined
+  !! region kind 9 is reserved
 #16 RECT op=0x0301 len=66
   object_id: 4
   parent_id: 0

@@ -409,7 +409,7 @@ class ConvertTest(unittest.TestCase):
         self.assertIsNone(at(310, 318), "a box drawn over a link hides it")
         self.assertGreaterEqual(st["regions_covered"], 1)
         for o in regions:
-            self.assertTrue(o["href"].startswith((b"http://127.0.0.1:", b"http://10.0.0.1/")), o["href"])
+            self.assertTrue(o["text"].startswith((b"http://127.0.0.1:", b"http://10.0.0.1/")), o["text"])
 
 
 if __name__ == "__main__":

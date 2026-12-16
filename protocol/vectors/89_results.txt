@@ -1,0 +1,157 @@
+stream s2c, 696 bytes
+#1 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 1
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: []
+  cost: 32
+  url: "https://example.org/form"
+  title: "Form"
+#2 INTERACTIVE_REGION op=0x0304 len=39
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  bounds: x=10 y=40 w=80 h=24
+  kind: BUTTON
+  action: REMOTE_CLICK
+  flags: []
+  target_node: 102
+  text: ""
+  cost: 32
+#3 END_DOCUMENT op=0x0203 len=12
+  revision: 1
+  object_count: 1
+  build_ms: 40
+#4 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 2
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: [SAME_PAGE]
+  cost: 32
+  url: "https://example.org/form"
+  title: "Form"
+#5 SCROLL_TO op=0x0208 len=16
+  revision: 2
+  x: 0
+  y: 0
+  reason: RESTORE
+  flags: []
+  url: ""
+  scroll: revision 2 keeps the position at END_DOCUMENT
+#6 INTERACTIVE_REGION op=0x0304 len=39
+  object_id: 1
+  parent_id: 0
+  paint_order: 1
+  clip: none
+  bounds: x=10 y=40 w=80 h=24
+  kind: BUTTON
+  action: REMOTE_CLICK
+  flags: []
+  target_node: 102
+  text: ""
+  cost: 32
+#7 END_DOCUMENT op=0x0203 len=12
+  revision: 2
+  object_count: 1
+  build_ms: 40
+#8 INTERACTION_RESULT op=0x0209 len=10
+  seq: 1
+  outcome: REFRESHED
+  flags: []
+  revision: 2
+#9 INTERACTION_RESULT op=0x0209 len=10
+  seq: 2
+  outcome: NO_CHANGE
+  flags: []
+  revision: 2
+#10 INTERACTION_RESULT op=0x0209 len=10
+  seq: 3
+  outcome: STALE
+  flags: []
+  revision: 2
+#11 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 3
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: [SAME_PAGE]
+  cost: 0
+  url: "https://example.org/form"
+  title: "Form"
+#12 SCROLL_TO op=0x0208 len=16
+  revision: 3
+  x: 0
+  y: 0
+  reason: RESTORE
+  flags: []
+  url: ""
+  scroll: revision 3 keeps the position at END_DOCUMENT
+#13 END_DOCUMENT op=0x0203 len=12
+  revision: 3
+  object_count: 0
+  build_ms: 40
+#14 INTERACTION_RESULT op=0x0209 len=10
+  seq: 4
+  outcome: STALE
+  flags: []
+  revision: 3
+#15 INTERACTION_RESULT op=0x0209 len=10
+  seq: 5
+  outcome: REFUSED
+  flags: []
+  revision: 3
+#16 SCROLL_TO op=0x0208 len=45
+  revision: 3
+  x: 0
+  y: 600
+  reason: FRAGMENT
+  flags: []
+  url: "https://example.org/form#part"
+  scroll: applies to revision 3
+#17 INTERACTION_RESULT op=0x0209 len=10
+  seq: 6
+  outcome: NAVIGATED
+  flags: []
+  revision: 3
+#18 BEGIN_DOCUMENT op=0x0202 len=54
+  revision: 4
+  width: 640
+  height: 900
+  background: #ffffff
+  flags: []
+  cost: 0
+  url: "https://example.org/done"
+  title: "Done"
+#19 END_DOCUMENT op=0x0203 len=12
+  revision: 4
+  object_count: 0
+  build_ms: 30
+#20 INTERACTION_RESULT op=0x0209 len=10
+  seq: 7
+  outcome: NAVIGATED
+  flags: []
+  revision: 4
+#21 INTERACTION_RESULT op=0x0209 len=10
+  seq: 8
+  outcome: SUPERSEDED
+  flags: []
+  revision: 4
+#22 ERROR op=0x0204 len=33
+  code: INTERNAL (7)
+  fatal: no
+  subject: 0
+  message: "the page did not settle"
+#23 INTERACTION_RESULT op=0x0209 len=10
+  seq: 9
+  outcome: FAILED
+  flags: []
+  revision: 4
+#24 INTERACTION_RESULT op=0x0209 len=10
+  seq: 10
+  outcome: NO_CHANGE
+  flags: [NOT_SUBMITTED]
+  revision: 4
+-- 24 frames, 0 problems
