@@ -201,6 +201,9 @@ typedef struct sww_app {
     int hover;                  /* a region is under the pointer */
     int scroll_full;            /* scroll by full repaint, not ScrollWindowEx */
     unsigned long scroll_copies, scroll_full_paints; /* scrolls of each kind */
+    unsigned long spans_invalidated;    /* row spans invalidated for layers by scrolls by copy */
+    unsigned long span_fallbacks;       /* scrolls whose spans collapsed to one (too many disjoint) */
+    unsigned long paint_rects, paint_rows; /* rectangles drawn by paint(), and their rows, in all */
 
     /* test mode: a copy of what the window was given (D-083), for displays
      * that cannot be read back */

@@ -34,7 +34,8 @@
 #                   mock and reference pixels from refclient, the software
 #                   stretch into strips (D-167), and the interaction state
 #                   against a 0.5 stream from the reference encoder (test_ia,
-#                   D-196) (hosttest)
+#                   D-196), and the scroll-span planning against a row-by-row
+#                   simulation of the window (test_scrspan) (hosttest)
 #   make clean
 #
 # The library is compiled with its own strict flags (-za); the backend needs
@@ -61,7 +62,7 @@ SW_REPLAY_PORT ?= 8096
 LIBSRC  = sw_decode sw_tlv sw_util sw_doc sw_session sw_render sw_encode sw_image sw_codec sw_pal8_lut sw_pal8_inverse sw_inflate \
           sw_jpeg sw_jmem sw_store sw_jsimd sw_cpu
 APPSRC  = main doc view draw test perf net dl dlwin dlname settings cfgcheck uitext pal palcore mask maskpx tmask \
-          imgmem caps prepass memctrl memadv mpguard rxloop netid sstretch addrsel ia interact
+          imgmem caps prepass memctrl memadv mpguard rxloop netid sstretch addrsel ia interact scrspan
 HOSTCC ?= cc
 # the palette host tests run with the sanitizers where the host compiler has them
 SANFL  ?= -g -fsanitize=address,undefined
@@ -75,7 +76,7 @@ OWINC   = INCLUDE=$(WATCOM)/h:$(WATCOM)/h/nt
 all: $(B)/SPLITWEB.EXE
 
 $(B)/SPLITWEB.EXE: $(addprefix src/,$(addsuffix .c,$(APPSRC))) src/sw_win.h src/dlname.h src/cfgcheck.h src/uitext.h src/pal.h src/palcore.h \
-                   src/imgmem.h src/caps.h src/prepass.h src/memctrl.h src/memadv.h src/mpguard.h src/rxloop.h src/netid.h src/sstretch.h src/addrsel.h src/ia.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
+                   src/imgmem.h src/caps.h src/prepass.h src/memctrl.h src/memadv.h src/mpguard.h src/rxloop.h src/netid.h src/sstretch.h src/addrsel.h src/ia.h src/scrspan.h $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC))) \
                    $(LIBDIR)/include/splitweb.h $(LIBDIR)/src/sw_codec.h $(LIBDIR)/src/sw_pal8_inverse.h $(CODEC_INPUTS) Makefile
 	mkdir -p $(B)/obj
 	for f in $(CODECSRC); do \
@@ -205,6 +206,9 @@ hosttest: $(B)/host/tp.a
 	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include -I$(LIBDIR)/src $(HOSTDEF) \
 	    -o $(B)/test_ia src/ia.c $(HOSTLIB) tests/test_ia.c $(B)/host/tp.a
 	$(B)/test_ia $(B)/ia.bin
+	$(HOSTCC) -std=c89 -pedantic -Wall -Wextra -Werror $(SANFL) -Isrc -I$(LIBDIR)/include \
+	    -I$(LIBDIR)/src -o $(B)/test_scrspan src/scrspan.c $(LIBDIR)/src/sw_render.c $(LIBDIR)/src/sw_doc.c $(LIBDIR)/src/sw_util.c tests/test_scrspan.c
+	$(B)/test_scrspan
 
 # The client's portable core (caps.c, libsplitweb, ia.c) as a TCP client of server/browse.py
 # with the local test pages (D9, D-196): interaction scenarios and the server's log hygiene.

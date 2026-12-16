@@ -26,7 +26,9 @@
  *   compare           the window (screen or shadow) against an offscreen
  *                     rendering, pixel by pixel; a difference is a failure
  *   paint N           time N full repaints of the viewport
- *   scrolltime N DY   time N scrolls of DY rows, each repainted
+ *   scrolltime N DY   time N scrolls of DY rows, each repainted; logs per step the rows the update
+ *                     region held, and what paint() drew (rectangles, their rows, records drawn and
+ *                     culled summed over the rectangles)
  *   click X Y         hit test and click at a viewport pixel
  *   clickr KIND N     click the centre of the Nth element (by target_node) of
  *                     KIND (link, button, checkbox, text, password, select)
@@ -3001,19 +3003,30 @@ static void run(char *line)
            with scrollmode full) */
         long dy;
         unsigned long c0 = G.scroll_copies, f0 = G.scroll_full_paints, b0 = upd_boxed, us, r,
-                      tot = 0, mn = 0, mx = 0, rows = 0, rmn = 0, rmx = 0;
+                      tot = 0, mn = 0, mx = 0, rows = 0, rmn = 0, rmx = 0,
+                      sp0 = G.spans_invalidated, fb0 = G.span_fallbacks, pr0 = G.paint_rects,
+                      pw0 = G.paint_rows, dr = 0, cu = 0, pn0 = G.paints, pn = 0;
         n = num(&p);
         dy = num(&p);
         if (n < 1)
             n = 1;
+        UpdateWindow(G.view);           /* nothing pending: no step paints inside view_scroll_to */
+        pr0 = G.paint_rects;
+        pw0 = G.paint_rows;
+        pn0 = G.paints;
         for (i = 0; i < n; i++) {
             t = clock_now();
             view_scroll_to(G.sy + dy, 0);
             us = clock_us(t);
             r = update_rows();
             t = clock_now();
+            pn = G.paints;
             UpdateWindow(G.view);
             us += clock_us(t);
+            if (G.paints != pn) {       /* paint() resets these per WM_PAINT */
+                dr += G.drawn_records;
+                cu += G.culled_records;
+            }
             tot += us;
             rows += r;
             if (!i || us < mn)
@@ -3026,11 +3039,18 @@ static void run(char *line)
                 rmx = r;
         }
         log_line("scrolltime: %ld scrolls of %ld rows, %lu us each (min %lu, max %lu), sy now %ld; %lu copied, "
-                 "%lu repainted (%s); rows redrawn per step %lu (min %lu, max %lu) of %d%s",
+                 "%lu repainted (%s); rows redrawn per step %lu (min %lu, max %lu) of %d%s; "
+                 "paint per step: %lu rects, %lu rect rows, %lu records drawn, %lu culled (summed over rects; %lu paints); "
+                 "spans per step %lu, span fallbacks %lu",
                  n, dy, tot / (unsigned long)n, mn, mx, (long)G.sy, G.scroll_copies - c0,
                  G.scroll_full_paints - f0, G.scroll_full ? "full repaint" : "copy",
                  (rows + (unsigned long)n / 2) / (unsigned long)n, rmn, rmx, G.vh,
-                 upd_boxed != b0 ? " (some by bounding box)" : "");
+                 upd_boxed != b0 ? " (some by bounding box)" : "",
+                 (G.paint_rects - pr0 + (unsigned long)n / 2) / (unsigned long)n,
+                 (G.paint_rows - pw0 + (unsigned long)n / 2) / (unsigned long)n,
+                 (dr + (unsigned long)n / 2) / (unsigned long)n, (cu + (unsigned long)n / 2) / (unsigned long)n,
+                 G.paints - pn0, (G.spans_invalidated - sp0 + (unsigned long)n / 2) / (unsigned long)n,
+                 G.span_fallbacks - fb0);
     } else if (!lstrcmpA(cmd, "entry")) {
         /* entry MODE [TEXT]: the next text entry is answered by the script.
          * MODE send, submit (TEXT, \xHH escapes, \n a line break: CR LF),

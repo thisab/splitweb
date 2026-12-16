@@ -6,12 +6,16 @@
  * layers included, when the viewport is narrower than the document (D-079).
  * Hit testing adds sx to the pointer column; layer mapping is the library's.
  *
- * Phase A repaints the whole viewport on every scroll: the correctness
- * baseline that ScrollWindowEx will be checked against. */
+ * A scroll moves what the window shows by ScrollWindowEx (D-083) and repaints only what the copy
+ * cannot make right: the strip uncovered, and the rows of records whose layer does not move with
+ * the document (scrspan.c plans them as a few disjoint spans, so a fixed header and a fixed
+ * banner do not repaint the rows between them). A jump of a whole viewport or more, and
+ * scrollmode full, repaint everything. */
 #include <string.h>
 #include "sw_win.h"
 #include "pal.h"
 #include "ia.h"
+#include "scrspan.h"
 
 #ifndef WM_MOUSEWHEEL
 #define WM_MOUSEWHEEL 0x020A
@@ -232,21 +236,6 @@ void view_document_changed(void)
     view_refresh_hover();       /* the regions under the pointer were replaced */
 }
 
-/* Rows [*lo, *hi) of the viewport extended by [a, b), clipped. */
-static void span_add(sw_i32 a, sw_i32 b, sw_i32 *lo, sw_i32 *hi)
-{
-    if (a < 0)
-        a = 0;
-    if (b > G.vh)
-        b = G.vh;
-    if (a >= b)
-        return;
-    if (a < *lo)
-        *lo = a;
-    if (b > *hi)
-        *hi = b;
-}
-
 static void invalidate_rows(sw_i32 lo, sw_i32 hi)
 {
     RECT r;
@@ -263,14 +252,18 @@ static void invalidate_rows(sw_i32 lo, sw_i32 hi)
  * invalidates what the copy cannot make right: the strip uncovered, and
  * every record whose layer does not move with the document (FIXED, or
  * STICKY while it sticks), where its displaced copy landed and where it
- * now belongs. old_sy is the scroll position the window was painted at. */
+ * now belongs (the spans of scrspan.c, each its own rectangle).
+ * old_sy is the scroll position the window was painted at. */
 static void move_window(int dx, int dy, sw_i32 old_sy)
 {
     const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
-    sw_i32 lo1 = G.vh, hi1 = 0, lo2 = G.vh, hi2 = 0, top, bottom;
+    scrspan sp;
+    sw_i32 top, bottom;
+    int i;
     const sw_rec *rec;
     sw_iter it;
     G.scroll_copies++;
+    scrspan_init(&sp, G.vh);
     if (d && dy) {
         for (rec = sw_doc_first(d, &it); rec; rec = sw_doc_next(&it)) {
             sw_i32 oo, on;
@@ -278,11 +271,9 @@ static void move_window(int dx, int dy, sw_i32 old_sy)
                 continue; /* the root layer moves with the document */
             oo = sw_layer_offset(d, rec->layer, old_sy);
             on = sw_layer_offset(d, rec->layer, G.sy);
-            if (sw_sat_sub(on, oo) == dy || !draw_rec_rows(rec, &top, &bottom))
+            if (scrspan_follows(oo, on, dy) || !draw_rec_rows(rec, &top, &bottom))
                 continue;
-            /* the copy of the old pixels, and the record's new place */
-            span_add(sw_sat_add(sw_sat_add(top, oo), dy), sw_sat_add(sw_sat_add(bottom, oo), dy), &lo1, &hi1);
-            span_add(sw_sat_add(top, on), sw_sat_add(bottom, on), &lo2, &hi2);
+            scrspan_record(&sp, top, bottom, oo, on, dy);
         }
     }
     {
@@ -293,8 +284,11 @@ static void move_window(int dx, int dy, sw_i32 old_sy)
     }
     if (G.shadow_dc)
         test_mirror_scroll(dx, dy);
-    invalidate_rows(lo1, hi1);
-    invalidate_rows(lo2, hi2);
+    for (i = 0; i < sp.n; i++)
+        invalidate_rows(sp.lo[i], sp.hi[i]);
+    G.spans_invalidated += (unsigned long)sp.n;
+    if (sp.fallback)
+        G.span_fallbacks++;
 }
 
 /* Paints what is pending at the position it was invalidated for: a copy by
@@ -520,11 +514,16 @@ static void paint(HWND h)
         for (i = 0; i < rd.rdh.nCount; i++) {
             RECT a;
             /* within what BeginPaint allows */
-            if (IntersectRect(&a, &rd.r[i], &ps.rcPaint))
+            if (IntersectRect(&a, &rd.r[i], &ps.rcPaint)) {
                 draw_paint(ps.hdc, &a);
+                G.paint_rects++;
+                G.paint_rows += (unsigned long)(a.bottom - a.top);
+            }
         }
     } else if (ps.rcPaint.right > ps.rcPaint.left && ps.rcPaint.bottom > ps.rcPaint.top) {
         draw_paint(ps.hdc, &ps.rcPaint);
+        G.paint_rects++;
+        G.paint_rows += (unsigned long)(ps.rcPaint.bottom - ps.rcPaint.top);
     }
     perf_paint_end();
     pal_paint_end(ps.hdc, old_pal);
