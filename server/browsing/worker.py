@@ -414,7 +414,8 @@ def tiles_note(st):
     if "tiles" not in st:
         return ""
     out = (f" ({st['tiles']} tiles, {st['overlays']} fixed or sticky; {st.get('anchors', 0)} owners verified "
-           f"in {st.get('checks', 0)} checks, {st.get('moved', 0)} bitmaps moved, "
+           f"in {st.get('checks', 0)} checks, {st.get('relocated', 0)} bitmaps taken where their owner had moved to, "
+           f"{st.get('moved', 0)} bitmaps moved, "
            f"{st.get('unreachable', 0)} unreachable by scrolling")
     if st.get("capture_stopped"):
         out += f", capture stopped: {st['capture_stopped']}"

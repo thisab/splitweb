@@ -313,6 +313,25 @@ class G10Test(unittest.TestCase):
                                        " stick.style.getPropertyValue('opacity')]"), ["1", "", ""])
         self.assertEqual(beyond, [])
 
+    def test_owner_moved_while_scrolled_is_relocated(self):
+        # a title bar 4.4 px shorter while the page is scrolled: the images below it stand
+        # elsewhere in every scrolled tile; each is taken where it stands then, verified there,
+        # and is the image itself, in one capture, with nothing sent as a placeholder (D-192)
+        from browsing.convert import capture
+        want = {f"#s{i}": photo_key(180 + 10 * i, 100 + 10 * i, 90 + i) for i in range(4)}
+        beyond = self.no_capture_beyond()
+        page = self.load("shrink.html")
+        cap, _ = capture(page, self.browser.cdp)
+        doc, st = self.convert(cap)
+        got, ph = self.registered(doc)
+        self.assertGreater(st["relocated"], 0, st)
+        self.assertEqual((st["moved"], ph), (0, []), st)
+        self.assertEqual(self.scroll(), [0, 0])
+        self.assertEqual(page.evaluate("() => document.body.className"), "")
+        for sel, key in want.items():   # at the element's place in the snapshot (scroll 0)
+            self.assertEqual(self.image_at(doc, sel).key, key, sel)
+        self.assertEqual(beyond, [])
+
     def test_page_that_keeps_moving(self):
         # content above the images changes height every 200 ms: every crop sent is verified
         # (the image itself, nothing shifted), the others are placeholders

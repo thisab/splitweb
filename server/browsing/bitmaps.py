@@ -188,6 +188,7 @@ class BandSource:
             from .world import World
             self.world = World.of(cdp)
         self.anchor_of, self.refs, self.k0, self.bad, self.why = {}, {}, None, set(), {}
+        self.lost, self.seen, self.hidden = set(), {}, None
         self.stats = {"captures": 0, "captured_px": 0, "capture_ms": 0}
         if method == "viewport":
             self.stats.update({"tiles": 0, "fallback_tiles": 0, "overlays": 0, "capture_stopped": None})
@@ -293,11 +294,13 @@ class BandSource:
                 self.ref[a] = tuple(m)
             else:
                 self.bad.add(a)
+                self.lost.add(a)
         return {a: i for i, a in enumerate(aids)}
 
     def anchors_check(self, aids, index):
-        """Measures the anchors now (document coordinates) and marks those not at their reference."""
-        todo = [a for a in aids if a not in self.bad]
+        """Measures the anchors now (document coordinates) and marks those not at their
+        reference. Where a moved anchor was seen is kept (self.seen) for relocate()."""
+        todo = [a for a in aids if a not in self.lost]
         if not todo:
             return
         rects = self.world.run(ANCHORS_MEASURE_JS, [index[a] for a in todo]) or []
@@ -305,6 +308,47 @@ class BandSource:
         for a, m in zip(todo, rects):
             if not (m and close(m, self.ref[a])):
                 self.bad.add(a)
+                self.seen.setdefault(a, []).append(m)
+
+    def relocate(self, moved):
+        """The boxes whose owners moved by a translation only (D-192): every owner of the box
+        kept its size, was seen at one position only while it was away from its reference,
+        and all owners of the box moved by the same offset. Returns {box: translated box}, and
+        makes each such owner's reference the position it was seen at: the second pass checks
+        it there, before and after its tile, as the first pass did. A page that lays itself
+        out differently while scrolled (a title bar that shrinks) keeps its pixels this way;
+        an owner that keeps moving is not relocated."""
+        out, newref = {}, {}
+        for b in moved:
+            d = None
+            for a in self.anchor_of.get(b, ()):
+                ms = self.seen.get(a) if a in self.bad else None
+                if a in self.lost or not ms or not ms[-1] or any(not m or not close(m, ms[-1]) for m in ms):
+                    d = None
+                    break
+                m, r = ms[-1], self.ref[a]
+                if not (abs(m[2] - r[2]) <= ANCHOR_TOLERANCE_PX and abs(m[3] - r[3]) <= ANCHOR_TOLERANCE_PX):
+                    d = None
+                    break
+                da = (m[0] - r[0], m[1] - r[1])
+                if d is None:
+                    d = da
+                elif abs(da[0] - d[0]) > ANCHOR_TOLERANCE_PX or abs(da[1] - d[1]) > ANCHOR_TOLERANCE_PX:
+                    d = None
+                    break
+                newref[a] = tuple(m)
+            if d is None:
+                continue
+            dx, dy = int(round(d[0])), int(round(d[1]))
+            t = (b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy)
+            if t[0] >= 0 and t[1] >= 0 and t[2] <= self.width and t[3] <= self.height:
+                out[b] = t
+        for b in out:
+            for a in self.anchor_of[b]:
+                self.ref[a] = newref[a]
+                self.bad.discard(a)
+                self.seen.pop(a, None)
+        return out
 
     def grab_viewport(self, boxes):
         """C2 with R1: each band in tiles of at most the viewport's size, each taken where the
@@ -312,16 +356,14 @@ class BandSource:
         whose owner moved, or that the page cannot scroll to, gets no pixels (self.why). The
         page's scroll, its fixed and sticky elements and the capture's world are restored on
         every exit."""
-        from PIL import Image
         st = self.stats
         vw, vh = int(self.viewport["width"]), int(self.viewport["height"])
         res = {}
-        pending = list(boxes)
         world = self.world
-        st.update({"anchors": 0, "checks": 0, "moved": 0, "unreachable": 0})
-        self.bad = set()
+        st.update({"anchors": 0, "checks": 0, "moved": 0, "unreachable": 0, "relocated": 0})
+        self.bad, self.lost, self.seen = set(), set(), {}
         sx0 = sy0 = None
-        hidden = None
+        self.hidden = None
         try:
             info = world.run(OVERLAYS_JS, ["list", None])
             sx0, sy0 = (int(round(v)) for v in info["scroll"])
@@ -329,51 +371,27 @@ class BandSource:
             st["overlays"] = len(over)
             self.at = (sx0, sy0)                # the page's scroll now
             index = self.anchors_start(boxes) if self.anchor_of else {}
-            for band in self.bands_viewport(boxes, vw, vh):
-                if st["capture_stopped"]:
-                    break
-                bx0, by0, bx1, by1 = band
-                inband = [b for b in pending if bx0 <= b[0] and by0 <= b[1] and b[2] <= bx1 and b[3] <= by1]
-                aids = sorted({a for b in inband for a in self.anchor_of.get(b, ())})
-                canvas = Image.new("RGB", (bx1 - bx0, by1 - by0))
-                done_y = by0                    # rows of tiles taken so far reach down to here
-                unreachable = False
-                for ty in range(by0, by1, vh):
-                    row = True
-                    for tx in range(bx0, bx1, vw):
-                        tile = (tx, ty, min(bx1, tx + vw), min(by1, ty + vh))
-                        img = None
-                        if not st["capture_stopped"]:
-                            img, hidden = self.tile(tile, sx0, sy0, vw, vh, over, hidden, aids, index)
-                        if img is None or img == "unreachable":
-                            unreachable = img == "unreachable"
-                            row = False
-                            break
-                        canvas.paste(img, (tile[0] - bx0, tile[1] - by0))
-                        del img
-                    if not row:
-                        break
-                    done_y = min(by1, ty + vh)
-                rest = []
-                for b in pending:               # what lies in the rows taken (all of it, or up to a stop)
-                    if b not in inband:
-                        rest.append(b)
-                    elif b[3] <= done_y:
-                        if self.anchor_of.get(b, set()) & self.bad:
-                            self.why[b] = "moved"
-                            st["moved"] += 1
-                        else:
-                            res[b] = canvas.crop((b[0] - bx0, b[1] - by0, b[2] - bx0, b[3] - by0))
-                    elif unreachable:
-                        self.why[b] = "unreachable"
-                        st["unreachable"] += 1
-                    else:
-                        rest.append(b)
-                pending = rest
-                if done_y > by0:
-                    st["captures"] += 1
-                    st["captured_px"] += canvas.width * (done_y - by0)
-                del canvas
+            moved = self.grab_pass(boxes, res, sx0, sy0, vw, vh, over, index)
+            # Second pass (D-192): owners that only moved, captured where they are now,
+            # checked there as in the first pass. What still fails is a placeholder.
+            moves = self.relocate(moved) if moved and not st["capture_stopped"] else {}
+            if moves:
+                first, why = self.anchor_of, self.why
+                self.anchor_of, self.why = {t: first[b] for b, t in moves.items()}, {}
+                got = {}
+                try:
+                    self.grab_pass(list(moves.values()), got, sx0, sy0, vw, vh, over, index)
+                finally:
+                    second, self.anchor_of, self.why = self.why, first, why
+                for b, t in moves.items():
+                    if t in got:
+                        res[b] = got[t]
+                        self.why.pop(b, None)
+                        st["relocated"] += 1
+                    elif t in second:           # moved again, or unreachable now
+                        self.why[b] = second[t]
+                for k in ("moved", "unreachable"):
+                    st[k] = sum(1 for w in self.why.values() if w == k)
         finally:
             for f in (lambda: world.run(OVERLAYS_JS, ["end", None]),
                       lambda: sx0 is not None and world.run(SCROLL_JS, [sx0, sy0]),
@@ -384,6 +402,61 @@ class BandSource:
                 except Exception:
                     pass
         return res
+
+    def grab_pass(self, boxes, res, sx0, sy0, vw, vh, over, index):
+        """One pass of grab_viewport over boxes: pixels into res; returns the boxes whose
+        owners moved (also in self.why)."""
+        from PIL import Image
+        st = self.stats
+        pending = list(boxes)
+        moved = []
+        for band in self.bands_viewport(boxes, vw, vh):
+            if st["capture_stopped"]:
+                break
+            bx0, by0, bx1, by1 = band
+            inband = [b for b in pending if bx0 <= b[0] and by0 <= b[1] and b[2] <= bx1 and b[3] <= by1]
+            aids = sorted({a for b in inband for a in self.anchor_of.get(b, ())})
+            canvas = Image.new("RGB", (bx1 - bx0, by1 - by0))
+            done_y = by0                    # rows of tiles taken so far reach down to here
+            unreachable = False
+            for ty in range(by0, by1, vh):
+                row = True
+                for tx in range(bx0, bx1, vw):
+                    tile = (tx, ty, min(bx1, tx + vw), min(by1, ty + vh))
+                    img = None
+                    if not st["capture_stopped"]:
+                        img, self.hidden = self.tile(tile, sx0, sy0, vw, vh, over, self.hidden, aids, index)
+                    if img is None or img == "unreachable":
+                        unreachable = img == "unreachable"
+                        row = False
+                        break
+                    canvas.paste(img, (tile[0] - bx0, tile[1] - by0))
+                    del img
+                if not row:
+                    break
+                done_y = min(by1, ty + vh)
+            rest = []
+            for b in pending:               # what lies in the rows taken (all of it, or up to a stop)
+                if b not in inband:
+                    rest.append(b)
+                elif b[3] <= done_y:
+                    if self.anchor_of.get(b, set()) & self.bad:
+                        self.why[b] = "moved"
+                        st["moved"] += 1
+                        moved.append(b)
+                    else:
+                        res[b] = canvas.crop((b[0] - bx0, b[1] - by0, b[2] - bx0, b[3] - by0))
+                elif unreachable:
+                    self.why[b] = "unreachable"
+                    st["unreachable"] += 1
+                else:
+                    rest.append(b)
+            pending = rest
+            if done_y > by0:
+                st["captures"] += 1
+                st["captured_px"] += canvas.width * (done_y - by0)
+            del canvas
+        return moved
 
     def tile(self, tile, sx0, sy0, vw, vh, over, hidden, aids=(), index=None):
         """The pixels of one tile (x0, y0, x1, y1); None when the capture has stopped,

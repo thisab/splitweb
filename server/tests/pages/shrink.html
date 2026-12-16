@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>shrink</title>
+<style>
+  body { margin: 0; font: 16px Arial, sans-serif; }
+  #title { height: 44px; background: #ddd; }
+  body.scrolled #title { height: 39.6px; }
+  img { display: block; margin: 20px; }
+  .gap { height: 600px; }
+</style></head>
+<body>
+<!-- A title bar that is 4.4 px shorter while the page is scrolled, as some sites lay themselves
+     out (D-192): everything below it stands 4.4 px higher in every tile but the first. -->
+<div id="title">Title</div>
+<img id="s0" src="/photo?w=180&h=100&seed=90" width="180" height="100" alt="">
+<div class="gap"></div><img id="s1" src="/photo?w=190&h=110&seed=91" width="190" height="110" alt="">
+<div class="gap"></div><img id="s2" src="/photo?w=200&h=120&seed=92" width="200" height="120" alt="">
+<div class="gap"></div><img id="s3" src="/photo?w=210&h=130&seed=93" width="210" height="130" alt="">
+<p>End.</p>
+<script>
+  addEventListener('scroll', () => document.body.classList.toggle('scrolled', scrollY > 0));
+</script>
+</body></html>
