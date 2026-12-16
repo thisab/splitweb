@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>stale targets</title>
+<style>
+body { margin: 0; font: 16px "Liberation Sans", sans-serif; }
+a { display: block; height: 40px; line-height: 40px; }
+.sp { height: 1000px; }
+#cover { position: fixed; left: 0; top: 0; width: 100%; height: 100%; background: #ccc; }
+</style></head>
+<body>
+<!-- D-200, click validation after the scroll. The mode (?m=) acts once, on the first scroll
+     after the page has been armed (3 s after it started, after its load's capture):
+     shift: 40 px are inserted above the links, so the "wrong" link moves to the point and stays;
+     transient: the same 40 px, removed 150 ms later; busy: a counter changes every 50 ms from then on;
+     rerender: the target link is replaced by an identical new element; cover: an opaque fixed box
+     covers the page; fight: the page scrolls itself by 40 px, and on the scroll after that (the
+     server's restore) inserts the 40 px, so that the wrong link would be at the point after the hit
+     test; navigate: the page navigates 100 ms later; unlink: the target loses its href (another kind);
+     tcover: a transparent fixed box covers the page; tcoverpe: the same without pointer events;
+     none: nothing. -->
+<a id="top" href="result.html?t=top">Top link</a>
+<div class="sp"><span id="tick">0</span></div>
+<div id="ins"></div>
+<a id="wrong" href="result.html?t=wrong">Wrong link</a>
+<a id="t" href="result.html?t=ok">Target link</a>
+<div class="sp"></div>
+<script>
+const m = new URLSearchParams(location.search).get('m') || 'none';
+let armed = false, fired = false, later = 0;
+setTimeout(() => { armed = true; }, 3000);
+addEventListener('scroll', () => {
+  if (!armed) return;
+  if (fired) {
+    if (m === 'fight' && ++later === 2) document.getElementById('ins').appendChild(Object.assign(
+      document.createElement('div'), {style: 'height: 40px'}));
+    return;
+  }
+  fired = true;
+  const ins = document.getElementById('ins');
+  const pad = () => { const d = document.createElement('div'); d.style.height = '40px'; ins.appendChild(d); return d; };
+  if (m === 'shift') pad();
+  if (m === 'transient') { const d = pad(); setTimeout(() => d.remove(), 150); }
+  if (m === 'busy') { let n = 0; setInterval(() => { document.getElementById('tick').textContent = String(++n); }, 50); }
+  if (m === 'rerender') { const t = document.getElementById('t'); t.replaceWith(t.cloneNode(true)); }
+  if (m === 'cover') { const c = document.createElement('div'); c.id = 'cover'; document.body.appendChild(c); }
+  if (m === 'fight') setTimeout(() => scrollBy(0, 40), 50);
+  if (m === 'navigate') setTimeout(() => { location.href = 'result.html?t=nav'; }, 100);
+  if (m === 'unlink') setTimeout(() => document.getElementById('t').removeAttribute('href'), 50);
+  if (m === 'tcover' || m === 'tcoverpe') {
+    const c = document.createElement('div'); c.id = 'cover'; c.style.background = 'transparent';
+    if (m === 'tcoverpe') c.style.pointerEvents = 'none';
+    document.body.appendChild(c);
+  }
+});
+</script>
+</body></html>

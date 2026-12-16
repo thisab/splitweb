@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 # what the tests type; none of it may appear in the server's log (10.12 step 8)
-TYPED = ["world", "abc", "zzz", "hello", "xxxxxxxx"]
+TYPED = ["world", "abc", "zzz", "hello", "xxxxxxxx", "gsearch", "plainbox", "spabox", "oneline", "refbox"]
 
 
 class HelperTest(unittest.TestCase):
@@ -256,6 +256,46 @@ class FormsTest(EndToEnd):
         """A session without INTERACTION: links only, 0.4 clicks."""
         out = self.check(self.url("forms.html"), interaction=False)
         self.assertNotIn("region ", out)
+
+
+class TextareaTest(EndToEnd):
+    SERVER_ARGS = ["--late-recapture", "0"]
+
+    def test_submit_multiline(self):
+        """SUBMIT (Enter after the text) with a multi-line field when the text has no line break
+        (D-200): a handler that submits the form navigates; a plain textarea gets the line break
+        the key inserts, kept in its value, and reports the page as it is (REFRESHED); a handler
+        that submits by script without navigating also gives REFRESHED; a line break in the text
+        with SUBMIT is REFUSED; a single-line field submits as before."""
+        st = self.steps(self.check(self.url("textarea.html"), "type:1=gsearch!", "back", "type:2=plainbox!",
+                                   "type:3=spabox!", "type:3=ref\\nbox!", "type:3=refbox\\nx", "type:4=oneline!"))
+        first = st[self.url("textarea.html")]
+        kinds = [re.sub(r"^region \d+ ", "", ln) for ln in first if " TEXT_INPUT " in ln]
+        self.assertEqual(kinds, ["TEXT_INPUT [MULTILINE] value 0 bytes crc 00000000"] * 3
+                         + ["TEXT_INPUT [] value 0 bytes crc 00000000"], first)
+        nav = st["type:1=gsearch!"]
+        self.assertIn("/result.html?q=gsearch", self.docs(nav)[0])
+        self.assertTrue(self.result(nav).startswith("RESULT 1 NAVIGATED"), nav)
+        self.assertIn("textarea.html 640x400 flags 0", self.docs(st["back"])[0])
+        plain = st["type:2=plainbox!"]
+        self.assertTrue(self.result(plain).startswith("RESULT 2 REFRESHED"), plain)
+        self.assertNotIn("NOT_SUBMITTED", self.result(plain))
+        self.assertTrue(any(re.fullmatch(r"region \d+ TEXT_INPUT \[MULTILINE\] value 10 bytes crc "
+                                         + f"{zlib.crc32(b'plainbox' + bytes([13, 10])):08x}", ln) for ln in plain), plain)
+        spa = st["type:3=spabox!"]
+        self.assertTrue(self.result(spa).startswith("RESULT 3 REFRESHED"), spa)
+        self.assertNotIn("NOT_SUBMITTED", self.result(spa))
+        self.assertFalse(any("/result.html" in ln for ln in self.docs(spa)))
+        # Enter reached the page's handler (it shows a button), which kept the value as typed
+        self.assertFalse(any(" BUTTON " in ln for ln in first), first)
+        self.assertTrue(any(" BUTTON " in ln for ln in spa), spa)
+        self.assertTrue(any(re.fullmatch(r"region \d+ TEXT_INPUT \[MULTILINE\] value 6 bytes crc "
+                                         + f"{zlib.crc32(b'spabox'):08x}", ln) for ln in spa), spa)
+        self.assertTrue(self.result(st["type:3=ref\\nbox!"]).startswith("RESULT 4 REFUSED"))
+        self.assertTrue(self.result(st["type:3=refbox\\nx"]).startswith("RESULT 5 REFRESHED"))
+        one = st["type:4=oneline!"]
+        self.assertIn("/result.html?l=oneline", self.docs(one)[0])
+        self.assertTrue(self.result(one).startswith("RESULT 6 NAVIGATED"), one)
 
 
 class RecaptureTest(EndToEnd):

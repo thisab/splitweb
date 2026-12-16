@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Textarea</title>
+<style>
+body { font: 16px "Liberation Sans", sans-serif; margin: 8px; }
+.row { margin: 8px 0; }
+textarea { width: 240px; height: 40px; }
+</style></head>
+<body>
+<h1>Textarea</h1>
+<!-- 1: a search box like those of large search sites: Enter (without Shift) submits the form -->
+<form id="f1" action="result.html" method="get">
+  <div class="row">Search: <textarea id="t1" name="q" rows="2"
+    onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); this.form.submit(); }"></textarea></div>
+</form>
+<!-- 2: a plain textarea in a form: Enter inserts a line break and submits nothing -->
+<form id="f2" action="result.html" method="get">
+  <div class="row">Plain: <textarea id="t2" name="p" rows="2"></textarea></div>
+</form>
+<!-- 3: Enter is handled by script without a navigation, as a single-page application does -->
+<div class="row">Script: <textarea id="t3" rows="2"
+  onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); document.getElementById('status').textContent = 'submitted by script ' + (++window.n); document.getElementById('done').hidden = false; }"></textarea>
+  <span id="status">not submitted</span> <button id="done" type="button" hidden>Done</button></div>
+<!-- 4: a single-line field in a form: Enter submits it -->
+<form id="f4" action="result.html" method="get">
+  <div class="row">Line: <input id="t4" name="l" type="text" value=""></div>
+</form>
+<script>window.n = 0;</script>
+</body></html>

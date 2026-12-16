@@ -26,10 +26,17 @@ NAV_COMMIT_S = 20.0             # a navigation that has not replaced the documen
 NAV_GRACE_S = 0.5               # ... or this long after its requests ended, did not (download, 204)
 NETWORK_IDLE_MS = 3000          # after a navigation's load event, as a load (worker.SETTLE_MAX_MS)
 POPUP_URL_S = 3.0               # a page the click opened: its address, at most this long
+SCROLL_QUIET_MS = 300           # step 4 (D-200): after the click's scroll, two frames, then no layout
+SCROLL_SETTLE_MAX_MS = 1000     # ... or DOM change for this long, at most this long in all
+SCROLL_WAIT_SLACK_MS = 250      # measured by the server: a longer wait (a busy page) is STALE
 GROUP = "splitweb-interact"
 
-# The checks of 10.12 step 4 (op "click", "text"), 5.2 (op "focused") and 5.4 (op "enter"),
-# in one call. a: {op, kind, multiline, line_break, submit, vkey, x, y, sx, sy, layer}.
+# The checks of 10.12 step 4 (op "click", "text"), 5.2 (op "focused") and 5.4 (op "enter":
+# SUBMIT is allowed for a multi-line field too when the text has no line break, D-200),
+# in one call. a: {op, kind, multiline, line_break, submit, vkey, x, y, sx, sy, layer, phase}.
+# A click is checked twice (D-200): phase "scroll" checks the element and restores the scroll
+# (returning how far it moved); after the page's reaction to it, phase "hit" checks everything
+# again and runs the hit test; on failure it describes what was found (names and boxes only).
 INTERACT_JS = r"""function (el, a) {
   const TEXTY = ['text', 'search', 'email', 'url', 'tel', 'number', 'password'];
   const BUTTONS = ['submit', 'button', 'reset', 'image'];
@@ -76,7 +83,8 @@ INTERACT_JS = r"""function (el, a) {
   const multi = el.localName === 'textarea';
   if (a.op === 'enter') {
     if (!focused()) return no('stale', 'the field lost the focus');
-    if (multi || el.localName !== 'input' || !TEXTY.includes(el.type)) return no('stale', 'not a single-line field');
+    if (multi !== a.multiline) return no('stale', 'the field changed between single- and multi-line');
+    if (!multi && (el.localName !== 'input' || !TEXTY.includes(el.type))) return no('stale', 'not a text field');
     if (el.matches(':disabled') || el.readOnly) return no('stale', 'the field is disabled or read-only');
     if (el.type === 'password') return no('stale', 'the field is a password field');
     return {r: 'ok'};
@@ -87,16 +95,22 @@ INTERACT_JS = r"""function (el, a) {
     if (el.readOnly) return no('refused', 'the field is read-only');
     if (el.type === 'password') return no('refused', 'the field is a password field');
     if (a.line_break && !multi) return no('refused', 'a line break for a single-line field');
-    if (a.submit && multi) return no('refused', 'SUBMIT for a multi-line field');
+    if (a.submit && a.line_break) return no('refused', 'SUBMIT with a line break in the text');
     if (multi !== a.multiline) return no('stale', 'the field changed between single- and multi-line');
     const v = el.value;
     if (!a.vkey || v.length !== a.vkey[0] || crc(v) !== a.vkey[1]) return no('stale', 'the field\'s value changed');
     if (a.op === 'focused' && !focused()) return no('stale', 'the field did not receive the focus');
     return {r: 'ok', length: v.length};
   }
+  const bx = scrollX, by = scrollY;
   scrollTo(a.sx, a.sy);
   const ax = scrollX, ay = scrollY;
   if (Math.abs(ax - a.sx) > 1 || Math.abs(ay - a.sy) > 1) return no('stale', 'the scroll position was not reached');
+  const moved = Math.round(Math.max(Math.abs(ax - bx), Math.abs(ay - by)));
+  if (a.phase === 'scroll') return {r: 'ok', moved};
+  // the hit test follows a scroll that changed nothing: else the page scrolled by itself, and
+  // its handlers would run between the hit test and the dispatch
+  if (a.phase === 'hit' && moved > 1) return no('stale', 'the page scrolled by itself during the checks');
   let vx = a.x - ax, vy = a.y - ay;
   const L = a.layer;
   if (L && L.mode === 1) { vx = a.x; vy = a.y; }
@@ -112,9 +126,47 @@ INTERACT_JS = r"""function (el, a) {
     if (!i || i === h) break;
     h = i;
   }
-  for (let n = h; n; n = n.nodeType === 11 ? n.host : n.parentNode)
+  const up = (n) => n.nodeType === 11 ? n.host : (n.parentNode || null);
+  for (let n = h; n; n = up(n))
     if (n === el) return {r: 'ok', vx, vy};
-  return no('stale', 'another element is at the point' + (h ? ' (' + h.localName + ')' : ''));
+  const b = el.getBoundingClientRect(), R = Math.round;
+  const box = [R(b.left + ax), R(b.top + ay), R(b.width), R(b.height)];
+  const px = a.x, py = a.y;
+  const diag = {target: el.localName, box, point: [R(px), R(py)],
+                dx: R(Math.max(box[0] - px, 0, px - box[0] - box[2])), dy: R(Math.max(box[1] - py, 0, py - box[1] - box[3])),
+                hit: h ? h.localName : null, rel: 'none'};
+  if (h) {
+    let anc = false;
+    for (let n = up(el); n; n = up(n)) if (n === h) { anc = true; break; }
+    const hs = getComputedStyle(h);
+    diag.rel = anc ? 'an ancestor of the target' : 'not related to the target';
+    diag.position = hs.position;
+    diag.transparent = hs.backgroundColor === 'rgba(0, 0, 0, 0)' || hs.backgroundColor === 'transparent';
+  }
+  return {r: 'stale', why: 'another element is at the point' + (h ? ' (' + h.localName + ')' : ''), diag};
+}"""
+
+# 10.12 step 4 (D-200): the page's reaction to the click's scroll: two animation frames, then
+# no DOM mutation and no change of the page's size or element count for a.quiet ms, at most a.max
+SCROLL_SETTLE_JS = r"""async (a) => {
+  const t0 = performance.now();
+  await new Promise(r => { let done = false; const f = () => { if (!done) { done = true; r(); } };
+    requestAnimationFrame(() => requestAnimationFrame(f)); setTimeout(f, 100); });
+  let last = performance.now();
+  const mo = new MutationObserver(() => { last = performance.now(); });
+  mo.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+  const sig = () => [document.documentElement.scrollWidth, document.documentElement.scrollHeight,
+                     document.getElementsByTagName('*').length].join(',');
+  let s = sig();
+  try {
+    for (;;) {
+      const now = performance.now(), s2 = sig();
+      if (s2 !== s) { s = s2; last = now; }
+      if (now - last >= a.quiet) return [true, Math.round(now - t0)];
+      if (now - t0 >= a.max) return [false, Math.round(now - t0)];
+      await new Promise(r => setTimeout(r, 50));
+    }
+  } finally { mo.disconnect(); }
 }"""
 
 SELECT_JS = "function (el, a) { el.select(); return el.value.length; }"
@@ -153,6 +205,17 @@ def load_key(cdp):
 
 def history_index(cdp):
     return cdp.send("Page.getNavigationHistory").get("currentIndex", 0)
+
+
+def hit_note(d):
+    """A failed hit test (D-200), for the log: element names and boxes, never text or values."""
+    out = (f"hit test: the target <{d.get('target')}> is now at {d['box'][0]},{d['box'][1]} "
+           f"{d['box'][2]}x{d['box'][3]} (page px), {d.get('dx', 0)},{d.get('dy', 0)} px from the point "
+           f"{d['point'][0]},{d['point'][1]}; ")
+    if d.get("hit") is None:
+        return out + "nothing at the point"
+    return out + (f"found <{d['hit']}>, {d.get('rel')}, position {d.get('position')}"
+                  + (", transparent" if d.get("transparent") else ""))
 
 
 def same_page(a, b):
@@ -202,15 +265,32 @@ class Interaction:
             return self.new_load(STALE)
         world = World.of(cdp)
         world.fresh()
+        a = {"op": job["op"], "kind": job["kind"], "multiline": bool(job.get("multiline")),
+             "line_break": "\n" in job.get("text", ""), "submit": bool(job.get("submit")),
+             "vkey": job.get("vkey"), "x": job.get("x", 0), "y": job.get("y", 0),
+             "sx": job.get("sx", 0), "sy": job.get("sy", 0), "layer": job.get("layer"),
+             "phase": "scroll" if job["op"] == "click" else None}
+        oid, r = None, {}
+        nav_a = b.nav_requests
         try:
             oid = world.resolve(job["bid"], GROUP)
             if oid is None:
                 return self.stale("the element is gone")
-            a = {"op": job["op"], "kind": job["kind"], "multiline": bool(job.get("multiline")),
-                 "line_break": "\n" in job.get("text", ""), "submit": bool(job.get("submit")),
-                 "vkey": job.get("vkey"), "x": job.get("x", 0), "y": job.get("y", 0),
-                 "sx": job.get("sx", 0), "sy": job.get("sy", 0), "layer": job.get("layer")}
             r = world.call_on(INTERACT_JS, oid, a, GROUP) or {}
+            if job["op"] == "click" and r.get("r") == "ok":
+                # D-200: the page reacts to the restored scroll, then everything is checked again
+                # (item 1 first) and the hit test runs; the dispatch follows at once
+                if r.get("moved", 0) > 1:
+                    t_w = time.monotonic()
+                    ok, ms = world.run(SCROLL_SETTLE_JS, {"quiet": SCROLL_QUIET_MS, "max": SCROLL_SETTLE_MAX_MS})
+                    took = int((time.monotonic() - t_w) * 1000)
+                    self.log(f"scrolled {r['moved']} px; the page " + (f"settled in {ms} ms" if ok
+                             else f"still changing after {ms} ms") + f" ({took} ms); checking again")
+                    if load_key(cdp) != job["load"] or b.nav_requests > nav_a:
+                        return self.navigated_meanwhile(nav_a, "during the wait after the scroll")
+                    if took > SCROLL_SETTLE_MAX_MS + SCROLL_WAIT_SLACK_MS:
+                        return self.stale(f"the page took {took} ms to react to the scroll")
+                r = world.call_on(INTERACT_JS, oid, dict(a, phase="hit"), GROUP) or {}
         except Exception as e:         # the document went away during the checks
             if load_key(cdp) != job["load"]:
                 self.log("the page navigated during the checks")
@@ -220,10 +300,14 @@ class Interaction:
             self.log(f"refused: {r.get('why')}")
             return self.answer(REFUSED)
         if r.get("r") != "ok":
+            if r.get("diag"):
+                self.log(hit_note(r["diag"]))
             return self.stale(r.get("why") or "?")
         if time.monotonic() > job["origin"] + DISPATCH_MAX_S:
             self.log(f"expired before its dispatch ({time.monotonic() - job['origin']:.1f} s after receipt)")
             return self.answer(STALE)
+        if job["op"] == "click" and b.nav_requests > nav_a:
+            return self.navigated_meanwhile(nav_a, "during the checks")
         nav0, url0, hist0 = b.nav_requests, b.page.url, history_index(cdp)
         if job["op"] == "click":
             self.dispatched = True
@@ -386,6 +470,16 @@ class Interaction:
         if same_page(page, self.job["shown"]):
             return self.answer(if_same)
         return self.answer(if_changed, doc="refresh", page=page, url=page.url, size=size, load=key, push=push)
+
+    def navigated_meanwhile(self, nav_a, when):
+        """A navigation the page started itself while a click was checked (D-200): nothing is
+        clicked; STALE with a document of the new page load, or after a refresh if the
+        navigation did not replace the page."""
+        self.log(f"the page started a navigation {when}: nothing clicked")
+        self.wait_navigation(nav_a)
+        if load_key(self.b.cdp) != self.job["load"]:
+            return self.new_load(STALE)
+        return self.stale("a navigation started by the page did not replace it")
 
     def stale(self, why):
         """10.12 step 4: STALE, after a refresh of the page as it is when it differs."""
