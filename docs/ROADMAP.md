@@ -1062,7 +1062,8 @@ balanced for RGB565 and availability for RGB555, PAL8 and RGB888; cache policy a
 stage C harness prepared (§11.9); C1 stopped preventively after 8 of 30 bursts, incomplete (§11.10); C2 (at most 8 bursts, D-187)
 stopped after 5: growth mostly allocator-retained memory and delayed cyclic garbage, no surviving session object; closure
 with documented limitations accepted, C closed (D-188); B (client long session, P233) accepted with limitations (§11.12,
-§11.13, D-189); A (G10 and the manual display checks) prepared, awaiting the operator (§11.14).
+§11.13, D-189); A (G10 and the manual display checks) prepared (§11.14); A1 run: G10 not accepted, four server defects found, D8.8 and
+release on hold (§11.15, D-190).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as

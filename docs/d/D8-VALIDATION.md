@@ -12,7 +12,7 @@ non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182,
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
 server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7. D8.6 accepted and
 closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and fit prediction unchanged.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-189.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-190.
 D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
 16 bpp (§10.4 to §10.7), no policy change. D8.7 plan approved (§11, §11.7, D-185); stage D (session ownership review) accepted and closed
 with no correction (§11.8, D-186); stage C harness accepted (§11.9); C1 run 2026-12-14: preventive stop after 8 of 30 bursts, incomplete,
@@ -20,7 +20,8 @@ criterion 4 not evaluable (§11.10); evidence accepted, stability verdict not (D
 preventive stop after burst 5, no session object surviving the collection, growth 91 % allocator-retained memory (§11.11).
 C accepted and closed with limitations (D-188). B run 2026-12-14 on the P233: 389 documents, RESULT ok, G3 on every document,
 10 reconnects, document time flat; cycle-point memory in two stable states set by the reference-site rounds (§11.12);
-accepted with limitations (D-189, §11.13). A prepared, awaiting the operator (§11.14). Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+accepted with limitations (D-189, §11.13). A prepared (§11.14); A1 run 2026-12-16: G10 not accepted, D8.8 and release on
+hold (§11.15, D-190). Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -3126,7 +3127,7 @@ server cannot tell apart from one where it passes.
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
 
-## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12; B accepted with limitations, D-189, §11.13; A prepared, §11.14)
+## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12; B accepted with limitations, D-189, §11.13; A prepared, §11.14; G10 not accepted, §11.15, D-190)
 
 **Obligations recovered.**
 - **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
@@ -4307,3 +4308,83 @@ and samples, and the operator's notes. URLs only where useful and not personal. 
 approves them. The logs stay local.
 
 **Acceptance.** G10 needs the operator's explicit acceptance. The lead does not declare it passed.
+
+### 11.15 A1 findings: G10 not accepted (2026-12-16, D-190)
+
+**Operator decision.** G10 is not accepted. D8.8 and the release are on hold, and A2 and A3 are not run. The
+operator asked for each finding to be traced on the host and classified before any correction, and for a
+reassessment of page interaction.
+
+**A1 session.**
+- P233 at 1024x768, 16 bpp; candidate `822b754d4ff68ea7`; the window was maximized (viewport 1004x634).
+- One session, 23 documents, 20 minutes.
+- Server: no safeguard stop, 0 containment violations, scope peak 1,079 MiB, nothing left after the stop.
+- The runner was not running when A1 started (its status read `stale`); the operator started it afterwards.
+- The client log is pending from the operator.
+
+**Host reproduction.** Loopback only, release defaults, the session's viewport and HELLO values. Diagnostics ran
+outside the production code. Live sites change between loads; each result describes one load.
+
+| id | observed | root cause (host evidence) | class | proposed severity |
+|---|---|---|---|---|
+| A1-01, A1-02 | g1 articles: large grey image areas, captions present | Images not loaded at capture time. Eight feed images get their source from the site's script only when scrolled into view: the crop is the site's grey placeholder (203, 203, 203). Five native `loading="lazy"` thumbnails were never fetched (black crops). The server registered every image: no placeholder, nothing dropped, image budget 2 % used. | defect, server (image acquisition) | release-blocking |
+| A1-03 | Wikipedia Goldbach: comet graph missing, letter image shown | Native lazy loading: Chromium fetched only the images within its load distance of the viewport (y = 257 to about 3,250); the comet at y = 4,082 was not loaded, and its crop is blank. The capture does not scroll. | the same defect | release-blocking |
+| A1-04 | Wikipedia list of unsolved problems: 60 s deadline passed | Convert stage, `Page.captureScreenshot` with `captureBeyondViewport`. On this page (39,686 px tall, 13,641 elements) one 200x100 capture took 154 s. Scrolling the band into view and capturing without that parameter took 31-244 ms. The deadline, watchdog and error document worked as designed. A second click at 35 s abandoned and restarted the request, as designed. | defect, server (capture method) | release-blocking |
+| A1-05 | YouTube: internal error | The capture's font-mapping script calls `el.style.setProperty` on every element, in the page's own JavaScript world. YouTube's `yt-attributed-string` element overrides `style` and returns a Symbol, and the exception aborts the whole capture. In an isolated world (`Page.createIsolatedWorld`), no element shows this. | defect, server (capture robustness against page-controlled properties) | release-blocking |
+| A1-06 | ManualsLib: security verification without usable interaction | HTTP 403 with a Cloudflare managed challenge. Its script host resolves only to IPv6, and the server host has no IPv6 route, so the challenge cannot run there at all. Where it can run, it needs interaction inside a frame, and frames are not shown. | website-side; environment; architectural limitation | not blocking |
+| A1-07 | Google: "unusual traffic" | Google's bot detection (`/sorry/`) refuses the honestly identified headless client (D-007). Solving it needs interaction inside a frame. | website-side; architectural limitation | not blocking |
+
+**Further observations (not reported by the operator).**
+- **X1.** The Mathematics page is cut off at the client's document budget (838,860 cost units; 27,206 of about
+  32,600 px), and the client gives no sign of it: the TRUNCATED flag (§9.8) is not shown to the user. Also,
+  19 of its 23 images were not loaded at capture time (the A1-03 cause).
+  - The budget is a known limit (§9.8).
+  - The missing indication is a client usability defect, not blocking.
+- **X2.** A typed address was joined to the end of the previous long URL (`www.duckduckgo.comeGK7...`). Focusing
+  the address bar with the mouse does not select its text; only Alt+D and F6 do. This is a probable usability
+  defect, not blocking, and the operator is to confirm what was done.
+- **X3.** `server/tests/compare.py` fails with `'Session' object has no attribute 'policy'`. This is a test-tool
+  defect.
+
+**Not a common cause.** A1-01 to A1-03 share image acquisition (lazy loading). A1-04 (capture method) and A1-05
+(script robustness) are separate. A1-06 and A1-07 are refusals by the sites.
+
+**Proposed corrections (not implemented; for the operator's review).**
+- **C1, lazy images.**
+  - Before the capture, mark lazy images eager and wait for them, for at most 3 s.
+  - If image boxes are still unloaded, make one bounded scroll pass: steps of one viewport height, limited to the
+    page height measured before the pass (so an endless feed is not followed), at most 3 s; then return to the top
+    and wait again, for at most 3 s.
+  - An image still unloaded at capture is sent as a placeholder, not as a crop of the site's empty box.
+  - Host trial: g1 unloaded images 13 → 1 (+2 s); Goldbach 1 → 0 (+34 ms); Mathematics 19 → 0 (+289 ms).
+- **C2, capture method.**
+  - Scroll each band into the viewport and capture it without `captureBeyondViewport`. Bands are at most one
+    viewport high.
+  - Fixed and sticky elements are excluded from the crops.
+  - Each call has a time bound.
+- **C3, capture scripts.**
+  - Read `style` through the native accessor of the HTML, SVG or MathML element prototype. Guard each element, so
+    that a failure skips that element only.
+  - Then move the capture scripts into an isolated world.
+- **C4, client (not blocking).**
+  - A status message when a document is TRUNCATED.
+  - Select the address bar's text when it gets the focus.
+- **X3.** Repair `compare.py`.
+
+**Regression tests proposed.** Local test pages, no live sites in automated tests.
+- C1:
+  - native lazy images 5,000 px and more below the fold;
+  - images whose source is set by an `IntersectionObserver`;
+  - a page that appends content on every scroll (the bound holds);
+  - each image's crop is checked to be non-uniform and to match the source pixels.
+- C2:
+  - the gallery and mask scenes give the same pixels as the current method;
+  - a page with a fixed header and a sticky header shows no header inside image crops;
+  - bands taller than the viewport;
+  - a tall page with many elements completes within its time bound.
+- C3: elements whose `style` getter returns a Symbol, `null` or `undefined`, and a form with an input named `style`.
+  The page converts, and there is no internal error.
+- C4: host tests of the status text and the selection.
+- After the corrections, the A1 addresses are rechecked on the host, then on the P233 by the operator.
+
+**Interaction reassessment.** It is reported to the operator separately, as a proposal. It is not decided here.

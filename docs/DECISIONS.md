@@ -7481,3 +7481,32 @@ reconnection. The candidate stays unchanged.
 **Rationale.** B's central measurements hold, and its deviations are recorded rather than hidden. Keeping the
 candidate fixed lets A validate exactly what B measured. Grouping the display changes keeps the operator's
 interventions to those §11.5 planned.
+
+## D-190 · 2026-12-16 · G10 not accepted after A1; release on hold; findings classified before correction
+
+**Decision.**
+1. **G10 is not accepted** (`docs/d/D8-VALIDATION.md` §11.15).
+   - D8.8 and the release are on hold.
+   - A2 and A3 are not run until the A1 findings are resolved.
+2. **Classification of the A1 findings**, each traced on the host:
+   - Four are server defects, proposed as release-blocking:
+     - images not loaded at capture time because of lazy loading (A1-01 to A1-03);
+     - a capture method whose cost explodes on some long pages (A1-04);
+     - capture scripts that trust page-controlled element properties (A1-05).
+   - Two are refusals by the sites, and an architectural limitation of a client without page interaction
+     (A1-06, A1-07).
+   - Two client usability defects (X1 and X2) and one test-tool defect (X3) are recorded as not blocking.
+3. **No correction is implemented before the operator reviews** the classification, the proposed corrections C1
+   to C4, their regression tests, and the interaction reassessment.
+   - Anti-bot protections are not bypassed, and the User-Agent stays as decided in D-007.
+   - Audio and video playback are not proposed.
+
+**Alternatives.**
+- **Accept G10 with the findings as known limitations.** Not chosen by the operator. Missing images, a failed
+  Wikipedia page and an internal error on a major site affect ordinary browsing.
+- **Correct at once.** Not chosen. Findings are classified first, and only concrete release-blocking defects
+  justify pre-release changes.
+
+**Rationale.** The automated stages measured correctness and resources on pages whose images were already loaded and
+whose scripts were well-behaved. Human browsing exercised conditions they did not cover: lazy loading, very long
+pages and hostile page scripts.
