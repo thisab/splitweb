@@ -8134,3 +8134,11 @@ on every incremental step (about 40 ms, against 6.9 ms for the same content with
 spanned the viewport. Only rows whose content the copy cannot make right need repainting. Independent review found no
 correctness defect; the gain is to be established by a paired physical measurement (old and new client, identical
 workload).
+
+**Acceptance (2026-12-16).** The operator accepts the implementation and the paired Pentium MMX 233 measurement
+(`docs/BENCHMARKS.md`, "D-203"): on the page with fixed layers a 13- or 24-row step by copy takes about 16 ms instead
+of 40 ms, a 120-row step 25 ms; a 300-row step, a full repaint and the page without layers are unchanged; the
+client's shadow comparisons are identical for both clients (22 of 22 each). Limitations kept: only that page was
+measured (five fixed layers, about twenty records); each rectangle repainted walks the whole document, so the cost on
+large documents with many scattered fixed records is not established; the shadow comparison checks the client's own
+copy of what it gave the window, not the physical screen. No further optimization is made.

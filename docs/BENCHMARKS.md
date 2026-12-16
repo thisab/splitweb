@@ -3129,3 +3129,28 @@ process and are unaffected. So are runs that start no Chromium (client and libra
 corpus and resizing-worker measurements) and all functional results. The verified aggregate for
 four contained sessions is in `docs/d/D8-VALIDATION.md` §9.7.
 
+## D-203: scroll by copy with fixed layers on Pentium MMX 233 (2026-12-16, adopted)
+
+`[hardware]` Pentium MMX 233, 64 MB, Windows 98, 1024x768 at 16 bpp, viewport 612x366; local test pages
+`fixedlayers.html` (a fixed header, a fixed bottom banner and three other fixed elements) and `fixedlayers.html?flat`
+(the same objects without layers). Two sequential jobs with the same script: the D-202 client, then the D-203 client
+(repaint rows planned per layer record as disjoint spans). Test mode `scrolltime`, average per step (n = 20 for 13 and
+24 rows, 4 for 120, 3 for 300); rows = the update region before the paint; the D-203 client also logs what the paint
+drew (rectangles; records summed over rectangles).
+
+| Page, step | D-202 | D-203 | rows redrawn | D-203 paint per step |
+|---|---:|---:|---|---|
+| layers, copy 24 down / up | 39.8 / 39.8 ms | 16.6 / 16.4 ms | 366 → 114 | 2 rectangles, 8-9 records |
+| layers, copy 13 down / up | 39.9 / 40.1 ms | 15.8 / 15.5 ms | 366 → 103 | 2 rectangles, 8-9 records |
+| layers, copy 120 down / up | 40.0 / 39.9 ms | 25.0 / 24.6 ms | 366 → 210 | 2 rectangles, 9-10 records |
+| layers, copy 300 down / up | 39.3 / 39.4 ms | 39.2 / 39.6 ms | 366 → 366 | 1 rectangle (spans join the strip) |
+| layers, full repaint 24 | 39.4-39.7 ms | 39.5-39.6 ms | 366 | 1 rectangle |
+| flat, copy 24 / 13 / 120 / 300 (down) | 6.9 / 6.2 / 13.0 / 29.6 ms | 6.9 / 6.2 / 13.1 / 29.7 ms | unchanged | 1 rectangle |
+| flat, full repaint 24 | 37.5 ms | 37.7 ms | 366 | 1 rectangle |
+
+Every flat-page average lies within the other client's per-step minimum and maximum (largest difference +1.4 %, a
+300-row step up); a difference of 1-2 % cannot be excluded at these counts. Pixel check: 22 of 22 `compare` identical
+for each client, against the shadow (the client's copy of what it gave the window; this display cannot be read
+back), not the physical screen. Both jobs: heap and GDI objects 0 at exit, memory checkpoints identical. Not
+measured: large documents with many scattered fixed records, where each repainted rectangle walks the whole document.
+
