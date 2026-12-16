@@ -1,0 +1,20 @@
+#! direction=s2c preamble=no max_message=65536 charset=1 features=8,13 viewport=640x400
+# DRAFT 0.5. Interaction results (10.11): a refresh with RESTORE then REFRESHED, NO_CHANGE,
+# STALE without a refresh, a navigation then NAVIGATED, BUSY.
+frame 0x0202 {
+  u32 2  fx 640 900  u8 255 255 255 0  u16 0  u32 32
+  bstr16 "https://example.org/form"  bstr16 "Form"
+}
+frame 0x0208 { u32 2  fx 0 0  u8 2  u8 0  bstr16 "" }               # SCROLL_TO RESTORE
+frame 0x0304 { u32 1 0 1 u8 0  fx 10 40 80 24  u8 2 1 u16 0  u32 102  bstr16 "" }
+frame 0x0203 { u32 2 1 40 }
+frame 0x0209 { u32 1  u8 1 0  u32 2 }                               # seq 1 REFRESHED, revision 2
+frame 0x0209 { u32 2  u8 0 0  u32 2 }                               # seq 2 NO_CHANGE
+frame 0x0209 { u32 3  u8 3 0  u32 2 }                               # seq 3 STALE, no refresh
+frame 0x0202 {
+  u32 3  fx 640 400  u8 255 255 255 0  u16 0  u32 0
+  bstr16 "https://example.org/done"  bstr16 "Done"
+}
+frame 0x0203 { u32 3 0 30 }
+frame 0x0209 { u32 4  u8 2 0  u32 3 }                               # seq 4 NAVIGATED, revision 3
+frame 0x0209 { u32 6  u8 5 0  u32 3 }                               # seq 6 BUSY

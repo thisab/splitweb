@@ -7589,3 +7589,87 @@ pages and hostile page scripts.
 **Rationale.** The corrections address the traced causes of A1-01 to A1-05 within bounds the server already
 enforces: the 60 s request deadline, the image and document budgets, and no unbounded page expansion. Interaction
 needs a protocol change, so it is designed and reviewed before any implementation.
+
+## D-192 · 2026-12-16 · R1 corrected by verifying bitmap owners; capture scripts in an isolated world; D9 design approved with corrections; protocol 0.5 drafted for review
+
+**Decision.**
+1. **The C1 to C4 and X3 host results are accepted provisionally.** Physical validation stays pending. G10 and the
+   release stay on hold. A1.LOG and the exact X2 operator action are still awaited; no cause is assumed for X2.
+2. **R1 is corrected by verification, not by freezing the page** (`docs/d/D8-VALIDATION.md` §11.17):
+   - Every bitmap request names its owner: the snapshot node whose box it crops. A pseudo-element's owner is its
+     element. The owner is resolved from the snapshot's backend node id (`DOM.resolveNode`) into the capture's
+     world.
+   - Before and after each tile capture, the owners in that tile are measured in the live page
+     (`getBoundingClientRect`, or a `Range` for a text node) and compared with their reference within 1 px.
+   - The reference of a text node or a replaced element is its snapshot box. For other elements, whose snapshot
+     box can differ from the live one (for example off-screen elements), the reference is the live box measured
+     when the owners are resolved, and only if the layout key then equals the snapshot's.
+   - A bitmap whose owner moved gets no pixels from that tile. If every owner of the bitmap kept its size and was
+     seen at one other position only, all by the same offset, it is captured again where it stands, in a second
+     pass, and checked there before and after its tile as in the first. Sites that lay themselves out differently
+     while scrolled (a title bar that shrinks by 4.4 px) keep their pixels this way; the geometry stays the
+     snapshot's, and the pixels are those of the same box.
+   - If bitmaps still moved, the worker captures the page once more, without a new acquisition. What still moves
+     after that is sent as an `UNAVAILABLE` placeholder (a glyph as `?`), and counted in the log. Geometry and
+     pixels that disagree are never combined.
+   - A box the page cannot be scrolled to (the page shrank while it was scrolled) is a placeholder too.
+     `captureBeyondViewport` is no longer used anywhere in production capture, so every capture call is bounded by
+     the request deadline.
+   - The whole-document layout check of D-118 is replaced by this per-owner check.
+3. **Lazy-image acquisition is separated from the consistent capture.** The acquisition (C1) runs once per load,
+   and again only after a relayout. It is followed by a layout settle: the layout key is read every 100 ms until two
+   readings agree, at most 1 s. The snapshot and pixel capture come after it. A recapture does not acquire again.
+4. **All capture scripts run in an isolated world** of the main frame (`Page.createIsolatedWorld`, stable), through
+   `Runtime.evaluate` and `Runtime.callFunctionOn`. The world is renewed at each document boundary, and a call is
+   never retried by itself.
+5. **State is restored on every exit path:** scroll position, the transparency of fixed and sticky elements, the
+   marks on unloaded images, and the owners' object group, in `finally` blocks. No script execution is disabled, so
+   none needs restoring.
+6. **A tab whose renderer ended is closed at once.** Playwright fails its own pending calls when a renderer ends,
+   but not commands sent through a CDP session; those would wait for an answer that never comes. Closing the tab
+   ends them with an error, so the watchdog of D-118 still ends a blocked capture.
+7. **D9: the eight design decisions of `docs/d/D9-INTERACTION.md` §8 are approved**, subject to the review's
+   corrections:
+   - the actual hit-test target is validated after the client's scroll is restored and read back, immediately
+     before the dispatch; box membership alone is not enough;
+   - refresh and navigation races, stale revisions, pending interactions and open text dialogs are specified;
+   - every interaction ends with an explicit result, including one that changes nothing;
+   - password values are never transmitted, entered text is never logged, and the client warns that text is sent
+     unencrypted on the plaintext transport;
+   - INPUT_TEXT without feature 13 is a protocol violation (the design's earlier "ignored" is withdrawn);
+   - the input and document budgets, bounded refreshes and the 486/Windows 95 baseline are kept.
+8. **Protocol 0.5 is drafted for review**, not merged and not implemented: `docs/d/D9-PROTOCOL-0.5.md` and
+   `protocol/vectors-0.5/` (12 draft vectors). Main changes: a 34-byte CLICK with `seq`, `target_node` and the
+   scroll position; INPUT_TEXT (0x010D); INTERACTION_RESULT (0x0209) with eight outcomes; region kinds and actions
+   for interaction, with the region field `href` renamed `text`; SCROLL_TO reason RESTORE; the late recapture.
+   Implementation waits for the protocol review.
+
+**Alternatives.**
+- **Freeze page scripts during the capture with `Emulation.setScriptExecutionDisabled`.** Not chosen. Probed on the
+  host: while frozen, the capture works; after it, the page's self-rescheduling `requestAnimationFrame` loops and
+  `setTimeout` chains never run again, and scroll, IntersectionObserver and MutationObserver deliveries made during
+  the freeze are lost. The page would be left broken, which D9 cannot accept.
+- **Freeze with `Page.setWebLifecycleState` frozen** (experimental). Not chosen. Probed: it had no effect on a
+  visible page; timers and observers kept running.
+- **Capture regions outside the viewport without `captureBeyondViewport`** (clip only, or a device-metrics
+  override). Not chosen. Probed: the area is not rasterized, and the pixels come back white.
+- **Send every moved owner as a placeholder, without the relocation pass.** Not chosen. In the first host recheck
+  it turned many static Wikipedia images into placeholders: the page's title bar is 4.4 px shorter while the page
+  is scrolled, so every image below the first screen is offset in its tile, the same way in each capture.
+- **Keep the whole-document layout check and recapture until it is stable.** Not chosen. On pages that keep
+  changing, it either loops or combines a snapshot with pixels of a different layout. The per-owner check finds
+  exactly which bitmaps are wrong, keeps the others, and bounds the work to one recapture.
+- **Use the snapshot box as the reference for every owner.** Not chosen. Measured on the reference pages, text nodes
+  and replaced elements agreed 100 % with their snapshot boxes, other elements 88 % to 97 % (pseudo-elements and
+  off-screen boxes). Those would have been reported as moved while they had not.
+- **Keep native accessors in the main world (C3) instead of an isolated world.** Not chosen now that the scripts
+  also resolve and measure owners. The isolated world closes the whole class of page-controlled properties, its
+  cost was measured as negligible (§11.16), and D9 needs it for interaction.
+- **Ignore INPUT_TEXT without feature 13.** Not chosen. A peer that did not negotiate interaction has no reason to
+  send one; a silent ignore would hide a client fault.
+
+**Rationale.** A page cannot be stopped without being damaged, so the capture checks instead, per bitmap, that what
+it crops is where the snapshot put it, and replaces what it cannot verify with an explicit placeholder. The checks
+reuse bounds the server already has (the request deadline, one recapture), and isolated-world execution removes the
+page's ability to alter what the capture reads. The interaction corrections close the gaps the review found before
+any code is written, which is when a protocol change is cheapest.

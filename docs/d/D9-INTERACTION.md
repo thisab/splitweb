@@ -1,7 +1,9 @@
-# D9: page interaction, protocol 0.5 (design for review)
+# D9: page interaction, protocol 0.5 (design)
 
-Status: **proposal, not approved, not implemented** (D-191). Nothing here is normative until the operator approves it.
-Then `docs/PROTOCOL.md` and `protocol/vectors/` change first, and the code follows.
+Status: **design approved with corrections (D-192); not implemented.** The eight decisions of §8 are approved,
+subject to the specification corrections listed there. The normative text is `docs/d/D9-PROTOCOL-0.5.md`, with draft
+vectors in `protocol/vectors-0.5/`; it is under protocol review. Where this design and that draft differ, the draft
+holds. After the review, `docs/PROTOCOL.md` and `protocol/vectors/` change first, and the code follows.
 
 **Origin.** G10 human acceptance (`docs/d/D8-VALIDATION.md` §11.15) found the lack of page interaction more limiting
 than expected. D-191 makes I1 to I3 first-release requirements, as a separate milestone before final acceptance.
@@ -49,8 +51,10 @@ region like a link").
   names both versions. There is no dual-version server. No 0.4 client has been released, and the client and server
   ship together. A second wire format in the server and the vectors is not worth its cost.
 - **Feature 13, INTERACTION.** It is negotiated in HELLO as every feature. Without it, the server emits LINK regions
-  only and ignores INPUT_TEXT, exactly as in 0.4. A client may decline it, for example in a profile with too little
-  memory.
+  only, as in 0.4. A client may decline it, for example in a profile with too little memory.
+  - INPUT_TEXT without the feature is a `PROTOCOL_VIOLATION`, as §3.4 says. An earlier wording here said the
+    server ignores it; that contradicted §3.4 and is withdrawn (D-192). A peer that negotiated no interaction has
+    no reason to send one, and a silent ignore would hide a client fault.
 
 ### 3.2 `INTERACTIVE_REGION` (with INTERACTION)
 
@@ -72,6 +76,9 @@ region like a link").
 
 ### 3.3 `CLICK` (0x0103), 0.5 layout
 
+The normative layout (34 bytes) adds an interaction number `seq` (D9-PROTOCOL-0.5 §10.3). The table below is the
+design as proposed.
+
 | field | type | meaning |
 |---|---|---|
 | revision | `u32` | the document clicked on (as 0.4) |
@@ -85,6 +92,9 @@ region like a link").
 The payload grows from 18 to 30 bytes.
 
 ### 3.4 `INPUT_TEXT` (0x010D, C → S, feature 13)
+
+The normative layout (D9-PROTOCOL-0.5 §10.10) has `seq` and no scroll position: text entry does not depend on where
+the field was shown. The table below is the design as proposed.
 
 | field | type | meaning |
 |---|---|---|
@@ -107,6 +117,13 @@ The payload grows from 18 to 30 bytes.
   asked for (the late recapture).
 
 ### 3.6 Stale targets
+Superseded by D9-PROTOCOL-0.5 §10.12 (D-192). The review found box membership (item 4) insufficient: an element
+covered by another one has the point inside its box but would not receive the click. The normative order is:
+check the revision; check the target against the document; then, with nothing in between and immediately before the
+dispatch, check the live element, restore the client's scroll, read back the scroll actually reached, and require
+the browser's own hit test at that point to return the target or a descendant. Each interaction ends with exactly
+one `INTERACTION_RESULT` (§4.5). The proposal as first written follows.
+
 The server acts on a CLICK or an INPUT_TEXT only if all of these hold:
 1. its `revision` is the latest document sent (as 0.4 for CLICK);
 2. `target_node` names a region of that document whose kind suits the message;
@@ -161,20 +178,40 @@ This replaces the silent ignore of 0.4 for interaction messages. A CLICK on a LI
   geometry hash differs), the server sends one refresh with `SCROLL_TO RESTORE`.
 - Never more than once per load; never after an interaction.
 
-### 4.5 Capture and interaction scripts
+### 4.5 Completion, races and dialogs (added by the review, D-192)
+- **Completion.** Every CLICK or INPUT_TEXT with INTERACTION ends with one `INTERACTION_RESULT` (0x0209): NO_CHANGE,
+  REFRESHED, NAVIGATED, STALE, REFUSED, BUSY, SUPERSEDED or FAILED. An interaction that changes nothing visible
+  therefore still ends explicitly (NO_CHANGE), and the client leaves its waiting state.
+- **One at a time.** The client keeps at most one interaction outstanding; the server answers BUSY to another, and to
+  one that arrives during a load or a refresh. Results come in request order.
+- **Navigation races.** NAVIGATE, BACK, FORWARD, RELOAD or STOP during an interaction ends it with SUPERSEDED, and an
+  unfinished refresh is abandoned as a load is.
+- **Stale revisions.** A CLICK must name the latest document. A text entry may name an older revision of the same
+  load (a refresh may arrive while the dialog is open); it is then checked against the latest document.
+- **Open text dialogs.** A document that arrives while the dialog is open does not close it. The text is sent when the
+  user confirms, after any outstanding interaction has ended; the server decides whether it is stale.
+- **Bounds.** At most one document per interaction, settling at most 5 s, everything within the request deadline
+  (60 s). The late recapture (§4.4) is cancelled by any request and is never repeated.
+
+### 4.6 Capture and interaction scripts
 - Interaction reads and writes the live page, so page code must not be able to redefine what the server's scripts
   read.
 - The C3 evaluation (`docs/d/D8-VALIDATION.md` §11.16) found isolated-world execution (`Page.createIsolatedWorld`,
   stable) safe and cheap.
-- D9 runs all of its scripts there: the capture scripts, and the checks of §3.6. This is adopted at the start of D9
-  at the latest, or earlier if the operator approves it as part of C3.
+- D9 runs all of its scripts there: the capture scripts, and the checks of §3.6. The capture scripts moved there
+  with the R1 correction (D-192), before D9.
 
 ## 5. Security
 - **Plaintext channel (D-140, D-142).** Text entered travels unencrypted on the trusted LAN.
   - Password fields are refused at both ends:
     - the client shows "Password fields are not supported on an unencrypted connection" and opens no dialog;
     - the server refuses INPUT_TEXT to a password element, whatever the client sends.
-  - The client's dialog says that text is sent unencrypted the first time it opens in a session.
+  - The client's dialog says that text is sent unencrypted whenever the session uses the plaintext transport
+    (D9-PROTOCOL-0.5 §10.14; the review made it a requirement on every opening, not only the first).
+  - **No password values on the wire.** A PASSWORD region's `text` is always empty; a region that carries one is a
+    violation (vector 03_regions_invalid).
+- **No entered text in logs.** Neither peer records the text of an INPUT_TEXT or a field value in any log, trace or
+  diagnostic; length, `seq`, `target_node` and outcome may be recorded (D9-PROTOCOL-0.5 §10.12 step 8).
 - **No credentials by the project.** Nothing is stored. Each session's Chromium profile is temporary, as today.
 - **Bounded input.** 1024 bytes per value, strict validation, the 8 KiB output buffer unchanged.
 - **Challenges.** No challenge-specific logic. Frames stay unshown, and the user agent stays honest. Generic clicks
@@ -253,7 +290,20 @@ No new allocation grows with page size beyond the document budget, which is unch
 
 **Re-acceptance.** G10 is repeated with interaction, on the operator's sites.
 
-## 8. Decisions requested
+## 8. Decisions (approved by the operator with corrections, D-192)
+
+Corrections required by the review, and where the draft applies them (D9-PROTOCOL-0.5):
+- actual hit-test targets validated after the scroll is restored and immediately before dispatch (§10.12 step 4);
+- refresh and navigation races, stale revisions, pending interactions and open text dialogs resolved (§10.11,
+  §10.12 steps 1, 2 and 7, §10.14);
+- explicit completion for interactions that produce no document change (INTERACTION_RESULT NO_CHANGE, §10.11);
+- password values never transmitted, entered text never logged, plaintext input warned about (§9.5, §10.12 step 8,
+  §10.14);
+- INPUT_TEXT without feature 13 is a violation (§3.1 above, §5.9, vector 11);
+- strict input and document budgets (§9.8, §10.10), bounded refreshes (§10.12 step 6, §10.13) and the 486/Win95
+  baseline kept.
+
+The decisions, as proposed:
 1. Version 0.5 with exact match, no dual-version server (§3.1).
 2. Feature 13 INTERACTION.
 3. The `cursor: pointer` heuristic for script-driven buttons (§3.2). Without it, many modern controls stay

@@ -1,0 +1,12 @@
+#! direction=c2s preamble=no max_message=65536 charset=1 features=8,13
+# DRAFT 0.5. INPUT_TEXT that breaks 10.10, one fault each, after one valid message.
+frame 0x010D { u32 3 1 104  u8 0 0  bstr16 "ok" }                  # valid
+frame 0x010D { u32 3 2 104  u8 0 0  u16 1025 fill8 1025 0x61 }    # 1025 bytes
+frame 0x010D { u32 3 3 104  u8 0 0  bstr16 "a\x01b" }              # a control byte
+frame 0x010D { u32 3 4 104  u8 0 0  bstr16 "a\nb" }                # LF without CR
+frame 0x010D { u32 3 5 104  u8 0 0  bstr16 "a\rb" }                # CR without LF
+frame 0x010D { u32 3 6 104  u8 0 0  bstr16 "a\x7f" }               # DEL
+frame 0x010D { u32 3 7 104  u8 2 0  bstr16 "a" }                   # reserved flag bit
+frame 0x010D { u32 3 8 104  u8 0 1  bstr16 "a" }                   # reserved byte
+frame 0x010D { u32 3 9 0    u8 0 0  bstr16 "a" }                   # target_node 0
+frame 0x010D { u32 3 1 104  u8 0 0  bstr16 "a" }                   # seq not greater than 1 (the last valid)

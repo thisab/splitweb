@@ -1,0 +1,9 @@
+#! direction=c2s preamble=no max_message=65536 charset=1 features=8,13
+# DRAFT 0.5. CLICKs that break 10.3, one fault each (the first is valid).
+frame 0x0103 { u32 3 0  fx 10 10  u8 0 0  u32 5 102  fx 0 0 }     # valid, seq 5
+frame 0x0103 { u32 3 0  fx 10 10  u8 0 0  u32 5 102  fx 0 0 }     # seq not greater than 5
+frame 0x0103 { u32 3 0  fx 10 10  u8 0 0  u32 0 102  fx 0 0 }     # seq 0
+frame 0x0103 { u32 3 0  fx 10 10  u8 0 1  u32 6 102  fx 0 0 }     # reserved flag bit
+frame 0x0103 { u32 3 0  fx 10 10  u8 1 0  u32 7 102  fx 0 0 }     # reserved button
+frame 0x0103 { u32 3 0  fx 10 10  u8 0 0  u32 8 102  fx 0 -1 }    # negative scroll
+frame 0x0103 { u32 3 0  fx 10 10  u8 0 0  u32 9 102  fx 0 }       # payload 30 bytes, short

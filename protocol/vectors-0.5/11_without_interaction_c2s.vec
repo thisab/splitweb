@@ -1,0 +1,7 @@
+#! direction=c2s preamble=no max_message=65536 charset=1 features=8
+# DRAFT 0.5. A session without INTERACTION: the 0.5 CLICK layout with seq and target 0 is
+# valid; seq or target set, and INPUT_TEXT, are violations.
+frame 0x0103 { u32 3 0  fx 10 10  u8 0 0  u32 0 0  fx 0 0 }       # valid
+frame 0x0103 { u32 3 0  fx 10 10  u8 0 0  u32 1 0  fx 0 0 }       # seq without INTERACTION
+frame 0x0103 { u32 3 0  fx 10 10  u8 0 0  u32 0 5  fx 0 0 }       # target_node without INTERACTION
+frame 0x010D { u32 3 1 104  u8 0 0  bstr16 "a" }                   # INPUT_TEXT without INTERACTION

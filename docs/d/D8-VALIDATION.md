@@ -3127,7 +3127,7 @@ server cannot tell apart from one where it passes.
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
 
-## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12; B accepted with limitations, D-189, §11.13; A prepared, §11.14; G10 not accepted, §11.15, D-190; remediation C1 to C4, §11.16, D-191)
+## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12; B accepted with limitations, D-189, §11.13; A prepared, §11.14; G10 not accepted, §11.15, D-190; remediation C1 to C4, §11.16, D-191; R1 corrected, D9 design approved, §11.17, D-192)
 
 **Obligations recovered.**
 - **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
@@ -4519,7 +4519,7 @@ from `Page.createIsolatedWorld` through `Runtime.evaluate`):
 - Needed: one world per document, recreated after each navigation. Argument passing moves from Playwright's
   `evaluate` to JSON in the expression, at 25 call sites.
 - Conclusion: it can be introduced safely. Proposed for the operator's approval, at the latest at the start of
-  D9, where interaction makes it necessary (`docs/d/D9-INTERACTION.md` §4.5).
+  D9, where interaction makes it necessary (`docs/d/D9-INTERACTION.md` §4.6).
 
 **X2, more evidence (operator action still unconfirmed).**
 - The appended text, `eGK7iidk…F644b`, is the end of the Google `/sorry/` address shown just before.
@@ -4535,3 +4535,104 @@ from `Page.createIsolatedWorld` through `Runtime.evaluate`):
   - R1 is corrected or accepted;
   - D9 is implemented after approval;
   - G10 is repeated (A1 to A3) with the new candidate.
+
+### 11.17 R1 corrected; capture scripts in an isolated world; D9 design approved with corrections (2026-12-16, D-192)
+
+**Operator direction.**
+- The C1 to C4 and X3 host results are accepted provisionally. Physical validation stays pending.
+- G10 and the release stay on hold.
+- A1.LOG and the exact X2 operator action are still awaited; no cause is assumed for X2.
+- Authorized: correct R1; adopt isolated-world execution for the capture scripts; separate lazy-image acquisition from
+  the consistent capture; bound every capture call; restore the page's state on every exit; never combine
+  inconsistent geometry and bitmaps.
+- The D9 decisions are approved with specification corrections; protocol 0.5 is drafted and stops for review.
+- No physical jobs.
+
+**Freeze probes (local pages, host).** Two ways to stop the page during the capture were probed, and both were
+rejected:
+- **`Emulation.setScriptExecutionDisabled`** (stable).
+  - While it is on, the capture works: evaluation in both worlds, a synchronous `scrollTo`, layout metrics and
+    screenshot pixels all match.
+  - After it is turned off, the page's self-rescheduling `requestAnimationFrame` loops and `setTimeout` chains never
+    run again.
+  - Scroll, IntersectionObserver and MutationObserver deliveries made during the freeze are lost.
+  - The page is left broken.
+- **`Page.setWebLifecycleState` frozen** (experimental). It had no effect on a visible page: timers and observers
+  kept running.
+- **Capturing outside the viewport without `captureBeyondViewport`** (a clip alone, or a device-metrics override)
+  returns white: the area is not rasterized.
+
+**Correction: verify, do not freeze** (D-192 items 2 to 6).
+- **Owners.** Each bitmap names its owner, the snapshot node whose box it crops. Owners are resolved from the
+  snapshot's backend node ids into the capture's isolated world.
+- **Check.** Each tile's owners are measured just before and just after the screenshot.
+- **Which reference holds.** The question was how often an owner's live box equals its snapshot box at the
+  snapshot's scroll. Measured on the fidelity, overlay, Goldbach and g1 home pages:
+  - text nodes and replaced elements: 100 %;
+  - other elements: 88 % to 97 % (pseudo-elements and off-screen boxes).
+  - When an owner of the latter kind differs from its snapshot box, it is checked against its live box measured at
+    the start of the capture, and only if the page's layout key is unchanged since the snapshot.
+- **Relocation.** A moved owner is captured again where it stands only if it kept its size and was seen at one
+  position only, and all owners of the bitmap moved by the same offset. It is checked there before and after its tile.
+- **Fallback.** Otherwise there is one recapture, then an `UNAVAILABLE` placeholder.
+- **Bounds.** `captureBeyondViewport` is gone from production. A box the page cannot be scrolled to is a placeholder.
+  Every step checks the request deadline.
+- **Acquisition first.** C1 runs once per load, then the layout is settled (at most 1 s) before the snapshot. A
+  recapture does not acquire again.
+- **Isolated world.** All capture scripts, and the worker's settle after a viewport change, run there.
+- **Found by the suite and corrected.**
+  - A CDP-session command to a renderer that the watchdog has ended never receives an answer. Playwright fails only
+    its own calls in that case.
+  - A tab whose renderer ended is now closed at once, which ends such commands with an error.
+  - Without this, the deadline test sent no document at all for a page whose script never yields.
+
+**Host regression.**
+
+| suite | result |
+|---|---|
+| `server/tests/test_g10.py` (18 tests; 7 new) | OK. New, all on local pages: <br>• a scroll-reactive page with a fixed bar and a sticky line; blocks inserted on the first scroll and when an image comes into view; no crop of the wrong place, all six images correct in the second capture, overlay styles restored; <br>• a page that keeps moving every 200 ms: every crop sent is the image itself, the others are placeholders; <br>• a growing feed: all owners verified; <br>• prototype tampering: the scripts' results are unaffected (isolated world); <br>• a failure injected in a tile: scroll, styles and the world's state restored; <br>• a box the page can no longer be scrolled to: a placeholder; <br>• a title bar 4.4 px shorter while scrolled: every image relocated, pixel-exact, no placeholder. <br>None of these tests calls `captureBeyondViewport`. |
+| mutation checks | Verification disabled: the reactive and moving tests fail. Relocation disabled: the relocation test fails. |
+| full server suite | 283 of 283 OK. An earlier run found the deadline regression above, and a test still asserting the removed whole-document layout check (now asserting owner verification). |
+| client | no client change in this step |
+
+**Real sites, host recheck** (the 17 A1 addresses, loopback, release defaults, check.py at the A1 HELLO values; live
+sites change between loads; seconds per address, from request to end of document):
+
+| address | D-191 recheck | R1 without relocation | R1 final | final: placeholders and verification |
+|---|---|---|---|---|
+| Google home, Google search (`/sorry/`), Wikipedia portal, `wikipedia.org/math`, comet file page, YouTube, ManualsLib | 1.6 to 4.4 | 1.5 to 6.2 | 1.4 to 4.3 | none |
+| DuckDuckGo | 5.0 | 5.3 | 5.3 | 8 `UNAVAILABLE`: owners still moving after the recapture |
+| g1 home | 12.4 | 13.8 (45 placeholders) | 11.3 | 1 placeholder (page shrank while scrolled); 6 relocated |
+| g1 article, RS | 23.5 | 19.3 (9) | 20.8 | none; one recapture |
+| g1 article, RJ | 30.2 | 17.9 (23) | 21.0 | 7 `UNAVAILABLE`: images still unloaded at capture (C1 bound, not R1); one recapture |
+| `en.wikipedia.org/wiki/math`, Mathematics | 10.8, 10.7 | 17.1, 10.6 (32 each) | 8.4, 8.4 | none; 66 relocated each |
+| Goldbach's conjecture | 5.0 | 4.9 (13) | 6.2 | none; 31 relocated |
+| Desargues, Uncle Petros | 2.1, 2.5 | 2.7, 2.6 (5, 3) | 2.5, 2.4 | none; 5 and 11 relocated |
+| List of unsolved problems | 14.9 | 15.9 (324) | 22.3 | none; one recapture, then 442 relocated, 85 tiles |
+
+- check.py found 0 protocol problems on all 17 addresses in both runs. No deadline passed, no watchdog action, no
+  internal error.
+- Recaptures:
+  - D-191: 8 of 17, of which 4 still changing;
+  - R1 final: 5 of 17, of which 1 still changing (DuckDuckGo). Its moving bitmaps are placeholders, not crops of
+    another layout.
+- Total for the 17 addresses: 138.3 s (D-191) and 129.7 s (final).
+- The unsolved list is slower: 14.9 s became 22.3 s, from one recapture and a relocation pass over 442 formulas. It
+  is still within the 60 s deadline.
+- Scope peak 1,328 MiB.
+- **Cause of the relocations.** Wikipedia's page title bar is 44 px high at the top of the page and 39.6 px while it
+  is scrolled. Everything below it stands 4.4 px higher in every scrolled tile, in every capture alike.
+  - Without relocation this turned up to 324 bitmaps per page into placeholders.
+  - With the D-191 method they had been crops 4.4 px off.
+
+**D9.** The eight decisions of `docs/d/D9-INTERACTION.md` §8 are approved with the review's corrections, recorded
+there. `docs/d/D9-PROTOCOL-0.5.md` is the normative draft, with 12 draft vectors in `protocol/vectors-0.5/` (all
+assembled and checked with `vecasm --check`; expected results in `EXPECTED.md`). Not implemented: it stops for
+protocol review.
+
+**Status.**
+- G10 open; release on hold.
+- Physical validation of C1 to C4 and R1 pending: the candidate executable is unchanged since §11.16, as this step
+  changed the server only.
+- Still awaited from the operator: A1.LOG and the exact X2 action.
+- Next: protocol review of the 0.5 draft, then the D9 implementation, then G10 again (A1 to A3).

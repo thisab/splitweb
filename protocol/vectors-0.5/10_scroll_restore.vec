@@ -1,0 +1,17 @@
+#! direction=s2c preamble=no max_message=65536 charset=1 features=8,13 viewport=640x400
+# DRAFT 0.5. SCROLL_TO RESTORE (10.9): valid inside a document; invalid outside, with a
+# position or a url, or beside another SCROLL_TO in one document.
+frame 0x0202 { u32 1  fx 640 2000  u8 255 255 255 0  u16 0  u32 0  bstr16 "https://example.org/"  bstr16 "A" }
+frame 0x0208 { u32 1  fx 0 0  u8 2  u8 0  bstr16 "" }               # valid
+frame 0x0203 { u32 1 0 5 }
+frame 0x0208 { u32 1  fx 0 0  u8 2  u8 0  bstr16 "" }               # RESTORE outside a document
+frame 0x0202 { u32 2  fx 640 2000  u8 255 255 255 0  u16 0  u32 0  bstr16 "https://example.org/"  bstr16 "A" }
+frame 0x0208 { u32 2  fx 0 5  u8 2  u8 0  bstr16 "" }               # RESTORE with a position
+frame 0x0203 { u32 2 0 5 }
+frame 0x0202 { u32 3  fx 640 2000  u8 255 255 255 0  u16 0  u32 0  bstr16 "https://example.org/"  bstr16 "A" }
+frame 0x0208 { u32 3  fx 0 0  u8 2  u8 0  bstr16 "https://example.org/b" }   # RESTORE with a url
+frame 0x0203 { u32 3 0 5 }
+frame 0x0202 { u32 4  fx 640 2000  u8 255 255 255 0  u16 0  u32 0  bstr16 "https://example.org/"  bstr16 "A" }
+frame 0x0208 { u32 4  fx 0 100  u8 0  u8 0  bstr16 "" }             # INITIAL
+frame 0x0208 { u32 4  fx 0 0  u8 2  u8 0  bstr16 "" }               # then RESTORE: a second SCROLL_TO
+frame 0x0203 { u32 4 0 5 }
