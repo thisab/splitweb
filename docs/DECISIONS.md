@@ -8072,3 +8072,40 @@ not released.
 
 **Rationale.** The corrections are validated on the target before the remaining findings change the capture again.
 
+## D-202 · 2026-12-16 · Corrections after D-201: dialog refusals, viewport-fixed layers, instant capture scrolls, image diagnostics
+
+**Decision.** The operator accepts the D-200 physical evidence except the entry dialog's missing refusal message, the
+DuckDuckGo finding as resolved (the 32x32 control clears the search field), and the G1 findings as documented capture
+limitations. Corrections, with no protocol change and no site-specific code:
+1. Entry dialog: every refusal is logged by its fixed reason (never the text), the message is shown, repainted and
+   read back into the log; "Send and submit" is re-evaluated after any programmatic change of the text (a multi-line
+   EDIT sends no EN_CHANGE for WM_SETTEXT); in test mode a refused confirmation, and an Enter that leaves the dialog
+   open, are logged and cancelled so that the script continues. The cause of the missing message is to be established
+   on the target from these lines.
+2. Image diagnostics (F2 a): the images unloaded at the capture are logged as still loading or without a source, with
+   how many lie below the scroll pass's height and the page's height when they were marked. The targeted pass (F2 b) is
+   deferred; the scroll pass is not extended.
+3. Viewport-fixed layers, phase 1: an element with `position: fixed` whose containing block is the viewport (no
+   ancestor with transform, translate, rotate, scale, offset-path, perspective, preserve-3d, filter, backdrop-filter,
+   clip-path, mask, `clip` on a positioned ancestor, contain layout/paint/strict/content, container-type size or
+   inline-size, content-visibility, a will-change of these, or an inline SVG; not in the top layer, not slotted, not
+   inside a replaced element) is sent as a `LAYER` with mode FIXED when it paints above every document part it overlaps
+   horizontally (positioned boxes that receive clicks included), has no painted part with `pointer-events: none`, is
+   visible in the viewport, and the document has at most 16 layers. Otherwise it stays in the document as before.
+   Children are normalised by the snapshot's scroll offset; the clip restarts at the root and is cut to the viewport;
+   blockers and region merging are per layer, so a layered element no longer removes document regions; document crops
+   are taken with every layer faded, a layer's crops at the snapshot's scroll only. Roots are marked with a per-capture
+   token, at most 64 per capture; planning is bounded. Sticky elements stay in the document (documented limitation).
+4. Every scroll the server makes (acquisition pass, bitmap tiles, the click's scroll) is instantaneous
+   (`behavior: 'instant'`): with `scroll-behavior: smooth` the click's read-back failed (STALE), tiles became
+   unreachable and the snapshot was taken mid-scroll.
+
+**Alternatives.** Layering sticky elements: deferred. Deciding a layer from the converted records' paint order: not
+chosen; the decision must precede conversion, so a conservative estimate on the layout is used, which can only keep
+more elements in the document. A targeted image pass after the scroll pass (F2 b): deferred.
+
+**Rationale.** A flattened fixed element is out of place after the client scrolls and, since D-200, hides the document
+links under its first position at every scroll. The client always draws layers above the document, so only elements
+proven to paint above it become layers; the server's hit test before each click is unchanged. Independent review
+(implementation, then the corrections of its findings) preceded the commit.
+

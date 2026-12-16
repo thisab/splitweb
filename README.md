@@ -377,7 +377,8 @@ Investigations only; none is implemented, scheduled or promised
   nothing. No JavaScript runs on the client.
 - No dynamic updates: a page is captured once after loading, and again after a resize.
 - CSS background images, gradients, rounded corners and shadows are not drawn. Frames
-  (`<iframe>`) are not shown. Fixed and sticky layers are not kept fixed. No `:hover`.
+  (`<iframe>`) are not shown. Fixed elements stay fixed only where the server can keep them
+  so safely (D-202); sticky elements scroll with the page. No `:hover`.
 - The server does not know the client's scroll position: lazily loaded and virtualized
   content can be incomplete. Restoring the position on Back is not implemented.
 - Large pages are limited by the client's document and image budgets; images over the
