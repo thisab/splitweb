@@ -7957,3 +7957,28 @@ physical validation of the 0.5-A client on the Pentium MMX 233:
 **Rationale.** The condition set by the operator is met in the wording of every case in which typed text is lost.
 The test-mode additions run the client's real Win32 dialog and message boxes on the hardware without a person at
 the machine, and only change what test mode does.
+
+## D-198 · 2026-12-16 · D9 physical evidence accepted; dialog allowance kept; limitations recorded
+
+**Decision.** The operator accepts the D9 physical evidence (D9-INTERACTION §9) and the test-only corrections:
+1. The corrected job with client `9f7fadeaae362710` passes: real dialogs and notice boxes on Windows 98, every drop
+   reported, the open dialog closed by an arriving page, waiting text, stale targets, NOT_SUBMITTED, scroll kept,
+   reconnect, G3 on 25 of 25 documents, heap and GDI cleanup, logs without typed text, values or URL queries.
+2. Test mode closes a notice box by trying, in turn, the OK command, the OK button's click, `BM_CLICK`,
+   `WM_SYSCOMMAND SC_CLOSE` and `EndDialog`, and logs the way that worked; on Windows 98 it was `SC_CLOSE`. This
+   changes test mode only.
+3. The 8 KiB allowance for the dialog in O (D-196) is kept. The process heap and committed memory did not change while
+   a dialog was open; the dialog's cost is in the system's USER and GDI heaps, which the client cannot measure, so the
+   allowance stays a conservative bound, not a measured value.
+4. The test harness's host start condition for this short job on local pages is 6 GiB of available memory (the
+   75-minute D8.7 soak used 8 GiB); the 2 GiB scope, containment and the emergency stops are unchanged.
+5. Not extended, and recorded as limitations: ANSI code pages other than 1252, other hardware and Windows versions.
+6. G10 remains open; the renewed acceptance follows D9-INTERACTION §10. D8.8 is not started.
+
+**Alternatives.**
+- **Reduce the allowance to the measured process cost (0 bytes).** Not chosen. The system's share of a dialog is not
+  visible to the client; removing the allowance would let the image budget use memory the dialog needs.
+- **Run other code pages or machines now.** Not chosen by the operator: outside this checkpoint.
+
+**Rationale.** The evidence distinguishes the host tests of the portable core from the execution of the Win32 dialog
+on the target, and the limitations are stated where a reader of the results finds them.

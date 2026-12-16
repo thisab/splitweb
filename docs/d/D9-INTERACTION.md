@@ -1,6 +1,7 @@
 # D9: page interaction, protocol 0.5 (design)
 
-Status: **design approved with corrections (D-192); protocol draft revised before freezing (D-193); protocol 0.5 frozen in `docs/PROTOCOL.md` with final corrections (D-194); implementation in progress.** The eight decisions of §8 are approved,
+Status: **design approved with corrections (D-192); protocol draft revised before freezing (D-193); protocol 0.5 frozen in `docs/PROTOCOL.md` with final corrections (D-194); implemented (D-195, D-196); validated on
+the host and on the Pentium MMX 233 (D-197, D-198, §9); renewed G10 acceptance pending (§10).** The eight decisions of §8 are approved,
 subject to the specification corrections listed there. The normative text is `docs/d/D9-PROTOCOL-0.5.md`, with draft
 vectors in `protocol/vectors-0.5/`; it is under protocol review. Where this design and that draft differ, the draft
 holds. After the review, `docs/PROTOCOL.md` and `protocol/vectors/` change first, and the code follows.
@@ -321,3 +322,81 @@ The decisions, as proposed:
 7. Password fields refused at both ends while the channel is plaintext.
 8. Native modal dialog for text entry: a native control beyond the address bar, an exception to the out-of-scope
    rule granted by D-191.
+
+## 9. Physical validation (2026-12-16, D-197, D-198)
+
+**Configuration.** Pentium MMX 233, 64 MiB, Windows 98 Lite (4.10.2222), 1024x768 at 16 bpp, ANSI code page 1252.
+Client 0.5-A, SHA-256 `9f7fadeaae362710d71f66f5602157117cefdbbabe8a6bde8ba4adbfe92d84d3` (498,688 bytes), built
+from d328f70. Browsing server at release defaults (late recapture on) on the trusted LAN, local test pages only
+(`forms.html`, `entry.html`, `fields.html`, `change.html?late`). One scripted job through the test runner, 70 s of
+client time, two sessions; the host server ran in a 2 GiB scope with containment and emergency stops (peak 231 MiB).
+
+**Automated core tests and actual dialog execution are separate evidence.**
+- Host only (no Windows): `test_ia` (84 checks), `make netia` (portable core against the server, 6 scenarios),
+  `make check`, netcheck replay. They exercise the interaction state, not Win32.
+- On the P233 the client's real Win32 code ran: 26 text entry dialogs created with `DialogBoxIndirectParamA`, 5
+  notice boxes with `MessageBoxA`, the edit control, the dialog manager's Enter handling and default buttons. The
+  test script answers the dialog (fills the edit control and presses a button or posts Enter to the edit control)
+  and reads back which notices it shows; it never logs a value.
+
+**Results (job 2: RESULT ok, 0 failures).**
+
+| Area | Observed on the P233 |
+|---|---|
+| Dialog and notices | Unencrypted notice at all 26 openings; default button "Send and submit" for single-line, "Send" for multi-line; "changed" notice (typed text discarded, NOT sent) at both re-openings (field set by the page while the text waited; late recapture while the dialog was open) |
+| Editing and submission | Cancel sends nothing; a windows-1252 letter and a multi-line text with CR LF reach the page byte for byte (value compared, not logged); Enter in a single-line field sends and submits (NAVIGATED) |
+| Clicks | Check box, radio button, button: REFRESHED; password field refused locally, nothing sent |
+| Waiting text | Confirmed while a click is outstanding: shown as waiting, sent after the result with the new revision |
+| Drops, each with a notice box naming the reason | Field removed; field masked as password; connection closed; **open dialog closed by the page a slow submission loaded**; waiting text and a navigation request (the click SUPERSEDED) |
+| Stale targets | A button removed after the late recapture: STALE; a field that changes on focus: STALE; Enter withheld by the page: REFRESHED with NOT_SUBMITTED |
+| Scroll restoration | Click while scrolled to y 1323: the SAME_PAGE document kept y 1323 |
+| Reconnect | Disconnect, new session, interaction enabled again |
+| G3 | 25 of 25 documents (including every interaction refresh): client U equal to the server's |
+| Heap and GDI | An open dialog: process heap, GDI objects and committed memory unchanged; ten open/cancel cycles: GDI 7 and heap unchanged after the first repaint (+23,436 bytes = three control images decoded when the area under the first dialog was repainted); exit: heap 0, GDI 0 |
+| Logs | No typed text, field value or URL query in the client or server log (the test script's own command lines excepted) |
+
+**Memory costs.** The entry block is 10,268 bytes of program heap per session with INTERACTION. The dialog's own
+windows, edit buffer and the message boxes live in the system's USER and GDI heaps: the client's process heap and
+committed memory did not change while a dialog was open, and the system's free physical memory was 8 KiB lower
+(21,912 KiB before, 21,904 KiB with the dialog open, on the same document), within its normal variation. The 8 KiB allowance added to O (D-196) is kept as a conservative bound; it is not a
+measurement.
+
+**Test tooling found on the hardware (test mode only).** On Windows 98 a posted `WM_COMMAND IDOK` does not close a
+message box (no button with the IDOK identifier was found in it); `WM_SYSCOMMAND SC_CLOSE` does. The first job failed
+on this and on a script error, with no client defect; the corrected job is the evidence above.
+
+**Not covered; limitations.**
+- **Code pages.** Only ANSI code page 1252 was run. The conversions for other code pages (value shown with '?', the
+  partial-value notice, text refused when windows-1252 cannot represent it) are untested on any Windows; on such a
+  system some characters cannot be entered, and values with characters the code page lacks are replaced on send.
+- **Hardware and systems.** One machine: Windows 98 Lite on a Pentium MMX. Not run: Windows 95, a 486, the Pentium III,
+  16-bit or low-memory configurations, other display modes.
+- A key typed for an entry closed by a field change is removed before the entry is shown again (D-197); this race was
+  not reproduced on the hardware. Keys pressed after the re-opened entry appears act on it normally.
+- Interaction on real websites is left to the operator's acceptance (§10).
+
+## 10. Renewed G10 acceptance: operator instructions
+
+G10 stays open until the operator accepts it; automated evidence does not count toward it, and the agent never
+declares it passed. The procedure, settings and safeguards are those of `docs/d/D8-VALIDATION.md` §11.14 with this
+client; the display blocks A2a, A2b and A3 are repeated only if the operator wishes (the client's display code is
+unchanged since they were last run).
+
+1. **Before.** Close any running client. On the host, the operator (or the agent, on request) starts the browsing
+   server at release defaults: `--plaintext --host <host LAN address> --port 8094`, inside the test scope of §11.14.
+2. **Install.** Copy the package folder (production executable, `SPLITWEB.INI` with only `[network]` transport,
+   server and port, and the release notices) to a local folder on the P233. Check `SHA256SUMS.TXT` if desired. Start
+   the client by hand with `-l`, as in A1.
+3. **Browse freely** for as long as needed (at least one hour suggested), with the sites of §11.14 or any others,
+   without logins or personal data. Besides the A1 checks, try:
+   - links, buttons, check boxes and radio buttons; the status strip says what happened;
+   - search boxes and simple forms: the entry window, its "NOT ENCRYPTED" notice, Send only, Send and submit, Enter,
+     Cancel; type nothing private;
+   - a click while scrolled (position kept), Back and Forward after interactions;
+   - pages that change by themselves while an entry is open (a notice must say the text was discarded and not sent);
+   - known limits: no password fields or drop-down lists, one action at a time, no typing directly into the page.
+4. **Record** per finding: page, action, what was seen, whether it repeats. Rename `SPLITWEB.LOG` before each restart
+   and keep it for the report.
+5. **End.** Close the client; the server is stopped. Report: accepted, accepted with limitations, or not accepted, with
+   the findings.
+
