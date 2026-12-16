@@ -12,15 +12,15 @@ non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182,
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
 server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7. D8.6 accepted and
 closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and fit prediction unchanged.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-188.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-189.
 D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
 16 bpp (§10.4 to §10.7), no policy change. D8.7 plan approved (§11, §11.7, D-185); stage D (session ownership review) accepted and closed
 with no correction (§11.8, D-186); stage C harness accepted (§11.9); C1 run 2026-12-14: preventive stop after 8 of 30 bursts, incomplete,
 criterion 4 not evaluable (§11.10); evidence accepted, stability verdict not (D-187). C2 run 2026-12-14, capped at 8 bursts (D-187):
 preventive stop after burst 5, no session object surviving the collection, growth 91 % allocator-retained memory (§11.11).
 C accepted and closed with limitations (D-188). B run 2026-12-14 on the P233: 389 documents, RESULT ok, G3 on every document,
-10 reconnects, document time flat; cycle-point memory in two stable states set by the reference-site rounds; awaiting
-review (§11.12). A not begun. Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+10 reconnects, document time flat; cycle-point memory in two stable states set by the reference-site rounds (§11.12);
+accepted with limitations (D-189, §11.13). A prepared, awaiting the operator (§11.14). Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -3126,7 +3126,7 @@ server cannot tell apart from one where it passes.
 renderer-capability negotiation, protocol extensions, adaptive quality profiles, automatic hardware calibration, new
 resizing or cache policies. C3 is not repeated or expanded.
 
-## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12)
+## 11. D8.7 validation plan (approved 2026-12-14, D-185, §11.7; D closed, D-186, §11.8; C prepared, §11.9; C1 incomplete, §11.10; C2 incomplete, §11.11; C closed with limitations, D-188; B run, §11.12; B accepted with limitations, D-189, §11.13; A prepared, §11.14)
 
 **Obligations recovered.**
 - **G10** (D-172, §3, §6): the operator's acceptance after free exploratory browsing with the physical client, the
@@ -4036,7 +4036,7 @@ the collection. OS threads: 9 at start and at every idle point.
   - breaking S1 and S2.
 - B (client long-session soak) does not depend on this outcome and needs its own authorization.
 
-### 11.12 B: client long-session soak (2026-12-14; run on the P233; awaiting review)
+### 11.12 B: client long-session soak (2026-12-14; run on the P233; accepted with limitations, D-189, §11.13)
 
 **Operator direction (D-188).**
 - C accepted and closed with limitations (§11.6).
@@ -4191,3 +4191,119 @@ compared, as the plan requires.
 **Recommendation (for the operator).** Accept B with these limitations. No client defect or leak was found. The one
 deviation from the literal criteria is a second equivalent state, set by the reference-site rounds: stable, and
 released at every reconnect. A follows, operator only.
+
+### 11.13 Operator acceptance of B (2026-12-16, D-189)
+
+**Accepted with limitations.**
+- Accepted: the 389-document client soak, G3 exact on every document, 10 of 10 reconnects, stable memory and document
+  time within each equivalent state, and complete cleanup (heap and GDI 0 at exit, nothing left on the host).
+- Limitations kept on record:
+  - the run lasted 20 minutes, not about 60;
+  - scrolling covered the gallery and the first mixed-images page of each cycle only, and four site rounds ran
+    instead of about ten;
+  - MEMDIAG was not run;
+  - the literal all-cycle margins are exceeded (commit 304 KiB, heap 312 KB, GDI {20, 68}). They stay recorded as
+    literal exceedances, explained by the second equivalent state that follows a site round (§11.12).
+- No repeat campaign.
+
+**Test-tool limitation: script truncation.**
+- In test mode (`-t`) the candidate client reads at most 16,383 bytes of script into a fixed 16,384-byte buffer. A
+  longer script is truncated without a warning, and the commands past the limit never run.
+- This limits the test tooling only. An ordinary session reads no script.
+- The candidate is not changed for it. A test script is sized below the limit before submission (B's tool checks
+  this). The limit is documented with `-t` in `docs/CLIENT-CONFIGURATION.md` §1.
+
+### 11.14 A: preparation and operator procedure (2026-12-16; awaiting the operator)
+
+**Configuration.**
+- **P233:** 64 MiB, Windows 98 Lite. A starts in the current mode, 1024x768 at 16 bpp. Each display change is the
+  operator's.
+- **Client:** the candidate executable `822b754d4ff68ea7`, unchanged. It runs from a local folder on the P233, with
+  production settings:
+  - `SPLITWEB.INI` holds only `[network]`: `transport=plaintext`, the host's LAN address and port 8094;
+  - no `[images]` override and no home page;
+  - it is started by hand with `-l` (bounded logging), through a shortcut whose working folder is the client's
+    folder. There is no DOS interaction.
+  - `SPLITWEB.LOG` is recreated at every start, so each block's log is renamed before the next start.
+- **Server:** `server/browse.py` at release defaults, with only `--plaintext`, `--host <host LAN address>` and
+  `--port 8094`. It listens on the trusted LAN only, for the length of A.
+  - It runs in a 2 GiB scope without swap and without a session-bus address, so Chromium stays in the scope. This is
+    the test environment of §9.6, not a product setting.
+  - Every 5 s it samples scope memory, server anonymous memory, process count, host available memory and PSI. It
+    scans containment every 0.5 s.
+  - The safeguards of B stop the server at once. The client then shows the disconnection, and nothing is retried.
+  - One server serves every block and is stopped at the end.
+- **Host dry run of the server wrapper, with no client** (2026-12-16): sandbox verified, listening on the LAN
+  address, 79 containment scans with no violation, nothing left after the stop, port free.
+- **Automated around the blocks:**
+  - per block, a runner identity check (status, ping and a short `info` job in local fixture mode);
+  - `TC16` in A3.
+  - No accepted automated test is repeated: TC, TL, TR, TM, REF, G1 to G5, C and B all stand.
+
+**Blocks (grouped: one monitor switch, three display changes, two or three reboots).**
+
+| block | mode | operator | automated |
+|---|---|---|---|
+| A1 | 1024x768, 16 bpp (current) | G10 free browsing (at least one hour of normal use suggested), extended navigation, window resizing, maximizing and restoring, direct-colour quality | identity, server sampling |
+| A2a | 640x480, 16 bpp (resolution change only) | usability at 640x480: navigation buttons, address bar, menus (mouse and Alt keys), Settings, Connection dialog, viewport, scrolling with the bars and the keyboard; pick 3 or 4 pages for the colour comparison | identity |
+| A2b | 640x480, 256 colours (reboot only if the driver asks) | the same pages in indexed colour, compared with A2a; a short usability recheck | identity |
+| A3 | 16 colours (reboot) | client by hand: the warning box and its text, the "Unsupported display" indicator, one or two pages; then close the client | `TC16` first, with no manual client open |
+| end | back to 1024x768, 16 bpp | if Windows applies the change without a restart, the client stays open: the indicator clears and the status strip says "The display mode meets Splitweb's requirements again."; otherwise, after the reboot: no warning box and no indicator at start | final identity |
+
+**Expected warning box text (16 colours):** "This display mode is not supported. It shows fewer than 256 colours (4 bits
+per pixel), so pages may display incorrect colours. In Control Panel, Display, Settings, choose 256 colours or more."
+
+**Representative websites (suggestions only; G10 browsing is free).** No logins, credentials or personal accounts.
+- The D-007 reference sites: `en.wikipedia.org/wiki/Intel_80486`, `news.ycombinator.com`, `github.com/torvalds/linux`,
+  `g1.globo.com`, `meta.discourse.org` (it answered HTTP 403 to most automated visits in B).
+- Text and long pages: `en.wikipedia.org/wiki/Special:Random`, `docs.python.org/3/tutorial/`, `www.gutenberg.org`.
+- Light news: `text.npr.org`, `lite.cnn.com`.
+- Images: `apod.nasa.gov` (one large photograph), `xkcd.com`, `commons.wikimedia.org`.
+- Modern layout: `www.bbc.com/news`, `developer.mozilla.org`.
+- Characters outside windows-1252: `ja.wikipedia.org`.
+
+**Expected limitations (not findings unless worse than described).**
+- Pages are captured once after loading. Only links and the address bar respond. Buttons, menus, search boxes, forms,
+  logins and consent banners do nothing, and there are no downloads.
+- Not drawn: CSS background images, gradients, rounded corners and shadows. Frames are absent (embedded video, maps,
+  many advertisements). Fixed or sticky headers do not stay on screen.
+- No text selection or copy in the page. No `:hover` effects: the link under the pointer is shown in the status strip.
+- Back and Forward load the page again from the server. Live content may differ. A link to `#section` stays at the
+  top of the page.
+- Resizing lays the page out again at the new width, as a new document.
+- Characters outside windows-1252 appear as close equivalents, small bitmaps, or `?`.
+- Load times on the P233 are several seconds for real sites (B: 2.3 to 8.8 s). A page still loading at 30 s is shown
+  as it is. At 60 s the error document "The page took too long to process" appears.
+- Images over the client's limits show placeholders. Some sites refuse automated browsers (HTTP 403 or a challenge):
+  their own page is shown, and nothing is bypassed.
+- After a disconnection the last page stays shown, and the next navigation opens a new session with an empty history.
+- At 256 colours the colours are approximated with the halftone palette. At 16 colours, wrong colours are expected:
+  that is what the warning says.
+- Server memory grows with sessions and is kept while idle (§11.6). Its long-term boundedness is not shown.
+
+**Findings checklist (per block; the operator notes the block, the page, what was done, what was seen and whether it
+repeats).**
+- [ ] Text: layout and readability
+- [ ] Images: present, quality and position; unexpected placeholders
+- [ ] Scrolling: bars, keyboard, wheel if present; repaint artefacts or clipping
+- [ ] Navigation: links, Back, Forward, Reload (F5), Stop (Esc), address bar (Alt+D or F6), rapid navigation
+- [ ] Responsiveness while loading and scrolling
+- [ ] Window: resize, maximize, restore; controls and menus fit; Alt keys
+- [ ] Colour quality: 16 bpp in A1 and A2a, 256 colours in A2b, on the same pages
+- [ ] 640x480 usability (A2)
+- [ ] 16 colours: warning box text, indicator, client usable, clean exit (A3)
+- [ ] Indicator clearing on the return (end)
+- [ ] Connection: interruptions and recovery
+- [ ] Extended use: anything that worsens over time (slowness, artefacts, failures)
+- [ ] Anything else noticed
+
+**Classification (§6),** proposed by the lead from the operator's report and confirmed by the operator:
+release-blocking defect; non-blocking defect; known architectural limitation; unsupported website capability;
+post-release improvement. Findings are classified before any correction is proposed. Only a concrete
+release-blocking defect justifies a further pre-release change, and it gets a targeted regression validation.
+
+**Evidence per block.** The mode from the `info` line, the executable hash, the client log (`-l`), the server log
+and samples, and the operator's notes. URLs only where useful and not personal. No screenshots unless the operator
+approves them. The logs stay local.
+
+**Acceptance.** G10 needs the operator's explicit acceptance. The lead does not declare it passed.

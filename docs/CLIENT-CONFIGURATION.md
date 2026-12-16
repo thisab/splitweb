@@ -22,7 +22,8 @@ Command-line switches (`client-win32/src/main.c`):
 - `-t SCRIPT`: run automated test script `SCRIPT` with logging and performance instrumentation enabled. The
   script engine's workspace (about 93 KiB) is committed when the script starts and released at exit; the
   `dibcheck`/`dibmap` diagnostics commit theirs only while they run (D-163, D-164). A session without `-t` has
-  none of it.
+  none of it. Test-tool limitation (D-189): at most 16,383 bytes of the script are read. The rest is ignored
+  without a warning, so keep scripts below that size.
 - Bare argument: initial URL to open at startup.
 
 ## 2. Capability negotiation vs local-only settings

@@ -7442,3 +7442,42 @@ memory work while keeping any real leak visible.
 **Rationale.** The memory mechanisms found in C bear on deployment sizing, not on correctness, under the trusted-LAN
 release scope (D-187). B's adaptation keeps its central measurements: one long session, the encoded-total check and
 reconnection. The candidate stays unchanged.
+
+## D-189 · 2026-12-16 · D8.7 stage B accepted with limitations; script truncation recorded as a test-tool limitation; stage A prepared
+
+**Decision.**
+1. **B is accepted with limitations** (`docs/d/D8-VALIDATION.md` §11.12, §11.13).
+   - Accepted: the 389-document soak, G3 exact on every document, 10 of 10 reconnects, stable memory and timing
+     within each equivalent state, and complete cleanup.
+   - Kept on record:
+     - the 20-minute duration;
+     - the reduced scrolling and site coverage;
+     - the missing MEMDIAG;
+     - the literal all-cycle margin exceedances caused by the state that follows a site round.
+   - No repeat campaign.
+2. **Test-mode script truncation is a test-tool limitation.** The candidate reads at most 16,383 bytes of test
+   script and ignores the rest without a warning.
+   - The candidate executable is not changed.
+   - Test scripts are sized below the limit before submission.
+   - The limit is documented with `-t` (`docs/CLIENT-CONFIGURATION.md` §1).
+3. **Stage A is prepared as in §11.14.**
+   - It starts at the P233's current configuration: 64 MiB, 1024x768, 16 bpp.
+   - The client runs with production settings and `-l`. The server runs at release defaults, listening on the
+     trusted LAN, contained and sampled.
+   - Display changes and reboots are grouped as in §11.5.
+   - `TC16` and per-block identity checks are the only automated jobs.
+   - Findings are classified before any correction is proposed. Only a concrete release-blocking defect justifies a
+     further pre-release change.
+   - G10 needs the operator's explicit acceptance.
+
+**Alternatives.**
+- **Enlarge the script buffer, or warn on truncation.** Not chosen. Either changes the candidate that B and A
+  validate, and ordinary sessions read no script.
+- **Repeat B for the planned 60 minutes.** Not chosen. Within each state, document time and memory were flat over 389
+  documents, and the operator judged the evidence sufficient.
+- **Separate servers per block.** Not chosen. One contained server for all of A needs no operator action on the host,
+  and it gives one continuous memory record.
+
+**Rationale.** B's central measurements hold, and its deviations are recorded rather than hidden. Keeping the
+candidate fixed lets A validate exactly what B measured. Grouping the display changes keeps the operator's
+interventions to those §11.5 planned.
