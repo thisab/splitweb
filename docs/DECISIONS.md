@@ -8109,3 +8109,28 @@ links under its first position at every scroll. The client always draws layers a
 proven to paint above it become layers; the server's hit test before each click is unchanged. Independent review
 (implementation, then the corrections of its findings) preceded the commit.
 
+## D-203 · 2026-12-16 · Scroll by copy: repaint rows planned per layer record, as disjoint spans
+
+**Decision.** The operator accepts the D-202 physical validation (functional results and resource cleanup); the
+scroll cost of fixed layers stays open until measured. On a scroll by copy the client no longer unions the repaint
+rows of every record of a layer that does not move with the document (FIXED, or STICKY while it sticks) into two
+spans: each such record adds where its displaced copy landed and where it now belongs to a sorted list of at most
+7 disjoint full-width row spans (overlapping or touching spans merge, disjoint ones stay apart), and each span is
+invalidated alone. With the strip ScrollWindowEx uncovers this is at most the 8 rectangles `paint()` draws one by
+one. More disjoint spans than 7: one span from the first to the last row asked for (bounded fallback). Pages without
+layers, scrolls of a whole viewport or more, and `scrollmode full` are unchanged; drawing, clipping, paint order and
+the protocol are unchanged. Test mode's `scrolltime` also logs, per step, the rectangles and rows `paint()` drew and
+the records it drew and culled. The planning is a portable module checked on the host against a row-by-row
+simulation of the copy and the repaint (fixed, overlapping and sticky layers, both directions, small and large steps,
+the fallback, saturating extremes, a fixed-seed random sweep).
+
+**Alternatives.** A per-layer row extent (one span pair per layer): coarser when a layer's records are far apart.
+An unbounded list or a region object per scroll: unbounded work and GDI use per step. Merging spans separated by a
+small gap: possible later if measurements show the per-rectangle cost (a document walk per rectangle) outweighs the
+rows saved.
+
+**Rationale.** On the P233 (D-202 job) a page with a fixed header and a fixed bottom banner repainted all 366 rows
+on every incremental step (about 40 ms, against 6.9 ms for the same content without layers), because the two unions
+spanned the viewport. Only rows whose content the copy cannot make right need repainting. Independent review found no
+correctness defect; the gain is to be established by a paired physical measurement (old and new client, identical
+workload).
