@@ -11,10 +11,11 @@ carried by a channel defined in §6.1: in this version, plaintext TCP on a trust
 
 Every protocol change starts in this document and in `protocol/vectors/`, and only then
 goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward; D-114 for the
-0.x series; D-124 to D-129 for 0.4; D-191 to D-194 for 0.5).
+0.x series; D-124 to D-129 for 0.4; D-191 to D-194 for 0.5, amended by D-200).
 
 **Status: experimental, version 0.5** (D-114 to D-116, D-124 to D-129; 0.4 frozen 2026-12-09; 0.5, page
-interaction, D-191 to D-194, frozen 2026-12-16). Splitweb has no installed base: every
+interaction, D-191 to D-194, frozen 2026-12-16; server processing amended by D-200, wire format
+unchanged). Splitweb has no installed base: every
 client and server is built from this repository. While the major version is 0:
 - this document describes one version, the current one;
 - any change may break compatibility, and every change to the wire format or to the
@@ -1983,7 +1984,7 @@ The end of one interaction. 10 bytes.
 | 1 | REFRESHED | dispatched; a refresh of the same page was sent (a SAME_PAGE document) |
 | 2 | NAVIGATED | dispatched; it led to a navigation: its document was sent, or, for a fragment of the same document, a `SCROLL_TO` FRAGMENT |
 | 3 | STALE | not dispatched: nothing was clicked or entered. The target is not as the client showed it, or the interaction expired before its dispatch (§10.12). A document may precede: a refresh, or the page after it navigated by itself. For an `INPUT_TEXT`, the element may have received focus (§10.12 step 5) |
-| 4 | REFUSED | not dispatched: the target does not accept it (a password field, a disabled or read-only control, a kind that does not match, a point outside the target, a line break for a single-line field, SUBMIT for a multi-line field) |
+| 4 | REFUSED | not dispatched: the target does not accept it (a password field, a disabled or read-only control, a kind that does not match, a point outside the target, a line break for a single-line field, SUBMIT with a line break in the text) |
 | 5 | SUPERSEDED | ended by a later `NAVIGATE`, `BACK`, `FORWARD`, `RELOAD` or `STOP` before any document of it was begun; it may have been dispatched |
 | 6 | FAILED | dispatched; the page did not settle, or its document could not be begun, within the deadline (§10.12). A non-fatal `ERROR` may precede |
 
@@ -2077,7 +2078,17 @@ The server handles requests one at a time, in the order received. With INTERACTI
 - Otherwise the answer is REFUSED.
 
 **4. Target, against the live page, then the actual hit target**, in this order, with no
-other work in between, and immediately before the dispatch:
+other work in between, and immediately before the dispatch. One exception, for a `CLICK`:
+after the scroll of item 4.1 the server MAY let the page react to it (its scroll handlers and
+the layout changes they make) for a bounded time, at most two animation frames and then
+300 ms without layout or DOM change, at most 1 s in all as the server measures it (a page
+that takes longer to answer makes the interaction STALE). After such a wait it checks again,
+from item 1, the page load (a navigation the page has started meanwhile, even one not yet
+committed, ends the interaction STALE without a click, with a document of the new page load
+if there is one), the element, its state and the scroll; the scroll, restored again, must not
+move (else the page scrolled by itself: STALE). Then it runs the hit test; the dispatch follows
+the hit test immediately. The server never moves the user's point: a target that is no longer
+at the point is STALE (D-200).
 1. The browser still shows the page load of the latest document. If the page navigated by
    itself since, the server sends a document of the page as it is now (a new page load: no
    SAME_PAGE), and the answer is STALE.
@@ -2096,8 +2107,9 @@ other work in between, and immediately before the dispatch:
       that receives pointer events) MUST be the target element or a descendant of it, in the
       composed tree. A target that has merely the point inside its box, but is covered by
       another element, fails.
-5. *`INPUT_TEXT` only:* with a line break, the element MUST be multi-line; with SUBMIT, it
-   MUST be single-line. Otherwise the answer is REFUSED.
+5. *`INPUT_TEXT` only:* with a line break, the element MUST be multi-line; with SUBMIT, the
+   text MUST contain no line break (a single-line element, or a multi-line one such as a
+   search box written as a `textarea`; D-200). Otherwise the answer is REFUSED.
 6. *`INPUT_TEXT` only:* the element's current value MUST still be the value captured for the
    latest document (the whole value), and its single- or multi-line state unchanged. The
    server never overwrites a value the user has not seen.
@@ -2116,11 +2128,15 @@ other work in between, and immediately before the dispatch:
   3. **Enter** the text: replace the element's whole value with `text`, firing the input
      events a user's typing fires.
   4. **With SUBMIT, check before Enter** that no navigation has started since the focus, and
-     that the element is still connected, rendered, the focused element, single-line, not
-     disabled, not read-only and not a password field. Only then send an Enter key press and
-     release. Otherwise no key is sent; the interaction continues with step 6, and its
-     result has NOT_SUBMITTED. The server never sends Enter to any other element, and never
-     after the page has replaced or moved focus away from the target.
+     that the element is still connected, rendered, the focused element, of the same single-
+     or multi-line state, not disabled, not read-only and not a password field. Only then send
+     an Enter key press and release, as a user's key; what the page does with it (submit,
+     insert a line break, nothing) is the page's, and the result reports the page as it then
+     is (step 6): the server neither undoes a line break the key inserted nor infers from the
+     absence of a navigation that nothing was submitted. Otherwise no key is sent; the
+     interaction continues with step 6, and its result has NOT_SUBMITTED. The server never
+     sends Enter to any other element, and never after the page has replaced or moved focus
+     away from the target.
 
 **6. Completion.**
 - **Navigation.** If the dispatch starts a navigation, the answer is a document of the new

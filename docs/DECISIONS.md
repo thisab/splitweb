@@ -7997,3 +7997,60 @@ and D8.8 does not start until the operator accepts G10.
 
 **Rationale.** The interaction milestone required by D-191 is implemented and validated; human acceptance is the
 remaining gate before D8.8.
+
+## D-200 · 2026-12-16 · G10 second acceptance findings: Enter in multi-line search boxes, click validation after the scroll, images on refresh, history diagnostics
+
+**Context.** The operator suspended G10 after the second acceptance (findings A1-08 to A1-13). The release stays
+blocked. Google's and DuckDuckGo's search boxes are `textarea` elements: their regions are TEXT_INPUT with MULTILINE,
+and 0.5 allowed SUBMIT only for single-line fields, so "Send and submit" was unavailable (A1-08, part of A1-13). Clicks
+deep in a page whose content moves after a scroll were STALE ("another element is at the point", "the element is
+gone"), each after two full captures of 10 to 12 s (A1-11). Refreshes and late recaptures are captured without the
+lazy-image acquisition of a load, and showed more UNAVAILABLE placeholders than the loads before them (A1-12; the
+operator's Back sequence and the client logs are still to be examined). DuckDuckGo once answered with its own error
+page (`418`); that page is the site's and not a Splitweb defect; its cause is not established.
+
+**Decision.** No wire-format change; the 0.5 version stays.
+1. **SUBMIT with multi-line fields** (PROTOCOL.md §10.11, §10.12 steps 4.5 and 5.4). SUBMIT is allowed for any
+   text field when the entered text contains no line break; with a line break it remains REFUSED. Before Enter the
+   field must still be of the same single- or multi-line state. Enter is sent as a user's key press; what the page
+   does with it is reported as the page then is. The server does not remove a line break the key inserted and does
+   not infer from the absence of a navigation that nothing was submitted (a page may submit without navigating).
+   The client offers "Send and submit" for a multi-line field while its text has no line break.
+2. **Click validation after the scroll** (§10.12 step 4). After restoring the client's scroll the server may let
+   the page react for at most two animation frames and 300 ms without layout or DOM change (1 s in all, measured by
+   the server); it then checks the page load (including a navigation started but not yet committed), the element,
+   its state and the scroll again (a scroll that the page changed meanwhile is STALE), runs the hit test, and
+   dispatches at once.
+   The user's point is never moved to where the target went; a target no longer at the point stays STALE.
+3. **Regions that match the hit test.** No LINK region is made from a box with `pointer-events: none`, which the
+   browser's hit test passes through; a positioned box painted over a region hides it for clicks also when it is
+   transparent, as it receives the hit test.
+4. **The refresh before a STALE result keeps its second capture** (see Alternatives).
+5. **Images on refreshes and late recaptures.** Before such a capture, images already in the page that are still
+   loading are waited for, within the request's existing deadline and the acquisition limit of a load; lazy images
+   are made eager. No scroll pass is made (a growing feed is not extended), and the acquisition runs at most once
+   per capture request.
+6. **Diagnostics.** The server log records BACK and FORWARD with the history position, the counts of images
+   unloaded at a recapture's capture, and, for a STALE click, what the hit test found against the target
+   (element names, positions and distance moved; never text or values).
+
+**Alternatives.**
+- **Remove a line break inserted by Enter and report NOT_SUBMITTED when nothing navigated.** Not chosen: a page may
+  submit without navigating, and undoing the key would change the page behind the user's back.
+- **A separate "press Enter" command.** Not chosen: it would need a wire change, and SUBMIT already means "Enter
+  after the text".
+- **Move the click to where the target went.** Not chosen: the user would act on a point that was not shown; it
+  would also need a protocol change.
+- **Capture the refresh before a STALE result only once** (proposed with the A1-11 analysis to shorten STALE from
+  10-12 s to about 5 s). Not adopted: in the three STALE refreshes of the G10 log the first capture found 13, 25 and
+  31 bitmaps whose owner had moved; the second capture is what kept them from being sent as UNAVAILABLE placeholders,
+  so capturing once would make A1-12 worse. Fewer STALE results (item 2) shorten the interaction instead.
+- **The full lazy-image acquisition, with its scroll pass, on every refresh.** Not chosen: the scroll pass makes
+  growing feeds longer and adds seconds to each interaction.
+
+**Rationale.** The changes keep every protection of 0.5 (no action on a target that is not where the user saw it,
+no Enter to another element, no value overwritten unseen) and remove the cases where a common page form or the
+server's own timing made an interaction impossible. A 0.5 client that never sends SUBMIT for a multi-line field is
+unaffected; a newer client sending it to an older server gets REFUSED. The version stays 0.5: no message, field or value
+changes its meaning (SUBMIT still means Enter after the text); the server accepts one more combination and checks a
+click once more after the scroll. Splitweb has no installed base, and the 0.5-A package was not released.

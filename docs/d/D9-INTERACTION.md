@@ -2,7 +2,8 @@
 
 Status: **design approved with corrections (D-192); protocol draft revised before freezing (D-193); protocol 0.5 frozen in `docs/PROTOCOL.md` with final corrections (D-194); implemented (D-195, D-196); validated on
 the host and on the Pentium MMX 233 (D-197, D-198, §9); D9 closed with the limitations of §9 (D-199); renewed G10
-acceptance in progress (§10).** The eight decisions of §8 are approved,
+acceptance (§10) suspended after its findings A1-08 to A1-13; corrections of D-200 (multi-line SUBMIT, click
+validation after the scroll, regions that follow the hit test, images on refreshes, history diagnostics).** The eight decisions of §8 are approved,
 subject to the specification corrections listed there. The normative text is `docs/d/D9-PROTOCOL-0.5.md`, with draft
 vectors in `protocol/vectors-0.5/`; it is under protocol review. Where this design and that draft differ, the draft
 holds. After the review, `docs/PROTOCOL.md` and `protocol/vectors/` change first, and the code follows.
