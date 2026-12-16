@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(ROOT, "server", "tests"))
 # typed by the scenarios, and values the pages hold: none may reach the server's log
 SECRETS = ["typed-one", "typed-two", "typed-three", "typed-four", "typed-five", "typed-six",
            "typed-seven", "typed-eight", "typed-nine", "set by the page", "soon gone", "soon hidden",
-           "changed late", "secret-pw", "hidden-value", "alpha", "gamma"]
+           "changed late", "typed-ten", "typed-eleven", "typed-twelve", "typed-thirteen", "secret-pw", "hidden-value", "alpha", "gamma"]
 
 
 def scenarios(base):
@@ -74,6 +74,15 @@ def scenarios(base):
                   "expect:dropped=pass", "expect:entry=none",
                   "_click:button#5", "open:1", "expect:entry=open", "result=NAVIGATED",
                   "expect:dropped=load", "expect:entry=none"],
+        # SUBMIT with a multi-line field (D-200): allowed by the client when the text has no
+        # line break, refused by it with one; a handler that submits the form navigates, a plain
+        # textarea keeps the line break the key inserted, a handler that submits by script
+        # without navigating refreshes
+        "textarea": [go("textarea.html"), "open:1", "confirm:typed-ten!=ok", "result=NAVIGATED",
+                     "back", "open:2", "confirm:typed-eleven!=ok", "result=REFRESHED",
+                     "expect:field:2=typed-eleven\\n", "open:3", "confirm:typed-twelve\\nx!=bad",
+                     "expect:entry=open", "confirm:typed-twelve!=ok", "result=REFRESHED",
+                     "open:3", "confirm:typed-thirteen\\nx=ok", "result=REFRESHED"],
         # the field changes when focused: STALE, nothing entered; Enter withheld when the
         # field loses the focus: NOT_SUBMITTED, accepted only for a submitted text
         "fields": [go("fields.html"), "open:2", "confirm:zzz=ok", "result=STALE",

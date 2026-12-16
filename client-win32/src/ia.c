@@ -82,6 +82,15 @@ int ia_open(ia_state *s, const sw_rec_region *g, const sw_u8 *text, sw_u32 revis
     return IA_OK;
 }
 
+int ia_has_line_break(const sw_u8 *p, sw_u32 n)
+{
+    sw_u32 i;
+    for (i = 0; i < n; i++)
+        if (p[i] == 13 || p[i] == 10)
+            return 1;
+    return 0;
+}
+
 int ia_confirm(ia_state *s, const sw_u8 *text, sw_u32 n, int submit)
 {
     ia_entry *e = s->e;
@@ -89,8 +98,8 @@ int ia_confirm(ia_state *s, const sw_u8 *text, sw_u32 n, int submit)
         return IA_NO_ENTRY;
     if (ia_text_problem(text, n, (e->flags & SW_RF_MULTILINE) != 0))
         return IA_BAD_TEXT;
-    if (submit && (e->flags & SW_RF_MULTILINE))
-        return IA_BAD_TEXT;     /* SUBMIT is refused for a multi-line field (10.12) */
+    if (submit && (e->flags & SW_RF_MULTILINE) && ia_has_line_break(text, n))
+        return IA_BAD_TEXT;     /* SUBMIT with a line break is refused (10.12, D-200) */
     memcpy(e->text, text, (size_t)n);
     e->text_len = (sw_u16)n;
     e->submit = (sw_u8)(submit != 0);

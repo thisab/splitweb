@@ -119,8 +119,12 @@ int ia_open(ia_state *s, const sw_rec_region *g, const sw_u8 *text, sw_u32 revis
 /* The user confirmed TEXT (windows-1252, as INPUT_TEXT sends it) with the
    entry as shown, SUBMIT for "send and submit". IA_OK: send it now
    (ia_take); IA_WAIT: it waits for the outstanding result; IA_BAD_TEXT: not
-   valid for this field (nothing changes); IA_NO_ENTRY. */
+   valid for this field (nothing changes), also SUBMIT of a text with a line
+   break in a multi-line field; IA_NO_ENTRY. SUBMIT is allowed for a
+   multi-line field when the text has no line break (D-200). */
 int ia_confirm(ia_state *s, const sw_u8 *text, sw_u32 n, int submit);
+/* 1 when the text (windows-1252) contains a CR or LF. */
+int ia_has_line_break(const sw_u8 *text, sw_u32 n);
 /* The user cancelled the open entry. */
 void ia_cancel(ia_state *s);
 /* A confirmed entry and nothing outstanding: begins its INPUT_TEXT (seq,

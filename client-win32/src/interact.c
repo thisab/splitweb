@@ -263,7 +263,7 @@ static LPCDLGTEMPLATEA build(int multi)
     item(multi ? (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_BORDER | WS_TABSTOP)
                : (ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP), 7, 74, 266, eh, IDC_EDIT, 0x81, "");
     item(SS_LEFT | SS_NOPREFIX, 7, y, 266, 16, IDC_ERROR, 0x82, "");
-    item((multi ? BS_PUSHBUTTON : BS_DEFPUSHBUTTON) | WS_TABSTOP | (multi ? WS_DISABLED : 0), 7, y + 20, 86, 14,
+    item((multi ? BS_PUSHBUTTON : BS_DEFPUSHBUTTON) | WS_TABSTOP, 7, y + 20, 86, 14,
          IDC_SUBMIT, 0x80, "Send and &submit");
     item((multi ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON) | WS_TABSTOP, 167, y + 20, 50, 14, IDOK, 0x80,
          multi ? "&Send" : "Send &only");
@@ -331,6 +331,22 @@ static int edit_text(HWND d, const char **out)
     return n;
 }
 
+/* A multi-line field: "Send and submit" is available while the text has no
+   line break (D-200). Reads the control's text, never logs it. */
+static void submit_state(HWND d)
+{
+    int n, i, brk = 0;
+    if (!(M->e.flags & SW_RF_MULTILINE))
+        return;
+    n = GetDlgItemTextA(d, IDC_EDIT, M->edit, EDIT_MAX + 1);
+    for (i = 0; i < n; i++)
+        if (M->edit[i] == '\r' || M->edit[i] == '\n') {
+            brk = 1;
+            break;
+        }
+    EnableWindow(GetDlgItem(d, IDC_SUBMIT), !brk);
+}
+
 static void confirm(HWND d, int submit)
 {
     const char *t;
@@ -342,7 +358,9 @@ static void confirm(HWND d, int submit)
     }
     r = ia_confirm(&S, (const sw_u8 *)t, (sw_u32)n, submit);
     if (r == IA_BAD_TEXT) {
-        SetDlgItemTextA(d, IDC_ERROR, "This field accepts no line break, and cannot be submitted with Enter.");
+        SetDlgItemTextA(d, IDC_ERROR, submit && (M->e.flags & SW_RF_MULTILINE)
+                        ? "A text with a line break cannot be submitted with Enter: use Send."
+                        : "This field accepts no line break.");
         return;
     }
     EndDialog(d, r == IA_NO_ENTRY ? R_DROPPED : R_SENT);
@@ -392,6 +410,7 @@ static BOOL CALLBACK entry_proc(HWND d, UINT m, WPARAM w, LPARAM l)
         value_to_edit(M->conv);
         SendDlgItemMessageA(d, IDC_EDIT, EM_LIMITTEXT, GetACP() == 1252 ? SW_INPUT_TEXT_MAX : EDIT_MAX, 0);
         SetDlgItemTextA(d, IDC_EDIT, M->conv);
+        submit_state(d);
         SetDlgItemTextA(d, IDC_KIND, multi ? "Multi-line text field. The text replaces the field's value."
                         : "Text field. The text replaces the field's value.");
         /* 10.14 (MUST): at every opening over the plaintext transport */
@@ -414,7 +433,8 @@ static BOOL CALLBACK entry_proc(HWND d, UINT m, WPARAM w, LPARAM l)
             SetDlgItemTextA(d, IDC_CHANGED, "The field changed on the page: what you had typed was discarded and "
                             "NOT sent. Its new value is shown; review it, then send again.");
         }
-        /* Enter: send and submit in a single-line field; a line break in a multi-line one */
+        /* Enter: send and submit in a single-line field; a line break in a multi-line one
+           (its "Send and submit" button, available while the text has no line break) */
         SendMessageA(d, DM_SETDEFID, multi ? IDOK : IDC_SUBMIT, 0);
         SendDlgItemMessageA(d, IDC_EDIT, EM_SETSEL, 0, -1);
         SetFocus(GetDlgItem(d, IDC_EDIT));
@@ -432,8 +452,11 @@ static BOOL CALLBACK entry_proc(HWND d, UINT m, WPARAM w, LPARAM l)
             confirm(d, 0);
             return TRUE;
         case IDC_SUBMIT:
-            if (!(M->e.flags & SW_RF_MULTILINE))
-                confirm(d, 1);
+            confirm(d, 1);
+            return TRUE;
+        case IDC_EDIT:
+            if (HIWORD(w) == EN_CHANGE)
+                submit_state(d);
             return TRUE;
         case IDCANCEL:
             EndDialog(d, R_CANCEL);

@@ -264,7 +264,17 @@ static int stream(const char *path)
                 const sw_rec_region *g = find(sw_session_document(ss), 9, &t);
                 check(g && ia_open(&s, g, t, 4) == IA_OK && (e.flags & SW_RF_MULTILINE), "multi-line entry");
                 check(text_is(&e, "line one\r\nline two"), "a multi-line value keeps CR LF");
-                check(ia_confirm(&s, (const sw_u8 *)"a", 1, 1) == IA_BAD_TEXT, "no SUBMIT for a multi-line field");
+                check(ia_has_line_break((const sw_u8 *)"a\r\nb", 4) && ia_has_line_break((const sw_u8 *)"a\nb", 3)
+                      && !ia_has_line_break((const sw_u8 *)"ab", 2) && !ia_has_line_break((const sw_u8 *)"", 0),
+                      "line break detection");
+                check(ia_confirm(&s, (const sw_u8 *)"a\r\nb", 4, 1) == IA_BAD_TEXT && e.state == IA_ENTRY_OPEN,
+                      "no SUBMIT with a line break in a multi-line field");
+                check(ia_confirm(&s, (const sw_u8 *)"a\r\nb", 4, 0) == IA_OK && e.state == IA_ENTRY_WAITING
+                      && !e.submit, "a line break without SUBMIT");
+                e.state = IA_ENTRY_OPEN;
+                check(ia_confirm(&s, (const sw_u8 *)"a", 1, 1) == IA_OK && e.state == IA_ENTRY_WAITING && e.submit,
+                      "SUBMIT of a multi-line field without a line break (D-200)");
+                e.state = IA_ENTRY_OPEN;
             }
         } else if (docs == 5) {
             check(k == IA_E_CHANGED && e.changed && e.flags == (SW_RF_MULTILINE | SW_RF_TRUNCATED)
