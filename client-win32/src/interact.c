@@ -59,10 +59,14 @@ static HWND dlg;                 /* the open entry's dialog */
 static int dlg_lossy;            /* the value shown lost characters in the code page */
 static int nav_since;            /* a navigation request since the interaction began */
 static char note[300];
+static int boxes_shown;          /* test mode: notice boxes shown and dismissed */
 static sw_u8 last_outcome = 0xFF, last_flags;
+static unsigned long results_n;  /* INTERACTION_RESULTs received in this run (test mode) */
 
 /* test mode (tests: "entry MODE TEXT") */
-static int t_mode = -1;          /* -1 none; 0 send; 1 send and submit; 2 cancel; 3 leave open */
+static int t_mode = -1;          /* -1 none; 0 send; 1 send and submit; 2 cancel; 3 leave open;
+                                    4 leave open until shown again after a change, then send;
+                                    5 Enter pressed in the edit control */
 static char t_text[EDIT_MAX + 1];
 
 int ia_enabled(void)
@@ -130,14 +134,15 @@ static void notify(const char *text)
 static const char *why_text(int why)
 {
     switch (why) {
-    case IA_WHY_LOAD: return "The text was not sent: another page was loaded.";
-    case IA_WHY_GONE: return "The text was not sent: the field is no longer on the page.";
-    case IA_WHY_PASS: return "The text was not sent: the field became a password field, and password fields are "
-                             "not supported.";
-    case IA_WHY_CLOSED: return "The text was not sent: the connection to the Splitweb server closed.";
-    case IA_WHY_NAV: return "The text was not sent: another page or Stop was requested while it waited.";
+    case IA_WHY_LOAD: return "The text was discarded and not sent: another page was loaded.";
+    case IA_WHY_GONE: return "The text was discarded and not sent: the field is no longer on the page.";
+    case IA_WHY_PASS: return "The text was discarded and not sent: the field became a password field, and "
+                             "password fields are not supported.";
+    case IA_WHY_CLOSED: return "The text was discarded and not sent: the connection to the Splitweb server closed.";
+    case IA_WHY_NAV: return "The text was discarded and not sent: another page or Stop was requested while it "
+                            "waited.";
     }
-    return "The text was not sent.";
+    return "The text was discarded and not sent.";
 }
 
 /* the entry was dropped: its dialog closes, the user is told */
@@ -351,13 +356,25 @@ static void test_answer(HWND d)
     GetDlgItemTextA(d, IDC_PLAIN, a, sizeof(a));
     GetDlgItemTextA(d, IDC_LOSSY, b, sizeof(b));
     GetDlgItemTextA(d, IDC_CHANGED, c, sizeof(c));
-    log_line("entry: dialog open: %s; notices: unencrypted %s, partial value %s, changed %s",
-             (M->e.flags & SW_RF_MULTILINE) ? "multi-line" : "single-line", a[0] ? "shown" : "none",
-             b[0] ? "shown" : "none", c[0] ? "shown" : "none");
-    if (t_mode < 0 || t_mode == 3)
-        return;
+    log_line("entry: dialog open: %s; notices: unencrypted %s, partial value %s, changed %s; ANSI code page %u; "
+             "default button %s", (M->e.flags & SW_RF_MULTILINE) ? "multi-line" : "single-line",
+             a[0] ? "shown" : "none", b[0] ? "shown" : "none", c[0] ? "shown" : "none", GetACP(),
+             LOWORD(SendMessageA(d, DM_GETDEFID, 0, 0)) == IDC_SUBMIT ? "send and submit" : "send");
+    test_mem("entry open");
+    if (t_mode < 0 || t_mode == 3 || (t_mode == 4 && !M->e.changed))
+        return;                 /* left open (reopen: until shown again after a change) */
+    if (t_mode == 4)
+        t_mode = 0;
     if (t_mode == 2) {
         PostMessageA(d, WM_COMMAND, IDCANCEL, 0);
+    } else if (t_mode == 5) {
+        /* Enter in the edit control, through the dialog manager (IsDialogMessage):
+           the default button acts, as for the user's key */
+        HWND e = GetDlgItem(d, IDC_EDIT);
+        SetDlgItemTextA(d, IDC_EDIT, t_text);
+        SetFocus(e);
+        PostMessageA(e, WM_KEYDOWN, VK_RETURN, 0x001C0001L);
+        PostMessageA(e, WM_KEYUP, VK_RETURN, 0xC01C0001L);
     } else {
         SetDlgItemTextA(d, IDC_EDIT, t_text);
         PostMessageA(d, WM_COMMAND, t_mode == 1 ? IDC_SUBMIT : IDOK, 0);
@@ -384,9 +401,19 @@ static BOOL CALLBACK entry_proc(HWND d, UINT m, WPARAM w, LPARAM l)
         if ((M->e.flags & (SW_RF_TRUNCATED | SW_RF_LOSSY)) || dlg_lossy)
             SetDlgItemTextA(d, IDC_LOSSY, "The field's value is not shown completely here. Sending replaces "
                             "the whole value, including what could not be shown.");
-        if (M->e.changed)
-            SetDlgItemTextA(d, IDC_CHANGED, "The field changed on the page while this entry was open: its new "
-                            "value is shown. Review it, then send again.");
+        if (M->e.changed) {
+            MSG k;
+            int n = 0;
+            /* What the user typed is not carried over (D-196), and a key pressed
+               for the closed dialog must not act on the new value: an Enter
+               would otherwise send and submit a value the user has not seen. */
+            while (PeekMessageA(&k, NULL, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE))
+                n++;
+            if (n)
+                log_line("interaction: %d key messages typed for the previous entry discarded", n);
+            SetDlgItemTextA(d, IDC_CHANGED, "The field changed on the page: what you had typed was discarded and "
+                            "NOT sent. Its new value is shown; review it, then send again.");
+        }
         /* Enter: send and submit in a single-line field; a line break in a multi-line one */
         SendMessageA(d, DM_SETDEFID, multi ? IDOK : IDC_SUBMIT, 0);
         SendDlgItemMessageA(d, IDC_EDIT, EM_SETSEL, 0, -1);
@@ -450,13 +477,52 @@ static void entry_loop(void)
     }
 }
 
+/* test mode: the notice box (the frame's last active popup, by its caption)
+   has its text logged and is closed, as the user's OK would close it */
+static void CALLBACK box_timer(HWND h, UINT m, UINT id, DWORD t)
+{
+    HWND box = GetLastActivePopup(G.frame);
+    char cap[64], text[300];
+    (void)h;
+    (void)m;
+    (void)t;
+    if (!box || box == G.frame || !IsWindowVisible(box) || !GetWindowTextA(box, cap, sizeof(cap))
+        || lstrcmpA(cap, SWW_NAME ": text entry"))
+        return;                 /* not shown yet */
+    KillTimer(NULL, id);
+    text[0] = 0;
+    if (GetDlgItem(box, 0xFFFF))    /* the message's static control */
+        GetDlgItemTextA(box, 0xFFFF, text, sizeof(text));
+    boxes_shown++;
+    log_line("entry: notice box %d shown: \"%s\"; closed with OK", boxes_shown, text[0] ? text : "(text not read)");
+    PostMessageA(box, WM_COMMAND, IDOK, 0);
+}
+
+int ia_test_boxes(void)
+{
+    return boxes_shown;
+}
+
+unsigned long ia_test_results(void)
+{
+    return results_n;
+}
+
+int ia_test_entry_open(void)
+{
+    return dlg != 0;
+}
+
 /* WM_APP_IA */
 void ia_app(WPARAM w)
 {
     if (w == POST_NOTE) {
+        char shown[300];
         sww_status("%s", note);
-        if (!G.test)
-            MessageBoxA(G.frame, note, SWW_NAME ": text entry", MB_OK | MB_ICONINFORMATION);
+        lstrcpynA(shown, note, (int)sizeof(shown));
+        if (G.test)
+            SetTimer(NULL, 0, 400, (TIMERPROC)box_timer);
+        MessageBoxA(G.frame, shown, SWW_NAME ": text entry", MB_OK | MB_ICONINFORMATION);
     } else if (w == POST_REOPEN && !dlg) {
         entry_loop();
     }
@@ -575,6 +641,7 @@ int ia_result_msg(const sw_msg_result *r)
     }
     last_outcome = r->outcome;
     last_flags = r->flags;
+    results_n++;
     log_line("interaction: result seq %lu: %s%s, revision %lu", (unsigned long)r->seq, outcome_name(r->outcome),
              (r->flags & SW_RESULT_NOT_SUBMITTED) ? ", NOT_SUBMITTED" : "", (unsigned long)r->revision);
     if (!nav_since)
@@ -615,6 +682,8 @@ void ia_test_arm(int mode, const char *text)
 {
     t_mode = mode;
     lstrcpynA(t_text, text ? text : "", (int)sizeof(t_text));
+    if (dlg)                    /* an entry shown again before the script armed its answer */
+        SetTimer(dlg, TIMER_TEST, 300, NULL);
 }
 
 int ia_test_last(sw_u8 *outcome, sw_u8 *flags)

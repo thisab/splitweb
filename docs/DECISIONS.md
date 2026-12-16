@@ -7916,3 +7916,44 @@ capturing from the top of the page makes a refresh comparable with the load it f
 **Rationale.** The protocol rules that need state are tested where they are decided, on the host, independent of
 Windows. The dialog uses only controls and calls present on the original Windows 95. The notices are those §10.14
 requires at every opening, and each case in which nothing is sent is reported to the user.
+
+## D-197 · 2026-12-16 · D9 physical validation: discarded text always reported, typeahead at a re-opened entry, test-mode dialog execution
+
+**Decision.** The operator approved the user-interface decisions of D-196 with one condition: text the user typed
+and that is discarded produces an explicit notice, and nothing is lost silently or submitted unintentionally. For the
+physical validation of the 0.5-A client on the Pentium MMX 233:
+1. **Wording.** Every notice of a dropped entry (another page loaded, field gone, field masked, connection closed,
+   navigation or Stop requested) states that the text was discarded and not sent. The re-opened entry after a change
+   of its field states that what the user had typed was discarded and not sent, and that the field's new value is
+   shown for review.
+2. **Typeahead at a re-opened entry.** When the entry is shown again because its field changed, keyboard messages
+   already queued for the thread are removed before the new dialog takes input (their number is logged). A key
+   pressed for the closed dialog, Enter in particular, can no longer send and submit the page's new value, which the
+   user has not seen.
+3. **Real dialogs in test mode.** In test mode the notice boxes are shown as for the user (`MessageBoxA`), their text
+   logged and closed with OK by a thread timer; before, test mode did not show them. Script answers to the entry gain
+   `reopen` (left open until the field changes and the entry is shown again, then sent) and `enter` (the Enter key
+   posted to the edit control, so the dialog manager and the default button act). Script commands `clickr KIND N`
+   (click the centre of the Nth element of a region kind), `fieldis N TEXT` (compares a field's value without logging
+   it), `dialogs BOXES` (no entry dialog or other popup open, and the number of notice boxes shown), `waitr S TOTAL`
+   (until a number of interaction results) and `position mark|marked` are added. The script limit of 16,383 bytes
+   is unchanged.
+4. **G3 per document.** The client's log line at every document end also gives its encoded total U, so the
+   integrated accounting can be compared with the server's for the refresh documents that interactions produce, not
+   only at the script's sampling points.
+5. **Fixture.** `server/tests/pages/entry.html` keeps the page busy for about three seconds after a button (so a text
+   confirmed meanwhile waits deterministically), then sets, removes or masks a field; a button removed six seconds
+   after the load (after the one late recapture) gives a deterministic stale target; a check box far below the fold
+   tests the scroll position kept by SAME_PAGE with RESTORE. `make netia` gains the matching host scenario.
+
+**Alternatives.**
+- **No typeahead removal; rely on the notice.** Not chosen. A key queued while the dialog is replaced reaches the
+  new dialog before the user can read the notice.
+- **No default button on a re-opened entry.** Not chosen. It changes the approved Enter behaviour for a deliberate
+  key press after review; removing only the keys typed before the dialog appeared is narrower.
+- **Coordinates computed on the host for the hardware script.** Not chosen. The viewport depends on the frame's
+  placement on the test machine; clicking regions by kind and index from the shown document is independent of it.
+
+**Rationale.** The condition set by the operator is met in the wording of every case in which typed text is lost.
+The test-mode additions run the client's real Win32 dialog and message boxes on the hardware without a person at
+the machine, and only change what test mode does.

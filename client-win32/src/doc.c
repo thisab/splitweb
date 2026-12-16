@@ -749,8 +749,9 @@ static void message(void)
             if (d && (d->incomplete || (d->flags & 2)))
                 log_line("network: document %lu shown shortened (%s)", G.docs,
                          d->incomplete ? "incomplete here" : "TRUNCATED by the server");
-            log_line("network: document %lu, revision %lu, %s, %lu records", G.docs,
-                     (unsigned long)m->u.end.revision, u, d ? (unsigned long)d->records : 0UL);
+            log_line("network: document %lu, revision %lu, %s, %lu records, U %lu", G.docs,
+                     (unsigned long)m->u.end.revision, u, d ? (unsigned long)d->records : 0UL,
+                     G.s ? (unsigned long)G.s->image_used.lo : 0UL);
             G.net_events++;
             script_kick();
         } else {

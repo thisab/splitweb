@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.join(ROOT, "server", "tests"))
 
 # typed by the scenarios, and values the pages hold: none may reach the server's log
 SECRETS = ["typed-one", "typed-two", "typed-three", "typed-four", "typed-five", "typed-six",
-           "set by the page", "soon gone", "soon hidden", "changed late", "secret-pw", "hidden-value"]
+           "typed-seven", "typed-eight", "typed-nine", "set by the page", "soon gone", "soon hidden",
+           "changed late", "secret-pw", "hidden-value", "alpha", "gamma"]
 
 
 def scenarios(base):
@@ -58,6 +59,18 @@ def scenarios(base):
         "late": [go("change.html?late"), "open:1", "expect:value=start", "wait:7000",
                  "expect:restore=1", "expect:changed=1", "expect:value=changed late",
                  "confirm:typed-six=ok", "result=REFRESHED", "expect:field:1=typed-six"],
+        # entry.html (the P233 script's page): a button keeps the page busy about 3 s; a text
+        # confirmed meanwhile waits and is sent after the result; the page sets the field (shown
+        # again), removes another (dropped) or masks a third (dropped)
+        "entry": [go("entry.html"), "_click:button#1", "open:1", "confirm:typed-seven=wait",
+                  "result=REFRESHED", "result=REFRESHED", "expect:field:1=typed-seven",
+                  "_click:button#2", "open:1", "confirm:typed-eight=wait", "result=REFRESHED",
+                  "expect:entry=open", "expect:changed=1", "expect:value=set by the page", "cancel",
+                  "expect:entry=none",
+                  "_click:button#3", "open:2", "confirm:typed-nine=wait", "result=REFRESHED",
+                  "expect:dropped=gone", "expect:entry=none",
+                  "_click:button#4", "open:2", "confirm:typed-nine=wait", "result=REFRESHED",
+                  "expect:dropped=pass", "expect:entry=none"],
         # the field changes when focused: STALE, nothing entered; Enter withheld when the
         # field loses the focus: NOT_SUBMITTED, accepted only for a submitted text
         "fields": [go("fields.html"), "open:2", "confirm:zzz=ok", "result=STALE",

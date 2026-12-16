@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Entry</title>
+<style>body { font: 16px "Liberation Sans", sans-serif; margin: 8px; } .row { margin: 8px 0; }</style></head>
+<body>
+<div class="row">First: <input id="a" type="text" value="alpha"></div>
+<div class="row">Second: <input id="b" type="text" value="beta"></div>
+<div class="row">Third: <input id="c" type="text" value="gamma"></div>
+<div class="row"><button id="busy" type="button" onclick="busy(null)">Busy</button>
+  <button id="set" type="button" onclick="busy(() => { el('a').value = 'set by the page'; })">Busy, set</button>
+  <button id="remove" type="button" onclick="busy(() => { el('b').remove(); })">Busy, remove</button>
+  <button id="mask" type="button" onclick="busy(() => { el('c').type = 'password'; })">Busy, mask</button>
+  <span id="tick">0</span></div>
+<div class="row"><button id="later" type="button">Later</button></div>
+<div style="height: 1500px"></div>
+<div class="row"><label><input id="low" type="checkbox"> Low</label></div>
+<script>
+// A button keeps the page changing every 200 ms for 2.4 s, so that its result (after the
+// server's settling) comes about 3 s after the click; then it acts on a field. A text
+// confirmed meanwhile waits for that result. The Later button goes 6 s after the load, after
+// the one late recapture: a click on it from the first document is STALE. Low, far below,
+// is a check box for a click while scrolled (SAME_PAGE, RESTORE).
+function el(id) { return document.getElementById(id); }
+function busy(f) {
+  let n = 0;
+  const t = setInterval(() => { el('tick').textContent = ++n; if (n === 12) { clearInterval(t); if (f) f(); } }, 200);
+}
+addEventListener('load', () => setTimeout(() => { el('later').remove(); }, 6000));
+</script>
+</body></html>

@@ -28,6 +28,14 @@
  *   paint N           time N full repaints of the viewport
  *   scrolltime N DY   time N scrolls of DY rows, each repainted
  *   click X Y         hit test and click at a viewport pixel
+ *   clickr KIND N     click the centre of the Nth element (by target_node) of
+ *                     KIND (link, button, checkbox, text, password, select)
+ *                     in the shown document; it must be inside the viewport
+ *   fieldis N TEXT    the Nth text field's value must be TEXT (\xHH, \n: CR LF);
+ *                     only "matches" or "differs" is logged, never the value
+ *   dialogs BOXES     no text entry dialog and no other popup may be open, and
+ *                     BOXES notice boxes (test mode: shown, logged, closed with
+ *                     OK) must have been shown so far (-1: not checked)
  *   expect ok|fatal   the fixture's stream state; a mismatch is a failure
  *   cycle N URL       open and release a fixture N times (resource leaks)
  *   mem LABEL         memory and GDI counters
@@ -42,6 +50,8 @@
  *                     a server ERROR, a connection closed or not opened)
  *                     since the last request; more than S seconds: failure
  *   sleep MS          let the message loop run MS milliseconds
+ *   waitr S TOTAL     until TOTAL INTERACTION_RESULTs have been received in
+ *                     this run (all sessions); more than S seconds: failure
  *   back              the Back button
  *   disconnect        close the connection from this side
  *   netstate idle|ready  the connection state; a mismatch is a failure
@@ -209,7 +219,7 @@ static HANDLE logf, out;
 static char *line_at;
 static LARGE_INTEGER freq;
 static int have_qpc = -1;
-static int waiting;             /* 1 events, 2 sleep */
+static int waiting;             /* 1 events, 2 sleep, 3 interaction results */
 static unsigned long wait_target;
 static unsigned long mark;      /* net_events at the last request */
 static LONGLONG probe_last;
@@ -2646,6 +2656,97 @@ static void mempress_cmd(char *p)
     fail("mempress: grow MIB [job] | half | release");
 }
 
+/* the Nth element (by target_node) of a region kind in the shown document */
+static const sw_rec *nth_region(const char *k, int n)
+{
+    const sw_doc *d = G.s ? sw_session_document(G.s) : 0;
+    const sw_rec *r;
+    sw_iter it;
+    sw_u32 seen[64];
+    int ns = 0, i, pw = !lstrcmpA(k, "password"), kind;
+    kind = !lstrcmpA(k, "link") ? SW_RK_LINK : !lstrcmpA(k, "button") ? SW_RK_BUTTON
+         : !lstrcmpA(k, "checkbox") ? SW_RK_CHECKBOX : (!lstrcmpA(k, "text") || pw) ? SW_RK_TEXT_INPUT
+         : !lstrcmpA(k, "select") ? SW_RK_SELECT : -1;
+    if (!d || kind < 0)
+        return 0;
+    for (r = sw_doc_first(d, &it); r; r = sw_doc_next(&it)) {
+        const sw_rec_region *g;
+        int dup = 0;
+        if (r->type != SW_REC_REGION)
+            continue;
+        g = (const sw_rec_region *)sw_rec_body(r);
+        if (g->kind != kind || (kind == SW_RK_TEXT_INPUT && ((g->flags & SW_RF_PASSWORD) != 0) != pw))
+            continue;
+        for (i = 0; i < ns; i++)
+            dup |= seen[i] == g->target_node;
+        if (dup)
+            continue;
+        if (ns < 64)
+            seen[ns++] = g->target_node;
+        if (ns == n)
+            return r;
+    }
+    return 0;
+}
+
+/* clickr KIND N: the region's centre, in the scrolled layer or a fixed one */
+static void click_region(char *p)
+{
+    char *k = word(&p);
+    const sw_rec *r = k ? nth_region(k, (int)num(&p)) : 0;
+    const sw_rec_region *g;
+    sw_hit hit;
+    long x, y, pass;
+    if (!r) {
+        fail("clickr: no such region in the shown document");
+        return;
+    }
+    g = (const sw_rec_region *)sw_rec_body(r);
+    x = sw_fx_round(g->bounds.x + g->bounds.w / 2) - G.sx;
+    for (pass = 0; pass < 2; pass++) {
+        y = sw_fx_round(g->bounds.y + g->bounds.h / 2) - (pass ? 0 : G.sy);
+        if (view_hit((int)x, (int)y, &hit)
+            && ((const sw_rec_region *)sw_rec_body(hit.region))->target_node == g->target_node) {
+            mark = G.net_events;
+            view_click((int)x, (int)y);
+            return;
+        }
+    }
+    log_line("clickr: %s target %lu not hit inside the viewport", k, (unsigned long)g->target_node);
+    fail("clickr: the region is not visible");
+}
+
+/* fieldis N TEXT: compared, never logged */
+static void field_is(char *p)
+{
+    long n = num(&p);
+    const sw_rec *r = nth_region("text", (int)n);
+    char *t = tw->type_text;
+    int k = 0;
+    while (*p && k < SWW_EDIT_MAX - 2) {
+        if (p[0] == '\\' && p[1] == 'x' && hexval(p[2]) >= 0 && hexval(p[3]) >= 0) {
+            t[k++] = (char)(hexval(p[2]) * 16 + hexval(p[3]));
+            p += 4;
+        } else if (p[0] == '\\' && p[1] == 'n') {
+            t[k++] = '\r';
+            t[k++] = '\n';
+            p += 2;
+        } else {
+            t[k++] = *p++;
+        }
+    }
+    if (!r) {
+        fail("fieldis: no such text field");
+    } else if (((const sw_rec_region *)sw_rec_body(r))->text_len != (sw_u32)k
+               || memcmp(sw_rec_bytes(r), t, (size_t)k)) {
+        log_line("fieldis %ld: differs (%lu bytes, expected %d)", n,
+                 (unsigned long)((const sw_rec_region *)sw_rec_body(r))->text_len, k);
+        fail("fieldis: the field's value is not the expected one");
+    } else {
+        log_line("fieldis %ld: matches (%d bytes)", n, k);
+    }
+}
+
 static void run(char *line)
 {
     char *p = line, *cmd = word(&p);
@@ -2672,8 +2773,23 @@ static void run(char *line)
         view_scroll_to(G.sy + num(&p), 1);
         log_line("scroll: sy %ld", (long)G.sy);
     } else if (!lstrcmpA(cmd, "position")) {
-        /* position X Y: the view must be scrolled to exactly (X, Y) */
-        long x = num(&p), y = num(&p);
+        /* position X Y: the view must be scrolled to exactly (X, Y);
+           position mark: remember the position; position marked: it must be the one remembered */
+        static long mx = -1, my = -1;
+        long x, y;
+        if (!lstrcmpA(p, "mark")) {
+            mx = (long)G.sx;
+            my = (long)G.sy;
+            log_line("position: sx %ld, sy %ld marked", mx, my);
+            return;
+        }
+        if (!lstrcmpA(p, "marked")) {
+            x = mx;
+            y = my;
+        } else {
+            x = num(&p);
+            y = num(&p);
+        }
         log_line("position: sx %ld, sy %ld", (long)G.sx, (long)G.sy);
         if (x != (long)G.sx || y != (long)G.sy)
             fail("position: not the expected scroll position");
@@ -2863,10 +2979,13 @@ static void run(char *line)
     } else if (!lstrcmpA(cmd, "entry")) {
         /* entry MODE [TEXT]: the next text entry is answered by the script.
          * MODE send, submit (TEXT, \xHH escapes, \n a line break: CR LF),
-         * cancel, or open (left open: a document or the connection closes it) */
+         * cancel, open (left open: a document or the connection closes it), or reopen (left
+         * open until the field changes and the entry is shown again, then TEXT is sent), or
+         * enter (TEXT, then the Enter key in the edit control: the default button acts) */
         char *mode = word(&p), *text = tw->type_text;
         int k = 0, m = !mode ? -1 : !lstrcmpA(mode, "send") ? 0 : !lstrcmpA(mode, "submit") ? 1
-                : !lstrcmpA(mode, "cancel") ? 2 : !lstrcmpA(mode, "open") ? 3 : -1;
+                : !lstrcmpA(mode, "cancel") ? 2 : !lstrcmpA(mode, "open") ? 3 : !lstrcmpA(mode, "reopen") ? 4
+                : !lstrcmpA(mode, "enter") ? 5 : -1;
         while (*p && k < SWW_EDIT_MAX - 2) {
             if (p[0] == '\\' && p[1] == 'x' && hexval(p[2]) >= 0 && hexval(p[3]) >= 0) {
                 text[k++] = (char)(hexval(p[2]) * 16 + hexval(p[3]));
@@ -2881,7 +3000,7 @@ static void run(char *line)
         }
         text[k] = 0;
         if (m < 0)
-            fail("entry: MODE is send, submit, cancel or open");
+            fail("entry: MODE is send, submit, cancel, open, reopen or enter");
         else
             ia_test_arm(m, text);
     } else if (!lstrcmpA(cmd, "result")) {
@@ -2905,6 +3024,18 @@ static void run(char *line)
             doc_feed(1);
             UpdateWindow(G.view);
         }
+    } else if (!lstrcmpA(cmd, "clickr")) {
+        click_region(p);
+    } else if (!lstrcmpA(cmd, "fieldis")) {
+        field_is(p);
+    } else if (!lstrcmpA(cmd, "dialogs")) {
+        HWND pop = GetLastActivePopup(G.frame);
+        long want = num(&p);
+        int open = ia_test_entry_open(), other = pop && pop != G.frame && IsWindowVisible(pop);
+        log_line("dialogs: entry dialog %s, other popup %s, notice boxes shown %d", open ? "open" : "closed",
+                 other ? "open" : "none", ia_test_boxes());
+        if (open || other || (want >= 0 && want != ia_test_boxes()))
+            fail("dialogs: not the expected dialogs");
     } else if (!lstrcmpA(cmd, "expect")) {
         char *w = word(&p);
         int want_fatal = w && !lstrcmpA(w, "fatal");
@@ -3017,6 +3148,18 @@ static void run(char *line)
         wait_t0 = clock_now();
         if (G.net_events < wait_target) {
             waiting = 1;
+            SetTimer(G.frame, TIMER_WAIT, (UINT)(sec > 0 ? sec : 30) * 1000U, NULL);
+            SetTimer(G.frame, TIMER_PROBE, 50, NULL);
+            probe_last = clock_now();
+        }
+        UpdateWindow(G.view);
+    } else if (!lstrcmpA(cmd, "waitr")) {
+        /* waitr S TOTAL: until TOTAL interaction results have been received in this run */
+        long sec = num(&p), k = num(&p);
+        wait_target = (unsigned long)(k > 0 ? k : 1);
+        wait_t0 = clock_now();
+        if (ia_test_results() < wait_target) {
+            waiting = 3;
             SetTimer(G.frame, TIMER_WAIT, (UINT)(sec > 0 ? sec : 30) * 1000U, NULL);
             SetTimer(G.frame, TIMER_PROBE, 50, NULL);
             probe_last = clock_now();
@@ -3300,6 +3443,9 @@ void script_kick(void)
     if (waiting == 1 && G.net_events >= wait_target) {
         log_line("wait: network events %lu after %lu us", G.net_events, clock_us(wait_t0));
         wait_done();
+    } else if (waiting == 3 && ia_test_results() >= wait_target) {
+        log_line("waitr: interaction results %lu after %lu us", ia_test_results(), clock_us(wait_t0));
+        wait_done();
     }
 }
 
@@ -3328,7 +3474,10 @@ void script_timer(UINT id)
         }
         return;
     }
-    if (waiting == 1) {
+    if (waiting == 3) {
+        log_line("waitr: interaction results %lu, awaited %lu", ia_test_results(), wait_target);
+        fail("waitr: the interaction result did not come in time");
+    } else if (waiting == 1) {
         log_line("wait: network events %lu, awaited %lu", G.net_events, wait_target);
         fail("wait: the server's answer did not come in time");
         mark = G.net_events;
