@@ -782,13 +782,13 @@ void net_stop(void)
     sww_nav_buttons();
 }
 
-void net_click(const sw_hit *hit, sw_u32 revision)
+void net_click(const sw_hit *hit, sw_u32 revision, sw_i32 scroll_x, sw_i32 scroll_y)
 {
     sw_writer w;
     if (G.net_state != NET_READY)
         return;
     out_begin(&w);
-    sw_enc_click(&w, revision, hit);
+    sw_enc_click(&w, revision, hit, 0, scroll_x, scroll_y);
     if (out_end(&w, "CLICK")) {
         G.loading = 1;      /* if the region is a link, a document follows */
         log_line("network: CLICK revision %lu layer %lu at %ld,%ld fx", (unsigned long)revision,

@@ -74,7 +74,8 @@ void ui_indicator_text(char *out, unsigned cap, int net_plaintext, int disp_flag
 /* by feature number (PROTOCOL.md 5.4; 6 is reserved) */
 static const char *const feat_name[] = {
     0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT",
-    0, "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP", "IMAGE_DEFLATE", "IMAGE_JPEG"
+    0, "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP", "IMAGE_DEFLATE", "IMAGE_JPEG",
+    "INTERACTION"
 };
 
 void ui_features(char *out, unsigned cap, unsigned long bits)

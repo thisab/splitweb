@@ -1,10 +1,10 @@
 # libsplitweb
 
-Portable C89 library for the Splitweb display protocol 0.4 (`docs/PROTOCOL.md`, which is
+Portable C89 library for the Splitweb display protocol 0.5 (`docs/PROTOCOL.md`, which is
 normative). Design: `docs/ARCHITECTURE.md` §2. Decisions: `docs/DECISIONS.md` D-057 to
 D-062.
 
-**Status: protocol 0.4; phases C2b to C2e implemented and accepted** (`docs/IMAGES.md` §10,
+**Status: protocol 0.5 (D9, D-194); phases C2b to C2e implemented and accepted** (`docs/IMAGES.md` §10,
 D-131, D-133, D-134): wire decoding and session checks (C2b), vendored zlib 1.3.2 inflate and
 IJG libjpeg 9f subsets (C2c, `third_party/`), DEFLATE and JPEG decoding through codec adapters
 with decoder workspace accounting (C2d, `src/sw_codec.c`, `sw_inflate.c`, `sw_jpeg.c`,
@@ -20,6 +20,15 @@ exists; its results on the Pentium 233 are in that document and are not repeated
 from the Python reference" and "Scope: server to client only"; the counts in "Tests" were
 also not re-checked. Where a statement conflicts with `docs/PROTOCOL.md`, the protocol document governs.
 
+**Protocol 0.5 interaction (D9, D-194).** The library decodes and checks the 0.5 additions:
+feature 13 `INTERACTION` (requires 8), `INTERACTIVE_REGION` kinds, actions, per-kind flags,
+`text` (renamed from `href`), `target_node`, the value rules and the per-document value total,
+`BEGIN_DOCUMENT` flag `SAME_PAGE`, `SCROLL_TO` reason `RESTORE`, and `INTERACTION_RESULT`
+(sequence, outcome, `NOT_SUBMITTED`, revision and completion checks). Region records keep
+`target_node`, kind, action, flags and the text. The encoder writes the 34-byte `CLICK`
+(`sw_enc_click`, `sw_enc_click_at`) and `INPUT_TEXT` (`sw_enc_input_text`, with
+`sw_input_text_valid` for the entered-text rules). There is no 0.4 compatibility.
+
 **Protocol 0.4 images (C2b).** The library implements the 20-byte `REGISTER_IMAGE` and the
 28-byte `LIMITS` layouts, the codec ids and their feature gating (`IMAGE_DEFLATE` 11,
 `IMAGE_JPEG` 12), the checks of PROTOCOL.md §9.4.2, bounded refusal records, highest-id
@@ -34,7 +43,7 @@ remains the structural check.
 
 The tests use `protocol/vectors/` and the 0.4 `refclient/`. Before C2d, vectors that depend on
 decoding were compared with the reference's `--no-decode` description (62, 63, 64, 71, 72,
-77, 78, 79). Since C2d the checker decodes at completion and all 81 vectors are compared in
+77, 78, 79). Since C2d the checker decodes at completion and all vectors (96 since 0.5) are compared in
 full (D-133); no awaiting list remains. Two kinds of whole-stream check are filtered from
 the reference text (`tests/reference_only.py`): the decode reserve rule, a server obligation
 that a client does not evaluate (73, 78), and a `DRAW_MASK` of a freed mask, rewritten as a
@@ -45,7 +54,7 @@ flags, named by the document being received and named by the last document. A `F
 that breaks the rule is reported as `SW_P_FREE_REFERENCED` at severity `SW_SEV_SERVER_ERROR`,
 which never stops a strict session and sends no response; the image is released as usual.
 
-The Win32 client implements 0.4 and builds against this library; the frozen 0.3 copy used
+The Win32 client builds against this library; the frozen 0.3 copy used
 during the migration was removed in C2g g5.
 
 **Milestone 2.5a (the decoder).** The library contains the decoder for the client's direction

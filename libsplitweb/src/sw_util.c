@@ -335,7 +335,7 @@ sw_u32 sw_object_cost(const sw_message *m)
             c += (sw_u32)4 * (sw_u32)m->u.text.char_count;
         break;
     case SW_OP_INTERACTIVE_REGION:
-        c += m->u.region.href.n;
+        c += m->u.region.text.n;
         break;
     case SW_OP_SEMANTIC_TEXT:
         c += m->u.semantic.text.n;

@@ -286,7 +286,7 @@ int sw_doc_store(sw_session *s, sw_doc *d, const sw_message *m, sw_u16 layer)
         h = &m->u.region.h;
         type = SW_REC_REGION;
         body = (sw_u32)sizeof(sw_rec_region);
-        var = m->u.region.href.n;
+        var = m->u.region.text.n;
         break;
     case SW_OP_LAYER:
         h = &m->u.layer.h;
@@ -381,11 +381,13 @@ int sw_doc_store(sw_session *s, sw_doc *d, const sw_message *m, sw_u16 layer)
     case SW_REC_REGION: {
         sw_rec_region *b = (sw_rec_region *)q;
         b->bounds = m->u.region.bounds;
+        b->target_node = m->u.region.target_node;
         b->kind = m->u.region.kind;
         b->action = m->u.region.action;
-        b->href_len = m->u.region.href.n;
-        if (b->href_len)
-            memcpy(q + sizeof(sw_rec_region), m->u.region.href.p, b->href_len);
+        b->flags = m->u.region.flags;
+        b->text_len = m->u.region.text.n;
+        if (b->text_len)
+            memcpy(q + sizeof(sw_rec_region), m->u.region.text.p, b->text_len);
         break;
     }
     case SW_REC_LAYER: {

@@ -102,7 +102,8 @@ int main(void)
     {
         static const char *const want[] = {
             0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT",
-            "6", "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP", "IMAGE_DEFLATE", "IMAGE_JPEG"
+            "6", "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP", "IMAGE_DEFLATE", "IMAGE_JPEG",
+            "INTERACTION"
         };
         unsigned id;
         for (id = 1; id <= SW_FEAT_LAST; id++)
@@ -114,7 +115,7 @@ int main(void)
     features_are(160, 0x3c6, "STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION, MASKS, MASKS_2BPP");
     features_are(160, 0xfc6, "STICKY_LAYERS, IMAGE_STRETCH, DOWNLOADS, SCROLL_POSITION, MASKS, MASKS_2BPP, "
                              "IMAGE_DEFLATE, IMAGE_JPEG");
-    features_are(160, (1UL << 12) | (1UL << 15) | (1UL << 31), "13, 16, 32");
+    features_are(160, (1UL << 12) | (1UL << 13) | (1UL << 31), "INTERACTION, 14, 32");
     features_are(24, 0x6, "STICKY_LAYERS, ...");
     features_are(16, SW_FEATURE_BIT(SW_FEAT_IMPLICIT_ADVANCES), "...");
 

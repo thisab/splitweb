@@ -275,7 +275,7 @@ void dlw_test_autoclose(int on);
 void dlw_test_focus_dest(int on);
 int dlw_test_layout(void);
 HWND dlw_window(void);
-void net_click(const sw_hit *hit, sw_u32 revision);
+void net_click(const sw_hit *hit, sw_u32 revision, sw_i32 scroll_x, sw_i32 scroll_y);
 void net_resized(void);
 void net_check_caps(const char *why);
 void net_pong(sw_u32 token);

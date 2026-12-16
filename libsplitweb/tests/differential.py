@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from reference_only import filter_reference  # noqa: E402
 from splitweb.protocol import Session, describe_stream  # noqa: E402
 
-FEATURES = {0: [], 1: [1, 2], 2: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12], 3: [3]}
+FEATURES = {0: [], 1: [1, 2], 2: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13], 3: [3]}
 
 
 def session_for(hdr0, hdr1, session):

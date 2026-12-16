@@ -434,9 +434,12 @@ void sw_enc_navigate(sw_writer *w, sw_u16 charset, const sw_u8 *url, sw_u32 len)
 }
 
 void sw_enc_click_at(sw_writer *w, sw_u32 revision, sw_u32 layer_id, sw_i32 x, sw_i32 y,
-                     sw_u8 button)
+                     sw_u8 button, sw_u32 seq, sw_u32 target_node, sw_i32 scroll_x,
+                     sw_i32 scroll_y)
 {
-    if (button != 0) {                    /* others reserved (10.3) */
+    /* 10.3: button 0 only; scroll >= 0; seq and target both set (INTERACTION)
+       or both 0 (without it) */
+    if (button != 0 || scroll_x < 0 || scroll_y < 0 || (seq == 0) != (target_node == 0)) {
         fail(w, SW_W_RANGE);
         return;
     }
@@ -447,16 +450,85 @@ void sw_enc_click_at(sw_writer *w, sw_u32 revision, sw_u32 layer_id, sw_i32 x, s
     sw_w_u32(w, (sw_u32)y);
     sw_w_u8(w, button);
     sw_w_u8(w, 0);
+    sw_w_u32(w, seq);
+    sw_w_u32(w, target_node);
+    sw_w_u32(w, (sw_u32)scroll_x);
+    sw_w_u32(w, (sw_u32)scroll_y);
     sw_w_frame_end(w);
 }
 
-void sw_enc_click(sw_writer *w, sw_u32 revision, const sw_hit *hit)
+void sw_enc_click(sw_writer *w, sw_u32 revision, const sw_hit *hit, sw_u32 seq,
+                  sw_i32 scroll_x, sw_i32 scroll_y)
 {
+    sw_u32 target = 0;
     if (!hit) {
         fail(w, SW_W_RANGE);
         return;
     }
-    sw_enc_click_at(w, revision, hit->layer_id, hit->x, hit->y, 0);
+    if (seq) {
+        const sw_rec_region *g = hit->region ? (const sw_rec_region *)sw_rec_body(hit->region) : 0;
+        target = g ? g->target_node : 0;
+    }
+    sw_enc_click_at(w, revision, hit->layer_id, hit->x, hit->y, 0, seq, target, scroll_x, scroll_y);
+}
+
+int sw_input_text_valid(sw_u16 charset, const sw_u8 *p, sw_u32 n, int line_breaks)
+{
+    sw_u32 i, count, bad, cp;
+    if (n > SW_INPUT_TEXT_MAX || (n && !p))
+        return 0;
+    for (i = 0; i < n; i++) {             /* line breaks: CR LF pairs only */
+        if (p[i] != 0x0D && p[i] != 0x0A)
+            continue;
+        if (!line_breaks || p[i] == 0x0A || i + 1 == n || p[i + 1] != 0x0A)
+            return 0;
+        i++;
+    }
+    if (!sw_charset_defined(charset))
+        return 1;
+    if (charset == SW_CS_UTF8) {
+        if (!sw_utf8_count(p, n, &count, &bad))
+            return 0;
+        for (i = 0; i < n;) {
+            int l = sw_utf8_decode(p + i, n - i, &cp);
+            if (cp == 0x0D) {             /* a checked pair */
+                i += 2;
+                continue;
+            }
+            if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F))
+                return 0;
+            i += (sw_u32)l;
+        }
+        return 1;
+    }
+    for (i = 0; i < n; i++) {
+        if (p[i] == 0x0D) {
+            i++;
+            continue;
+        }
+        if (sw_sb_byte_class(charset, p[i]) != 0)
+            return 0;
+    }
+    return 1;
+}
+
+void sw_enc_input_text(sw_writer *w, sw_u16 charset, sw_u32 revision, sw_u32 seq,
+                       sw_u32 target_node, sw_u8 flags, const sw_u8 *text, sw_u32 len)
+{
+    if (seq == 0 || target_node == 0 || (flags & ~SW_INPUT_SUBMIT)
+        || !sw_input_text_valid(charset, text, len, 1)) {
+        fail(w, SW_W_RANGE);
+        return;
+    }
+    sw_w_frame_begin(w, SW_OP_INPUT_TEXT);
+    sw_w_u32(w, revision);
+    sw_w_u32(w, seq);
+    sw_w_u32(w, target_node);
+    sw_w_u8(w, flags);
+    sw_w_u8(w, 0);
+    sw_w_u16(w, (sw_u16)len);
+    put(w, text, len);
+    sw_w_frame_end(w);
 }
 
 void sw_enc_resize(sw_writer *w, sw_u16 width, sw_u16 height)

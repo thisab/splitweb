@@ -343,7 +343,7 @@ def text_problems(text: bytes, charset: int, what: str):
 
 def line_break_problems(text: bytes, what: str, allowed: bool):
     """§9.5, §10.10: the only control characters allowed are CR LF pairs, and only where
-    line breaks are allowed. Returns (problems, text with each pair replaced by a space)."""
+    line breaks are allowed. Returns (problems, text with each pair replaced by two spaces)."""
     if not allowed:
         if b"\r" in text or b"\n" in text:
             return [f"{what}: line break without MULTILINE"], text
@@ -353,7 +353,7 @@ def line_break_problems(text: bytes, what: str, allowed: bool):
             return [f"{what}: LF without CR"], text
         if b == 0x0D and (i + 1 == len(text) or text[i + 1] != 0x0A):
             return [f"{what}: CR without LF"], text
-    return [], text.replace(b"\r\n", b" ")
+    return [], text.replace(b"\r\n", b"  ")      # two spaces: byte positions unchanged
 
 
 def entered_text_problems(text: bytes, charset: int, what: str, line_breaks: bool):
@@ -1580,7 +1580,6 @@ class StreamChecker:
 
     def obj_interactive_region(self, f, m, p):
         kind, action, flags, text = m["kind"], m["action"], m["flags"], m["text"]
-        n = len(p)
         experimental = kind >= 0x80
         kname = REGION_KINDS.get(kind, f"kind {kind}")
         if kind not in REGION_KINDS and not experimental:
@@ -1607,7 +1606,7 @@ class StreamChecker:
                 p.append("target_node 0 with INTERACTION")
         elif kind != LINK and (kind in REGION_KINDS or experimental):
             p.append(f"{kname} region without INTERACTION")
-        if kind == TEXT_INPUT and len(p) == n:
+        if kind == TEXT_INPUT and not p:     # a faulty frame is not counted (§11.5)
             d = self.doc
             if d["values"] + len(text) > REGION_VALUES_MAX:
                 p.append(f"TEXT_INPUT values of the document exceed {REGION_VALUES_MAX} bytes")

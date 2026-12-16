@@ -660,7 +660,7 @@ static unsigned long strict_stop(const sbuf *sb, const sw_session_params *sp0, i
  * fatal ERROR; any other first frame is still a violation. */
 static unsigned long hs_stream(unsigned char *b, sw_u16 op, int code, int fatal)
 {
-    static const unsigned char pre[8] = { 'S', 'P', 'W', 'B', 0, 4, 0, 0 };
+    static const unsigned char pre[8] = { 'S', 'P', 'W', 'B', SW_VERSION_MAJOR, SW_VERSION_MINOR, 0, 0 };
     unsigned long n = 8;
     memcpy(b, pre, 8);
     if (op == SW_OP_ERROR) {        /* code, fatal, reserved, subject, bstr16 "x" */
@@ -1435,9 +1435,9 @@ static void test_encoders(void)
     sw_w_frame_end(&w);
     check_vector_bytes("04_", &w);
 
-    /* 05: a 0.2 preamble (the previous version), then an empty HELLO frame */
+    /* 05: a 0.4 preamble (the previous version), then an empty HELLO frame */
     sw_w_init(&w, buf, sizeof(buf), 65536);
-    sw_enc_preamble(&w, 0, 2);
+    sw_enc_preamble(&w, 0, 4);
     sw_w_frame_begin(&w, SW_OP_HELLO);
     sw_w_frame_end(&w);
     check_vector_bytes("05_", &w);
@@ -1474,17 +1474,33 @@ static void test_encoders(void)
     /* 14: requests after the handshake */
     sw_w_init(&w, buf, sizeof(buf), 65536);
     sw_enc_navigate(&w, SW_CS_WINDOWS_1252, (const sw_u8 *)"example.org/caf\xe9", 16);
-    sw_enc_click_at(&w, 3, 0, 7712, 130576L, 0);   /* 120.5, 2040.25 */
+    sw_enc_click_at(&w, 3, 0, 7712, 130576L, 0, 0, 0, 0, 1800L * 64);   /* 120.5, 2040.25 */
     hit.region = 0;
     hit.layer_id = 1;
     hit.x = 30 * 64;
     hit.y = 15 * 64;
-    sw_enc_click(&w, 3, &hit);
+    sw_enc_click(&w, 3, &hit, 0, 0, 1800L * 64);
     sw_enc_resize(&w, 1024, 768);
     sw_enc_back(&w);
     sw_enc_ping(&w, 1);
     sw_enc_pong(&w, 0x99);
     check_vector_bytes("14_", &w);
+
+    /* 85: 0.5 CLICKs with INTERACTION (seq, target, scroll) */
+    sw_w_init(&w, buf, sizeof(buf), 65536);
+    sw_enc_click_at(&w, 3, 0, 7712, 130576L, 0, 1, 102, 0, 1800L * 64);
+    sw_enc_click_at(&w, 3, 1, 30 * 64, 15 * 64, 0, 2, 107, 0, 1800L * 64);
+    sw_enc_click_at(&w, 4, 0, 10 * 64, 10 * 64, 0, 9, 101, 0, 0);
+    check_vector_bytes("85_", &w);
+
+    /* 87: INPUT_TEXT (10.10) */
+    sw_w_init(&w, buf, sizeof(buf), 65536);
+    sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 3, 1, 104, 0, (const sw_u8 *)"caf\xe9", 4);
+    sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 3, 2, 104, SW_INPUT_SUBMIT, (const sw_u8 *)"pentium mmx", 11);
+    sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 3, 3, 105, 0, (const sw_u8 *)"first\r\nsecond", 13);
+    sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 2, 4, 104, 0, (const sw_u8 *)"", 0);
+    sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 3, 5, 104, 0, (const sw_u8 *)"\x80 5", 3);
+    check_vector_bytes("87_", &w);
 
     /* 16: client errors, the fatal flag from the code */
     sw_w_init(&w, buf, sizeof(buf), 65536);
@@ -1580,9 +1596,39 @@ static void test_encoders(void)
     REFUSED_TOP(sw_tlv_viewport(&w, 64, 48), SW_W_STATE, "TLV outside a frame");
     REFUSED(sw_enc_ping(&w, 1), SW_W_STATE, "frame inside a frame");
     REFUSED_TOP(sw_enc_resize(&w, 64, 47), SW_W_RANGE, "RESIZE height below 48");
-    REFUSED_TOP(sw_enc_click_at(&w, 1, 0, 0, 0, 1), SW_W_RANGE, "CLICK reserved button");
-    REFUSED_TOP(sw_enc_click_at(&w, 1, 0, (sw_i32)(-0x7FFFFFFFL - 1), 0x7FFFFFFFL, 0), 0,
+    REFUSED_TOP(sw_enc_click_at(&w, 1, 0, 0, 0, 1, 0, 0, 0, 0), SW_W_RANGE, "CLICK reserved button");
+    REFUSED_TOP(sw_enc_click_at(&w, 1, 0, (sw_i32)(-0x7FFFFFFFL - 1), 0x7FFFFFFFL, 0, 0, 0, 0, 0), 0,
                 "CLICK at the fx limits");
+    REFUSED_TOP(sw_enc_click_at(&w, 1, 0, 0, 0, 0, 0, 0, 0, -1), SW_W_RANGE, "CLICK negative scroll");
+    REFUSED_TOP(sw_enc_click_at(&w, 1, 0, 0, 0, 0, 1, 0, 0, 0), SW_W_RANGE, "CLICK seq without target");
+    REFUSED_TOP(sw_enc_click_at(&w, 1, 0, 0, 0, 0, 0, 5, 0, 0), SW_W_RANGE, "CLICK target without seq");
+    REFUSED_TOP(sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 1, 0, 5, 0, (const sw_u8 *)"a", 1), SW_W_RANGE,
+                "INPUT_TEXT seq 0");
+    REFUSED_TOP(sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 1, 1, 0, 0, (const sw_u8 *)"a", 1), SW_W_RANGE,
+                "INPUT_TEXT target 0");
+    REFUSED_TOP(sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 1, 1, 5, 2, (const sw_u8 *)"a", 1), SW_W_RANGE,
+                "INPUT_TEXT reserved flag");
+    REFUSED_TOP(sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 1, 1, 5, 0, (const sw_u8 *)"a\nb", 3), SW_W_RANGE,
+                "INPUT_TEXT lone LF");
+    REFUSED_TOP(sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 1, 1, 5, 0, (const sw_u8 *)"a\rb", 3), SW_W_RANGE,
+                "INPUT_TEXT lone CR");
+    REFUSED_TOP(sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 1, 1, 5, 0, (const sw_u8 *)"a\x81", 2), SW_W_RANGE,
+                "INPUT_TEXT undefined byte");
+    REFUSED_TOP(sw_enc_input_text(&w, SW_CS_UTF8, 1, 1, 5, 0, (const sw_u8 *)"a\xc2\x85", 3), SW_W_RANGE,
+                "INPUT_TEXT C1 control");
+    REFUSED_TOP(sw_enc_input_text(&w, SW_CS_UTF8, 1, 1, 5, 0, (const sw_u8 *)"\xc3\r\n\xa9", 4), SW_W_RANGE,
+                "INPUT_TEXT CR LF inside a sequence");
+    REFUSED_TOP(sw_enc_input_text(&w, SW_CS_UTF8, 1, 1, 5, 0, (const sw_u8 *)"\xc3\xa9\r\n", 4), 0,
+                "INPUT_TEXT utf-8 and CR LF");
+    CHECK(!sw_input_text_valid(SW_CS_WINDOWS_1252, (const sw_u8 *)"a\r\nb", 4, 0),
+          "INPUT_TEXT: a line break for a single-line field");
+    {
+        static sw_u8 big[SW_INPUT_TEXT_MAX + 1];
+        memset(big, 'a', sizeof(big));
+        CHECK(sw_input_text_valid(SW_CS_WINDOWS_1252, big, SW_INPUT_TEXT_MAX, 0), "INPUT_TEXT 1024 bytes");
+        REFUSED_TOP(sw_enc_input_text(&w, SW_CS_WINDOWS_1252, 1, 1, 5, 0, big, SW_INPUT_TEXT_MAX + 1),
+                    SW_W_RANGE, "INPUT_TEXT 1025 bytes");
+    }
     REFUSED_TOP(sw_enc_client_error(&w, SW_ERR_SERVER_BUSY, 0, 0), SW_W_RANGE,
                 "CLIENT_ERROR with a server's code");
     REFUSED_TOP(sw_enc_client_error(&w, SW_ERR_UNSUPPORTED_MESSAGE, 0x0399, 0), 0,
@@ -2851,6 +2897,64 @@ static void test_masks(void)
     printf("masks: formats, coverage, R, compact storage, records, strict mode\n");
 }
 
+/* Protocol 0.5 interaction (9.5, 10.11): records keep the region's target,
+ * flags and value; strict mode accepts the valid streams and stops on the
+ * first fault of the invalid ones. */
+static void test_interaction(void)
+{
+    sw_session s;
+    sw_allocator a;
+    sw_testalloc ta;
+    mask_run r;
+    const sw_vector *v;
+    const sw_doc *doc;
+    const sw_rec *rec;
+    sw_iter it;
+    int n = 0, ok = 1;
+    sw_u16 feats = (sw_u16)(SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION) | SW_FEATURE_BIT(SW_FEAT_INTERACTION));
+    v = vector_named("83_");
+    sw_testalloc_init(&ta, &a);
+    mask_session(&s, &a, feats, SW_NO_LIMIT, v->bin, v->bin_len, &r);
+    CHECK(!r.fatal, "interaction: vector 83 accepted in strict mode");
+    doc = sw_session_document(&s);
+    for (rec = doc ? sw_doc_first(doc, &it) : 0; rec; rec = sw_doc_next(&it)) {
+        const sw_rec_region *g;
+        if (rec->type != SW_REC_REGION)
+            continue;
+        g = (const sw_rec_region *)sw_rec_body(rec);
+        n++;
+        if (g->target_node != 100UL + (sw_u32)n)
+            ok = 0;
+        if (n == 4 && !(g->kind == SW_RK_TEXT_INPUT && g->action == SW_RA_TEXT_ENTRY && g->flags == 0
+                        && g->text_len == 4 && memcmp(sw_rec_bytes(rec), "caf\xe9", 4) == 0))
+            ok = 0;
+        if (n == 5 && g->flags != (SW_RF_MULTILINE | SW_RF_TRUNCATED | SW_RF_LOSSY))
+            ok = 0;
+        if (n == 6 && (g->flags != SW_RF_PASSWORD || g->text_len != 0))
+            ok = 0;
+        if (n == 3 && g->flags != (SW_RF_CHECKED | SW_RF_RADIO))
+            ok = 0;
+    }
+    CHECK(n == 7 && ok, "interaction: region records keep target_node, flags and value");
+    sw_session_release(&s);
+    CHECK(ta.live == 0, "interaction: no leak");
+    v = vector_named("89_");
+    mask_session(&s, &a, feats, SW_NO_LIMIT, v->bin, v->bin_len, &r);
+    CHECK(!r.fatal, "interaction: vector 89 (every outcome) accepted in strict mode");
+    sw_session_release(&s);
+    v = vector_named("90_");
+    mask_session(&s, &a, feats, SW_NO_LIMIT, v->bin, v->bin_len, &r);
+    CHECK(r.fatal && r.problem == SW_P_RESULT_INSIDE_DOCUMENT, "interaction: a result inside a document stops");
+    sw_session_release(&s);
+    v = vector_named("93_");
+    mask_session(&s, &a, SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION), SW_NO_LIMIT, v->bin, v->bin_len, &r);
+    CHECK(r.fatal && r.problem == SW_P_REGION_FEATURE, "interaction: a BUTTON without the feature stops");
+    sw_session_release(&s);
+    CHECK(ta.live == 0 && ta.errors == 0, "interaction: no leak after the strict runs");
+    if (!quiet)
+        printf("  sizeof(sw_rec_region) %u\n", (unsigned)sizeof(sw_rec_region));
+}
+
 int main(int argc, char **argv)
 {
     int applicable = 0, not_applicable = 0, i;
@@ -2917,6 +3021,8 @@ int main(int argc, char **argv)
     printf("frees of referenced images (10.5): current, last, transitions, strict\n");
     printf("images 0.4: walker spans, refusal record, wide costs\n");
     printf("scroll position: dispositions, violations, strict mode, feature gate\n");
+    test_interaction();
+    printf("interaction 0.5: region records, outcomes, strict stops\n");
     test_lifecycle();
     test_codec(check);
     test_store(check);

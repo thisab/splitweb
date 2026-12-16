@@ -230,6 +230,7 @@ static int sw_is_s2c(sw_u16 op)
     case SW_OP_SEMANTIC_TEXT:
     case SW_OP_DOWNLOAD_OFFER: case SW_OP_DOWNLOAD_DATA: case SW_OP_DOWNLOAD_END:
     case SW_OP_SCROLL_TO: case SW_OP_DRAW_MASK: case SW_OP_IMAGE_PLACEHOLDER:
+    case SW_OP_INTERACTION_RESULT:
         return 1;
     default:
         return 0;
@@ -238,7 +239,7 @@ static int sw_is_s2c(sw_u16 op)
 
 static int sw_is_c2s(sw_u16 op)
 {
-    return op >= SW_OP_HELLO && op <= SW_OP_DOWNLOAD_CANCEL;
+    return op >= SW_OP_HELLO && op <= SW_OP_INPUT_TEXT;
 }
 
 /* The feature a message belongs to (7.1), or 0. */
@@ -248,6 +249,8 @@ static sw_u16 sw_feature_of(sw_u16 op)
         return SW_FEAT_SCROLL_POSITION;
     if (op == SW_OP_DRAW_MASK)
         return SW_FEAT_MASKS;
+    if (op == SW_OP_INTERACTION_RESULT || op == SW_OP_INPUT_TEXT)
+        return SW_FEAT_INTERACTION;
     if ((op >= SW_OP_DOWNLOAD_ACCEPT && op <= SW_OP_DOWNLOAD_CANCEL)
         || (op >= SW_OP_DOWNLOAD_OFFER && op <= SW_OP_DOWNLOAD_END))
         return SW_FEAT_DOWNLOADS;
@@ -436,7 +439,15 @@ static int sw_decode_payload(sw_decoder *d, const sw_u8 *p, sw_u32 len, sw_probl
         g->action = sw_rd_u8(&r);
         g->flags = sw_rd_u16(&r);
         g->target_node = sw_rd_u32(&r);
-        sw_rd_bstr16(&r, &g->href);
+        sw_rd_bstr16(&r, &g->text);
+        break;
+    }
+    case SW_OP_INTERACTION_RESULT: {
+        sw_msg_result *g = &m->u.result;
+        g->seq = sw_rd_u32(&r);
+        g->outcome = sw_rd_u8(&r);
+        g->flags = sw_rd_u8(&r);
+        g->revision = sw_rd_u32(&r);
         break;
     }
     case SW_OP_LAYER: {
@@ -532,7 +543,9 @@ static int sw_decode_payload(sw_decoder *d, const sw_u8 *p, sw_u32 len, sw_probl
 
 /* ---------------------------------------------------------------- checks */
 
-static void sw_check_string(sw_decoder *d, sw_u32 field, const sw_str *s)
+/* 3.1 for the session charset. With crlf, a CR LF pair is allowed (9.5,
+ * 10.10): the caller has checked that every CR and LF is in such a pair. */
+static void sw_check_string_crlf(sw_decoder *d, sw_u32 field, const sw_str *s, int crlf)
 {
     sw_u32 i, count, bad, cp;
     if (!sw_charset_defined(d->charset))
@@ -544,6 +557,10 @@ static void sw_check_string(sw_decoder *d, sw_u32 field, const sw_str *s)
         }
         for (i = 0; i < s->n;) {
             int l = sw_utf8_decode(s->p + i, s->n - i, &cp);
+            if (crlf && cp == 0x0D && i + 1 < s->n && s->p[i + 1] == 0x0A) {
+                i += 2;
+                continue;
+            }
             if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) {
                 FRAME_P2(d, SW_P_STR_FORBIDDEN_CHAR, field, cp);
                 return;
@@ -553,7 +570,12 @@ static void sw_check_string(sw_decoder *d, sw_u32 field, const sw_str *s)
         return;
     }
     for (i = 0; i < s->n; i++) {
-        int k = sw_sb_byte_class(d->charset, s->p[i]);
+        int k;
+        if (crlf && s->p[i] == 0x0D && i + 1 < s->n && s->p[i + 1] == 0x0A) {
+            i++;
+            continue;
+        }
+        k = sw_sb_byte_class(d->charset, s->p[i]);
         if (k == 1) {
             sw_report(d, SW_SCOPE_FRAME, SW_P_STR_UNDEFINED_BYTE, field, s->p[i], d->charset, 0);
             return;
@@ -563,6 +585,35 @@ static void sw_check_string(sw_decoder *d, sw_u32 field, const sw_str *s)
             return;
         }
     }
+}
+
+static void sw_check_string(sw_decoder *d, sw_u32 field, const sw_str *s)
+{
+    sw_check_string_crlf(d, field, s, 0);
+}
+
+/* 9.5 TEXT_INPUT values: line breaks only as CR LF, and only where allowed;
+ * then 3.1 with the pairs excepted. */
+static void sw_check_entered(sw_decoder *d, sw_u32 field, const sw_str *s, int line_breaks)
+{
+    sw_u32 i;
+    for (i = 0; i < s->n; i++) {
+        if (s->p[i] != 0x0D && s->p[i] != 0x0A)
+            continue;
+        if (!line_breaks) {
+            FRAME_P2(d, SW_P_LINE_BREAK, field, SW_LB_NOT_MULTILINE);
+            return;
+        }
+        if (s->p[i] == 0x0A && (i == 0 || s->p[i - 1] != 0x0D)) {
+            FRAME_P2(d, SW_P_LINE_BREAK, field, SW_LB_LF_WITHOUT_CR);
+            return;
+        }
+        if (s->p[i] == 0x0D && (i + 1 == s->n || s->p[i + 1] != 0x0A)) {
+            FRAME_P2(d, SW_P_LINE_BREAK, field, SW_LB_CR_WITHOUT_LF);
+            return;
+        }
+    }
+    sw_check_string_crlf(d, field, s, 1);
 }
 
 static void sw_check_hello_ack(sw_decoder *d)
@@ -645,6 +696,11 @@ static void sw_check_hello_ack(sw_decoder *d)
             FRAME_P2(d, SW_P_FEATURE_REQUIRES, SW_FEAT_MASKS_2BPP, SW_FEAT_MASKS);
             features = (sw_u16)(features & ~SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP));
         }
+        if ((listed & SW_FEATURE_BIT(SW_FEAT_INTERACTION))
+            && !(listed & SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION))) {
+            FRAME_P2(d, SW_P_FEATURE_REQUIRES, SW_FEAT_INTERACTION, SW_FEAT_SCROLL_POSITION);
+            features = (sw_u16)(features & ~SW_FEATURE_BIT(SW_FEAT_INTERACTION));
+        }
     }
     d->charset = a->charset;
     if (!unoffered)           /* never activate a format the client did not offer */
@@ -683,8 +739,13 @@ static void sw_check_begin(sw_decoder *d)
         FRAME_P(d, SW_P_BEGIN_INSIDE_DOCUMENT);
     if (d->have_revision && b->revision <= d->last_revision)
         FRAME_P2(d, SW_P_REVISION_NOT_INCREASING, b->revision, d->last_revision);
-    if (b->flags & ~3U)
+    if (b->flags & ~7U)
         FRAME_P(d, SW_P_DOC_FLAGS);
+    if ((b->flags & SW_DOC_SAME_PAGE) && !(d->features & SW_FEATURE_BIT(SW_FEAT_INTERACTION)))
+        FRAME_P(d, SW_P_SAME_PAGE_FEATURE);
+    else if ((b->flags & SW_DOC_SAME_PAGE) && !d->docs_begun)
+        FRAME_P(d, SW_P_SAME_PAGE_FIRST);
+    d->docs_begun = 1;
     if (b->width < 0 || b->height < 0)
         FRAME_P(d, SW_P_DOC_NEGATIVE_SIZE);
     if (d->prm.viewport_width && b->width > (sw_i32)d->prm.viewport_width * 64)
@@ -713,6 +774,8 @@ static void sw_check_begin(sw_decoder *d)
     d->doc_have_order = 0;
     d->doc_order = 0;
     d->doc_initials = 0;
+    d->doc_same_page = (sw_u8)((b->flags & SW_DOC_SAME_PAGE) != 0);
+    d->doc_values = 0;
 }
 
 static void sw_check_end(sw_decoder *d)
@@ -739,6 +802,9 @@ static void sw_check_end(sw_decoder *d)
     d->in_doc = 0;
     d->have_completed = 1;
     d->completed_revision = d->doc_revision;
+    d->completed_same_page = d->doc_same_page;
+    if (d->docs_since_result < 255)
+        d->docs_since_result++;
 }
 
 /* 9.4.2 step 1, in the reference's order. Every failure is a violation and
@@ -806,6 +872,8 @@ static void sw_check_negative(sw_decoder *d, const sw_rect *r, sw_u32 field)
     if (r->w < 0 || r->h < 0)
         FRAME_P1(d, SW_P_NEGATIVE_RECT, field);
 }
+
+static void sw_check_region(sw_decoder *d);
 
 static void sw_check_object(sw_decoder *d)
 {
@@ -889,21 +957,9 @@ static void sw_check_object(sw_decoder *d)
             FRAME_P(d, SW_P_PLACEHOLDER_EMPTY);
         break;
     }
-    case SW_OP_INTERACTIVE_REGION: {
-        const sw_msg_region *g = &m->u.region;
-        sw_check_negative(d, &g->bounds, SW_FIELD_BOUNDS);
-        if (g->kind < 1 || g->kind > 5)
-            FRAME_P1(d, SW_P_REGION_KIND, g->kind);
-        if (g->action != 1)
-            FRAME_P1(d, SW_P_REGION_ACTION, g->action);
-        if (g->flags)
-            FRAME_P(d, SW_P_REGION_FLAGS);
-        if (g->kind != 1 && g->href.n)
-            FRAME_P(d, SW_P_REGION_HREF_KIND);
-        if (g->href.n > 1024)
-            FRAME_P(d, SW_P_REGION_HREF_LONG);
+    case SW_OP_INTERACTIVE_REGION:
+        sw_check_region(d);
         break;
-    }
     case SW_OP_LAYER: {
         const sw_msg_layer *l = &m->u.layer;
         sw_check_negative(d, &l->bounds, SW_FIELD_BOUNDS);
@@ -930,6 +986,100 @@ static void sw_check_object(sw_decoder *d)
     }
 }
 
+/* 9.5, in the reference checker's order. */
+static void sw_check_region(sw_decoder *d)
+{
+    const sw_msg_region *g = &d->msg.u.region;
+    sw_u32 i;
+    int defined = g->kind >= SW_RK_LINK && g->kind <= SW_RK_SELECT;
+    int experimental = g->kind >= 0x80;
+    sw_check_negative(d, &g->bounds, SW_FIELD_BOUNDS);
+    if (!defined && !experimental)
+        FRAME_P1(d, SW_P_REGION_KIND, g->kind);
+    if (g->action != SW_RA_REMOTE_CLICK && g->action != SW_RA_TEXT_ENTRY)
+        FRAME_P1(d, SW_P_REGION_ACTION, g->action);
+    else if (defined && g->action != (g->kind == SW_RK_TEXT_INPUT ? SW_RA_TEXT_ENTRY : SW_RA_REMOTE_CLICK))
+        FRAME_P2(d, SW_P_REGION_ACTION_KIND, g->action, g->kind);
+    if (defined) {
+        sw_u16 allowed = g->kind == SW_RK_TEXT_INPUT ? 0x0F : g->kind == SW_RK_CHECKBOX ? 0x03
+                       : g->kind == SW_RK_BUTTON ? 0x01 : 0x00;
+        if (g->flags & ~allowed)
+            FRAME_P1(d, SW_P_REGION_FLAGS, g->kind);
+    }
+    if (g->text.n > SW_REGION_TEXT_MAX) {
+        FRAME_P(d, SW_P_REGION_TEXT_LONG);
+    } else if (g->kind == SW_RK_TEXT_INPUT) {
+        if ((g->flags & SW_RF_PASSWORD) && g->text.n)
+            FRAME_P(d, SW_P_REGION_PASSWORD_VALUE);
+        else
+            sw_check_entered(d, SW_FIELD_VALUE, &g->text, (g->flags & SW_RF_MULTILINE) != 0);
+    } else if ((g->kind == SW_RK_BUTTON || g->kind == SW_RK_CHECKBOX || g->kind == SW_RK_SELECT)
+               && g->text.n) {
+        FRAME_P1(d, SW_P_REGION_TEXT_KIND, g->kind);
+    } else {
+        for (i = 0; i < g->text.n; i++)
+            if (g->text.p[i] < 0x20 || g->text.p[i] > 0x7F) {
+                FRAME_P(d, SW_P_REGION_TEXT_ASCII);
+                break;
+            }
+    }
+    if (d->features & SW_FEATURE_BIT(SW_FEAT_INTERACTION)) {
+        if (g->target_node == 0)
+            FRAME_P(d, SW_P_REGION_TARGET_ZERO);
+    } else if (g->kind != SW_RK_LINK && (defined || experimental)) {
+        FRAME_P1(d, SW_P_REGION_FEATURE, g->kind);
+    }
+    if (g->kind == SW_RK_TEXT_INPUT && !d->frame_violation) {
+        if (d->doc_values + g->text.n > SW_REGION_VALUES_MAX)
+            FRAME_P(d, SW_P_REGION_VALUES_TOTAL);
+        else
+            d->doc_values += g->text.n;
+    }
+}
+
+/* INTERACTION_RESULT (10.11): what one direction shows. */
+static void sw_check_seq(sw_decoder *d, sw_u32 seq)
+{
+    if (seq == 0)
+        FRAME_P(d, SW_P_SEQ_ZERO);
+    else if (d->have_seq && seq <= d->last_seq)
+        FRAME_P2(d, SW_P_SEQ_NOT_INCREASING, seq, d->last_seq);
+}
+
+static void sw_check_result(sw_decoder *d)
+{
+    const sw_msg_result *g = &d->msg.u.result;
+    sw_u32 latest = d->have_completed ? d->completed_revision : 0;
+    if (!(d->features & SW_FEATURE_BIT(SW_FEAT_INTERACTION)))
+        return;                  /* the message itself is the violation (7.1) */
+    if (d->in_doc)
+        FRAME_P(d, SW_P_RESULT_INSIDE_DOCUMENT);
+    if (g->outcome > SW_OUT_FAILED)
+        FRAME_P1(d, SW_P_RESULT_OUTCOME, g->outcome);
+    if (g->flags & ~SW_RESULT_NOT_SUBMITTED)
+        FRAME_P(d, SW_P_RESULT_FLAGS);
+    else if (g->flags && (g->outcome == SW_OUT_STALE || g->outcome == SW_OUT_REFUSED
+                          || g->outcome == SW_OUT_SUPERSEDED))
+        FRAME_P1(d, SW_P_RESULT_NOT_SUBMITTED, g->outcome);
+    sw_check_seq(d, g->seq);
+    if (g->revision != latest)
+        FRAME_P2(d, SW_P_RESULT_REVISION, g->revision, latest);
+    if (g->outcome == SW_OUT_REFRESHED) {
+        if (!d->docs_since_result)
+            FRAME_P(d, SW_P_RESULT_REFRESH_NO_DOC);
+        else if (!d->completed_same_page)
+            FRAME_P(d, SW_P_RESULT_REFRESH_NOT_SAME);
+    }
+    if (g->outcome == SW_OUT_NAVIGATED && !d->docs_since_result && !d->fragment_since_result)
+        FRAME_P(d, SW_P_RESULT_NAVIGATED);
+    if (!d->frame_violation) {
+        d->have_seq = 1;
+        d->last_seq = g->seq;
+        d->docs_since_result = 0;
+        d->fragment_since_result = 0;
+    }
+}
+
 /* The session rules for a decoded message, in the reference checker's order. */
 static void sw_check_offer(sw_decoder *d);
 static void sw_check_data(sw_decoder *d);
@@ -942,7 +1092,7 @@ static void sw_check_scroll(sw_decoder *d)
     sw_msg_scroll_to *t = &d->msg.u.scroll_to;
     if (t->x < 0 || t->y < 0)
         FRAME_P(d, SW_P_SCROLL_NEGATIVE);
-    if (t->reason > SW_SCROLL_FRAGMENT)
+    if (t->reason > SW_SCROLL_RESTORE)
         FRAME_P1(d, SW_P_SCROLL_REASON, t->reason);
     if (t->flags & ~SW_SCROLL_URL_ONLY)
         FRAME_P(d, SW_P_SCROLL_FLAGS);
@@ -964,15 +1114,40 @@ static void sw_check_scroll(sw_decoder *d)
             FRAME_P(d, SW_P_SCROLL_INITIAL_URL);
     } else if (t->reason == SW_SCROLL_FRAGMENT && d->in_doc) {
         FRAME_P(d, SW_P_SCROLL_FRAGMENT_INSIDE);
+    } else if (t->reason == SW_SCROLL_RESTORE) {
+        if (!(d->features & SW_FEATURE_BIT(SW_FEAT_INTERACTION))) {
+            FRAME_P(d, SW_P_RESTORE_FEATURE);
+        } else {
+            if (!d->in_doc) {
+                FRAME_P(d, SW_P_RESTORE_OUTSIDE);
+            } else {
+                if (t->revision != d->doc_revision)
+                    FRAME_P2(d, SW_P_RESTORE_REVISION, t->revision, d->doc_revision);
+                if (!d->doc_same_page)
+                    FRAME_P(d, SW_P_RESTORE_NOT_SAME_PAGE);
+                if (d->doc_initials < 255)
+                    d->doc_initials++;
+                if (d->doc_initials > 1)
+                    FRAME_P(d, SW_P_SCROLL_INITIAL_TWICE);
+            }
+            if (t->x || t->y)
+                FRAME_P(d, SW_P_RESTORE_POSITION);
+            if (t->flags || t->url.n)
+                FRAME_P(d, SW_P_RESTORE_URL);
+        }
     }
     if (d->frame_violation)
         t->disposition = SW_SCROLL_INVALID;
     else if (t->reason == SW_SCROLL_INITIAL)
         t->disposition = SW_SCROLL_AT_END;
+    else if (t->reason == SW_SCROLL_RESTORE)
+        t->disposition = SW_SCROLL_KEEP;
     else if (!d->have_completed || t->revision != d->completed_revision)
         t->disposition = SW_SCROLL_IGNORED;
     else
         t->disposition = SW_SCROLL_NOW;
+    if (t->disposition == SW_SCROLL_NOW)
+        d->fragment_since_result = 1;
 }
 
 static void sw_check(sw_decoder *d)
@@ -1001,6 +1176,7 @@ static void sw_check(sw_decoder *d)
     case SW_OP_DOWNLOAD_DATA: sw_check_data(d); break;
     case SW_OP_DOWNLOAD_END: sw_check_dl_end(d); break;
     case SW_OP_SCROLL_TO: sw_check_scroll(d); break;
+    case SW_OP_INTERACTION_RESULT: sw_check_result(d); break;
     case SW_OP_HELLO_ACK: sw_check_hello_ack(d); break;
     case SW_OP_ERROR: sw_check_error(d); break;
     case SW_OP_BEGIN_DOCUMENT: sw_check_begin(d); break;

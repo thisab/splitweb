@@ -387,9 +387,17 @@ int view_hit(int c, int r, sw_hit *hit)
 static void href_text(const sw_hit *hit, char *out, int cap)
 {
     const sw_rec_region *g = (const sw_rec_region *)sw_rec_body(hit->region);
-    int n = g->href_len < cap - 1 ? g->href_len : cap - 1;
+    int n = g->text_len < cap - 1 ? (int)g->text_len : cap - 1;
     memcpy(out, sw_rec_bytes(hit->region), (size_t)n);
     out[n] = 0;
+}
+
+/* a view scroll offset (pixels, >= 0) in fx for CLICK (10.3) */
+static sw_i32 scroll_fx(sw_i32 v)
+{
+    if (v <= 0)
+        return 0;
+    return v > 0x1FFFFFFL ? 0x7FFFFFC0L : v * 64;
 }
 
 void view_click(int c, int r)
@@ -409,13 +417,13 @@ void view_click(int c, int r)
         log_line("click %d,%d: layer %lu, point %ld,%ld fx, href \"%s\"", c, r,
                  (unsigned long)hit.layer_id, (long)hit.x, (long)hit.y, href);
         if (G.net_state == NET_READY) {
-            net_click(&hit, d->revision);
+            net_click(&hit, d->revision, scroll_fx(G.sx), scroll_fx(G.sy));
             sww_status("Following %s ...", href[0] ? href : "the link");
         }
         return;
     }
     sw_w_init(&w, b, sizeof(b), 65536UL);
-    sw_enc_click(&w, d->revision, &hit);
+    sw_enc_click(&w, d->revision, &hit, 0, scroll_fx(G.sx), scroll_fx(G.sy));
     log_line("click %d,%d: layer %lu, point %ld,%ld fx, href \"%s\"; CLICK %lu bytes (not sent, local fixture)",
              c, r, (unsigned long)hit.layer_id, (long)hit.x, (long)hit.y, href,
              (unsigned long)w.len);

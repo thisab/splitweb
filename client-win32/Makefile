@@ -136,7 +136,7 @@ check: all hosttest rxcheck
 	$(PYTHON) tests/test_isa486.py
 	$(PYTHON) tests/check_exe.py $(B)/SPLITWEB.EXE --map $(B)/splitweb.map --jpeg $(JPEG)
 
-# The 0.4 library and the vendored codec subsets for the host tests that run
+# The library and the vendored codec subsets for the host tests that run
 # sessions (the vendored files with their own warnings, as in libsplitweb).
 HOSTLIB = $(addprefix $(LIBDIR)/src/,$(addsuffix .c,$(LIBSRC)))
 HOSTDEF = -DNO_GZIP -DZ_SOLO -Dz_off_t=long -I$(TP)/zlib $(JPEG_INC) $(JPEG_DEF)

@@ -216,6 +216,26 @@ static void ds_bits(ds *s, unsigned long v, const char *const *names, int n)
     ds_puts(s, "]");
 }
 
+/* ds_bits, with the set bits that have no name shown as bitN (the reference's
+ * fmt_bits_all). */
+static void ds_bits_all(ds *s, unsigned long v, const char *const *names, int n)
+{
+    int i, first = 1;
+    ds_puts(s, "[");
+    for (i = 0; i < 32; i++) {
+        if ((v >> i) & 1) {
+            if (!first)
+                ds_puts(s, ", ");
+            if (i < n)
+                ds_puts(s, names[i]);
+            else
+                ds_fmt(s, "bit%d", i);
+            first = 0;
+        }
+    }
+    ds_puts(s, "]");
+}
+
 /* ------------------------------------------------------------------ names */
 
 static const char *op_name(unsigned op)
@@ -253,6 +273,8 @@ static const char *op_name(unsigned op)
     case 0x0206: return "DOWNLOAD_DATA";
     case 0x0207: return "DOWNLOAD_END";
     case 0x0208: return "SCROLL_TO";
+    case 0x010D: return "INPUT_TEXT";
+    case 0x0209: return "INTERACTION_RESULT";
     case 0x0306: return "DRAW_MASK";
     case 0x0307: return "IMAGE_PLACEHOLDER";
     default: return 0;
@@ -291,7 +313,8 @@ static const char *const FORMAT_NAMES[] = {
 };
 static const char *const FEATURE_NAMES[] = {
     0, "SEMANTIC_TEXT", "STICKY_LAYERS", "IMAGE_STRETCH", "IMPLICIT_ADVANCES", "DEGRADED_TEXT",
-    0, "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP", "IMAGE_DEFLATE", "IMAGE_JPEG"
+    0, "DOWNLOADS", "SCROLL_POSITION", "MASKS", "MASKS_2BPP", "IMAGE_DEFLATE", "IMAGE_JPEG",
+    "INTERACTION"
 };
 static const char *const PH_REASONS[][2] = {
     { 0, 0 }, { "TOO_LARGE", "Image too large" }, { "CACHE_FULL", "Image cache full" },
@@ -317,7 +340,14 @@ static const char *const ERROR_NAMES[] = {
 static const char *const TLV_NAMES[] = {
     0, "VIEWPORT", "PIXEL_FORMATS", "PALETTE", "CHARSETS", "LIMITS", "FONT", "PEER_INFO", "FEATURES"
 };
-static const char *const DOC_FLAGS[] = { "WIDTH_CLAMPED", "TRUNCATED" };
+static const char *const DOC_FLAGS[] = { "WIDTH_CLAMPED", "TRUNCATED", "SAME_PAGE" };
+static const char *const RF_BUTTON[] = { "SUBMIT" };
+static const char *const RF_TEXT_INPUT[] = { "MULTILINE", "PASSWORD", "TRUNCATED", "LOSSY" };
+static const char *const RF_CHECKBOX[] = { "CHECKED", "RADIO" };
+static const char *const NOT_SUBMITTED[] = { "NOT_SUBMITTED" };
+static const char *const OUTCOMES[] = {
+    "NO_CHANGE", "REFRESHED", "NAVIGATED", "STALE", "REFUSED", "SUPERSEDED", "FAILED"
+};
 static const char *const TEXT_FLAGS[] = { "IMPLICIT", "WIDE" };
 static const char *const DECORATION[] = { "underline", "strikeout" };
 static const char *const FONT_STYLE[] = { "bold", "italic" };
@@ -449,6 +479,7 @@ static const char *field_name(unsigned long f)
     case SW_FIELD_BOUNDS: return "bounds";
     case SW_FIELD_DEST: return "dest";
     case SW_FIELD_FILENAME: return "filename";
+    case SW_FIELD_VALUE: return "value";
     default: return "?";
     }
 }
@@ -780,15 +811,65 @@ static void ds_problem(ds *s, const sw_problem *p)
         ds_puts(s, "IMPLICIT used without the IMPLICIT_ADVANCES feature");
         break;
     case SW_P_REGION_KIND:
-        ds_fmt(s, "region kind %lu is %s", (unsigned long)v[0],
-               v[0] ? "not defined" : "invalid");
+        ds_fmt(s, "region kind %lu is %s", (unsigned long)v[0], v[0] ? "reserved" : "invalid");
         break;
     case SW_P_REGION_ACTION:
         ds_fmt(s, "region action %lu is %s", (unsigned long)v[0], v[0] ? "reserved" : "invalid");
         break;
-    case SW_P_REGION_FLAGS: ds_puts(s, "region flags must be 0"); break;
-    case SW_P_REGION_HREF_KIND: ds_puts(s, "href is only for LINK regions"); break;
-    case SW_P_REGION_HREF_LONG: ds_puts(s, "href longer than 1024 bytes"); break;
+    case SW_P_REGION_ACTION_KIND:
+        ds_fmt(s, "action %s does not match kind %s", v[0] == 1 ? "REMOTE_CLICK" : "TEXT_ENTRY",
+               REGION_KINDS[v[1]]);
+        break;
+    case SW_P_REGION_FLAGS: ds_fmt(s, "undefined %s region flags set", REGION_KINDS[v[0]]); break;
+    case SW_P_REGION_TEXT_KIND: ds_fmt(s, "text must be empty for %s", REGION_KINDS[v[0]]); break;
+    case SW_P_REGION_TEXT_LONG: ds_puts(s, "text longer than 1024 bytes"); break;
+    case SW_P_REGION_PASSWORD_VALUE: ds_puts(s, "PASSWORD region with a value"); break;
+    case SW_P_REGION_TEXT_ASCII: ds_puts(s, "text is not printable ascii"); break;
+    case SW_P_REGION_TARGET_ZERO: ds_puts(s, "target_node 0 with INTERACTION"); break;
+    case SW_P_REGION_FEATURE:
+        if (v[0] >= 1 && v[0] <= 5)
+            ds_fmt(s, "%s region without INTERACTION", REGION_KINDS[v[0]]);
+        else
+            ds_fmt(s, "kind %lu region without INTERACTION", (unsigned long)v[0]);
+        break;
+    case SW_P_REGION_VALUES_TOTAL:
+        ds_puts(s, "TEXT_INPUT values of the document exceed 16384 bytes");
+        break;
+    case SW_P_LINE_BREAK:
+        ds_fmt(s, "%s: %s", field_name(v[0]), v[1] == SW_LB_NOT_MULTILINE ? "line break without MULTILINE"
+               : v[1] == SW_LB_LF_WITHOUT_CR ? "LF without CR" : "CR without LF");
+        break;
+    case SW_P_SAME_PAGE_FEATURE: ds_puts(s, "SAME_PAGE without INTERACTION"); break;
+    case SW_P_SAME_PAGE_FIRST: ds_puts(s, "SAME_PAGE on the first document of the session"); break;
+    case SW_P_RESTORE_FEATURE: ds_puts(s, "RESTORE without INTERACTION"); break;
+    case SW_P_RESTORE_OUTSIDE: ds_puts(s, "RESTORE outside a document"); break;
+    case SW_P_RESTORE_REVISION:
+        ds_fmt(s, "RESTORE for revision %lu inside document %lu", (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_RESTORE_NOT_SAME_PAGE: ds_puts(s, "RESTORE in a document without SAME_PAGE"); break;
+    case SW_P_RESTORE_POSITION: ds_puts(s, "RESTORE with a non-zero position"); break;
+    case SW_P_RESTORE_URL: ds_puts(s, "RESTORE with flags or a url"); break;
+    case SW_P_RESULT_INSIDE_DOCUMENT: ds_puts(s, "INTERACTION_RESULT inside a document"); break;
+    case SW_P_RESULT_OUTCOME: ds_fmt(s, "outcome %lu is reserved", (unsigned long)v[0]); break;
+    case SW_P_RESULT_FLAGS: ds_puts(s, "undefined INTERACTION_RESULT flags set"); break;
+    case SW_P_RESULT_NOT_SUBMITTED:
+        ds_fmt(s, "NOT_SUBMITTED with %s, which was not dispatched", OUTCOMES[v[0]]);
+        break;
+    case SW_P_SEQ_ZERO: ds_puts(s, "seq 0 is invalid"); break;
+    case SW_P_SEQ_NOT_INCREASING:
+        ds_fmt(s, "seq %lu is not greater than the previous %lu", (unsigned long)v[0], (unsigned long)v[1]);
+        break;
+    case SW_P_RESULT_REVISION:
+        ds_fmt(s, "revision %lu is not the latest completed document (%lu)", (unsigned long)v[0],
+               (unsigned long)v[1]);
+        break;
+    case SW_P_RESULT_REFRESH_NO_DOC:
+        ds_puts(s, "REFRESHED without a document since the previous result");
+        break;
+    case SW_P_RESULT_REFRESH_NOT_SAME: ds_puts(s, "REFRESHED after a document without SAME_PAGE"); break;
+    case SW_P_RESULT_NAVIGATED:
+        ds_puts(s, "NAVIGATED without a document or a FRAGMENT since the previous result");
+        break;
     case SW_P_LAYER_PARENT: ds_puts(s, "LAYER must have parent_id 0"); break;
     case SW_P_LAYER_MODE: ds_fmt(s, "unknown layer mode %lu", (unsigned long)v[0]); break;
     case SW_P_LAYER_FIXED_VALUES:
@@ -893,7 +974,7 @@ static void ds_problem(ds *s, const sw_problem *p)
     case SW_P_SCROLL_INITIAL_REVISION:
         ds_fmt(s, "INITIAL for revision %lu inside document %lu", (unsigned long)v[0], (unsigned long)v[1]);
         break;
-    case SW_P_SCROLL_INITIAL_TWICE: ds_puts(s, "second INITIAL in one document"); break;
+    case SW_P_SCROLL_INITIAL_TWICE: ds_puts(s, "second SCROLL_TO in one document"); break;
     case SW_P_SCROLL_INITIAL_URL: ds_puts(s, "INITIAL with URL_ONLY or a url"); break;
     case SW_P_SCROLL_FRAGMENT_INSIDE: ds_puts(s, "FRAGMENT inside a document"); break;
     /* session (2.5b) */
@@ -1371,7 +1452,7 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
         ds_puts(s, "  background: ");
         ds_color(s, &b->background);
         ds_puts(s, "\n  flags: ");
-        ds_bits(s, b->flags, DOC_FLAGS, 2);
+        ds_bits_all(s, b->flags, DOC_FLAGS, 3);
         ds_fmt(s, "\n  cost: %lu\n", (unsigned long)b->cost);
         ds_line_str(s, "url", &b->url, 0);
         ds_line_str(s, "title", &b->title, cs);
@@ -1466,13 +1547,23 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
         ds_puts(s, "\n  action: ");
         if (g->action == 1)
             ds_puts(s, "REMOTE_CLICK");
+        else if (g->action == 2)
+            ds_puts(s, "TEXT_ENTRY");
         else if (g->action)
             ds_fmt(s, "RESERVED(%u)", (unsigned)g->action);
         else
             ds_puts(s, "INVALID(0)");
-        ds_fmt(s, "\n  flags: %u\n  target_node: %lu\n", (unsigned)g->flags,
-               (unsigned long)g->target_node);
-        ds_line_str(s, "href", &g->href, 0);
+        ds_puts(s, "\n  flags: ");
+        if (g->kind == SW_RK_BUTTON)
+            ds_bits_all(s, g->flags, RF_BUTTON, 1);
+        else if (g->kind == SW_RK_TEXT_INPUT)
+            ds_bits_all(s, g->flags, RF_TEXT_INPUT, 4);
+        else if (g->kind == SW_RK_CHECKBOX)
+            ds_bits_all(s, g->flags, RF_CHECKBOX, 2);
+        else
+            ds_bits_all(s, g->flags, 0, 0);
+        ds_fmt(s, "\n  target_node: %lu\n", (unsigned long)g->target_node);
+        ds_line_str(s, "text", &g->text, g->kind == SW_RK_TEXT_INPUT ? cs : 0);
         break;
     }
     case SW_OP_LAYER: {
@@ -1572,6 +1663,18 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
         ds_puts(s, "\n");
         break;
     }
+    case SW_OP_INTERACTION_RESULT: {
+        const sw_msg_result *g = &m->u.result;
+        ds_fmt(s, "  seq: %lu\n  outcome: ", (unsigned long)g->seq);
+        if (g->outcome <= SW_OUT_FAILED)
+            ds_puts(s, OUTCOMES[g->outcome]);
+        else
+            ds_fmt(s, "RESERVED(%u)", (unsigned)g->outcome);
+        ds_puts(s, "\n  flags: ");
+        ds_bits_all(s, g->flags, NOT_SUBMITTED, 1);
+        ds_fmt(s, "\n  revision: %lu\n", (unsigned long)g->revision);
+        break;
+    }
     case SW_OP_SCROLL_TO: {
         const sw_msg_scroll_to *t = &m->u.scroll_to;
         ds_fmt(s, "  revision: %lu\n", (unsigned long)t->revision);
@@ -1581,6 +1684,8 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
             ds_puts(s, "  reason: INITIAL\n");
         else if (t->reason == SW_SCROLL_FRAGMENT)
             ds_puts(s, "  reason: FRAGMENT\n");
+        else if (t->reason == SW_SCROLL_RESTORE)
+            ds_puts(s, "  reason: RESTORE\n");
         else
             ds_fmt(s, "  reason: RESERVED(%u)\n", (unsigned)t->reason);
         ds_puts(s, "  flags: ");
@@ -1597,6 +1702,10 @@ static void ds_message(ds *s, const sw_message *m, unsigned charset, const sw_u8
             break;
         case SW_SCROLL_IGNORED:
             ds_fmt(s, "  scroll: ignored (revision %lu is not the last completed document)\n",
+                   (unsigned long)t->revision);
+            break;
+        case SW_SCROLL_KEEP:
+            ds_fmt(s, "  scroll: revision %lu keeps the position at END_DOCUMENT\n",
                    (unsigned long)t->revision);
             break;
         default:
@@ -1705,7 +1814,7 @@ static int rank(unsigned code)
     case SW_P_RECT_FLAGS: case SW_P_BORDER_STYLE: case SW_P_TEXT_FLAGS:
     case SW_P_TEXT_EMPTY: case SW_P_TEXT_COUNT_BYTES: case SW_P_TEXT_COUNT_CHARS:
     case SW_P_REGION_KIND: case SW_P_REGION_ACTION: case SW_P_REGION_FLAGS:
-    case SW_P_REGION_HREF_KIND: case SW_P_REGION_HREF_LONG: case SW_P_LAYER_PARENT:
+    case SW_P_REGION_ACTION_KIND: case SW_P_LAYER_PARENT:
     case SW_P_LAYER_MODE: case SW_P_LAYER_FIXED_VALUES: case SW_P_LAYER_STICKY_FEATURE:
     case SW_P_SEMANTIC_FEATURE: case SW_P_SEMANTIC_FLAGS: case SW_P_MASK_DEST_RANGE:
     case SW_P_PLACEHOLDER_REASON: case SW_P_PLACEHOLDER_EMPTY:
@@ -1714,12 +1823,23 @@ static int rank(unsigned code)
         return 6;
     case SW_P_STR_INVALID_UTF8: case SW_P_STR_FORBIDDEN_CHAR:
     case SW_P_STR_UNDEFINED_BYTE: case SW_P_STR_FORBIDDEN_BYTE:
+    case SW_P_REGION_TEXT_KIND: case SW_P_REGION_TEXT_LONG: case SW_P_REGION_PASSWORD_VALUE:
+    case SW_P_REGION_TEXT_ASCII: case SW_P_LINE_BREAK:
         return 7;
     case SW_P_URL_NOT_ASCII: case SW_P_TEXT_IMPLICIT_FEATURE:
     case SW_P_SCROLL_INITIAL_OUTSIDE: case SW_P_SCROLL_INITIAL_REVISION:
     case SW_P_SCROLL_INITIAL_TWICE: case SW_P_SCROLL_INITIAL_URL:
     case SW_P_SCROLL_FRAGMENT_INSIDE:
+    case SW_P_REGION_TARGET_ZERO: case SW_P_REGION_FEATURE: case SW_P_REGION_VALUES_TOTAL:
+    case SW_P_RESTORE_FEATURE: case SW_P_RESTORE_OUTSIDE: case SW_P_RESTORE_REVISION:
+    case SW_P_RESTORE_NOT_SAME_PAGE: case SW_P_RESTORE_POSITION: case SW_P_RESTORE_URL:
         return 8;
+    case SW_P_SAME_PAGE_FEATURE: case SW_P_SAME_PAGE_FIRST:
+    case SW_P_RESULT_INSIDE_DOCUMENT: case SW_P_RESULT_OUTCOME: case SW_P_RESULT_FLAGS:
+    case SW_P_RESULT_NOT_SUBMITTED: case SW_P_SEQ_ZERO: case SW_P_SEQ_NOT_INCREASING:
+    case SW_P_RESULT_REVISION: case SW_P_RESULT_REFRESH_NO_DOC: case SW_P_RESULT_REFRESH_NOT_SAME:
+    case SW_P_RESULT_NAVIGATED:
+        return 1;
     case SW_P_DL_URL_LONG:                      /* after the filename's string checks */
         return 7;
     case SW_P_DL_OFFER_OPEN:                    /* after the url's checks */
@@ -2546,12 +2666,13 @@ unsigned long sw_fuzz_params(const unsigned char hdr[2], sw_params *p)
     if (fs == 1)
         p->features = (sw_u16)(SW_FEATURE_BIT(1) | SW_FEATURE_BIT(2));
     else if (fs == 2) {
-        /* every implemented feature: 1-5 and 7-12 */
+        /* every implemented feature: 1-5 and 7-13 */
         p->features = (sw_u16)(0x1F | SW_FEATURE_BIT(SW_FEAT_DOWNLOADS)
                                | SW_FEATURE_BIT(SW_FEAT_SCROLL_POSITION)
                                | SW_FEATURE_BIT(SW_FEAT_MASKS) | SW_FEATURE_BIT(SW_FEAT_MASKS_2BPP)
                                | SW_FEATURE_BIT(SW_FEAT_IMAGE_DEFLATE)
-                               | SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG));
+                               | SW_FEATURE_BIT(SW_FEAT_IMAGE_JPEG)
+                               | SW_FEATURE_BIT(SW_FEAT_INTERACTION));
     }
     else if (fs == 3)
         p->features = (sw_u16)SW_FEATURE_BIT(3);

@@ -61,7 +61,7 @@ typedef struct sw_wide {
 /* ------------------------------------------------------------- constants */
 
 #define SW_VERSION_MAJOR 0
-#define SW_VERSION_MINOR 4
+#define SW_VERSION_MINOR 5
 #define SW_HEADER_SIZE 6
 #define SW_NO_LIMIT 0xFFFFFFFFUL
 #define SW_MIN_MAX_MESSAGE 8192UL
@@ -107,6 +107,9 @@ typedef struct sw_wide {
 #define SW_OP_DRAW_MASK          0x0306U
 /* Image placeholders (9.10, protocol 0.4) */
 #define SW_OP_IMAGE_PLACEHOLDER  0x0307U
+/* protocol 0.5, feature 13 INTERACTION (10.10, 10.11) */
+#define SW_OP_INPUT_TEXT         0x010DU
+#define SW_OP_INTERACTION_RESULT 0x0209U
 
 /* Charsets (3.1), pixel formats (4.1), features (5.9), TLV types (5.1). */
 #define SW_CS_WINDOWS_1252 1
@@ -136,7 +139,8 @@ typedef struct sw_wide {
 #define SW_FEAT_MASKS_2BPP        10  /* requires 9 */
 #define SW_FEAT_IMAGE_DEFLATE     11
 #define SW_FEAT_IMAGE_JPEG        12
-#define SW_FEAT_LAST              12
+#define SW_FEAT_INTERACTION       13  /* requires 8 (protocol 0.5) */
+#define SW_FEAT_LAST              13
 
 /* Image codecs (4.4) and placeholder reasons (9.10.1). */
 #define SW_CODEC_RAW     0
@@ -307,11 +311,11 @@ enum sw_problem_code {
     SW_P_TEXT_COUNT_BYTES,      /* v0 char_count, v1 byte_count            */
     SW_P_TEXT_COUNT_CHARS,      /* v0 char_count, v1 characters in text    */
     SW_P_TEXT_IMPLICIT_FEATURE,
-    SW_P_REGION_KIND,           /* v0 kind                                 */
-    SW_P_REGION_ACTION,         /* v0 action                               */
-    SW_P_REGION_FLAGS,
-    SW_P_REGION_HREF_KIND,
-    SW_P_REGION_HREF_LONG,
+    SW_P_REGION_KIND,           /* v0 kind (invalid or reserved)           */
+    SW_P_REGION_ACTION,         /* v0 action (invalid or reserved)         */
+    SW_P_REGION_FLAGS,          /* v0 kind: undefined flags for it         */
+    SW_P_REGION_TEXT_KIND,      /* v0 kind: text must be empty for it      */
+    SW_P_REGION_TEXT_LONG,
     SW_P_LAYER_PARENT,
     SW_P_LAYER_MODE,            /* v0 mode                                 */
     SW_P_LAYER_FIXED_VALUES,
@@ -416,6 +420,32 @@ enum sw_problem_code {
     /* frame scope: session state (added after the list above, C2e) */
     SW_P_ACK_FORMAT_NOT_OFFERED,/* v0 format: HELLO_ACK chose a pixel format the
                                    client did not offer; not activated     */
+    /* frame scope: protocol 0.5, interaction (9.1, 9.5, 10.9, 10.11) */
+    SW_P_REGION_ACTION_KIND,    /* v0 action, v1 kind: they do not match   */
+    SW_P_REGION_PASSWORD_VALUE, /* a PASSWORD region carries a value       */
+    SW_P_REGION_TEXT_ASCII,     /* LINK or experimental text not ascii     */
+    SW_P_REGION_TARGET_ZERO,    /* target_node 0 with INTERACTION          */
+    SW_P_REGION_FEATURE,        /* v0 kind: not LINK without INTERACTION   */
+    SW_P_REGION_VALUES_TOTAL,   /* values of the document over 16384 bytes */
+    SW_P_LINE_BREAK,            /* v0 SW_LB_*: a line-break rule broken    */
+    SW_P_SAME_PAGE_FEATURE,     /* SAME_PAGE without INTERACTION           */
+    SW_P_SAME_PAGE_FIRST,       /* SAME_PAGE on the first document         */
+    SW_P_RESTORE_FEATURE,
+    SW_P_RESTORE_OUTSIDE,
+    SW_P_RESTORE_REVISION,      /* v0 revision, v1 the open document's     */
+    SW_P_RESTORE_NOT_SAME_PAGE,
+    SW_P_RESTORE_POSITION,
+    SW_P_RESTORE_URL,
+    SW_P_RESULT_INSIDE_DOCUMENT,
+    SW_P_RESULT_OUTCOME,        /* v0 outcome (reserved)                   */
+    SW_P_RESULT_FLAGS,
+    SW_P_RESULT_NOT_SUBMITTED,  /* v0 outcome: NOT_SUBMITTED with it       */
+    SW_P_SEQ_ZERO,
+    SW_P_SEQ_NOT_INCREASING,    /* v0 seq, v1 previous                     */
+    SW_P_RESULT_REVISION,       /* v0 revision, v1 latest completed        */
+    SW_P_RESULT_REFRESH_NO_DOC,
+    SW_P_RESULT_REFRESH_NOT_SAME,
+    SW_P_RESULT_NAVIGATED,
     SW_P_COUNT
 };
 
@@ -426,6 +456,11 @@ enum sw_problem_code {
 #define SW_FIELD_BOUNDS 4
 #define SW_FIELD_DEST   5
 #define SW_FIELD_FILENAME 6
+#define SW_FIELD_VALUE    7     /* a TEXT_INPUT region's value */
+/* SW_P_LINE_BREAK kinds */
+#define SW_LB_NOT_MULTILINE 0   /* a line break without MULTILINE */
+#define SW_LB_LF_WITHOUT_CR 1
+#define SW_LB_CR_WITHOUT_LF 2
 
 typedef struct sw_problem {
     sw_u16 code;     /* enum sw_problem_code */
@@ -531,13 +566,32 @@ typedef struct sw_msg_draw_mask {
     sw_rect dest;
 } sw_msg_draw_mask;
 
+/* Region kinds, actions and flags (9.5). */
+#define SW_RK_LINK       1
+#define SW_RK_BUTTON     2
+#define SW_RK_TEXT_INPUT 3
+#define SW_RK_CHECKBOX   4
+#define SW_RK_SELECT     5
+#define SW_RA_REMOTE_CLICK 1
+#define SW_RA_TEXT_ENTRY   2
+#define SW_RF_SUBMIT     1      /* BUTTON */
+#define SW_RF_CHECKED    1      /* CHECKBOX */
+#define SW_RF_RADIO      2
+#define SW_RF_MULTILINE  1      /* TEXT_INPUT */
+#define SW_RF_PASSWORD   2
+#define SW_RF_TRUNCATED  4
+#define SW_RF_LOSSY      8
+#define SW_REGION_TEXT_MAX   1024
+#define SW_REGION_VALUES_MAX 16384UL
+#define SW_DOC_SAME_PAGE 4      /* BEGIN_DOCUMENT flag (9.1) */
+
 typedef struct sw_msg_region {
     sw_obj_header h;
     sw_rect bounds;
     sw_u8 kind, action;
     sw_u16 flags;
     sw_u32 target_node;
-    sw_str href;
+    sw_str text;           /* LINK: the URL (ascii); TEXT_INPUT: the value */
 } sw_msg_region;
 
 typedef struct sw_msg_layer {
@@ -627,18 +681,36 @@ typedef struct sw_msg_download_end {
 #define SW_SCROLL_AT_END  1     /* INITIAL: applies at END_DOCUMENT of revision   */
 #define SW_SCROLL_NOW     2     /* FRAGMENT for the last completed document       */
 #define SW_SCROLL_IGNORED 3     /* FRAGMENT for another revision                 */
+#define SW_SCROLL_KEEP    4     /* RESTORE: keep the position at END_DOCUMENT    */
 #define SW_SCROLL_INITIAL  0
 #define SW_SCROLL_FRAGMENT 1
+#define SW_SCROLL_RESTORE  2    /* feature 13 */
 #define SW_SCROLL_URL_ONLY 1    /* flags */
 #define SW_SCROLL_URL_MAX  1024
 typedef struct sw_msg_scroll_to {
     sw_u32 revision;
     sw_i32 x, y;         /* fx, document coordinates; clamp before use */
-    sw_u8 reason;        /* SW_SCROLL_INITIAL, SW_SCROLL_FRAGMENT; others reserved */
+    sw_u8 reason;        /* SW_SCROLL_INITIAL, _FRAGMENT, _RESTORE; others reserved */
     sw_u8 flags;
     sw_str url;          /* ascii; empty = unchanged */
     sw_u8 disposition;   /* SW_SCROLL_* above */
 } sw_msg_scroll_to;
+
+/* INTERACTION_RESULT (10.11). */
+#define SW_OUT_NO_CHANGE  0
+#define SW_OUT_REFRESHED  1
+#define SW_OUT_NAVIGATED  2
+#define SW_OUT_STALE      3
+#define SW_OUT_REFUSED    4
+#define SW_OUT_SUPERSEDED 5
+#define SW_OUT_FAILED     6
+#define SW_RESULT_NOT_SUBMITTED 1
+typedef struct sw_msg_result {
+    sw_u32 seq;
+    sw_u8 outcome;
+    sw_u8 flags;
+    sw_u32 revision;
+} sw_msg_result;
 
 typedef struct sw_message {
     sw_u16 op;
@@ -671,6 +743,7 @@ typedef struct sw_message {
         sw_msg_download_data download_data;
         sw_msg_download_end download_end;
         sw_msg_scroll_to scroll_to;
+        sw_msg_result result;            /* INTERACTION_RESULT */
     } u;
 } sw_message;
 
@@ -730,7 +803,7 @@ typedef struct sw_params {
                                 0: checker mode, report and continue         */
     sw_u16 charset;          /* session charset (before HELLO_ACK)           */
     sw_u8 pixel_format;      /* session pixel format (before HELLO_ACK)      */
-    sw_u16 features;         /* enabled features: SW_FEATURE_BIT(id), ids 1-12 */
+    sw_u16 features;         /* enabled features: SW_FEATURE_BIT(id), ids 1-13 */
     sw_u16 offered;          /* features the client offered in HELLO, as
                                 SW_FEATURE_BIT; SW_OFFERED_ANY = not checked */
     sw_u16 offered_formats;  /* pixel formats the client offered in HELLO
@@ -818,7 +891,16 @@ typedef struct sw_decoder {
     sw_u8 doc_have_order;
     sw_u32 doc_order;
     sw_u8 doc_overflow_sent;
-    sw_u8 doc_initials;      /* INITIAL frames in the open document (10.9) */
+    sw_u8 doc_initials;      /* INITIAL and RESTORE frames in the open document (10.9) */
+    sw_u8 doc_same_page;     /* the open document has SAME_PAGE (9.1) */
+    sw_u8 completed_same_page;
+    sw_u8 docs_begun;        /* saturating: SAME_PAGE is not allowed on the first */
+    sw_u32 doc_values;       /* TEXT_INPUT value bytes in the open document (9.5) */
+    /* 10.11: the last valid result's seq, and what completed since it */
+    sw_u8 have_seq;
+    sw_u32 last_seq;
+    sw_u8 docs_since_result; /* saturating at 255 */
+    sw_u8 fragment_since_result;
     sw_u8 have_completed;
     sw_u32 completed_revision; /* the last completed document */
     sw_u32 image_highest;    /* highest image id registered so far (9.4.5) */
@@ -1412,9 +1494,11 @@ typedef struct sw_rec_placeholder {
 
 typedef struct sw_rec_region {
     sw_rect bounds;
+    sw_u32 target_node;       /* 0.5: the element's id within the page load */
     sw_u8 kind, action;
-    sw_u16 href_len;
-    /* then href_len bytes */
+    sw_u16 flags;             /* 0.5: per kind (SW_RF_*) */
+    sw_u16 text_len;
+    /* then text_len bytes: LINK URL or TEXT_INPUT value */
 } sw_rec_region;
 
 typedef struct sw_rec_layer {
@@ -1435,7 +1519,7 @@ typedef struct sw_rec_semantic {
 const sw_rect *sw_rec_clip(const sw_rec *r);       /* NULL without a clip */
 const void *sw_rec_body(const sw_rec *r);
 const sw_rec_border *sw_rec_borders(const sw_rec *r);   /* NULL without */
-const sw_u8 *sw_rec_bytes(const sw_rec *r);   /* text, href or semantic text */
+const sw_u8 *sw_rec_bytes(const sw_rec *r);   /* text, region text or semantic text */
 
 /* Hash set of 32-bit ids with optional 16-bit values (D-069). */
 typedef struct sw_idmap {
@@ -1865,9 +1949,26 @@ void sw_tlv_list(sw_writer *w, const sw_u8 *tlvs, sw_u32 len);
 /* Session messages (10). NAVIGATE checks the URL against the session
  * charset (3.1) when the charset is defined. */
 void sw_enc_navigate(sw_writer *w, sw_u16 charset, const sw_u8 *url, sw_u32 len);
-void sw_enc_click(sw_writer *w, sw_u32 revision, const sw_hit *hit);
+/* CLICK (10.3, 0.5 layout): with INTERACTION, seq is the interaction's
+ * number and target_node the region's (both non-zero); without it, both 0.
+ * The scroll position is the client's, in fx, >= 0. sw_enc_click takes the
+ * target from the hit region when seq is not 0. */
+void sw_enc_click(sw_writer *w, sw_u32 revision, const sw_hit *hit, sw_u32 seq,
+                  sw_i32 scroll_x, sw_i32 scroll_y);
 void sw_enc_click_at(sw_writer *w, sw_u32 revision, sw_u32 layer_id, sw_i32 x, sw_i32 y,
-                     sw_u8 button);
+                     sw_u8 button, sw_u32 seq, sw_u32 target_node, sw_i32 scroll_x,
+                     sw_i32 scroll_y);
+/* INPUT_TEXT (10.10, feature 13): the text is checked as sw_input_text_valid
+ * says, with line breaks allowed (the server checks the field's kind). */
+void sw_enc_input_text(sw_writer *w, sw_u16 charset, sw_u32 revision, sw_u32 seq,
+                       sw_u32 target_node, sw_u8 flags, const sw_u8 *text, sw_u32 len);
+#define SW_INPUT_SUBMIT   1
+#define SW_INPUT_TEXT_MAX 1024
+/* 1 if the bytes are a valid INPUT_TEXT text in the charset (10.10, 3.1): at
+ * most SW_INPUT_TEXT_MAX bytes, no control character, no undefined byte,
+ * well-formed utf-8, and line breaks only as CR LF pairs, and only when
+ * line_breaks is set. */
+int sw_input_text_valid(sw_u16 charset, const sw_u8 *p, sw_u32 n, int line_breaks);
 void sw_enc_resize(sw_writer *w, sw_u16 width, sw_u16 height);
 void sw_enc_back(sw_writer *w);
 /* Navigation controls (10.7), always; downloads (10.8), only when enabled. */
