@@ -7982,3 +7982,18 @@ the machine, and only change what test mode does.
 
 **Rationale.** The evidence distinguishes the host tests of the portable core from the execution of the Win32 dialog
 on the target, and the limitations are stated where a reader of the results finds them.
+
+## D-199 · 2026-12-16 · D9 closed; G10 resumed
+
+**Decision.** The operator accepts the D9 physical validation with the limitations recorded in D9-INTERACTION §9
+(ANSI code page 1252 only; one machine, Windows 98 Lite on a Pentium MMX 233; the typeahead race not reproduced).
+D9 is closed. The renewed G10 acceptance resumes with the tested production candidate (SHA-256 prefix
+`9f7fadeaae362710`, release package 0.5-A at 5438f49), following D9-INTERACTION §10, with priority on the A1
+findings (D8-VALIDATION §11.15) and on the practical use of page interaction. During the operator's campaign the
+logs are preserved and findings are collected; nothing is changed in production code, no automated campaign runs,
+and D8.8 does not start until the operator accepts G10.
+
+**Alternatives.** Extending D9 to other code pages or machines before G10: not chosen by the operator.
+
+**Rationale.** The interaction milestone required by D-191 is implemented and validated; human acceptance is the
+remaining gate before D8.8.
