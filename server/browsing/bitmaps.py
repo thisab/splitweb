@@ -65,6 +65,7 @@ BAND_MERGE_PX = 1_000_000
 BAND_MAX_HEIGHT = 8192      # px: bounds one capture's decoded size (8192 x 640 x 3 = 15 MB)
 
 
+SCROLL_TOLERANCE_PX = 0.5   # the page's scroll against the snapshot's, for the layers' tiles
 SLOW_CAPTURE_S = 5.0        # one screenshot call taking longer stops the capture (C2)
 DEADLINE_MARGIN_S = 3.0     # no capture call is started this close to the request's deadline
 
@@ -90,11 +91,25 @@ OVERLAYS_JS = r"""([op, arg]) => {
   };
   if (op === 'list') {
     restore();
-    const roots = [document], list = [];
+    const roots = [document], list = [], layers = [];
+    // the viewport-fixed layers' roots (LAYER_ROOTS_JS) come first, so that the list's size
+    // bound never leaves one out; `layers` holds each one's index in the list
+    const L = globalThis.__swLayerRoots || [], seen = new Set();
+    for (const el of L) {
+      let at = -1;
+      try {
+        if (el && el.isConnected) {
+          const r = el.getBoundingClientRect();
+          at = list.length; seen.add(el);
+          list.push({el, hidden: false, rect: [r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY]});
+        }
+      } catch (e) {}
+      layers.push(at);
+    }
     for (let i = 0; i < roots.length; i++)
       for (const el of roots[i].querySelectorAll('*')) {
         if (el.shadowRoot) roots.push(el.shadowRoot);
-        if (list.length >= 500) continue;
+        if (list.length >= 500 || seen.has(el)) continue;
         try {
           const pos = getComputedStyle(el).position;
           if (pos !== 'fixed' && pos !== 'sticky') continue;
@@ -104,7 +119,7 @@ OVERLAYS_JS = r"""([op, arg]) => {
         } catch (e) {}
       }
     Object.defineProperty(document, K, {value: list, configurable: true, writable: true, enumerable: false});
-    return {scroll: [scrollX, scrollY], rects: list.map(o => o.rect)};
+    return {scroll: [scrollX, scrollY], rects: list.map(o => o.rect), layers};
   }
   if (op === 'hide') {
     restore();
@@ -121,8 +136,12 @@ OVERLAYS_JS = r"""([op, arg]) => {
   if (op === 'end') { restore(); delete document[K]; return true; }
   return null;
 }"""
+# The live elements of the viewport-fixed layers' roots (convert.FIXED_ATTR), by the snapshot's
+# backend node ids, kept in the capture's world while the tiles are taken (the page cannot see them)
+LAYER_ROOTS_JS = "function (...els) { globalThis.__swLayerRoots = els; return els.length; }"
+LAYER_ROOTS_END_JS = "() => { delete globalThis.__swLayerRoots; return 0; }"
 SCROLL_JS = r"""([x, y]) => new Promise(done => {
-  window.scrollTo(x, y);
+  window.scrollTo({left: x, top: y, behavior: 'instant'});
   let fin = false;
   const f = () => { if (!fin) { fin = true; done([scrollX, scrollY]); } };
   requestAnimationFrame(() => requestAnimationFrame(f)); setTimeout(f, 100);
@@ -150,6 +169,26 @@ ANCHOR_TOLERANCE_PX = 1.0
 def close(m, ref, tol=ANCHOR_TOLERANCE_PX):
     """Two boxes (x, y, w, h) equal within tol px on every side."""
     return len(m) == 4 and all(abs(a - b) <= tol for a, b in zip(m, ref))
+
+
+class LBox(tuple):
+    """A box (x0, y0, x1, y1) of the content of viewport-fixed layer `layer` (its slot), in the
+    snapshot's document coordinates: the same four numbers as a document box, but another key
+    (equal only to a box of the same layer), because its pixels are taken differently (the layer
+    shown, the other layers faded, at the snapshot's scroll)."""
+    def __new__(cls, box, layer):
+        o = super().__new__(cls, box)
+        o.layer = layer
+        return o
+
+    def __eq__(self, other):
+        return isinstance(other, LBox) and other.layer == self.layer and tuple.__eq__(self, other)
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    def __hash__(self):
+        return hash((tuple(self), "layer", self.layer))
 
 
 class ShotSource:
@@ -184,6 +223,10 @@ class BandSource:
                 raise ValueError("viewport capture without a viewport size")
         self.cdp, self.method, self.viewport, self.deadline = cdp, method, viewport, deadline
         self.cancel = None          # a function: True when the capture is no longer wanted
+        self.layer_roots = []       # backendNodeIds of the viewport-fixed layers' roots, by slot
+        self.layer_at = []          # their indices in the overlay list, by slot (-1: none)
+        self.cur = None             # the layer whose boxes are being taken, or None
+        self.snapshot_scroll = None  # the scroll (x, y) the snapshot was taken at, for the layers
         self.world = None
         if cdp is not None:
             from .world import World
@@ -192,7 +235,8 @@ class BandSource:
         self.lost, self.seen, self.hidden = set(), {}, None
         self.stats = {"captures": 0, "captured_px": 0, "capture_ms": 0}
         if method == "viewport":
-            self.stats.update({"tiles": 0, "fallback_tiles": 0, "overlays": 0, "capture_stopped": None})
+            self.stats.update({"tiles": 0, "fallback_tiles": 0, "overlays": 0, "capture_stopped": None,
+                               "layer_tiles": 0})
 
     def stopped(self):
         """Why no further capture call is started: "deadline" (within DEADLINE_MARGIN_S of
@@ -375,14 +419,40 @@ class BandSource:
         self.bad, self.lost, self.seen = set(), set(), {}
         sx0 = sy0 = None
         self.hidden = None
+        self.cur, self.layer_at = None, []
         try:
+            if self.layer_roots:
+                ids = [world.resolve(b, VERIFY_GROUP) if b else None for b in self.layer_roots]
+                world.call(LAYER_ROOTS_JS, ids, VERIFY_GROUP)
             info = world.run(OVERLAYS_JS, ["list", None])
             sx0, sy0 = (int(round(v)) for v in info["scroll"])
             over = info["rects"]
+            self.layer_at = info.get("layers") or []
             st["overlays"] = len(over)
             self.at = (sx0, sy0)                # the page's scroll now
             index = self.anchors_start(boxes) if self.anchor_of else {}
-            moved = self.grab_pass(boxes, res, sx0, sy0, vw, vh, over, index)
+            # The layers' boxes first, before any tile that scrolls: each layer's boxes at the
+            # snapshot's scroll (its own place), the other layers faded (tile()). If the page is not
+            # at the scroll the snapshot was taken at, the layers' pixels cannot be taken as they
+            # were: placeholders. Then the document's boxes, every layer faded.
+            drift = self.snapshot_scroll is not None and any(
+                abs(a - b) > SCROLL_TOLERANCE_PX for a, b in zip(info["scroll"], self.snapshot_scroll))
+            for slot in sorted({b.layer for b in boxes if isinstance(b, LBox)}):
+                group = [b for b in boxes if isinstance(b, LBox) and b.layer == slot]
+                if drift:
+                    for b in group:
+                        self.why[b] = "unreachable"
+                        st["unreachable"] += 1
+                    continue
+                if st["capture_stopped"]:
+                    break
+                self.cur = slot
+                try:
+                    self.grab_pass(group, res, sx0, sy0, vw, vh, over, index)
+                finally:
+                    self.cur = None
+            plain = [b for b in boxes if not isinstance(b, LBox)]
+            moved = self.grab_pass(plain, res, sx0, sy0, vw, vh, over, index)
             # Second pass (D-192): owners that only moved, captured where they are now,
             # checked there as in the first pass. What still fails is a placeholder.
             moves = self.relocate(moved) if moved and not st["capture_stopped"] else {}
@@ -405,6 +475,7 @@ class BandSource:
                     st[k] = sum(1 for w in self.why.values() if w == k)
         finally:
             for f in (lambda: world.run(OVERLAYS_JS, ["end", None]),
+                      lambda: world.run(LAYER_ROOTS_END_JS),
                       lambda: sx0 is not None and world.run(SCROLL_JS, [sx0, sy0]),
                       lambda: world.run(ANCHORS_END_JS),
                       lambda: world.release(VERIFY_GROUP)):
@@ -482,12 +553,20 @@ class BandSource:
             return None, hidden
         x0, y0, x1, y1 = tile
         t0 = time.monotonic()
+        # the layers' roots: a layer's own tiles show it (and fade the other layers); the
+        # document's tiles never show any, so that no crop of the document holds a layer's pixels
+        faded = sorted(i for k, i in enumerate(self.layer_at) if i >= 0 and k != self.cur)
         if sx0 <= x0 and x1 <= sx0 + vw and sy0 <= y0 and y1 <= sy0 + vh:
-            target, want = (sx0, sy0), ()       # shown as at the snapshot: nothing changed
+            target, want = (sx0, sy0), tuple(faded)     # shown as at the snapshot, the layers apart
         else:
             target = (x0, y0)
-            want = tuple(i for i, r in enumerate(over)
-                         if not (r[0] < x1 and x0 < r[2] and r[1] < y1 and y0 < r[3]))
+            want = tuple(sorted(set(faded) | {i for i, r in enumerate(over)
+                                              if not (r[0] < x1 and x0 < r[2] and r[1] < y1 and y0 < r[3])}))
+        if self.cur is not None:
+            st["layer_tiles"] += 1
+        if self.cur is not None and target != self.at:      # a layer's pixels only where the snapshot had them
+            st["fallback_tiles"] += 1
+            return "unreachable", hidden
         if target != self.at:
             self.at = tuple(int(round(v)) for v in self.world.run(SCROLL_JS, list(target)))
         ax, ay = self.at
@@ -554,19 +633,23 @@ class Bitmaps:
                       "bitmap_bytes": 0, "not_captured": {}, "not_verified": {}, "capture_failed": 0,
                       "boxes": [], "boxes_dropped": 0}
 
-    def request(self, kind, x, y, w, h, clip, target, unavailable=False, owner=None):
+    def request(self, kind, x, y, w, h, clip, target, unavailable=False, owner=None, layer=None):
         """Asks for the page's pixels of box (x, y, w, h) px, cut by clip. target receives
         the DRAW_IMAGE object at resolve(), or None for a glyph that could not be captured.
         False: no image is made for it (no source, an invalid box, or MAX_PAGE_SHARE
         for a fallback other than <img>). unavailable: an image that was not loaded at the
         capture (convert.UNLOADED_ATTR, D-191 C1): an UNAVAILABLE placeholder, never a crop.
         owner: (anchor, backendNodeId, (x, y, w, h) px in the snapshot, strong), the node whose
-        box this is, verified while it is captured (D-191 R1)."""
+        box this is, verified while it is captured (D-191 R1). layer: the slot of the viewport-fixed
+        layer the box belongs to (its coordinates are still the snapshot's, in document space), or
+        None: the box is then an LBox, a key of its own, whose pixels are taken with that layer shown."""
         if self.source is None:
             return False
         box = self.pixel_box(x, y, w, h, clip)
         if box is None:
             return False
+        if layer is not None:
+            box = LBox(box, layer)
         if unavailable:
             self.unloaded.add(box)
         x0, y0, x1, y1 = box

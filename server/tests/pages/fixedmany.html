@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Many fixed boxes</title>
+<style>body{margin:0;height:2000px;font:16px sans-serif} .f{position:fixed;top:10px;width:24px;height:24px}</style></head>
+<body><p style="margin-top:100px">Twenty viewport-fixed boxes, side by side.</p>
+<script>
+for (var i = 0; i < 20; i++) {
+  var d = document.createElement('div'); d.className = 'f'; d.id = 'f' + i;
+  d.style.left = (i * 30) + 'px'; d.style.background = 'rgb(' + (i * 12) + ',100,200)';
+  document.body.appendChild(d);
+}
+</script></body></html>

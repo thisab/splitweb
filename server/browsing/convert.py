@@ -30,6 +30,7 @@ import functools
 import io
 import math
 import re
+import secrets
 import time
 import zlib
 from urllib.parse import quote, urljoin, urlsplit, urlunsplit
@@ -68,6 +69,9 @@ BUTTON_TYPES = {"submit", "button", "reset", "image"}
 INPUT_TYPES = TEXT_TYPES | BUTTON_TYPES | {"hidden", "checkbox", "radio", "file", "color", "date",
                                            "datetime-local", "month", "week", "time", "range"}
 CONTROLS = {"INPUT", "TEXTAREA", "SELECT", "BUTTON"}
+RUNS_MAX = 32                     # x ranges kept per fixed root for the paint test
+LAYER_REASONS = ("ancestry", "topLayer", "paint", "pointer", "offscreen", "cap", "shadow", "empty", "source",
+                 "marker")
 REGION_TEXT_MAX = 1024
 REGION_VALUES_MAX = 16384
 MAX_CONTROL_REGIONS = 512         # elements other than links, per document, in document order
@@ -402,6 +406,91 @@ REVEAL_JS = r"""() => { let n = 0;
   visit(document); return n; }"""
 
 
+# Viewport-fixed roots (fixed layers, phase 1). An element with position: fixed whose containing
+# block is the viewport: no ancestor of the composed tree (through shadow hosts) has a transform,
+# translate, rotate, scale, offset-path, perspective, preserve-3d, filter, backdrop-filter, layout
+# or paint containment, a size container type, content-visibility other than visible, or a
+# will-change naming one of these, and none is in the top layer (an open modal dialog, an open
+# popover, the fullscreen element). A fixed element inside another fixed root belongs to it: one
+# root per outermost element. Decided from computed styles, without scrolling. The roots are marked
+# with FIXED_ATTR just before the snapshot (as UNLOADED_ATTR is) and unmarked right after it; the
+# counts are for the log. Bounds: a time budget for the walk (elements not reached are not marked) and
+# at most FIXED_MARKS_MAX marks (the other roots are counted as "cap"). The mark's value is a token of
+# this capture: only an attribute carrying it is a mark, and an element that already has the
+# attribute (the page's own) is never marked or unmarked. Ancestors that clip their fixed
+# descendants (clip-path, mask, clip: rect() on a positioned box) count as containing blocks, and so
+# does an inline <svg> (its foreignObject content is part of its bitmap).
+FIXED_ATTR = "data-sw-fixed"
+FIXED_WALK_MS = 600
+LAYERS_MAX = 16                   # viewport-fixed layers per document (the rest stay in the document)
+FIXED_MARKS_MAX = 4 * LAYERS_MAX
+FIXED_JS = r"""(arg) => {
+  const op = arg.op, token = arg.token;
+  const roots = [document];
+  const setAttr = Element.prototype.setAttribute, delAttr = Element.prototype.removeAttribute,
+        getAttr = Element.prototype.getAttribute, hasAttr = Element.prototype.hasAttribute;
+  if (op === 'unmark') {
+    let n = 0;
+    for (let i = 0; i < roots.length; i++)
+      for (const e of roots[i].querySelectorAll('*')) {
+        if (e.shadowRoot) roots.push(e.shadowRoot);
+        if (getAttr.call(e, 'data-sw-fixed') === token) try { delAttr.call(e, 'data-sw-fixed'); n++; } catch (err) {}
+      }
+    return n;
+  }
+  const t0 = performance.now();
+  const res = {roots: 0, ancestry: 0, topLayer: 0, cap: 0, marker: 0, stopped: false, elements: 0};
+  const WILL = /(^|[\s,])(transform|translate|rotate|scale|offset-path|perspective|filter|backdrop-filter|-webkit-backdrop-filter|-webkit-filter|contain)([\s,]|$)/;
+  const makesBlock = (cs) => cs.transform !== 'none' || cs.translate !== 'none' || cs.rotate !== 'none' ||
+    cs.scale !== 'none' || cs.offsetPath !== 'none' || cs.perspective !== 'none' ||
+    cs.transformStyle === 'preserve-3d' || cs.filter !== 'none' ||
+    (cs.backdropFilter || cs.webkitBackdropFilter || 'none') !== 'none' ||
+    /(^|\s)(layout|paint|strict|content)(\s|$)/.test(cs.contain || '') ||
+    /size/.test(cs.containerType || '') || (cs.contentVisibility || 'visible') !== 'visible' ||
+    WILL.test(cs.willChange || '') ||
+    (cs.clipPath || 'none') !== 'none' || (cs.maskImage || 'none') !== 'none' ||
+    (cs.webkitMaskImage || 'none') !== 'none' ||
+    ((cs.position === 'absolute' || cs.position === 'fixed') && (cs.clip || 'auto') !== 'auto');
+  const top = (e) => { for (const q of [':modal', ':popover-open', ':fullscreen']) {
+      try { if (e.matches(q)) return true; } catch (err) {} }
+    return false; };
+  // [element, state]: 0 free, 1 inside a fixed root, 2 under a containing block, 3 under the top layer
+  const stack = [[document.documentElement, 0]];
+  while (stack.length) {
+    const [el, state] = stack.pop();
+    if ((res.elements & 255) === 0 && performance.now() - t0 > %BUDGET%) { res.stopped = true; break; }
+    res.elements++;
+    let next = state;
+    try {
+      if (state !== 1) {
+        const cs = getComputedStyle(el);
+        const fixed = cs.position === 'fixed' && el.getClientRects().length > 0;
+        const tl = top(el);
+        if (fixed) {
+          if (state === 0 && !tl) {
+            if (hasAttr.call(el, 'data-sw-fixed')) res.marker++;
+            else if (res.roots >= %MARKS%) res.cap++;
+            else { setAttr.call(el, 'data-sw-fixed', token); res.roots++; }
+            next = 1;
+          }
+          else if (state === 3 || tl) res.topLayer++;
+          else res.ancestry++;
+        }
+        if (next !== 1) {
+          if (tl) next = 3;
+          else if (state === 0 && (makesBlock(cs) || el.localName === 'svg')) next = 2;
+        }
+      }
+    } catch (err) { next = state === 0 ? 2 : state; }
+    const kids = [];
+    if (el.shadowRoot) for (const c of el.shadowRoot.children) kids.push(c);
+    for (const c of el.children) kids.push(c);
+    for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], next]);
+  }
+  return res;
+}""".replace("%BUDGET%", str(FIXED_WALK_MS)).replace("%MARKS%", str(FIXED_MARKS_MAX))
+
+
 # Lazy images (G10 A1-01 to A1-03, D-191 C1). Chromium fetches a loading="lazy" image only near
 # the viewport, and many sites set an image's source from a script only when it scrolls into view;
 # the capture does not scroll, so such images were cut from the page empty. Before the capture:
@@ -491,18 +580,19 @@ SCROLL_PASS_JS = r"""async ({max_steps, max_ms, step_ms}) => {
     requestAnimationFrame(() => requestAnimationFrame(f)); setTimeout(f, 100); });
   let steps = 0;
   for (let y = 0; y < h0 && steps < max_steps && performance.now() - t0 < max_ms; y += vh) {
-    window.scrollTo(sx, y); steps++;
+    window.scrollTo({left: sx, top: y, behavior: 'instant'}); steps++;
     await frame();
     await new Promise(r => setTimeout(r, step_ms));
   }
-  window.scrollTo(sx, sy);
+  window.scrollTo({left: sx, top: sy, behavior: 'instant'});
   await frame();
   return {steps, h0, h1: d.scrollHeight, ms: Math.round(performance.now() - t0)};
 }"""
 
 
 SCROLL_AT_JS = "() => [scrollX, scrollY]"
-SCROLL_TO_JS = "([x, y]) => { scrollTo(x, y); return [scrollX, scrollY]; }"
+# every scroll the capture makes is instantaneous, whatever scroll-behavior the page sets (CSSOM View ScrollToOptions)
+SCROLL_TO_JS = "([x, y]) => { scrollTo({left: x, top: y, behavior: 'instant'}); return [scrollX, scrollY]; }"
 
 
 def acquire_images(world, budget_s=ACQUIRE_MAX_S, scroll=True):
@@ -567,7 +657,29 @@ def mark_unloaded(world, op="mark", below=None):
         r = None
     if op != "mark":
         return r or 0
-    return r if isinstance(r, dict) else {"n": 0}
+    return r if isinstance(r, dict) else {"n": 0, "error": "mark failed"}
+
+
+def mark_fixed(world, op="mark", token=""):
+    """Marks the viewport-fixed roots (FIXED_JS) just before the snapshot reads the attributes, with
+    the value `token`; returns {"roots", "ancestry", "topLayer", "cap", "marker", "stopped", "elements",
+    "ms", "token"} (the log, the counters and the check of the marks), {"roots": 0, "error": ...} if
+    the script failed (an attempt may have left marks: the caller unmarks). op "unmark" removes the
+    marks that carry the token, right after the snapshot (the page is left as it was), and returns
+    how many."""
+    t0 = time.monotonic()
+    err = "no result"
+    r = None
+    try:
+        r = world.run(FIXED_JS, {"op": op, "token": token})
+    except Exception as e:
+        err = str(e).splitlines()[0][:120] if str(e) else "error"
+    if op != "mark":
+        return r or 0
+    if not isinstance(r, dict):
+        return {"roots": 0, "error": err, "ancestry": 0, "topLayer": 0, "token": token}
+    r["ms"], r["token"] = int((time.monotonic() - t0) * 1000), token
+    return r
 
 
 def over_white(c):
@@ -635,15 +747,24 @@ def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S, 
             nat = world.run(NATURAL_JS)
         except Exception:               # log only: never fail a capture for it
             nat = []
-    split = mark_unloaded(world, below=((lazy or {}).get("pass") or {}).get("h0"))
-    unloaded = split.get("n", 0)
+    # every mark made before the snapshot is removed right after it, on every path: an attempt that
+    # failed or was interrupted counts as having marked
+    token = secrets.token_hex(8)
+    split = {"n": 0, "error": "interrupted"}
+    fixed = {"roots": 0, "error": "interrupted", "token": token}
     t0 = time.monotonic()
     try:
+        split = mark_unloaded(world, below=((lazy or {}).get("pass") or {}).get("h0"))
+        fixed = mark_fixed(world, "mark", token)
+        t0 = time.monotonic()
         snap = cdp.send("DOMSnapshot.captureSnapshot", {"computedStyles": STYLE_PROPS,
                                                         "includePaintOrder": True})
     finally:
-        if unloaded:
+        if split.get("n") or split.get("error"):
             mark_unloaded(world, "unmark")
+        if fixed.get("roots") or fixed.get("error"):
+            mark_fixed(world, "unmark", token)
+    unloaded = split.get("n", 0)
     t["snapshot_ms"] = int((time.monotonic() - t0) * 1000)
     shot = None
     strings, doc = snap["strings"], snap["documents"][0]
@@ -679,7 +800,7 @@ def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S, 
     return {"snapshot": snap, "screenshot": shot, "mapped": mapped, "colors": colors,
             "revealed": revealed, "title": page.title(), "url": page.url, "layout": layout,
             "viewport": page.viewport_size, "natural": nat, "lazy": lazy, "unloaded": unloaded,
-            "unloaded_split": split}, t
+            "unloaded_split": split, "fixed": fixed}, t
 
 
 ANCHOR_SCAN = 64     # nodes after a target without a box searched for one
@@ -816,7 +937,7 @@ class Converter:
             if clip is not None:
                 rect = intersect(clip, rect)
             if rect[2] > 0 and rect[3] > 0:
-                regions.append((order, len(regions), tn, rect))
+                regions.append((order, len(regions), tn, rect, rootof(n)))
 
         # form controls and other clickable elements (INTERACTION, 9.5)
         def rare(key):
@@ -913,7 +1034,7 @@ class Converter:
             if clip is not None:
                 rect = intersect(clip, rect)
             if rect[2] > 0 and rect[3] > 0:
-                regions.append((order, len(regions), tn, rect))
+                regions.append((order, len(regions), tn, rect, rootof(n)))
         style_of = {}           # node index -> style list (strings)
         layout_of = {}          # node index -> first layout index
         for li, n in enumerate(lay["nodeIndex"]):
@@ -938,7 +1059,7 @@ class Converter:
         paint = lay.get("paintOrders") or [0] * len(lay["nodeIndex"])
         self.memo = {}
         doc_w, doc_h = doc.get("contentWidth", 0), doc.get("contentHeight", 0)
-        from .bitmaps import Bitmaps
+        from .bitmaps import Bitmaps, ShotSource
         bm = Bitmaps(self.source, self.policy, self.limits, self.store,
                      page_area=max(1.0, doc_w * doc_h), viewport=cap.get("viewport"),
                      natural=cap.get("natural"), strategy=self.strategy)
@@ -973,11 +1094,13 @@ class Converter:
             return (a, bids[a], tuple(lay["bounds"][layout_of[a]]), names[a] == "#text" or is_replaced(names[a]))
 
         def bitmap(kind, order, phase, x, y, w, h, clip, unavailable=False, node=None):
+            lr = rootof(node) if node is not None else -1
+
             def target(o):
                 if o is not None:
-                    add(order, phase, o, clip)
+                    add(order, phase, o, clip, lr)
             return bm.request(kind, x, y, w, h, clip, target, unavailable=unavailable,
-                              owner=owner(node) if node is not None else None)
+                              owner=owner(node) if node is not None else None, layer=lr if lr >= 0 else None)
 
         unloaded_attr = strings.index(UNLOADED_ATTR) if cap.get("unloaded") and UNLOADED_ATTR in strings else -1
 
@@ -995,6 +1118,8 @@ class Converter:
             if n in self.memo:
                 return self.memo[n]
             clip, invisible = content_state(parent[n]) if n < len(parent) else (None, False)
+            if n in layer_slot:         # a viewport-fixed root: ancestors' clips do not apply to it
+                clip = vp_rect
             s = style_of.get(n)
             if s and s[S["opacity"]] in ("0",):
                 invisible = True
@@ -1048,21 +1173,244 @@ class Converter:
                 if c and c[3] > 0:
                     bg, bg_node = over_white(c), n
                     break
-        objs = []       # (paint order, phase, seq, object)
+        # Viewport-fixed layers (fixed layers, phase 1). The roots FIXED_JS marked become LAYER
+        # objects (mode FIXED) when it is safe to: (a) every painted part of the root paints above
+        # every part of the document it overlaps horizontally (the client draws layers above the
+        # document), (b) none of it passes pointer events through (the client cannot), (c) it
+        # shows within the viewport, (d) at most LAYERS_MAX of them; else the root stays in the
+        # document, flattened at its place in the snapshot, as before (counted by reason). The
+        # snapshot is taken at its scroll offset: a layer's children are normalised by it.
+        fixed_info = cap.get("fixed") or {}
+        fixed_attr = strings.index(FIXED_ATTR) if fixed_info.get("roots") and FIXED_ATTR in strings else -1
+        fixed_token = fixed_info.get("token")
+        layer_slot = {}         # root node -> layer slot (0-based, document order)
+        fall = dict.fromkeys(LAYER_REASONS, 0)
+        for k in ("ancestry", "topLayer", "cap", "marker"):
+            fall[k] = fixed_info.get(k, 0)
+        vp_ = cap.get("viewport") or {}
+        sx_, sy_ = doc.get("scrollOffsetX", 0) or 0, doc.get("scrollOffsetY", 0) or 0
+        vp_rect = (sx_, sy_, vp_.get("width", 0) or 0, vp_.get("height", 0) or 0)
+        ext = {}                # layer slot -> (x0, y0, x1, y1) px of what it holds, snapshot coordinates
+        root_memo = {}
+        marked = set()
+        layer_min = {}          # layer slot -> the lowest paint order of what it holds (where its LAYER goes)
+        if fixed_attr >= 0 and fixed_token:
+            # only an attribute with this capture's token is a mark, and only on a box that is fixed
+            # in the snapshot's own styles and not inside a replaced element's bitmap
+            for n, a in enumerate(attrs):
+                if any(a[i] == fixed_attr and strings[a[i + 1]] == fixed_token for i in range(0, len(a) - 1, 2)):
+                    if style_of.get(n, ("",) * len(STYLE_PROPS))[S["position"]] == "fixed" and not within_replaced(n):
+                        marked.add(n)
+
+        def root_node(n):
+            """The nearest marked root that is node n or contains it, or -1."""
+            path, res = [], -1
+            while 0 <= n < len(names):
+                if n in root_memo:
+                    res = root_memo[n]
+                    break
+                path.append(n)
+                if n in marked:
+                    res = n
+                    break
+                n = parent[n] if n < len(parent) else -1
+            for q in path:
+                root_memo[q] = res
+            return res
+
+        def rootof(n):
+            """The layer slot of node n's root, or -1: the document."""
+            return layer_slot.get(root_node(n), -1) if layer_slot else -1
+
+        def grow(slot, r):
+            x0, y0, x1, y1 = r[0], r[1], r[0] + r[2], r[1] + r[3]
+            e = ext.get(slot)
+            ext[slot] = (x0, y0, x1, y1) if e is None else (min(e[0], x0), min(e[1], y0), max(e[2], x1), max(e[3], y1))
+
+        def paints(n, li):
+            """Node n's layout entry li paints something (an estimate of what becomes an object)."""
+            s_ = style_of.get(n)
+            if s_ is None or len(s_) < len(STYLE_PROPS) or s_[S["visibility"]] != "visible" or s_[S["opacity"]] == "0":
+                return False
+            if lay["text"][li] >= 0:        # any box with text: a text node, a pseudo-element's text
+                return True
+            name = names[n]
+            if name.startswith("#"):
+                return False
+            if is_replaced(name) or name in CONTROLS:
+                return True
+            fill = rgba(s_[S["background-color"]])
+            if fill is None or fill[3] > 0 or s_[S["background-image"]] not in ("none", ""):
+                return True
+            return any(px(s_[S[f"border-{k}-width"]]) > 0 and s_[S[f"border-{k}-style"]] not in ("none", "hidden")
+                       for k in ("top", "right", "bottom", "left"))
+
+        def plan_layers():
+            roots = sorted(marked)
+            if isinstance(self.source, ShotSource) or getattr(self.source, "method", "viewport") != "viewport":
+                # pixels from a full-page screenshot or beyond the viewport cannot leave a layer out
+                fall["source"] += len(roots)
+                return
+            if not (vp_rect[2] > 0 and vp_rect[3] > 0):
+                fall["offscreen"] += len(roots)
+                return
+            shadow_nodes = set(rare("shadowRootType")[0])      # the nodes inside shadow trees
+
+            def slotted(r):
+                """Root r is light DOM content assigned to a slot: the snapshot puts it under the
+                <slot> of a shadow tree, whose own ancestors it was not checked against."""
+                if r in shadow_nodes:
+                    return False
+                a = parent[r] if r < len(parent) else -1
+                while 0 <= a < len(names):
+                    if a in shadow_nodes:
+                        return True
+                    a = parent[a] if a < len(parent) else -1
+                return False
+            from array import array
+            pool = (array("q"), array("d"), array("d"))      # the document's parts: paint, x0, x1
+            part, none_ptr, box = {}, set(), {}      # parts per root: (paint, x0, x1)
+            for li, n in enumerate(lay["nodeIndex"]):
+                if n >= len(names) or n not in style_of:
+                    continue
+                x, y, w, h = lay["bounds"][li]
+                if w <= 0 or h <= 0:
+                    continue
+                s_ = style_of[n]
+                drawn = paints(n, li)
+                # a positioned box that receives pointer events hides what lies under it (D-200): a
+                # part of the document over a layer's content, painted or not
+                if not (drawn or (len(s_) == len(STYLE_PROPS) and s_[S["visibility"]] == "visible"
+                                  and s_[S["pointer-events"]] != "none"
+                                  and s_[S["position"]] in ("absolute", "fixed", "sticky")
+                                  and attr(n, "inert") is None
+                                  and not any(attr(q, "inert") is not None for q in ancestors(n)))):
+                    continue
+                r = root_node(n)
+                if r < 0:
+                    pool[0].append(paint[li])
+                    pool[1].append(x)
+                    pool[2].append(x + w)
+                    continue
+                part.setdefault(r, []).append((paint[li], x, x + w))
+                if drawn:
+                    b = box.get(r)
+                    box[r] = (x, y, x + w, y + h) if b is None else (min(b[0], x), min(b[1], y), max(b[2], x + w),
+                                                                    max(b[3], y + h))
+                    if s_[S["pointer-events"]] == "none":
+                        none_ptr.add(r)
+            cand = []
+            for r in roots:
+                b = box.get(r)
+                if slotted(r):
+                    fall["shadow"] += 1
+                elif b is None:
+                    fall["empty"] += 1
+                elif r in none_ptr:
+                    fall["pointer"] += 1
+                elif min(b[2], vp_rect[0] + vp_rect[2]) <= max(b[0], vp_rect[0]) \
+                        or min(b[3], vp_rect[1] + vp_rect[3]) <= max(b[1], vp_rect[1]):
+                    fall["offscreen"] += 1
+                else:
+                    cand.append(r)
+            if not cand:
+                return
+            import numpy as np
+
+            def runs_of(r, low):
+                """[(x0, x1, paint)] of root r's parts: x ranges merged where they overlap, then into
+                at most RUNS_MAX by grouping neighbours; paint the lowest of a run (low: what a layer
+                must exceed) or the highest (what lies in the document). Each loses detail only
+                towards more fallbacks."""
+                out_ = []
+                pick = min if low else max
+                for p_, a, b in sorted(part[r], key=lambda e: e[1]):
+                    if out_ and a < out_[-1][1]:
+                        out_[-1] = (out_[-1][0], max(out_[-1][1], b), pick(out_[-1][2], p_))
+                    else:
+                        out_.append((a, b, p_))
+                if len(out_) > RUNS_MAX:
+                    k = -(-len(out_) // RUNS_MAX)
+                    out_ = [(g[0][0], max(e[1] for e in g), pick(e[2] for e in g))
+                            for g in (out_[i:i + k] for i in range(0, len(out_), k))]
+                return out_
+            lowest = {r: min(e[0] for e in part[r]) for r in cand}
+            # at most LAYERS_MAX roots are weighed; those that paint highest are kept: what is left
+            # below them in the document cannot cover them
+            if len(cand) > LAYERS_MAX:
+                keep = set(sorted(cand, key=lambda r: (lowest[r], r))[-LAYERS_MAX:])
+                fall["cap"] += len(cand) - len(keep)
+                gone_ = [r for r in cand if r not in keep]
+                cand = [r for r in cand if r in keep]
+            else:
+                gone_ = []
+            # roots that fell back before the weighing (slotted, empty, pointer-events none,
+            # offscreen) are document content too: what they paint or catch above a root counts
+            early = set(cand) | set(gone_)
+            gone_ += [r for r in roots if r not in early and r in part]
+            runs = {r: runs_of(r, True) for r in cand}
+            low_all = min(e[2] for r in cand for e in runs[r])
+            pp = np.frombuffer(pool[0], dtype=np.int64) if len(pool[0]) else np.zeros(0, dtype=np.int64)
+            keep_pool = pp >= low_all           # the rest lies below every root: nothing to compare
+            pa = pp[keep_pool]
+            xa0 = np.frombuffer(pool[1], dtype=np.float64)[keep_pool] if len(pp) else np.zeros(0)
+            xa1 = np.frombuffer(pool[2], dtype=np.float64)[keep_pool] if len(pp) else np.zeros(0)
+
+            def add_pool(roots_):
+                ps, x0s, x1s = [], [], []
+                for r in roots_:
+                    for a, b, p_ in runs_of(r, False):
+                        ps.append(p_)
+                        x0s.append(a)
+                        x1s.append(b)
+                return (np.array(ps, dtype=np.int64), np.array(x0s, dtype=np.float64),
+                        np.array(x1s, dtype=np.float64))
+            if gone_:
+                e = add_pool(gone_)
+                pa, xa0, xa1 = np.concatenate([pa, e[0]]), np.concatenate([xa0, e[1]]), np.concatenate([xa1, e[2]])
+            layered = list(cand)
+            # each round compares the roots left with what was added to the document since they
+            # were last compared (at first all of it); a root that paints below any part of it
+            # overlapping it joins the document too
+            while layered:
+                gone = [r for r in layered
+                        if any(bool(((xa0 < x1) & (xa1 > x0) & (pa >= p_)).any()) for x0, x1, p_ in runs[r])]
+                if not gone:
+                    break
+                fall["paint"] += len(gone)
+                layered = [r for r in layered if r not in gone]
+                pa, xa0, xa1 = add_pool(gone)
+            layered.sort()
+            for r in layered:
+                layer_min[len(layer_slot)] = lowest[r]
+                layer_slot[r] = len(layer_slot)
+
+        if marked:
+            plan_layers()
+        objs = []       # (paint order, phase, seq, object, layer slot)
         seq = 0
 
-        def add(order, phase, o, clip):
+        def add(order, phase, o, clip, lr=-1, box=None):
+            """lr: the layer slot of the object's viewport-fixed root, or -1 (the document); box:
+            what it covers (x, y, w, h) px, for a TEXT (a RECT and a DRAW_IMAGE give theirs)."""
             nonlocal seq
+            if lr >= 0 and box is None:
+                box = tuple(v / 64 for v in (o["bounds"] if o["op"] == P().RECT else o["dest"]))
             if clip is not None:
                 if clip[2] <= 0 or clip[3] <= 0:
                     st["clipped_out"] += 1
                     return
+                if lr >= 0 and clip == vp_rect and intersect(vp_rect, box) == tuple(float(v) for v in box):
+                    clip = None             # a layer's object wholly within the viewport needs no clip
+            if clip is not None:
                 o["clip"] = (fx(clip[0]), fx(clip[1]), fx(clip[2]), fx(clip[3]))
                 o["header_flags"] = 1
             else:
                 o["clip"], o["header_flags"] = None, 0
             o["parent_id"] = 0
-            objs.append((order, phase, seq, o))
+            if lr >= 0:
+                grow(lr, intersect(clip, box) if clip is not None else box)
+            objs.append((order, phase, seq, o, lr))
             seq += 1
 
         # element boxes: backgrounds, borders, replaced content
@@ -1076,6 +1424,9 @@ class Converter:
             if w <= 0 or h <= 0 or x + w <= 0 or y + h <= 0 or x >= doc_w or y >= doc_h:
                 continue
             clip, invisible = content_state(parent[n] if n < len(parent) else -1)
+            lr = rootof(n)
+            if lr >= 0 and n in layer_slot:     # the root itself: its own clip is the viewport
+                clip = vp_rect
             if s[S["visibility"]] == "visible" and s[S["pointer-events"]] != "none" \
                     and s[S["position"]] in ("absolute", "fixed", "sticky") \
                     and attr(n, "inert") is None and not any(attr(q, "inert") is not None for q in ancestors(n)):
@@ -1084,7 +1435,7 @@ class Converter:
                 # unless the box is the target's own or inside it (a stretched link's ::after)
                 cover = intersect(clip, (x, y, w, h)) if clip else (x, y, w, h)
                 if cover[2] > 0 and cover[3] > 0:
-                    blockers.append((paint[li], cover, n))
+                    blockers.append((paint[li], cover, n, lr))
             if invisible or s[S["visibility"]] != "visible" or s[S["opacity"]] == "0":
                 continue
             if clip is not None:
@@ -1122,7 +1473,7 @@ class Converter:
                 add(order, 0, {"op": P().RECT, "bounds": (fx(x), fx(y), fx(w), fx(h)),
                                "flags": 1 if has_fill else 0,
                                "fill": over_white(fill) if has_fill else (0, 0, 0), "borders": borders},
-                    clip)
+                    clip, lr)
                 st["rects"] += 1
             if is_replaced(names[n]):
                 bitmap(names[n].lower(), order, 1, x, y, w, h, clip,
@@ -1365,7 +1716,7 @@ class Converter:
                 o = {"op": P().TEXT, "font_id": ids[i], "color": over_white(tcol), "x": pos[i],
                      "baseline": baseline, "flags": 2 if any(a < 0 or a > 65535 for a in seg) else 0,
                      "char_count": j - i, "text": bytes(data[i:j]), "advances": seg}
-                add(paint[li], 2, o, clip)
+                add(paint[li], 2, o, clip, rootof(n), (x, y, w, h))
                 texts += [(o, i)] * (j - i)
                 i = j
             # characters without a windows-1252 form: Chromium's pixels at their place
@@ -1382,9 +1733,9 @@ class Converter:
                         gy0 = min(gy0, baseline / 64 - min(ia, 2 * size))
                         gy1 = max(gy1, baseline / 64 + min(idn, size))
 
-                def target(img, g0=g0, g1=g1, texts=texts, order=paint[li], clip=clip):
+                def target(img, g0=g0, g1=g1, texts=texts, order=paint[li], clip=clip, lr=rootof(n)):
                     if img is not None:
-                        add(order, 1, img, clip)
+                        add(order, 1, img, clip, lr)
                         return
                     for gi in range(g0, g1 + 1):
                         o, i0 = texts[gi]
@@ -1393,26 +1744,33 @@ class Converter:
                         o["text"] = bytes(t)
                         st["replaced_chars"] += 1
                 st["glyph_chars"] += g1 - g0 + 1
-                if not bm.request("glyph", gx0, gy0, gx1 - gx0, gy1 - gy0, clip, target, owner=owner(n)):
+                if not bm.request("glyph", gx0, gy0, gx1 - gx0, gy1 - gy0, clip, target, owner=owner(n),
+                                  layer=rootof(n) if rootof(n) >= 0 else None):
                     target(None)
             st["texts"] += len({id(o) for o, _ in texts})
             st["chars"] += len(data)
+        if layer_slot and hasattr(self.source, "layer_roots"):
+            # the live roots of the layers, for the bitmaps: layer tiles keep them, document tiles fade them
+            self.source.snapshot_scroll = (sx_, sy_)
+            self.source.layer_roots = [bids[r] if r < len(bids) else 0 for r in sorted(layer_slot, key=layer_slot.get)]
         self.images = bm.resolve()
         self.image_kinds = bm.kinds
         st.update(bm.stats)
         objs.sort(key=lambda e: (e[0], e[1], e[2]))
-        out = [o for _, _, _, o in objs]
         # Regions after everything drawn, in their content's paint order: the last region
         # containing a point is the topmost one. Adjacent boxes of one element on a line
         # are merged.
         # Blockers are indexed by bands of the page's height (D-200: the work is bounded on pages
         # with many positioned boxes), and a region cut into more than REGION_PARTS_MAX parts is
         # kept whole: the server's own hit test still decides each click (10.12 step 4).
+        # Per layer (fixed layers): a layer's positioned boxes cut only its own regions, and the
+        # document's regions are cut only by the document's boxes; a root that became a layer
+        # cuts nothing of the document.
         visible = []
         bands = {}
-        for i, (bo, b, bn) in enumerate(blockers):
+        for i, (bo, b, bn, bl) in enumerate(blockers):
             for k in range(int(b[1]) // BLOCKER_BAND, int(b[1] + b[3]) // BLOCKER_BAND + 1):
-                bands.setdefault(k, []).append(i)
+                bands.setdefault((bl, k), []).append(i)
         owns_memo = {}
 
         def inside(bn, t):
@@ -1426,13 +1784,13 @@ class Converter:
             return owns_memo[key]
 
         st["blockers"], st["regions_fragmented"] = len(blockers), 0
-        for order, seq, lid, r in sorted(regions):
+        for order, seq, lid, r, rl in sorted(regions):
             parts = [r]
             cand = sorted({i for k in range(int(r[1]) // BLOCKER_BAND, int(r[1] + r[3]) // BLOCKER_BAND + 1)
-                           for i in bands.get(k, ())})
+                           for i in bands.get((rl, k), ())})
             t = target_dom.get(lid, -1)
             for i in cand:
-                bo, b, bn = blockers[i]
+                bo, b, bn, _ = blockers[i]
                 if bo > order and not inside(bn, t):
                     parts = [q for p in parts for q in subtract(p, b)]
                     if len(parts) > REGION_PARTS_MAX:
@@ -1440,26 +1798,65 @@ class Converter:
                         parts = [r]
                         break
             st["regions_covered"] += 1 if not parts else 0
-            visible += [(order, seq, lid, p) for p in parts]
+            visible += [(order, seq, lid, p, rl) for p in parts]
         merged = []
-        for _, _, lid, r in visible:
+        for _, _, lid, r, rl in visible:
             if merged:
-                pl, pr = merged[-1]
-                if pl == lid and abs(pr[1] - r[1]) < 0.5 and abs(pr[3] - r[3]) < 0.5 \
+                pl, pr, pll = merged[-1]
+                if pl == lid and pll == rl and abs(pr[1] - r[1]) < 0.5 and abs(pr[3] - r[3]) < 0.5 \
                         and -0.5 <= r[0] - (pr[0] + pr[2]) <= 2:
-                    merged[-1] = (lid, (pr[0], pr[1], r[0] + r[2] - pr[0], pr[3]))
+                    merged[-1] = (lid, (pr[0], pr[1], r[0] + r[2] - pr[0], pr[3]), rl)
                     continue
-            merged.append((lid, r))
-        for tn, (x, y, w, h) in merged:
+            merged.append((lid, r, rl))
+        for _, r, rl in merged:
+            if rl >= 0:
+                grow(rl, r)
+        # The objects in paint order; each layer's LAYER object at the lowest paint order of its root
+        # (so a layer's rank among the layers is its root's, whatever became of its objects; a LAYER
+        # precedes its children, 9.2), the children's coordinates normalised by the snapshot's scroll
+        # offset (FIXED: a child at p is drawn at round(p), 9.6).
+        sh = (fx(sx_), fx(sy_))
+        out, tags, layer_of = [], [], {}
+
+        def layer_object(slot):
+            if slot not in layer_of:
+                e = intersect((ext[slot][0], ext[slot][1], ext[slot][2] - ext[slot][0], ext[slot][3] - ext[slot][1]),
+                              vp_rect)
+                lo = {"op": P().LAYER, "bounds": (fx(e[0]) - sh[0], fx(e[1]) - sh[1], fx(e[2]), fx(e[3])), "mode": 1,
+                      "sticky_top": 0, "limit_bottom": 0, "clip": None, "header_flags": 0, "parent_id": 0}
+                layer_of[slot] = lo
+                out.append(lo)
+                tags.append(-1)
+
+        def place(o, lr):
+            if lr >= 0:
+                layer_object(lr)
+                shift(o, sh)
+            out.append(o)
+            tags.append(lr)
+        pending = sorted(ext, key=lambda k: (layer_min.get(k, 0), k))
+        for oo, _, _, o, lr in objs:
+            while pending and layer_min.get(pending[0], 0) <= oo:
+                layer_object(pending.pop(0))
+            place(o, lr)
+        for k in pending:
+            layer_object(k)
+        for tn, (x, y, w, h), rl in merged:
             kind, flags, text = rinfo[tn]
-            out.append({"op": P().INTERACTIVE_REGION, "bounds": (fx(x), fx(y), fx(w), fx(h)),
-                        "kind": kind, "action": TEXT_ENTRY if kind == TEXT_INPUT else REMOTE_CLICK,
-                        "flags": flags, "target_node": tn, "text": text, "clip": None,
-                        "header_flags": 0, "parent_id": 0})
+            place({"op": P().INTERACTIVE_REGION, "bounds": (fx(x), fx(y), fx(w), fx(h)),
+                   "kind": kind, "action": TEXT_ENTRY if kind == TEXT_INPUT else REMOTE_CLICK,
+                   "flags": flags, "target_node": tn, "text": text, "clip": None,
+                   "header_flags": 0, "parent_id": 0}, rl)
         st["links"], st["regions"] = len(links), len(merged)
         st["controls"] = n_controls[0]
         for i, o in enumerate(out):
             o["object_id"], o["paint_order"] = i + 1, i
+        for o, lr in zip(out, tags):
+            if lr >= 0:
+                o["parent_id"] = layer_of[lr]["object_id"]
+        st["layers"], st["layered_objects"] = len(layer_of), sum(1 for lr in tags if lr >= 0)
+        fall["empty"] += len(layer_slot) - len(layer_of)
+        st["layer_fallbacks"] = {k: v for k, v in fall.items() if v}
         title = (cap.get("title") or "").encode("cp1252", "replace")[:255]
         anchors = fragment_targets(names, attrs, strings, layout_of, lay["bounds"])
         st["anchors"] = len(anchors)
@@ -1545,6 +1942,24 @@ def subtract(r, b):
     out = [(x, y, w, i[1] - y), (x, i[1] + i[3], w, y + h - i[1] - i[3]),
            (x, i[1], i[0] - x, i[3]), (i[0] + i[2], i[1], x + w - i[0] - i[2], i[3])]
     return [q for q in out if q[2] > 0.5 and q[3] > 0.5]
+
+
+def shift(o, sh):
+    """Moves object o (RECT, TEXT, DRAW_IMAGE or INTERACTIVE_REGION) by minus sh = (dx, dy) in fx,
+    its clip too: the coordinates of a viewport-fixed layer's child (PROTOCOL.md 9.6, FIXED)."""
+    dx, dy = sh
+    op, p = o["op"], P()
+    if op in (p.RECT, p.INTERACTIVE_REGION):
+        b = o["bounds"]
+        o["bounds"] = (b[0] - dx, b[1] - dy, b[2], b[3])
+    elif op == p.TEXT:
+        o["x"], o["baseline"] = o["x"] - dx, o["baseline"] - dy
+    elif op == p.DRAW_IMAGE:
+        d = o["dest"]
+        o["dest"] = (d[0] - dx, d[1] - dy, d[2], d[3])
+    c = o.get("clip")
+    if c:
+        o["clip"] = (c[0] - dx, c[1] - dy, c[2], c[3])
 
 
 def intersect(a, b):

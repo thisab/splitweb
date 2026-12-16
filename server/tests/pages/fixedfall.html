@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Fixed layers: what stays in the document</title>
+<style>
+body{margin:0;height:1500px;font:16px/20px sans-serif}
+.f{position:fixed;top:10px;width:40px;height:30px;z-index:10}
+#ok{left:0;background:#080}
+#filt{filter:opacity(0.9)} #filt .f{left:50px;background:#800}
+#cont{contain:paint} #cont .f{left:100px;background:#880}
+#will{will-change:transform} #will .f{left:150px;background:#088}
+#dlg{position:fixed;left:200px;top:100px;width:100px;height:50px;background:#fff;border:2px solid #000;z-index:10}
+#pop{left:320px;top:100px;width:100px;height:50px;margin:0;background:#eee}
+#sl{left:450px;background:#808}
+</style></head>
+<body>
+<div class="f" id="ok"></div>
+<div id="filt"><div class="f"></div></div>
+<div id="cont"><div class="f"></div></div>
+<div id="will"><div class="f"></div></div>
+<dialog id="dlg">modal</dialog>
+<div id="pop" popover>popover</div>
+<div id="host"><div class="f" id="sl"></div></div>
+<div id="open"></div>
+<script>
+document.getElementById('dlg').showModal();
+document.getElementById('pop').showPopover();
+var h = document.getElementById('host').attachShadow({mode: 'open'});
+h.innerHTML = '<slot></slot>';
+var o = document.getElementById('open').attachShadow({mode: 'open'});
+o.innerHTML = '<style>.g{position:fixed;left:500px;top:10px;width:40px;height:30px;background:#048;z-index:10}</style><div class="g"></div>';
+</script>
+</body></html>

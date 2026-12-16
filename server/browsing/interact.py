@@ -103,7 +103,7 @@ INTERACT_JS = r"""function (el, a) {
     return {r: 'ok', length: v.length};
   }
   const bx = scrollX, by = scrollY;
-  scrollTo(a.sx, a.sy);
+  scrollTo({left: a.sx, top: a.sy, behavior: 'instant'});     // instantaneous whatever scroll-behavior the page sets
   const ax = scrollX, ay = scrollY;
   if (Math.abs(ax - a.sx) > 1 || Math.abs(ay - a.sy) > 1) return no('stale', 'the scroll position was not reached');
   const moved = Math.round(Math.max(Math.abs(ax - bx), Math.abs(ay - by)));

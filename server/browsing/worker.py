@@ -314,7 +314,7 @@ class Worker(threading.Thread):
                  f"store {len(self.store.entries)} images, {self.store.stored_bytes()} bytes, "
                  f"{self.store.stats['encoded']} encoded in {self.store.stats['encode_ms']:.0f} ms), "
                  f"{st['links']} links in {st['regions']} regions ({st['regions_covered']} covered), "
-                 f"{st.get('anchors', 0)} fragment targets; "
+                 f"{st.get('anchors', 0)} fragment targets{layers_note(st)}; "
                  f"{st['unknown_colors']} unknown colours, {st['transparent_text']} transparent text runs, "
                  f"{st['effect_text']} as bitmaps, {st['stroke_text']} stroked; "
                  f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
@@ -411,7 +411,7 @@ class Worker(threading.Thread):
         self.last_stats = st
         self.log(f"captured again: {len(page.objects)} objects, {st['regions']} regions "
                  f"({st.get('controls', 0)} controls), capture {int((t2 - t1) * 1000)} ms {tm}, "
-                 f"convert {int((t3 - t2) * 1000)} ms{note}{tiles_note(st)}; "
+                 f"convert {int((t3 - t2) * 1000)} ms{note}{tiles_note(st)}{layers_note(st)}; "
                  f"lazy images {lazy_note(cap)}")
         return page, size, key
 
@@ -532,6 +532,17 @@ def tiles_note(st):
     if st.get("capture_stopped"):
         out += f", capture stopped: {st['capture_stopped']}"
     return out + ")"
+
+
+def layers_note(st):
+    """The viewport-fixed layers of a document, for the log: how many were emitted, with how many
+    objects, and the fixed elements kept in the document by reason (counts only)."""
+    fb = st.get("layer_fallbacks") or {}
+    if not st.get("layers") and not fb:
+        return ""
+    why = ", ".join(f"{n} {k}" for k, n in fb.items())
+    return f"; {st.get('layers', 0)} fixed layers ({st.get('layered_objects', 0)} objects)" + (
+        f", {why} left in the document" if why else "")
 
 
 def unloaded_note(cap):

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Fixed layers: document parts above a fixed header</title>
+<style>
+body{margin:0;height:1500px;font:16px/20px sans-serif}
+#hdr{position:fixed;top:0;left:0;right:0;height:40px;background:#c00;z-index:5}
+#flex{display:flex;margin-top:100px}
+#pseudo{transform:translateZ(0);z-index:20;width:40px;height:20px}
+#pseudo::after{content:"Y";color:#00c}
+#block{position:absolute;top:0;left:0;width:100px;height:20px;z-index:20}
+#faded{position:absolute;top:0;left:0;width:100px;height:20px;z-index:20;opacity:0;background:#f0f}
+#catch{position:fixed;top:0;left:0;width:100px;height:20px;z-index:20}
+#veil{position:fixed;top:0;left:0;width:100px;height:20px;z-index:20;background:#0f0;pointer-events:none}
+</style></head>
+<body>
+<div id="hdr"><a href="/result.html?t=hdr" style="color:#fff">Header</a></div>
+<script>
+var m = location.search.slice(1);
+if (m === 'pseudo') document.body.insertAdjacentHTML('beforeend', '<div id="flex"><div id="pseudo"></div></div>');
+if (m === 'block') document.body.insertAdjacentHTML('beforeend', '<a id="block" href="/result.html?t=ov"></a>');
+if (m === 'faded') document.body.insertAdjacentHTML('beforeend', '<div id="faded"></div>');
+if (m === 'catch') document.body.insertAdjacentHTML('beforeend', '<div id="catch" onclick="1"></div>');
+if (m === 'veil') document.body.insertAdjacentHTML('beforeend', '<div id="veil"></div>');
+</script>
+</body></html>

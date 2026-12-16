@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Fixed layers</title>
+<style>
+body{margin:0;font:16px/20px sans-serif;background:#fff}
+#hdr{position:fixed;top:0;left:0;right:0;height:40px;background:#c00;color:#fff;z-index:50}
+#hdr a{position:absolute;left:10px;top:10px;color:#fff}
+#hc{position:absolute;right:10px;top:5px}
+#hdr #hl2{left:230px}
+#shield{position:absolute;left:225px;top:0;width:60px;height:40px}
+#ban{position:fixed;left:0;right:0;bottom:0;height:50px;background:#333;z-index:40}
+#ban button{position:absolute;left:20px;top:10px;width:120px;height:30px}
+#top{display:flex;height:30px}
+#top a{display:block;width:100px;height:30px;margin-left:20px;background:#cfc}
+.row{display:block;width:200px;height:30px;margin:0 0 270px 20px;background:#def}
+#row0{margin-top:70px}
+#tr{transform:translateZ(0);height:0}
+#tfix{position:fixed;top:100px;right:10px;width:100px;height:30px;background:#0cf;z-index:30}
+#pe{position:fixed;top:200px;left:300px;width:120px;height:30px;background:#0ff;pointer-events:none;z-index:20}
+#under{position:fixed;top:260px;left:0;width:150px;height:30px;background:#ff0;z-index:1}
+#over{position:absolute;top:1500px;left:0;width:100px;height:20px;background:#f0f;z-index:2}
+</style></head>
+<body>
+<div id="hdr"><a id="hl" href="/result.html?t=hdr">Header link</a><a id="hl2" href="/result.html?t=hl2">Cut</a><div id="shield"></div><canvas id="hc" width="40" height="30"></canvas></div>
+<div id="ban"><button id="bn" onclick="location.href='/result.html?t=banner'">Accept</button></div>
+<div id="top"><canvas id="lc" width="200" height="30"></canvas><a id="lt" href="/result.html?t=top"></a></div>
+<a class="row" id="row0" href="/result.html?t=l0"></a>
+<a class="row" id="row1" href="/result.html?t=l1"></a>
+<a class="row" id="row2" href="/result.html?t=l2"></a>
+<a class="row" id="row3" href="/result.html?t=l3"></a>
+<div id="tr"><div id="tfix"><a id="tfl" href="/result.html?t=tf">tf</a></div></div>
+<div id="pe"></div>
+<div id="under"><a id="unl" href="/result.html?t=un">under</a></div>
+<div id="over"></div>
+<script>
+var c = document.getElementById('hc').getContext('2d'); c.fillStyle = '#0f0'; c.fillRect(0, 0, 40, 30);
+c = document.getElementById('lc').getContext('2d'); c.fillStyle = '#00f'; c.fillRect(0, 0, 200, 30);
+</script>
+</body></html>

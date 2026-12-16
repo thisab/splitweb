@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Fixed layers: 2000 fixed boxes</title>
+<style>body{margin:0;height:3000px;font:16px sans-serif} .f{position:fixed;top:10px;width:60px;height:30px}</style></head>
+<body><p style="margin-top:100px">Two thousand fixed boxes, each over the previous one.</p>
+<script>
+for (var i = 0; i < 2000; i++) {
+  var d = document.createElement('div'); d.className = 'f';
+  d.style.left = ((i * 3) % 500) + 'px'; d.style.zIndex = i + 1; d.style.background = 'rgb(' + (i % 256) + ',120,200)';
+  document.body.appendChild(d);
+}
+</script></body></html>

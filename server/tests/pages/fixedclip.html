@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Fixed layers: clips</title>
+<style>
+body{margin:0;height:2000px;font:16px/20px sans-serif}
+#ov{overflow:hidden;width:100px;height:20px;margin:300px 0 0 10px;background:#eee}
+#fx{position:fixed;left:200px;top:100px;width:150px;height:60px;background:#0a0;z-index:5}
+#fx a{position:absolute;left:5px;top:5px;color:#fff}
+#tall{position:fixed;right:0;top:-30px;width:40px;height:600px;background:#a0a;z-index:6}
+#tall a{position:absolute;left:0;top:50px;width:40px;height:30px;background:#fc0}
+#far{position:fixed;left:0;top:2500px;width:50px;height:50px;background:#099;z-index:7}
+</style></head>
+<body>
+<div id="ov"><div id="fx"><a id="fl" href="/result.html?t=fx">inside</a></div></div>
+<div id="tall"><a id="tl" href="/result.html?t=tall"></a></div>
+<div id="far"></div>
+</body></html>
