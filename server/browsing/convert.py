@@ -436,7 +436,7 @@ LAZY_JS = r"""(op) => {
       const b = rect.call(e);
       if (!(b.width >= 1 && b.height >= 1)) return null;
       const c = complete.call(e), w = nw.call(e), src = cur.call(e) || '';
-      return {strict: !c || (w === 0 && !src),
+      return {loading: !c, strict: !c || (w === 0 && !src),
               suspect: b.width >= 32 && b.height >= 32 && (!c || w <= 2 || nh.call(e) <= 2 || src.startsWith('data:'))};
     } catch (err) { return null; } };
   if (op === 'eager') {
@@ -445,9 +445,9 @@ LAZY_JS = r"""(op) => {
     return n;
   }
   if (op === 'count') {
-    let strict = 0, suspect = 0;
-    for (const e of imgs) { const s = state(e); if (s) { strict += s.strict; suspect += s.suspect; } }
-    return {imgs: imgs.length, strict, suspect};
+    let strict = 0, suspect = 0, loading = 0;
+    for (const e of imgs) { const s = state(e); if (s) { strict += s.strict; suspect += s.suspect; loading += s.loading; } }
+    return {imgs: imgs.length, strict, suspect, loading};
   }
   if (op === 'unmark') {
     let n = 0;
@@ -497,14 +497,18 @@ SCROLL_AT_JS = "() => [scrollX, scrollY]"
 SCROLL_TO_JS = "([x, y]) => { scrollTo(x, y); return [scrollX, scrollY]; }"
 
 
-def acquire_images(world, budget_s=ACQUIRE_MAX_S):
+def acquire_images(world, budget_s=ACQUIRE_MAX_S, scroll=True):
     """C1, the acquisition phase (separate from the consistent capture, D-191 R1): makes
     lazy images load, within budget_s seconds, in the capture's world (world.World); returns
     what was done (for the log). The page's own scripts run meanwhile and may react to the
     scroll pass: the capture that follows starts from the state this leaves. Never fails the
-    capture; the scroll position is restored on every exit."""
+    capture; the scroll position is restored on every exit.
+    scroll False (D-200 item 5, a refresh or late recapture): the light acquisition, without
+    the scroll pass (a growing feed is not extended): lazy images are made eager and the
+    images that have a box and are still loading are waited for, once, within the budget;
+    "waited" is how many were loading at the start of the wait."""
     t0 = time.monotonic()
-    res = {"eager": 0, "pass": None, "wait_ms": []}
+    res = {"eager": 0, "pass": None, "wait_ms": [], "light": not scroll}
     left = lambda: budget_s - (time.monotonic() - t0)
 
     def ms(cap):
@@ -513,6 +517,12 @@ def acquire_images(world, budget_s=ACQUIRE_MAX_S):
     at = None
     try:
         res["eager"] = world.run(LAZY_JS, "eager")
+        if not scroll:
+            res["waited"] = (world.run(LAZY_JS, "count") or {}).get("loading", 0)
+            if res["waited"] and ms(LAZY_WAIT_MS) > 0:
+                res["wait_ms"].append(world.run(LAZY_WAIT_JS, ms(LAZY_WAIT_MS)))
+            res["ms"] = int((time.monotonic() - t0) * 1000)
+            return res
         if res["eager"] and ms(LAZY_WAIT_MS) > 0:
             res["wait_ms"].append(world.run(LAZY_WAIT_JS, ms(LAZY_WAIT_MS)))
         before = world.run(LAZY_JS, "count")
@@ -574,7 +584,7 @@ def settle_layout(world, max_ms=SETTLE_MS):
     return int((time.monotonic() - t0) * 1000)
 
 
-def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S):
+def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S, scroll=True):
     """Snapshot of the loaded page: dict for to_page(), plus timings in ms. With
     full_shot, also a screenshot of the whole page (up to SCREENSHOT_MAX_HEIGHT) when it
     has content for bitmaps, for converting the capture later without the page;
@@ -582,16 +592,16 @@ def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S):
     `natural`, the intrinsic sizes of the images are read too (log only, D6 P0).
 
     Two phases (D-191 R1): acquisition (acquire_images, skipped with acquire_s None, as for a
-    second capture of the same load), during which the page may react freely, then a settle
-    and the consistent capture, whose bitmaps the converter verifies against this snapshot
-    (bitmaps.BandSource). Every script runs in the capture's isolated world (world.World)."""
+    second capture of the same load; without its scroll pass with scroll False, D-200),
+    during which the page may react freely, then a settle and the consistent capture, whose
+    bitmaps the converter verifies against this snapshot (bitmaps.BandSource). Every script runs in the capture's isolated world (world.World)."""
     from .worker import settle
     from .world import World
     world = World.of(cdp)
     world.fresh()                   # this document's world (the page may have navigated)
     t = {}
-    lazy = acquire_images(world, max(0.0, min(ACQUIRE_MAX_S, acquire_s))) if acquire_s is not None else None
-    if lazy and (lazy.get("pass") or lazy.get("eager")):
+    lazy = acquire_images(world, max(0.0, min(ACQUIRE_MAX_S, acquire_s)), scroll) if acquire_s is not None else None
+    if lazy and (lazy.get("pass") or lazy.get("eager") or any(m != 0 for m in lazy.get("wait_ms", ()))):
         t["settle_ms"] = settle_layout(world)
     t0 = time.monotonic()
     revealed = world.run(REVEAL_JS)

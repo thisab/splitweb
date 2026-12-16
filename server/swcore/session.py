@@ -538,17 +538,32 @@ class Session:
         if self.dl and self.dl.state == "offered" and time.monotonic() >= self.dl.expires:
             self.dl_end(2, "the offer expired")
 
+    def history_move(self, name, to):
+        """BACK or FORWARD to history entry `to`, for the log (D-200 item 6): the 1-based
+        position, never the address. A move to another fragment of the document shown is
+        said so (no load follows)."""
+        frag = (self.shown >= 0 and self.last_page is not None and to != self.shown
+                and same_document(norm(self.history[to][1]), norm(self.history[self.shown][1])))
+        log(self.sid, f"{name} to entry {to + 1} of {len(self.history)}"
+                      + (" (a fragment of the document shown: no load)" if frag else ""))
+
     def on_back(self, msg):
         self.abandon()
         if self.at > 0:
+            self.history_move("BACK", self.at - 1)
             self.at -= 1
             self.show()
+        else:
+            log(self.sid, f"BACK: no earlier entry (at entry {self.at + 1} of {len(self.history)}); nothing done")
 
     def on_forward(self, msg):
         self.abandon()
         if self.at < len(self.history) - 1:
+            self.history_move("FORWARD", self.at + 1)
             self.at += 1
             self.show()
+        else:
+            log(self.sid, f"FORWARD: no later entry (at entry {self.at + 1} of {len(self.history)}); nothing done")
 
     def on_reload(self, msg):
         self.abandon()

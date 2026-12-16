@@ -324,14 +324,20 @@ class Worker(threading.Thread):
 
     def capture_loop(self, job, size, note, acquire=True, cancel=None):
         """Captures and converts the page in the tab (laid out for size): returns (page,
-        statistics, capture, timings, size, note, (t1, t2, t3), page load). acquire: the lazy
-        images are acquired first (C1); cancel: a function that stops the bitmap capture."""
+        statistics, capture, timings, size, note, (t1, t2, t3), page load). acquire: True, the
+        lazy images are acquired first (C1: a load); "light", the light acquisition of a refresh
+        or late recapture (D-200: images made eager and the ones loading waited for, no scroll
+        pass); None or False, none. Either way at most once per layout (a recapture because the
+        page moved does not acquire again), within min(ACQUIRE_MAX_S, the time left before the
+        job's deadline - CAPTURE_RESERVE_S); a light one is not repeated after a relayout.
+        cancel: a function that stops the bitmap capture."""
         from .convert import Converter, capture
         # A RESIZE that arrives during the capture or conversion is followed here: the
         # work is done again at the newest size (at most MAX_RELAYOUTS times; the
         # session checks the size of the result once more, D-097).
         b = self.browser
         relayouts = recaptures = 0
+        mode = acquire
         acquired = None                     # lazy images: once per layout, not for a recapture (R1)
         while True:
             from .interact import load_key
@@ -342,9 +348,10 @@ class Worker(threading.Thread):
                 from .convert import ACQUIRE_MAX_S, CAPTURE_RESERVE_S
                 left = self.cur["deadline"] - time.monotonic() if self.cur else ACQUIRE_MAX_S + CAPTURE_RESERVE_S
                 cap, tm = capture(b.page, b.cdp, natural=getattr(self.a, "log_images", False),
-                                  acquire_s=max(0.0, min(ACQUIRE_MAX_S, left - CAPTURE_RESERVE_S)) if acquire else None)
+                                  acquire_s=max(0.0, min(ACQUIRE_MAX_S, left - CAPTURE_RESERVE_S)) if acquire else None,
+                                  scroll=acquire is True)
             if acquire:
-                acquire, acquired = False, cap.get("lazy")
+                acquire, acquired = None, cap.get("lazy")
             elif cap.get("lazy") is None:
                 cap["lazy"] = acquired
             t2 = time.monotonic()
@@ -378,7 +385,7 @@ class Worker(threading.Thread):
             if tuple(self.viewport()) == size or relayouts + 1 >= MAX_RELAYOUTS:
                 break
             relayouts += 1
-            acquire = True
+            acquire = mode is True      # a load acquires again for the new layout; a light one does not
             note += f", laid out again for {self.viewport()[0]}x{self.viewport()[1]}"
             with self.stage(job, "layout"):
                 size = self.fit_viewport()
@@ -386,7 +393,9 @@ class Worker(threading.Thread):
 
     def capture_for(self, job, acquire):
         """(page, size, page load) of the page in the tab as it is now, for an interaction or a
-        late recapture. The bitmap capture stops as soon as the job is abandoned. The page is
+        late recapture. acquire True: a load's acquisition (C1); False: the light one of a refresh
+        or recapture (D-200 item 5: lazy images made eager, images loading waited for, no scroll
+        pass, once per request). The bitmap capture stops as soon as the job is abandoned. The page is
         scrolled to the top first, as for a load: fixed elements then stand where a load's
         document has them, and a refresh differs only where the page does."""
         from .convert import SCROLL_AT_JS, SCROLL_TO_JS
@@ -397,12 +406,13 @@ class Worker(threading.Thread):
             w_.run(SCROLL_TO_JS, [0, 0])
             settle(self.browser.page, world=w_)
         page, st, cap, tm, size, note, (t1, t2, t3), key = self.capture_loop(
-            job, size, "", acquire=acquire, cancel=lambda: self.stale(job))
+            job, size, "", acquire=True if acquire else "light", cancel=lambda: self.stale(job))
         self.tab_url = cap["url"]
         self.last_stats = st
         self.log(f"captured again: {len(page.objects)} objects, {st['regions']} regions "
                  f"({st.get('controls', 0)} controls), capture {int((t2 - t1) * 1000)} ms {tm}, "
-                 f"convert {int((t3 - t2) * 1000)} ms{note}{tiles_note(st)}")
+                 f"convert {int((t3 - t2) * 1000)} ms{note}{tiles_note(st)}; "
+                 f"lazy images {lazy_note(cap)}")
         return page, size, key
 
     def interact(self, job):
@@ -530,6 +540,11 @@ def lazy_note(cap):
     if not lz:
         return "not acquired"
     ps = lz.get("pass")
+    if lz.get("light"):
+        out = (f"{lz.get('eager', 0)} made eager, {lz.get('waited', 0)} loading waited for "
+               f"({', '.join('timed out' if m < 0 else f'{m} ms' for m in lz.get('wait_ms', ())) or 'no wait'}), no scroll pass, "
+               f"{cap.get('unloaded', 0)} unloaded at capture, {lz.get('ms', 0)} ms")
+        return out + (f" (stopped: {lz['error']})" if lz.get("error") else "")
     out = f"{lz.get('eager', 0)} made eager, " + (
         f"scroll pass {ps['steps']} steps {ps['ms']} ms height {ps['h0']}->{ps['h1']}, " if ps else "no scroll pass, ")
     out += f"{cap.get('unloaded', 0)} unloaded at capture, {lz.get('ms', 0)} ms"

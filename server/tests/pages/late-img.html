@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Late images</title>
+<style>body{margin:0;font:16px sans-serif} #box{padding:8px} #box img{display:inline-block;margin:4px;background:#cbcbcb}</style></head>
+<body>
+<p><button id="show" type="button">Show the images</button> <span id="state">no images yet</span></p>
+<div id="box"></div>
+<script>
+// D-200 item 5: a click that reveals images whose loading completes 0.6 to 1.85 s later (each
+// answered by /slow after its own delay, with the size fixed, so that the layout does not change
+// when one arrives). A refresh captured while they load would send them as UNAVAILABLE.
+let round = 0;
+document.getElementById('show').addEventListener('click', () => {
+  round++;
+  const box = document.getElementById('box');
+  for (let i = 0; i < 6; i++) {
+    const im = new Image(100, 60); im.alt = '';
+    im.src = '/slow?s=' + (0.6 + 0.25 * i).toFixed(2) + '&to=grad.png&r=' + round + '&i=' + i;
+    box.append(im);
+  }
+  document.getElementById('state').textContent = 'six images added';
+});
+</script>
+</body></html>
