@@ -411,6 +411,30 @@ class ConvertTest(unittest.TestCase):
         for o in regions:
             self.assertTrue(o["text"].startswith((b"http://127.0.0.1:", b"http://10.0.0.1/")), o["text"])
 
+    def test_regions_follow_hit_test(self):
+        """D-200 (G10 A1-11): a LINK region is made only where the browser's own hit test
+        reaches the link (its centre and corners): none for pointer-events: none (a descendant
+        that sets auto keeps its own), none under a positioned box, transparent or with opacity
+        0, that receives the hit test; a box without pointer events, an inert box, and the
+        link's own positioned parts (a stretched link's ::after, an icon) hide nothing."""
+        page, st, _ = self.convert("hittest.html")
+        regions = [o for o in page.objects if o["op"] == 0x0304]
+        found = {}
+        for o in regions:
+            url = page.links[o["target_node"]]
+            found.setdefault(url.split("?")[-1], []).append(o)
+        self.assertEqual(sorted(found), ["child", "icon", "inertunder", "inside", "plain", "stretched", "through"],
+                         sorted(found))
+        hit = """([x, y]) => { const e = document.elementFromPoint(x, y); const a = e && e.closest('a');
+                                return a ? a.href.split('?').pop() : null; }"""
+        for key, objs in found.items():
+            for o in objs:
+                x, y, w, h = (v / 64 for v in o["bounds"])
+                for px, py in ((x + w / 2, y + h / 2), (x + 1.5, y + 1.5), (x + w - 1.5, y + 1.5),
+                               (x + 1.5, y + h - 1.5), (x + w - 1.5, y + h - 1.5)):
+                    self.assertEqual(self.browser.page.evaluate(hit, [px, py]), key, (key, o["bounds"], px, py))
+        self.assertGreaterEqual(st["regions_covered"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Regions and the hit test</title>
+<style>
+body { margin: 0; font: 16px "Liberation Sans", sans-serif; }
+a { position: absolute; left: 10px; display: block; width: 200px; height: 30px; line-height: 30px; }
+.box { position: absolute; left: 0; width: 300px; height: 40px; }
+.stretched::after { content: ""; position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+</style></head>
+<body>
+<!-- D-200: a LINK region exists where the browser's own hit test reaches the link -->
+<a style="top: 10px" href="text.html?plain">Plain</a>
+<a style="top: 50px; pointer-events: none" href="text.html?none">No pointer events</a>
+<a style="top: 90px" href="text.html?under">Under a transparent box</a>
+<div class="box" style="top: 85px"></div>
+<a style="top: 140px; pointer-events: none" href="text.html?child"><span style="pointer-events: auto">Child receives</span></a>
+<div class="box" style="top: 175px"><a style="top: 5px" href="text.html?inside">Inside a positioned box</a></div>
+<a style="top: 230px" href="text.html?faded">Under a box with opacity 0</a>
+<div class="box" style="top: 225px; opacity: 0; background: #f00"></div>
+<a style="top: 280px" href="text.html?through">Under a box without pointer events</a>
+<div class="box" style="top: 275px; background: #eee; pointer-events: none"></div>
+<div class="box" style="top: 330px; height: 40px"><a style="top: 5px; position: static; margin: 5px 10px" class="stretched" href="text.html?stretched">Stretched link</a></div>
+<a style="top: 380px" href="text.html?icon">Link with an icon <img src="grad.png" style="position: absolute; right: 0; top: 5px; width: 20px; height: 20px"></a>
+<a style="top: 430px" href="text.html?inertunder">Under an inert box</a>
+<div class="box" style="top: 425px" inert></div>
+</body></html>

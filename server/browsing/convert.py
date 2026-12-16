@@ -737,6 +737,7 @@ class Converter:
         attrs = nodes.get("attributes", [])
         base = strings[doc["baseURL"]] if doc.get("baseURL", -1) >= 0 else cap.get("url", "")
         links, link_url, link_memo, regions, blockers = {}, {}, {}, [], []
+        target_dom = {}         # target_node -> node index of its element (a link's <a>)
         rinfo = {}              # target_node -> (kind, flags, text) of the regions
         st["links"] = st["links_other_scheme"] = st["regions_covered"] = 0
         st["transparent_text"] = st["effect_text"] = st["stroke_text"] = 0
@@ -773,7 +774,10 @@ class Converter:
 
         bids = nodes.get("backendNodeId", [])
 
-        def region(order, n, rect, clip):
+        def region(order, n, rect, clip, style):
+            # the browser's hit test passes through a box with pointer-events: none (D-200)
+            if style[S["pointer-events"]] == "none":
+                return
             a = link_of(n)
             if a < 0 or not (0 <= a < len(bids)):
                 return
@@ -782,6 +786,7 @@ class Converter:
                 links[tn] = link_url[a]
                 rinfo[tn] = (LINK, 0, display_url(link_url[a]))
                 targets[tn] = (bids[a], LINK)
+                target_dom[tn] = a
             if clip is not None:
                 rect = intersect(clip, rect)
             if rect[2] > 0 and rect[3] > 0:
@@ -878,6 +883,7 @@ class Converter:
                         fields[tn] = (flags, value_key(v))
                 rinfo[tn] = (kind, flags, text)
                 targets[tn] = (bids[n], kind)
+                target_dom[tn] = n
             if clip is not None:
                 rect = intersect(clip, rect)
             if rect[2] > 0 and rect[3] > 0:
@@ -1044,6 +1050,15 @@ class Converter:
             if w <= 0 or h <= 0 or x + w <= 0 or y + h <= 0 or x >= doc_w or y >= doc_h:
                 continue
             clip, invisible = content_state(parent[n] if n < len(parent) else -1)
+            if s[S["visibility"]] == "visible" and s[S["pointer-events"]] != "none" \
+                    and s[S["position"]] in ("absolute", "fixed", "sticky") \
+                    and attr(n, "inert") is None and not any(attr(q, "inert") is not None for q in ancestors(n)):
+                # a positioned box drawn over a region receives its clicks, also when it is
+                # transparent or has opacity 0 (D-200): the region is hidden where it covers it,
+                # unless the box is the target's own or inside it (a stretched link's ::after)
+                cover = intersect(clip, (x, y, w, h)) if clip else (x, y, w, h)
+                if cover[2] > 0 and cover[3] > 0:
+                    blockers.append((paint[li], cover, n))
             if invisible or s[S["visibility"]] != "visible" or s[S["opacity"]] == "0":
                 continue
             if clip is not None:
@@ -1053,7 +1068,7 @@ class Converter:
                     continue
             order = paint[li]
             if is_replaced(names[n]) or (names[n] == "A" and s[S["display"]] != "inline"):
-                region(order, n, (x, y, w, h), clip)
+                region(order, n, (x, y, w, h), clip, s)
             ik = interactive_kind(n, s) if self.interaction else None
             if ik:
                 control(order, n, (x, y, w, h), clip, *ik)
@@ -1083,10 +1098,6 @@ class Converter:
                                "fill": over_white(fill) if has_fill else (0, 0, 0), "borders": borders},
                     clip)
                 st["rects"] += 1
-            if (has_fill or is_replaced(names[n])) and s[S["position"]] in ("absolute", "fixed", "sticky") \
-                    and s[S["pointer-events"]] != "none":
-                # a positioned box drawn over links hides them from clicks
-                blockers.append((order, intersect(clip, (x, y, w, h)) if clip else (x, y, w, h)))
             if is_replaced(names[n]):
                 bitmap(names[n].lower(), order, 1, x, y, w, h, clip,
                        unavailable=names[n] == "IMG" and unloaded(n), node=n)
@@ -1158,7 +1169,7 @@ class Converter:
             if clip is not None and (clip[2] <= 0 or clip[3] <= 0):
                 st["clipped_out"] += 1          # e.g. text kept for screen readers only
                 continue
-            region(paint[li], n, (x, y, w, h), clip)
+            region(paint[li], n, (x, y, w, h), clip, s)
             # glyphs are filled with -webkit-text-fill-color (its computed value is the
             # color when not set). Fully transparent glyphs show only what is drawn with
             # them: a stroke (drawn here as solid glyphs in the stroke colour), a
@@ -1368,12 +1379,40 @@ class Converter:
         # Regions after everything drawn, in their content's paint order: the last region
         # containing a point is the topmost one. Adjacent boxes of one element on a line
         # are merged.
+        # Blockers are indexed by bands of the page's height (D-200: the work is bounded on pages
+        # with many positioned boxes), and a region cut into more than REGION_PARTS_MAX parts is
+        # kept whole: the server's own hit test still decides each click (10.12 step 4).
         visible = []
+        bands = {}
+        for i, (bo, b, bn) in enumerate(blockers):
+            for k in range(int(b[1]) // BLOCKER_BAND, int(b[1] + b[3]) // BLOCKER_BAND + 1):
+                bands.setdefault(k, []).append(i)
+        owns_memo = {}
+
+        def inside(bn, t):
+            """Node bn is node t or inside it (a pseudo-element's parent is its element)."""
+            key = (bn, t)
+            if key not in owns_memo:
+                q = bn
+                while 0 <= q < len(names) and q != t:
+                    q = parent[q] if q < len(parent) else -1
+                owns_memo[key] = q == t
+            return owns_memo[key]
+
+        st["blockers"], st["regions_fragmented"] = len(blockers), 0
         for order, seq, lid, r in sorted(regions):
             parts = [r]
-            for bo, b in blockers:
-                if bo > order:
+            cand = sorted({i for k in range(int(r[1]) // BLOCKER_BAND, int(r[1] + r[3]) // BLOCKER_BAND + 1)
+                           for i in bands.get(k, ())})
+            t = target_dom.get(lid, -1)
+            for i in cand:
+                bo, b, bn = blockers[i]
+                if bo > order and not inside(bn, t):
                     parts = [q for p in parts for q in subtract(p, b)]
+                    if len(parts) > REGION_PARTS_MAX:
+                        st["regions_fragmented"] += 1
+                        parts = [r]
+                        break
             st["regions_covered"] += 1 if not parts else 0
             visible += [(order, seq, lid, p) for p in parts]
         merged = []
@@ -1465,6 +1504,10 @@ def display_url(url):
     except ValueError:
         pass
     return quote(url, safe=":/?#[]@!$&'()*+,;=%~").encode("ascii")[:1024]
+
+
+BLOCKER_BAND = 256         # px: the bands of the blockers' index (D-200)
+REGION_PARTS_MAX = 64      # parts of one region cut by blockers, at most (else kept whole)
 
 
 def subtract(r, b):
