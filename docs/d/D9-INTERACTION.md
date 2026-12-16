@@ -3,7 +3,8 @@
 Status: **design approved with corrections (D-192); protocol draft revised before freezing (D-193); protocol 0.5 frozen in `docs/PROTOCOL.md` with final corrections (D-194); implemented (D-195, D-196); validated on
 the host and on the Pentium MMX 233 (D-197, D-198, §9); D9 closed with the limitations of §9 (D-199); renewed G10
 acceptance (§10) suspended after its findings A1-08 to A1-13; corrections of D-200 (multi-line SUBMIT, click
-validation after the scroll, regions that follow the hit test, images on refreshes, history diagnostics).** The eight decisions of §8 are approved,
+validation after the scroll, regions that follow the hit test, images on refreshes, history diagnostics); D-201 to
+D-203 (dialog refusals, viewport-fixed layers, scroll repaint with layers); G10 resumed (§10.1).** The eight decisions of §8 are approved,
 subject to the specification corrections listed there. The normative text is `docs/d/D9-PROTOCOL-0.5.md`, with draft
 vectors in `protocol/vectors-0.5/`; it is under protocol review. Where this design and that draft differ, the draft
 holds. After the review, `docs/PROTOCOL.md` and `protocol/vectors/` change first, and the code follows.
@@ -401,4 +402,23 @@ unchanged since they were last run).
    and keep it for the report.
 5. **End.** Close the client; the server is stopped. Report: accepted, accepted with limitations, or not accepted, with
    the findings.
+
+### 10.1 Resumed G10 after D-200 to D-203
+
+The package is the production build whose executable was measured on the Pentium MMX 233 for D-203 (its SHA-256 is
+in `SHA256SUMS.TXT`). The steps are those of §10; automated campaigns already run are not repeated. Besides free
+browsing, the operator's attention is asked for:
+1. **Search and text entry.** Search boxes that are multi-line fields (Google, DuckDuckGo): "Send and submit" offered
+   while the text has no line break; Enter in the entry window; a text with a line break refused with the visible
+   message "A text with a line break cannot be submitted with Enter: use Send."; Send only; Cancel; a page that
+   changes while the entry window is open (the text is discarded and not sent, with a notice).
+2. **G1 (g1.globo.com).** Home and articles and the links between them; the cookie banner (sent as a fixed layer:
+   it stays at the bottom while scrolling; accepting it refreshes the page without it); Back and Forward after
+   navigations and after interactions, including the images of the pages returned to (A1-12).
+3. **Fixed layers on the physical display.** Headers and banners stay in place while scrolling by scroll bar, wheel,
+   arrow keys and Page Up / Page Down; no stale, doubled or torn strips at their edges or between them; links and
+   buttons in a header or banner clicked after a scroll. Known limits: sticky elements scroll with the page; a
+   translucent panel is drawn opaque.
+4. **Earlier findings.** For each of A1-01 to A1-05 (D8-VALIDATION §11.15) and A1-08 to A1-13 (D-200), on the page where
+   it was seen: fixed, changed, or still present. Refusals by sites (A1-06, A1-07, DuckDuckGo's `418`) are the sites'.
 
