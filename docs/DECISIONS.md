@@ -8210,3 +8210,20 @@ pending one CNN load under C with the equivalent settings (needs authorization),
 deterministic local page, an AppArmor profile for the full build (a system change), a server-managed Xvfb per session,
 a preflight and sandbox check of the configured mode, and production code that sets the locale and time zone. A stays
 the default.
+
+**Follow-up (2026-12-17).** The operator keeps A as the default, rejects B (cost without a compatibility gain) and
+continues evaluating C as an optional backend; hover and pointer settings are not pinned without a demonstrated need.
+- Layers: fifteen deterministic fixed and sticky cases of the existing layer tests (local page server) give equal
+  LAYER records (mode, bounds, clip, sticky and parent fields), children per layer, layer counters and fallbacks, and
+  geometry in A and C. A digest of the whole object list differs in the eight cases from the three pages that contain
+  links, and in none of the others; the two runs used different page-server ports. The port is the likely cause; it is
+  not verified.
+- CNN under C with the equivalent settings (locale `en-US`, UTC, minimal environment, `--hide-scrollbars`,
+  `--mute-audio`): the regular page (HTTP 200, `text/html`, about 7.3 MB), converted without failure. One load; the
+  factor the site reacts to remains unisolated, and the language is excluded as the only one.
+- DuckDuckGo: the search was not performed (the test script did not find the search field); no evidence either way.
+- A minimal AppArmor profile for the full build, of the same form as the headless shell's, a private Xvfb per session
+  and the process containment were prepared and independently reviewed; nothing was installed. The review requires
+  the authorization file to exist before the X server starts, no parent-death signal set from a thread-unsafe hook,
+  a preflight and sandbox check of the configured mode, and a leftover check covering the X server.
+
