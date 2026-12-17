@@ -268,6 +268,9 @@ origins. `userAgentData` is undefined on `about:blank`, so it could not be check
 
 *Verified by D-049: client hints still report `HeadlessChrome`.*
 
+*Deferred by D-204: the `user_agent` option was not implemented; the server sends the bundled build's own
+User-Agent, and implementing a configured one is formally deferred.*
+
 ## D-008 · 2026-12-05 · Advance widths: disable kerning and ligatures, validate first
 
 **Decision.** Along with the font-family mapping, the server
@@ -1365,6 +1368,9 @@ hides `HeadlessChrome`.
 paths and operational needs (an X server) also matter, and are not yet measured. The
 choice of a default is left to the server's own measurements. Supporting both keeps the
 choice open and gives users an option on sites that block headless browsers.
+
+*Status (D-204): only the headless shell is implemented. Headed Chromium under Xvfb is approved under D-190 as
+genuine identification and is being evaluated beside full Chromium running headless; no mode is implemented yet.*
 
 ## D-055 · 2026-12-05 · Security evaluation starts with a survey; Noise alongside TLS 1.3
 
@@ -8142,3 +8148,38 @@ client's shadow comparisons are identical for both clients (22 of 22 each). Limi
 measured (five fixed layers, about twenty records); each rectangle repainted walks the whole document, so the cost on
 large documents with many scattered fixed records is not established; the shadow comparison checks the client's own
 copy of what it gave the window, not the physical screen. No further optimization is made.
+
+## D-204 · 2026-12-16 · Browser backend evaluation: genuine headed Chromium approved; custom User-Agent deferred
+
+**Context.** On G10 (D-190) `https://edition.cnn.com/` showed only "Unknown Error". A bounded host reproduction showed
+that the site sends this 13-byte body (HTTP 200, no `Content-Type`) to the Chrome Headless Shell, with and without the
+network guard: capture and conversion are not involved. With the same code path, guard, sandbox and default identity,
+the full Chromium build running headed under Xvfb received the site's regular page. VOGONS refused both (an HTTP/2
+protocol error for the headless shell, an HTTP 403 page for headed Chromium). The comparison involved two binaries
+and differed in `Accept-Language` (headed Chromium sent the host's language), so the factor the site reacts to is not
+established. The server never implemented D-007's `user_agent` option or D-054's headed mode.
+
+**Decision.**
+- Running the genuine headed full Chromium build is accepted under D-190 as honest identification, not as a bypass of
+  anti-bot protections. Identification and automation indicators are never altered (`navigator.webdriver` stays
+  `true`, D-049).
+- The custom User-Agent of D-007 is formally deferred; the server sends each build's own User-Agent.
+- Before Xvfb is adopted, three configurations are compared on working control sites with comparable workloads:
+  A, the current Chrome Headless Shell; B, the full Chromium build running headless; C, the same full build running
+  headed under Xvfb. B and C use the same build and its native identity.
+- The three use the same explicitly configured locale and time zone, so that the host's settings reach no site.
+- `--hide-scrollbars` and audio muting (`--mute-audio`) are approved launch arguments for headed Chromium (Playwright
+  already passes both in headless mode).
+- Xvfb and the full Chromium build are candidate dependencies. Sandboxing, the AppArmor confinement and the network
+  guard are kept; system configuration changes need separate approval.
+- One bounded load of CNN with configuration B is authorized; VOGONS is not loaded again after its refusal.
+- No production implementation until the measurements and an independent review are accepted.
+
+**Alternatives.** Implementing the D-007 User-Agent (changes only the string; client hints would still name the
+headless build). Adopting headed Chromium under Xvfb directly (more processes and memory per session, an X server per
+session for isolation). Keeping the headless shell and treating such sites as refusals.
+
+**Rationale.** A full build running headless needs no X server; if it is served like headed Chromium, it is the
+simpler backend. Equal locale, time zone and launch arguments make the configurations comparable and keep host
+settings private. Measuring all processes of each configuration inside one memory-limited scope gives costs that
+support a sizing rule.

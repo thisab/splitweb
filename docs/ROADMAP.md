@@ -87,8 +87,9 @@ validation is re-run **whenever the Chromium version changes** (D-053). Extracti
 also reports **native text coverage** and **bitmap fallback rates** on the reference sites,
 not only positioning accuracy (D-053).
 
-**Execution mode.** The server supports both Chromium modes, as configuration: the
-headless shell, and headed Chromium under Xvfb (D-054). The fingerprint checks are done
+**Execution mode.** D-054 plans both Chromium modes as configuration: the headless shell,
+and headed Chromium under Xvfb. Only the headless shell is implemented; the backend is under
+evaluation (D-204). The fingerprint checks are done
 (D-049, D-054): with the headless shell, client hints report `HeadlessChrome` even with the
 configured User-Agent; headed under Xvfb they do not; `navigator.webdriver` is `true` in
 both. No masking, and no default is chosen from the fingerprint alone.
