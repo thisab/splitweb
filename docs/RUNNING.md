@@ -344,6 +344,11 @@ in the profile, load it again with `apparmor_parser -r`, run `check_sandbox.py`,
 delete the old browser directory under `<cache>` once no other Playwright installation
 on the machine uses it.
 
+**Full Chromium build.** The profile covers the headless shell only. The full build
+(`chromium-NNNN/chrome-linux64/chrome`), needed for the configurations evaluated in D-204, is
+not covered and is not a supported configuration; on a system that restricts unprivileged user
+namespaces it would need a profile of its own.
+
 **Security of a directory the user can write.** The profile allows user namespaces to
 whatever file is at that path. Under the user's home directory, any program running as
 that user can replace the file, and that program then gets the same permission. This
@@ -505,6 +510,9 @@ and the same output (`docs/d/D8-VALIDATION.md` §9.6). That is a verified **test
 on one host and one Chromium build, **not a supported deployment configuration**. Until one is
 validated, size the host for `--max-sessions` times the per-session figure (5.5) plus the
 server, and do not rely on a limit on the server to limit Chromium.
+
+These observations concern the headless shell. They have not been verified for the full
+Chromium build or for Chromium running under Xvfb (D-204).
 
 The server process itself does not return memory to the system after sessions end. In the
 authoritative D8.5 host measurement (`docs/d/D8-VALIDATION.md` §9.10: three bursts of four

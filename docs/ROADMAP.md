@@ -91,8 +91,9 @@ not only positioning accuracy (D-053).
 and headed Chromium under Xvfb. Only the headless shell is implemented; the backend is under
 evaluation (D-204). The fingerprint checks are done
 (D-049, D-054): with the headless shell, client hints report `HeadlessChrome` even with the
-configured User-Agent; headed under Xvfb they do not; `navigator.webdriver` is `true` in
-both. No masking, and no default is chosen from the fingerprint alone.
+configured User-Agent; headed under Xvfb they do not; the full build running headless
+sends `HeadlessChrome` in the User-Agent but only Chromium brands in client hints (D-204);
+`navigator.webdriver` is `true` in all. No masking, and no default is chosen from the fingerprint alone.
 
 **Document complexity.** The server adapts documents to the client's advertised limits
 (`max_message`, `image_cache`, `document_budget`), falling back to fewer and simpler objects

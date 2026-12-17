@@ -8149,7 +8149,7 @@ measured (five fixed layers, about twenty records); each rectangle repainted wal
 large documents with many scattered fixed records is not established; the shadow comparison checks the client's own
 copy of what it gave the window, not the physical screen. No further optimization is made.
 
-## D-204 · 2026-12-16 · Browser backend evaluation: genuine headed Chromium approved; custom User-Agent deferred
+## D-204 · 2026-12-16 · Browser backend evaluation: genuine headed Chromium admissible under D-190; custom User-Agent deferred
 
 **Context.** On G10 (D-190) `https://edition.cnn.com/` showed only "Unknown Error". A bounded host reproduction showed
 that the site sends this 13-byte body (HTTP 200, no `Content-Type`) to the Chrome Headless Shell, with and without the
@@ -8183,3 +8183,30 @@ session for isolation). Keeping the headless shell and treating such sites as re
 simpler backend. Equal locale, time zone and launch arguments make the configurations comparable and keep host
 settings private. Measuring all processes of each configuration inside one memory-limited scope gives costs that
 support a sizing rule.
+
+**Results (2026-12-16, host only; one host, live sites).** Three alternating rounds (A, B, C, three times) on
+Wikipedia, Hacker News and G1 at 640x400, each process in its own 2 GiB scope with a minimal environment (no session
+bus, no audio, no inherited display), locale `en-US`, time zone UTC; every browser, driver and Xvfb process was
+verified inside the scope, and none remained afterwards.
+- Identity, native in each: A sends `HeadlessChrome/159.0.8154.6` with `HeadlessChrome` in `Sec-CH-UA`; B sends
+  `HeadlessChrome/159.0.0.0` with only Chromium brands in `Sec-CH-UA`; C sends `Chrome/159.0.0.0` with the same brands
+  as B. `navigator.webdriver` is `true` in all three.
+- Geometry and conversion: viewport, client width (640 in C with `--hide-scrollbars`) and hover and pointer media
+  queries are identical; text, rectangle and image geometry differs no more than between two loads in the same
+  configuration on Wikipedia and Hacker News; G1 changed during capture and shows no equivalence either way. No page
+  produced a layer, so layer equivalence is untested. Bitmap pixels were not compared.
+- Cost (scope peak including the measuring process, the converter and the driver; CPU of the whole scope): A 812 to
+  818 MiB and 19.0 to 20.1 s; B 935 to 978 MiB and 21.0 to 22.5 s; C 971 to 1034 MiB and 22.6 to 24.3 s (Xvfb about
+  69 MiB). Per three-page run, B adds about 130 MiB and 2.3 s, C about 160 MiB and 3.6 s; browser startup 0.40, 0.52
+  and 0.56 s, without Xvfb's own start. Disk: headless shell 282 MiB, full build 414 MiB.
+- CNN under B: the same 13-byte "Unknown Error" as A. The full build running headless brings no gain there, which
+  removes the rationale for B as the simpler backend. C has been served only under earlier, non-equivalent settings.
+- Sandbox: the sandbox check passed in all three, but B and C ran under an AppArmor label inherited from the launching
+  session: no profile covers the full build's path, and on a host that restricts unprivileged user namespaces a server
+  started from a service or remote login would most likely refuse to start (it fails closed; not tested).
+
+**Status.** B is rejected. C is not adopted: it remains a candidate opt-in configuration (D-054), not a default,
+pending one CNN load under C with the equivalent settings (needs authorization), a layer equivalence check on a
+deterministic local page, an AppArmor profile for the full build (a system change), a server-managed Xvfb per session,
+a preflight and sandbox check of the configured mode, and production code that sets the locale and time zone. A stays
+the default.
