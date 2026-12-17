@@ -8227,3 +8227,22 @@ continues evaluating C as an optional backend; hover and pointer settings are no
   the authorization file to exist before the X server starts, no parent-death signal set from a thread-unsafe hook,
   a preflight and sandbox check of the configured mode, and a leftover check covering the X server.
 
+## D-205 · 2026-12-17 · Chromium's D-Bus session address leads nowhere (containment)
+
+**Decision.** The server starts Chromium with its own environment, unchanged except
+`DBUS_SESSION_BUS_ADDRESS`, which names a socket in an empty private directory created for each
+browser and removed when it closes. Language, time zone and every other variable stay as before.
+Restricting the rest of Chromium's environment is a separate question, not decided here.
+
+**Alternatives.** Removing the variable (libdbus then starts a bus of its own when a display is
+set); a full environment allowlist (changes more than the containment needs; reviewed
+separately); documenting that the server must be started without a session bus (the D8.5 test
+configuration; easy to get wrong).
+
+**Rationale.** With a desktop session bus in its environment, each Chromium moved itself into a
+systemd unit of its own and left the server's memory limit (RUNNING.md 5.8, D8.5). With the address
+leading nowhere it cannot ask for that unit: on the test host every Chromium process stays in the
+server's cgroup with a session bus present, and the same check with the earlier environment finds
+all of them outside. It is containment of benign behaviour, not a security boundary: a compromised
+process of the same user can still reach the bus by its socket, and the system bus is unchanged.
+

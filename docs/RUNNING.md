@@ -484,16 +484,22 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
 - A page is laid out at the client's window width; a page wider than the window is
   clamped.
 
-### 5.8 Memory limits: Chromium may run outside the server's cgroup
+### 5.8 Memory limits: Chromium and the server's cgroup
 
-A memory limit set on the server (a systemd unit's `MemoryMax`, a `systemd-run --scope`, a
-cgroup's `memory.max`) does **not** necessarily limit its Chromium. When the server is started
-from a desktop session, with a user D-Bus session bus reachable through
-`DBUS_SESSION_BUS_ADDRESS`, each session's Chromium asks the user's systemd for its own unit,
-`app-org.chromium.Chromium-<pid>.scope`, and moves into it, its other processes with it. This
-was observed with Playwright's `chrome-headless-shell` build 1255. The server and the
-Playwright driver stay inside the limit; Chromium does not. Each Chromium is still started and
-ended by its session, so cleanup is unaffected.
+Before D-205, a memory limit set on the server (a systemd unit's `MemoryMax`, a `systemd-run
+--scope`, a cgroup's `memory.max`) did **not** necessarily limit its Chromium. When the server was
+started from a desktop session, with a user D-Bus session bus reachable through
+`DBUS_SESSION_BUS_ADDRESS`, each session's Chromium asked the user's systemd for its own unit,
+`app-org.chromium.Chromium-<pid>.scope`, and moved into it, its other processes with it. This
+was observed with Playwright's `chrome-headless-shell` build 1255.
+
+Since D-205 the server starts Chromium with its own environment except that address, which names
+a socket in an empty private directory: Chromium cannot reach the session bus, and libdbus does
+not start a bus of its own. On the test host, with a desktop session bus present, every
+Chromium process then stays in the server's cgroup (`server/tests/test_containment.py`; with the
+earlier environment the same check finds all of them in an `app-org.chromium` unit). This is
+containment, not a security boundary: a compromised process of the same user can still reach
+the bus by its socket. It is verified on one host and one Chromium build.
 
 To see where Chromium runs while a session is open:
 
@@ -503,13 +509,7 @@ cat /proc/<chromium pid>/cgroup     # compare with the server's /proc/<server pi
 ```
 
 Other Chromium browsers of the same user use the same unit name; tell them apart by pid.
-
-In the D8.5 host tests, starting the server without `DBUS_SESSION_BUS_ADDRESS` in its environment
-kept Chromium in the server's cgroup, with the same sandbox state (`server/check_sandbox.py`)
-and the same output (`docs/d/D8-VALIDATION.md` §9.6). That is a verified **test** configuration
-on one host and one Chromium build, **not a supported deployment configuration**. Until one is
-validated, size the host for `--max-sessions` times the per-session figure (5.5) plus the
-server, and do not rely on a limit on the server to limit Chromium.
+Size the host for `--max-sessions` times the per-session figure (5.5) plus the server either way.
 
 These observations concern the headless shell. They have not been verified for the full
 Chromium build or for Chromium running under Xvfb (D-204).
