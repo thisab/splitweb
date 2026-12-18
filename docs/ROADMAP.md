@@ -1206,6 +1206,51 @@ Prerequisite: a faithful 8 bpp `shot`/`wshot` capture. The D7 visual reference (
 is preliminary material, not a characterization of the dominant source of degradation. No quality profile,
 calibration experiment or protocol extension is begun before release.
 
+### G: adaptive browser lifecycle management (post-release; high priority; design direction only, not begun)
+
+Strictly after G10 and the current release. Nothing is implemented before then; this section records a direction
+and the questions to investigate, not a design.
+
+Motivation: observed Chromium resource consumption under the headed backend (D-206), one session with one client,
+on a news home page (CNN):
+- the home page at rest held about 1.0 GiB in the session's memory scope, with about 20 processes;
+- in one manual session, a single click on a fixed element was followed within about 15 s by about 2.0 GiB and
+  84 processes, which stopped the run at its experimental 2 GiB safeguard. The cause was not determined; the
+  growth is not classified as a leak and is not attributed to any particular page content;
+- a bounded reproduction with article links (three article and back cycles, 3 GiB scope) stayed at or below
+  about 1.35 GiB and 20 processes, with every rise settling after its navigation; the page's resting memory
+  rose by about 14 % over the three cycles, a diagnostic indicator only.
+
+A long-lived browser per session therefore has a large, page-dependent and only partly predictable footprint.
+Its peaks can be much higher than its resting level. Recycling the browser at chosen points, and ending
+idle sessions, may bound this without limiting the pages a client can open.
+
+To investigate:
+- opportunistic recycling of Chromium at safe navigation boundaries: between documents, with no interaction,
+  load or capture in progress;
+- configurable triggers: memory pressure, session age and navigation count. Memory triggers are relative to the
+  deployment's own limits (its cgroup limit, host available memory, pressure), never fixed amounts;
+- what state can be preserved across a replacement: cookies, the session's history as the server tracks it,
+  and other recoverable state such as the current address and scroll position. What cannot be preserved, such as
+  in-page script state, form contents, `sessionStorage` or a page's own back-forward cache, is identified and
+  documented;
+- transparent replacement without disconnecting the SplitWeb client: what the client sees (a new document of
+  the same address), how requests that arrive during the replacement are answered, and whether any of this
+  needs a protocol change (protocol first, as always);
+- expiration of idle sessions.
+
+Requirements:
+- the single-page architecture stays: one tab per session, no multi-tab support;
+- interactions and form submissions are never replayed: a history entry produced by a submission is not
+  reloaded automatically;
+- the old browser, including its helpers and its private X server under the headed backend, is completely
+  shut down before its replacement starts; the two never run side by side;
+- sandboxing, containment (D-205, D-206) and isolation between sessions are preserved; preserved state stays
+  within its own session;
+- no fixed memory assumptions across deployments.
+
+Any CDP method this uses is confirmed in the official `browser_protocol.json` first.
+
 ### Deferred (kept separate)
 
 0.x-M3 server mask generation; mask workload characterization; DDB/DIB adaptive rendering;
