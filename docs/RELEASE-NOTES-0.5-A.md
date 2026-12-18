@@ -1,6 +1,6 @@
 # Splitweb client 0.5-A (protocol 0.5): release notes
 
-Release tag `v0.5-A`. A public preview: client and server are released together.
+Release tag `0.5-A`. A public preview: client and server are released together.
 
 ## 1. What it is
 
@@ -13,8 +13,8 @@ See [`README.md`](../README.md).
 
 - Client version: 0.5-A. Protocol: 0.5, experimental. Server and client must match it exactly.
 - The client is the prebuilt package `splitweb-0.5-A-win9x.zip` (section 8), on the release
-  page https://github.com/thisab/splitweb/releases/tag/v0.5-A. The server is
-  distributed as Python source through the release tag `v0.5-A` (a clone of the tag or the
+  page https://github.com/thisab/splitweb/releases/tag/0.5-A. The server is
+  distributed as Python source through the release tag `0.5-A` (a clone of the tag or the
   release's source archives) and runs from that directory; installation:
   [`README.md`](../README.md), "Quick start", and [`RUNNING.md`](RUNNING.md) §5.
 - Compatibility baseline of the client: a 486DX with x87 and the Windows 95 API set. Only the
