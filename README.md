@@ -125,9 +125,10 @@ instructions, including a synthetic test server that needs no internet, are in
 ## Status and limitations
 
 Splitweb is **pre-release**: protocol 0.5 is experimental, server and client must match it
-exactly. Browsing was accepted on 2026-12-18 with the limitations below; the manual display
-checks (16 colours, 640x480, 256 colours) and the final release checks are still pending, and
-no binary release exists. It does not work with every website.
+exactly. Browsing was accepted on 2026-12-18 with the limitations below, and the final
+validation (D8.8: host checks and the manual display checks at 640x480, 256 and 16 colours)
+passed. A release candidate is prepared; no binary release has been published. It does not
+work with every website.
 
 Supported: navigation, scrolling, images, links, buttons, check boxes, radio buttons, text
 fields and text areas (edited in a native dialog) and form submission.

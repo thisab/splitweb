@@ -23,12 +23,18 @@ See [`README.md`](../README.md).
 | SHA-256 | `1fccf1327f74b617045eb03361bc955313196857005234023f19e5216e737068` |
 | Size | 501,760 bytes |
 | Built | 2026-12-16 21:17:51 UTC (PE time stamp) |
-| Source revision | `d229243` (`JPEG=turbo-mmx`) |
+| Source | tree identical to `d229243` in the client, libsplitweb, the protocol and `third_party`; packaged at `d229243` (`JPEG=turbo-mmx`) |
+| Package | `splitweb-0.5-A-turbo-mmx-d22924394a9d.zip`, 274,773 bytes, SHA-256 `6f940e58e641dbcef6b69c32238cbb8e3ebeb9b0f6ffe477ac4f0994c9fdf9eb` |
 
 This is the executable measured on the test machine. The release commit of the repository is
 later than `d229243` and differs from it only outside the client: the server, the documentation
 and host test tools. `client-win32`, `libsplitweb`, `protocol`, `refclient` and `third_party` are
 unchanged, except the host tool `client-win32/tests/realsite.py`.
+
+The package is published as it was made for the hardware tests, so its `BUILD.TXT` names
+`d229243` and still carries the candidate's line "Not a release: a release-candidate package
+built locally. Publication needs the maintainer's explicit approval". That approval is the
+publication of this release.
 
 Reproducibility: a rebuild of `d229243` with the same toolchain gave an executable identical
 except for the linker time stamp (the 4-byte PE `TimeDateStamp` field; 3 bytes differed in that
@@ -64,7 +70,9 @@ The connection is plaintext TCP. It has no confidentiality, no authentication an
 beyond TCP checksums. It is for a trusted network isolated by the operator, must never be exposed
 to the Internet or other untrusted networks, and is not for credentials or sensitive browsing
 (D-140, D-142; [`SECURITY.md`](SECURITY.md)). Plaintext is enabled only when configured at both
-ends (`--plaintext` on the server, `transport=plaintext` in the client). The server binds
+ends (`--plaintext` on the server, `transport=plaintext` in the client). The packaged
+`SPLITWEB.INI` already contains `transport=plaintext`, so the client side is preset; the server
+must still be started with `--plaintext`. The server binds
 `127.0.0.1` by default. Chromium always runs with its sandbox. Password fields are refused while
 the channel is plaintext. A legacy Windows machine is an unpatched endpoint.
 
@@ -74,15 +82,19 @@ Required: a functional graphics driver with at least an 8-bit, 256-colour mode a
 operations the renderer uses (hardware acceleration is not required if those operations are
 correct). Intended: at least 256 colours (8, 15, 16, 24 or 32 bpp) at 640x480 or more.
 
-**Physically validated** on the test machine (Pentium MMX 233, 64 MB, Windows 98 Lite and its
-driver; one machine, one driver):
-- 8, 16 and 24 bpp at 1024x768 (D7);
-- 640x480 and 800x600 at 8 and 16 bpp (D8.3, automated);
-- D8.8 manual session: 640x480 at 16 bpp and at 256 colours (usability and colour checks);
-- [16-colour warning and indicator checks: result pending]
+**This executable** ran on hardware only on the test machine (Pentium MMX 233, 64 MB, Windows 98
+Lite and its driver; one machine, one driver):
+- 1024x768 at 16 bpp: the D-203 scroll measurement and the G10 browsing session;
+- 640x480 at 16 bpp and at 256 colours: the D8.8 manual session (usability and colour checks);
+- 16 colours: the automated `TC16` check (warning text, "Unsupported display" indicator); the
+  warning box in a client started by hand and the indicator clearing on the return to 1024x768
+  were observed by the operator, with no log kept.
 
-Also run on hardware: a Pentium III 933 at 8, 16 and 32 bpp (D8.4), and the Pentium MMX 233 with
-32 MiB of physical memory at 800x600 at 8, 16 and 24 bpp (D8.4).
+**Earlier client builds** (protocol 0.4 development builds, not this file) ran on:
+- the same machine at 8, 16 and 24 bpp at 1024x768 (D7), and 640x480 and 800x600 at 8 and
+  16 bpp (D8.3, automated);
+- a Pentium III 933 at 8, 16 and 32 bpp, and the Pentium MMX 233 with 32 MiB of physical memory
+  at 800x600 at 8, 16 and 24 bpp (D8.4).
 
 **Untested:** 16 MiB of memory, Windows 95 and Windows ME, a 486, CPUs without MMX, 15 bpp,
 other drivers, and resolutions other than those listed
@@ -150,5 +162,12 @@ each file's SHA-256 with the corresponding line. Text files use CRLF line ending
 `sha256sum` rejects the CR, strip it from the list first. Compare the executable's hash with
 section 2.
 
-Example `SPLITWEB.INI` address: `192.0.2.10` (a documentation address; replace it with the
-server's).
+The packaged `SPLITWEB.INI` points to `127.0.0.1`. Set `server=` to the Splitweb server's
+address on the trusted network.
+
+The package's `README.TXT` was written for the candidate. It says "for Windows 95 and later",
+but Windows 95 is untested (section 5). It does not state the exact protocol 0.5 match or the
+display requirements; sections 1 and 5 of these notes give them.
+
+If `SPLITWEB.EXE` is also published on its own, `NOTICE.TXT` and `OWPL.TXT` are published next
+to it (`RELEASING.md`).

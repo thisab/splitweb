@@ -1,10 +1,11 @@
 # Releasing the Win32 client (binary release checklist)
 
-**Status (2026-12-12, LIC-1).** No binary release exists, and there is no 0.4 release. Every
-component in the tree speaks protocol 0.4 (the servers since C2g step g3). The Win32 client
-0.4-A has run on one physical machine against the synthetic server (Pentium MMX 233), and the
-physical validation of checkpoints D and E is still to come. The public binary release waits
-for checkpoint E (protocol 0.4); the release gate of D-118 stands.
+**Status (2026-12-18, D8.8).** No binary release has been published, and there was never a 0.4
+release. Every component in the tree speaks protocol 0.5. The release candidate is client
+0.5-A, the executable measured on the Pentium MMX 233 (D-209); its final validation (D8.8,
+`docs/d/D8-VALIDATION.md` §11.21) passed, and its draft release notes are
+`docs/RELEASE-NOTES-0.5-A.md`. Publication needs the maintainer's explicit approval and the
+open items of D8.8.
 
 **Historical development binaries are not to be published.** The executables of protocols
 0.1 and 0.2, client 0.3-M2 and the hardware-validated client 0.3-B (the local manual package)

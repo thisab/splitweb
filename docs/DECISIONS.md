@@ -8419,7 +8419,8 @@ site behaviour, or are documented design limits, and none of them corrupts state
 ## D-209 · 2026-12-18 · Release candidate: the hardware-tested executable, its revision and its one test address
 
 **Context.** D8.8 (`docs/d/D8-VALIDATION.md` §11.20, §11.21) runs on the executable measured on the Pentium MMX 233
-for D-203 (SHA-256 `1fccf132…`, built 2026-12-16 21:17:51 UTC from `d229243`). Later commits changed the server,
+for D-203 (SHA-256 `1fccf132…`, linked 2026-12-16 21:17:51 UTC from the tree of `24762d3`, identical to `d229243`
+in the client; packaged at `d229243`). Later commits changed the server,
 documentation and host tools, not the client. A rebuild would carry a new linker time stamp, so it would not be the
 measured file. The D8.8 host checks found two points for the release record. The release checklist forbids synthetic
 fixture URLs in assets, and the executable holds one. The package's `BUILD.TXT` names `d229243`, not the final
@@ -8443,6 +8444,11 @@ commit.
    `-t` reaches it. `.invalid` is reserved and never resolves, and the string reveals nothing about any machine or
    person. It is accepted in the executable only. `docs/RELEASING.md` §9 records the exception, and
    `check_package.py`'s binary-only exemption enforces it. Text assets stay free of it.
+4. **The package is published unchanged.** Its text files are those made for the candidate, so `BUILD.TXT` keeps the
+   line "Not a release: a release-candidate package built locally. Publication needs the maintainer's explicit
+   approval", and `README.TXT` keeps "for Windows 95 and later". The release notes state both points, and the zip's
+   SHA-256. Regenerating the text files would leave the executable unchanged but change `SHA256SUMS.TXT`, and the
+   package would no longer be the one checked in D8.8.
 
 **Alternatives.** Rebuild at the release commit: rejected. It gives a different file, which would need new physical
 validation. Remove the test command or its prefix: rejected, because that also changes the executable. Rewrite the

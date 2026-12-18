@@ -4798,7 +4798,7 @@ Then the operator's decision on the release.
 2. Approval to install `reuse` locally for H5.
 3. Whether the release packages include the default backend only, or document the headed backend as an option.
 
-### 11.21 D8.8 results (2026-12-18; host results accepted; block M in progress)
+### 11.21 D8.8 results (2026-12-18; host results accepted; block M passed)
 
 **Candidate (D-209).** The executable measured on the Pentium MMX 233 is the release executable, unchanged and not
 rebuilt:
@@ -4822,7 +4822,7 @@ separately. It differs from `d229243` only outside the client.
 | H3 server | Default backend: 390 OK, 6 skipped. Headed backend: 390 OK. Headed with real Xvfb: 390 OK, 0 skipped. `check_sandbox` passed on both backends. Nothing was left after the runs. |
 | H4 protocol | `vecasm --check`: 96 vectors, 0 stale. The reference client matches all 96, and its 99 unit tests pass. |
 | H5 licensing | `reuse lint` compliant, 907/907 (REUSE 6.3.0 in a separate local tools environment). ScanCode on the 133 files changed since `6ee7c29` and on the package found only the known notice strings. `check_package.py` passed, rejecting 16 of 16 defective copies. `THIRD_PARTY.md` runtime module count corrected to 109. |
-| H6 release checklist | Satisfied, with these open items: the release notes (draft `docs/RELEASE-NOTES-0.5-A.md`); the independent backup on another device (`docs/RELEASING.md` §7, the operator's); and `make -C third_party verify`, run on 2026-12-18: all vendored files match their upstream and configuration hashes. |
+| H6 release checklist | Satisfied, with these open items: the release notes (draft `docs/RELEASE-NOTES-0.5-A.md`); the independent backup on another device (`docs/RELEASING.md` §7), deferred by the operator, with the verified local build record kept; and `make -C third_party verify`, run on 2026-12-18: all vendored files match their upstream and configuration hashes. |
 | H7 privacy | The tracked tree and the package are clean. The candidate's LAN INI is excluded from the release, which ships the sanitized `client-win32/release/SPLITWEB.INI`. The one `scene.invalid` string in the executable is the accepted exception of D-209 and `docs/RELEASING.md` §9. |
 
 **Block M (deferred manual display checks).** On the P233 with the candidate executable and local fixtures only (no
@@ -4840,5 +4840,12 @@ server, no real sites):
   - the five simulated modes are classified as expected;
   - drawing, scrolling and 10 open/release cycles ran with no heap or GDI growth;
   - at exit, heap 0 and GDI 0.
-- **Still pending:** the warning box and indicator in the client started by hand, the return to 1024x768, and the
-  window resize and restore check.
+- **16 colours, client started by hand, and the return to 1024x768:** the operator reports that the remaining
+  manual checks passed: the warning box and the "Unsupported display" indicator, pages at 16 colours, the return to
+  1024x768 at 16 bpp, and the window resize and restore.
+- **Final identity check:** not run on 2026-12-18; the runner was stale after the step 3 reboot, and no job was sent.
+
+The executable's source tree is identical to `d229243` in the client, libsplitweb, the protocol and `third_party`.
+It was linked 9 seconds after `24762d3`, which has the same tree there; the commits from `24762d3` to `d229243` added documentation only, and the
+package was made at `d229243`. The H1b rebuild of `d229243` matches it apart from the time stamp. The check for
+uncommitted changes in `make release` ran when the package was made, not when the executable was linked.
