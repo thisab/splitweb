@@ -4798,7 +4798,7 @@ Then the operator's decision on the release.
 2. Approval to install `reuse` locally for H5.
 3. Whether the release packages include the default backend only, or document the headed backend as an option.
 
-### 11.21 D8.8 results (2026-12-18; host results accepted; block M passed)
+### 11.21 D8.8 results (2026-12-18; host results accepted; block M passed; preview package made)
 
 **Candidate (D-209).** The executable measured on the Pentium MMX 233 is the release executable, unchanged and not
 rebuilt:
@@ -4844,8 +4844,25 @@ server, no real sites):
   manual checks passed: the warning box and the "Unsupported display" indicator, pages at 16 colours, the return to
   1024x768 at 16 bpp, and the window resize and restore.
 - **Final identity check:** not run on 2026-12-18; the runner was stale after the step 3 reboot, and no job was sent.
+  No client log of the steps run by hand reached the host. Both gaps are accepted and stated in the release notes
+  (D-210).
 
 The executable's source tree is identical to `d229243` in the client, libsplitweb, the protocol and `third_party`.
-It was linked 9 seconds after `24762d3`, which has the same tree there; the commits from `24762d3` to `d229243` added documentation only, and the
-package was made at `d229243`. The H1b rebuild of `d229243` matches it apart from the time stamp. The check for
-uncommitted changes in `make release` ran when the package was made, not when the executable was linked.
+It was linked 9 seconds after `24762d3`, which has the same tree there; the commits from `24762d3` to `d229243`
+added documentation only, and the candidate package was made at `d229243`. The H1b rebuild of `d229243` matches it
+apart from the time stamp. The check for uncommitted changes in `make release` ran when the package was made, not
+when the executable was linked.
+
+**Public preview package (D-210).** Made at `44677d5` with `mkpkg.py --source-rev d22924394a9d` from the measured
+executable and its original map, not rebuilt: `splitweb-0.5-A-win9x.zip`, 275,075 bytes, SHA-256
+`edf5ed156fe8630568177922cd3b663878efefd359d2bbbdde494b5da930f25b`. Final checks:
+- `check_exe.py` passed on the executable with its original map;
+- `check_package.py` passed on the zip, 10 files, rejecting 16 of 16 defective copies;
+- `SHA256SUMS.TXT` verified; made a second time, the zip was byte-identical;
+- against the tested package, only `README.TXT`, `NOTICE.TXT` (title), `BUILD.TXT` and `SHA256SUMS.TXT` differ;
+- ScanCode on the package: 0 errors; MIT, Watcom-1.0, IJG and Zlib where expected, as for the candidate;
+- `reuse lint` compliant, 908/908;
+- privacy: no local path, user name, host name or private address in any file; the one `scene.invalid` string is
+  the D-209 exception, in the executable only. The zip has no extra fields.
+
+The package and the scan are kept read-only with the build record.

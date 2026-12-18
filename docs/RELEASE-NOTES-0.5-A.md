@@ -23,18 +23,21 @@ See [`README.md`](../README.md).
 | SHA-256 | `1fccf1327f74b617045eb03361bc955313196857005234023f19e5216e737068` |
 | Size | 501,760 bytes |
 | Built | 2026-12-16 21:17:51 UTC (PE time stamp) |
-| Source | tree identical to `d229243` in the client, libsplitweb, the protocol and `third_party`; packaged at `d229243` (`JPEG=turbo-mmx`) |
-| Package | `splitweb-0.5-A-turbo-mmx-d22924394a9d.zip`, 274,773 bytes, SHA-256 `6f940e58e641dbcef6b69c32238cbb8e3ebeb9b0f6ffe477ac4f0994c9fdf9eb` |
+| Source | tree identical to `d229243` in the client, libsplitweb, the protocol and `third_party` (`JPEG=turbo-mmx`) |
+| Package | `splitweb-0.5-A-win9x.zip`, 275,075 bytes, SHA-256 `edf5ed156fe8630568177922cd3b663878efefd359d2bbbdde494b5da930f25b`, made at `44677d5` |
 
 This is the executable measured on the test machine. The release commit of the repository is
 later than `d229243` and differs from it only outside the client: the server, the documentation
 and host test tools. `client-win32`, `libsplitweb`, `protocol`, `refclient` and `third_party` are
-unchanged, except the host tool `client-win32/tests/realsite.py`.
+unchanged, except the host tool `client-win32/tests/realsite.py` and the packaging files
+`client-win32/release/mkpkg.py` and `README.TXT`.
 
-The package is published as it was made for the hardware tests, so its `BUILD.TXT` names
-`d229243` and still carries the candidate's line "Not a release: a release-candidate package
-built locally. Publication needs the maintainer's explicit approval". That approval is the
-publication of this release.
+Only the complete package is published, never the executable alone (D-210). It was made from
+the measured executable, unchanged, without rebuilding. Its `BUILD.TXT` names the executable's
+source revision (`d229243`) and the revision the package was made at (`44677d5`). Compared
+with the package used in the hardware tests, only `README.TXT`, `NOTICE.TXT` (its title),
+`BUILD.TXT` and `SHA256SUMS.TXT` differ; the executable, `SPLITWEB.INI` and the licence files
+are byte-identical. Made again from the same inputs, the zip is byte-identical.
 
 Reproducibility: a rebuild of `d229243` with the same toolchain gave an executable identical
 except for the linker time stamp (the 4-byte PE `TimeDateStamp` field; 3 bytes differed in that
@@ -87,8 +90,9 @@ Lite and its driver; one machine, one driver):
 - 1024x768 at 16 bpp: the D-203 scroll measurement and the G10 browsing session;
 - 640x480 at 16 bpp and at 256 colours: the D8.8 manual session (usability and colour checks);
 - 16 colours: the automated `TC16` check (warning text, "Unsupported display" indicator); the
-  warning box in a client started by hand and the indicator clearing on the return to 1024x768
-  were observed by the operator, with no log kept.
+  warning box in a client started by hand, the indicator clearing on the return to 1024x768
+  and a window resize and restore were observed by the operator. No client log of these steps
+  reached the record, and the final automated identity check at 1024x768 was not run.
 
 **Earlier client builds** (protocol 0.4 development builds, not this file) ran on:
 - the same machine at 8, 16 and 24 bpp at 1024x768 (D7), and 640x480 and 800x600 at 8 and
@@ -149,12 +153,12 @@ Sources: [`d/D8-VALIDATION.md`](d/D8-VALIDATION.md) §11.6, §11.13, §11.19;
 |---|---|
 | `SPLITWEB.EXE` | the program |
 | `SPLITWEB.INI` | sanitized example configuration, no home page |
-| `README.TXT` | what it is, how to start it, the trusted-network warning, the IJG acknowledgement, the file list |
+| `README.TXT` | what it is, the requirements (protocol 0.5 exactly, display), the tested and untested configurations, how to start it, the trusted-network warning, the IJG acknowledgement, the file list |
 | `LICENSE.TXT` | the MIT license |
 | `OWPL.TXT` | the toolchain's `license.txt` (Open Watcom Public License 1.0) |
 | `NOTICE.TXT` | license scopes, runtime notices, source location and provenance, IJG and zlib notices |
 | `JPEG-IJG.TXT`, `JPEG-LIC.TXT` | libjpeg-turbo 3.2.1 `README.ijg` and `LICENSE.md` |
-| `BUILD.TXT` | version, source revision, configuration, compiler banner, size, SHA-256, PE time stamp, third-party code linked |
+| `BUILD.TXT` | version, the executable's source revision and the packaging revision, configuration, compiler banner, size, SHA-256, PE time stamp, third-party code linked, the preview status |
 | `SHA256SUMS.TXT` | SHA-256 of every file above |
 
 Verify the package from its directory with `sha256sum -c SHA256SUMS.TXT` (Linux) or by comparing
@@ -162,12 +166,7 @@ each file's SHA-256 with the corresponding line. Text files use CRLF line ending
 `sha256sum` rejects the CR, strip it from the list first. Compare the executable's hash with
 section 2.
 
+Compare the zip's hash with section 2.
+
 The packaged `SPLITWEB.INI` points to `127.0.0.1`. Set `server=` to the Splitweb server's
 address on the trusted network.
-
-The package's `README.TXT` was written for the candidate. It says "for Windows 95 and later",
-but Windows 95 is untested (section 5). It does not state the exact protocol 0.5 match or the
-display requirements; sections 1 and 5 of these notes give them.
-
-If `SPLITWEB.EXE` is also published on its own, `NOTICE.TXT` and `OWPL.TXT` are published next
-to it (`RELEASING.md`).
