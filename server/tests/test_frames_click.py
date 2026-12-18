@@ -29,6 +29,7 @@ from tests import BROWSER  # noqa: E402
 # page's elements (fclick-inner.html, frame px)
 SAME, CROSS, NEST = (25, 25), (20, 200), (20, 410)
 B, LINK, C, PTR, D, T, PW = (60, 25), (145, 23), (20, 60), (240, 25), (160, 62), (60, 95), (160, 95)
+L2, L3 = (222, 68), (225, 93)       # links inside an inline box and a display: contents box with overflow: hidden
 
 
 def at(origin, p):
@@ -147,7 +148,7 @@ class FrameClicks(unittest.TestCase):
         note = next(line for line in reversed(self.log) if line.startswith("frames (show)"))
         self.assertIn("1 frames outside it" if BROWSER == "headed" else "0 frames outside it", note)
         for origin in (SAME, CROSS, NEST):
-            for p, kind in ((B, BUTTON), (LINK, KLINK), (C, CHECKBOX), (PTR, BUTTON)):
+            for p, kind in ((B, BUTTON), (LINK, KLINK), (C, CHECKBOX), (PTR, BUTTON), (L2, KLINK), (L3, KLINK)):
                 r = self.region_at(page, at(origin, p))
                 self.assertIsNotNone(r, (origin, p))
                 self.assertEqual(r[2], kind, (origin, p))

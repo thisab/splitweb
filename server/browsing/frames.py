@@ -160,8 +160,12 @@ SCAN_JS = r"""(a) => {""" + LIB + r"""
     let x0 = 0, y0 = 0, x1 = W, y1 = H;
     for (let p = upC(e); p && p.nodeType === 1; p = upC(p)) {
       if (p === document.documentElement || p === document.body) continue;    // they clip the viewport
-      const c = getComputedStyle(p);
+      const c = getComputedStyle(p), d = c.display;
       if (c.overflowX === 'visible' && c.overflowY === 'visible') continue;
+      // overflow applies to block, flex and grid containers only: an inline box, display: contents,
+      // or a table part other than a cell or caption clips nothing, whatever its computed overflow
+      if (d === 'inline' || d === 'contents' || d.startsWith('ruby') ||
+          (d.startsWith('table-') && d !== 'table-cell' && d !== 'table-caption')) continue;
       const r = p.getBoundingClientRect();
       x0 = Math.max(x0, r.left + p.clientLeft); y0 = Math.max(y0, r.top + p.clientTop);
       x1 = Math.min(x1, r.left + p.clientLeft + p.clientWidth); y1 = Math.min(y1, r.top + p.clientTop + p.clientHeight);
