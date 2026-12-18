@@ -104,7 +104,8 @@ The installed `wcc386`, `wlink`, `license.txt`, `clib3r.lib`, `kernel32.lib`, `u
 
 ### What is linked
 
-- Statically: `clib3r.lib` only, 90 modules (startup `cstrtwwt`/`wmainwnt`/`mainwnt`/`initrtns`,
+- Statically: `clib3r.lib` only: 109 modules in the link map of the release candidate (the 2026-12-16 build of
+  `d229243`; the count follows the runtime functions the program uses) (startup `cstrtwwt`/`wmainwnt`/`mainwnt`/`initrtns`,
   near heap, string, memory and multibyte functions, environment, exception and signal handling
   `excptwnt`/`signlwnt`/`fclex387`, code-generator support `i8d`/`i8m`/`__stos`).
 - Import libraries `kernel32.lib`, `user32.lib`, `gdi32.lib` (stubs only; the code is in Windows).

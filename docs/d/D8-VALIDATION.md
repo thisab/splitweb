@@ -4797,3 +4797,48 @@ Then the operator's decision on the release.
 1. Whether block M runs before the release, and when; or which items are accepted as untested limitations.
 2. Approval to install `reuse` locally for H5.
 3. Whether the release packages include the default backend only, or document the headed backend as an option.
+
+### 11.21 D8.8 results (2026-12-18; host results accepted; block M in progress)
+
+**Candidate (D-209).** The executable measured on the Pentium MMX 233 is the release executable, unchanged and not
+rebuilt:
+- SHA-256 `1fccf1327f74b617045eb03361bc955313196857005234023f19e5216e737068`, 501,760 bytes;
+- PE time stamp 2026-12-16 21:17:51 UTC;
+- source revision `d229243`, `JPEG=turbo-mmx`.
+
+Its build record is kept read-only outside Git: the executable, the original link map (same time stamp), the 84
+objects, the package built from it, banners, check output and `SHA256SUMS`. The release commit is recorded
+separately. It differs from `d229243` only outside the client.
+
+**Host checks (accepted by the operator).**
+
+| Check | Result |
+|---|---|
+| H0 candidate | Only `client-win32/tests/realsite.py` changed in the client, library, protocol, reference-client and `third_party` trees since `d229243`. The candidate package's files match their sums, except the G10 copy's LAN INI, which is not shipped. |
+| H1 client | `make check` passed for `turbo-mmx`, `turbo` and `ijg` (peak RSS 409 to 424 MB). `check_exe.py` passed on the candidate with its original map: all 113,243 instructions on the 486/387 allow-list, MMX regions and notices correct. |
+| H1b reproduction | A rebuild of `d229243` with the same toolchain gave the same size, and only the 3 bytes at offsets 0x78 to 0x7A (the PE TimeDateStamp) differ. The PE checksum is 0 in both. The map differs only in its creation and link-time lines. The build is reproducible apart from linker time stamps. |
+| Toolchain | Archive SHA-256 verified; the 7 installed files used are byte-identical to it. Provenance level: dated-release match. |
+| H2 libsplitweb (`turbo-mmx`) | Tests 368,595 passed and 0 failed, and the same under ASan/UBSan (peak 796 MB). The differential gave 14,472 equal outputs out of 14,472. These counts are above D7's because of protocol 0.5 (D-194). |
+| H3 server | Default backend: 390 OK, 6 skipped. Headed backend: 390 OK. Headed with real Xvfb: 390 OK, 0 skipped. `check_sandbox` passed on both backends. Nothing was left after the runs. |
+| H4 protocol | `vecasm --check`: 96 vectors, 0 stale. The reference client matches all 96, and its 99 unit tests pass. |
+| H5 licensing | `reuse lint` compliant, 907/907 (REUSE 6.3.0 in a separate local tools environment). ScanCode on the 133 files changed since `6ee7c29` and on the package found only the known notice strings. `check_package.py` passed, rejecting 16 of 16 defective copies. `THIRD_PARTY.md` runtime module count corrected to 109. |
+| H6 release checklist | Satisfied, with these open items: the release notes (draft `docs/RELEASE-NOTES-0.5-A.md`); the independent backup on another device (`docs/RELEASING.md` §7, the operator's); and `make -C third_party verify`, run on 2026-12-18: all vendored files match their upstream and configuration hashes. |
+| H7 privacy | The tracked tree and the package are clean. The candidate's LAN INI is excluded from the release, which ships the sanitized `client-win32/release/SPLITWEB.INI`. The one `scene.invalid` string in the executable is the accepted exception of D-209 and `docs/RELEASING.md` §9. |
+
+**Block M (deferred manual display checks).** On the P233 with the candidate executable and local fixtures only (no
+server, no real sites):
+- **1024x768, 16 bpp:** identity check ok.
+- **640x480, 16 bpp (A2a):** identity check ok. The operator found the menus (mouse and Alt keys), Settings, the
+  Connection dialog, scrolling on `tall`, and the pages `text`, `images-rgb565`, `images-pal8`, `codecs` and
+  `workload.invalid/sites8` working and fast. The window, 640x452, fits the work area. Client log: RESULT ok, memory
+  controller NORMAL.
+- **640x480, 256 colours (A2b):** identity check ok. Identity palette from the halftone palette, all 256 colours
+  exact. The operator found everything working on the same pages, colours included. Client log: RESULT ok.
+- **16 colours:** `TC16` passed physically for the first time:
+  - the real mode is classified 640x480 at 4 bits per pixel, outside the scope;
+  - the warning text is exact, and the indicator stays visible throughout;
+  - the five simulated modes are classified as expected;
+  - drawing, scrolling and 10 open/release cycles ran with no heap or GDI growth;
+  - at exit, heap 0 and GDI 0.
+- **Still pending:** the warning box and indicator in the client started by hand, the return to 1024x768, and the
+  window resize and restore check.

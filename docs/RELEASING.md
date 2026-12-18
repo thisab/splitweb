@@ -156,3 +156,10 @@ Download the published assets and verify them against `SHA256SUMS.txt`.
 
 Inspect every asset (including the INI, the notes and any log) for private addresses, local
 paths, user names and synthetic fixture URLs.
+
+One exception is accepted (D-209): the executable contains the string `http://scene.invalid/` once.
+It is the address prefix of the test-script command `typelen`, which builds an address of a
+given length in the address bar (`client-win32/src/test.c`). Only a test script run with `-t`
+reaches it, and `.invalid` is a reserved top-level domain that never resolves. `check_package.py`
+exempts it only in binary files. It must not appear in the INI, the notes, `README.TXT` or any
+other text asset.

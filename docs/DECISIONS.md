@@ -8415,3 +8415,38 @@ release requirement: deferred to the post-release roadmap (`docs/ROADMAP.md` sec
 
 **Rationale.** The browsing the release is meant for works on the operator's sites. The remaining issues come from
 site behaviour, or are documented design limits, and none of them corrupts state or results.
+
+## D-209 · 2026-12-18 · Release candidate: the hardware-tested executable, its revision and its one test address
+
+**Context.** D8.8 (`docs/d/D8-VALIDATION.md` §11.20, §11.21) runs on the executable measured on the Pentium MMX 233
+for D-203 (SHA-256 `1fccf132…`, built 2026-12-16 21:17:51 UTC from `d229243`). Later commits changed the server,
+documentation and host tools, not the client. A rebuild would carry a new linker time stamp, so it would not be the
+measured file. The D8.8 host checks found two points for the release record. The release checklist forbids synthetic
+fixture URLs in assets, and the executable holds one. The package's `BUILD.TXT` names `d229243`, not the final
+commit.
+
+**Decision.**
+1. **The release executable is the measured file, unchanged.** It is not rebuilt for the release. Its record (the
+   executable, the original link map with the same time stamp, the 84 objects, the package built from it, banners,
+   check output and `SHA256SUMS`) is kept read-only outside Git. The release records two revisions separately:
+   - the source revision of the executable (`d229243`), as `BUILD.TXT` states it;
+   - the release commit of the repository, which differs from `d229243` only outside the client. The client,
+     libsplitweb, the protocol, the reference client and `third_party` are unchanged, except the host tool
+     `client-win32/tests/realsite.py`.
+2. **Reproducibility.** A rebuild of `d229243` with the same toolchain produced an executable identical to the
+   measured one, except for the linker time stamp: the PE TimeDateStamp field, of which 3 bytes differed. Its link
+   map differs only in its creation and link-time lines. This shows the build is reproducible apart from linker time
+   stamps, for this revision and this toolchain. It is not a general claim. The toolchain's provenance level stays a
+   dated-release match.
+3. **The `scene.invalid` exception.** The executable contains `http://scene.invalid/` once, as the prefix that the
+   test-script command `typelen` writes into the address bar (`client-win32/src/test.c`). Only a test script run with
+   `-t` reaches it. `.invalid` is reserved and never resolves, and the string reveals nothing about any machine or
+   person. It is accepted in the executable only. `docs/RELEASING.md` §9 records the exception, and
+   `check_package.py`'s binary-only exemption enforces it. Text assets stay free of it.
+
+**Alternatives.** Rebuild at the release commit: rejected. It gives a different file, which would need new physical
+validation. Remove the test command or its prefix: rejected, because that also changes the executable. Rewrite the
+package's `BUILD.TXT` to name the release commit: rejected, because it would misstate the source of the executable.
+
+**Rationale.** The file users get is the file that was tested. The record says exactly which source built it and how
+far a rebuild matches.
