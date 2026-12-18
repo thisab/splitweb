@@ -12,7 +12,8 @@ scrolls and hit-tests locally and never contacts websites; it talks only to the 
 See [`README.md`](../README.md).
 
 - Client version: 0.5-A. Protocol: 0.5, experimental. Server and client must match it exactly.
-- The client is the prebuilt package `splitweb-0.5-A-win9x.zip` (section 8). The server is
+- The client is the prebuilt package `splitweb-0.5-A-win9x.zip` (section 8), on the release
+  page https://github.com/thisab/splitweb/releases/tag/v0.5-A. The server is
   distributed as Python source through the release tag `v0.5-A` (a clone of the tag or the
   release's source archives) and runs from that directory; installation:
   [`README.md`](../README.md), "Quick start", and [`RUNNING.md`](RUNNING.md) §5.
@@ -114,7 +115,7 @@ resolutions below 640x480.
 
 ## 6. Server requirements
 
-- Linux, Python 3.11 or later (tested with 3.14), the packages pinned in
+- Linux and Python 3.11 or later (only Python 3.14 tested), the packages pinned in
   `server/requirements.txt` (Playwright, greenlet, Pillow, NumPy), Playwright's
   `chrome-headless-shell`, and the Liberation fonts installed system-wide. On Ubuntu 23.10 and later Chromium's sandbox needs a
   one-time AppArmor profile ([`RUNNING.md`](RUNNING.md) §5.2).
@@ -124,8 +125,8 @@ resolutions below 640x480.
   `bubblewrap`, Playwright's full Chromium build and, where
   `apparmor_restrict_unprivileged_userns` is `1`, an AppArmor profile for it ([`RUNNING.md`](RUNNING.md)
   §5.9). It does not change how Splitweb identifies itself and does not fix every site.
-- Memory: the server sets no per-session limit; size the host from the measurements in
-  [`README.md`](../README.md), "Server memory" (server process about 0.4 to 0.5 GiB; a
+- Memory: the server sets no per-session limit. Measurements on one host, and a provisional
+  sizing estimate, are in [`README.md`](../README.md), "Server memory" (server process about 0.4 to 0.5 GiB; a
   headless-shell session typically 300 to 600 MB; one heavy page with the headed backend took
   one session to a peak of 2.15 GiB and 77 processes, [`d/D8-VALIDATION.md`](d/D8-VALIDATION.md)
   §11.19). Deployment of the headed backend under SSH or a service manager is not verified

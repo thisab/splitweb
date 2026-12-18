@@ -157,6 +157,10 @@ Download the published assets and verify them against `SHA256SUMS.txt`.
 Inspect every asset (including the INI, the notes and any log) for private addresses, local
 paths, user names and synthetic fixture URLs.
 
+Exception (D-211): the canonical public repository and release URLs
+(`https://github.com/thisab/splitweb` and its `/releases` pages) may appear in tracked files and
+release assets, although they contain the account name.
+
 One exception is accepted (D-209): the executable contains the string `http://scene.invalid/` once.
 It is the address prefix of the test-script command `typelen`, which builds an address of a
 given length in the address bar (`client-win32/src/test.c`). Only a test script run with `-t`

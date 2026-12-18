@@ -8506,3 +8506,18 @@ was stale after a reboot. The client log of the steps the operator ran by hand d
 
 **Rationale.** The user gets the tested program with documentation that matches its status. The notices travel with
 the program. Every deviation and gap in the record is written down.
+
+## D-211 · 2026-12-18 · Publication of 0.5-A: canonical public URLs as a privacy exception
+
+**Context.** The privacy rule keeps user names out of tracked files. The README's Quick start needs a direct link to the
+client package and a clone address. Both contain the account name of the public repository.
+
+**Decision.** The canonical public repository and release URLs (`https://github.com/thisab/splitweb`, its `/releases`
+pages and the release's download addresses) are an explicit exception. They may appear in tracked files and release
+assets. No other identifier is covered: local paths, host names, private addresses, share names and other accounts stay
+excluded (`docs/RELEASING.md` §9).
+
+**Alternatives.** Links relative to the GitHub page (`../../releases/...`): they work only on GitHub, and they give no
+clone address. A placeholder for the owner: end users would have to find the address themselves.
+
+**Rationale.** The repository's public address is not private infrastructure. End users need working links.

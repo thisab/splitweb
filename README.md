@@ -56,10 +56,10 @@ scrolls and reports clicks, typed addresses and the like.
 Splitweb is a complete client-server system, released as two parts of one version:
 
 - **the client**: a prebuilt Windows package,
-  [`splitweb-0.5-A-win9x.zip`](../../releases/download/v0.5-A/splitweb-0.5-A-win9x.zip)
+  [`splitweb-0.5-A-win9x.zip`](https://github.com/thisab/splitweb/releases/download/v0.5-A/splitweb-0.5-A-win9x.zip)
   (275,075 bytes, SHA-256
   `edf5ed156fe8630568177922cd3b663878efefd359d2bbbdde494b5da930f25b`), on the
-  [release page](../../releases/tag/v0.5-A) with its release notes;
+  [release page](https://github.com/thisab/splitweb/releases/tag/v0.5-A) with its release notes;
 - **the server**: Python source, distributed through the release tag `v0.5-A` (a clone of
   the tag, or the source archives on the release page). It runs from that checkout.
 
@@ -69,8 +69,8 @@ use the server of the same release as the client. Release notes:
 
 ## Requirements
 
-**Server.** Linux (the instructions are tested on Ubuntu) and Python 3.11 or later
-(tested with Python 3.14). It also needs the packages pinned in `server/requirements.txt`
+**Server.** Linux (the instructions are tested on Ubuntu) and Python 3. The code requires
+Python 3.11 or later, but only Python 3.14 has been tested; earlier versions are untested. It also needs the packages pinned in `server/requirements.txt`
 (Playwright, greenlet, Pillow and NumPy), Playwright's Chromium headless shell, and the
 Liberation fonts installed system-wide (`fonts-liberation` on Debian and Ubuntu). On Ubuntu
 23.10 and later, Chromium's sandbox needs a one-time AppArmor profile, installed by an
@@ -97,12 +97,13 @@ untested. 16-colour modes and smaller screens are not supported: the client warn
 
 ## Quick start
 
-**1. Server** (Linux; once per installation). Download the source archive of the release
-from the [release page](../../releases/tag/v0.5-A) ("Source code", zip or tar.gz) and unpack
-it, or clone the repository at the tag (`git clone --branch v0.5-A` and the repository's
-address). Then, in that directory:
+**1. Server** (Linux; once per installation). Clone the repository at the release tag, or
+download the release's source archive ("Source code", zip or tar.gz) from the
+[release page](https://github.com/thisab/splitweb/releases/tag/v0.5-A) and unpack it. Then:
 
 ```
+git clone --branch v0.5-A https://github.com/thisab/splitweb.git
+cd splitweb                    # or the directory unpacked from the source archive
 python3 -m venv .venv
 .venv/bin/pip install -r server/requirements.txt
 .venv/bin/python -m playwright install chromium-headless-shell
@@ -123,7 +124,7 @@ server listens on `127.0.0.1` only. The default port is 8091. `--plaintext` is r
 because it is the only channel that exists; see Security below. Stop the server with Ctrl+C.
 
 **3. Client.** Download
-[`splitweb-0.5-A-win9x.zip`](../../releases/download/v0.5-A/splitweb-0.5-A-win9x.zip) and
+[`splitweb-0.5-A-win9x.zip`](https://github.com/thisab/splitweb/releases/download/v0.5-A/splitweb-0.5-A-win9x.zip) and
 check its SHA-256 (above). Copy the folder it contains to a local directory on the Windows
 machine. In its `SPLITWEB.INI`, set `server` to the server's address:
 
@@ -145,8 +146,8 @@ internet: [`docs/RUNNING.md`](docs/RUNNING.md).
 
 ## Server memory
 
-The server sets no memory limit per session. Size the host from the measurements below,
-taken on one development host; other pages and hosts will differ.
+The server sets no memory limit per session. The figures below were measured on one
+development host with a few sites; other pages, hosts and workloads will differ.
 
 | What | Measured |
 |---|---|
@@ -156,9 +157,10 @@ taken on one development host; other pages and hosts will differ.
 | One session, optional headed backend | about 160 MiB more than the headless shell |
 | One heavy page, headed backend | a news site's cookie-consent reload took one session (server and Chromium) from 1.13 GiB to a peak of 2.15 GiB and 77 processes; the memory was released on leaving the site |
 
-As a starting point, plan 0.5 GiB for the server plus 0.6 GiB per concurrent session
-(`--max-sessions`, default 4) for ordinary pages, and up to about 1.7 GiB per session where
-users open heavy pages. Whether the server's memory stays bounded over long runs has not been
+A **provisional estimate**, derived from those measurements and not validated as a sizing
+rule: plan 0.5 GiB for the server plus 0.6 GiB per concurrent session (`--max-sessions`,
+default 4) for ordinary pages, and up to about 1.7 GiB per session where users open heavy
+pages. Whether the server's memory stays bounded over long runs has not been
 established. If you run the server under a memory limit of your own (for example a systemd
 unit's `MemoryMax`), base it on these figures with headroom; [`docs/RUNNING.md`](docs/RUNNING.md)
 section 5.8 explains how such a limit applies to Chromium.
