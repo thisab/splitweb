@@ -51,53 +51,133 @@ scrolls and reports clicks, typed addresses and the like.
 +----------------------------------------------+
 ```
 
+## Release 0.5-A (public preview)
+
+Splitweb is a complete client-server system, released as two parts of one version:
+
+- **the client**: a prebuilt Windows package,
+  [`splitweb-0.5-A-win9x.zip`](../../releases/download/v0.5-A/splitweb-0.5-A-win9x.zip)
+  (275,075 bytes, SHA-256
+  `edf5ed156fe8630568177922cd3b663878efefd359d2bbbdde494b5da930f25b`), on the
+  [release page](../../releases/tag/v0.5-A) with its release notes;
+- **the server**: Python source, distributed through the release tag `v0.5-A` (a clone of
+  the tag, or the source archives on the release page). It runs from that checkout.
+
+Server and client speak protocol 0.5, which is experimental. They must match it exactly, so
+use the server of the same release as the client. Release notes:
+[`docs/RELEASE-NOTES-0.5-A.md`](docs/RELEASE-NOTES-0.5-A.md).
+
 ## Requirements
 
-**Server.** Linux (the instructions are tested on Ubuntu), Python 3.11 or later, the
-packages in `server/requirements.txt` (Playwright and others), Playwright's Chromium
-headless shell, and the Liberation fonts installed system-wide (`fonts-liberation` on
-Debian and Ubuntu). On Ubuntu 23.10 and later, Chromium's sandbox needs a one-time AppArmor
-profile (see [`docs/RUNNING.md`](docs/RUNNING.md) section 5.2). The optional headed backend
-(below) also needs `xvfb`, `bubblewrap` and Playwright's full Chromium build, with an AppArmor
-profile of its own (section 5.9).
+**Server.** Linux (the instructions are tested on Ubuntu) and Python 3.11 or later
+(tested with Python 3.14). It also needs the packages pinned in `server/requirements.txt`
+(Playwright, greenlet, Pillow and NumPy), Playwright's Chromium headless shell, and the
+Liberation fonts installed system-wide (`fonts-liberation` on Debian and Ubuntu). On Ubuntu
+23.10 and later, Chromium's sandbox needs a one-time AppArmor profile, installed by an
+administrator ([`docs/RUNNING.md`](docs/RUNNING.md) section 5.2). Memory: see
+[Server memory](#server-memory) below.
 
-**Client.** The compatibility baseline is a 486DX with x87 and the original Windows 95 API
-set; Windows 98 and ME are in scope. Be clear about what has actually been verified:
+**Client.** Splitweb is designed for a 486DX with x87 or later, running Windows 95, 98 or ME.
+Most of that range has not been tested on hardware:
 
-| | Status |
+| Configuration | Hardware testing |
 |---|---|
-| Pentium MMX 233, Windows 98 | tested on physical hardware with 64 MiB and with 32 MiB; the main reference machine |
-| Pentium III 933, Windows 98 SE | tested on physical hardware |
-| Windows 95, 486-class CPUs, 16 MiB of RAM, Windows ME | **intended, not verified on hardware** |
+| Pentium MMX 233, 64 MB, Windows 98 | **the 0.5-A executable**: 1024x768 at 16 bits; 640x480 at 16 bits and at 256 colours; the warning in a 16-colour mode |
+| the same machine, earlier development builds | 8, 16 and 24 bits at 1024x768; 640x480 and 800x600 at 8 and 16 bits; 32 MB of memory at 800x600 |
+| Pentium III 933, Windows 98 SE, earlier development builds | 8, 16 and 32 bits |
+| Windows 95, Windows ME, 486-class CPUs, CPUs without MMX, 16 MB of memory | **intended, not tested** |
 
-The build is checked on every run so that it uses only 486 instructions and a reviewed list
-of Windows 95 imports, but that is a static check, not a hardware test.
+Every build is checked to use only 486 instructions and a reviewed list of Windows 95
+imports. That is a static check of the program, not a test on hardware.
 
-**Display requirements.** At least 640x480 with 256 colours (an 8-bit mode). 16-colour modes
-and smaller screens are not supported; the client warns when it finds one. 8-, 16- and
-24-bit modes have been tested on hardware; 15- and 32-bit modes have not.
+**Display.** At least 640x480 with 256 colours (8 bits per pixel); 15-, 16-, 24- and 32-bit
+modes are also intended. 15-bit colour, other display drivers and other resolutions are
+untested. 16-colour modes and smaller screens are not supported: the client warns and shows
+"Unsupported display".
 
 ## Quick start
 
-There is no binary release yet; build from source.
-
-**Server**
+**1. Server** (Linux; once per installation). Download the source archive of the release
+from the [release page](../../releases/tag/v0.5-A) ("Source code", zip or tar.gz) and unpack
+it, or clone the repository at the tag (`git clone --branch v0.5-A` and the repository's
+address). Then, in that directory:
 
 ```
 python3 -m venv .venv
 .venv/bin/pip install -r server/requirements.txt
 .venv/bin/python -m playwright install chromium-headless-shell
-.venv/bin/python server/check_sandbox.py     # confirms the Chromium sandbox works
+.venv/bin/python server/check_sandbox.py     # must end with "RESULT: sandbox enabled"
+```
+
+If `check_sandbox.py` fails on Ubuntu 23.10 or later, install the AppArmor
+profile first ([`docs/RUNNING.md`](docs/RUNNING.md) section 5.2).
+
+**2. Start the server:**
+
+```
 .venv/bin/python server/browse.py --plaintext --host 192.0.2.10
 ```
 
-Replace `192.0.2.10` with the server's LAN address. Without `--host` the server listens on
-`127.0.0.1` only. The default port is 8091. `--plaintext` is required because it is the
-only channel that exists; see Security below.
+Replace `192.0.2.10` with the server's address on your trusted network. Without `--host` the
+server listens on `127.0.0.1` only. The default port is 8091. `--plaintext` is required
+because it is the only channel that exists; see Security below. Stop the server with Ctrl+C.
 
-**Client**
+**3. Client.** Download
+[`splitweb-0.5-A-win9x.zip`](../../releases/download/v0.5-A/splitweb-0.5-A-win9x.zip) and
+check its SHA-256 (above). Copy the folder it contains to a local directory on the Windows
+machine. In its `SPLITWEB.INI`, set `server` to the server's address:
 
-Cross-build on Linux with Open Watcom v2 (version and provenance in
+```ini
+[network]
+transport=plaintext
+server=192.0.2.10
+port=8091
+```
+
+Run `SPLITWEB.EXE` and type an address, for example `news.ycombinator.com`. The server can
+also be set in the program, under Settings, Connection. The package's `README.TXT` and
+`NOTICE.TXT` describe the program and its licences; `SHA256SUMS.TXT` lists the hash of each
+file.
+
+All client settings: [`docs/CLIENT-CONFIGURATION.md`](docs/CLIENT-CONFIGURATION.md).
+Step-by-step instructions, troubleshooting, and a synthetic test server that needs no
+internet: [`docs/RUNNING.md`](docs/RUNNING.md).
+
+## Server memory
+
+The server sets no memory limit per session. Size the host from the measurements below,
+taken on one development host; other pages and hosts will differ.
+
+| What | Measured |
+|---|---|
+| The server process | holds about 0.4 to 0.5 GiB after sessions (peak 505 MiB); it does not return memory to the system when sessions end |
+| One session, default headless shell | Chromium typically uses 300 to 600 MB |
+| Four sessions in one server, headless shell | about 1.4 GiB at peak in all, server included |
+| One session, optional headed backend | about 160 MiB more than the headless shell |
+| One heavy page, headed backend | a news site's cookie-consent reload took one session (server and Chromium) from 1.13 GiB to a peak of 2.15 GiB and 77 processes; the memory was released on leaving the site |
+
+As a starting point, plan 0.5 GiB for the server plus 0.6 GiB per concurrent session
+(`--max-sessions`, default 4) for ordinary pages, and up to about 1.7 GiB per session where
+users open heavy pages. Whether the server's memory stays bounded over long runs has not been
+established. If you run the server under a memory limit of your own (for example a systemd
+unit's `MemoryMax`), base it on these figures with headroom; [`docs/RUNNING.md`](docs/RUNNING.md)
+section 5.8 explains how such a limit applies to Chromium.
+
+## Optional: headed Chromium
+
+Some sites refuse Chromium's headless shell. `browse.py --browser headed` is an optional,
+experimental backend: it runs Chromium's full build with a window on a private virtual display
+(Xvfb inside bubblewrap). It needs the `xvfb` and `bubblewrap` packages, Playwright's full
+Chromium build and, where unprivileged user namespaces are restricted, an AppArmor profile of
+its own. It costs more memory per session (above). It does not change how Splitweb identifies
+itself and does not fix every site. It has been verified on one development host, not under
+SSH or a service manager. Deployment instructions: [`docs/RUNNING.md`](docs/RUNNING.md)
+section 5.9.
+
+## Building from source
+
+The release package is the recommended way to get the client. To build it yourself,
+cross-compile on Linux with Open Watcom v2 and NASM 3.02 (versions and provenance in
 [`THIRD_PARTY.md`](THIRD_PARTY.md)):
 
 ```
@@ -107,28 +187,18 @@ export PATH=$WATCOM/binl64:$PATH     # NASM 3.02 must also be on PATH
 make && make check
 ```
 
-Copy `build/turbo-mmx/SPLITWEB.EXE` to a local directory on the Windows machine, with a
-`SPLITWEB.INI` next to it:
-
-```ini
-[network]
-transport=plaintext
-server=192.0.2.10
-port=8091
-home=news.ycombinator.com
-```
-
-All keys: [`docs/CLIENT-CONFIGURATION.md`](docs/CLIENT-CONFIGURATION.md). Step-by-step
-instructions, including a synthetic test server that needs no internet, are in
-[`docs/RUNNING.md`](docs/RUNNING.md).
+The program is `build/turbo-mmx/SPLITWEB.EXE`; copy it to a local directory on the Windows
+machine with a `SPLITWEB.INI` as in the Quick start. A build of the release revision with the
+same toolchain matched the release executable except for the linker's time stamp; the
+release executable itself is the one tested on hardware. `make release` assembles a package
+with its licence files ([`docs/RELEASING.md`](docs/RELEASING.md)).
 
 ## Status and limitations
 
-Splitweb is **pre-release**: protocol 0.5 is experimental, server and client must match it
-exactly. Browsing was accepted on 2026-12-18 with the limitations below, and the final
-validation (D8.8: host checks and the manual display checks at 640x480, 256 and 16 colours)
-passed. A release candidate is prepared; no binary release has been published. It does not
-work with every website.
+0.5-A is a **public preview**: protocol 0.5 is experimental, and server and client must match
+it exactly. Browsing was accepted on 2026-12-18 with the limitations below, and the final
+validation (host checks, and manual display checks at 640x480 and in 256- and 16-colour
+modes) passed. It does not work with every website.
 
 Supported: navigation, scrolling, images, links, buttons, check boxes, radio buttons, text
 fields and text areas (edited in a native dialog) and form submission.
@@ -144,16 +214,11 @@ Not supported:
   are not shown or cannot be operated (frames are at most non-interactive images).
 
 Navigation can take tens of seconds on heavy pages (for example a consent reload that waits
-for third-party connections), and heavy pages can use about 2 GiB of server memory with the
-headed backend.
+for third-party connections).
 
 Some sites refuse automated browsers, and Splitweb identifies itself honestly rather than
-disguising Chromium, so some pages will not load. An optional, experimental backend
-(`browse.py --browser headed`) runs Chromium's full build with a window on a private virtual
-display; some sites that refuse the default headless shell serve it. It does not change how
-Splitweb identifies itself, it is not a fix for every site, it costs more memory per session,
-and it has been verified on one development host, not under SSH or a service manager
-([`docs/RUNNING.md`](docs/RUNNING.md) section 5.9).
+disguising Chromium, so some pages will not load. The optional headed backend (above) is
+served by some of them.
 
 ## Security: trusted LAN only
 
@@ -198,5 +263,5 @@ statically link the unmodified Open Watcom C runtime, under the Sybase Open Watc
 License 1.0. [`THIRD_PARTY.md`](THIRD_PARTY.md) is the inventory of components, versions
 and licenses. [`REUSE.toml`](REUSE.toml), the files' SPDX headers and
 [`LICENSES/`](LICENSES) give the same information in machine-readable form (REUSE
-Specification 3.3). No public binary release exists yet; see
-[`docs/RELEASING.md`](docs/RELEASING.md).
+Specification 3.3). The client package carries the licence files and notices of what it
+contains (`NOTICE.TXT`); the release procedure is [`docs/RELEASING.md`](docs/RELEASING.md).

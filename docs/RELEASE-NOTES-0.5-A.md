@@ -1,6 +1,6 @@
 # Splitweb client 0.5-A (protocol 0.5): release notes
 
-**Draft for review. Not published; no release, tag or publication exists.**
+Release tag `v0.5-A`. A public preview: client and server are released together.
 
 ## 1. What it is
 
@@ -12,6 +12,10 @@ scrolls and hit-tests locally and never contacts websites; it talks only to the 
 See [`README.md`](../README.md).
 
 - Client version: 0.5-A. Protocol: 0.5, experimental. Server and client must match it exactly.
+- The client is the prebuilt package `splitweb-0.5-A-win9x.zip` (section 8). The server is
+  distributed as Python source through the release tag `v0.5-A` (a clone of the tag or the
+  release's source archives) and runs from that directory; installation:
+  [`README.md`](../README.md), "Quick start", and [`RUNNING.md`](RUNNING.md) §5.
 - Compatibility baseline of the client: a 486DX with x87 and the Windows 95 API set. Only the
   configurations in section 5 were run on hardware.
 
@@ -110,8 +114,9 @@ resolutions below 640x480.
 
 ## 6. Server requirements
 
-- Linux, Python 3.11 or later, the packages in `server/requirements.txt` (Playwright), the
-  Liberation fonts installed system-wide. On Ubuntu 23.10 and later Chromium's sandbox needs a
+- Linux, Python 3.11 or later (tested with 3.14), the packages pinned in
+  `server/requirements.txt` (Playwright, greenlet, Pillow, NumPy), Playwright's
+  `chrome-headless-shell`, and the Liberation fonts installed system-wide. On Ubuntu 23.10 and later Chromium's sandbox needs a
   one-time AppArmor profile ([`RUNNING.md`](RUNNING.md) §5.2).
 - Default backend: Playwright's `chrome-headless-shell`.
 - Optional backend `--browser headed` (experimental): full Chromium on a private Xvfb inside
@@ -119,9 +124,12 @@ resolutions below 640x480.
   `bubblewrap`, Playwright's full Chromium build and, where
   `apparmor_restrict_unprivileged_userns` is `1`, an AppArmor profile for it ([`RUNNING.md`](RUNNING.md)
   §5.9). It does not change how Splitweb identifies itself and does not fix every site.
-- Resource note: one heavy page session (a cookie-consent reload on one news site) used about
-  2 GiB of server memory and 77 processes ([`d/D8-VALIDATION.md`](d/D8-VALIDATION.md) §11.19).
-  Deployment under SSH or a service manager is not verified (D-206).
+- Memory: the server sets no per-session limit; size the host from the measurements in
+  [`README.md`](../README.md), "Server memory" (server process about 0.4 to 0.5 GiB; a
+  headless-shell session typically 300 to 600 MB; one heavy page with the headed backend took
+  one session to a peak of 2.15 GiB and 77 processes, [`d/D8-VALIDATION.md`](d/D8-VALIDATION.md)
+  §11.19). Deployment of the headed backend under SSH or a service manager is not verified
+  (D-206).
 
 ## 7. Known limitations
 
