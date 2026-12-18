@@ -4771,6 +4771,7 @@ byte-identical to the toolchain archive with SHA-256
 **Unresolved.**
 - Whether a notice reachable from Help, About is "prominent" under §2.2(d); the licence does not
   define the term. A notice also shown at startup would be a more cautious reading.
+  *For 0.5-A the maintainer retained the About notice, with the package's `NOTICE.TXT` (D-210).*
 - How specific the source location must be; the pinned commit is a precaution.
 - The revision of the toolchain is not reproduced (dated-release match only).
 
@@ -8449,6 +8450,7 @@ commit.
    approval", and `README.TXT` keeps "for Windows 95 and later". The release notes state both points, and the zip's
    SHA-256. Regenerating the text files would leave the executable unchanged but change `SHA256SUMS.TXT`, and the
    package would no longer be the one checked in D8.8.
+   *Superseded by D-210: the text files are regenerated for the public preview; the executable stays unchanged.*
 
 **Alternatives.** Rebuild at the release commit: rejected. It gives a different file, which would need new physical
 validation. Remove the test command or its prefix: rejected, because that also changes the executable. Rewrite the
@@ -8456,3 +8458,51 @@ package's `BUILD.TXT` to name the release commit: rejected, because it would mis
 
 **Rationale.** The file users get is the file that was tested. The record says exactly which source built it and how
 far a rebuild matches.
+
+## D-210 · 2026-12-18 · Public preview 0.5-A: the licence notice, the package, the backup deviation and the record gaps
+
+**Context.** The final release review of D8.8 (`docs/d/D8-VALIDATION.md` §11.21) left four points to the maintainer:
+- the open interpretation of D-132 and `docs/RELEASING.md` §4, whether a notice reachable from Help, About is
+  "prominent" under OWPL §2.2(d);
+- the explicit approval of a public preview (D-132);
+- the independent backup (`docs/RELEASING.md` §7), which the maintainer deferred;
+- the package's text files, made for the candidate. `BUILD.TXT` says "Not a release", and `README.TXT` says "for
+  Windows 95 and later" without the protocol and display requirements.
+
+Two block M records are also missing. The final runner identity check at 1024x768 did not run, because the runner
+was stale after a reboot. The client log of the steps the operator ran by hand did not reach the host.
+
+**Decision.**
+1. **Preparation of the public preview 0.5-A is approved.** Publication itself needs a further explicit approval.
+2. **The licence notice stays in Help, About.** It states that the runtime portions remain under the OWPL 1.0, and
+   where and how their source code is obtained: from the public repository at the pinned commit, directory
+   `bld/clib`, under that licence (`client-win32/src/main.c`, checked by `check_exe.py`). `NOTICE.TXT` repeats it and
+   `README.TXT` points to it. No notice at startup is added, and the program is not changed.
+3. **Only the complete package is distributed,** never the executable alone. The package carries `NOTICE.TXT` and
+   `OWPL.TXT` next to the program.
+4. **The deferred external backup is an accepted deviation** from `docs/RELEASING.md` §7 for this preview. The
+   verified local build record stays in place (the executable, map, objects, packages, banners and `SHA256SUMS`,
+   read-only).
+5. **Repackaging without rebuilding.** The package is made again from the measured executable (SHA-256
+   `1fccf132…`), unchanged, with `client-win32/release/mkpkg.py --source-rev d22924394a9d` at a clean release
+   revision. Only the text files change:
+   - `BUILD.TXT` names the executable's source revision and the revision the package was made at, and states
+     the preview;
+   - `README.TXT` states the exact protocol 0.5 match, the display requirements, the tested and untested
+     configurations, and the plaintext presetting of `SPLITWEB.INI`;
+   - `NOTICE.TXT` names Windows 9x in its title.
+   The package is checked again with `check_package.py`, checksums, REUSE, ScanCode and the privacy scan.
+6. **The record gaps are stated, not filled.** The release notes and §11.21 say that the 16-colour warning box in a
+   client started by hand, the indicator clearing at 1024x768 and the resize and restore were observed by the
+   operator. No client log of those steps and no final identity check exist.
+
+**Alternatives.**
+- Show the OWPL notice at startup: not chosen. The approval retains the About notice, and a startup notice would
+  change the tested executable.
+- Publish the executable alone: not chosen. The notices would then depend on separate assets staying together.
+- Ship the candidate package unchanged (D-209 point 4): replaced. Its text files misstate the release status and
+  omit requirements a user with only the zip needs.
+- Delay the preview until the backup exists: not chosen by the maintainer. The local record is verified.
+
+**Rationale.** The user gets the tested program with documentation that matches its status. The notices travel with
+the program. Every deviation and gap in the record is written down.

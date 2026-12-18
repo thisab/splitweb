@@ -1,16 +1,37 @@
-Splitweb @VERSION@ for Windows 95 and later
-===========================================
+Splitweb @VERSION@ for Windows 9x (experimental preview)
+=======================================================
 
 Splitweb shows web pages on old computers. A Splitweb server on a modern machine runs the
 browser and sends each page as a display description; this program (SPLITWEB.EXE) draws it,
 scrolls it and follows links locally.
 
+Requirements
+------------
+Server      A Splitweb server speaking protocol 0.5, the version of this program. Server
+            and program must use exactly the same protocol version.
+Display     256 colours or more (8, 15, 16, 24 or 32 bits per pixel) at 640x480 or
+            larger. Below 256 colours the program warns and shows "Unsupported display";
+            pages may then show incorrect colours.
+Computer    Designed for a 486DX (with its maths coprocessor) or later and Windows 95,
+            98 or ME. Not all of these are tested; see below.
+
+Tested and untested
+-------------------
+This program was tested on one machine: a Pentium MMX 233 with 64 MB of memory and
+Windows 98, at 1024x768 with 16-bit colour and at 640x480 with 16-bit colour and with 256
+colours; in a 16-colour mode it showed its warning. Earlier development versions also ran
+at 8, 24 and 32 bits per pixel, at 800x600, on a Pentium III 933, and with 32 MB of memory.
+Not tested: Windows 95, Windows ME, a 486, processors without MMX, 16 MB of memory, 15-bit
+colour, other display drivers and other resolutions.
+
 Starting
 --------
 1. Start a Splitweb server of the same protocol version on another machine of your
-   isolated network.
+   isolated network, with its unencrypted channel enabled (--plaintext).
 2. Edit SPLITWEB.INI, or use Settings, Connection, in the program: set "server" to the
    address of that machine. The port is 8091 unless the server uses another one.
+   SPLITWEB.INI already selects the unencrypted connection (transport=plaintext), the only
+   one in this version.
 3. Run SPLITWEB.EXE and type an address.
 
 Security

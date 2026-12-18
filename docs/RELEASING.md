@@ -100,10 +100,9 @@ test scripts, the JPEG notice files) and is not a release.
 
 The program itself is a related document of its own: its notices stay in Help, About
 (`check_exe.py`). Whether a notice reachable from Help, About is "prominent" under OWPL
-§2.2(d) is an open interpretation (D-132). The package therefore repeats the notice in
-`NOTICE.TXT` and `README.TXT` points to it. Showing it at startup is a further, more cautious
-option that would change the program's behaviour, so it is left for review before the first
-release.
+§2.2(d) was an open interpretation (D-132). The package therefore repeats the notice in
+`NOTICE.TXT` and `README.TXT` points to it. For 0.5-A the About notice is retained, with no
+notice at startup, and only the complete package is distributed (D-210).
 
 ## 5. Release notes
 
@@ -147,7 +146,8 @@ and make no categorical compliance claims.
   `SHA256SUMS`, made read-only.
 - Once, in a local store outside the repository shared by the projects that use the toolchain,
   keyed by the archive's SHA-256: the toolchain archive and the upstream source archive.
-- An independent backup on another device, checked against `SHA256SUMS`.
+- An independent backup on another device, checked against `SHA256SUMS`. For 0.5-A it is
+  deferred, an accepted deviation (D-210).
 
 ## 8. After publishing
 

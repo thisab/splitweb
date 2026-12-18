@@ -11,7 +11,14 @@ linked in every configuration. Every text file is written with CRLF line endings
 
 Usage:
   python3 release/mkpkg.py --exe B/SPLITWEB.EXE --map B/splitweb.map --jpeg CFG \
-      --owpl WATCOM/license.txt --banner "COMPILER BANNER" --out B/release
+      --owpl WATCOM/license.txt --banner "COMPILER BANNER" --out B/release \
+      [--source-rev REV]
+
+Without --source-rev the package is a release candidate of the executable just built, and
+BUILD.TXT names the current revision. With --source-rev the package is the public release of
+an executable already built and measured (D-209, D-210): BUILD.TXT names REV as the
+executable's source revision and the current revision, which must be clean, as the revision
+the package was made at.
 """
 import argparse
 import datetime
@@ -142,7 +149,7 @@ def pe_timestamp(exe):
 
 def notice_text(label, jpeg, comp):
     p = []
-    p.append("Splitweb %s for Windows 95 and later: licences and notices\n" % label)
+    p.append("Splitweb %s for Windows 9x: licences and notices\n" % label)
     p.append("=" * 72 + "\n\n")
     p.append("Build identity: BUILD.TXT. Hashes: SHA256SUMS.TXT.\n\n")
     p.append("1. Splitweb\n\n"
@@ -215,7 +222,14 @@ def readme_text(label):
     return read_text(os.path.join(HERE, "README.TXT")).replace("@VERSION@", label)
 
 
-def build_text(label, jpeg, rev, banner, exe, comp):
+CANDIDATE = ("Not a release: a release-candidate package built locally. Publication needs the\n"
+             "maintainer's explicit approval (docs/RELEASING.md).\n")
+PREVIEW = ("Public preview %s (protocol 0.5, experimental). The executable is the one measured\n"
+           "on the test machine; it was not rebuilt for the release (docs/DECISIONS.md D-209,\n"
+           "D-210). Requirements, and the tested and untested configurations: README.TXT.\n")
+
+
+def build_text(label, jpeg, rev, banner, exe, comp, packaged=None):
     parts = ["Open Watcom C runtime (clib3r.lib, unmodified)"]
     if comp["zlib"]:
         parts.append("zlib 1.3.2 inflate subset")
@@ -226,6 +240,8 @@ def build_text(label, jpeg, rev, banner, exe, comp):
         parts.append("IJG libjpeg 9f decoder subset")
     if comp["pal8inv"]:
         parts.append("sw_pal8_inverse.c (derived from libjpeg-turbo 3.2.1 jquant2.c)")
+    revs = rev if packaged is None else (
+        "%s (the executable's source)\nPackaged at     %s" % (rev, packaged))
     return ("Splitweb client build\n=====================\n\n"
             "Version label   %s\n"
             "Source revision %s\n"
@@ -233,12 +249,11 @@ def build_text(label, jpeg, rev, banner, exe, comp):
             "Compiler        %s\n"
             "Executable      SPLITWEB.EXE, %d bytes, SHA-256 %s\n"
             "PE time stamp   %s\n"
-            "Linked third-party code (from the link map):\n%s\n"
-            "Not a release: a release-candidate package built locally. Publication needs the\n"
-            "maintainer's explicit approval (docs/RELEASING.md).\n") % (
-                label, rev, jpeg, banner, len(exe), sha256(exe),
+            "Linked third-party code (from the link map):\n%s\n%s") % (
+                label, revs, jpeg, banner, len(exe), sha256(exe),
                 pe_timestamp(exe).strftime("%Y-%m-%d %H:%M:%S UTC"),
-                "".join("  - %s\n" % x for x in parts))
+                "".join("  - %s\n" % x for x in parts),
+                CANDIDATE if packaged is None else PREVIEW % label)
 
 
 def main():
@@ -249,6 +264,8 @@ def main():
     ap.add_argument("--owpl", required=True, help="the toolchain's license.txt")
     ap.add_argument("--banner", required=True, help="the compiler's version banner")
     ap.add_argument("--out", required=True, help="output directory, below client-win32/build")
+    ap.add_argument("--source-rev", help="the source revision of an executable already built "
+                    "and measured: package it as the public release (D-210)")
     a = ap.parse_args()
 
     out = os.path.realpath(a.out)
@@ -264,6 +281,13 @@ def main():
     with open(a.exe, "rb") as f:
         exe = f.read()
     label, rev = version_label(), source_revision()
+    packaged = None
+    if a.source_rev:
+        if not re.fullmatch(r"[0-9a-f]{12}", a.source_rev):
+            die("--source-rev takes a 12-digit abbreviated revision")
+        if rev.endswith("-dirty"):
+            die("a release package is made from a clean tree")
+        packaged, rev = rev, a.source_rev
     banner = re.sub(r"\s+", " ", a.banner).strip()
 
     files = {
@@ -273,7 +297,7 @@ def main():
         "LICENSE.TXT": crlf(read_text(os.path.join(ROOT, "LICENSE"))),
         "OWPL.TXT": crlf(owpl.decode("latin-1")),
         "NOTICE.TXT": crlf(notice_text(label, a.jpeg, comp)),
-        "BUILD.TXT": crlf(build_text(label, a.jpeg, rev, banner, exe, comp)),
+        "BUILD.TXT": crlf(build_text(label, a.jpeg, rev, banner, exe, comp, packaged)),
     }
     if comp["turbo"] or comp["pal8inv"]:
         files["JPEG-IJG.TXT"] = crlf(read_text(os.path.join(TP, "libjpeg-turbo", "README.ijg")))
@@ -283,7 +307,8 @@ def main():
     files["SHA256SUMS.TXT"] = crlf("".join("%s  %s\n" % (sha256(files[n]), n)
                                            for n in sorted(files)))
 
-    name = "splitweb-%s-%s-%s" % (label, a.jpeg, rev)
+    name = ("splitweb-%s-%s-%s" % (label, a.jpeg, rev) if packaged is None
+            else "splitweb-%s-win9x" % label)
     pkg = os.path.join(out, name)
     if os.path.exists(pkg):
         shutil.rmtree(pkg)
