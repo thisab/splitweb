@@ -215,7 +215,8 @@ Not supported:
 - content inside frames, audio and video;
 - client-side JavaScript, incremental page updates (the server resends the whole
   document after an interaction) and CAPTCHAs or challenge pages: bot-verification controls
-  are not shown or cannot be operated (frames are at most non-interactive images).
+  are not shown or cannot be operated. The content of frames (`<iframe>`) is not shown at all:
+  a frame arrives as an empty area, at most with its border.
 
 Navigation can take tens of seconds on heavy pages (for example a consent reload that waits
 for third-party connections).

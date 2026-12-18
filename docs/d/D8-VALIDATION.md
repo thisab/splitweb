@@ -4699,12 +4699,15 @@ campaign takes place before the release.
    (`docs/ROADMAP.md` section G).
 2. **CAPTCHA and bot verification.** Search submission works on DuckDuckGo and Google, but their verification controls
    are neither shown nor operable.
-   - Iframes are non-interactive bitmap fallbacks.
+   - Frame content is not shown at all: the server converts only the main document, and an iframe's box arrives as
+     an empty area, at most with its border, with no bitmap. *Corrected 2026-12-18: the original text said iframes
+     were non-interactive bitmap fallbacks, which the server never implemented (`docs/ROADMAP.md` section H).*
    - Frame interaction and CAPTCHA-specific mechanisms are excluded (D-191, D-193).
    - Identity stays honest (D-007), and nothing tries to pass a challenge.
 
    Google answered the search with its verification page, captured with no control and no bitmap at both captures, 2 s
-   apart. The widget was absent or not yet rendered, so the iframe fallback alone does not explain its absence.
+   apart. Frame content is never converted, so a widget inside a frame is blank whether or not it had loaded.
+   *Corrected 2026-12-18: the original sentence assumed an iframe bitmap fallback that does not exist.*
    DuckDuckGo answered with a small page of 11 controls; whether it was its challenge page, and where the controls
    were, cannot be told from the server log.
 3. **Navigation latency on heavy pages.** From receipt of the request to its result:

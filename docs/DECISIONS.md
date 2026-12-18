@@ -228,6 +228,7 @@ Chromium versions. Pin the Playwright version, and keep the walker working.
   non-links (out of scope for v0).
 - **Ad iframes:** 31 iframe documents on G1. Each becomes a bitmap fallback, so they can
   dominate bitmap area.
+  *Not implemented for `iframe` (found 2026-12-18): the server never made iframe bitmaps, and frame content is not shown (`docs/ROADMAP.md` section H).*
 - **Load policy:** G1 never reaches `networkidle`. The server needs a fixed cap after `load`.
 - **Infinite scroll (Discourse):** only the first batch of topics is in the document
   (4463 px). More topics load only on scroll, which v0 does not report to the server. This is
@@ -324,6 +325,7 @@ server-computed advances is kept and the hybrid is not needed.*
    with its original width.
 8. **Iframes,** including ad iframes: bitmap fallback like any iframe, with no special
    handling.
+   *Not implemented for `iframe` (found 2026-12-18): the server never made iframe bitmaps, and frame content is not shown (`docs/ROADMAP.md` section H).*
 9. **Cookie banners:** no special handling. They are recorded in the per-request log and in
    `docs/BENCHMARKS.md` when seen (G1 in milestone 0).
 10. **Load policy:** wait for the `load` event (cap: `load_timeout`, default 30 s), then wait
@@ -672,6 +674,7 @@ code in the client. The opcode is reused because nothing has been published.
 of the D-009 reasons, or as a `canvas`, `svg`, `video` or `iframe`), none of its descendants
 is emitted as a separate object. The exception is interactive regions: the element's own
 region and its descendants' regions are still sent, as clickable areas over the bitmap.
+*Not implemented for `iframe` (found 2026-12-18): the server never made iframe bitmaps, and frame content is not shown (`docs/ROADMAP.md` section H).*
 
 **Rationale.** The bitmap already contains everything painted inside the element, so any
 descendant object would be drawn twice (seen on the Discourse banner in milestone 0).

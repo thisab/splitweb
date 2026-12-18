@@ -1274,9 +1274,12 @@ Reported by the operator on 2026-12-18 while browsing with release 0.5-A (backen
   check cannot be completed. The client shows a large blank region above "About this page", where the
   verification widget would be. The server captured that page twice, 2 s apart: 21 objects, one interactive region,
   no control and no image.
-- **Frames in general.** The server converts only the main document; frame documents are counted as "frames not
-  shown" (`server/browsing/convert.py`). Many sites put content in frames (embeds, sign-in widgets, verification
-  widgets, advertising).
+- **Frames in general.** The server converts only the main document. A frame's box arrives as an empty area, at
+  most with its border: no bitmap, no text, no region. The earlier documents that described iframes as bitmap
+  fallbacks were corrected. Same-process frame documents are counted in the log as "frames not shown", but
+  cross-site frames under the headed backend run in separate processes and are not counted. Chromium's own
+  screenshot does contain the frame content. Many sites put content in frames: embeds, sign-in widgets,
+  verification widgets, advertising.
 - **Trailing CR LF in a submitted query.** The text entered into Google's search box (a `<textarea>`) reached the
   page with a trailing line break, submitted as `%0D%0A`. Investigated separately, as a possible input-handling
   defect.
