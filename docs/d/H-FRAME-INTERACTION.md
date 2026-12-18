@@ -275,3 +275,45 @@ across OOPIFs, as an additional occlusion gate.
   decides. A covered element gets no region.
 - **Coherence.** The digest is read again after the frame bitmaps are taken, before the regions are made.
 - **Tests.** `server/tests/test_frames_click.py`, with fixtures `server/tests/pages/fclick*.html`.
+
+## 13. Proposal for review: ARIA widget roles as region kinds (all documents)
+
+**Finding (2026-12-18).** On the operator's verification page, the checkbox frame was shown and read, with no
+frame-level exclusion. It yielded 0 regions, and no click reached the server. The live frame's DOM could not
+be inspected without contacting the site again. Local fixtures show two general causes. Either may apply.
+- **ARIA roles.** An element with `role="checkbox"`, `switch` or `radio` and no pointer cursor gets no region, in
+  frames and in the main document. D-195 knows `role="button"` and the pointer cursor only.
+- **Over-clipping in the frame scan.** An inline box or a `display: contents` box whose computed overflow was
+  not visible was taken as a zero-size clip. Corrected (3efdc5c). The main document's converter has an older
+  form of it: a positioned link inside an inline `overflow: hidden` span loses its region. To be corrected
+  separately.
+
+**Proposal.**
+1. **Kinds.** The element's first role token that is a known widget role decides its kind, as ARIA resolves
+   roles:
+   - `checkbox`, `switch`, `menuitemcheckbox`: CHECKBOX, CHECKED when `aria-checked="true"`;
+   - `radio`, `menuitemradio`: CHECKBOX with RADIO, CHECKED as above;
+   - `button` (as now), `link` without `href`, `tab`, `menuitem`, `option`, `treeitem`: BUTTON.
+
+   The kinds and flags exist in 0.5 already: no wire change, no client change.
+2. **Exclusions**, as for the other kinds: `aria-disabled="true"`, `inert`, `pointer-events: none`, inside a
+   link or a native control, not rendered, covered. One region per element. A widget inside a pointer-cursor
+   wrapper keeps its own region, above the wrapper's in paint order.
+3. **Validation** (main document and frames alike):
+   - `kindOf`, `frameKind` and the converter share one role table, so a role changed since the document is
+     "another kind" (STALE);
+   - `aria-disabled="true"` at the click is REFUSED, as `:disabled` is;
+   - `aria-checked` is already in the frame digest. In the main document, a changed state shows in the next
+     refresh, as for native checkboxes.
+4. **Tests.** Local fixtures, same-origin and cross-origin, both backends:
+   - an ARIA checkbox without a pointer cursor: clickable, with CHECKED following `aria-checked`;
+   - the role removed, or `aria-disabled` set, after the document: STALE or REFUSED;
+   - `aria-checked` flipped inside a frame that did not move: STALE;
+   - a widget inside a link or a control: no region.
+5. **Records.** A decision amending D-195 (the D9 kinds table), and `D9-INTERACTION.md` §3.2. No site-specific
+   rule.
+
+**Optional diagnostic.** One log line per frame document with the counts of elements left out, by reason (kind,
+hidden, clipped, covered). For at most 8 elements that have an ARIA widget role, a `tabindex` or a pointer
+cursor, the line also gives their tag, role, cursor, `aria-checked`, `aria-disabled`, box and reason. It never
+includes text, values or URLs. It would confirm the live cause at the operator's next visit to such a page.
