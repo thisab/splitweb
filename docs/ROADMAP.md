@@ -1267,6 +1267,28 @@ Windows 3.11 client for 386/486-class hardware and independent DOS clients for e
 possibly over a serial transport, reusing libsplitweb and the protocol. The Win32 client is not
 constrained indefinitely around hardware those environments would serve better.
 
+### H: frames and verification pages (post-release; high priority; under investigation)
+
+Reported by the operator on 2026-12-18 while browsing with release 0.5-A (backend C, Pentium MMX 233):
+- **Google.** Submitting a search works, but Google answers with its human-verification page (`/sorry/`), and the
+  check cannot be completed. The client shows a large blank region above "About this page", where the
+  verification widget would be. The server captured that page twice, 2 s apart: 21 objects, one interactive region,
+  no control and no image.
+- **Frames in general.** The server converts only the main document; frame documents are counted as "frames not
+  shown" (`server/browsing/convert.py`). Many sites put content in frames (embeds, sign-in widgets, verification
+  widgets, advertising).
+- **Trailing CR LF in a submitted query.** The text entered into Google's search box (a `<textarea>`) reached the
+  page with a trailing line break, submitted as `%0D%0A`. Investigated separately, as a possible input-handling
+  defect.
+
+Direction: a general solution that benefits other sites, with deterministic local fixtures. That means showing
+frame content and passing the user's own clicks and text to it. It is not a mechanism for a particular site or
+challenge. The boundaries stay:
+- identity stays honest (D-007), and nothing solves or automates a challenge;
+- the sandbox and the network guard are not weakened;
+- protocol changes follow the protocol-first procedure.
+Causes, proposed corrections and their boundaries are reported before production code changes.
+
 ## Milestone 2.6: security evaluation
 
 **Status (D-140, 2026-12-11): deferred investigation, not a mandatory milestone.** The primary
