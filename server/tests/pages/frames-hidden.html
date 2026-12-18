@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>hidden frames</title></head>
+<body style="margin:8px;font:16px 'Liberation Sans'">
+<p>VISIBLE TEXT</p>
+<iframe id="vis" src="frame-inner.html" style="display:block;width:200px;height:80px;border:0;visibility:hidden"></iframe>
+<iframe id="none" src="frame-inner.html" style="display:none;width:200px;height:80px"></iframe>
+<iframe id="zero" src="frame-inner.html" style="display:block;width:0;height:0;border:0"></iframe>
+<iframe id="op" src="frame-inner.html" style="display:block;width:200px;height:80px;border:0;opacity:0"></iframe>
+<div style="width:200px;height:20px;overflow:hidden;position:relative">
+  <iframe id="clipped" src="frame-inner.html" style="position:absolute;top:40px;width:200px;height:80px;border:0"></iframe>
+</div>
+</body></html>

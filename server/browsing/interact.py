@@ -44,9 +44,11 @@ INTERACT_JS = r"""function (el, a) {
   const TEXTY = ['text', 'search', 'email', 'url', 'tel', 'number', 'password'];
   const BUTTONS = ['submit', 'button', 'reset', 'image'];
   const HTML = 'http://www.w3.org/1999/xhtml';
+  const FRAME_HOSTS = ['iframe', 'frame', 'object', 'embed'];
   const no = (r, why) => ({r, why});
   function kindOf(e, cs) {
     const n = e.localName, h = e.namespaceURI === HTML;
+    if (h && FRAME_HOSTS.includes(n)) return 0;   // never a region: a click would act inside the frame (D-212)
     if (h && n === 'input') {
       const t = e.type;
       return TEXTY.includes(t) ? 3 : (t === 'checkbox' || t === 'radio') ? 4 : BUTTONS.includes(t) ? 2 : 0;
@@ -130,6 +132,8 @@ INTERACT_JS = r"""function (el, a) {
     h = i;
   }
   const up = (n) => n.nodeType === 11 ? n.host : (n.parentNode || null);
+  if (h && h !== el && h.namespaceURI === HTML && FRAME_HOSTS.includes(h.localName))
+    return no('stale', 'a frame is at the point (' + h.localName + ')');   // D-212: no click into a frame
   for (let n = h; n; n = up(n))
     if (n === el) return {r: 'ok', vx, vy};
   const b = el.getBoundingClientRect(), R = Math.round;

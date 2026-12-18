@@ -11,7 +11,8 @@ captures the ones that may be captured and turns them into images of the session
 - the protocol has no transparency: a crop holds what Chromium painted in that box,
   background included, so it is exact where it is placed;
 - requests are taken in planner order (IMAGES.md §11.5): glyphs first (characters without
-  a windows-1252 form, D-098), then from the top of the page down, then left to right;
+  a windows-1252 form, D-098), then from the top of the page down, then left to right; frame
+  boxes (D-212) come after all of them, in the same order among themselves;
 - the capture limits of D-137 U6 (swcore.imgsrc.CaptureLimits) decide which boxes are
   captured at all: none when the client has no room (C1, TOO_LARGE), none past 16 times
   its room (C2, CACHE_FULL) or past 8 Mpx per document (C3, UNAVAILABLE); a box no form of
@@ -53,6 +54,13 @@ from swcore.imgresize import RESIZABLE_KINDS
 MAX_DIM = 65535             # protocol limit of an image side
 BOX_LOG_MAX = 1000          # log only: the most boxes listed in stats["boxes"] (D6 P0)
 MAX_PAGE_SHARE = 0.5        # a bitmap never covers more than half the page's area
+# Frames (D-212): the pixels Chromium painted for an <iframe>, <frame>, <object> or <embed> box,
+# kind "frame". They are planned after every other bitmap, so content images keep the client's
+# image budget, the 8 Mpx of C3 and the capture time first, and at most FRAME_MAX boxes and
+# FRAME_PX_MAX pixels per document are captured; the rest are UNAVAILABLE placeholders, as is a
+# frame over MAX_PAGE_SHARE. Provisional values, to be measured on frame-heavy pages.
+FRAME_MAX = 16
+FRAME_PX_MAX = 2_000_000
 # Band merging (D-097). One Page.captureScreenshot call costs about as much as capturing
 # one million more pixels in a call (host measurements on G1 and Wikipedia: about
 # 100 ms per call, 0.06-0.09 ms per 1 000 px). Two bands are merged when the gap between
@@ -632,6 +640,7 @@ class Bitmaps:
         self.stats = {"bitmaps": 0, "bitmap_kinds": {}, "bitmap_reused": 0, "bitmap_refused": 0,
                       "bitmap_bytes": 0, "not_captured": {}, "not_verified": {}, "capture_failed": 0,
                       "boxes": [], "boxes_dropped": 0}
+        self.frames_asked, self.frame_px = 0, 0     # frame boxes asked for (D-212)
 
     def request(self, kind, x, y, w, h, clip, target, unavailable=False, owner=None, layer=None):
         """Asks for the page's pixels of box (x, y, w, h) px, cut by clip. target receives
@@ -656,8 +665,14 @@ class Bitmaps:
         over_page_share = bool(self.page_area and (x1 - x0) * (y1 - y0) > MAX_PAGE_SHARE * self.page_area)
         if over_page_share:
             self.stats["bitmap_refused"] += 1
-            if kind != "img":
+            if kind not in ("img", "frame"):
                 return False
+        if kind == "frame" and not over_page_share:
+            self.frames_asked += 1
+            self.frame_px += (x1 - x0) * (y1 - y0)
+            if self.frames_asked > FRAME_MAX or self.frame_px > FRAME_PX_MAX:
+                self.unloaded.add(box)          # past the frame cap: a placeholder, never a crop
+                self.stats["frames_over_cap"] = self.stats.get("frames_over_cap", 0) + 1
         self.requests.append((y0, x0, len(self.requests), kind, box, over_page_share, target))
         if owner is not None:
             aid, bid, ref, strong = owner
@@ -807,7 +822,7 @@ class Bitmaps:
         target; returns {key: imgplan.ImageIn} in planner order."""
         from .convert import P
         st = self.stats
-        reqs = sorted(self.requests, key=lambda r: (r[3] != "glyph", r[0], r[1], r[2]))
+        reqs = sorted(self.requests, key=lambda r: (r[3] != "glyph", r[3] == "frame", r[0], r[1], r[2]))
         limits = CaptureLimits(self.limits, self.policy.fmt)
         strat = self.strategy if self.strategy is not None and self.strategy.active else None
         kinds_of = {}
@@ -880,6 +895,12 @@ class Bitmaps:
                 st["bitmap_kinds"][kind] = st["bitmap_kinds"].get(kind, 0) + 1
             target({"op": P().DRAW_IMAGE, "image_id": key, "dest": (x0 * 64, y0 * 64, (x1 - x0) * 64,
                                                                     (y1 - y0) * 64)})
+        frames = {}
+        for _, _, _, kind, box, _, _ in reqs:
+            if kind == "frame":
+                k = "shown" if box in made else G.REASONS[reason[box] if reason[box] is not None else G.UNAVAILABLE]
+                frames[k] = frames.get(k, 0) + 1
+        st["frame_bitmaps"] = frames
         st["images"] = sum(1 for im in self.images.values() if im.candidate is not None)
         st["capture_limits"] = limits.stats
         st.update(self.source.stats if self.source else {})

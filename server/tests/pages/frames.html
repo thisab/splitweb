@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>frames</title></head>
+<body style="margin:8px;font:16px 'Liberation Sans'">
+<p>TOP TEXT</p>
+<iframe id="same" src="frame-inner.html" style="display:block;width:300px;height:120px;border:0"></iframe>
+<iframe id="cross" style="display:block;width:300px;height:120px;border:0;margin-top:10px"></iframe>
+<iframe id="doc" srcdoc="<body style='margin:0;background:#00aa00'></body>"
+        style="display:block;width:200px;height:50px;border:0;margin-top:10px"></iframe>
+<iframe id="nest" src="frame-outer.html" style="display:block;width:300px;height:160px;border:0;margin-top:10px"></iframe>
+<p>AFTER THE FRAMES</p>
+<script>
+// another site than the page (127.0.0.1): in its own process where Chromium isolates sites
+document.getElementById('cross').src = location.protocol + '//localhost:' + location.port + '/frame-inner.html';
+</script>
+</body></html>

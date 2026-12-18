@@ -228,7 +228,7 @@ Chromium versions. Pin the Playwright version, and keep the walker working.
   non-links (out of scope for v0).
 - **Ad iframes:** 31 iframe documents on G1. Each becomes a bitmap fallback, so they can
   dominate bitmap area.
-  *Not implemented for `iframe` (found 2026-12-18): the server never made iframe bitmaps, and frame content is not shown (`docs/ROADMAP.md` section H).*
+  *Not implemented for `iframe` (found 2026-12-18): the server never made iframe bitmaps, and frame content was not shown (`docs/ROADMAP.md` section H). D-212 adds them as an option, kind `frame`.*
 - **Load policy:** G1 never reaches `networkidle`. The server needs a fixed cap after `load`.
 - **Infinite scroll (Discourse):** only the first batch of topics is in the document
   (4463 px). More topics load only on scroll, which v0 does not report to the server. This is
@@ -325,7 +325,7 @@ server-computed advances is kept and the hybrid is not needed.*
    with its original width.
 8. **Iframes,** including ad iframes: bitmap fallback like any iframe, with no special
    handling.
-   *Not implemented for `iframe` (found 2026-12-18): the server never made iframe bitmaps, and frame content is not shown (`docs/ROADMAP.md` section H).*
+   *Not implemented for `iframe` (found 2026-12-18): the server never made iframe bitmaps, and frame content was not shown (`docs/ROADMAP.md` section H). D-212 adds them as an option, kind `frame`.*
 9. **Cookie banners:** no special handling. They are recorded in the per-request log and in
    `docs/BENCHMARKS.md` when seen (G1 in milestone 0).
 10. **Load policy:** wait for the `load` event (cap: `load_timeout`, default 30 s), then wait
@@ -674,7 +674,7 @@ code in the client. The opcode is reused because nothing has been published.
 of the D-009 reasons, or as a `canvas`, `svg`, `video` or `iframe`), none of its descendants
 is emitted as a separate object. The exception is interactive regions: the element's own
 region and its descendants' regions are still sent, as clickable areas over the bitmap.
-*Not implemented for `iframe` (found 2026-12-18): the server never made iframe bitmaps, and frame content is not shown (`docs/ROADMAP.md` section H).*
+*Not implemented for `iframe` (found 2026-12-18): the server never made iframe bitmaps, and frame content was not shown (`docs/ROADMAP.md` section H). D-212 adds them as an option, kind `frame`.*
 
 **Rationale.** The bitmap already contains everything painted inside the element, so any
 descendant object would be drawn twice (seen on the Discourse banner in milestone 0).
@@ -8533,3 +8533,69 @@ not extend to new text. History is not rewritten.
 clone address. A placeholder for the owner: end users would have to find the address themselves.
 
 **Rationale.** The repository's public address is not private infrastructure. End users need working links.
+
+## D-212 · 2026-12-18 · Frames: content as bitmaps of Chromium's pixels, off by default; never clickable
+
+**Context.** The server converted only the main document. A frame's box arrived as an empty area, at most with its
+border, although earlier text (D-009 rule 8, D-024, the G1 analysis) described iframes as bitmap fallbacks. That
+was never implemented (`docs/ROADMAP.md` section H). Local fixtures showed that:
+- Chromium's own pixels contain the frame content in every case: same-origin, `srcdoc`, nested, cross-site in its
+  own process, late and shown late;
+- a cross-site frame under the headed backend is absent from the DOM snapshot;
+- an iframe with `cursor: pointer` or `role="button"` was made a BUTTON region, so a click could act inside the
+  frame, contrary to D-191 and D-193.
+The independent review of 2026-12-18 required:
+- a kind of its own for frames, planned after content images, with a per-document cap and a placeholder;
+- a decision point per frame for later filtering (ROADMAP section I);
+- a page-scoped diagnostic;
+- no regions on frame hosts.
+
+**Decision.**
+1. **Frame bitmaps.** With `browse.py --frames show`, each visible `<iframe>` or `<frame>` box of the main document
+   is a bitmap cropped from Chromium's pixels, kind `frame` (`server/browsing/convert.py`, `bitmaps.py`). This is
+   the D-096 mechanism, with no protocol or client change: a 0.5-A client receives DRAW_IMAGE as before. The
+   default is `off`, which keeps the previous behaviour, until frame-heavy pages are measured (point 6).
+2. **Budgets.** Frame boxes are planned after every other bitmap, so content images keep the client's image budget,
+   the C3 limit and the capture time first. At most `FRAME_MAX` (16) frames and `FRAME_PX_MAX` (2 Mpx) per
+   document are captured; the rest are UNAVAILABLE placeholders, and so is a frame over `MAX_PAGE_SHARE`, as for
+   `<img>`. Frame crops are never reduced (not in `RESIZABLE_KINDS`). These values are provisional.
+3. **Decision point.** `Converter.frame_decision(info)` returns `show`, `placeholder` or `omit` for each visible
+   frame. Its input is the tag, the host, the box, whether the frame's document is in the snapshot, whether the
+   frame is in the first viewport, and `loading=lazy`. A later content filter decides here (ROADMAP section I).
+   It never relaxes the network guard (D-092), which acts on requests.
+4. **Never clickable.** `<iframe>`, `<frame>`, `<object>` and `<embed>` are never interactive regions (conversion
+   and INTERACT_JS `kindOf`). The click check refuses a point where the element found is one of them and is not
+   the target, for example a frame inside a block link, as STALE "a frame is at the point". This closes the
+   deviation described above. Frame interaction remains excluded (D-191, D-193) until a decision of protocol
+   0.6 (phase 2).
+5. **Diagnostic.** For every capture with frames, one log line lists:
+   - the frame elements and what became of them (omitted, asked, placeholder, hidden, clipped, no box,
+     not shown);
+   - the frame documents in the snapshot, and the frames outside it (another process, or not loaded);
+   - the outcomes of the frame bitmaps;
+   - at most 20 elements, each with tag, host only, box, state, in the snapshot, in the first viewport, and
+     `loading=lazy`.
+   It uses only the snapshot already taken, so it is page-scoped. No URL is logged, only host names (10.12 step 8).
+   The former count "frames not shown" is now "frame documents in the snapshot".
+6. **Limits, documented.**
+   - Pixels inside a frame can change without its box moving, and the layout check cannot detect that.
+   - Animated frames make captures differ, so with `show` more interactions may end REFRESHED and the late
+     recapture (10.13) may fire more often, resending frame bitmaps to a slow client. This is to be measured on
+     frame-heavy pages before the default changes.
+   - `<object>` and `<embed>` are not shown.
+   - Frames inside frames are shown only within their parent's pixels.
+   - Nothing inside a frame is converted to text or regions.
+
+**Alternatives.**
+- Adding IFRAME to `REPLACED`: rejected. It would plan frames among content images (advertising first), refuse
+  large frames silently, make an iframe inside a block link a LINK target, and leave no place to filter.
+- Converting frame documents into objects and regions: deferred. It is large, and needs per-frame sessions for
+  cross-site frames.
+- Default `show`: deferred until point 6 is measured.
+
+**Rationale.** Frame content becomes visible as Chromium shows it, within the existing budgets, with no protocol
+change and no new way to act inside a frame. The decision point leaves room for filtering, and the diagnostic gives
+the evidence that the Google verification case lacked.
+
+*Corrects D-009 rule 8, D-024 (as to `iframe`) and the G1 analysis: those described iframe bitmaps that were not
+implemented before this decision.*

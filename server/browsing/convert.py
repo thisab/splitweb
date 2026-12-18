@@ -58,6 +58,14 @@ COLOR_PROPS = ["color", "background-color", "border-top-color", "border-right-co
                "-webkit-text-stroke-color"]
 S = {p: i for i, p in enumerate(STYLE_PROPS)}
 REPLACED = {"IMG", "SVG", "CANVAS", "VIDEO"}
+# Elements that show another document or a plugin (D-212). Never an interactive region: a click
+# there would act inside the frame, which no decision allows yet (D-191, D-193). The frame
+# elements among them may be shown as bitmaps of Chromium's pixels (kind "frame"), when the
+# session's frame setting and the per-frame decision (Converter.frame_decision) say so.
+FRAME_HOSTS = {"IFRAME", "FRAME", "OBJECT", "EMBED"}
+FRAME_ELEMENTS = {"IFRAME", "FRAME"}
+FRAMES_MODES = ("off", "show")
+FRAME_LOG_MAX = 20                # log only: the most frame elements listed per document
 # Interactive regions (PROTOCOL.md 9.5; D9-INTERACTION 3.2, 3.7)
 LINK, BUTTON, TEXT_INPUT, CHECKBOX = 1, 2, 3, 4
 REMOTE_CLICK, TEXT_ENTRY = 1, 2
@@ -853,19 +861,31 @@ class Targets:
 
 class Converter:
     def __init__(self, fonts, face_info, policy, limits=None, store=None, strategy=None,
-                 interaction=False, targets=None):
+                 interaction=False, targets=None, frames="off"):
         """policy: the session's imgenc.Policy (format, palette, enabled codecs); limits: its
         imgplan.Limits, which decide the capture limits (D-137 U6), None for none (tools);
         store: the session's imgsrc.CandidateStore (D-137 U7), a private one when None.
         interaction: the session enabled INTERACTION (regions for controls, control bitmaps).
         targets: backendNodeId -> target_node, kept by the caller for one page load
-        (Targets); a private one when None."""
+        (Targets); a private one when None. frames: "off" (frame content is not shown) or
+        "show" (frame boxes become bitmaps, D-212)."""
         from swcore.imgsrc import CandidateStore
+        if frames not in FRAMES_MODES:
+            raise ValueError(f"frames: {frames!r}")
+        self.frames = frames
         self.interaction, self.targets = interaction, targets if targets is not None else Targets()
         self.fonts, self.face_info, self.policy, self.limits = fonts, face_info, policy, limits
         self.fmt, self.palette = policy.fmt, policy.palette
         self.store = store if store is not None else CandidateStore(policy, limits)
         self.strategy = strategy    # imgresize.Strategy of the session, or None (D6.2)
+
+    def frame_decision(self, info):
+        """What becomes of one visible frame box (D-212): "show" (a bitmap of Chromium's pixels),
+        "placeholder" (an UNAVAILABLE placeholder) or "omit" (nothing, as before D-212). info:
+        {"tag", "host", "box" (x, y, w, h) px, "in_snapshot", "in_view", "lazy"}. The single
+        point where a later content filter (ROADMAP section I) decides per frame; it never
+        overrides the network guard, which acts on requests."""
+        return "show" if self.frames == "show" else "omit"
 
     def to_page(self, cap, announced):
         """(Page, statistics) for a capture."""
@@ -876,8 +896,9 @@ class Converter:
         nodes, lay, tb = doc["nodes"], doc["layout"], doc["textBoxes"]
         st = {"rects": 0, "texts": 0, "images": 0, "replaced_chars": 0, "icon_runs": 0,
               "no_face_runs": 0, "unknown_colors": 0, "clipped_out": 0, "fallback_glyphs": 0, "masked": 0,
-              "dropped_chars": 0, "compat_chars": 0, "math_letters": 0, "glyph_chars": 0, "frames_skipped":
-              len(snap["documents"]) - 1, "chars": 0}
+              "dropped_chars": 0, "compat_chars": 0, "math_letters": 0, "glyph_chars": 0,
+              "frame_documents": len(snap["documents"]) - 1, "chars": 0}
+        frame_state = {}        # node -> what became of a frame element (log only, D-212)
         self.strings = strings
         names = [strings[i] if i >= 0 else "" for i in nodes.get("nodeName", [])]
         parent = nodes.get("parentIndex", [])
@@ -970,6 +991,8 @@ class Converter:
             disabled, read-only, inert and pointer-events: none elements have none, and
             nothing inside a control (its own shadow content) or a link has one."""
             name = names[n]
+            if name in FRAME_HOSTS:     # never a region: clicks would act inside the frame (D-212)
+                return None
             if s[S["pointer-events"]] == "none" or attr(n, "inert") is not None:
                 return None
             up = list(ancestors(n))
@@ -1413,6 +1436,28 @@ class Converter:
             objs.append((order, phase, seq, o, lr))
             seq += 1
 
+        # frames (D-212): which frame elements have their document in this snapshot (same process);
+        # a cross-site frame in its own process (or not loaded yet) has none
+        in_snapshot = set(rare("contentDocumentIndex")[0])
+        vp_info = cap.get("viewport") or {}
+
+        def frame_info(n, box):
+            src = attr(n, "src")
+            if attr(n, "srcdoc") is not None:
+                host = "srcdoc"
+            elif not src or not src.strip():
+                host = "none"
+            else:
+                try:
+                    host = urlsplit(urljoin(announced, src.strip())).hostname or urlsplit(src.strip()).scheme or "?"
+                except ValueError:
+                    host = "?"
+            x_, y_, w_, h_ = box
+            return {"tag": names[n].lower(), "host": host, "box": tuple(round(v) for v in box),
+                    "in_snapshot": n in in_snapshot,
+                    "in_view": x_ < vp_info.get("width", 0) and y_ < vp_info.get("height", 0) and x_ + w_ > 0 and y_ + h_ > 0,
+                    "lazy": (attr(n, "loading") or "").strip().lower() == "lazy"}
+
         # element boxes: backgrounds, borders, replaced content
         for li, n in enumerate(lay["nodeIndex"]):
             if layout_of.get(n) != li or n >= len(names) or not names[n] or names[n].startswith("#"):
@@ -1437,11 +1482,15 @@ class Converter:
                 if cover[2] > 0 and cover[3] > 0:
                     blockers.append((paint[li], cover, n, lr))
             if invisible or s[S["visibility"]] != "visible" or s[S["opacity"]] == "0":
+                if names[n] in FRAME_HOSTS:
+                    frame_state[n] = "hidden"
                 continue
             if clip is not None:
                 vis = intersect(clip, (x, y, w, h))
                 if vis[2] <= 0 or vis[3] <= 0:
                     st["clipped_out"] += 1
+                    if names[n] in FRAME_HOSTS:
+                        frame_state[n] = "clipped"
                     continue
             order = paint[li]
             if is_replaced(names[n]) or (names[n] == "A" and s[S["display"]] != "inline"):
@@ -1478,6 +1527,18 @@ class Converter:
             if is_replaced(names[n]):
                 bitmap(names[n].lower(), order, 1, x, y, w, h, clip,
                        unavailable=names[n] == "IMG" and unloaded(n), node=n)
+            elif names[n] in FRAME_ELEMENTS:
+                info = frame_info(n, (x, y, w, h))
+                d = self.frame_decision(info)
+                if d not in ("show", "placeholder", "omit"):
+                    raise ValueError(f"frame decision: {d!r}")
+                if d == "omit":
+                    frame_state[n] = "omitted"
+                else:
+                    ok = bitmap("frame", order, 1, x, y, w, h, clip, unavailable=d == "placeholder", node=n)
+                    frame_state[n] = ("asked" if d == "show" else "placeholder") if ok else "no box"
+            elif names[n] in FRAME_HOSTS:
+                frame_state[n] = "not shown"     # <object>, <embed>: not covered by D-212
             elif self.interaction and names[n] in ("INPUT", "TEXTAREA", "SELECT") \
                     and not (names[n] == "INPUT" and input_type(attr(n, "type")) == "hidden"):
                 # the browser's own drawing of the control: its value (password fields
@@ -1756,6 +1817,24 @@ class Converter:
         self.images = bm.resolve()
         self.image_kinds = bm.kinds
         st.update(bm.stats)
+        # the frame report (log only, D-212): every frame host of the main document, what became
+        # of it, and whether its document was in the snapshot; host names only, never URLs (10.12 step 8)
+        fr, listed = {}, []
+        for n, name in enumerate(names):
+            if name not in FRAME_HOSTS:
+                continue
+            state = frame_state.get(n, "no box")
+            fr[state] = fr.get(state, 0) + 1
+            if len(listed) < FRAME_LOG_MAX:
+                li = layout_of.get(n)
+                box = tuple(round(v) for v in lay["bounds"][li]) if li is not None else None
+                i = frame_info(n, box or (0, 0, 0, 0))
+                listed.append((i["tag"], i["host"], box, state, int(i["in_snapshot"]), int(bool(box) and i["in_view"]),
+                               int(i["lazy"])))
+        st["frames"] = {"mode": self.frames, "elements": sum(fr.values()), "states": fr,
+                        "outside_snapshot": sum(1 for n, name in enumerate(names)
+                                                if name in FRAME_ELEMENTS and n not in in_snapshot),
+                        "listed": listed}
         objs.sort(key=lambda e: (e[0], e[1], e[2]))
         # Regions after everything drawn, in their content's paint order: the last region
         # containing a point is the topmost one. Adjacent boxes of one element on a line

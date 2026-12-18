@@ -28,6 +28,21 @@ KILL_GRACE_S = 5.0          # ... or one this long past its deadline: its render
 WATCH_S = 0.25
 
 
+
+def frames_note(st):
+    """The frame report of one capture (D-212; log only): frame elements and their states, frame
+    documents in the snapshot, the frame bitmaps' outcomes, and the first elements: tag, host,
+    box, state, in the snapshot, in the first viewport, loading=lazy. Host names only."""
+    f = st["frames"]
+    listed = "; ".join(f"{t} {h} {b[2]}x{b[3]}@{b[0]},{b[1]} {s} snap={i} view={v} lazy={z}" if b else
+                       f"{t} {h} no box {s} snap={i} lazy={z}" for t, h, b, s, i, v, z in f["listed"])
+    more = f["elements"] - len(f["listed"])
+    return (f"frames ({f['mode']}): {f['elements']} elements {f['states']}, "
+            f"{st['frame_documents']} frame documents in the snapshot, {f['outside_snapshot']} frames outside it "
+            f"(another process, or not loaded), bitmaps {st.get('frame_bitmaps') or {}}"
+            f"{', over the frame cap ' + str(st['frames_over_cap']) if st.get('frames_over_cap') else ''}"
+            f"{': ' + listed if listed else ''}{f' (+{more} more)' if more > 0 else ''}")
+
 class Abandoned(Exception):
     """The request is no longer the session's current one (STOP, a newer request)."""
 
@@ -304,7 +319,7 @@ class Worker(threading.Thread):
                  f"({st['rects']} rects, {st['texts']} texts, {st['images']} images), "
                  f"{st['chars']} chars, {st['replaced_chars']} replaced, "
                  f"{st['fallback_glyphs']} fallback glyphs, {st['icon_runs']} icon-font runs omitted, "
-                 f"{st['clipped_out']} clipped out, {st['frames_skipped']} frames not shown, "
+                 f"{st['clipped_out']} clipped out, {st['frame_documents']} frame documents in the snapshot, "
                  f"lazy images {lazy_note(cap)}; "
                  f"{st['bitmaps']} bitmaps {st['bitmap_kinds']} ({st['bitmap_reused']} reused, "
                  f"not captured {st['not_captured'] or 0}, {st['capture_failed']} capture failures, "
@@ -361,11 +376,14 @@ class Worker(threading.Thread):
                     from swcore.imgsrc import CandidateStore
                     self.store = CandidateStore(policy, limits)
                 conv = Converter(fonts, face_info, policy, limits, self.store, rest[0] if rest else None,
-                                 interaction=self.interaction, targets=self.targets)
+                                 interaction=self.interaction, targets=self.targets,
+                                 frames=getattr(self.a, "frames", "off"))
                 conv.prepare(cap, page=b.page, cdp=b.cdp, deadline=self.cur["deadline"] if self.cur else None,
                              cancel=cancel)
                 page, st = conv.to_page(cap, cap["url"])
                 self.store.page_done()
+                if st["frames"]["elements"] or st["frame_documents"]:
+                    self.log(frames_note(st))
             t3 = time.monotonic()
             self.check(job)
             # The bitmaps are cut from the live page after the snapshot; each one's owner was

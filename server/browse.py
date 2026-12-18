@@ -395,6 +395,10 @@ def main():
     ap.add_argument("--browser", choices=("shell", "headed"), default="shell",
                     help="browser backend: shell (default) is the headless shell; headed: the full "
                          "Chromium build in a private X server per session (Xvfb); opt-in, D-204")
+    ap.add_argument("--frames", choices=("off", "show"), default="off",
+                    help="frame content (<iframe>, <frame>): off (default) is not shown; show: each "
+                         "visible frame box is sent as a bitmap of Chromium's pixels, after the page's "
+                         "other images and within a per-page cap (D-212); never clickable")
     a = ap.parse_args()
     a.policy = Policy(a.allow_test_origin)
     from browsing.chromium import preflight
@@ -407,7 +411,7 @@ def main():
     if not ok:
         sys.exit(f"splitweb browse: {msg}")
     print(f"splitweb browse: {msg}", flush=True)
-    print(f"splitweb browse: browser backend {a.browser}", flush=True)
+    print(f"splitweb browse: browser backend {a.browser}, frames {a.frames}", flush=True)
     from browsing.xserver import abandoned, orphans
     for name, removed, why in abandoned():
         if removed:

@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>frames and overlays</title></head>
+<body style="margin:8px;font:16px 'Liberation Sans'">
+<div style="position:relative">
+  <iframe id="under" src="frame-inner.html" style="display:block;width:300px;height:120px;border:0"></iframe>
+  <div id="over" style="position:absolute;left:150px;top:10px;width:80px;height:40px;background:#0000ff"></div>
+</div>
+<a id="wrap" href="target.html" style="display:block;width:300px;margin-top:10px">LINK ABOVE THE FRAME
+  <iframe id="inlink" src="frame-inner.html" style="display:block;width:300px;height:120px;border:0"></iframe></a>
+<iframe id="pointer" role="button" src="frame-inner.html"
+        style="display:block;width:300px;height:120px;border:0;margin-top:10px;cursor:pointer"></iframe>
+</body></html>
