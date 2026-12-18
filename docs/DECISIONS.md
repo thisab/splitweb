@@ -8387,3 +8387,31 @@ the click, in-process and through the browsing server and the scripted client (N
 up by one; again with the late recapture enabled). Limits: a navigation that
 starts after the second capture, or after the result, is the next interaction's (§10.12 step 6); a document replaced
 while a capture is still running without any of the three signs above is not detected.
+
+## D-208 · 2026-12-18 · G10 browsing accepted with limitations; D8.8 plan prepared
+
+**Context.** G10 (D-172) is the operator's acceptance after free browsing with the physical client. It was not
+accepted in A1 (D-190). It was resumed after D9 and D-200 to D-203 (`docs/d/D9-INTERACTION.md` §10.1). Its first
+session with the headed backend (D-206) ended at a 2 GiB test limit, and a click failed with a lost execution
+context. The click failure was corrected by D-207. A bounded reproduction in a 3 GiB test scope was accepted with its
+limitations. The operator then ran a manual session on CNN, DuckDuckGo, Google and G1 (`docs/d/D8-VALIDATION.md`
+§11.19).
+
+**Decision.**
+1. G10 browsing is accepted, with the limitations recorded in `docs/d/D8-VALIDATION.md` §11.19:
+   - the resource peak after CNN's cookie consent (about 2.15 GiB and 77 processes under the headed backend), which
+     correlates with third-party frames and is not classified as a leak;
+   - bot-verification and CAPTCHA controls that are neither shown nor operable;
+   - navigation latency of tens of seconds on heavy pages.
+2. Before the release: no Chromium memory optimization, no soak campaign and no further real-site campaign.
+3. Headed G10 sessions run in a 3 GiB test scope after a host memory check, with the 0.5 s safeguards. This is a
+   test environment, not a product requirement.
+4. The deferred manual display checks (D-176) are not covered by this acceptance. They are item M of the D8.8 plan
+   (§11.20), which awaits the operator's approval with the other D8.8 decisions.
+
+**Alternatives.** Holding G10 until the resource peak or the challenge pages are addressed: not chosen. The peak is
+bounded and released, and challenge pages are excluded by design (D-191, D-193, D-007). Making lifecycle management a
+release requirement: deferred to the post-release roadmap (`docs/ROADMAP.md` section G).
+
+**Rationale.** The browsing the release is meant for works on the operator's sites. The remaining issues come from
+site behaviour, or are documented design limits, and none of them corrupts state or results.

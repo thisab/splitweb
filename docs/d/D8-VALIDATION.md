@@ -12,7 +12,7 @@ non-MMX are physically unvalidated. D8.5 accepted and closed (2026-12-14, D-182,
 concurrent sessions, admission control and cleanup on the host; Chromium contained in the test environment; residual
 server memory characterized with explicit limitations, its long-term boundedness deferred to D8.7. D8.6 accepted and
 closed (2026-12-14, D-184, §10.8): keep; `auto` resize rules, cache policy and fit prediction unchanged.**
-Baseline `55717c1` (D7 accepted and closed); decisions through D-191.
+Baseline `55717c1` (D7 accepted and closed); decisions through D-208.
 D8.4 is closed (§8.5); D8.5 is closed (§9.12); D8.6 is closed (§10.8, D-184): C6 keep (§10.1, D-183), C3 run at 24 and
 16 bpp (§10.4 to §10.7), no policy change. D8.7 plan approved (§11, §11.7, D-185); stage D (session ownership review) accepted and closed
 with no correction (§11.8, D-186); stage C harness accepted (§11.9); C1 run 2026-12-14: preventive stop after 8 of 30 bursts, incomplete,
@@ -21,7 +21,8 @@ preventive stop after burst 5, no session object surviving the collection, growt
 C accepted and closed with limitations (D-188). B run 2026-12-14 on the P233: 389 documents, RESULT ok, G3 on every document,
 10 reconnects, document time flat; cycle-point memory in two stable states set by the reference-site rounds (§11.12);
 accepted with limitations (D-189, §11.13). A prepared (§11.14); A1 run 2026-12-16: G10 not accepted, D8.8 and release on
-hold (§11.15, D-190). Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
+hold (§11.15, D-190). After D9 and the D-200 to D-207 corrections, G10 browsing accepted with limitations
+(2026-12-18, §11.19, D-208); the manual display checks (§6.2) remain; D8.8 plan prepared (§11.20). Plan origin: `docs/d/D7-CLOSURE.md` §8.2, reconciled here with the operator's
 D8 brief. Nothing here changes the protocol, production defaults or accepted D7 behaviour.
 
 Evidence tags as in D7: **[hw]** Pentium MMX 233, 64 MB, Windows 98 Lite (4.10.2222 A), SiS driver, 1024x768;
@@ -4658,3 +4659,141 @@ protocol review.
   - Decoder conformance is not verified: no 0.5 decoder exists. `protocol/vectors-0.5/EXPECTED.md` states this.
 - **Pending from the operator:** review of the revised draft and of `EXPECTED.md`; A1.LOG; the exact X2 action.
 - **Not done:** no implementation, no physical job, no production change.
+
+### 11.19 G10 browsing accepted with limitations (2026-12-18, D-208)
+
+**Operator decision.** G10 browsing is accepted with the documented limitations below. It was accepted after the
+resumed sessions of `docs/d/D9-INTERACTION.md` §10.1, the last on 2026-12-18. That session used the opt-in headed
+backend (D-206), the Pentium MMX 233 at 1024x768, 16 bpp, and the executable measured for D-203 (SHA-256 prefix
+`1fccf1327f74b617`). Sites: CNN, DuckDuckGo, Google and G1. No Chromium optimization and no further real-site
+campaign takes place before the release.
+
+**Session evidence (server log and resource samples; the operator's observations are the acceptance).**
+- 1 session, 17 documents, 10 interactions:
+  - results: NAVIGATED 5, REFRESHED 4; the last one was abandoned when the client closed, as specified;
+  - no internal error;
+  - the D-207 recovery was not needed;
+  - no containment violation;
+  - nothing left after the stop.
+- Interaction order checked in the log:
+  - each request names the latest revision;
+  - revisions only increase (2 to 17);
+  - each result carries the revision of its own document;
+  - late recaptures come only after results, and a request cancels a pending one.
+- G1: normal browsing (operator). The missing advertisements were received positively by the operator; why each one
+  was missing was not examined.
+
+**Limitations (accepted, not blockers).**
+1. **Resource peak after CNN's cookie consent (headed backend).** Accepting the consent banner made CNN reload. Within
+   about 6 s:
+   - renderer processes rose from 3 or 4 to 55, and all processes from 17 to 77;
+   - the session's scope rose from 1.13 to 2.06 GiB, with a peak of 2.15 GiB.
+
+   It then stayed at about 44 renderers and 2.0 to 2.15 GiB while on CNN, and fell on leaving the site (8 to 12
+   renderers on G1). The memory controller never throttled the scope. The rise is consistent with the third-party
+   frames that a consented page loads: the renderer count follows site-isolated frames, and the network guard logged
+   advertising and user-sync hosts at the same time. This is a correlation, not a proof. The growth is not classified
+   as a leak: it reached a stable plateau and was released. The first resumed session's stop at a 2 GiB test limit is
+   consistent with the same action. Headed sessions therefore run in a 3 GiB test scope after a host memory check;
+   that scope is a test environment, not a product requirement. Lifecycle management is a post-release direction
+   (`docs/ROADMAP.md` section G).
+2. **CAPTCHA and bot verification.** Search submission works on DuckDuckGo and Google, but their verification controls
+   are neither shown nor operable.
+   - Iframes are non-interactive bitmap fallbacks.
+   - Frame interaction and CAPTCHA-specific mechanisms are excluded (D-191, D-193).
+   - Identity stays honest (D-007), and nothing tries to pass a challenge.
+
+   Google answered the search with its verification page, captured with no control and no bitmap at both captures, 2 s
+   apart. The widget was absent or not yet rendered, so the iframe fallback alone does not explain its absence.
+   DuckDuckGo answered with a small page of 11 controls; whether it was its challenge page, and where the controls
+   were, cannot be told from the server log.
+3. **Navigation latency on heavy pages.** From receipt of the request to its result:
+   - CNN consent reload: 42.6 s. About 28 s of it was waiting for the new load and network idle while third-party
+     connections timed out or were refused by the guard; then a capture, and a second capture because the layout
+     changed.
+   - CNN article: 11.0 s.
+   - G1 article: 25.1 s; G1 refreshes after clicks: 5.7 to 11.3 s.
+   - Searches: 1.7 s (DuckDuckGo) and 2.5 s (Google).
+
+   The operator perceived about 15 s for the consent action; the difference from the server's measurement is not
+   explained.
+4. **Earlier limitations stand.** Those of D9 (`docs/d/D9-INTERACTION.md` §9), D-206 (no universal website
+   compatibility; deployment under SSH or a service manager not verified) and D-207 (a replacement with none of its
+   three signs is not detected).
+
+**Not covered by this acceptance.** The manual display checks of §6.2 (§11.20, item M) and D8.8.
+
+### 11.20 D8.8 final validation plan (prepared 2026-12-18; awaiting the operator's approval)
+
+**Candidate.**
+- **Client:** the executable measured on the Pentium MMX 233 for D-203 (`1fccf1327f74b617`, source revision
+  `d229243`, package `d22924394a9d`). Since that revision, nothing under `client-win32` has changed except the host
+  tool `tests/realsite.py`, and nothing under `libsplitweb`, `protocol`, `refclient` or `third_party` has changed.
+  D8.8 does not rebuild it for release unless a check fails. A toolchain change means a new build and a new physical
+  validation (`docs/RELEASING.md` §1).
+- **Server:** `main` at the commit that closes D8.8. The default backend is the headless shell; the headed backend
+  stays opt-in (D-206).
+
+**M. Deferred manual display checks (D8.3, D-176; §6.2, blocks A2a, A2b and A3 of §11.14).** These were not run
+in D8.7. G10's acceptance covers browsing in the release default mode (1024x768, 16 bpp), the maximized window
+and direct-colour quality as seen there. Still open:
+- **A2a, 640x480 at 16 bpp:** usability of the navigation controls, address bar, menus (mouse and Alt keys),
+  Settings, the Connection dialog, the viewport, and scrolling with the bars and the keyboard.
+- **A2b, 640x480 at 256 colours:** indexed-colour quality compared with A2a on the same pages, and a short usability
+  recheck.
+- **A3, 16 colours:**
+  - `TC16` through the runner: classification, indicator, drawing, scrolling and open/release cycles, with heap and
+    GDI checked at exit;
+  - the production client started by hand: the start-up warning box and its text, and the "Unsupported display"
+    indicator.
+- **End:** the return to 1024x768, 16 bpp. The indicator clears, with the status message, or after the reboot.
+- **Window handling:** manual resizing, and restoring from maximized. A1 records the maximized window only.
+
+The display-mode changes and reboots are the operator's. The runner jobs (identity checks and `TC16`) need the
+operator's authorization for the physical session. The operator may instead accept any item as an untested limitation
+for the release.
+
+**H. Host checks on the candidate (`docs/d/D7-CLOSURE.md` §10; `docs/RELEASING.md`).** Each runs one at a time, in a
+2 GiB scope where it is memory-heavy, with its peak RSS recorded.
+1. **Client** (`client-win32`): `make check` for `turbo-mmx`, `turbo` and `ijg`:
+   - imports against the Windows 95 list;
+   - the 486/387 instruction baseline (D-064);
+   - the embedded notices (`tests/check_exe.py`).
+
+   The candidate executable is checked as well as any rebuild.
+2. **libsplitweb:** tests, the ASan/UBSan build, the protocol vectors and the differential, all with 0 failures.
+3. **Server:**
+   - the full suite on the default backend;
+   - the headed suites (`SPLITWEB_TEST_BROWSER=headed`, and the real-Xvfb tests with `SPLITWEB_TEST_REAL_XVFB=1`);
+   - `check_sandbox` on both backends.
+4. **Protocol:** the vectors and `vecasm` checks, and the reference client against the vectors.
+5. **Licensing:**
+   - `reuse lint` over the whole candidate. It has not run since `6f25c2b`. Installing `reuse` locally needs the
+     operator's approval (D-188).
+   - A licence scan of the source files changed since the D7 review's scan.
+   - `THIRD_PARTY.md` checked against the link map and the package contents.
+6. **Release procedure:** the `docs/RELEASING.md` checklist:
+   - toolchain identity and provenance level;
+   - link evidence (the map and its time stamp);
+   - the embedded notices and Help, About;
+   - package contents with SHA-256 sums;
+   - a sanitized example configuration with no home page.
+7. **Privacy and leak scan:** the tracked tree, the package and the release notes. No paths, user names, addresses,
+   host names or share names.
+8. **Release notes (draft only):**
+   - protocol 0.5 compatibility;
+   - supported hardware and the configurations not physically validated (§11.6);
+   - the accepted limitations of §11.13, §11.19 and D-188;
+   - the containment caveat for deployments (`docs/RUNNING.md` §5.8);
+   - the opt-in headed backend and its requirements (§5.9 there).
+
+**Out of scope.** No Chromium memory optimization, soak campaign or real-site campaign (§11.19). Nothing is published,
+tagged or pushed, and no remote, release or pull request is created, without the operator's explicit authorization.
+
+**Output.** A D8.8 report in this document, with each check's result, its peak resources, and the package hashes.
+Then the operator's decision on the release.
+
+**Decisions needed from the operator.**
+1. Whether block M runs before the release, and when; or which items are accepted as untested limitations.
+2. Approval to install `reuse` locally for H5.
+3. Whether the release packages include the default backend only, or document the headed backend as an option.

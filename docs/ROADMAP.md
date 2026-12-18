@@ -1072,7 +1072,8 @@ release on hold (§11.15, D-190); classifications accepted, corrections C1 to C4
 checked on the host, G10 still open, page interaction made a first-release milestone (D9, below) (§11.16, D-191);
 C1 to C4 accepted provisionally on host results, R1 corrected by per-bitmap owner verification with capture
 scripts in an isolated world, A1 addresses rechecked (§11.17, D-192); accepted on host evidence, physical validation
-pending until D9 is complete (§11.18, D-193).
+pending until D9 is complete (§11.18, D-193). After D9, G10 browsing accepted with limitations (2026-12-18, §11.19, D-208); the
+manual display checks remain; the D8.8 plan is prepared and awaits approval (§11.20).
 **D8.7 human exploratory validation (D-172): a mandatory pre-release acceptance gate (G10).** The operator browses
 freely with the physical client, the production client and server at release defaults, without a prescribed site list;
 evidence is recorded with bounded logging, confirmed defects become regression tests, and findings are classified as
