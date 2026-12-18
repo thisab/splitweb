@@ -8517,6 +8517,15 @@ pages and the release's download addresses) are an explicit exception. They may 
 assets. No other identifier is covered: local paths, host names, private addresses, share names and other accounts stay
 excluded (`docs/RELEASING.md` §9).
 
+A second exception, approved by the maintainer after the privacy check of the commits to be published, covers only
+the hardware test runner's setup as written in `docs/d/D8-VALIDATION.md` (§4 multi-runner validation, D8.6 C3
+procedure and configuration) and `docs/DECISIONS.md` (D8.6 C3 approval). It covers:
+- the target names `pc1` and `PC2`;
+- the description of the runners' nested roots in one share reached through a GVFS mount;
+- the keys of the local targets file.
+It covers nothing else. The share's name, host names, addresses and credentials stay excluded, and the exception does
+not extend to new text. History is not rewritten.
+
 **Alternatives.** Links relative to the GitHub page (`../../releases/...`): they work only on GitHub, and they give no
 clone address. A placeholder for the owner: end users would have to find the address themselves.
 

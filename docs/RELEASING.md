@@ -159,7 +159,10 @@ paths, user names and synthetic fixture URLs.
 
 Exception (D-211): the canonical public repository and release URLs
 (`https://github.com/thisab/splitweb` and its `/releases` pages) may appear in tracked files and
-release assets, although they contain the account name.
+release assets, although they contain the account name. A second, narrow exception of D-211 covers
+the existing description of the hardware test runner's setup (target names `pc1`/`PC2`, nested
+roots in one share through GVFS) in `docs/d/D8-VALIDATION.md` and `docs/DECISIONS.md`; it
+does not extend to new text.
 
 One exception is accepted (D-209): the executable contains the string `http://scene.invalid/` once.
 It is the address prefix of the test-script command `typelen`, which builds an address of a
