@@ -8325,3 +8325,65 @@ build needs its own AppArmor profile where unprivileged user namespaces are rest
 the default. The four integration choices (no system bus, software rendering, no sound-server
 connection, explicit X11) and the validation limits above are accepted. This is no claim of
 compatibility with every website, and deployment under SSH or a service manager is not verified.
+
+## D-207 · 2026-12-18 · Interaction: one bounded capture after the document is replaced during the post-click capture
+
+**Context.** A manual session on the headed backend (G10 backend C) found a click that ended FAILED although the page
+had navigated. The log shows the page settled (913 ms), the capture started, and then
+`internal error (Protocol error (Runtime.evaluate): Cannot find context with specified id)`, 1.35 s after receipt.
+Step 6 of PROTOCOL.md §10.12 settles the page, checks once for a navigation (the requests the tab counted, or a new
+page load), and otherwise captures the page again for the refresh comparison. A navigation that starts or commits
+after that check replaces the document while the capture runs. The capture's JavaScript world (D-191) is created
+once per capture and cached; its execution context ends with the document and no call is retried (the watchdog
+relies on that). The exception reached the worker's handler, which answers FAILED for a dispatched interaction.
+
+**Decision.** No wire-format change; PROTOCOL.md is unchanged (the outcome is NAVIGATED with a document of the new
+page load, as §10.11 and §10.12 step 6 already say for a dispatch that leads to a navigation).
+1. **Detection after the dispatch.** Only an error raised inside a capture of step 6 after the dispatch (the
+   refresh, the page of a new load, the page of a window the click opened) is considered; an error anywhere else in
+   step 6 (conversion outside the capture, waiting for the load, opening a window's address) stays FAILED as before.
+   The server records, when each such capture begins, the page load and the count of navigation requests the tab
+   made. The document may have been replaced if, when the capture fails, the page load differs from the recorded
+   one, the count has grown, or the error says an execution context is gone or destroyed. A capture that returns
+   while the page load is no longer the one it began with is treated the same way (it would otherwise be a
+   mixture, or a document of the old page load shown after the navigation). Just before the same-page capture the
+   server also looks once more for a navigation request or a changed page load. The paths before the dispatch
+   (§10.12 steps 1 to 4, STALE) keep their behaviour.
+2. **One recovery.** If no time is left before the latest moment a capture may start (the deadline less the
+   reserve for converting it), the failure stands. Otherwise the server waits for the navigation as step 6 does
+   (bounded by the deadline, with the document's load event and network idle), checks the time again, and captures
+   once more: a document of the new page load (NAVIGATED, the page's usual history entry) if the page load differs
+   from the one shown, else the same-page capture that step 6 would have made. If that capture fails, or there is
+   no time, the result is FAILED as before; there is no second recovery. A stop (`Abandoned`) or a passed deadline
+   (`Overdue`) is never recovered from: they propagate unchanged (no answer for a stop, FAILED for the deadline),
+   and so does an error when the request is no longer the session's.
+3. **No replay.** The click, the focus, the entered text and the key are never sent again: the dispatch is entered
+   at most once per interaction, and never after a recovery (an assertion on the interaction, tested).
+4. **Exactly once, in order.** The recovery's document is the interaction's only document: one result goes through
+   the worker's single answer path; the session presents it once (one revision, then the interaction's result with
+   that revision), and plans the one late recapture of §10.13 for the new page load as for any other. A session
+   test with the late recapture enabled checks one result, the recovery document at revision 2, and any later
+   document with a higher revision.
+5. **Log.** One line when the recovery is used (the reasons: page load changed, a navigation started, context lost),
+   one when it is not possible (no time left, or the page could not be examined). No URL, text or value is logged.
+
+**Alternatives.** Event-based invalidation of the world's context (`Runtime.enable` and
+`Runtime.executionContextDestroyed`): deferred; it would need a CDP event stream whose order against the watchdog
+and against blocking `send` calls is not established, and the failure is handled without it. Unlimited retry:
+rejected (the §10.12 deadline, and one document per interaction). Replaying the interaction on the new document:
+rejected (a click or entered text would act twice, on a page the user has not seen). Treating the failure as
+STALE: rejected (STALE means nothing was dispatched). Waiting longer before the first capture (a longer quiet
+window): rejected (§10.12 fixes it, and a page can navigate at any time).
+
+**Rationale.** The click was dispatched and the page did navigate, so the honest answer is NAVIGATED with the new
+document, which the protocol already provides; FAILED told the client that the page did not settle. The recovery is
+bounded by the existing deadline and by one capture, so the exactly-once and revision rules (§10.11) hold without
+change. Verified by `server/tests/test_recover.py`. Deterministic: the lost-context error injected after the world's creation
+(also for INPUT_TEXT with SUBMIT: one text entry, one Enter, one form submission), the page replaced after a
+successful capture, no time left, a failing second capture, a stop and a passed deadline during the recovery, a
+generic error in the capture and an error outside it (both stay FAILED), the click counted by the page server and at
+the CDP level. End to end, not deterministic in which path finds the navigation: a page that navigates 700 ms after
+the click, in-process and through the browsing server and the scripted client (NAVIGATED, one document, revision
+up by one; again with the late recapture enabled). Limits: a navigation that
+starts after the second capture, or after the result, is the next interaction's (§10.12 step 6); a document replaced
+while a capture is still running without any of the three signs above is not detected.

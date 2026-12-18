@@ -6,6 +6,7 @@
                         noise: the browsing server sends it as JPEG where it may)
   /gallery?set=N        the generated-image gallery page of set N (tests/gallery.py, D8.5)
   /gimg?kind=K&w=W&h=H&seed=S  one generated gallery image (PNG; integer-only, reproducible)
+  /count?k=K            counts one hit for K (a page's click counter); /counts?k=K answers the count
 Usage (also for the hardware runs): python3 server/tests/pagesrv.py [--port 8097]
 It listens on 127.0.0.1 only; the browsing server reaches it with --allow-test-origin."""
 import argparse
@@ -20,6 +21,8 @@ import time
 import zlib
 from urllib.parse import parse_qs, urlsplit
 
+COUNTS = {}                 # k -> hits of /count?k=K
+COUNTS_LOCK = threading.Lock()
 PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages")
 
 
@@ -108,6 +111,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.path = to
                 return super().do_GET()
             return self.page(200, "<!DOCTYPE html><title>slow page</title><p>The slow page arrived.</p>")
+        if u.path in ("/count", "/counts"):
+            k = q.get("k", [""])[0]
+            with COUNTS_LOCK:
+                if u.path == "/count":
+                    COUNTS[k] = COUNTS.get(k, 0) + 1
+                n = COUNTS.get(k, 0)
+            return self.page(200, f"<!DOCTYPE html><title>count</title><p>{n}</p>")
         if u.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", q.get("to", ["/"])[0])

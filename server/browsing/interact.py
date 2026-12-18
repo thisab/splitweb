@@ -30,6 +30,9 @@ SCROLL_QUIET_MS = 300           # step 4 (D-200): after the click's scroll, two 
 SCROLL_SETTLE_MAX_MS = 1000     # ... or DOM change for this long, at most this long in all
 SCROLL_WAIT_SLACK_MS = 250      # measured by the server: a longer wait (a busy page) is STALE
 GROUP = "splitweb-interact"
+# D-207: what a CDP call says when the document its execution context belonged to is gone
+LOST_CONTEXT = ("cannot find context with specified id", "execution context was destroyed",
+                "inspected target navigated or closed")
 
 # The checks of 10.12 step 4 (op "click", "text"), 5.2 (op "focused") and 5.4 (op "enter":
 # SUBMIT is allowed for a multi-line field too when the text has no line break, D-200),
@@ -203,6 +206,16 @@ def load_key(cdp):
     return (f["id"], f.get("loaderId"))
 
 
+def lost_context(e):
+    """True if e (or what it was raised from) says the document of an execution context is gone."""
+    seen = 0
+    while e is not None and seen < 5:
+        if any(m in str(e).lower() for m in LOST_CONTEXT):
+            return True
+        e, seen = e.__cause__ or e.__context__, seen + 1
+    return False
+
+
 def history_index(cdp):
     return cdp.send("Page.getNavigationHistory").get("currentIndex", 0)
 
@@ -231,6 +244,10 @@ def same_page(a, b):
     return imgs(a) == imgs(b)
 
 
+class Replaced(Exception):
+    """The page load changed while the page was captured after the dispatch (D-207)."""
+
+
 class Interaction:
     """One CLICK or INPUT_TEXT on the worker (Worker.interact). job: gen, seq, op ("click" or
     "text"), origin (time.monotonic() of receipt), deadline, load (the page load of the latest
@@ -241,6 +258,12 @@ class Interaction:
         self.w, self.job = w, job
         self.b = w.browser
         self.dispatched = False
+        self.dispatches = 0             # D-207: the dispatch (step 5) is entered at most once ...
+        self.recovered = False          # ... and the recovery after the dispatch at most once
+        self.seen = 0                   # navigation requests accounted for since the dispatch
+        self.completing = False         # step 6 is running: its captures are checked afterwards
+        self.cap_load = self.cap_nav = None     # the page load and navigation count when its last capture began
+        self.cap_failed = False         # its last capture raised (the only errors D-207 recovers from)
         self.flags = 0
 
     def log(self, text):
@@ -253,6 +276,14 @@ class Interaction:
                else 0, "doc": doc}
         out.update(kw)
         return out
+
+    def begin_dispatch(self):
+        """Marks the dispatch (step 5). Never entered twice, and never after a recovery: the
+        interaction is not replayed, whatever went wrong after it (D-207)."""
+        if self.dispatches or self.recovered:
+            raise AssertionError("the interaction was already dispatched")
+        self.dispatches += 1
+        self.dispatched = True
 
     def run(self):
         w, b, job = self.w, self.b, self.job
@@ -310,7 +341,7 @@ class Interaction:
             return self.navigated_meanwhile(nav_a, "during the checks")
         nav0, url0, hist0 = b.nav_requests, b.page.url, history_index(cdp)
         if job["op"] == "click":
-            self.dispatched = True
+            self.begin_dispatch()
             for t, buttons in (("mousePressed", 1), ("mouseReleased", 0)):
                 cdp.send("Input.dispatchMouseEvent", {"type": t, "x": r["vx"], "y": r["vy"], "button": "left",
                                                       "buttons": buttons, "clickCount": 1})
@@ -327,7 +358,7 @@ class Interaction:
         when the text was entered (with or without Enter), else the answer."""
         b, job = self.b, self.job
         cdp = b.cdp
-        self.dispatched = True          # focusing may run page code
+        self.begin_dispatch()           # focusing may run page code
         try:
             cdp.send("DOM.focus", {"backendNodeId": job["bid"]})
             nav_f = b.nav_requests
@@ -370,6 +401,15 @@ class Interaction:
 
     # ------------------------------------------------ completion (step 6)
     def complete(self, nav0, url0, hist0):
+        """Step 6. A capture that fails because the document was replaced meanwhile gets one
+        bounded recovery (D-207); nothing is dispatched again."""
+        self.seen, self.completing = nav0, True
+        try:
+            return self.settle_and_capture(nav0, url0, hist0)
+        except Exception as e:
+            return self.recover(e, url0, hist0)
+
+    def settle_and_capture(self, nav0, url0, hist0):
         b, job = self.b, self.job
         cdp = b.cdp
         self.settle(nav0)
@@ -381,11 +421,81 @@ class Interaction:
                 return self.new_load(NAVIGATED)
             self.log("a navigation started but did not replace the page")
             self.settle(b.nav_requests)
+        self.seen = b.nav_requests
+        return self.same_page_end(url0, hist0, recheck=True)
+
+    def same_page_end(self, url0, hist0, recheck=False):
+        """A fragment of the document, or the page captured again and compared. recheck: a
+        navigation that started after the settling is looked for first, immediately before the
+        capture (D-207)."""
+        b, job = self.b, self.job
+        cdp = b.cdp
         url1 = b.page.url
         if url1 != url0 and urldefrag(url1)[0] == urldefrag(url0)[0] and history_index(cdp) > hist0:
             self.log("navigated to a fragment of the document")
             return self.answer(NAVIGATED, fragment=url1)
+        if recheck and (b.nav_requests > self.seen or load_key(cdp) != job["load"]):
+            self.log("a navigation started after the page settled")
+            self.wait_navigation(self.seen)
+            self.seen = b.nav_requests
+            if load_key(cdp) != job["load"]:
+                return self.new_load(NAVIGATED, wait=False)
+            self.log("it did not replace the page")
+            url1 = b.page.url
         return self.refresh(REFRESHED, NO_CHANGE, push=url1 != url0 and history_index(cdp) > hist0)
+
+    def recover(self, err, url0, hist0):
+        """D-207: the step 6 capture failed after the dispatch. If the document may have been
+        replaced (the page load changed, a navigation started since the dispatch, or the error
+        says an execution context is gone), the navigation is waited for (bounded by the
+        deadline) and the page is captured once more: a document of the new page load if there
+        is one (NAVIGATED), else the same-page capture step 6 would have made. A failure of that
+        capture, or no time left, is the original failure (FAILED). The interaction is not
+        dispatched again; a stop or the deadline is never recovered from."""
+        from .worker import Abandoned, Overdue
+        w, b, job = self.w, self.b, self.job
+        cdp = b.cdp
+        if isinstance(err, (Abandoned, Overdue)) or w.stale(job) or (w.cur or {}).get("ended"):
+            raise err
+        if not self.cap_failed or self.recovered:       # an error outside a capture stays what it was
+            raise err
+        why = []
+        try:
+            if load_key(cdp) != self.cap_load:
+                why.append("the page load changed")
+        except Exception:
+            pass
+        if b.nav_requests > self.cap_nav:
+            why.append("a navigation started")
+        if lost_context(err):
+            why.append("the execution context was lost")
+        if isinstance(err, Replaced) and not why:
+            why.append("the page load changed")
+        if not why:
+            raise err
+        self.recovered = True
+        if time.monotonic() >= self.capture_by():
+            self.log(f"the capture failed ({type(err).__name__}), and no second capture is possible: "
+                     "no time is left before the deadline")
+            raise err
+        try:
+            self.wait_navigation(self.cap_nav)
+            changed = load_key(cdp) != job["load"]
+        except (Abandoned, Overdue):
+            raise
+        except Exception as e:
+            self.log(f"the capture failed ({type(err).__name__}), and no second capture is possible: "
+                     f"the page could not be examined ({type(e).__name__})")
+            raise err
+        if time.monotonic() >= self.capture_by():
+            self.log(f"the capture failed ({type(err).__name__}), and no second capture is possible: "
+                     "no time is left before the deadline")
+            raise err
+        World.of(cdp).fresh()
+        self.log(f"the document was replaced during the capture ({', '.join(why)}): captured again once")
+        if changed:
+            return self.new_load(NAVIGATED, wait=False)
+        return self.same_page_end(url0, hist0)
 
     def settle(self, nav0):
         """No layout or DOM change for SETTLE_QUIET_MS, at most SETTLE_MAX_MS; ends early when
@@ -453,17 +563,31 @@ class Interaction:
             return self.answer(NAVIGATED, doc="new", error=err)
         return self.new_load(NAVIGATED, wait=False)
 
+    def capture(self, acquire):
+        """Worker.capture_for; after the dispatch (step 6), a page load that is no longer the
+        one the capture began with means the document was replaced during it (D-207)."""
+        self.cap_failed = False
+        try:
+            self.cap_load, self.cap_nav = load_key(self.b.cdp), self.b.nav_requests
+            page, size, key = self.w.capture_for(self.job, acquire=acquire)
+            if self.completing and load_key(self.b.cdp) != key:
+                raise Replaced("the page load changed during the capture")
+        except Exception:
+            self.cap_failed = self.completing
+            raise
+        return page, size, key
+
     def new_load(self, outcome, wait=True):
         """A document of the page load shown now (no SAME_PAGE)."""
         if wait:
             self.wait_navigation(self.b.nav_requests)
-        page, size, key = self.w.capture_for(self.job, acquire=True)
+        page, size, key = self.capture(True)
         return self.answer(outcome, doc="new", page=page, url=page.url, size=size, load=key)
 
     def refresh(self, if_changed, if_same, push=False):
         """Captures the page again: a refresh (SAME_PAGE, RESTORE) if anything visible differs
         from the document shown, else nothing."""
-        page, size, key = self.w.capture_for(self.job, acquire=False)
+        page, size, key = self.capture(False)
         if key != self.job["load"]:
             return self.answer(if_changed if if_changed != REFRESHED else NAVIGATED, doc="new", page=page,
                                url=page.url, size=size, load=key)
