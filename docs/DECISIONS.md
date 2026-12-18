@@ -8320,3 +8320,8 @@ read): a later run classified every socket by type (Chromium's Unix sockets pass
 own namespaces, netlink route and uevent), which does not prove who holds their peers; the full
 build needs its own AppArmor profile where unprivileged user namespaces are restricted
 (RUNNING.md 5.9).
+
+**Status.** Accepted by the operator (2026-12-18) as an opt-in feature; the headless shell stays
+the default. The four integration choices (no system bus, software rendering, no sound-server
+connection, explicit X11) and the validation limits above are accepted. This is no claim of
+compatibility with every website, and deployment under SSH or a service manager is not verified.
