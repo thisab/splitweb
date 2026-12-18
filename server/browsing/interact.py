@@ -12,6 +12,7 @@ Entered text and field values are never logged: only lengths, seq, target_node a
 import time
 from urllib.parse import urldefrag
 
+from .frames import FRAME_CHECK_JS, LIB as FRAME_LIB, SCAN_NODES_MAX, frame_loader
 from .world import World
 
 # outcomes and flags (10.11)
@@ -40,7 +41,7 @@ LOST_CONTEXT = ("cannot find context with specified id", "execution context was 
 # A click is checked twice (D-200): phase "scroll" checks the element and restores the scroll
 # (returning how far it moved); after the page's reaction to it, phase "hit" checks everything
 # again and runs the hit test; on failure it describes what was found (names and boxes only).
-INTERACT_JS = r"""function (el, a) {
+INTERACT_JS = r"""function (el, a) {""" + FRAME_LIB + r"""
   const TEXTY = ['text', 'search', 'email', 'url', 'tel', 'number', 'password'];
   const BUTTONS = ['submit', 'button', 'reset', 'image'];
   const HTML = 'http://www.w3.org/1999/xhtml';
@@ -94,9 +95,9 @@ INTERACT_JS = r"""function (el, a) {
     if (el.type === 'password') return no('stale', 'the field is a password field');
     return {r: 'ok'};
   }
-  if (kindOf(el, cs) !== a.kind) return no('stale', 'the element is of another kind');
-  if (el.matches(':disabled')) return no('refused', 'the element is disabled');
-  if (a.op !== 'click') {
+  if (a.op !== 'owner' && kindOf(el, cs) !== a.kind) return no('stale', 'the element is of another kind');
+  if (a.op !== 'owner' && el.matches(':disabled')) return no('refused', 'the element is disabled');
+  if (a.op !== 'click' && a.op !== 'owner') {
     if (el.readOnly) return no('refused', 'the field is read-only');
     if (el.type === 'password') return no('refused', 'the field is a password field');
     if (a.line_break && !multi) return no('refused', 'a line break for a single-line field');
@@ -115,7 +116,7 @@ INTERACT_JS = r"""function (el, a) {
   if (a.phase === 'scroll') return {r: 'ok', moved};
   // the hit test follows a scroll that changed nothing: else the page scrolled by itself, and
   // its handlers would run between the hit test and the dispatch
-  if (a.phase === 'hit' && moved > 1) return no('stale', 'the page scrolled by itself during the checks');
+  if ((a.phase === 'hit' || a.phase === 'state') && moved > 1) return no('stale', 'the page scrolled by itself during the checks');
   let vx = a.x - ax, vy = a.y - ay;
   const L = a.layer;
   if (L && L.mode === 1) { vx = a.x; vy = a.y; }
@@ -125,6 +126,22 @@ INTERACT_JS = r"""function (el, a) {
     vy = a.y - ay + shift;
   }
   if (!(vx >= 0 && vy >= 0 && vx < innerWidth && vy < innerHeight)) return no('stale', 'the point is outside the viewport');
+  if (a.op === 'owner') {
+    // D-214: the main document's frame element of a target inside a frame, where the document had
+    // it (a.box: its content box, page px), as it was seen; the point inside its content box
+    if (!isOwner(el)) return no('stale', 'not a frame element');
+    const e = effects(el);
+    if (e) return no('stale', 'the frame element is altered (' + e + ')');
+    const cb = contentBox(el);
+    const pb = [cb[0] + ax, cb[1] + ay, cb[2], cb[3]];
+    for (let i = 0; i < 4; i++) if (Math.abs(pb[i] - a.box[i]) > 1) return no('stale', 'the frame element moved or was resized');
+    const cx = vx - cb[0], cy = vy - cb[1];
+    if (!(cx >= 0 && cy >= 0 && cx < cb[2] && cy < cb[3])) return no('stale', 'the point is not inside the frame');
+    if (a.phase !== 'hit') return {r: 'ok', moved, vx, vy, cx, cy};
+    const hf = hitAt(vx, vy);
+    if (hf !== el) return no('stale', 'another element is at the point over the frame (' + (hf ? hf.localName : 'nothing') + ')');
+    return {r: 'ok', vx, vy, cx, cy};
+  }
   let h = document.elementFromPoint(vx, vy);
   while (h && h.shadowRoot) {
     const i = h.shadowRoot.elementFromPoint(vx, vy);
@@ -136,7 +153,7 @@ INTERACT_JS = r"""function (el, a) {
     return no('stale', 'a frame is at the point (' + h.localName + ')');   // D-212: no click into a frame
   for (let n = h; n; n = up(n))
     if (n === el) return {r: 'ok', vx, vy};
-  const b = el.getBoundingClientRect(), R = Math.round;
+  const b = el.getBoundingClientRect();
   const box = [R(b.left + ax), R(b.top + ay), R(b.width), R(b.height)];
   const px = a.x, py = a.y;
   const diag = {target: el.localName, box, point: [R(px), R(py)],
@@ -290,6 +307,8 @@ class Interaction:
         self.dispatched = True
 
     def run(self):
+        if self.job.get("frame"):
+            return self.run_frame()
         w, b, job = self.w, self.b, self.job
         cdp = b.cdp
         w.check(job)
@@ -356,6 +375,121 @@ class Interaction:
                 return res
         world.release(GROUP)
         return self.complete(nav0, url0, hist0)
+
+    def run_frame(self):
+        """A CLICK on a region inside a frame (D-214, 10.12 step 4 item 4.4): the main document's
+        frame element as an owner (scroll restored, its content box, nothing over it), then every
+        level of the chain: the frame element shows the same frame, the frame's load and visible
+        state (digest) are the document's, the next frame element or the target; all state checks
+        first, then the hit tests innermost first and the main document last, then the dispatch at
+        the main viewport point. The server never scrolls a frame."""
+        w, b, job = self.w, self.b, self.job
+        cdp = b.cdp
+        chain = job["frame"]["chain"]
+        w.check(job)
+        b.close_popups()
+        b.guard.take()
+        if load_key(cdp) != job["load"]:
+            self.log("the page navigated by itself since the document")
+            return self.new_load(STALE)
+        world = World.of(cdp)
+        world.fresh()
+        a = {"op": "owner", "box": list(chain[0]["box"]), "x": job["x"], "y": job["y"], "sx": job["sx"],
+             "sy": job["sy"], "layer": job.get("layer"), "phase": "scroll"}
+        nav_a = b.nav_requests
+        levels = []
+        try:
+            oid = world.resolve(chain[0]["owner"], GROUP)
+            if oid is None:
+                return self.stale("the frame element is gone")
+            r = world.call_on(INTERACT_JS, oid, a, GROUP) or {}
+            if r.get("r") == "ok" and r.get("moved", 0) > 1:
+                t_w = time.monotonic()
+                ok, ms = world.run(SCROLL_SETTLE_JS, {"quiet": SCROLL_QUIET_MS, "max": SCROLL_SETTLE_MAX_MS})
+                took = int((time.monotonic() - t_w) * 1000)
+                self.log(f"scrolled {r['moved']} px; the page " + (f"settled in {ms} ms" if ok
+                         else f"still changing after {ms} ms") + f" ({took} ms); checking again")
+                if load_key(cdp) != job["load"] or b.nav_requests > nav_a:
+                    return self.navigated_meanwhile(nav_a, "during the wait after the scroll")
+                if took > SCROLL_SETTLE_MAX_MS + SCROLL_WAIT_SLACK_MS:
+                    return self.stale(f"the page took {took} ms to react to the scroll")
+            if r.get("r") == "ok":
+                r = world.call_on(INTERACT_JS, oid, dict(a, phase="state"), GROUP) or {}
+            if r.get("r") == "ok":
+                r = self.frame_levels(world, r, chain, levels)
+            if r.get("r") == "ok":
+                # the hit tests, innermost first: an overlay over the frame is the likeliest change
+                for fw, eo, arg in reversed(levels):
+                    r = fw.call_on(FRAME_CHECK_JS, eo, dict(arg, phase="hit"), GROUP) or {}
+                    if r.get("r") != "ok":
+                        break
+            if r.get("r") == "ok":
+                if time.monotonic() > job["origin"] + DISPATCH_MAX_S:
+                    self.log(f"expired before its dispatch ({time.monotonic() - job['origin']:.1f} s after receipt)")
+                    return self.answer(STALE)
+                r = world.call_on(INTERACT_JS, oid, dict(a, phase="hit"), GROUP) or {}
+        except Exception as e:         # a document went away during the checks
+            if load_key(cdp) != job["load"]:
+                self.log("the page navigated during the checks")
+                return self.new_load(STALE)
+            return self.stale(f"the checks inside the frame failed ({type(e).__name__})")
+        finally:
+            for fw, _, _ in levels:
+                fw.release(GROUP)
+        if r.get("r") == "refused":
+            self.log(f"refused: {r.get('why')}")
+            return self.answer(REFUSED)
+        if r.get("r") != "ok":
+            return self.stale(r.get("why") or "?")
+        if b.nav_requests > nav_a:
+            return self.navigated_meanwhile(nav_a, "during the checks")
+        nav0, url0, hist0 = b.nav_requests, b.page.url, history_index(cdp)
+        self.begin_dispatch()
+        for t, buttons in (("mousePressed", 1), ("mouseReleased", 0)):
+            cdp.send("Input.dispatchMouseEvent", {"type": t, "x": r["vx"], "y": r["vy"], "button": "left",
+                                                  "buttons": buttons, "clickCount": 1})
+        self.log(f"clicked at {r['vx']:.1f},{r['vy']:.1f} (viewport), inside a frame ({len(chain)} levels)")
+        world.release(GROUP)
+        return self.complete(nav0, url0, hist0)
+
+    def frame_levels(self, world, r, chain, levels):
+        """The state checks of every level of the chain (10.12 step 4 items 4.4.1 to 4.4.4), from
+        the main document's frame element inwards; levels receives (world, element, arguments)
+        for the hit tests, with the point mapped into each frame's viewport."""
+        b, job = self.b, self.job
+        px, py = r["cx"], r["cy"]
+        parent = b.cdp
+        for i, lv in enumerate(chain):
+            node = parent.send("DOM.describeNode", {"backendNodeId": lv["owner"]})["node"]
+            if node.get("frameId") != lv["frame"]:
+                return {"r": "stale", "why": "the frame element shows another frame"}
+            s = self.w.frame_sessions.session_for(b.page, parent, lv["frame"])
+            if s is None:
+                return {"r": "stale", "why": "the frame is gone"}
+            if frame_loader(s, lv["frame"]) != lv["loader"]:
+                return {"r": "stale", "why": "the frame navigated since the document"}
+            fw = World.of(s, lv["frame"])
+            fw.fresh()
+            last = i == len(chain) - 1
+            eo = fw.resolve(job["bid"] if last else chain[i + 1]["owner"], GROUP)
+            if eo is None:
+                return {"r": "stale", "why": "the element inside the frame is gone"}
+            arg = {"role": "target" if last else "owner", "kind": job["kind"],
+                   "box": None if last else list(chain[i + 1]["box"]), "phase": "state",
+                   "max_nodes": SCAN_NODES_MAX, "px": px, "py": py}
+            levels.append((fw, eo, arg))
+            rr = fw.call_on(FRAME_CHECK_JS, eo, arg, GROUP) or {}
+            if rr.get("r") != "ok":
+                return rr
+            if list(rr.get("digest") or ()) != list(lv["digest"]):
+                return {"r": "stale", "why": "the frame's content changed"}
+            if [rr.get("w"), rr.get("h")] != list(lv["size"]):
+                return {"r": "stale", "why": "the frame's viewport changed"}
+            if not last:
+                cb = rr["cb"]
+                px, py = px - cb[0], py - cb[1]
+            parent = s
+        return {"r": "ok"}
 
     def enter(self, world, oid, a):
         """10.12 step 5 for INPUT_TEXT: focus, check again, enter, check before Enter. None

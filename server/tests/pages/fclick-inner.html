@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>frame inner</title></head>
+<body style="margin:0;background:#eeeeff;font:14px 'Liberation Sans'">
+<button id="b" style="position:absolute;left:10px;top:10px;width:100px;height:30px">PRESS</button>
+<a id="l" href="#anchor" style="position:absolute;left:130px;top:15px">LINK</a>
+<input id="c" type="checkbox" style="position:absolute;left:10px;top:50px;margin:0;width:20px;height:20px">
+<button id="d" disabled style="position:absolute;left:130px;top:50px;width:60px;height:25px">OFF</button>
+<input id="t" type="text" style="position:absolute;left:10px;top:85px;width:100px">
+<input id="pw" type="password" style="position:absolute;left:130px;top:85px;width:60px">
+<div id="ptr" style="position:absolute;left:210px;top:10px;width:60px;height:30px;cursor:pointer;background:#ffcc00">GO</div>
+<script>
+// what was clicked, for the tests (read through Playwright; the page shows nothing new)
+window.hits = [];
+for (const id of ['b', 'l', 'c', 'ptr'])
+  document.getElementById(id).addEventListener('click', (e) => { if (e.isTrusted) window.hits.push(id); });
+function relabel() { document.getElementById('b').textContent = 'DELETE'; }
+function swap() {
+  const b = document.getElementById('b'), n = b.cloneNode(true);
+  n.id = 'b2';
+  n.addEventListener('click', () => window.hits.push('b2'));
+  b.replaceWith(n);
+}
+function inner() { document.getElementById('ptr').textContent = 'STOP'; }
+</script>
+</body></html>

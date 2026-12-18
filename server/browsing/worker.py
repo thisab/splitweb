@@ -41,7 +41,8 @@ def frames_note(st):
             f"{st['frame_documents']} frame documents in the snapshot, {f['outside_snapshot']} frames outside it "
             f"(another process, or not loaded), bitmaps {st.get('frame_bitmaps') or {}}"
             f"{', over the frame cap ' + str(st['frames_over_cap']) if st.get('frames_over_cap') else ''}"
-            f"{': ' + listed if listed else ''}{f' (+{more} more)' if more > 0 else ''}")
+            f"{': ' + listed if listed else ''}{f' (+{more} more)' if more > 0 else ''}"
+            f"{'; regions inside frames ' + str(st['frame_regions']) if st.get('frame_regions') else ''}")
 
 class Abandoned(Exception):
     """The request is no longer the session's current one (STOP, a newer request)."""
@@ -98,6 +99,8 @@ class Worker(threading.Thread):
         from .convert import Targets
         self.interaction = interaction      # the session enabled INTERACTION (feature 13)
         self.targets = Targets()            # target_node values of the session (9.5)
+        from .frames import FrameSessions
+        self.frame_sessions = FrameSessions()   # sessions of frames in other processes (D-214)
         self.sid, self.a, self.viewport = sid, args, viewport       # viewport(): (w, h), latest
         self.convert_args, self.current_gen, self.log = convert_args, current_gen, log
         self.jobs, self.results = queue.Queue(), queue.Queue()
@@ -360,11 +363,19 @@ class Worker(threading.Thread):
             with self.stage(job, "capture"):
                 key = load_key(b.cdp)       # answered by the renderer: inside a watched stage
                 self.targets.page_load(key)
+                self.frame_sessions.page_load(key)
                 from .convert import ACQUIRE_MAX_S, CAPTURE_RESERVE_S
                 left = self.cur["deadline"] - time.monotonic() if self.cur else ACQUIRE_MAX_S + CAPTURE_RESERVE_S
                 cap, tm = capture(b.page, b.cdp, natural=getattr(self.a, "log_images", False),
                                   acquire_s=max(0.0, min(ACQUIRE_MAX_S, left - CAPTURE_RESERVE_S)) if acquire else None,
                                   scroll=acquire is True)
+                if self.interaction and getattr(self.a, "frames", "off") == "show":
+                    # D-214: the frames' documents, right after the snapshot (regions inside frames)
+                    from .frames import scan
+                    try:
+                        cap["frame_scan"] = scan(b.page, b.cdp, self.frame_sessions)
+                    except Exception as e:
+                        self.log(f"frames: not read ({type(e).__name__}); no regions inside frames")
             if acquire:
                 acquire, acquired = None, cap.get("lazy")
             elif cap.get("lazy") is None:

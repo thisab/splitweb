@@ -241,11 +241,19 @@ class BrowseSession(Session):
         if info is None:
             self.finish(REFUSED)
             return
+        if len(info) > 2 and info[2] and not self.image_delivered(info[2]["image"]):
+            # D-214: a target inside a frame; the user saw it only if the frame's image reached the
+            # client (10.12 step 4 item 4.4.6)
+            log(self.sid, f"interaction {ia['seq']}: refused: the frame's image did not reach the client")
+            self.finish(REFUSED)
+            return
         self.gen += 1
         ia["gen"] = self.gen
         job = {"task": "interact", "gen": self.gen, "seq": ia["seq"], "origin": ia["origin"],
                "deadline": ia["origin"] + 58.0, "load": self.shown_load, "shown": page, "bid": info[0],
                "kind": r["kind"], "url": "(interaction)"}
+        if len(info) > 2 and info[2]:
+            job["frame"] = info[2]
         if ia["op"] == P.CLICK:
             job.update(op="click", x=m["x"] / 64, y=m["y"] / 64, sx=m["scroll_x"] / 64, sy=m["scroll_y"] / 64,
                        layer=ia.get("layer"))

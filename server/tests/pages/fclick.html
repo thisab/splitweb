@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>frame clicks</title></head>
+<body style="margin:0;font:16px 'Liberation Sans';height:620px">
+<!-- D-214 fixtures: frames at fixed places. #same: same origin, with a border and padding;
+     #cross: another site (its own process where Chromium isolates sites, as under the headed
+     backend); #nest: a same-origin frame holding a frame of another site; #faded and #scaled:
+     altered (no regions); #tick: a frame whose text changes all the time. -->
+<iframe id="same" src="fclick-inner.html" style="position:absolute;left:20px;top:20px;width:300px;height:150px;border:2px solid #000;padding:3px"></iframe>
+<iframe id="cross" style="position:absolute;left:20px;top:200px;width:300px;height:150px;border:0"></iframe>
+<iframe id="nest" src="fclick-outer.html" style="position:absolute;left:20px;top:380px;width:340px;height:200px;border:0"></iframe>
+<iframe id="faded" src="fclick-inner.html" style="position:absolute;left:360px;top:20px;width:200px;height:100px;border:0;opacity:0.99"></iframe>
+<iframe id="scaled" src="fclick-inner.html" style="position:absolute;left:360px;top:200px;width:200px;height:100px;border:0;transform:scale(0.8)"></iframe>
+<iframe id="tick" src="fclick-tick.html" style="position:absolute;left:360px;top:380px;width:200px;height:100px;border:0"></iframe>
+<div id="over" style="display:none;position:absolute;left:10px;top:10px;width:330px;height:180px;background:#3366cc"></div>
+<script>
+document.getElementById('cross').src = location.protocol + '//localhost:' + location.port + '/fclick-inner.html';
+function cover() { document.getElementById('over').style.display = 'block'; }
+function move() { document.getElementById('same').style.left = '60px'; }
+function fade() { document.getElementById('cross').style.opacity = '0.5'; }
+</script>
+</body></html>

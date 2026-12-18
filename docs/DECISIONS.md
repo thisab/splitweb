@@ -8568,6 +8568,8 @@ The independent review of 2026-12-18 required:
    the target, for example a frame inside a block link, as STALE "a frame is at the point". This closes the
    deviation described above. Frame interaction remains excluded (D-191, D-193) until a decision of protocol
    0.6 (phase 2).
+   *Superseded for clicks by D-214: protocol 0.5, unchanged on the wire, gains the optional §9.5.1. Frame
+   hosts themselves are still never regions.*
 5. **Diagnostic.** For every capture with frames, one log line lists:
    - the frame elements and what became of them (omitted, asked, placeholder, hidden, clipped, no box,
      not shown);
@@ -8599,3 +8601,81 @@ the evidence that the Google verification case lacked.
 
 *Corrects D-009 rule 8, D-024 (as to `iframe`) and the G1 analysis: those described iframe bitmaps that were not
 implemented before this decision.*
+
+## D-214 · 2026-12-18 · Clicks inside frames, validated at every level of the frame chain; protocol 0.5 unchanged on the wire
+
+**Context.** D-212 shows frame content as bitmaps, never clickable. The operator approved phase 2 after the
+design (`docs/d/H-FRAME-INTERACTION.md`, revision 2) and its second independent review: genuine, user-driven
+clicks on identifiable controls inside frames, with strict target validation and stale protection, compatible
+with the released 0.5-A client, without solving challenges, changing identity or weakening browser security.
+The operator also confirmed on the Pentium MMX 233 that phase 1 shows a verification checkbox that was blank
+before.
+
+**Decision.**
+1. **Protocol.** PROTOCOL.md gains §9.5.1, an optional server extension (a MAY): regions for elements of
+   frames drawn as images, and their validation in §10.12 step 4 item 4.4. The wire is unchanged: these are
+   ordinary LINK, BUTTON and CHECKBOX regions; released 0.5 servers, which send none, stay conformant, and
+   the 0.5-A client needs no change. §9.1 states that a navigation inside a frame is not a new page load and
+   adds no history entry. No vector changes. This supersedes D-212 point 4 and the frame exclusions of D-191
+   and D-193 for clicks; text entry inside frames stays excluded.
+2. **Regions** (`server/browsing/frames.py`, `Converter.frame_regions`), with `--frames show` and
+   INTERACTION only:
+   - frames are read right after the snapshot, each in an isolated world of its own frame. A frame in the
+     process of its parent is reached through its parent's CDP session. A frame in another process (cross-site
+     under the headed backend) is reached through a session of its own (Playwright `new_cdp_session(frame)`),
+     kept for the page load;
+   - LINK, BUTTON and CHECKBOX by the D-195 rules; no TEXT_INPUT, so text and password fields inside frames
+     get none;
+   - none for a frame whose image was not drawn, in a viewport-fixed layer, moved since the snapshot, scaled,
+     altered at any level (opacity below 1, filter, mask, clip path, blend mode, transform other than a
+     translation, zoom, perspective), too large to read whole (`SCAN_NODES_MAX`), or whose visible state
+     changed while its pixels were taken;
+   - each region is placed at the frame element's paint order, clipped to every frame's content box, and cut
+     by what the main document paints above the frame; an element covered at its centre inside the frame
+     gets none;
+   - `target_node` values are allocated by (frame, frame load, backendNodeId);
+   - caps: 3 levels, 24 frame documents and 1.5 s per capture, 128 regions per frame, all within the 512
+     regions of a document.
+3. **Validation** (`Interaction.run_frame`), in this order, with nothing in between:
+   - the main frame element as an owner: scroll restored, its content box as in the document, not altered;
+   - at every level: the frame element still shows the same frame; the frame's load is the document's; the
+     next frame element or the target is connected, rendered and of the same kind (disabled is REFUSED);
+   - **the visible-state digest of every frame document equals the one captured**: the elements in its
+     viewport, their boxes and own text, image sources, link targets, checked, pressed and disabled states,
+     scroll offsets and the element count, as a CRC-32 that is never sent or logged;
+   - the hit tests, innermost first, the main document last: the target or a descendant of it in the
+     innermost frame; exactly the next frame element, with the point in its content box, elsewhere;
+   - the dispatch at the main viewport point, which Chromium routes into the frame.
+
+   The server never scrolls a frame. The session refuses a click (REFUSED) when the frame's image was a
+   placeholder or the client refused it, failed to decode it or ran out of memory for it.
+4. **Logs.** The frame line gains the outcome of the regions inside frames by reason. No text, value or URL is
+   logged.
+
+**Alternatives.**
+- Element identity and the in-frame hit test alone: rejected by the second review, because a same-document
+  change inside a frame (the same button relabelled) would pass, and the user has seen only pixels.
+- Comparing a fresh screenshot of the frame before each click: rejected (D-214 design §5). Carets,
+  animations and video would make most frames STALE on every click, frames partly off-screen would need a
+  capture the page can observe, and every click would pay for a screenshot.
+- A protocol 0.6 flag naming the frame's host for the client: deferred by the operator. It informs the user,
+  but is not needed for safety.
+- Text entry inside frames: deferred (`DOM.focus` does not reach frames in other processes).
+
+**Limits.**
+- Changes of pixels only (canvas, video, colours, generated content) are not in the digest. They show up as a
+  refresh at the next comparison, not before a click.
+- Frames whose text changes all the time have no regions, or end STALE on every click.
+- The window between the checks and the dispatch is one CDP round trip per level. For a frame in another
+  process, the browser routes the input asynchronously. A change seen afterwards is reported by the refresh
+  of step 6.
+- The occlusion test inside a frame at capture uses only the centre of each element. The click's hit test
+  decides.
+
+**Rationale.** The checks reproduce, level by level, what a user's own click would reach, and refuse when what
+the frame shows is no longer what the user was sent. The wire stays 0.5, so the released client gains clicks
+inside frames without a new build. Everything stays within the frame bitmaps and caps of D-212.
+
+**Evidence (host).** `server/tests/test_frames_click.py`: 13 tests on the worker, on both backends (under the
+headed backend, `#cross` and the frame inside `#nest` are out-of-process frames), plus one end-to-end run with
+the scripted 0.5 client (0 problems).

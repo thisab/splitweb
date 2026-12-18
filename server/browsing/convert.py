@@ -887,6 +887,96 @@ class Converter:
         overrides the network guard, which acts on requests."""
         return "show" if self.frames == "show" else "omit"
 
+    def frame_regions(self, fscan, frame_at, frame_seen, bids, regions, rinfo, targets, target_dom, links,
+                      n_controls, st):
+        """Regions inside the frames shown (D-214, PROTOCOL.md 9.5.1), after their pixels were taken:
+        LINK, BUTTON and CHECKBOX elements of each frame document read by frames.scan, at the paint
+        order of the main document's frame element (what the document paints above the frame covers
+        them, as it covers the image), clipped to every frame's content box and the element's clip.
+        None for a frame whose image was not drawn, in a viewport-fixed layer, altered (9.5.1), moved
+        since the snapshot, scaled (its content box differs from its viewport), too large to read
+        whole, or whose visible state changed while its pixels were taken."""
+        from .frames import DEPTH_MAX, FRAME_REGIONS_MAX
+        fs = {}
+
+        def count(why):
+            fs[why] = fs.get(why, 0) + 1
+        by_bid = {}
+        for n_, b_ in enumerate(bids):
+            by_bid.setdefault(b_, n_)
+        changed = fscan.redigest() if any(by_bid.get(o.bid) in frame_seen and o.doc is not None
+                                          for o in fscan.owners) else set()
+
+        def emit(own, n, order, origin, clipr, chain, img, depth):
+            fd = own.doc
+            if fd is None:
+                count(own.why or "not read")
+                return
+            if fd.frame_id in changed:
+                count("changed while its pixels were taken")
+                return
+            if fd.over:
+                count("too large to read whole")
+                return
+            if abs(own.box[2] - fd.size[0]) > 1 or abs(own.box[3] - fd.size[1]) > 1:
+                count("scaled")
+                return
+            chain = chain + [{"owner": own.bid, "frame": fd.frame_id, "loader": fd.loader, "box": own.box,
+                              "digest": fd.digest, "size": fd.size, "scroll": fd.scroll}]
+            k = 0
+            for kind, flags, href, rects, bid in fd.items:
+                if k >= FRAME_REGIONS_MAX:
+                    count("over the regions of a frame")
+                    break
+                tn = self.targets.of(("frame", fd.frame_id, fd.loader, bid))
+                if tn not in rinfo:
+                    if n_controls[0] >= MAX_CONTROL_REGIONS:
+                        st["regions_dropped"] = st.get("regions_dropped", 0) + 1
+                        break
+                    n_controls[0] += 1
+                    rinfo[tn] = (kind, flags, display_url(href) if kind == LINK else b"")
+                    targets[tn] = (bid, kind, {"chain": chain, "image": img})
+                    target_dom[tn] = n
+                    if kind == LINK:
+                        links[tn] = href
+                k += 1
+                for r in rects:
+                    rect = intersect(clipr, (origin[0] + r[0], origin[1] + r[1], r[2], r[3]))
+                    if rect[2] > 0 and rect[3] > 0:
+                        regions.append((order, len(regions), tn, rect, -1))
+            fs["regions"] = fs.get("regions", 0) + k
+            fs["documents"] = fs.get("documents", 0) + 1
+            for ch in fd.owners:
+                if depth >= DEPTH_MAX:
+                    count("deeper than the frame depth")
+                    continue
+                if ch.eff:
+                    count(ch.eff)
+                    continue
+                cb = (origin[0] + ch.box[0], origin[1] + ch.box[1], ch.box[2], ch.box[3])
+                emit(ch, n, order, cb[:2], intersect(clipr, cb), chain, img, depth + 1)
+
+        for own in fscan.owners:
+            n = by_bid.get(own.bid)
+            im = self.images.get(frame_seen[n]["image_id"]) if n in frame_seen else None
+            if n is None or n not in frame_at or im is None or im.candidate is None:
+                count("image not drawn")
+                continue
+            order, clip, lr, sbox = frame_at[n]
+            if lr >= 0:
+                count("in a fixed layer")
+                continue
+            if own.eff:
+                count(own.eff)
+                continue
+            if any(abs(own.border[i] - sbox[i]) > 1 for i in range(4)):
+                count("moved since the snapshot")
+                continue
+            clipr = intersect(clip, own.box) if clip is not None else own.box
+            emit(own, n, order, own.box[:2], clipr, [], frame_seen[n]["image_id"], 1)
+        fs.update({f"scan: {k}": v for k, v in fscan.stats.items()})
+        st["frame_regions"] = fs
+
     def to_page(self, cap, announced):
         """(Page, statistics) for a capture."""
         from swcore.session import Page
@@ -899,6 +989,8 @@ class Converter:
               "dropped_chars": 0, "compat_chars": 0, "math_letters": 0, "glyph_chars": 0,
               "frame_documents": len(snap["documents"]) - 1, "chars": 0}
         frame_state = {}        # node -> what became of a frame element (log only, D-212)
+        frame_at = {}           # node -> (paint order, clip, layer, box) of a frame shown (D-214)
+        frame_seen = {}         # node -> the DRAW_IMAGE object of a frame whose image was drawn
         self.strings = strings
         names = [strings[i] if i >= 0 else "" for i in nodes.get("nodeName", [])]
         parent = nodes.get("parentIndex", [])
@@ -1116,12 +1208,14 @@ class Converter:
                 return None
             return (a, bids[a], tuple(lay["bounds"][layout_of[a]]), names[a] == "#text" or is_replaced(names[a]))
 
-        def bitmap(kind, order, phase, x, y, w, h, clip, unavailable=False, node=None):
+        def bitmap(kind, order, phase, x, y, w, h, clip, unavailable=False, node=None, seen=None):
             lr = rootof(node) if node is not None else -1
 
             def target(o):
                 if o is not None:
                     add(order, phase, o, clip, lr)
+                    if seen is not None:
+                        seen[node] = o          # D-214: the frame's image was drawn
             return bm.request(kind, x, y, w, h, clip, target, unavailable=unavailable,
                               owner=owner(node) if node is not None else None, layer=lr if lr >= 0 else None)
 
@@ -1535,8 +1629,11 @@ class Converter:
                 if d == "omit":
                     frame_state[n] = "omitted"
                 else:
-                    ok = bitmap("frame", order, 1, x, y, w, h, clip, unavailable=d == "placeholder", node=n)
+                    ok = bitmap("frame", order, 1, x, y, w, h, clip, unavailable=d == "placeholder", node=n,
+                                seen=frame_seen if d == "show" else None)
                     frame_state[n] = ("asked" if d == "show" else "placeholder") if ok else "no box"
+                    if ok and d == "show":
+                        frame_at[n] = (order, clip, lr, (x, y, w, h))
             elif names[n] in FRAME_HOSTS:
                 frame_state[n] = "not shown"     # <object>, <embed>: not covered by D-212
             elif self.interaction and names[n] in ("INPUT", "TEXTAREA", "SELECT") \
@@ -1817,6 +1914,10 @@ class Converter:
         self.images = bm.resolve()
         self.image_kinds = bm.kinds
         st.update(bm.stats)
+        fscan = cap.get("frame_scan")
+        if fscan is not None and self.interaction:
+            self.frame_regions(fscan, frame_at, frame_seen, bids, regions, rinfo, targets, target_dom, links,
+                               n_controls, st)
         # the frame report (log only, D-212): every frame host of the main document, what became
         # of it, and whether its document was in the snapshot; host names only, never URLs (10.12 step 8)
         fr, listed = {}, []

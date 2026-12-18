@@ -464,6 +464,13 @@ class Session:
         if P.ERROR_CODES.get(code, ("", "", False))[2]:
             raise Closed("fatal CLIENT_ERROR")
 
+    def image_delivered(self, key):
+        """The latest document drew the image key (not a placeholder), and the client has not refused
+        it, failed to decode it or run out of memory for it since (D-214)."""
+        iid = (getattr(self, "drawn", None) or {}).get(key)
+        e = self.planner.entries.get(iid) if iid is not None and self.planner else None
+        return e is not None and e.key not in self.planner.failed_keys and not getattr(e, "suspect", False)
+
     def on_navigate(self, msg):
         self.go(msg["url"].decode("cp1252", "replace"))
 
@@ -947,6 +954,8 @@ class Session:
                for k in sorted(first, key=first.get)]
         self.revision += 1
         plan = self.planner.document(self.revision, ins)
+        # image key -> session image id of the images this document draws (not placeholders)
+        self.drawn = {k: w[1] for k, w in plan.decisions.items() if w[0] == "image"}
         objs = G.substitute(objs, plan.decisions, P.DRAW_IMAGE, P.DRAW_MASK, P.IMAGE_PLACEHOLDER)
         for what in plan.decisions.values():
             if what[0] == "placeholder":

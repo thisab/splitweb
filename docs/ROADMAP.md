@@ -1267,7 +1267,7 @@ Windows 3.11 client for 386/486-class hardware and independent DOS clients for e
 possibly over a serial transport, reusing libsplitweb and the protocol. The Win32 client is not
 constrained indefinitely around hardware those environments would serve better.
 
-### H: frames and verification pages (post-release; high priority; under investigation)
+### H: frames and verification pages (post-release; high priority; phase 1 D-212 and phase 2 D-214 implemented on branch `frames`, under operator testing)
 
 Reported by the operator on 2026-12-18 while browsing with release 0.5-A (backend C, Pentium MMX 233):
 - **Google.** Submitting a search works, but Google answers with its human-verification page (`/sorry/`), and the
@@ -1294,6 +1294,16 @@ Causes, proposed corrections and their boundaries are reported before production
 
 Frame support respects the existing document, image and capture budgets. It leaves room for the filtering of
 section I.
+
+Status:
+- Phase 1 (D-212): frame content as bitmaps, `--frames show`, off by default.
+- Phase 2 (D-214): clicks on links, buttons and checkboxes inside the frames shown, validated at every level of
+  the frame chain, with a visible-state digest per frame. Protocol 0.5 is unchanged on the wire (optional
+  §9.5.1); the 0.5-A client needs no change.
+- Deferred: text entry inside frames, `<object>`/`<embed>`, and a protocol 0.6 notice naming the frame's host.
+- The operator reported on the Pentium MMX 233 that phase 1 shows a verification page's checkbox. Whether such
+  a widget accepts the user's own click is for the operator's manual testing. The server neither solves nor
+  automates it.
 
 ### I: server-side ad blocking (post-release; high priority; follow-up to section H; not begun)
 

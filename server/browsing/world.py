@@ -13,6 +13,7 @@ import json
 import math
 
 WORLD_NAME = "splitweb-capture"
+WORLDS_MAX = 64                     # worlds of frames kept per session (D-214)
 
 
 class ScriptError(Exception):
@@ -30,17 +31,25 @@ def _value(res):
 
 
 class World:
-    def __init__(self, cdp):
+    def __init__(self, cdp, frame_id=None):
         self.cdp = cdp
+        self.frame_id = frame_id        # None: the session's main frame; else a frame of the session (D-214)
         self.ctx = None
         self.created = 0                # contexts created (for the log)
 
     @classmethod
-    def of(cls, cdp):
-        w = getattr(cdp, "_splitweb_world", None)
+    def of(cls, cdp, frame_id=None):
+        """The world of the session's main frame, or of one of its frames (frame_id)."""
+        ws = getattr(cdp, "_splitweb_worlds", None)
+        if ws is None:
+            ws = {}
+            setattr(cdp, "_splitweb_worlds", ws)
+        w = ws.get(frame_id)
         if w is None:
-            w = cls(cdp)
-            setattr(cdp, "_splitweb_world", w)
+            if len(ws) >= WORLDS_MAX:   # frames of earlier page loads: dropped (holders keep theirs)
+                for k in [k for k in ws if k is not None]:
+                    del ws[k]
+            w = ws[frame_id] = cls(cdp, frame_id)
         return w
 
     def fresh(self):
@@ -49,7 +58,7 @@ class World:
 
     def context(self):
         if self.ctx is None:
-            fid = self.cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
+            fid = self.frame_id or self.cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
             self.ctx = self.cdp.send("Page.createIsolatedWorld",
                                      {"frameId": fid, "worldName": WORLD_NAME})["executionContextId"]
             self.created += 1
@@ -103,6 +112,22 @@ class World:
         if "exceptionDetails" in r:
             raise ScriptError(r["exceptionDetails"].get("text") or "script error")
         return _value(r.get("result", {}))
+
+    def nodes(self, expression, group):
+        """{index: (backendNodeId, frameId or None)} of the elements of the array that expression
+        evaluates to in this world (D-214: the elements a frame scan kept there)."""
+        r = self._send("Runtime.evaluate", {"expression": expression, "objectGroup": group})
+        oid = (r.get("result") or {}).get("objectId")
+        if not oid:
+            return {}
+        props = self.cdp.send("Runtime.getProperties", {"objectId": oid, "ownProperties": True}).get("result", [])
+        out = {}
+        for p in props:
+            v = p.get("value") or {}
+            if p.get("name", "").isdigit() and v.get("objectId"):
+                n = self.cdp.send("DOM.describeNode", {"objectId": v["objectId"]})["node"]
+                out[int(p["name"])] = (n["backendNodeId"], n.get("frameId"))
+        return out
 
     def release(self, group):
         try:

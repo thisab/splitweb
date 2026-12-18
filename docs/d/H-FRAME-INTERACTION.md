@@ -1,6 +1,6 @@
 # H phase 2: clicks inside frames (design)
 
-Status: **proposal, revision 2, for the operator's review; nothing implemented.**
+Status: **revision 2, approved by the operator and implemented (D-214) on branch `frames`.**
 - It follows D-212 (phase 1: frame content as bitmaps, never clickable) and the first independent review of
   2026-12-18, which asked for frame identity and an in-frame hit test rather than a check of the outer frame's
   geometry.
@@ -260,3 +260,18 @@ across OOPIFs, as an additional occlusion gate.
 | 0.5 wire compatibility | sound with changes | MAY extension in the protocol text; regions in `paint_order`; frame history defined; REFUSED when the client lacks the frame's image (§2, §4.4, §5.2, §6) |
 | Clickjacking | not established in revision 1 | opacity below 1, filters, masks and blend effects at any level remove regions; "stricter than a desktop browser" withdrawn (§4.3) |
 | OOPIF sessions | changes | nested auto-attach; workers not used; aggregate cap (§4.1, §7) |
+
+## 12. Implementation notes (D-214)
+
+- **Sessions.** Frames in another process are reached through `BrowserContext.new_cdp_session(frame)`
+  (Playwright), not through `Target.setAutoAttach`: Playwright's CDP session API has no message-level session
+  ids. A session is opened per out-of-process frame, at most 32 per page load, and detached at the next page
+  load. A frame in its parent's process is reached through the parent's session, in an isolated world of
+  that frame (`Page.createIsolatedWorld` with its `frameId`). Verified on both backends: `DOM.describeNode`
+  of a frame element gives the frame's id; the session of an out-of-process frame has that id as its root.
+- **Reading a frame.** It is one script per frame document (`frames.SCAN_JS`). The elements it finds are kept
+  in the isolated world and named by `Runtime.getProperties` and `DOM.describeNode`.
+- **Occlusion inside a frame at capture.** The frame's own hit test at the centre of each element's first box
+  decides. A covered element gets no region.
+- **Coherence.** The digest is read again after the frame bitmaps are taken, before the regions are made.
+- **Tests.** `server/tests/test_frames_click.py`, with fixtures `server/tests/pages/fclick*.html`.
