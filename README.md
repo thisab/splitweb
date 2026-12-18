@@ -70,11 +70,12 @@ use the server of the same release as the client. Release notes:
 ## Requirements
 
 **Server.** Linux (the instructions are tested on Ubuntu) and Python 3. The code requires
-Python 3.11 or later, but only Python 3.14 has been tested; earlier versions are untested. It also needs the packages pinned in `server/requirements.txt`
-(Playwright, greenlet, Pillow and NumPy), Playwright's Chromium headless shell, and the
-Liberation fonts installed system-wide (`fonts-liberation` on Debian and Ubuntu). On Ubuntu
-23.10 and later, Chromium's sandbox needs a one-time AppArmor profile, installed by an
-administrator ([`docs/RUNNING.md`](docs/RUNNING.md) section 5.2). Memory: see
+Python 3.11 or later, but only Python 3.14 has been tested; earlier versions are untested.
+It also needs the packages pinned in `server/requirements.txt` (Playwright, greenlet, Pillow
+and NumPy), Playwright's Chromium headless shell, and the Liberation fonts installed
+system-wide (`fonts-liberation` on Debian and Ubuntu). **On Ubuntu 23.10 and later**,
+Chromium's sandbox needs a one-time AppArmor profile, installed by an administrator: see the
+[appendix](#appendix-chromium-sandbox-on-ubuntu-2310-and-later). Memory: see
 [Server memory](#server-memory) below.
 
 **Client.** Splitweb is designed for a 486DX with x87 or later, running Windows 95, 98 or ME.
@@ -110,8 +111,9 @@ python3 -m venv .venv
 .venv/bin/python server/check_sandbox.py     # must end with "RESULT: sandbox enabled"
 ```
 
-If `check_sandbox.py` fails on Ubuntu 23.10 or later, install the AppArmor
-profile first ([`docs/RUNNING.md`](docs/RUNNING.md) section 5.2).
+On Ubuntu 23.10 and later, `check_sandbox.py` fails until the AppArmor profile is installed:
+see the [appendix](#appendix-chromium-sandbox-on-ubuntu-2310-and-later). The server refuses
+to start without a working sandbox.
 
 **2. Start the server:**
 
@@ -267,3 +269,64 @@ and licenses. [`REUSE.toml`](REUSE.toml), the files' SPDX headers and
 [`LICENSES/`](LICENSES) give the same information in machine-readable form (REUSE
 Specification 3.3). The client package carries the licence files and notices of what it
 contains (`NOTICE.TXT`); the release procedure is [`docs/RELEASING.md`](docs/RELEASING.md).
+
+## Appendix: Chromium sandbox on Ubuntu 23.10 and later
+
+The server always runs Chromium with its sandbox, which needs unprivileged user namespaces.
+Ubuntu 23.10 and later allow those only to programs named in an AppArmor profile, and the
+distribution's profiles do not cover the Chromium that Playwright downloads. Check:
+
+```
+cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+```
+
+`0`, or no such file (Debian, Fedora, most other distributions, Ubuntu before 23.10): nothing
+to do. `1`: install the profile below once. Do not change that setting instead: the profile
+allows exactly one program and keeps the restriction for everything else.
+
+In the server's directory, as the user who runs the server and after `playwright install`
+(Quick start, step 1), find the headless shell and the AppArmor ABI of the system's own
+browser profiles:
+
+```
+EXE=$(ls -d ~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell | sort -V | tail -1)
+ABI=$(grep -h '^abi' /etc/apparmor.d/chrome /etc/apparmor.d/chromium 2>/dev/null | sort -u | head -1)
+echo "$EXE"; echo "$ABI"
+```
+
+The first line printed must be an existing file. If several versions are installed,
+`.venv/bin/python -m playwright install --dry-run chromium-headless-shell` shows the one this
+Playwright uses. The second line is typically `abi <abi/5.0>,`; if it is empty, see
+[`docs/RUNNING.md`](docs/RUNNING.md) section 5.2. In the same terminal, write and load the
+profile (this needs administrator rights):
+
+```
+sudo tee /etc/apparmor.d/splitweb-chromium-headless-shell > /dev/null <<PROFILE
+$ABI
+include <tunables/global>
+
+profile splitweb-chromium-headless-shell $EXE flags=(unconfined) {
+  userns,
+  include if exists <local/splitweb-chromium-headless-shell>
+}
+PROFILE
+sudo apparmor_parser -r /etc/apparmor.d/splitweb-chromium-headless-shell
+```
+
+The profile stays loaded across reboots. Verify as the normal user, without `sudo`:
+
+```
+.venv/bin/python server/check_sandbox.py     # last line: RESULT: sandbox enabled
+```
+
+- **After a Playwright upgrade** Chromium moves to a new directory, and the server stops with
+  "Chromium did not start with its sandbox": repeat these steps.
+- **The headed backend** uses Chromium's full build, which needs a profile of its own
+  ([`docs/RUNNING.md`](docs/RUNNING.md) section 5.9).
+- **Security.** The profile trusts whatever file is at that path. Under a home directory, any
+  program of that user could replace the file and gain user namespaces (not administrator
+  rights). That is acceptable on a single-user machine. On a shared or production machine,
+  install Chromium in a directory only root can write and run the server under a dedicated
+  account ([`docs/RUNNING.md`](docs/RUNNING.md) section 5.2, "Production deployment").
+- **Undo:** `sudo apparmor_parser -R /etc/apparmor.d/splitweb-chromium-headless-shell`, then
+  delete that file.
