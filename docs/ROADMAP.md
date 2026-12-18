@@ -1292,6 +1292,29 @@ challenge. The boundaries stay:
 - protocol changes follow the protocol-first procedure.
 Causes, proposed corrections and their boundaries are reported before production code changes.
 
+Frame support respects the existing document, image and capture budgets. It leaves room for the filtering of
+section I.
+
+### I: server-side ad blocking (post-release; high priority; follow-up to section H; not begun)
+
+A follow-up to frame support. It is not part of the initial frame correction, but the frame design leaves room
+for it. Advertising frames are numerous on some sites (30 to 56 frames on G1 pages, mostly advertising), and once
+frame content is shown they compete for the client's document and image budgets.
+
+The design is to evaluate:
+- filtering resources before they load, rather than hiding them after rendering;
+- established filter lists, and their licensing: a list is third-party material under `CONTRIBUTING.md` and
+  `THIRD_PARTY.md`, reviewed before use;
+- per-site exceptions and configurable filtering, with the operator able to turn it off;
+- keeping legitimate embedded content and verification widgets working;
+- the effect on server memory, network traffic and the client's image budget, measured, not assumed.
+
+Boundaries:
+- ad blocking stays separate from the security network guard (D-092). The guard protects the server's network and
+  is never relaxed or merged with content filtering, and a filter decision never allows what the guard refuses;
+- no site-specific workarounds;
+- identity stays honest (D-007).
+
 ## Milestone 2.6: security evaluation
 
 **Status (D-140, 2026-12-11): deferred investigation, not a mandatory milestone.** The primary
