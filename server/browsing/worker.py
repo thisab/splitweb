@@ -144,7 +144,7 @@ class Worker(threading.Thread):
         from .chromium import Browser
         try:
             w, h = self.viewport()
-            self.browser = Browser(self.a.policy, w, h, self.log)
+            self.browser = Browser(self.a.policy, w, h, self.log, backend=getattr(self.a, "browser", None))
         except Exception as e:
             self.start_error = str(e).splitlines()[0] if str(e) else type(e).__name__
             self.ready.set()

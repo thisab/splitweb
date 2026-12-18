@@ -1,9 +1,9 @@
 """Checks that Chromium runs with its sandbox enabled on this host (Linux).
 
-Usage: .venv/bin/python server/check_sandbox.py
+Usage: .venv/bin/python server/check_sandbox.py [--browser {shell,headed}]
 
-Launches Playwright's Chromium as the browsing server does (chromium_sandbox=True, never
---no-sandbox), opens a page, asks the browser for its processes
+Launches Playwright's Chromium through the browsing server's own Browser class (backend shell
+or headed, D-204; chromium_sandbox=True, never --no-sandbox), opens a page, asks the browser for its processes
 (SystemInfo.getProcessInfo, over a browser-level CDP session) and inspects each in /proc.
 
 Every renderer (where web content runs) must have:
@@ -19,12 +19,15 @@ for information; on Linux Chromium runs the network service without a sandbox.
 
 Run it without a virtual-memory limit (ulimit -v): the sandbox reserves large address
 ranges, and Chromium then fails to start. Exits with 0 only if every renderer is
-sandboxed. The AppArmor label of each process is shown (docs/RUNNING.md, "AppArmor").
+sandboxed. The browser's environment must hold only allowlisted keys (keys are listed, never
+values) and closing it must leave no process behind. The AppArmor label of each process is shown (docs/RUNNING.md, "AppArmor").
 """
+import argparse
 import os
 import sys
 
-from playwright.sync_api import sync_playwright
+from browsing.chromium import HEADED_ENV, NO_BUS, NO_PULSE, BackendError, Browser
+from browsing.netguard import Policy
 
 
 def status(pid):
@@ -95,21 +98,46 @@ def check_renderer(pid, browser):
 
 
 def main():
-    with sync_playwright() as p:
-        try:
-            browser = p.chromium.launch(chromium_sandbox=True)
-        except Exception as e:
-            print(f"FAILED: Chromium did not start with its sandbox: {str(e).splitlines()[0]}")
-            print("See docs/RUNNING.md, \"Chromium sandbox\" (AppArmor on Ubuntu, virtual-memory limits).")
-            return 1
-        page = browser.new_page()
-        page.set_content("<p>sandbox check</p>")
-        procs = browser.new_browser_cdp_session().send("SystemInfo.getProcessInfo")["processInfo"]
+    ap = argparse.ArgumentParser(description="Checks the Chromium sandbox.")
+    ap.add_argument("--browser", choices=("shell", "headed"), default="shell")
+    a = ap.parse_args()
+    try:
+        b = Browser(Policy(), 320, 240, backend=a.browser)
+    except BackendError as e:
+        print(f"FAILED: the {a.browser} backend cannot run: {str(e).splitlines()[0]}")
+        print("See docs/RUNNING.md, 5.9 (packages, the full build, AppArmor).")
+        return 1
+    except Exception as e:
+        print(f"FAILED: Chromium did not start with its sandbox: {str(e).splitlines()[0]}")
+        print("See docs/RUNNING.md, \"Chromium sandbox\" (AppArmor on Ubuntu, virtual-memory limits).")
+        return 1
+    try:
+        print(f"backend: {b.backend}")
+        b.page.set_content("<p>sandbox check</p>")
+        procs = [{"type": t, "id": p} for t, p in b.processes()]
         main_pid = next((e["id"] for e in procs if e["type"] == "browser"), None)
         ok = main_pid is not None
         if main_pid:
             print(f"executable: {os.readlink(f'/proc/{main_pid}/exe')}")
             print(f"browser {main_pid}: AppArmor label {label(main_pid)}")
+            # Chromium's /proc/<pid>/environ reads empty (it reuses that memory for process
+            # titles), so the check reads the environment the browser was started with.
+            keys = sorted(b.env)
+            print("environment keys given to the browser: " + " ".join(keys))
+            if b.backend == "headed":
+                extra = [k for k in keys if k not in HEADED_ENV]
+                if ":" in b.env.get("DISPLAY", ":") or b.env.get("XAUTHORITY") != b.xserver.xauthority:
+                    extra.append("DISPLAY/XAUTHORITY")
+                if b.env.get("DBUS_SYSTEM_BUS_ADDRESS") != NO_BUS:
+                    extra.append("DBUS_SYSTEM_BUS_ADDRESS")
+                if b.env.get("PULSE_SERVER") != NO_PULSE:
+                    extra.append("PULSE_SERVER")
+            else:
+                extra = [k for k in keys if k != "DBUS_SESSION_BUS_ADDRESS"
+                         and os.environ.get(k) != b.env[k]]
+            if extra or b.env.get("DBUS_SESSION_BUS_ADDRESS") != NO_BUS:
+                print("FAILED: unexpected browser environment: " + " ".join(extra or ["D-Bus address"]))
+                ok = False
             tree = [main_pid] + descendants(main_pid)
             if any("--no-sandbox" in cmdline(q).split() for q in tree):
                 print("FAILED: a process runs with --no-sandbox")
@@ -128,7 +156,11 @@ def main():
                 st = status(e["id"])
                 print(f"(information) {e['type']} {e['id']}: seccomp {st.get('Seccomp')}, "
                       f"no_new_privs {st.get('NoNewPrivs')}")
-        browser.close()
+    finally:
+        left = b.close()
+    if left:
+        print(f"FAILED: processes remained after closing: {left}")
+        ok = False
     print("RESULT: " + ("sandbox enabled" if ok else "FAILED"))
     return 0 if ok else 1
 

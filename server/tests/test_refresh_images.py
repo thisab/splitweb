@@ -25,6 +25,8 @@ import threading
 import time
 import unittest
 
+from tests import BROWSER_ARGS
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SERVER_DIR = os.environ.get("SW_SERVER_DIR") or os.path.join(ROOT, "server")
@@ -44,7 +46,7 @@ class RefreshImagesTest(unittest.TestCase):
         import pagesrv
         cls.web = pagesrv.start()
         cls.wp, cls.sp = cls.web.server_address[1], free_port()
-        cls.srv = subprocess.Popen([sys.executable, os.path.join(SERVER_DIR, "browse.py"), "--plaintext",
+        cls.srv = subprocess.Popen([sys.executable, os.path.join(SERVER_DIR, "browse.py"), "--plaintext", *BROWSER_ARGS,
                                     "--port", str(cls.sp), "--allow-test-origin", f"127.0.0.1:{cls.wp}",
                                     "--late-recapture", "0"],
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

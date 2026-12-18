@@ -8256,3 +8256,67 @@ to create or remove. Alternatives: removing the directory on SIGTERM (does not c
 the OOM killer); removing stale directories at startup (needs ownership and liveness checks for
 a directory that serves no purpose). The containment check is unchanged and passes.
 
+
+## D-206 · 2026-12-18 · Opt-in headed backend: full Chromium on a private X server in bubblewrap
+
+**Decision.** `browse.py --browser headed` runs Playwright's full Chromium build with a window
+(configuration C of D-204); `--browser shell`, the headless shell, stays the default and is
+unchanged. Each session gets its own `Xvfb`, started inside `bwrap` with user, PID, network,
+IPC and UTS namespaces of its own, a read-only system tree, a private `/tmp`, and only a 0700
+private directory writable; `Xvfb` listens only on a filesystem socket in that directory, with a
+fresh MIT-MAGIC-COOKIE-1 as its only authorization, and runs without TCP, abstract sockets,
+MIT-SHM and XTEST. A guard inside the sandbox refuses to start it unless its socket directory is
+the private one and no X11 socket is visible. Chromium runs outside the sandbox with its own
+sandbox and reaches the server by the socket's full path, with `XAUTHORITY` always naming the
+private cookie. Its environment is an allowlist (`HOME`, `PATH`, `LANG=C.UTF-8`, `TZ=UTC`, font
+and XDG directory variables, `DISPLAY`, `XAUTHORITY`) with both D-Bus addresses and
+`PULSE_SERVER` naming a path that cannot exist (D-205); it runs with `--hide-scrollbars`,
+`--mute-audio`, `--disable-gpu` and `--ozone-platform=x11`.
+Any missing piece (bubblewrap, `Xvfb`, the full build, a sound private directory) stops the
+backend; there is no fallback to a shared X display. SIGTERM now takes the Ctrl+C path of the
+shared `serve()` (the synthetic server's too): the listening socket closes and every session
+closes its browser and X server before the process exits, within a 40 s limit (a session still
+blocked then leaves its directory to the next start; a second signal ends the wait). Each private directory holds an owner
+record (uid, server pid, its start time, boot id); at startup the server reports leftover X
+server sandboxes and private directories, and removes a directory only when the record proves
+that the server that made it no longer runs and its contents are exactly what the server
+creates; anything else is reported and left alone.
+
+**Alternatives.** `Xvfb` in the host's namespaces with `-displayfd` or a chosen display number
+(an earlier test of this kind deleted the desktop display's socket file, probably because
+`-displayfd` with `-nolisten local` leaves no way to detect a busy display; not verified against
+the exact X server source); `xvfb-run` (same shared namespace); Chromium inside the same sandbox
+(its own sandbox cannot run there); a shared X server for all sessions (sessions could observe
+each other); keeping MIT-SHM with a shared IPC namespace (host SysV shared memory reachable);
+leaving the system bus reachable (headed Chromium takes a logind shutdown-delay inhibitor);
+keeping hardware GPU access (the GPU process opens the host's render device, while WebGL already
+ran on the software renderer); leaving the sound server's address to libpulse's own lookup (an
+audio page could reach the desktop's sound server; with the address leading nowhere, a page
+playing audio left no connection outside the server); a custom User-Agent (deferred by D-204).
+
+**Rationale.** The headless shell's identity is refused by some sites (D-204), while the headed
+full build is served. Live validation on the development host: private socket, cookie accepted,
+missing or wrong credentials refused explicitly by the X server, no host X11 file, lock or
+abstract socket changed at any step (the only new host socket-table entries were the server ends
+of the test's own connections, created in the connecting process's namespace with the listener's
+name, gone after closing); no descriptor inherited by the sandbox beyond its allowlist; every
+Chromium and X server process, the reparented crash handler included, inside the server's cgroup
+and gone after closing; renderers sandboxed (seccomp, no_new_privs, own namespaces); fifteen
+fixed-layer fixture pages produce byte-identical protocol objects under both backends on the
+same port. Integrated checks: the D9 interaction tests pass under the headed backend; one
+DuckDuckGo search through the protocol pipeline (its multi-line search field, Enter) navigated to
+a results document; SIGTERM leaves the server's cgroup empty within a second and the private
+directory removed (SIGTERM sent to the server process; a service manager signalling the whole
+service was not tested); after SIGKILL the sandbox, Chromium and its crash handler end with the
+server and the next start removes the directory left behind. An independent review found no
+blocking defect; its robustness findings were applied (the sandbox's init is signalled only
+through a pidfd taken after checking that it is bwrap's child; the guard fails explicitly when
+it cannot read; the owner record is written first and removed last). Cost: about 160 MiB more per session
+(D-204). Limits: verified on one host and one
+Chromium build; same-user processes able to read the private directory can connect (directory
+mode and cookie are the gates); 16 socket ownership checks of the live run stay inconclusive
+(sockets of another network namespace, or peers in processes whose descriptor tables cannot be
+read): a later run classified every socket by type (Chromium's Unix sockets passed between its
+own namespaces, netlink route and uevent), which does not prove who holds their peers; the full
+build needs its own AppArmor profile where unprivileged user namespaces are restricted
+(RUNNING.md 5.9).

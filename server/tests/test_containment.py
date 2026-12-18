@@ -32,6 +32,59 @@ class Environment(unittest.TestCase):
             os.stat(path)
 
 
+class HeadedEnvironment(unittest.TestCase):
+    """D-206: the headed backend's environment is built, not inherited: no desktop variable
+    reaches Chromium, both buses and the sound server lead nowhere (no X server or browser runs)."""
+
+    def environment(self, host):
+        from unittest import mock
+        from browsing import chromium
+        b = Browser.__new__(Browser)                # only environment() is exercised
+        b.backend = "headed"
+        b.xserver = mock.Mock()
+        b.xserver.xauthority = "/private/Xauthority"
+        b.xserver.env.return_value = {"DISPLAY": "/private/x11/X1", "XAUTHORITY": "/private/Xauthority"}
+        with mock.patch.dict(os.environ, host, clear=True):
+            return b.environment(), chromium
+
+    def test_desktop_variables_do_not_pass(self):
+        host = {"HOME": "/h", "PATH": "/usr/bin", "LANG": "de_DE.UTF-8", "TZ": "Europe/Berlin",
+                "DISPLAY": ":0", "XAUTHORITY": "/h/.Xauthority", "WAYLAND_DISPLAY": "wayland-0",
+                "XDG_RUNTIME_DIR": "/run/user/1", "XDG_SESSION_TYPE": "wayland",
+                "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1/bus",
+                "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/run/dbus/system_bus_socket",
+                "PULSE_SERVER": "unix:/run/user/1/pulse/native", "SSH_AUTH_SOCK": "/tmp/agent",
+                "FONTCONFIG_FILE": "/f/fonts.conf"}
+        env, chromium = self.environment(host)
+        self.assertLessEqual(set(env), chromium.HEADED_ENV)
+        self.assertEqual(env["DISPLAY"], "/private/x11/X1")
+        self.assertEqual(env["XAUTHORITY"], "/private/Xauthority")
+        self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], NO_BUS)
+        self.assertEqual(env["DBUS_SYSTEM_BUS_ADDRESS"], NO_BUS)
+        self.assertEqual(env["PULSE_SERVER"], chromium.NO_PULSE)
+        self.assertEqual((env["LANG"], env["TZ"]), ("C.UTF-8", "UTC"))
+        self.assertEqual(env["FONTCONFIG_FILE"], "/f/fonts.conf")
+        for k in ("WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "SSH_AUTH_SOCK"):
+            self.assertNotIn(k, env)
+
+    def test_a_display_with_a_colon_is_refused(self):
+        from unittest import mock
+        from browsing.chromium import BackendError
+        b = Browser.__new__(Browser)
+        b.backend = "headed"
+        b.xserver = mock.Mock()
+        b.xserver.xauthority = "/p/Xauthority"
+        b.xserver.env.return_value = {"DISPLAY": ":1", "XAUTHORITY": "/p/Xauthority"}
+        with self.assertRaises(BackendError):
+            b.environment()
+
+    def test_the_x11_only_flags(self):
+        from browsing import chromium
+        for f in ("--disable-gpu", "--ozone-platform=x11", "--mute-audio", "--hide-scrollbars"):
+            self.assertIn(f, chromium.HEADED_ARGS)
+        self.assertTrue(chromium.NO_PULSE.startswith("unix:/dev/null/"))
+
+
 class Containment(unittest.TestCase):
     def test_chromium_stays_in_the_server_cgroup(self):
         own = open("/proc/self/cgroup").read().strip()

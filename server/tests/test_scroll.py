@@ -10,6 +10,8 @@ import subprocess
 import sys
 import unittest
 
+from tests import BROWSER_ARGS
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
@@ -124,7 +126,7 @@ class BrowseScrollTest(unittest.TestCase):
         web = pagesrv.start()
         wp, sp = web.server_address[1], free_port()
         H = f"127.0.0.1:{wp}"
-        srv = start([os.path.join(ROOT, "server", "browse.py"), "--plaintext", "--port", str(sp),
+        srv = start([os.path.join(ROOT, "server", "browse.py"), "--plaintext", *BROWSER_ARGS, "--port", str(sp),
                      "--allow-test-origin", H])
         try:
             a = run(sp, f"go:{H}/anchors.html#named", "click:20,20", "click:20,140", "back",

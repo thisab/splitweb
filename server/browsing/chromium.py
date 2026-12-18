@@ -11,6 +11,24 @@ import time
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
 
 from .netguard import Guard
+from .xserver import XServer, XServerError
+
+BACKENDS = ("shell", "headed")
+DEFAULT_BACKEND = "shell"       # a module variable: tests may set it
+LOCALE = "en-US"                # headed backend only: as in the D-204 comparison; the shell backend keeps
+TIMEZONE = "UTC"                # the host's language and time zone, as before D-204
+# Headed Chromium (D-204, D-206): no scroll bars, no audio, no hardware GPU (the GPU process then
+# opens no host render device; WebGL and compositing stay on the software renderer), X11 only.
+HEADED_ARGS = ["--hide-scrollbars", "--mute-audio", "--disable-gpu", "--ozone-platform=x11"]
+# The desktop's sound server stays out of reach as the D-Bus buses do (libpulse's own variable).
+NO_PULSE = "unix:/dev/null/splitweb-no-pulse"
+SCREEN_MIN = (1280, 1024)       # the private X screen: the viewport, at least this ...
+SCREEN_MAX = (2048, 1536)       # ... and at most this (its framebuffer is the X server's memory)
+EXECUTABLES = {"shell": "chrome-headless-shell", "headed": "chrome"}
+ENV_PASSTHROUGH = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "FONTCONFIG_FILE",
+                   "FONTCONFIG_PATH")       # fonts must match the server's own measurements
+HEADED_ENV = {"HOME", "PATH", "LANG", "TZ", "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS",
+              "PULSE_SERVER", "DISPLAY", "XAUTHORITY"} | set(ENV_PASSTHROUGH)     # the headed backend's whole environment
 
 
 class SandboxError(Exception):
@@ -31,6 +49,39 @@ def browser_env(base=None):
     env = dict(os.environ if base is None else base)
     env["DBUS_SESSION_BUS_ADDRESS"] = NO_BUS
     return env
+
+
+class BackendError(Exception):
+    """The chosen backend cannot run (build or X server missing, wrong executable); fails closed."""
+
+
+def session_pids(sid):
+    """Pids of the processes in session `sid`. Playwright starts the browser detached, in a session
+    of its own whose id is the browser's pid; its helpers (zygote, renderers) stay in it. A helper
+    that starts a session of its own (crash reporting may, if it runs) is not found. (A marker in
+    the environment cannot be used: Chromium reuses that memory for its process titles, so
+    /proc/<pid>/environ reads empty.)"""
+    out = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            if int(fields[3]) == sid:          # state ppid pgrp session ...
+                out.append(int(d))
+        except (OSError, IndexError, ValueError):
+            pass
+    return out
+
+
+def apparmor_label(pid):
+    """The process's AppArmor label without the ' (mode)' suffix; None if unreadable."""
+    try:
+        with open(f"/proc/{pid}/attr/current") as f:
+            return f.read().strip().rsplit(" (", 1)[0]
+    except OSError:
+        return None
 
 
 def proc_rss_kib(pid):
@@ -59,9 +110,13 @@ def renderer_sandboxed(pid, browser_pid):
 
 
 class Browser:
-    def __init__(self, policy, width, height, log=None, headed=False, color_scheme="light"):
+    def __init__(self, policy, width, height, log=None, color_scheme="light", backend=None):
         self.log = log or (lambda s: None)
+        self.backend = backend or DEFAULT_BACKEND
+        if self.backend not in BACKENDS:
+            raise ValueError(f"unknown browser backend {self.backend!r} (one of {', '.join(BACKENDS)})")
         t0 = time.monotonic()
+        self.xserver = self.bpid = None
         self.guard = Guard(policy, self.log).start()
         self.pw = self.browser = self.context = self.page = None
         self.popups = []            # pages the tab opened (window.open, target=_blank)
@@ -69,29 +124,90 @@ class Browser:
         self.nav_done = 0           # ... and those of them that ended (finished or failed)
         try:
             self.pw = sync_playwright().start()
+            args = self.guard.chromium_args()
+            if self.backend == "headed":
+                try:
+                    sw = min(max(width, SCREEN_MIN[0]), SCREEN_MAX[0])
+                    sh = min(max(height, SCREEN_MIN[1]), SCREEN_MAX[1])
+                    self.xserver = XServer(sw, sh, self.log).start()
+                except XServerError as e:
+                    raise BackendError(f"X server: {e}")
+            self.env = self.environment()
             try:
                 # The sandbox is always on; there is no option to turn it off (D-091).
-                self.browser = self.pw.chromium.launch(chromium_sandbox=True, headless=not headed,
-                                                       args=self.guard.chromium_args(),
-                                                       env=browser_env())
+                if self.backend == "headed":
+                    self.browser = self.pw.chromium.launch(channel="chromium", chromium_sandbox=True,
+                                                           headless=False, args=args + HEADED_ARGS,
+                                                           env=self.env)
+                else:
+                    self.browser = self.pw.chromium.launch(chromium_sandbox=True, headless=True,
+                                                           args=args, env=self.env)
             except PlaywrightError as e:
-                raise SandboxError(str(e).splitlines()[0])
+                first = str(e).splitlines()[0]
+                if "executable doesn't exist" in str(e).lower():
+                    build = ("the full Chromium build (Playwright's 'chromium' channel)"
+                             if self.backend == "headed" else "Chromium's headless shell")
+                    raise BackendError(f"{build} is not installed; see docs/RUNNING.md: {first}")
+                if self.backend == "headed" and self.xserver and not self.xserver.alive():
+                    raise BackendError(f"X server ended while Chromium started: {first}")
+                raise SandboxError(first)
             # The colour scheme is stated for this context only (D-111): pages see
             # prefers-color-scheme: light whatever the host's settings, as the client draws
             # on a light window. Pages that set dark colours themselves keep them.
             self.context = self.browser.new_context(viewport={"width": width, "height": height},
                                                     device_scale_factor=1, accept_downloads=False,
                                                     service_workers="block", java_script_enabled=True,
-                                                    color_scheme=color_scheme)
+                                                    color_scheme=color_scheme,
+                                                    **self.context_locale())
             self.page = self.context.new_page()
             self.watch(self.page)
             self.cdp = self.page.context.new_cdp_session(self.page)
             self.bcdp = self.browser.new_browser_cdp_session()
             self.pids = self.processes()
+            self.bpid = next((p for t, p in self.pids if t == "browser"), None)
+            self.verify_executable()
         except Exception:
             self.close()
             raise
         self.startup_ms = int((time.monotonic() - t0) * 1000)
+
+    def environment(self):
+        """The browser's whole environment (Playwright replaces the server's, it does not merge).
+        Shell backend: the server's own with the D-Bus address leading nowhere (D-205). Headed
+        backend: an allowlist (HEADED_ENV), its stated language and time zone, both D-Bus
+        addresses and the sound server's leading nowhere, and the private X server's display and
+        authority file, always explicit, never inherited (an inherited XAUTHORITY would offer the
+        desktop's cookie to the X server)."""
+        if self.backend != "headed":
+            return browser_env()
+        env = {k: os.environ[k] for k in ("HOME", "PATH") if k in os.environ}
+        env.update(LANG="C.UTF-8", TZ=TIMEZONE)
+        env.update({k: os.environ[k] for k in ENV_PASSTHROUGH if k in os.environ})
+        env["DBUS_SESSION_BUS_ADDRESS"] = NO_BUS
+        env["DBUS_SYSTEM_BUS_ADDRESS"] = NO_BUS     # no logind inhibitor or other system service (D-206)
+        env["PULSE_SERVER"] = NO_PULSE
+        env.update(self.xserver.env())
+        if not set(env) <= HEADED_ENV or ":" in env["DISPLAY"] \
+                or env["XAUTHORITY"] != self.xserver.xauthority:
+            raise BackendError("the headed environment is not the allowlisted one")
+        return env
+
+    def context_locale(self):
+        """The headed backend states its language and time zone (D-204); the shell backend sets
+        neither, so it behaves as before D-204."""
+        return {"locale": LOCALE, "timezone_id": TIMEZONE} if self.backend == "headed" else {}
+
+    def verify_executable(self):
+        """Fails closed unless the browser process runs the backend's own executable."""
+        bpid = next((p for t, p in self.pids if t == "browser"), None)
+        want = EXECUTABLES[self.backend]
+        try:
+            got = os.path.basename(os.readlink(f"/proc/{bpid}/exe")) if bpid else None
+        except OSError:
+            got = None
+        if got != want:
+            raise BackendError(f"the {self.backend} backend runs {got or 'an unreadable executable'}, "
+                               f"not {want}")
 
     def fresh_page(self):
         """Replaces the tab with a new one: no navigation of an earlier attempt (such as
@@ -165,10 +281,11 @@ class Browser:
         return None if any(r is None for r in res) else True
 
     def memory_kib(self):
-        """Resident memory of all the browser's processes, KiB (shared pages counted in each)."""
+        """Resident memory of all the browser's processes and, for the headed backend, of its private
+        X server, KiB (shared pages counted in each)."""
         procs = self.processes()
         self.pids = procs or self.pids
-        return sum(proc_rss_kib(p) for _, p in self.pids)
+        return sum(proc_rss_kib(p) for _, p in self.pids) + (self.xserver.rss_kib() if self.xserver else 0)
 
     def resize(self, width, height):
         self.page.set_viewport_size({"width": width, "height": height})
@@ -184,35 +301,53 @@ class Browser:
                 step()
             except Exception:
                 pass
+        survivors = []
+        if self.xserver:
+            try:
+                survivors = list(self.xserver.stop())
+            except Exception:
+                pass
         deadline = time.monotonic() + 5
         alive = pids
-        while alive and time.monotonic() < deadline:
-            alive = [p for p in pids if os.path.exists(f"/proc/{p}")]
-            if alive:
-                time.sleep(0.1)
-        return alive
+        while True:
+            # Also the browser's helpers that CDP does not list (zygote, crashpad), found by
+            # the browser's session; a helper that starts a session of its own is not found.
+            alive = [p for p in dict.fromkeys(pids + (session_pids(self.bpid) if self.bpid else []))
+                     if os.path.exists(f"/proc/{p}")]
+            if not alive or time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+        return list(dict.fromkeys(alive + survivors))
 
 
 RUNNING_HINT = 'See docs/RUNNING.md, "Chromium sandbox".'
 
 
-def preflight(log=None):
+def preflight(log=None, backend=None):
     """Startup check, before any session is accepted: Chromium starts with its sandbox and
     its renderers are sandboxed. Returns (ok, message); never changes the system and never
     retries without the sandbox."""
     from .netguard import Policy
     try:
-        b = Browser(Policy(), 320, 240, log)
+        b = Browser(Policy(), 320, 240, log, backend=backend)
+    except BackendError as e:
+        return False, f"the browser backend cannot run: {e}. {RUNNING_HINT}"
     except SandboxError as e:
         return False, (f"Chromium did not start with its sandbox: {e}. On Ubuntu 23.10 and later "
                        f"this usually means the AppArmor profile for Playwright's Chromium is "
                        f"missing or names another path. Do not run under ulimit -v. {RUNNING_HINT}")
     except Exception as e:
         return False, f"Chromium could not be started: {str(e).splitlines()[0]}. {RUNNING_HINT}"
+    warning = ""
     try:
         b.page.set_content("<p>startup check</p>")
         state = b.check_sandbox()
         ms = b.startup_ms
+        bpid = next((p for t, p in b.processes() if t == "browser"), None)
+        mine, theirs = apparmor_label("self"), apparmor_label(bpid) if bpid else None
+        if theirs and theirs == mine and theirs != "unconfined":
+            warning = ("; WARNING: sandbox works only because of the label inherited from the "
+                       "launching session; see docs/RUNNING.md")
     finally:
         alive = b.close()
     if state is None:
@@ -221,4 +356,4 @@ def preflight(log=None):
         return False, f"a Chromium renderer runs without its sandbox. {RUNNING_HINT}"
     if alive:
         return False, f"Chromium processes remained after closing: {alive}"
-    return True, f"Chromium sandbox verified (startup {ms} ms)"
+    return True, f"Chromium sandbox verified (backend {b.backend}, startup {ms} ms){warning}"

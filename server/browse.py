@@ -392,6 +392,9 @@ def main():
                     metavar="ADDRESS:PORT",
                     help="testing only: also allow this exact non-public address and port "
                          "(local test pages); never needed to browse websites")
+    ap.add_argument("--browser", choices=("shell", "headed"), default="shell",
+                    help="browser backend: shell (default) is the headless shell; headed: the full "
+                         "Chromium build in a private X server per session (Xvfb); opt-in, D-204")
     a = ap.parse_args()
     a.policy = Policy(a.allow_test_origin)
     from browsing.chromium import preflight
@@ -400,10 +403,21 @@ def main():
     if missing:
         sys.exit(f"splitweb browse: the Liberation fonts are not installed ({', '.join(missing)}). "
                  f"See docs/RUNNING.md, \"Browsing server\".")
-    ok, msg = preflight()
+    ok, msg = preflight(backend=a.browser)
     if not ok:
         sys.exit(f"splitweb browse: {msg}")
     print(f"splitweb browse: {msg}", flush=True)
+    print(f"splitweb browse: browser backend {a.browser}", flush=True)
+    from browsing.xserver import abandoned, orphans
+    for name, removed, why in abandoned():
+        if removed:
+            print(f"splitweb browse: removed an abandoned private X directory ({name}): {why}", flush=True)
+        else:
+            print(f"splitweb browse: private X directory {name} not removed (uncertain ownership "
+                  f"or in use): {why}", flush=True)
+    for pid, _ in orphans():        # reported, never ended by the server (D-204)
+        print(f"splitweb browse: WARNING: X server sandbox not owned by this server "
+              f"(an earlier run or another server): pid {pid}", flush=True)
     if a.allow_test_origin:
         print("splitweb browse: TEST ORIGINS ALLOWED: "
               + ", ".join(f"{h}:{p}" for h, p in a.allow_test_origin), flush=True)

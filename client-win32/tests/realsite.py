@@ -38,6 +38,7 @@ import containment                              # noqa: E402
 from d85run import meminfo_kib, psi_some10, proc_table, subtree, cg_int, cg_read, cg_events  # noqa: E402
 
 PORT = 8095
+BROWSER = "shell"                               # browse.py --browser (D-206)
 VIEWPORT = "1004x634"                           # a client maximized at 1024x768
 NET_IA = ROOT / "client-win32" / "build" / "turbo-mmx" / "net_ia"
 OUT = ROOT / "client-win32" / "build" / "realsite"
@@ -67,7 +68,8 @@ class Server:
         env = dict(os.environ)
         for k in ("DBUS_SESSION_BUS_ADDRESS", "D85_DIAG", "D85_DIAG_CTL"):
             env.pop(k, None)
-        self.p = subprocess.Popen([PY, str(ROOT / "server" / "browse.py"), "--plaintext", "--port", str(PORT)],
+        self.p = subprocess.Popen([PY, str(ROOT / "server" / "browse.py"), "--plaintext", "--port", str(PORT),
+                                   "--browser", BROWSER],
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                                   cwd=str(ROOT), env=env)
         ready = threading.Event()
@@ -417,17 +419,19 @@ def run(names):
 
 
 def main():
-    global OUT, PORT, NET_IA
+    global OUT, PORT, NET_IA, BROWSER
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("sites", nargs="*", default=list(SCEN), help="g1, google, ddg (default: all, in this order)")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--net-ia", type=Path, default=NET_IA)
+    ap.add_argument("--browser", choices=("shell", "headed"), default=BROWSER,
+                    help="the server's browser backend (default shell)")
     a = ap.parse_args()
     bad = [s for s in a.sites if s not in SCEN]
     if bad:
         ap.error(f"unknown site {bad[0]} (choose from {', '.join(SCEN)})")
-    OUT, PORT, NET_IA = a.out.resolve(), a.port, a.net_ia.resolve()
+    OUT, PORT, NET_IA, BROWSER = a.out.resolve(), a.port, a.net_ia.resolve(), a.browser
     if not NET_IA.exists():
         raise SystemExit(f"{NET_IA.name} not built: make -j1 netia")
     run(a.sites)

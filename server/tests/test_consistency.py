@@ -9,6 +9,8 @@ import subprocess
 import sys
 import unittest
 
+from tests import BROWSER_ARGS
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
@@ -21,7 +23,7 @@ class ConsistencyTest(unittest.TestCase):
         import pagesrv
         web = pagesrv.start()
         wp, sp = web.server_address[1], free_port()
-        srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "server", "browse.py"), "--plaintext",
+        srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "server", "browse.py"), "--plaintext", *BROWSER_ARGS,
                                 "--port", str(sp), "--allow-test-origin", f"127.0.0.1:{wp}"],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         H = f"http://127.0.0.1:{wp}"

@@ -14,6 +14,8 @@ import time
 import unittest
 import zlib
 
+from tests import BROWSER_ARGS
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -84,7 +86,7 @@ class EndToEnd(unittest.TestCase):
         import pagesrv
         cls.web = pagesrv.start()
         cls.wp, cls.sp = cls.web.server_address[1], free_port()
-        cls.srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "server", "browse.py"), "--plaintext",
+        cls.srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "server", "browse.py"), "--plaintext", *BROWSER_ARGS,
                                     "--port", str(cls.sp), "--allow-test-origin", f"127.0.0.1:{cls.wp}"]
                                    + cls.SERVER_ARGS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         cls.start = ""

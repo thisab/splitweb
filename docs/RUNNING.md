@@ -345,9 +345,8 @@ delete the old browser directory under `<cache>` once no other Playwright instal
 on the machine uses it.
 
 **Full Chromium build.** The profile covers the headless shell only. The full build
-(`chromium-NNNN/chrome-linux64/chrome`), needed for the configurations evaluated in D-204, is
-not covered and is not a supported configuration; on a system that restricts unprivileged user
-namespaces it would need a profile of its own.
+(`chromium-NNNN/chrome-linux64/chrome`), used by the opt-in headed backend (5.9), needs a
+profile of its own, written in the same way (5.9).
 
 **Security of a directory the user can write.** The profile allows user namespaces to
 whatever file is at that path. Under the user's home directory, any program running as
@@ -408,8 +407,8 @@ From the repository's root directory, as the normal user:
 
 It first checks its prerequisites (Liberation fonts installed, Chromium starting with its
 sandbox, renderers sandboxed; about half a second), prints `splitweb browse: Chromium
-sandbox verified (startup ... ms)`, then `splitweb browsing server, development plaintext
-channel (not encrypted), listening on 192.0.2.10:8091`. Without `--host` it listens on
+sandbox verified (backend shell, startup ... ms)`, then `splitweb browsing server,
+development plaintext channel (not encrypted), listening on 192.0.2.10:8091`. Without `--host` it listens on
 `127.0.0.1` only. Stop it with Ctrl+C; each session's Chromium is closed with it.
 
 The client's `SPLITWEB.INI` is that of section 3 with this server's address and port.
@@ -522,6 +521,93 @@ sessions in one server) it held 409 to 429 MiB after the second and third bursts
 harness. These are one host and one workload. Size with headroom above them: Chromium per
 session (5.5) times `--max-sessions`, plus at least 0.5 GiB for the server process. Whether the
 server's memory stays bounded over long runs has not been established yet (D8.7).
+
+### 5.9 Opt-in headed backend (experimental)
+
+`browse.py --browser headed` runs Playwright's full Chromium build with a window, on a private
+virtual X server per session, instead of the headless shell (D-204, D-206). The default,
+`--browser shell`, is unchanged and needs none of this section. The headed backend exists for
+sites that refuse the headless shell's identity (one news site in D-204); it changes no
+identification on its own (`navigator.webdriver` stays true) and is not a general
+compatibility fix.
+
+**Packages** (as root, once): `xvfb` (the virtual X server) and `bubblewrap` (`bwrap`, the
+sandbox it runs in). **Browser** (as the server's user, or as root with
+`PLAYWRIGHT_BROWSERS_PATH` for production, as in 5.2):
+
+```
+cd <repo>
+.venv/bin/python -m playwright install chromium
+.venv/bin/python -m playwright install --dry-run chromium
+```
+
+The second command prints, under "Chrome for Testing", the install location
+(`chromium-NNNN`); the executable is `chrome-linux64/chrome` inside it.
+
+**AppArmor** (only where `apparmor_restrict_unprivileged_userns` is `1`, see 5.2). Two programs
+need user namespaces:
+
+- `bwrap`: the distribution's bubblewrap package normally ships a profile for it (on Ubuntu,
+  `bwrap-userns-restrict`; `ls /etc/apparmor.d/ | grep bwrap`). Without one, `bwrap` cannot
+  create its namespaces, so the X server cannot start and the headed backend refuses to start
+  (from the code path; not tried on a host without that profile).
+- Chromium's full build: a profile like the one in 5.2, named `splitweb-chromium`, written to
+  `/etc/apparmor.d/splitweb-chromium` with the full build's executable path, then loaded with
+  `sudo apparmor_parser -r /etc/apparmor.d/splitweb-chromium`. The same warnings apply (exact
+  path, upgrades, a directory the user can write, production deployment). Without it, the
+  sandbox may still work when the server is started from a desktop terminal whose own program
+  has a profile allowing user namespaces, because Chromium then inherits that label; started
+  from SSH or a service manager it is expected to fail, and the server then refuses to start
+  (not tried here). The server warns at startup when Chromium runs under the same AppArmor
+  label as the server itself.
+
+**Verify** (as the server's user, no `sudo`):
+
+```
+.venv/bin/python server/check_sandbox.py --browser headed
+```
+
+It starts a private X server and Chromium as the server does, and expects the same renderer
+results as in 5.2 and `RESULT: sandbox enabled`.
+
+**What the server does for each session.**
+
+- It makes a private directory (mode 0700) under `$RUNTIME_DIRECTORY`, else
+  `$XDG_RUNTIME_DIR`, else the temporary directory, with a fresh authorization cookie.
+- It starts `Xvfb` inside `bwrap` with its own user, PID, network, IPC and UTS namespaces, a
+  read-only `/usr`, a private `/tmp`, and only the private directory writable. `Xvfb` listens
+  on no TCP port and no abstract socket, and MIT-SHM and XTEST are off. A check inside the
+  sandbox refuses to start `Xvfb` unless its socket directory is the private one. The
+  desktop's X server, its sockets and lock files are never touched.
+- Chromium runs outside that sandbox with its own sandbox, and reaches the X server by the
+  socket's full path (`DISPLAY=<directory>/x11/X1`) with `XAUTHORITY` naming the private cookie.
+  Its environment is an allowlist: `HOME`, `PATH`, `LANG=C.UTF-8`, `TZ=UTC`, the font and XDG
+  directory variables, the two D-Bus addresses, which name a socket that cannot exist (the
+  session bus as in 5.8; the system bus as well, so Chromium takes no logind inhibitor lock),
+  and `PULSE_SERVER`, which does the same for the desktop's sound server. It runs with
+  `--hide-scrollbars`, `--mute-audio`, `--disable-gpu` (no host render device; WebGL and
+  compositing stay on the software renderer) and `--ozone-platform=x11` (never Wayland).
+  `bwrap` and `Xvfb` are taken from the server's `PATH`: it should hold only system
+  directories.
+- When the session ends, Chromium closes, the X server ends with its last client, and the
+  directory is removed. On SIGTERM (or Ctrl+C) the server stops accepting connections and
+  waits up to 40 s for its sessions to close in the same way; a session still blocked after that
+  leaves its directory behind, and a second signal during the wait ends the process at once.
+  This was tested with SIGTERM sent to the server's own process; a service manager that signals
+  every process of the service at once was not tested. After an unexpected end (SIGKILL, the
+  OOM killer), the sandbox ends with the server, and Chromium ends when the Playwright driver
+  loses its connection. At the next start the server reports leftover X server sandboxes and
+  private directories, and removes a directory only when its owner record proves it was left
+  by a server that no longer runs and it holds exactly what the server creates; anything else
+  is reported and left alone. The check assumes that every server sharing the directory runs in
+  the same PID namespace (a server in a container would look gone: give it its own
+  `RUNTIME_DIRECTORY`).
+
+**Cost and limits.** Each session needs about 160 MiB more than with the headless shell (the
+X server about 70 MiB of it, D-204); the X screen is the viewport, at least 1280×1024 and at
+most 2048×1536. Verified on one host with one Chromium build (Chromium 159). Another process of the
+same user that can read the private directory can connect to the X server: the directory's
+mode and the cookie are the gates, not a boundary against code running as that user.
 
 ## 6. Manual acceptance of the 8-bit palette (checkpoint 2.5e)
 
