@@ -955,6 +955,10 @@ END_DOCUMENT
   the session. Every `target_node` the two documents share names the same element. The server
   sets it for the refreshes of §10.12 step 6 and §10.13, and for a relayout of the same page
   load after `RESIZE`. A document of a new page load never has it; neither does a reload.
+- A navigation inside a frame (§9.5.1) does not start a new page load: the main document is
+  the same, and the next document is a refresh with SAME_PAGE. It adds no entry to the
+  session history, so `BACK` and `FORWARD` move between main documents, each of them a new
+  page load.
 - Violations: SAME_PAGE without INTERACTION; SAME_PAGE on the first document of the session.
 
 ### 9.2 Common object header and types
@@ -1204,6 +1208,25 @@ An experimental kind (0x80–0xFF) has any action, any flags and an ascii `text`
 - TEXT_ENTRY: a click opens the client's text entry (§10.14). It is never sent as `CLICK`.
 - When an element is drawn as an image, its regions and its descendants' regions are still
   sent, above the image in paint order.
+
+#### 9.5.1 Regions inside frames (optional, server side)
+
+A server MAY send regions for elements of the documents of frames (`<iframe>`, `<frame>`) whose
+content it draws as an image. Nothing changes on the wire or for clients: these are ordinary
+LINK, BUTTON and CHECKBOX regions. A server that sends them MUST follow these rules (D-214):
+- **No text entry.** No TEXT_INPUT region inside a frame.
+- **Identity.** A `target_node` names one element of one frame document: the frame elements
+  that contain it, each frame's document (its load), and the element. A new load of a frame
+  gives its elements new values.
+- **Only frames the user sees as they are.** None for a frame whose image is a placeholder,
+  and none when the frame element, or any of its ancestors at any level, is made partly
+  transparent or visually altered (opacity below 1, filters, masks, clip paths, blend modes)
+  or is transformed other than by a translation, zoomed, or given a perspective.
+- **Coherence.** The regions of a frame match the image sent for it: when the frame's visible
+  state (§10.12 step 4, item 4.4, sub-item 4) changed between the reading of its regions and
+  the taking of its pixels, the frame gets no regions.
+- **Paint order.** A frame's regions take the paint order of the frame element: what the main
+  document paints above the frame covers them, as it covers the image.
 
 ### 9.6 Layers
 
@@ -2108,6 +2131,26 @@ at the point is STALE (D-200).
       that receives pointer events) MUST be the target element or a descendant of it, in the
       composed tree. A target that has merely the point inside its box, but is covered by
       another element, fails.
+   4. **Frames** (only for a target inside a frame, §9.5.1). Items 1 to 3 apply to the frame
+      chain, level by level, as follows. Every state check comes first, at every level, then the
+      hit tests, innermost first and the main document last, then the dispatch, with nothing in
+      between.
+      1. Every frame element of the chain still exists, is connected and rendered, still shows
+         the same frame, and still meets the conditions of §9.5.1. Its content box is within
+         1 px of the one the document was built with.
+      2. Every frame's document is still the load the document was built with. A frame that
+         navigated by itself is STALE.
+      3. The server never scrolls a frame.
+      4. **Visible state.** Every frame's visible state is the one captured for the document:
+         what it shows inside its viewport (the elements, their boxes and their own text, the
+         images and their sources, the scroll offsets, the element count). Otherwise the
+         answer is STALE: the frame changed although its element did not move.
+      5. **Hit tests.** At the viewport point, mapped into each frame through the content boxes
+         of its frame elements: in the innermost frame, the target or a descendant of it, as
+         item 3; in every other document, exactly the next frame element of the chain, with the
+         point inside its content box. Any other frame element at the point fails.
+      6. If the client refused the frame's image or reported it DECODE_FAILED, the user has not
+         seen the frame: the answer is REFUSED.
 5. *`INPUT_TEXT` only:* with a line break, the element MUST be multi-line; with SUBMIT, the
    text MUST contain no line break (a single-line element, or a multi-line one such as a
    search box written as a `textarea`; D-200). Otherwise the answer is REFUSED.
