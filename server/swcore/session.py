@@ -22,6 +22,7 @@ each pixel image not sent), SCROLL_TO, END_DOCUMENT, then the frees its end allo
 """
 import re
 import select
+import signal
 import socket
 import socketserver
 import struct
@@ -315,6 +316,8 @@ class Session:
         self.send(P.server_preamble(0, P.VERSION[0], P.VERSION[1]))
         first = True
         while True:
+            if STOPPING.is_set():
+                raise Closed("the server is stopping")
             f = self.next_frame()
             if f is None:
                 self.tick()
@@ -1081,6 +1084,10 @@ def refuse_close(sock, limit=1 << 20, seconds=2.0):
         pass
 
 
+STOPPING = threading.Event()     # set by serve() when the server shuts down: sessions end and close
+SHUTDOWN_WAIT_S = 40.0           # bound on waiting for the sessions to close their resources
+
+
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         srv = self.server
@@ -1161,7 +1168,26 @@ def serve(a, session_class, banner):
     srv.session_class = session_class
     print(f"{banner}, development plaintext channel (not encrypted), listening on {a.host}:{a.port}",
           flush=True)
+    previous = None
+    if threading.current_thread() is threading.main_thread():
+        def on_term(signum, frame):         # SIGTERM ends the server as Ctrl+C does
+            raise KeyboardInterrupt
+        previous = signal.signal(signal.SIGTERM, on_term)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        STOPPING.set()
+        srv.server_close()
+        end = time.monotonic() + SHUTDOWN_WAIT_S
+        while time.monotonic() < end:       # each session thread runs its own close()
+            with srv.lock:
+                if srv.live <= 0:
+                    break
+            time.sleep(0.05)
+        else:
+            print("warning: sessions still open at shutdown", file=sys.stderr, flush=True)
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+        STOPPING.clear()
