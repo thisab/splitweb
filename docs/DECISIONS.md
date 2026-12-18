@@ -8246,3 +8246,13 @@ server's cgroup with a session bus present, and the same check with the earlier 
 all of them outside. It is containment of benign behaviour, not a security boundary: a compromised
 process of the same user can still reach the bus by its socket, and the system bus is unchanged.
 
+**Follow-up (2026-12-18): no directory.** The address now names `/dev/null/splitweb-no-bus`
+instead of a socket in a private directory. The earlier directory was removed only by an orderly
+close; a server ended by a signal (SIGTERM from a test or a service manager, SIGKILL, the OOM
+killer) left it behind, empty, in the temporary directory (ten were found after two runs of the
+server test suite). A path whose parent is a character device cannot exist and cannot be
+created by anyone, so connecting fails as before (ENOTDIR instead of ENOENT) and nothing remains
+to create or remove. Alternatives: removing the directory on SIGTERM (does not cover SIGKILL or
+the OOM killer); removing stale directories at startup (needs ownership and liveness checks for
+a directory that serves no purpose). The containment check is unchanged and passes.
+

@@ -5,22 +5,31 @@ the case in which Chromium used to leave. Needs the Chromium sandbox (server/che
 import os
 import unittest
 
-from browsing.chromium import Browser, browser_env
+from browsing.chromium import NO_BUS, Browser, browser_env
 from browsing.netguard import Policy
 
 
 class Environment(unittest.TestCase):
     def test_only_the_bus_address_changes(self):
         base = {"HOME": "/h", "LANG": "de_DE.UTF-8", "TZ": "X", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/bus"}
-        env = browser_env("/private/dir", base)
-        self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/private/dir/no-bus")
+        env = browser_env(base)
+        self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], NO_BUS)
         self.assertEqual({k: v for k, v in env.items() if k != "DBUS_SESSION_BUS_ADDRESS"},
                          {k: v for k, v in base.items() if k != "DBUS_SESSION_BUS_ADDRESS"})
 
     def test_set_also_when_absent(self):
         # unset, libdbus would start a bus of its own when a display is set
-        env = browser_env("/d", {"HOME": "/h"})
-        self.assertEqual(env, {"HOME": "/h", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/d/no-bus"})
+        env = browser_env({"HOME": "/h"})
+        self.assertEqual(env, {"HOME": "/h", "DBUS_SESSION_BUS_ADDRESS": NO_BUS})
+
+    def test_the_address_cannot_exist(self):
+        # nothing to create or clean up: the path's parent is a character device, not a directory
+        path = NO_BUS.split("=", 1)[1]
+        self.assertTrue(NO_BUS.startswith("unix:path=/"))
+        import stat
+        self.assertTrue(stat.S_ISCHR(os.stat(os.path.dirname(path)).st_mode))
+        with self.assertRaises(NotADirectoryError):
+            os.stat(path)
 
 
 class Containment(unittest.TestCase):
@@ -33,13 +42,10 @@ class Containment(unittest.TestCase):
             self.assertTrue(procs)
             outside = [(t, p) for t, p in procs if open(f"/proc/{p}/cgroup").read().strip() != own]
             self.assertEqual(outside, [], "Chromium processes outside the server's cgroup")
-            self.assertTrue(os.path.isdir(b.busdir))
-            self.assertEqual(os.listdir(b.busdir), [], "the bus directory must stay empty")
             self.assertTrue(b.check_sandbox())
         finally:
             alive = b.close()
         self.assertEqual(alive, [])
-        self.assertFalse(os.path.exists(b.busdir))
 
 
 if __name__ == "__main__":

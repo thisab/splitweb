@@ -6,8 +6,6 @@ BrowserContexts of a shared browser instead without changing the session (D-091)
 Playwright's sync API is used from the session's own thread.
 """
 import os
-import shutil
-import tempfile
 import time
 
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
@@ -19,14 +17,19 @@ class SandboxError(Exception):
     pass
 
 
-def browser_env(busdir, base=None):
+# A socket path that cannot exist and that nobody can create: /dev/null is not a directory, so
+# connecting fails (ENOTDIR). No directory has to be made for it or removed afterwards (D-205).
+NO_BUS = "unix:path=/dev/null/splitweb-no-bus"
+
+
+def browser_env(base=None):
     """Chromium's environment: the server's own, except the D-Bus session bus address, which
-    names a socket in an empty private directory (D-205). Chromium then cannot reach the
-    desktop's session bus (from which it would ask the user's systemd for a unit of its own
-    and leave the server's memory limit, RUNNING.md 5.8), and libdbus does not start a bus of
-    its own (it does that only when the address is unset)."""
+    names a socket that cannot exist (NO_BUS, D-205). Chromium then cannot reach the desktop's
+    session bus (from which it would ask the user's systemd for a unit of its own and leave the
+    server's memory limit, RUNNING.md 5.8), and libdbus does not start a bus of its own (it does
+    that only when the address is unset)."""
     env = dict(os.environ if base is None else base)
-    env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={os.path.join(busdir, 'no-bus')}"
+    env["DBUS_SESSION_BUS_ADDRESS"] = NO_BUS
     return env
 
 
@@ -60,7 +63,6 @@ class Browser:
         self.log = log or (lambda s: None)
         t0 = time.monotonic()
         self.guard = Guard(policy, self.log).start()
-        self.busdir = tempfile.mkdtemp(prefix="splitweb-bus-")     # stays empty (D-205)
         self.pw = self.browser = self.context = self.page = None
         self.popups = []            # pages the tab opened (window.open, target=_blank)
         self.nav_requests = 0       # navigation requests of the tab's main frame so far ...
@@ -71,7 +73,7 @@ class Browser:
                 # The sandbox is always on; there is no option to turn it off (D-091).
                 self.browser = self.pw.chromium.launch(chromium_sandbox=True, headless=not headed,
                                                        args=self.guard.chromium_args(),
-                                                       env=browser_env(self.busdir))
+                                                       env=browser_env())
             except PlaywrightError as e:
                 raise SandboxError(str(e).splitlines()[0])
             # The colour scheme is stated for this context only (D-111): pages see
@@ -177,8 +179,7 @@ class Browser:
         for step in (lambda: self.context and self.context.close(),
                      lambda: self.browser and self.browser.close(),
                      lambda: self.pw and self.pw.stop(),
-                     lambda: self.guard.stop(),
-                     lambda: shutil.rmtree(self.busdir, ignore_errors=True)):
+                     lambda: self.guard.stop()):
             try:
                 step()
             except Exception:

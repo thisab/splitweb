@@ -494,12 +494,13 @@ started from a desktop session, with a user D-Bus session bus reachable through
 was observed with Playwright's `chrome-headless-shell` build 1255.
 
 Since D-205 the server starts Chromium with its own environment except that address, which names
-a socket in an empty private directory: Chromium cannot reach the session bus, and libdbus does
-not start a bus of its own. On the test host, with a desktop session bus present, every
-Chromium process then stays in the server's cgroup (`server/tests/test_containment.py`; with the
-earlier environment the same check finds all of them in an `app-org.chromium` unit). This is
-containment, not a security boundary: a compromised process of the same user can still reach
-the bus by its socket. It is verified on one host and one Chromium build.
+a socket that cannot exist (`/dev/null/splitweb-no-bus`; nothing is created for it): Chromium
+cannot reach the session bus, and libdbus does not start a bus of its own. On the test host,
+with a desktop session bus present, every Chromium process then stays in the server's cgroup
+(`server/tests/test_containment.py`; with the earlier environment the same check finds all of
+them in an `app-org.chromium` unit). This is containment, not a security boundary: a compromised
+process of the same user can still reach the bus by its socket. It is verified on one host and
+one Chromium build.
 
 To see where Chromium runs while a session is open:
 
