@@ -278,6 +278,10 @@ across OOPIFs, as an additional occlusion gate.
 
 ## 13. Proposal for review: ARIA widget roles as region kinds (all documents)
 
+**Status: approved for the selection roles only and implemented (D-215).** The roles `checkbox`, `switch`,
+`radio`, `menuitemcheckbox` and `menuitemradio`, the clipping correction and the diagnostic. The BUTTON roles of
+point 1 are deferred.
+
 **Finding (2026-12-18).** On the operator's verification page, the checkbox frame was shown and read, with no
 frame-level exclusion. It yielded 0 regions, and no click reached the server. The live frame's DOM could not
 be inspected without contacting the site again. Local fixtures show two general causes. Either may apply.

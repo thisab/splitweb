@@ -7811,6 +7811,8 @@ narrow: one flag bit, no new message, and session rules that the host tests chec
 
 ## D-195 · 2026-12-16 · D9 server interaction: element identity, checks in the isolated world, refresh comparison
 
+*Item 2 amended by D-215: ARIA selection roles become CHECKBOX regions.*
+
 **Decision.** The browsing server implements protocol 0.5 interaction (PROTOCOL.md §9.5, §10.10 to §10.13) as follows:
 1. **Element identity.** A region's `target_node` is allocated per element, named by its `backendNodeId`, for one
    page load, named by the main frame's id and its `loaderId` (`Page.getFrameTree`). `history.pushState` and
@@ -8679,3 +8681,85 @@ inside frames without a new build. Everything stays within the frame bitmaps and
 **Evidence (host).** `server/tests/test_frames_click.py`: 13 tests on the worker, on both backends (under the
 headed backend, `#cross` and the frame inside `#nest` are out-of-process frames), plus one end-to-end run with
 the scripted 0.5 client (0 problems).
+
+## D-215 · 2026-12-18 · ARIA selection roles as CHECKBOX regions; frame-scan clipping; the frame diagnostic; a sandbox deviation
+
+**Context.** On the Pentium MMX 233 the operator saw a verification checkbox inside a frame (D-212) that could
+not be clicked. The server's log showed the frame read with no frame-level exclusion, 0 regions inside it, and
+no click received, so nothing was refused. The live frame's DOM was not inspected: that would have meant
+contacting the site again. Local fixtures showed two general causes, either of which may apply:
+- an element with an ARIA selection role (`role="checkbox"` and the like) and no pointer cursor gets no region,
+  in frames and in the main document, since D-195 knows only `role="button"` and the pointer cursor;
+- the frame scan of D-214 took an inline or `display: contents` box whose computed overflow is not visible as a
+  zero-size clip, which dropped the links inside it.
+
+The operator approved the clipping correction and ARIA support for the selection roles (checkbox, switch,
+radio, menuitemcheckbox, menuitemradio), with the existing visibility, hit-test and stale-target safeguards,
+a bounded diagnostic, and no site-specific rule. Other ARIA roles are deferred.
+
+**Decision.**
+1. **One role table** (`server/browsing/roles.py`). The converter reads it from the snapshot's attributes. The
+   frame scan and the click checks (`frames.LIB`, `interact.INTERACT_JS`) get the same table as script, so a
+   region's kind and the kind checked at the click follow one rule. An element's role is the first token of
+   its `role` attribute that names a WAI-ARIA role (1.2, with the roles of the 1.3 drafts and the `doc-` and
+   `graphics-` module prefixes). Later tokens are fallbacks. Tokens and ARIA state values are compared in ASCII
+   lower case, with ASCII white space ignored. Only an element without a kind of its own uses its role: links,
+   form controls, buttons, summaries and frame elements keep theirs.
+2. **Kinds.** This amends D-195 item 2 and `docs/d/D9-INTERACTION.md` §3.2:
+   - `checkbox`, `switch`, `menuitemcheckbox`: CHECKBOX;
+   - `radio`, `menuitemradio`: CHECKBOX with RADIO;
+   - CHECKED is set when `aria-checked` is `true`. `false`, `mixed` or no value are sent unchecked: 0.5 has two
+     states, and the image shows the third;
+   - `button`: BUTTON, as before. Under the first-role rule, `role="presentation button"` is now no button.
+   No other role gains a kind. The wire, the vectors and the client are unchanged.
+3. **Exclusions and validation**, as for the other kinds:
+   - none for `aria-disabled="true"`, inert, `pointer-events: none`, inside a link or a native control, not
+     rendered, clipped or covered. One region per element; a pointer-cursor child of a widget gets none;
+   - at the click, an element of a selection role that has `aria-disabled="true"` is REFUSED (main document and
+     frames), as a `:disabled` control is;
+   - a role changed since the document makes it another kind: STALE;
+   - inside a frame, a changed `aria-checked` changes the frame's digest: STALE. In the main document the state
+     is not compared, as for native checkboxes; the refresh after the click shows it.
+4. **Frame-scan clipping** (D-214). Overflow clips only block, flex and grid containers, table cells and
+   captions. Inline boxes, `display: contents`, ruby boxes and other table parts are skipped as clips.
+5. **Diagnostic** (log only). After each frame scan, one line per frame document read, for at most 8
+   documents per capture. Each line gives:
+   - the depth, the viewport size and the count of elements with regions;
+   - the elements that look like controls but were left out, counted by reason. Elements that look like
+     controls have a `role`, a `tabindex` or a pointer cursor, or are a link or a form control;
+   - the first 8 of them, those with a role or a `tabindex` first, described by tag, first role token,
+     cursor, `aria-checked` value, `aria-disabled`, `tabindex`, box in frame pixels and reason.
+
+   Every string is a bounded token, checked in the script and again in Python. No text, value or URL is logged.
+6. **Deviation (recorded).** During the diagnosis on 2026-12-18, one local probe launched Chromium through
+   Playwright's default launcher, which disables Chromium's sandbox. That is contrary to the project's rule
+   that Chromium always runs sandboxed. The probe loaded only local static fixture pages and contacted no
+   other host. It is not part of the repository. Every later probe and every test used the project's launcher
+   (`server/browsing/chromium.py`), sandboxed. All subsequent tests must use the project's sandboxed launcher.
+
+**Alternatives.**
+- Further widget roles (`tab`, `menuitem`, `option`, `treeitem`, `link` without `href`) as BUTTON: proposed,
+  deferred by the operator.
+- A MIXED flag for CHECKBOX: needs a protocol change (0.5 defines bits 0 and 1 only); not needed to act on the
+  element.
+- Any token of the role attribute, as `role=button` was matched before: rejected, because ARIA gives the first
+  recognised role and treats later ones as fallbacks.
+- Treating `aria-disabled` as REFUSED for `role=button` as well: left as it was, outside the approved scope.
+  Such an element still gets no region.
+
+**Limits.**
+- The cause on the operator's verification page is not confirmed. The diagnostic line will show it at the
+  operator's next visit to such a page.
+- The main document's converter still loses a positioned link inside an inline `overflow: hidden` box (the
+  older form of point 4). It is to be corrected separately.
+
+**Evidence (host).** `server/tests/test_frames_click.py`, fixtures `server/tests/pages/aria*.html`:
+- regions (kind and flags) for checked, unchecked, mixed and disabled states, switch, radio and menu roles, the
+  first-role rule and native precedence, in the main document and in a frame of another site;
+- clicks that reach the page's handler;
+- REFUSED after `aria-disabled`, STALE after a role change, and, inside a frame, STALE after `aria-checked`
+  changed;
+- the diagnostic line and the role helpers.
+
+20 tests in the file. The frame tests pass on the shell and headed backends (27 tests with `test_frames`), and
+the full suite on the shell backend (417 tests, 6 skipped).

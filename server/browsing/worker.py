@@ -371,9 +371,11 @@ class Worker(threading.Thread):
                                   scroll=acquire is True)
                 if self.interaction and getattr(self.a, "frames", "off") == "show":
                     # D-214: the frames' documents, right after the snapshot (regions inside frames)
-                    from .frames import scan
+                    from .frames import report, scan
                     try:
                         cap["frame_scan"] = scan(b.page, b.cdp, self.frame_sessions)
+                        for line in report(cap["frame_scan"]):
+                            self.log(line)
                     except Exception as e:
                         self.log(f"frames: not read ({type(e).__name__}); no regions inside frames")
             if acquire:

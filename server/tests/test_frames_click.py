@@ -9,7 +9,12 @@ a frame of another site (127.0.0.1 and localhost: its own process where Chromium
 as under the headed backend), a same-origin frame holding a frame of another site, an altered
 frame, a scaled frame and a frame whose text changes all the time. One Worker for the class, as
 tests/test_recover.py; the page is changed, and what the page received is read, on the worker's
-thread (Playwright's objects belong to it), through a wrapper of Interaction.run_frame.
+thread (Playwright's objects belong to it), through a wrapper of Interaction.run.
+
+ARIA selection roles (D-215; pages/aria*.html): checkbox, switch, radio, menuitemcheckbox and
+menuitemradio elements in the main document and in a frame of another site, checked, unchecked,
+mixed and disabled; the role table's first-role rule; clicks, and REFUSED or STALE when the
+element was disabled, given another role, or (inside a frame) checked meanwhile; the diagnostic.
 
 Run from server/: ../.venv/bin/python -m unittest tests.test_frames_click
 (SPLITWEB_TEST_BROWSER=headed for the headed backend.)"""
@@ -30,6 +35,15 @@ from tests import BROWSER  # noqa: E402
 SAME, CROSS, NEST = (25, 25), (20, 200), (20, 410)
 B, LINK, C, PTR, D, T, PW = (60, 25), (145, 23), (20, 60), (240, 25), (160, 62), (60, 95), (160, 95)
 L2, L3 = (222, 68), (225, 93)       # links inside an inline box and a display: contents box with overflow: hidden
+ARIA = (20, 20)                     # the content-box origin of aria.html's frame
+
+
+def aria_at(origin, el):
+    """The centre of element el of aria-inner.html (20x20 boxes) from origin."""
+    col, row = {"c1": (10, 10), "c2": (40, 10), "c3": (70, 10), "c4": (100, 10), "sw": (130, 10), "mc": (160, 10),
+                "r1": (10, 40), "r2": (40, 40), "mr": (70, 40), "pc": (100, 40), "fc": (130, 40), "ac": (160, 40),
+                "bs": (190, 40), "tb": (10, 70), "cp": (40, 70)}[el]
+    return origin[0] + col + 10, origin[1] + row + 10
 
 
 def at(origin, p):
@@ -82,8 +96,9 @@ class FrameClicks(unittest.TestCase):
         self.assertIsNone(res[0].error, res[0].error)
         return res[0]
 
-    def region_at(self, page, p):
-        """(target_node, its targets entry) of the topmost region at page point p, or None."""
+    @staticmethod
+    def region_object(page, p):
+        """The topmost INTERACTIVE_REGION object at page point p, or None."""
         from swcore.session import P
         hit = None
         for o in page.objects:
@@ -91,6 +106,11 @@ class FrameClicks(unittest.TestCase):
                 x, y, w, h = (v / 64 for v in o["bounds"])
                 if x <= p[0] < x + w and y <= p[1] < y + h:
                     hit = o
+        return hit
+
+    def region_at(self, page, p):
+        """(target_node, its targets entry, kind) of the topmost region at page point p, or None."""
+        hit = self.region_object(page, p)
         return (hit["target_node"], page.targets[hit["target_node"]], hit["kind"]) if hit else None
 
     def click(self, doc, p, before=None, after=None):
@@ -108,9 +128,9 @@ class FrameClicks(unittest.TestCase):
         if len(info) > 2:
             job["frame"] = info[2]
         seen = {}
-        real = Interaction.run_frame
+        real = Interaction.run
 
-        def run_frame(ia):
+        def run(ia):
             if before:
                 before(ia.b.page)
             try:
@@ -118,14 +138,14 @@ class FrameClicks(unittest.TestCase):
             finally:
                 if after:
                     seen["v"] = after(ia.b.page)
-        Interaction.run_frame = run_frame
+        Interaction.run = run
         try:
             self.w.submit(job)
             res = self.results()
         finally:
-            Interaction.run_frame = real
+            Interaction.run = real
         self.assertEqual(len(res), 1)
-        self.assertIs(interact.Interaction.run_frame, real)
+        self.assertIs(interact.Interaction.run, real)
         return OUTCOME_NAMES[res[0].interaction["outcome"]], seen.get("v")
 
     @staticmethod
@@ -238,6 +258,89 @@ class FrameClicks(unittest.TestCase):
         self.stale(CROSS, ["cross"],
                    lambda page: self.frame(page, ["cross"]).evaluate("document.getElementById('b').disabled = true"),
                    expect="REFUSED")
+
+    # -------------------------------------------------------------------------- ARIA roles (D-215)
+    def aria_cases(self):
+        """(page, origin, frame path) for the main document and the frame of another site."""
+        return (("aria-inner.html", (0, 0), []), ("aria.html", ARIA, ["cross"]))
+
+    def test_aria_regions(self):
+        from browsing.convert import BUTTON, CHECKBOX, LINK as KLINK
+        CHK, RAD = 1, 2
+        want = {"c1": (CHECKBOX, 0), "c2": (CHECKBOX, CHK), "c3": (CHECKBOX, 0), "sw": (CHECKBOX, CHK),
+                "mc": (CHECKBOX, CHK), "r1": (CHECKBOX, RAD | CHK), "r2": (CHECKBOX, RAD), "mr": (CHECKBOX, RAD),
+                "fc": (CHECKBOX, 0), "ac": (KLINK, 0), "bs": (BUTTON, 0), "cp": (CHECKBOX, 0)}
+        for page_name, origin, path in self.aria_cases():
+            doc = self.load(page_name)
+            for el, (kind, flags) in want.items():
+                o = self.region_object(doc.page, aria_at(origin, el))
+                self.assertIsNotNone(o, (page_name, el))
+                self.assertEqual((o["kind"], o["flags"]), (kind, flags), (page_name, el))
+                self.assertEqual(len(doc.page.targets[o["target_node"]]) > 2, bool(path), (page_name, el))
+            # disabled (aria-disabled), the first role is presentation, a role not in the table: none
+            for el in ("c4", "pc", "tb"):
+                self.assertIsNone(self.region_object(doc.page, aria_at(origin, el)), (page_name, el))
+            # one region for the checkbox and its pointer-cursor child
+            tn = self.region_object(doc.page, aria_at(origin, "cp"))["target_node"]
+            p = aria_at(origin, "cp")
+            self.assertEqual(self.region_object(doc.page, (p[0] - 7, p[1] - 7))["target_node"], tn)
+        # the diagnostic of the frame (log only): elements that look like controls, left out, by reason
+        line = next(ln for ln in reversed(self.log) if ln.startswith("frames: document 1 "))
+        self.assertIn("(depth 1, 300x150)", line)
+        self.assertIn("'aria-disabled': 1", line)
+        self.assertIn("'no kind': 2", line)           # pc (presentation), tb (tab)
+        self.assertIn("'not outermost': 1", line)     # cp's child
+        self.assertIn("div role=checkbox cursor=auto aria-checked=false aria-disabled tabindex=0 20x20@100,10: "
+                      "aria-disabled", line)
+        self.assertIn("div role=tab cursor=auto tabindex=0 20x20@10,70: no kind", line)
+        self.assertNotIn("#x", line)
+
+    def test_aria_clicks(self):
+        for page_name, origin, path in self.aria_cases():
+            for el, after in (("c1", "true"), ("sw", "false"), ("r2", "true"), ("mr", "true"), ("c3", "true")):
+                doc = self.load(page_name)
+                out, seen = self.click(doc, aria_at(origin, el), after=lambda page: self.frame(page, path).evaluate(
+                    "[window.hits, document.getElementById('%s').getAttribute('aria-checked')]" % el))
+                self.assertIn(out, ("REFRESHED", "NO_CHANGE"), (page_name, el))
+                self.assertEqual(seen[0], [el], (page_name, el))
+                self.assertEqual(seen[1], after, (page_name, el))     # the page's own handler ran
+
+    def aria_changed(self, el, change, expect):
+        for page_name, origin, path in self.aria_cases():
+            doc = self.load(page_name)
+            out, hits = self.click(doc, aria_at(origin, el),
+                                   before=lambda page: self.frame(page, path).evaluate(change),
+                                   after=lambda page: self.frame(page, path).evaluate("window.hits"))
+            self.assertEqual(out, expect[bool(path)], (page_name, el))
+            self.assertEqual(hits, [], (page_name, el))
+
+    def test_aria_disabled_since(self):
+        self.aria_changed("c1", "set('c1', 'aria-disabled', 'true')", {False: "REFUSED", True: "REFUSED"})
+
+    def test_aria_role_changed(self):
+        self.aria_changed("c1", "set('c1', 'role', 'tab')", {False: "STALE", True: "STALE"})
+
+    def test_aria_checked_since_inside_a_frame(self):
+        # inside a frame, the frame's visible state changed (10.12 step 4 item 4.4.4); in the main
+        # document, as for a native checkbox, the state is not compared
+        doc = self.load("aria.html")
+        out, hits = self.click(doc, aria_at(ARIA, "c1"),
+                               before=lambda page: self.frame(page, ["cross"]).evaluate("set('c1', 'aria-checked', 'true')"),
+                               after=lambda page: self.frame(page, ["cross"]).evaluate("window.hits"))
+        self.assertEqual(out, "STALE")
+        self.assertEqual(hits, [])
+
+    def test_roles(self):
+        from browsing.roles import role_kind, role_of
+        self.assertEqual(role_of("presentation checkbox"), "presentation")
+        self.assertEqual(role_of("foo  Checkbox"), "checkbox")
+        self.assertEqual(role_of("doc-noteref switch"), "doc-noteref")
+        self.assertIsNone(role_of("doc- x"))
+        self.assertIsNone(role_of(None))
+        self.assertEqual(role_kind("radio", " true\t"), (4, 3))
+        self.assertEqual(role_kind("checkbox", "mixed"), (4, 0))
+        self.assertEqual(role_kind("button", "true"), (2, 0))
+        self.assertIsNone(role_kind("tab", "true"))
 
     # -------------------------------------------------------------------------- the session's side
     def test_image_delivered(self):

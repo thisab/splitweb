@@ -57,7 +57,8 @@ INTERACT_JS = r"""function (el, a) {""" + FRAME_LIB + r"""
     if (h && n === 'textarea') return 3;
     if (h && n === 'a' && e.hasAttribute('href')) return 1;
     if (h && (n === 'button' || n === 'summary')) return 2;
-    if ((e.getAttribute('role') || '').toLowerCase().split(/\s+/).includes('button')) return 2;
+    const rk = roleKind(e);                       // D-195, D-215 (browsing/roles.py)
+    if (rk) return rk[0];
     return cs.cursor === 'pointer' ? 2 : 0;
   }
   function crc(s) {
@@ -97,6 +98,8 @@ INTERACT_JS = r"""function (el, a) {""" + FRAME_LIB + r"""
   }
   if (a.op !== 'owner' && kindOf(el, cs) !== a.kind) return no('stale', 'the element is of another kind');
   if (a.op !== 'owner' && el.matches(':disabled')) return no('refused', 'the element is disabled');
+  if (a.op === 'click' && a.kind === 4 && byRole(el) && ariaTrue(el, 'aria-disabled'))
+    return no('refused', 'the element is disabled (aria-disabled)');
   if (a.op !== 'click' && a.op !== 'owner') {
     if (el.readOnly) return no('refused', 'the field is read-only');
     if (el.type === 'password') return no('refused', 'the field is a password field');

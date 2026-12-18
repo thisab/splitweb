@@ -1300,7 +1300,13 @@ Status:
 - Phase 2 (D-214): clicks on links, buttons and checkboxes inside the frames shown, validated at every level of
   the frame chain, with a visible-state digest per frame. Protocol 0.5 is unchanged on the wire (optional
   §9.5.1); the 0.5-A client needs no change.
-- Deferred: text entry inside frames, `<object>`/`<embed>`, and a protocol 0.6 notice naming the frame's host.
+- D-215: elements with ARIA selection roles (checkbox, switch, radio, menuitemcheckbox, menuitemradio) become
+  CHECKBOX regions, in frames and in the main document; frame-scan clipping corrected; a per-frame diagnostic in
+  the log. The checkbox on the operator's verification page had no region; the cause is to be confirmed from
+  the diagnostic at the next visit.
+- Deferred: text entry inside frames, `<object>`/`<embed>`, a protocol 0.6 notice naming the frame's host,
+  further ARIA widget roles, and the main document's loss of positioned links inside inline `overflow: hidden`
+  boxes.
 - The operator reported on the Pentium MMX 233 that phase 1 shows a verification page's checkbox. Whether such
   a widget accepts the user's own click is for the operator's manual testing. The server neither solves nor
   automates it.

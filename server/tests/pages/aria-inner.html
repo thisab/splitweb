@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>aria widgets</title>
+<style>
+body { margin:0; background:#eeffee; font:12px 'Liberation Sans' }
+.w { position:absolute; width:20px; height:20px; background:#ccc; border:0 }
+.w[aria-checked="true"], .w[aria-checked="TRUE"] { background:#3366cc }
+.w[aria-checked="mixed"] { background:#99aacc }
+</style></head>
+<body>
+<!-- D-215 fixtures: elements with ARIA selection roles, at fixed places (20x20 each) -->
+<div id="c1" class="w" role="checkbox" aria-checked="false" tabindex="0" style="left:10px;top:10px"></div>
+<div id="c2" class="w" role="checkbox" aria-checked="true" tabindex="0" style="left:40px;top:10px"></div>
+<div id="c3" class="w" role="checkbox" aria-checked="mixed" tabindex="0" style="left:70px;top:10px"></div>
+<div id="c4" class="w" role="checkbox" aria-checked="false" aria-disabled="true" tabindex="0" style="left:100px;top:10px"></div>
+<div id="sw" class="w" role="switch" aria-checked="true" tabindex="0" style="left:130px;top:10px"></div>
+<div id="mc" class="w" role="MenuItemCheckbox" aria-checked=" TRUE " tabindex="0" style="left:160px;top:10px"></div>
+<div id="r1" class="w" role="radio" aria-checked="true" tabindex="0" style="left:10px;top:40px"></div>
+<div id="r2" class="w" role="radio" aria-checked="false" tabindex="0" style="left:40px;top:40px"></div>
+<div id="mr" class="w" role="menuitemradio" aria-checked="false" tabindex="0" style="left:70px;top:40px"></div>
+<div id="pc" class="w" role="presentation checkbox" tabindex="0" style="left:100px;top:40px"></div>
+<div id="fc" class="w" role="foo checkbox" aria-checked="false" tabindex="0" style="left:130px;top:40px"></div>
+<a id="ac" class="w" href="#x" role="checkbox" style="left:160px;top:40px"></a>
+<button id="bs" class="w" role="switch" aria-checked="false" style="left:190px;top:40px"></button>
+<div id="tb" class="w" role="tab" tabindex="0" style="left:10px;top:70px"></div>
+<div id="cp" class="w" role="checkbox" aria-checked="false" tabindex="0" style="left:40px;top:70px;cursor:pointer"><span style="position:absolute;left:5px;top:5px;width:10px;height:10px;background:#000"></span></div>
+<script>
+// what was clicked, for the tests (read through Playwright); a click toggles a checkbox, as
+// such widgets do
+window.hits = [];
+for (const e of document.querySelectorAll('.w'))
+  e.addEventListener('click', (ev) => {
+    if (!ev.isTrusted) return;
+    window.hits.push(e.id);
+    if (e.getAttribute('aria-disabled') !== 'true' && e.hasAttribute('aria-checked'))
+      e.setAttribute('aria-checked', e.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
+  });
+function set(id, name, value) { document.getElementById(id).setAttribute(name, value); }
+</script>
+</body></html>

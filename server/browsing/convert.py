@@ -17,7 +17,8 @@ Objects produced:
   (browsing/bitmaps.py, D-096), within the capture limits of D-137 U6. The descendants of a
   replaced element (the shapes and <text> of an inline SVG) are not converted;
 - INTERACTIVE_REGION for links (kind LINK) and, with INTERACTION (feature 13, D-194), for
-  buttons, text fields, checkboxes and radio buttons, and elements with cursor: pointer
+  buttons, text fields, checkboxes and radio buttons, elements with an ARIA button or
+  selection role (browsing/roles.py, D-215) and elements with cursor: pointer
   (interactive_kind()), with a target_node per element that stays the same within one page
   load (Converter.targets); the pixels of form controls are then bitmaps of kind "control",
   so that values, checkmarks and the browser's password masking are shown as the browser
@@ -37,6 +38,7 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 from .chars import classify, glyph_spans
 from .fonts import client_face, size_key
+from .roles import aria_true, role_kind, role_of
 
 STYLE_PROPS = [
     "font-family", "font-size", "font-weight", "font-style", "letter-spacing", "word-spacing",
@@ -1114,10 +1116,13 @@ class Converter:
             if name == "BUTTON":
                 t = (attr(n, "type") or "submit").strip().lower()
                 return BUTTON, RF_SUBMIT if t not in ("button", "reset") and in_form else 0
-            if (attr(n, "aria-disabled") or "").strip().lower() == "true":
+            if aria_true(attr(n, "aria-disabled")):
                 return None
-            if name == "SUMMARY" or "button" in (attr(n, "role") or "").lower().split():
+            if name == "SUMMARY":
                 return BUTTON, 0
+            rk = role_kind(role_of(attr(n, "role")), attr(n, "aria-checked"))     # D-195, D-215
+            if rk is not None:
+                return rk
             if s[S["cursor"]] == "pointer":
                 p = next((a for a in up if a in style_of), -1)
                 if p < 0 or style_of[p][S["cursor"]] != "pointer":

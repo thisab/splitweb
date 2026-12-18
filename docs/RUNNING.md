@@ -484,7 +484,9 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
   bitmaps. Links, buttons and checkboxes inside them can be clicked (D-214); each click is checked at every
   level of the frame. It is refused as stale when the frame moved, was covered, navigated, or changed what it
   shows since the page was sent. Frames that are partly transparent, transformed, scaled, or always changing
-  are not clickable. Nothing inside a frame can be typed into.
+  are not clickable. Nothing inside a frame can be typed into. Elements with an ARIA checkbox, switch or
+  radio role count as checkboxes, inside frames and out (D-215). After each frame scan the log has one line
+  per frame document, giving the elements that look like controls but got no region, and why.
 - A page is laid out at the client's window width; a page wider than the window is
   clamped.
 

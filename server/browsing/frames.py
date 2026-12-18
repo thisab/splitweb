@@ -4,8 +4,8 @@ docs/d/H-FRAME-INTERACTION.md).
 At a capture with --frames show and INTERACTION, every frame element of the main document
 that is shown as it is (no transparency, filter, mask, clip path, blend mode, transform other
 than a translation, zoom or perspective, on it or any ancestor) has its document read in an
-isolated world of that frame: the LINK, BUTTON and CHECKBOX elements (D-195 rules, no text
-fields), their boxes, the frame elements inside it (to DEPTH_MAX levels), and its visible-state
+isolated world of that frame: the LINK, BUTTON and CHECKBOX elements (D-195 rules, with the
+ARIA selection roles of D-215 (browsing/roles.py); no text fields), their boxes, the frame elements inside it (to DEPTH_MAX levels), and its visible-state
 digest. A same-process frame is reached through the session of its parent; a frame in another
 process through a CDP session of its own (Playwright's new_cdp_session(frame)), kept for the
 page load (FrameSessions). The converter turns them into regions after the frame's pixels are
@@ -15,9 +15,12 @@ At a click on such a region, interact.Interaction.run_frame checks the whole cha
 element and its frame's load, the digests, the target, then the hit tests innermost first and
 the main document last, then dispatches at the main viewport point.
 
-Nothing here logs text, URLs or values: counts, host-free reasons and frame ids only."""
+Nothing here logs text, URLs or values: counts, reasons, sizes and, in the diagnostic of the
+elements left out (report()), tag, role, cursor and ARIA-state tokens and boxes only."""
+import re
 import time
 
+from .roles import ROLES_JS
 from .world import World
 
 DEPTH_MAX = 3                 # frame levels below the main document
@@ -26,10 +29,16 @@ FRAME_REGIONS_MAX = 128       # regions (elements) per frame document
 SCAN_NODES_MAX = 4000         # elements walked per frame document (regions and digest); more: no regions
 SCAN_BUDGET_S = 1.5           # reading all the frames of one capture, at most
 SESSIONS_MAX = 32             # CDP sessions of frames in other processes, per page load
+DIAG_MAX = 8                  # elements described per frame document in the diagnostic (log only)
+DIAG_DOCS_MAX = 8             # frame documents with a diagnostic line, per capture
+# what the scan says of an element that looks like a control and has no region (the diagnostic)
+LEFT_REASONS = frozenset(("no kind", "pointer-events", "inert", "inside a control", "inside a link", "disabled",
+                          "not http", "aria-disabled", "not outermost", "hidden", "clipped", "no box", "covered",
+                          "over the item cap"))
 GROUP = "splitweb-frames"
 
 # Helpers shared by the scan and the checks (function declarations, inlined into each script).
-LIB = r"""
+LIB = ROLES_JS + r"""
   const HTMLNS = 'http://www.w3.org/1999/xhtml';
   const FH = ['iframe', 'frame', 'object', 'embed'];
   const R = Math.round;
@@ -70,6 +79,14 @@ LIB = r"""
     return h;
   }
   function within(h, el) { for (let n = h; n; n = upC(n)) if (n === el) return true; return false; }
+  // [kind, flags] of an element whose kind comes from its ARIA role (D-215): one without a kind
+  // of its own (a link, a form control, a button, a summary or a frame host), or null
+  function byRole(e) {
+    const n = e.localName;
+    if (e.namespaceURI === HTMLNS && (FH.includes(n) || ['input', 'textarea', 'select', 'button', 'summary'].includes(n) ||
+                                       (n === 'a' && e.hasAttribute('href')))) return null;
+    return roleKind(e);
+  }
   // D-195 kinds without TEXT_INPUT (none inside frames, D-214): 1 LINK, 2 BUTTON, 4 CHECKBOX, 0 none
   function frameKind(e, cs) {
     const n = e.localName, h = e.namespaceURI === HTMLNS;
@@ -81,7 +98,8 @@ LIB = r"""
     if (h && (n === 'textarea' || n === 'select')) return 0;
     if (h && n === 'a' && e.hasAttribute('href')) return 1;
     if (h && (n === 'button' || n === 'summary')) return 2;
-    if ((e.getAttribute('role') || '').toLowerCase().split(/\s+/).includes('button')) return 2;
+    const rk = roleKind(e);
+    if (rk) return rk[0];
     return cs.cursor === 'pointer' ? 2 : 0;
   }
   function walk(cb, max) {
@@ -173,30 +191,63 @@ SCAN_JS = r"""(a) => {""" + LIB + r"""
     }
     return [x0, y0, x1, y1];
   }
+  // [kind, flags, why it has none]
   function scanKind(e, cs) {
     const k = frameKind(e, cs);
-    if (!k || cs.pointerEvents === 'none' || e.closest('[inert]')) return [0, 0];
+    if (!k) return [0, 0, 'no kind'];
+    if (cs.pointerEvents === 'none') return [0, 0, 'pointer-events'];
+    if (e.closest('[inert]')) return [0, 0, 'inert'];
     for (let p = upC(e); p && p.nodeType === 1; p = upC(p)) {
       const pn = p.localName;
-      if (['input', 'textarea', 'select', 'button'].includes(pn)) return [0, 0];
-      if (pn === 'a' && p.hasAttribute('href')) return [0, 0];
-      if (p.hasAttribute('inert')) return [0, 0];
+      if (['input', 'textarea', 'select', 'button'].includes(pn)) return [0, 0, 'inside a control'];
+      if (pn === 'a' && p.hasAttribute('href')) return [0, 0, 'inside a link'];
+      if (p.hasAttribute('inert')) return [0, 0, 'inert'];
     }
-    if (e.matches(':disabled')) return [0, 0];
+    if (e.matches(':disabled')) return [0, 0, 'disabled'];
     const n = e.localName;
-    if (k === 1) return /^https?:$/.test(e.protocol || '') ? [1, 0] : [0, 0];
-    if (k === 4) return [4, (e.checked ? 1 : 0) | (e.type === 'radio' ? 2 : 0)];
+    if (k === 1) return /^https?:$/.test(e.protocol || '') ? [1, 0, ''] : [0, 0, 'not http'];
+    const rk = byRole(e);
+    if (rk) return ariaTrue(e, 'aria-disabled') ? [0, 0, 'aria-disabled'] : [rk[0], rk[1], ''];
+    if (k === 4) return [4, (e.checked ? 1 : 0) | (e.type === 'radio' ? 2 : 0), ''];
     const inForm = e.hasAttribute('form') || !!e.closest('form');
-    if (n === 'input') return [2, (e.type === 'submit' || e.type === 'image') && inForm ? 1 : 0];
+    if (n === 'input') return [2, (e.type === 'submit' || e.type === 'image') && inForm ? 1 : 0, ''];
     if (n === 'button') {
       const t = (e.getAttribute('type') || 'submit').trim().toLowerCase();
-      return [2, t !== 'button' && t !== 'reset' && inForm ? 1 : 0];
+      return [2, t !== 'button' && t !== 'reset' && inForm ? 1 : 0, ''];
     }
-    if ((e.getAttribute('aria-disabled') || '').trim().toLowerCase() === 'true') return [0, 0];
-    if (n === 'summary' || (e.getAttribute('role') || '').toLowerCase().split(/\s+/).includes('button')) return [2, 0];
+    if (ariaTrue(e, 'aria-disabled')) return [0, 0, 'aria-disabled'];
+    if (n === 'summary') return [2, 0, ''];
     const p = upC(e);
-    if (p && p.nodeType === 1 && getComputedStyle(p).cursor === 'pointer') return [0, 0];   // the outermost one only
-    return [2, 0];
+    if (p && p.nodeType === 1 && getComputedStyle(p).cursor === 'pointer') return [0, 0, 'not outermost'];   // the outermost one only
+    return [2, 0, ''];
+  }
+  // the diagnostic (log only, D-215): the elements that look like controls (a role, a tabindex,
+  // cursor: pointer, a link or a form control) left out, counted by reason, and the first
+  // DIAG_MAX of them described by tag, role, cursor, ARIA state, tabindex and box: never their
+  // text, values or addresses; every string a bounded token
+  const left = {}, prio = [], rest = [];
+  const tok = (s, n) => (typeof s === 'string' && s.length <= n && /^[a-z][a-z0-9-]*$/.test(s)) ? s : '?';
+  function lookLike(e, cs) {
+    return e.hasAttribute('role') || e.hasAttribute('tabindex') || cs.cursor === 'pointer' ||
+           (e.namespaceURI === HTMLNS && ['a', 'button', 'input', 'select', 'textarea', 'summary'].includes(e.localName));
+  }
+  function leave(e, cs, why) {
+    if (!lookLike(e, cs)) return;
+    left[why] = (left[why] || 0) + 1;
+    const p = e.hasAttribute('role') || e.hasAttribute('tabindex');
+    const to = p ? prio : rest;
+    if (to.length >= a.diag_max) return;
+    const ra = e.getAttribute('role'), ac = e.getAttribute('aria-checked');
+    const r = e.getClientRects()[0];
+    let acs = '';
+    if (ac !== null) {
+      const v = lowA(ac.replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, ''));
+      acs = ['true', 'false', 'mixed'].includes(v) ? v : '?';
+    }
+    to.push({t: tok(e.localName, 24), r: ra === null ? '' : tok(lowA(ra.trim()).split(/[ \t\n\f\r]+/)[0], 24),
+             c: tok(cs.cursor, 16), ac: acs, ad: ariaTrue(e, 'aria-disabled') ? 1 : 0,
+             ti: e.hasAttribute('tabindex') ? Math.max(-1, Math.min(999, e.tabIndex | 0)) : null,
+             b: r ? [R(r.left), R(r.top), R(r.width), R(r.height)] : null, why});
   }
   const all = walk((e) => {
     if (isOwner(e)) {
@@ -207,21 +258,23 @@ SCAN_JS = r"""(a) => {""" + LIB + r"""
       }
       return;
     }
-    if (a.mode !== 'full' || items.length >= a.max_items) return;
+    if (a.mode !== 'full') return;
     const cs = getComputedStyle(e);
+    if (items.length >= a.max_items) return leave(e, cs, 'over the item cap');
     const kf = scanKind(e, cs);
-    if (!kf[0] || cs.visibility !== 'visible' || hiddenUp(e)) return;
+    if (!kf[0]) return leave(e, cs, kf[2]);
+    if (cs.visibility !== 'visible' || hiddenUp(e)) return leave(e, cs, 'hidden');
     const cl = clipOf(e);
-    if (!cl) return;
+    if (!cl) return leave(e, cs, 'clipped');
     const rects = [];
     for (const r of e.getClientRects()) {
       const x0 = Math.max(r.left, cl[0]), y0 = Math.max(r.top, cl[1]), x1 = Math.min(r.right, cl[2]), y1 = Math.min(r.bottom, cl[3]);
       if (x1 > x0 && y1 > y0) rects.push([x0, y0, x1 - x0, y1 - y0]);
     }
-    if (!rects.length) return;
+    if (!rects.length) return leave(e, cs, e.getClientRects().length ? 'clipped' : 'no box');
     // the frame's own hit test at the centre of its first part: covered there, it is left out
     const q = rects[0];
-    if (!within(hitAt(q[0] + q[2] / 2, q[1] + q[3] / 2), e)) return;
+    if (!within(hitAt(q[0] + q[2] / 2, q[1] + q[3] / 2), e)) return leave(e, cs, 'covered');
     items.push({i: els.length, k: kf[0], f: kf[1], href: kf[0] === 1 ? e.href : '', rects});
     els.push(e);
   }, a.mode === 'full' ? a.max_nodes : 1e9);
@@ -231,6 +284,8 @@ SCAN_JS = r"""(a) => {""" + LIB + r"""
     out.items = items;
     out.over = !all;
     out.digest = digest(a.max_nodes);
+    out.left = left;
+    out.cand = prio.concat(rest).slice(0, a.diag_max);
   }
   return out;
 }"""
@@ -254,6 +309,7 @@ FRAME_CHECK_JS = r"""function (el, a) {""" + LIB + r"""
   } else {
     if (frameKind(el, cs) !== a.kind) return no('stale', 'the element is of another kind');
     if (el.matches(':disabled')) return no('refused', 'the element is disabled');
+    if (a.kind === 4 && byRole(el) && ariaTrue(el, 'aria-disabled')) return no('refused', 'the element is disabled (aria-disabled)');
   }
   if (a.phase === 'state') return {r: 'ok', digest: digest(a.max_nodes), w: innerWidth, h: innerHeight, cb};
   if (!(a.px >= 0 && a.py >= 0 && a.px < innerWidth && a.py < innerHeight)) return no('stale', 'the point is outside the frame');
@@ -357,11 +413,13 @@ class FrameDoc:
     """A frame's document as read: its frame and load, viewport size and scroll, digest,
     whether it was too large to read whole (over), its items [(kind, flags, href, rects in its
     viewport px, bid)] and its frame elements [Owner]."""
-    __slots__ = ("frame_id", "loader", "size", "scroll", "digest", "over", "items", "owners", "world")
+    __slots__ = ("frame_id", "loader", "size", "scroll", "digest", "over", "items", "owners", "world", "depth",
+                 "left", "cand")
 
-    def __init__(self, frame_id, loader, world):
-        self.frame_id, self.loader, self.world = frame_id, loader, world
+    def __init__(self, frame_id, loader, world, depth=1):
+        self.frame_id, self.loader, self.world, self.depth = frame_id, loader, world, depth
         self.size, self.scroll, self.digest, self.over, self.items, self.owners = (0, 0), (0, 0), None, False, [], []
+        self.left, self.cand = {}, []
 
 
 class FrameScan:
@@ -386,6 +444,55 @@ class FrameScan:
             except Exception:
                 changed.add(fd.frame_id)
         return changed
+
+
+_TOKEN = re.compile(r"[a-z][a-z0-9-]{0,23}|\?")
+
+
+def _diag(res):
+    """The scan's diagnostic, checked again here: known reasons, bounded tokens and numbers."""
+    def num(v):
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e6 else 0
+
+    def token(v):
+        return v if isinstance(v, str) and (v == "" or _TOKEN.fullmatch(v)) else "?"
+    left = res.get("left")
+    left = {k: num(v) for k, v in left.items() if k in LEFT_REASONS} if isinstance(left, dict) else {}
+    cand = []
+    for c in res.get("cand") or ():
+        if len(cand) >= DIAG_MAX or not isinstance(c, dict) or c.get("why") not in LEFT_REASONS:
+            continue
+        b = c.get("b")
+        ac = c.get("ac")
+        cand.append({"t": token(c.get("t")), "r": token(c.get("r")), "c": token(c.get("c")),
+                     "ac": ac if ac in ("", "true", "false", "mixed", "?") else "?", "ad": 1 if c.get("ad") else 0,
+                     "ti": None if c.get("ti") is None else num(c.get("ti")),
+                     "b": tuple(num(v) for v in b[:4]) if isinstance(b, list) and len(b) == 4 else None,
+                     "why": c["why"]})
+    return left, cand
+
+
+def report(sc):
+    """The diagnostic lines of one capture's frames (log only, D-215): per frame document read,
+    its size, its regions, the elements that look like controls left out by reason, and the first
+    of them described (tag, role, cursor, ARIA state, tabindex, box in the frame's px)."""
+    lines = []
+    for i, fd in enumerate(sc.docs):
+        if i >= DIAG_DOCS_MAX:
+            lines.append(f"frames: +{len(sc.docs) - i} more frame documents without a diagnostic")
+            break
+        cs = []
+        for c in fd.cand:
+            d = c["t"] + (f" role={c['r']}" if c["r"] else "") + f" cursor={c['c']}"
+            d += f" aria-checked={c['ac']}" if c["ac"] else ""
+            d += " aria-disabled" if c["ad"] else ""
+            d += f" tabindex={c['ti']}" if c["ti"] is not None else ""
+            d += f" {c['b'][2]}x{c['b'][3]}@{c['b'][0]},{c['b'][1]}" if c["b"] else " no box"
+            cs.append(f"{d}: {c['why']}")
+        lines.append(f"frames: document {i + 1} (depth {fd.depth}, {round(fd.size[0])}x{round(fd.size[1])}"
+                     f"{', not read whole' if fd.over else ''}): {len(fd.items)} elements with regions, "
+                     f"left out {dict(sorted(fd.left.items())) or '{}'}" + ("; " + "; ".join(cs) if cs else ""))
+    return lines
 
 
 def _owners(world, res, dx=0.0, dy=0.0):
@@ -436,8 +543,10 @@ def _read(sc, page, parent, sessions, owner, depth, t_end):
         loader = frame_loader(s, owner.frame_id)
         w = World.of(s, owner.frame_id)
         w.fresh()
-        res = w.run(SCAN_JS, {"mode": "full", "max_nodes": SCAN_NODES_MAX, "max_items": FRAME_REGIONS_MAX})
-        fd = FrameDoc(owner.frame_id, loader, w)
+        res = w.run(SCAN_JS, {"mode": "full", "max_nodes": SCAN_NODES_MAX, "max_items": FRAME_REGIONS_MAX,
+                              "diag_max": DIAG_MAX})
+        fd = FrameDoc(owner.frame_id, loader, w, depth)
+        fd.left, fd.cand = _diag(res)
         fd.size, fd.scroll = (res["w"], res["h"]), (res["sx"], res["sy"])
         fd.digest, fd.over = res["digest"], bool(res.get("over"))
         fd.owners, nodes = _owners(w, res)
