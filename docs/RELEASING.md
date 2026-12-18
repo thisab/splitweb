@@ -3,7 +3,7 @@
 **Status (2026-12-18).** The first public binary release is the preview 0.5-A (protocol 0.5;
 there was never a 0.4 release). Its client package, `splitweb-0.5-A-win9x.zip`, holds the
 executable measured on the Pentium MMX 233 (D-209, D-210); the server is distributed as source
-through the release tag `v0.5-A`. Final validation: `docs/d/D8-VALIDATION.md` §11.21. Release
+through the release tag `0.5-A`. Final validation: `docs/d/D8-VALIDATION.md` §11.21. Release
 notes: `docs/RELEASE-NOTES-0.5-A.md`.
 
 **Historical development binaries are not to be published.** The executables of protocols

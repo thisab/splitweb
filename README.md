@@ -56,11 +56,11 @@ scrolls and reports clicks, typed addresses and the like.
 Splitweb is a complete client-server system, released as two parts of one version:
 
 - **the client**: a prebuilt Windows package,
-  [`splitweb-0.5-A-win9x.zip`](https://github.com/thisab/splitweb/releases/download/v0.5-A/splitweb-0.5-A-win9x.zip)
+  [`splitweb-0.5-A-win9x.zip`](https://github.com/thisab/splitweb/releases/download/0.5-A/splitweb-0.5-A-win9x.zip)
   (275,075 bytes, SHA-256
   `edf5ed156fe8630568177922cd3b663878efefd359d2bbbdde494b5da930f25b`), on the
-  [release page](https://github.com/thisab/splitweb/releases/tag/v0.5-A) with its release notes;
-- **the server**: Python source, distributed through the release tag `v0.5-A` (a clone of
+  [release page](https://github.com/thisab/splitweb/releases/tag/0.5-A) with its release notes;
+- **the server**: Python source, distributed through the release tag `0.5-A` (a clone of
   the tag, or the source archives on the release page). It runs from that checkout.
 
 Server and client speak protocol 0.5, which is experimental. They must match it exactly, so
@@ -100,10 +100,10 @@ untested. 16-colour modes and smaller screens are not supported: the client warn
 
 **1. Server** (Linux; once per installation). Clone the repository at the release tag, or
 download the release's source archive ("Source code", zip or tar.gz) from the
-[release page](https://github.com/thisab/splitweb/releases/tag/v0.5-A) and unpack it. Then:
+[release page](https://github.com/thisab/splitweb/releases/tag/0.5-A) and unpack it. Then:
 
 ```
-git clone --branch v0.5-A https://github.com/thisab/splitweb.git
+git clone --branch 0.5-A https://github.com/thisab/splitweb.git
 cd splitweb                    # or the directory unpacked from the source archive
 python3 -m venv .venv
 .venv/bin/pip install -r server/requirements.txt
@@ -126,7 +126,7 @@ server listens on `127.0.0.1` only. The default port is 8091. `--plaintext` is r
 because it is the only channel that exists; see Security below. Stop the server with Ctrl+C.
 
 **3. Client.** Download
-[`splitweb-0.5-A-win9x.zip`](https://github.com/thisab/splitweb/releases/download/v0.5-A/splitweb-0.5-A-win9x.zip) and
+[`splitweb-0.5-A-win9x.zip`](https://github.com/thisab/splitweb/releases/download/0.5-A/splitweb-0.5-A-win9x.zip) and
 check its SHA-256 (above). Copy the folder it contains to a local directory on the Windows
 machine. In its `SPLITWEB.INI`, set `server` to the server's address:
 
