@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Tile grids and background images</title>
+<style>
+body{margin:0;font:16px/20px sans-serif;background:#fff;color:#000}
+#top{position:absolute;left:8px;top:4px}
+#modal{position:fixed;left:100px;top:28px;width:328px;padding:12px;background:#e8e8e8;border:1px solid #888;z-index:10}
+#instr{height:24px;margin:0 0 8px 0}
+#grid{position:relative;width:304px;height:304px}
+#grid.clip{height:250px;overflow:hidden}
+.t{position:absolute;display:block;width:96px;height:96px;margin:0;padding:0;border:0;
+   background-color:#fff;background-repeat:no-repeat;background-position:0 0}
+img.t,canvas.t{background:none}
+#submit{display:block;margin-top:8px;width:100px;height:28px}
+.cap{position:absolute;left:0;bottom:0;width:96px;height:22px;background:#202020;color:#fff;font:14px/22px sans-serif;text-align:center}
+.capt{position:absolute;left:6px;top:36px;color:#fff;font:bold 18px/24px sans-serif}
+.capa{position:absolute;left:0;bottom:0;width:96px;height:22px;background:rgba(0,0,0,.5);color:#fff;font:14px/22px sans-serif;text-align:center}
+.badge{position:absolute;right:4px;top:4px;width:16px;height:16px;background:#d00000}
+.pse::before{content:"";position:absolute;left:0;top:0;width:96px;height:96px}
+.fade{opacity:.001;transition:opacity 600s steps(1,end)}
+.fade.on{opacity:1}
+#census{position:absolute;left:8px;top:40px;width:600px}
+#far{position:absolute;left:8px;top:1500px;width:40px;height:40px}
+#census div{width:40px;height:40px;margin:2px;display:inline-block}
+</style></head>
+<body>
+<div id="top">PAGE TOP</div>
+<div id="modal">
+  <div id="instr">Select every tile with a square</div>
+  <div id="grid"></div>
+  <button id="submit" type="button">Submit</button>
+</div>
+<script>
+// Variants (?f1 .. ?f8, ?census), tiles 96 px, 8 px apart, three by three. Images come from
+// the test page server's /photo (deterministic PNG); nothing leaves the host.
+const v = location.search.slice(1) || "f1";
+const grid = document.getElementById("grid");
+const photo = (k) => `/photo?w=96&h=96&seed=${k + 1}`;
+function place(el, k) {
+  el.id = "t" + k;
+  el.classList.add("t");
+  el.style.left = (k % 3) * 104 + "px";
+  el.style.top = Math.floor(k / 3) * 104 + "px";
+  grid.appendChild(el);
+  return el;
+}
+function paintCanvas(c, k) {          // F6: procedural, deterministic pixels
+  const g = c.getContext("2d");
+  const lg = g.createLinearGradient(0, 0, 96, 96);
+  lg.addColorStop(0, `rgb(${40 + k * 20},90,${200 - k * 15})`);
+  lg.addColorStop(1, `rgb(230,${60 + k * 18},40)`);
+  g.fillStyle = lg;
+  g.fillRect(0, 0, 96, 96);
+  for (let i = 0; i < 12; i++) {
+    g.fillStyle = `rgb(${(i * 37 + k * 11) % 256},${(i * 71) % 256},${(i * 19 + k * 29) % 256})`;
+    g.fillRect((i * 23 + k * 7) % 80, (i * 41 + k * 13) % 80, 16, 16);
+  }
+}
+for (let k = 0; k < 9; k++) {
+  if (v === "f1" || v === "f7") {
+    const im = document.createElement("img");
+    im.width = 96; im.height = 96; im.src = photo(k); im.alt = "";
+    place(im, k);
+  } else if (v === "f2") {
+    place(document.createElement("div"), k).style.backgroundImage = `url(${photo(k)})`;
+  } else if (v === "f3") {
+    const b = place(document.createElement("button"), k);
+    b.type = "button"; b.style.backgroundImage = `url(${photo(k)})`;
+  } else if (v === "f4") {
+    const l = place(document.createElement("label"), k);
+    l.style.backgroundImage = `url(${photo(k)})`;
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.style.cssText = "position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;margin:0";
+    l.appendChild(cb);
+  } else if (v === "f5") {
+    const im = document.createElement("img");
+    im.width = 96; im.height = 96; im.src = photo(k); im.alt = ""; im.className = "fade";
+    place(im, k);
+  } else if (v === "f6") {
+    const c = document.createElement("canvas");
+    c.width = 96; c.height = 96;
+    place(c, k);
+    paintCanvas(c, k);
+  } else if (v === "f8") {
+    // foreground over background images: a caption, a child box, a pseudo-element, a gradient
+    const d = place(document.createElement("div"), k);
+    if (k === 6) d.style.backgroundImage = "linear-gradient(135deg, rgb(20, 120, 200), rgb(250, 200, 30))";
+    else if (k === 7) d.style.backgroundImage = `image-set(url(${photo(k)}) 1x)`;
+    else if (k === 8) { d.classList.add("pse"); }
+    else d.style.backgroundImage = `url(${photo(k)})`;
+    if (k < 3 || k === 6) {         // an opaque bar, text on the image, a translucent bar
+      const c = document.createElement("div");
+      c.className = {0: "cap", 1: "capt", 2: "capa", 6: "capt"}[k];
+      c.textContent = "Tile " + (k + 1);
+      d.appendChild(c);
+    }
+    if (k >= 3 && k < 6) {
+      const b = document.createElement("div");
+      b.className = "badge";
+      d.appendChild(b);
+    }
+  }
+}
+if (v === "f7") grid.classList.add("clip");
+if (v === "f8") {
+  const st = document.createElement("style");
+  st.textContent = `.pse::before{background-image:url(${photo(8)})}`;
+  document.head.appendChild(st);
+}
+if (v === "census") {
+  // one box per case; the expectations are in test_bgimg.py
+  document.getElementById("modal").style.display = "none";
+  const c = document.createElement("div");
+  c.id = "census";
+  const p = (k) => `url(${photo(k)})`;
+  c.innerHTML =
+    `<div style="background-image:${p(0)}"></div>` +                                   // url
+    `<div style="background-image:image-set(${p(1)} 1x, ${p(2)} 2x)"></div>` +        // image-set
+    `<div style="background-image:-webkit-image-set(${p(3)} 1x)"></div>` +            // image-set
+    `<div style="background-image:linear-gradient(red, blue)"></div>` +                // gradient
+    `<div style="background-image:repeating-radial-gradient(circle, red 0 4px, blue 4px 8px)"></div>` +
+    `<div style="background-image:conic-gradient(red, yellow, red)"></div>` +          // gradient
+    `<div style="background-image:${p(4)}, linear-gradient(red, blue)"></div>` +       // url + gradient
+    `<span style="display:inline-block;width:40px;height:40px;background-image:${p(5)}">x</span>` +  // with content
+    `<img width="40" height="40" src="${photo(6)}" style="background-image:${p(7)}">` +  // inside its bitmap
+    `<div style="background-image:${p(8)};-webkit-background-clip:text;background-clip:text;color:transparent">T</div>` +
+    `<div style="background-image:${p(9)};visibility:hidden"></div>` +                 // not counted
+    `<div style="overflow:hidden;width:0;height:0"><div style="background-image:${p(10)}"></div></div>` + // clipped out
+    `<div class="cb">.</div>`;
+  const far = document.createElement("div");          // below the viewport: counted, not in view
+  far.id = "far";
+  far.style.backgroundImage = p(12);
+  document.body.appendChild(far);
+  const s2 = document.createElement("style");
+  s2.textContent = `#census .cb::before{content:"";display:inline-block;width:20px;height:20px;background-image:${p(11)}}
+#census .cb::after{content:"";display:inline-block;width:20px;height:20px;background-image:linear-gradient(red, blue)}`;
+  document.head.appendChild(s2);
+  document.body.appendChild(c);
+}
+addEventListener("load", () => {
+  for (const e of document.querySelectorAll(".fade")) e.classList.add("on");
+});
+</script>
+</body></html>

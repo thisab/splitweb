@@ -1,8 +1,26 @@
-"""Diagnostics D1-D3 (D-221): the background-image layer classifier and the log notes.
-Browser tests over tests/pages/bgimg.html follow with the fixtures.
+"""Tile grids and CSS background images: the census (D2), flat bitmaps (D3) and the log notes
+(D1), and the fidelity of tile grids measured by pixels, Chromium's screenshot against the
+conversion drawn on the host (tests/render.py), never by bitmap counts or encodings alone.
+
+tests/pages/bgimg.html, a 3x3 grid of 96 px tiles in a fixed dialog with an instruction and a
+Submit button, one variant each:
+  F1 <img> tiles                         drawn (Chromium's pixels)
+  F2 <div> tiles with background images   not drawn: the known gap (D-091), recorded here
+  F3 <button> tiles with background images        idem
+  F4 <label> tiles over hidden checkboxes          idem
+  F5 <img> tiles fading in (opacity transition)   drawn as Chromium shows them then: blank,
+                                                  reported as flat (D3)
+  F6 <canvas> tiles                       drawn
+  F7 <img> tiles in an overflow: hidden container: drawn up to the clip
+  F8 background images under foreground content: an opaque caption bar, text on the image,
+     a translucent bar, child boxes, a gradient with text, image-set() and a ::before image
+  census: one box per background-image case
+The F2-F4 and F8 tests assert today's gap; a rendering of background images changes them.
 
 Run from server/: ../.venv/bin/python -m unittest tests.test_bgimg
+(SPLITWEB_TEST_BROWSER=headed for the headed backend.)
 """
+import io
 import os
 import sys
 import unittest
@@ -10,6 +28,12 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+
+BOX_JS = ("(id) => { const e = document.getElementById(id); if (!e) return null;"
+          " const r = e.getBoundingClientRect();"
+          " return [Math.round(r.left + scrollX), Math.round(r.top + scrollY), Math.round(r.width), Math.round(r.height)]; }")
+DRAWN_MAE = 3.0         # per tile: Chromium's pixels, cropped and drawn back
+MISSING_MAE = 40.0      # per tile: a photograph-like image against a blank tile
 
 
 class Classifier(unittest.TestCase):
@@ -65,6 +89,148 @@ class Notes(unittest.TestCase):
         f = {"count": 1, "checked": 4, "kinds": {"img": 1}, "translucent": 1, "transitions": 1, "animated": 0, "ms": 0.2}
         self.assertEqual(flat_note({"flat_bitmaps": f}), "; 1 flat bitmaps of 4 checked {'img': 1} (1 translucent, "
                                                          "1 with transitions, 0 animated), 0.2 ms")
+
+
+class BgImageTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from browsing.chromium import Browser
+        from browsing.fonts import Fonts
+        from browsing.netguard import Policy
+        import pagesrv
+        cls.srv = pagesrv.start()
+        cls.port = cls.srv.server_address[1]
+        cls.fonts = Fonts()
+        cls.browser = Browser(Policy([("127.0.0.1", cls.port)]), 640, 480)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.srv.shutdown()
+
+    def convert(self, variant):
+        """(page, stats, Chromium's viewport pixels, the conversion's pixels) of a variant, both
+        int16 arrays of 480 x 640 x 3; the screenshot is taken right after the capture."""
+        import numpy as np
+        from PIL import Image
+        from browsing.convert import Converter, capture
+        from render import CLIENT_FACES, render
+        from swcore import imgenc as E
+        b = self.browser
+        b.page.goto(f"http://127.0.0.1:{self.port}/bgimg.html?{variant}", wait_until="load")
+        b.page.wait_for_timeout(300)
+        cap, _ = capture(b.page, b.cdp)
+        conv = Converter(self.fonts, CLIENT_FACES, E.Policy(4, deflate=True, jpeg=True), None, interaction=True)
+        conv.prepare(cap, page=b.page, cdp=b.cdp)
+        page, st = conv.to_page(cap, cap["url"])
+        shot = np.asarray(Image.open(io.BytesIO(b.page.screenshot())).convert("RGB"), dtype=np.int16)
+        split = np.asarray(render(page, self.fonts, fmt=4, height=480).convert("RGB"), dtype=np.int16)
+        return page, st, shot[:480, :640], split[:480, :640]
+
+    def box(self, el):
+        return self.browser.page.evaluate(BOX_JS, el)
+
+    def tile_mae(self, shot, split, k, bottom=None):
+        """Mean absolute difference over tile k (within the viewport and above bottom, if given)."""
+        x, y, w, h = self.box(f"t{k}")
+        y1 = min(y + h, 480, bottom if bottom is not None else 480)
+        if y1 <= y:
+            return None
+        return float(abs(shot[y:y1, x:x + w] - split[y:y1, x:x + w]).mean())
+
+    def test_census(self):
+        """D2: url(), image-set() (both spellings), gradients (linear, repeating radial, conic), a
+        url and a gradient on one box, a box with text, an <img> with a background (inside its
+        bitmap), background-clip: text, ::before and ::after, and a box below the viewport; a hidden
+        and a clipped-out box are not counted."""
+        page, st, _, _ = self.convert("census")
+        b = dict(st["bg_images"])
+        b.pop("ms")
+        self.assertEqual(b, {"boxes": 13, "in_view": 12, "pseudo": 2,
+                             "layers": {"url": 7, "image-set": 2, "gradient": 5},
+                             "in_bitmap": 1, "text_clip": 1, "not_drawn": 11,
+                             "by_element": {"DIV": 8, "SPAN": 1, "::before": 1, "::after": 1},
+                             "area": 15200, "bare": 10, "with_content": 1})
+        self.assertEqual(st["bitmap_kinds"], {"img": 1, "effect": 1})
+        self.assertEqual(st["clipped_out"], 1)
+
+    def test_drawn(self):
+        """F1 <img>, F6 <canvas>, F7 <img> clipped by its container: every tile matches Chromium."""
+        for v, kind in (("f1", "img"), ("f6", "canvas"), ("f7", "img")):
+            with self.subTest(v):
+                page, st, shot, split = self.convert(v)
+                self.assertEqual(st["bitmap_kinds"], {kind: 9})
+                self.assertEqual(st["bg_images"]["boxes"], 0)
+                bottom = self.box("grid")[1] + 250 if v == "f7" else None
+                maes = [self.tile_mae(shot, split, k, bottom) for k in range(9)]
+                for k, m in enumerate(maes):
+                    if v == "f7" and k >= 6:
+                        self.assertIsNotNone(m)         # the third row is partly visible
+                    self.assertLessEqual(m, DRAWN_MAE, (v, k, maes))
+                if v == "f7":
+                    # below the clip, beside the Submit button, both show the dialog's own background
+                    x, y, w, _ = self.box("grid")
+                    area = (slice(y + 252, y + 300), slice(x + 110, x + w))
+                    self.assertLessEqual(float(abs(shot[area] - split[area]).mean()), DRAWN_MAE)
+
+    def test_background_gap(self):
+        """F2-F4: tiles made of div, button or label boxes with background images are blank in the
+        conversion (the known gap of D-091); the census names them, all bare, all in view."""
+        for v, name in (("f2", "DIV"), ("f3", "BUTTON"), ("f4", "LABEL")):
+            with self.subTest(v):
+                page, st, shot, split = self.convert(v)
+                b = st["bg_images"]
+                self.assertEqual((b["not_drawn"], b["bare"], b["in_view"], b["by_element"], b["layers"]),
+                                 (9, 9, 9, {name: 9}, {"url": 9}))
+                self.assertEqual(b["area"], 9 * 96 * 96)
+                self.assertEqual(st.get("bitmap_kinds"), {})
+                for k in range(9):
+                    self.assertGreaterEqual(self.tile_mae(shot, split, k), MISSING_MAE, (v, k))
+                    x, y, w, h = self.box(f"t{k}")
+                    self.assertEqual(int(split[y:y + h, x:x + w].min()), 255, (v, k))     # white
+
+    def test_fade(self):
+        """F5: <img> tiles whose opacity transition has not progressed are blank in Chromium's pixels
+        at the capture; the conversion shows the same, and D3 reports them as flat, translucent and
+        with transitions."""
+        page, st, shot, split = self.convert("f5")
+        f = st["flat_bitmaps"]
+        self.assertEqual((f["count"], f["checked"], f["kinds"], f["translucent"], f["transitions"], f["animated"]),
+                         (9, 9, {"img": 9}, 9, 9, 0))
+        for k in range(9):
+            self.assertLessEqual(self.tile_mae(shot, split, k), DRAWN_MAE)
+        _, st1, _, _ = self.convert("f1")           # the same images, shown: none flat
+        self.assertEqual(st1["flat_bitmaps"]["count"], 0)
+
+    def test_foreground(self):
+        """F8: the backgrounds are missing, what is over them is drawn natively, once: the opaque
+        bar and its text match Chromium; text and child boxes are where Chromium has them."""
+        from swcore.session import P
+        page, st, shot, split = self.convert("f8")
+        b = st["bg_images"]
+        self.assertEqual((b["not_drawn"], b["with_content"], b["bare"], b["pseudo"], b["layers"], b["by_element"]),
+                         (9, 7, 2, 1, {"url": 7, "gradient": 1, "image-set": 1}, {"DIV": 8, "::before": 1}))
+        texts = [o["text"] for o in page.objects if o["op"] == P.TEXT]
+        for k in (1, 2, 3, 7):
+            self.assertEqual(texts.count(b"Tile %d" % k), 1, texts)
+        badges = [o for o in page.objects if o["op"] == P.RECT and o["flags"] & 1 and o["fill"] == (208, 0, 0)]
+        self.assertEqual(len(badges), 3)
+        x, y, w, h = self.box("t0")
+        bar = (slice(y + h - 22, y + h), slice(x, x + w))
+        self.assertLessEqual(float(abs(shot[bar] - split[bar]).mean()), 12.0)   # glyphs differ a little
+        for k in (0, 3, 7, 8):
+            x, y, w, h = self.box(f"t{k}")
+            top = (slice(y, y + 60), slice(x + 24, x + 70))         # no foreground content there
+            self.assertGreaterEqual(float(abs(shot[top] - split[top]).mean()), MISSING_MAE, k)
+
+    def test_log_notes(self):
+        """The D1-D3 notes of a real conversion hold counts and names only: no URL, host or query."""
+        from browsing.worker import bg_note, flat_note, paint_note
+        for v in ("f8", "census", "f5"):
+            _, st, _, _ = self.convert(v)
+            line = paint_note(st) + bg_note(st) + flat_note(st)
+            for bad in ("photo", "http", "127.0.0.1", "seed", "url(", "data:"):
+                self.assertNotIn(bad, line, v)
 
 
 if __name__ == "__main__":

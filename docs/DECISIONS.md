@@ -8915,3 +8915,26 @@ and by 1.0 % to 2.6 % (2 to 6 ms of about 250 ms) on a stress page of 4,522 elem
 the stress page (6.3 % of its conversion). The flatness check took 6 ms for 12 large
 gallery images (0.3 %). A box hidden by unrelated content painted later is still counted
 as not drawn; a flat bitmap may be a legitimately uniform image.
+
+## D-222 · 2026-12-19 · Regression fixtures for tile grids and CSS background images
+
+**Decision.** Add `server/tests/pages/bgimg.html` and browser tests that compare
+Chromium's viewport screenshot with the conversion drawn on the host, tile by tile
+(mean absolute difference), rather than bitmap counts or encodings. A 3x3 grid of
+96 px tiles in a fixed dialog with an instruction and a Submit button, as `<img>` (F1),
+`<div>`, `<button>` and `<label>` boxes with background images (F2 to F4), `<img>`
+tiles whose opacity transition has not progressed (F5), `<canvas>` (F6), `<img>`
+clipped by its container (F7), background images under an opaque caption bar, text on
+the image, a translucent bar, child boxes, a gradient with text, `image-set()` and a
+`::before` image (F8), and a census page of every D-221 case. Images come from the
+test page server; no request leaves the host.
+
+**Expectations.** F1, F6 and F7 match Chromium within 3 per channel on average; F5 is
+blank in both and reported as nine flat, translucent bitmaps with transitions; F2 to F4
+and the image areas of F8 differ by at least 40, the known gap of D-091, asserted as
+such so that a rendering of background images must change these tests deliberately.
+Text, bars and child boxes of F8 are drawn natively once.
+
+**Host evidence.** Both backends gave identical per-tile results. The full server suite
+passed on shell and headed with D-221 and these fixtures (440 tests, 434 passes and six
+opt-in skips each).
