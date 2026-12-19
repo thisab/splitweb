@@ -115,14 +115,21 @@ class ObserverTest(unittest.TestCase):
                 obs.final_step(1, "final-gc")       # refused before pre and walk
             obs.final = L.FinalSequence()
             obs.final_step(1, "final pre")
-            enabled = gc.isenabled()
-            rec = obs.final_step(2, "cyclewalk", 4096)
-            self.assertNotIn("skipped", rec)
-            self.assertTrue(rec["gc_enabled_restored"])
-            self.assertEqual(gc.isenabled(), enabled)
-            self.assertEqual(rec["collections_during_walk"], [0, 0, 0])
-            self.assertEqual(rec["report"]["watched"]["session"], {"garbage": 1})
-            self.assertIsNotNone(w())               # the walk freed nothing
+            # The step reads the process after the walk; an automatic collection there
+            # (which depends on the heap the earlier tests left) would free the cycle.
+            was = gc.isenabled()
+            gc.disable()
+            try:
+                rec = obs.final_step(2, "cyclewalk", 4096)
+                self.assertNotIn("skipped", rec)
+                self.assertTrue(rec["gc_enabled_restored"])
+                self.assertFalse(gc.isenabled())
+                self.assertEqual(rec["collections_during_walk"], [0, 0, 0])
+                self.assertEqual(rec["report"]["watched"]["session"], {"garbage": 1})
+                self.assertIsNotNone(w())           # the walk freed nothing
+            finally:
+                if was:
+                    gc.enable()
             L.gc.collect = counting
             rec = obs.final_step(3, "final-gc")
             self.assertEqual(len(calls), 1)
