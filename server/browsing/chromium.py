@@ -10,6 +10,7 @@ import time
 
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
 
+from . import launch_policy
 from .netguard import Guard
 from .xserver import XServer, XServerError
 
@@ -18,7 +19,7 @@ DEFAULT_BACKEND = "shell"       # a module variable: tests may set it
 LOCALE = "en-US"                # headed backend only: as in the D-204 comparison; the shell backend keeps
 TIMEZONE = "UTC"                # the host's language and time zone, as before D-204
 # Headed Chromium (D-204, D-206): no scroll bars, no audio, no hardware GPU (the GPU process then
-# opens no host render device; WebGL and compositing stay on the software renderer), X11 only.
+# opens no host render device), X11 only. Both backends disable WebGL (D-216).
 HEADED_ARGS = ["--hide-scrollbars", "--mute-audio", "--disable-gpu", "--ozone-platform=x11"]
 # The desktop's sound server stays out of reach as the D-Bus buses do (libpulse's own variable).
 NO_PULSE = "unix:/dev/null/splitweb-no-pulse"
@@ -123,9 +124,11 @@ class Browser:
         self.nav_requests = 0       # navigation requests of the tab's main frame so far ...
         self.nav_done = 0           # ... and those of them that ended (finished or failed)
         try:
+            launch_policy.check_driver()
             self.pw = sync_playwright().start()
             args = self.guard.chromium_args()
             if self.backend == "headed":
+                args += HEADED_ARGS
                 try:
                     sw = min(max(width, SCREEN_MIN[0]), SCREEN_MAX[0])
                     sh = min(max(height, SCREEN_MIN[1]), SCREEN_MAX[1])
@@ -135,13 +138,11 @@ class Browser:
             self.env = self.environment()
             try:
                 # The sandbox is always on; there is no option to turn it off (D-091).
-                if self.backend == "headed":
-                    self.browser = self.pw.chromium.launch(channel="chromium", chromium_sandbox=True,
-                                                           headless=False, args=args + HEADED_ARGS,
-                                                           env=self.env)
-                else:
-                    self.browser = self.pw.chromium.launch(chromium_sandbox=True, headless=True,
-                                                           args=args, env=self.env)
+                shell = self.backend == "shell"
+                self.browser = self.pw.chromium.launch(
+                    channel=None if shell else "chromium", chromium_sandbox=True,
+                    headless=shell, env=self.env, args=args + launch_policy.REQUIRED,
+                    ignore_default_args=launch_policy.IGNORE)
             except PlaywrightError as e:
                 first = str(e).splitlines()[0]
                 if "executable doesn't exist" in str(e).lower():
@@ -166,6 +167,10 @@ class Browser:
             self.pids = self.processes()
             self.bpid = next((p for t, p in self.pids if t == "browser"), None)
             self.verify_executable()
+            launch_policy.check_browser(self.bpid, args, shell, self.browser.version)
+        except launch_policy.PolicyError as e:
+            self.close()
+            raise BackendError(str(e)) from e
         except Exception:
             self.close()
             raise

@@ -8763,3 +8763,31 @@ a bounded diagnostic, and no site-specific rule. Other ARIA roles are deferred.
 
 20 tests in the file. The frame tests pass on the shell and headed backends (27 tests with `test_frames`), and
 the full suite on the shell backend (417 tests, 6 skipped).
+
+## D-216 · 2026-12-19 · Chromium launch policy for untrusted pages
+
+**Decision.** Keep Playwright Python 1.65.3, its bundled Core 1.65.2 and Chromium
+159.0.8154.6. Remove the unsafe SwiftShader and IPC flooding protection overrides.
+Disable WebGL on both backends. Preserve D-206's hardware GPU restriction. Restore
+Chromium defaults for third-party storage partitioning, HTTPS upgrades and automatic
+balanced HTTPS-First mode where implemented. Playwright filters complete arguments by
+equality, so remove the exact combined disabled-feature argument and supply one replacement
+containing every other entry. Keep the other reviewed defaults including the existing
+popup policy. Check versions and the effective Linux browser arguments at every launch,
+before navigation. Refuse drift, duplicates or unreadable arguments. Keep sandbox preflight,
+the private pipe, separate browser instances, network guard, site isolation, native identity
+and private X display.
+
+**Rationale and alternatives.** A GPU device restriction alone left software WebGL
+available. Chromium's SwiftShader documentation warns about JIT execution in the GPU
+process on untrusted pages. Disabling all software rendering would threaten Canvas 2D
+and screenshot capture. Discarding all Playwright defaults would also discard its profile
+and transport configuration. Appending a second feature list would depend on switch order.
+The reviewed inventory costs maintenance on upgrades. Sites requiring WebGL, shared
+third-party state or plain HTTP may behave differently. WebGPU needs its own measurement.
+
+**Host evidence.** The local launch policy, containment and network guard tests passed
+on each backend (13 tests each). A secure loopback page returned no WebGL 1 or 2 context.
+Canvas 2D readback and the captured screenshot agreed. Both exposed the WebGPU interface
+but returned no adapter. This result is specific to the host and builds. No render-device
+descriptor was observed in the headed GPU process during the check.

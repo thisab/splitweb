@@ -336,7 +336,23 @@ sudo rm /etc/apparmor.d/splitweb-chromium-headless-shell
 
 After this the browsing server refuses to start on such a system (5.5).
 
-**After a Playwright or Chromium upgrade.** A new Playwright version downloads Chromium
+**Browser launch policy (D-216).** Both backends require the reviewed Playwright Python,
+bundled driver and Chromium versions in `server/browsing/launch_policy.py`. Before accepting
+navigation, the launcher checks the browser process's actual arguments, including the private
+debugging pipe, proxy settings and feature lists. An unreadable or unexpected command line
+stops that launch. Chromium's IPC flood protection, third-party storage partitioning and
+HTTPS upgrade features keep their browser defaults. The two builds can differ in which
+features they implement. Both disable WebGL, including SwiftShader WebGL. Sites requiring
+3D graphics may show a fallback or a blank area. Canvas 2D and software compositing remain
+available. WebGPU is a separate API. The local test reports whether it can obtain an adapter.
+
+**After a Playwright or Chromium upgrade.** Review the bundled driver's default switches,
+including the full ordered `--disable-features` argument, before updating the policy and
+dependency pins together. The browser distribution requires operator-managed security updates.
+Run `python -m unittest tests.test_launch_policy tests.test_containment tests.test_netguard`
+in `server/` in the virtual environment with `SPLITWEB_TEST_BROWSER=shell` and again with
+`SPLITWEB_TEST_BROWSER=headed`. Verify sandboxing for each backend as described here and in 5.9.
+A new Playwright version downloads Chromium
 to a new directory (`chromium_headless_shell-NNNN` with another number). The profile names
 the old path, so the new Chromium is not covered, and the server stops at startup with
 "Chromium did not start with its sandbox". Find the new path (as above), change the path
@@ -592,8 +608,8 @@ results as in 5.2 and `RESULT: sandbox enabled`.
   directory variables, the two D-Bus addresses, which name a socket that cannot exist (the
   session bus as in 5.8; the system bus as well, so Chromium takes no logind inhibitor lock),
   and `PULSE_SERVER`, which does the same for the desktop's sound server. It runs with
-  `--hide-scrollbars`, `--mute-audio`, `--disable-gpu` (no host render device; WebGL and
-  compositing stay on the software renderer) and `--ozone-platform=x11` (never Wayland).
+  `--hide-scrollbars`, `--mute-audio`, `--disable-gpu` (software compositing, no host render
+  device observed in validation), `--disable-webgl` and `--ozone-platform=x11` (never Wayland).
   `bwrap` and `Xvfb` are taken from the server's `PATH`: it should hold only system
   directories.
 - When the session ends, Chromium closes, the X server ends with its last client, and the
