@@ -22,6 +22,13 @@ RELAYOUT_MS = 300           # at most, after a viewport change (settle())
 STABLE_POLL_MS = 50
 MAX_RELAYOUTS = 3           # viewport changes followed within one request
 MAX_RECAPTURES = 1          # captures taken again because the page moved during one
+# D-228: a frame that changed while its pixels were taken loses its regions (D-214); after an
+# interaction the page is captured again, at most FRAME_RECOVERY_ATTEMPTS times per request,
+# within FRAME_RECOVERY_BUDGET_S counted from the end of the first capture (waits, captures and
+# conversions included), each attempt after FRAME_RECOVERY_WAIT_S
+FRAME_RECOVERY_ATTEMPTS = 2
+FRAME_RECOVERY_BUDGET_S = 1.0
+FRAME_RECOVERY_WAIT_S = 0.15
 PAGE_DEADLINE_S = 60        # one request, load to converted page (--page-deadline)
 CANCEL_GRACE_S = 2.0        # an abandoned request still blocked in Chromium after this ...
 KILL_GRACE_S = 5.0          # ... or one this long past its deadline: its renderers are ended
@@ -117,6 +124,10 @@ class Worker(threading.Thread):
         self.store = None           # the session's candidate store (D-137 U7): this thread only
         self.noregion_pending = None    # D-227: (page load, static part) of the last capture, for the live part
         self.noregion_runs = {"key": None, "n": 0, "seen": set()}
+        # D-228: frames of the page load shown that kept changing through a recovery (no recovery
+        # for them again until they are read unchanged), and the session's counters
+        self.frames_unstable = {"key": None, "ids": set()}
+        self.frame_recovery_stats = {"attempts": 0, "recovered": 0, "exhausted": 0, "skipped": 0, "ms": 0}
 
     # ------------------------------------------------ session thread
     def submit(self, job):
@@ -213,6 +224,78 @@ class Worker(threading.Thread):
         finally:
             self.closing.set()
             self.alive_after_close = self.browser.close()
+
+    def frame_recovery(self, job, st, key, cost):
+        """D-228: True to capture the page again because a frame with regions changed while its
+        pixels were taken (its regions were left out, D-214). Only after an interaction's dispatch
+        (nothing is dispatched again: the capture is taken again, nothing else); one recovery per
+        request (the state is the request's, so a second capture of the same request, as D-207's,
+        does not start another), at most FRAME_RECOVERY_ATTEMPTS captures within
+        FRAME_RECOVERY_BUDGET_S and before the request's deadline less the capture reserve; not for
+        frames that kept changing through an earlier recovery of the same page load. When the
+        frames do not settle, the last capture is used as it is: their regions left out. cost: the
+        last capture and conversion, in seconds (an attempt needs as long again)."""
+        from .convert import CAPTURE_RESERVE_S
+        cur = self.cur
+        if cur is None or job.get("task") != "interact" or "frames_changed" not in st:
+            return False
+        uns, fst = self.frames_unstable, self.frame_recovery_stats
+        if uns["key"] != key:
+            uns.update(key=key, ids=set())
+        uns["ids"] -= st.get("frames_stable") or set()      # read unchanged: may be recovered again
+        changed = {f for f, has_regions in st["frames_changed"].items() if has_regions}
+        rec = cur.get("frame_recovery")
+        now = time.monotonic()
+
+        def finish(outcome, why=""):
+            ms = int((now - rec["t0"]) * 1000)
+            fst[outcome] += 1
+            fst["ms"] += ms
+            rec["state"] = "done"
+            self.log(f"frame recovery (D-228): {why}, {rec['attempts']} more captures, +{ms} ms "
+                     f"(session: {fst['attempts']} captures, {fst['recovered']} recovered, {fst['exhausted']} "
+                     f"exhausted, {fst['skipped']} skipped, +{fst['ms']} ms)")
+            return False
+        if rec is None:
+            known = changed & uns["ids"]
+            if known:
+                fst["skipped"] += 1
+                self.log(f"frame recovery (D-228): {len(known)} frames that kept changing earlier in this page "
+                         f"load changed again; their regions are left out, no recovery")
+            want = changed - uns["ids"]
+            if not want:
+                return False
+            rec = cur["frame_recovery"] = {"state": "trying", "t0": now, "load": key, "attempts": 0, "ids": set()}
+        elif rec["state"] != "trying":
+            return False
+        want = changed - uns["ids"]
+        rec["ids"] |= want
+        if rec["load"] != key:
+            return finish("exhausted", "not completed: another page load")
+        if not want:
+            gone = len(rec["ids"] - (st.get("frames_stable") or set()))
+            return finish("recovered", "the frames were read unchanged" if not gone else
+                          f"{gone} frames gone, the others read unchanged")
+        if rec["attempts"] >= FRAME_RECOVERY_ATTEMPTS:
+            why = "attempts"
+        elif self.stale(job) or cur.get("ended"):
+            why = "request abandoned"
+        elif now + cost + FRAME_RECOVERY_WAIT_S > cur["deadline"] - CAPTURE_RESERVE_S:
+            why = "deadline"
+        elif now + cost + FRAME_RECOVERY_WAIT_S > rec["t0"] + FRAME_RECOVERY_BUDGET_S:
+            why = "time budget"
+        else:
+            why = None
+        if why:
+            uns["ids"] |= want
+            return finish("exhausted", f"{len(want)} frames still changing, regions left out ({why})")
+        rec["attempts"] += 1
+        fst["attempts"] += 1
+        self.log(f"frame recovery (D-228): {len(want)} frames changed while their pixels were taken; capturing "
+                 f"again (attempt {rec['attempts']} of {FRAME_RECOVERY_ATTEMPTS})")
+        time.sleep(FRAME_RECOVERY_WAIT_S)
+        self.check(job)
+        return True
 
     def noregion_after(self, job):
         """D-227 (log only): the live part of the no-region diagnostic, after the answer was posted,
@@ -454,6 +537,8 @@ class Worker(threading.Thread):
                 self.log(f"layout changed again during the second capture: {moved} bitmaps not where the "
                          f"snapshot had them, sent as placeholders")
                 note += f", {moved} bitmaps not shown (the page kept moving)"
+            if self.frame_recovery(job, st, key, t3 - t1):
+                continue
             if tuple(self.viewport()) == size or relayouts + 1 >= MAX_RELAYOUTS:
                 nr = st.get("noregion")
                 if nr and nr.get("pictures"):

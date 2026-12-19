@@ -1,0 +1,318 @@
+"""Bounded frame capture recovery (D-228): after an interaction, a frame that changed while its
+pixels were taken loses its regions (D-214); the page is then captured again, at most twice within
+about one second (waits, captures and conversions counted) and before the request's deadline, once
+per request, and not again for a frame that kept changing through an earlier recovery of the same
+page load. Nothing is dispatched again; one result and one document per request. When the frames
+do not settle, their regions stay left out.
+
+FrameRecoveryLogic: Worker.frame_recovery with a fake clock and synthetic conversion statistics
+(attempts, budget, deadline, nesting, page loads, frames known to keep changing).
+FrameRecovery: local pages (server/tests/pages/frec*.html) in one Worker, as
+tests/test_frames_click.py, whose helpers this reuses: a temporary change, a delayed replacement,
+continuous change, same-origin, cross-origin and nested frames, two frames changing independently,
+the frame removed or the page navigating during the recovery, a deadline that leaves no room, and
+the user's input counted by the page (each click, text and submission exactly once).
+
+Run from server/: ../.venv/bin/python -m unittest tests.test_frame_recovery
+(SPLITWEB_TEST_BROWSER=headed for the headed backend.)"""
+import os
+import sys
+import time
+import unittest
+from types import SimpleNamespace
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+
+from tests import BROWSER  # noqa: E402
+import tests.test_frames_click as FC  # noqa: E402  (its helpers; a module, so its tests do not run here)
+
+SAME, CROSS, NEST = (20, 20), (20, 200), (20, 410)      # frec.html: the frames' content origins
+B, R, K, N, PLAIN = (60, 25), (180, 25), (60, 65), (180, 65), (60, 105)     # frec-inner.html buttons
+
+
+def at(origin, p):
+    return origin[0] + p[0], origin[1] + p[1]
+
+
+# ------------------------------------------------------------------------------------- the logic
+class FakeClock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+class FrameRecoveryLogic(unittest.TestCase):
+    def setUp(self):
+        from browsing import worker as W
+        self.W = W
+        self.clock = FakeClock()
+        self.real_time = W.time
+        W.time = SimpleNamespace(monotonic=self.clock.monotonic, sleep=self.clock.sleep, perf_counter=time.perf_counter)
+        w = W.Worker.__new__(W.Worker)
+        w.log_lines = []
+        w.log = w.log_lines.append
+        w.current_gen = lambda: 1
+        w.frames_unstable = {"key": None, "ids": set()}
+        w.frame_recovery_stats = {"attempts": 0, "recovered": 0, "exhausted": 0, "skipped": 0, "ms": 0}
+        self.w = w
+        self.job()
+
+    def tearDown(self):
+        self.W.time = self.real_time
+
+    def job(self, task="interact", deadline=60.0):
+        self.j = {"gen": 1, "task": task}
+        self.w.cur = {"job": self.j, "stage": None, "deadline": self.clock.t + deadline, "ended": None}
+
+    def step(self, changed=(), stable=(), key="L1", cost=0.1, no_regions=()):
+        st = {"frames_changed": {f: True for f in changed}, "frames_stable": set(stable)}
+        st["frames_changed"].update({f: False for f in no_regions})
+        r = self.w.frame_recovery(self.j, st, key, cost)
+        self.clock.t += cost if r else 0
+        return r
+
+    def stats(self):
+        return self.w.frame_recovery_stats
+
+    def test_frame_gone(self):
+        self.assertTrue(self.step(changed={"A", "B"}))
+        self.assertFalse(self.step(stable={"B"}))                # A is no longer in the page
+        self.assertIn("1 frames gone, the others read unchanged", self.w.log_lines[-1])
+
+    def test_recovered(self):
+        self.assertTrue(self.step(changed={"A"}))
+        self.assertFalse(self.step(stable={"A"}))
+        self.assertEqual((self.stats()["attempts"], self.stats()["recovered"], self.stats()["exhausted"]), (1, 1, 0))
+        self.assertIn("read unchanged", self.w.log_lines[-1])
+
+    def test_attempts_bounded_then_known(self):
+        self.assertTrue(self.step(changed={"A"}))
+        self.assertTrue(self.step(changed={"A"}))
+        self.assertFalse(self.step(changed={"A"}))            # two attempts, no third
+        self.assertEqual((self.stats()["attempts"], self.stats()["exhausted"]), (2, 1))
+        self.assertIn("(attempts)", self.w.log_lines[-1])
+        # the next request of the same page load: no latency for the frame that keeps changing
+        self.job()
+        self.assertFalse(self.step(changed={"A"}))
+        self.assertEqual((self.stats()["attempts"], self.stats()["skipped"]), (2, 1))
+        # read unchanged later: it may be recovered again
+        self.job()
+        self.assertFalse(self.step(stable={"A"}))
+        self.job()
+        self.assertTrue(self.step(changed={"A"}))
+        # a new page load forgets the frames that kept changing
+        self.w.frames_unstable["ids"].add("B")
+        self.job()
+        self.assertTrue(self.step(changed={"B"}, key="L2"))
+
+    def test_time_budget_counts_captures(self):
+        self.assertTrue(self.step(changed={"A"}, cost=0.4))     # 0 + 0.4 + 0.15 <= 1.0
+        self.assertFalse(self.step(changed={"A"}, cost=0.4))    # 0.55 + 0.4 + 0.15 > 1.0
+        self.assertIn("(time budget)", self.w.log_lines[-1])
+        self.assertEqual(self.stats()["attempts"], 1)
+
+    def test_slow_capture_never_attempts(self):
+        self.assertFalse(self.step(changed={"A"}, cost=0.9))
+        self.assertEqual((self.stats()["attempts"], self.stats()["exhausted"]), (0, 1))
+
+    def test_deadline(self):
+        from browsing.convert import CAPTURE_RESERVE_S
+        self.job(deadline=CAPTURE_RESERVE_S + 0.2)
+        self.assertFalse(self.step(changed={"A"}))
+        self.assertIn("(deadline)", self.w.log_lines[-1])
+        self.assertEqual(self.stats()["attempts"], 0)
+
+    def test_one_recovery_per_request(self):
+        """A second capture of the same request (D-207's) starts no recovery of its own."""
+        self.assertTrue(self.step(changed={"A"}))
+        self.assertFalse(self.step(stable={"A"}))
+        self.assertFalse(self.step(changed={"A"}))            # same request: done
+        self.assertEqual(self.stats()["attempts"], 1)
+
+    def test_not_after_loads_and_not_without_regions(self):
+        self.job(task=None)
+        self.assertFalse(self.step(changed={"A"}))
+        self.job()
+        self.assertFalse(self.step(no_regions={"A"}))
+        self.assertEqual(self.stats()["attempts"], 0)
+        self.assertFalse(self.w.frame_recovery(self.j, {}, "L1", 0.1))       # no frames shown
+
+    def test_page_load_changed(self):
+        self.assertTrue(self.step(changed={"A"}))
+        self.assertFalse(self.step(changed={"A"}, key="L2"))
+        self.assertIn("another page load", self.w.log_lines[-1])
+
+    def test_abandoned(self):
+        self.assertTrue(self.step(changed={"A"}))
+        self.w.current_gen = lambda: 2
+        self.assertFalse(self.step(changed={"A"}))
+        self.assertIn("(request abandoned)", self.w.log_lines[-1])
+
+    def test_counters_in_log(self):
+        self.assertTrue(self.step(changed={"A"}, cost=0.2))
+        self.assertFalse(self.step(stable={"A"}))
+        self.assertRegex(self.w.log_lines[-1], r"1 more captures, \+\d+ ms \(session: 1 captures, 1 recovered, "
+                                               r"0 exhausted, 0 skipped, \+\d+ ms\)")
+        self.assertGreaterEqual(self.stats()["ms"], 350)
+
+
+# ------------------------------------------------------------------------------------- the pages
+class FrameRecovery(unittest.TestCase):
+    _h = FC.FrameClicks.__dict__
+    setUpClass, tearDownClass = _h["setUpClass"], _h["tearDownClass"]
+    results, load, region_at, region_object, frame = _h["results"], _h["load"], _h["region_at"], \
+        _h["region_object"], _h["frame"]
+
+    def act(self, doc, p, op="click", text=None, submit=False, deadline_s=58.0, after=None):
+        """One interaction on the region at page point p: (outcome name, after(page), its log lines,
+        seconds from receipt to the result). Exactly one result is required."""
+        from browsing import interact
+        from browsing.interact import Interaction, OUTCOME_NAMES
+        tn, info, kind = self.region_at(doc.page, p)
+        type(self).seq += 1
+        now = time.monotonic()
+        job = {"task": "interact", "gen": 1, "seq": self.seq, "origin": now, "deadline": now + deadline_s,
+               "load": doc.load, "shown": doc.page, "bid": info[0], "kind": kind, "url": "(interaction)"}
+        if op == "click":
+            job.update(op="click", x=p[0], y=p[1], sx=0, sy=0, layer=None)
+        else:
+            fl = doc.page.fields.get(tn)
+            job.update(op="text", text=text, submit=submit, vkey=fl[1] if fl else None, multiline=False)
+        if len(info) > 2:
+            job["frame"] = info[2]
+        seen, real = {}, Interaction.run
+
+        def run(ia):
+            try:
+                return real(ia)
+            finally:
+                if after:
+                    seen["v"] = after(ia.b.page)
+        start = len(self.log)
+        Interaction.run = run
+        try:
+            self.w.submit(job)
+            res = self.results()
+            time.sleep(0.3)
+            res += self.w.take()
+        finally:
+            Interaction.run = real
+        self.assertEqual(len(res), 1, "exactly one result per request")
+        self.assertIs(interact.Interaction.run, real)
+        r = res[0]
+        if r.page is not None:
+            doc = SimpleNamespace(page=r.page, load=r.load)
+        self.last = doc
+        return OUTCOME_NAMES[r.interaction["outcome"]], seen.get("v"), self.log[start:], time.monotonic() - now
+
+    @staticmethod
+    def rec_lines(lines):
+        return [ln for ln in lines if ln.startswith("frame recovery (D-228)")]
+
+    def hits(self, path):
+        return lambda page: self.frame(page, path).evaluate("window.hits")
+
+    def test_backend(self):
+        self.assertEqual(self.w.browser.backend, BROWSER)
+
+    def test_temporary_change(self):
+        """A frame that changes for 0.8 s after the click: captured again until it is unchanged;
+        its regions are in the document sent, and the click was dispatched once."""
+        for origin, path in ((SAME, ["same"]), (CROSS, ["cross"]), (NEST, ["nest", "in"])):
+            doc = self.load("frec.html")
+            out, hits, lines, _ = self.act(doc, at(origin, B), after=self.hits(path))
+            rec = self.rec_lines(lines)
+            self.assertEqual(out, "REFRESHED", (path, lines[-12:]))
+            self.assertEqual(hits, ["b"], path)
+            self.assertTrue(any("capturing again" in ln for ln in rec), (path, rec))
+            self.assertIn("read unchanged", rec[-1], (path, rec))
+            self.assertIsNotNone(self.region_object(self.last.page, at(origin, PLAIN)), path)
+
+    def test_delayed_replacement(self):
+        """The clicked button is replaced after 0.25 s and the new one fades in: once the frame is
+        read unchanged, the new button has a region and a click on it reaches it, once."""
+        doc = self.load("frec.html")
+        out, hits, lines, _ = self.act(doc, at(SAME, R), after=self.hits(["same"]))
+        self.assertEqual((out, hits), ("REFRESHED", ["r"]), lines[-12:])
+        rec = self.rec_lines(lines)
+        self.assertTrue(rec and "read unchanged" in rec[-1], rec)
+        out, hits, lines, _ = self.act(self.last, at(SAME, R), after=self.hits(["same"]))
+        self.assertEqual(hits, ["r", "r2"], lines[-12:])
+
+    def test_continuous_change(self):
+        """A frame that never stops changing: two more captures at most, about one second, then its
+        regions are left out; later requests of the same page load add no recovery for it."""
+        doc = self.load("frec-multi.html")
+        out, hits, lines, dt = self.act(doc, at(SAME, B), after=self.hits(["a"]))
+        rec = self.rec_lines(lines)
+        self.assertEqual(hits, ["b"])
+        self.assertIn("still changing", rec[-1], rec)
+        self.assertLessEqual(sum("capturing again" in ln for ln in rec), 2)
+        self.assertIsNone(self.region_object(self.last.page, at(CROSS, PLAIN)))      # #c: left out
+        self.assertIsNotNone(self.region_object(self.last.page, at(SAME, PLAIN)))    # #a: recovered
+        out, hits, lines, dt2 = self.act(self.last, at(SAME, PLAIN), after=self.hits(["a"]))
+        rec = self.rec_lines(lines)
+        self.assertEqual(hits, ["b", "p"])
+        self.assertFalse(any("capturing again" in ln for ln in rec), rec)
+        self.assertTrue(any("no recovery" in ln for ln in rec), rec)
+
+    def test_multiple_frames(self):
+        """A form submission makes two frames (one of another site) change for a while at once:
+        the recovery waits for both; the text is typed and submitted exactly once, and an
+        earlier click is not dispatched again."""
+        doc = self.load("frec.html")
+        out, _, lines, _ = self.act(doc, at(SAME, PLAIN), after=self.hits(["same"]))
+        doc = self.last
+
+        def go(pg):
+            return (pg.evaluate("[window.subs, window.typed]"), self.frame(pg, ["same"]).evaluate("window.hits"))
+        from browsing.convert import TEXT_INPUT
+        q = next(tuple(v / 64 for v in o["bounds"]) for o in doc.page.objects
+                 if o.get("kind") == TEXT_INPUT and "target_node" in o)
+        out, (sub, hits), lines, _ = self.act(doc, (q[0] + 5, q[1] + 5), op="text", text="abc", submit=True,
+                                              after=go)
+        self.assertEqual(sub, [1, "abc"], "typed and submitted exactly once")
+        self.assertEqual(hits, ["p"], "the earlier click was not dispatched again")
+        rec = self.rec_lines(lines)
+        self.assertTrue(any("2 frames changed" in ln for ln in rec), rec)
+        self.assertTrue(rec and "read unchanged" in rec[-1], rec)
+        for origin in (SAME, CROSS):
+            self.assertIsNotNone(self.region_object(self.last.page, at(origin, PLAIN)), origin)
+
+    def test_frame_removed_during_recovery(self):
+        doc = self.load("frec.html")
+        out, n, lines, _ = self.act(doc, at(SAME, K), after=lambda pg: pg.evaluate("localStorage.getItem('frec-k')"))
+        self.assertEqual(n, "1", lines[-12:])
+        self.assertIn(out, ("REFRESHED", "NO_CHANGE"))
+        rec = self.rec_lines(lines)
+        self.assertTrue(rec and ("frames gone" in rec[-1] or "(attempts)" in rec[-1] or "(time budget)" in rec[-1]), rec)
+        self.assertIsNone(self.region_object(self.last.page, at(SAME, PLAIN)))
+
+    def test_navigation_during_recovery(self):
+        doc = self.load("frec.html")
+        out, n, lines, _ = self.act(doc, at(SAME, N), after=lambda pg: pg.evaluate("localStorage.getItem('frec-n')"))
+        self.assertIn(out, ("NAVIGATED", "REFRESHED"), lines[-12:])
+        self.assertEqual(n, "1")
+        if out == "NAVIGATED":
+            self.assertNotEqual(self.last.load, doc.load)
+
+    def test_deadline_leaves_no_room(self):
+        from browsing.convert import CAPTURE_RESERVE_S
+        doc = self.load("frec.html")
+        out, hits, lines, _ = self.act(doc, at(SAME, B), deadline_s=CAPTURE_RESERVE_S + 0.6,
+                                       after=self.hits(["same"]))
+        rec = self.rec_lines(lines)
+        self.assertEqual(hits, ["b"])
+        self.assertTrue(rec and "(deadline)" in rec[-1], rec)
+        self.assertFalse(any("capturing again" in ln for ln in rec), rec)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -510,6 +510,10 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
   centre lies in no region, by reason; after the page was sent, a "no region, live" line gives the browser's
   hit test at their centre and where click, mouse, pointer and touch listeners sit (the element, an ancestor,
   the document, the window). Log only: clicks outside every region are still not sent.
+- After a click, a frame that changed while its pixels were taken (an animation that had just started) would
+  have no regions; the page is captured again, at most twice within about one second, until the frame is read
+  unchanged (D-228, "frame recovery" in the log). A frame that never stops changing keeps no regions and is not
+  waited for again during that page load.
 - A page is laid out at the client's window width; a page wider than the window is
   clamped.
 

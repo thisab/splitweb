@@ -9095,3 +9095,43 @@ it runs no page script, does not scroll and dispatches nothing. A listener on an
 document or the window shows that delegation is possible, not that the picture acts (pages listen
 there for many reasons); the diagnostic is evidence for a later design of script-only click
 targets, which stays deferred.
+
+## D-228 · 2026-12-19 · Bounded capture recovery for frames that change while their pixels are taken
+
+**Problem.** A frame whose visible state changes between its scan and the end of its pixel
+capture loses all its regions (D-214, PROTOCOL.md 9.5.1 Coherence). After a click that starts a
+short animation inside a frame (a tile that fades and is replaced), the refresh sent had no
+regions in that frame, and nothing captured it again: the late recapture (10.13) is only for new
+page loads. The user was left with a picture and nothing to click.
+
+**Decision.** After an interaction's dispatch, when a frame that would have regions was left out
+for that reason, the worker captures the whole page again (`Worker.frame_recovery`):
+
+- at most 2 more captures per request, each after a 0.15 s wait, within one budget of 1 s
+  counted from the end of the first capture, captures and conversions included: an attempt starts
+  only if the last capture's duration plus the wait still fits, and only before the request's
+  deadline less the capture reserve;
+- one recovery per request: its state belongs to the request, so a second capture of the same
+  request (D-207's recovery, a recapture because the page moved) starts none and the attempts do
+  not multiply;
+- a frame still changing when the recovery ends is remembered for the page load: later requests do
+  not wait for it (a continuously animated frame costs one bounded recovery per page load, not one
+  per click); it may be recovered again once a capture reads it unchanged;
+- the recovery stops when the page load changes (the request's result is then what D-207 and step
+  6 make of it), when the request is abandoned, and when its frames are gone.
+
+**Kept.** Nothing is dispatched again: only the capture is repeated. D-214's checks are
+unchanged: regions are sent only for frames read unchanged around their pixels; when the frames do
+not settle, the last capture is sent as it is, with their regions left out. One result and one
+document per request (the earlier captures are discarded, as for a recapture because the page
+moved). Only interactions recover; loads and late recaptures do not.
+
+**Whole page, not only the affected frames.** A frame's image is cut from the page's own pixels
+and its regions are placed at the main document's paint order, clip and frame box from the same
+snapshot; mixing a newer frame capture into an older document would break that consistency. The
+recovery is therefore started only by the frames concerned, and repeats the whole capture.
+
+**Diagnostics.** Log lines "frame recovery (D-228)": each attempt, then the outcome (read
+unchanged, frames gone, or still changing with the reason: attempts, time budget, deadline,
+request abandoned, another page load), the captures added and the latency added; the session's
+counters (captures, recovered, exhausted, skipped, total latency added).

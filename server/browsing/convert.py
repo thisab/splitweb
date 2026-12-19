@@ -1127,6 +1127,10 @@ class Converter:
         whole, or whose visible state changed while its pixels were taken."""
         from .frames import DEPTH_MAX, FRAME_REGIONS_MAX
         fs, fl = {}, {}
+        # D-228: the frames left without regions because they changed while their pixels were
+        # taken ({frame id: it would have regions}), and the frames read as unchanged (for the
+        # worker's bounded recovery; never logged)
+        st["frames_changed"], st["frames_stable"] = {}, set()
 
         def count(why):
             fs[why] = fs.get(why, 0) + 1
@@ -1143,7 +1147,9 @@ class Converter:
                 return
             if fd.frame_id in changed:
                 count("changed while its pixels were taken")
+                st["frames_changed"][fd.frame_id] = bool(fd.items or fd.owners)
                 return
+            st["frames_stable"].add(fd.frame_id)
             if fd.over:
                 count("too large to read whole")
                 return
