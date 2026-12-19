@@ -797,7 +797,7 @@ class BrowseImages(unittest.TestCase):
                                ("tight", ["--image-budget", "40000", "--decode-reserve", "10000",
                                           "--max-images", "3"])):
                 r = subprocess.run([sys.executable, CHECK, "--port", str(srv.port)] + opts
-                                   + [f"go:{H}/fidelity.html", f"go:{H}/boxes.html", "back",
+                                   + [f"go:http://{H}/fidelity.html", f"go:http://{H}/boxes.html", "back",
                                       "resize:800x500"], capture_output=True, text=True, timeout=300)
                 runs[name] = r.stdout + r.stderr
         finally:

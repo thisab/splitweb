@@ -40,11 +40,11 @@ class NavigationTest(unittest.TestCase):
                 start += line
                 if not line and srv.poll() is not None:
                     self.fail("the server exited before listening:\n" + start)
-            actions = [f"go:{H}/links.html", "click:20,20", "back", "forward", "reload", "back",
+            actions = [f"go:http://{H}/links.html", "click:20,20", "back", "forward", "reload", "back",
                        "click:20,80", "_forward", "ping:1", "back", "click:310,170", "back",
                        f"go:http://{H}/links.html", "forward", "click:310,50", "back",
-                       "_click:310,20", "wait:1", "stop", "ping:2", f"go:{H}/text.html", "back",
-                       "_click:310,20", "wait:1", f"go:{H}/boxes.html", "wait:3",
+                       "_click:310,20", "wait:1", "stop", "ping:2", f"go:http://{H}/text.html", "back",
+                       "_click:310,20", "wait:1", f"go:http://{H}/boxes.html", "wait:3",
                        "resize:800x500", "back", "click:20,20"]
             t0 = time.monotonic()
             r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "synthetic", "check.py"),

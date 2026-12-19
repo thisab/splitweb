@@ -14,7 +14,7 @@ import signal
 import threading
 import time
 from contextlib import contextmanager
-from urllib.parse import urldefrag
+from urllib.parse import urldefrag, urlsplit
 from .world import World
 
 SETTLE_MAX_MS = 3000
@@ -510,16 +510,17 @@ class Worker(threading.Thread):
         return (w, h)
 
     def navigate(self, job):
-        """Loads the job's URL (then its http alternative); None, or the reason it failed."""
+        """Loads the job's URL. Only an initial pre-TLS refusal can permit HTTP (D-217)."""
         from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
         b = self.browser
-        err = None
         self.nav = None
-        for url in [job["url"]] + ([job["alt"]] if job.get("alt") else []):
+        url, alt = job["url"], job.get("alt")
+        while True:
             if self.stale(job):
                 return "stopped"
             b.fresh_page()
             b.guard.take()
+            nav0 = b.nav_requests
             try:
                 left = self.cur["deadline"] - time.monotonic() if self.cur else self.a.load_timeout
                 r = b.page.goto(url, wait_until="load",
@@ -527,26 +528,26 @@ class Worker(threading.Thread):
                                 referer=job.get("referer") or None)
             except PlaywrightTimeout:
                 if b.page.url in ("about:blank", ""):
-                    err = f"no answer within {self.a.load_timeout} s"
-                    continue
+                    return f"no answer within {self.a.load_timeout} s"
                 self.log(f"{url}: load event not reached in {self.a.load_timeout} s, showing what arrived")
                 return None
             except PlaywrightError as e:
-                err = explain(str(e).splitlines()[0], b.guard.take())
+                first, events = str(e).splitlines()[0], b.guard.take()
+                if not alt or b.nav_requests != nav0 + 1 or not initial_refusal(url, first, events):
+                    return explain(first, events)
+                url, alt = alt, None
                 continue
             self.nav = main_document(r)
             if r is not None and r.headers.get("x-splitweb-refused") == "1":
                 ev = [t for k, t in b.guard.take() if k == "refused"]
-                err = ("the name could not be resolved" if ev and all("cannot resolve" in t for t in ev)
-                       else "refused: the address is not a public internet destination")
-                continue
+                return ("the name could not be resolved" if ev and all("cannot resolve" in t for t in ev)
+                        else "refused: the address is not a public internet destination")
             self.log(f"main document: {describe_chain(self.nav)}")
             try:
                 b.page.wait_for_load_state("networkidle", timeout=SETTLE_MAX_MS)
             except PlaywrightTimeout:
                 pass
             return None
-        return err
 
 
 NEAR_EMPTY_CHARS = 64      # an HTTP 200 page with fewer characters and no images ...
@@ -642,6 +643,25 @@ def outcome(nav, st, note):
         return (f"HTTP {status} with almost no content ({st['chars']} characters, no images): "
                 f"possibly an error or a page that needs scripts or verification")
     return f"HTTP {status}, content"
+
+
+def initial_refusal(url, message, events):
+    """Require both Chromium and the guard to report a failed first connection.
+    No TLS errors, redirects, unrelated guard traffic or ambiguous failures.
+    Match the error token, never text in a URL or a Playwright call log."""
+    code = message.removeprefix("Page.goto: ").partition(" ")[0]
+    if code not in ("net::ERR_TUNNEL_CONNECTION_FAILED", "net::ERR_CONNECTION_REFUSED"):
+        return False
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None:
+            return False
+        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+        authority = f"{host}:{parsed.port if parsed.port is not None else 443}"
+    except ValueError:
+        return False
+    # Chromium can try the same CONNECT more than once for a single request.
+    return bool(events) and all(e == ("connect_refused", authority) for e in events)
 
 
 def explain(msg, events):

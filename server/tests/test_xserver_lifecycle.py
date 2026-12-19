@@ -372,7 +372,7 @@ class HeadedLifecycle(unittest.TestCase):
         """A client that loads a page and stays connected (check.py ends with a long wait)."""
         self.client = subprocess.Popen(
             [PYTHON, os.path.join(PROJ, "tools", "synthetic", "check.py"), "--port", str(self.port),
-             "go:127.0.0.1:%d/text.html" % self.wp, "wait:120"],
+             "go:http://127.0.0.1:%d/text.html" % self.wp, "wait:120"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.started.append(self.client)
         self.assertTrue(wait_for(lambda: any("Chromium started" in l for l in self.out), 60),

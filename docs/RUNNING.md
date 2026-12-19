@@ -430,8 +430,11 @@ development plaintext channel (not encrypted), listening on 192.0.2.10:8091`. Wi
 
 The client's `SPLITWEB.INI` is that of section 3 with this server's address and port.
 Type an address in the client: `news.ycombinator.com`, or
-`en.wikipedia.org/wiki/Intel_80486`. An address without `http://` or `https://` is tried
-with `https://` first, then `http://`.
+`en.wikipedia.org/wiki/Intel_80486`. An address without a scheme is tried with
+`https://` first. SplitWeb may retry over plain HTTP only if the initial connection
+was refused before TLS (D-217). Certificate errors, TLS failures and timeouts never
+trigger this retry. Type `http://` explicitly for a known HTTP-only service, including
+a local test origin serving plain HTTP on a custom port.
 
 A quick check from the same machine, without the Windows client:
 

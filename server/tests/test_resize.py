@@ -68,7 +68,7 @@ class SessionResizeTest(unittest.TestCase):
         s.history, s.shown, s.at = [("http://a.test/", "http://a.test/")], -1, 0
         s.job = {"gen": 5, "index": 0, "new": True, "t0": time.monotonic()}
         s.last_page = s.shown_size = None
-        s.links, s.alt, s.reloading = {}, {}, False
+        s.links, s.reloading = {}, False
         s.presented, s.submitted = [], []
         s.present = lambda page, t0, **kw: s.presented.append(page)
         s.ia = s.recap = s.shown_load = None

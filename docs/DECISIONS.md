@@ -8791,3 +8791,22 @@ on each backend (13 tests each). A secure loopback page returned no WebGL 1 or 2
 Canvas 2D readback and the captured screenshot agreed. Both exposed the WebGPU interface
 but returned no adapter. This result is specific to the host and builds. No render-device
 descriptor was observed in the headed GPU process during the check.
+
+## D-217 · 2026-12-19 · Limit the HTTP retry to the original address request
+
+**Decision.** Narrow D-085. Only a new address without a scheme can carry an HTTP
+alternative, consumed at most once. Never cache permission by URL. History, reload,
+resize, links with explicit schemes and subsequent requests carry no such permission.
+Require a single main navigation request, Chromium reporting a tunnel or connection
+failure and the guard recording only TCP refusals for that exact HTTPS authority.
+Chromium may repeat CONNECT. No retry after a redirect, timeout, certificate, TLS,
+integrity, policy or unclassified error. Explicit HTTP remains available subject to
+the ordinary guard and browser rules.
+
+**Rationale and costs.** A failed authenticated connection must not silently send the
+request in cleartext. A general tunnel error alone says too little. Disallowing every
+retry would lose the convenience of a bare name on a host with a closed HTTPS port.
+This narrower exception still permits a network adversary to force a refusal for a bare
+name. Use an explicit HTTPS address to require HTTPS for the initial request. Ambiguous
+guard activity fails closed. HTTP-only services answering on the same port need an
+explicit scheme. No change to server-client transport or the wire format.

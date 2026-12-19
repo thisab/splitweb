@@ -129,11 +129,11 @@ class BrowseScrollTest(unittest.TestCase):
         srv = start([os.path.join(ROOT, "server", "browse.py"), "--plaintext", *BROWSER_ARGS, "--port", str(sp),
                      "--allow-test-origin", H])
         try:
-            a = run(sp, f"go:{H}/anchors.html#named", "click:20,20", "click:20,140", "back",
+            a = run(sp, f"go:http://{H}/anchors.html#named", "click:20,20", "click:20,140", "back",
                     f"go:http://{H}/anchors.html#caf%C3%A9", "click:20,80", "click:20,170",
                     "click:320,20", "back")
             got = [summary(a[i][1]) for i in range(1, 10)]
-            n = run(sp, f"go:{H}/anchors.html#deep", "click:20,170", no_scroll=True)
+            n = run(sp, f"go:http://{H}/anchors.html#deep", "click:20,170", no_scroll=True)
             plain = [summary(n[i][1]) for i in range(1, 3)]
         finally:
             srv.terminate()

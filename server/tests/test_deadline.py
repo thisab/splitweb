@@ -37,9 +37,9 @@ class DeadlineTest(unittest.TestCase):
                 if not line and srv.poll() is not None:
                     self.fail("the server exited before listening:\n" + start)
             actions = [f"go:http://{H}/busy.html",              # ends at its deadline
-                       f"go:{H}/text.html",                     # served normally afterwards
+                       f"go:http://{H}/text.html",              # served normally afterwards
                        f"_go:http://{H}/busy.html", "wait:2", "stop",  # abandoned while blocked
-                       f"go:{H}/boxes.html"]
+                       f"go:http://{H}/boxes.html"]
             t0 = time.monotonic()
             r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "synthetic", "check.py"),
                                 "--port", str(sp), "--no-scroll"] + actions,

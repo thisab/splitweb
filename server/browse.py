@@ -59,7 +59,6 @@ class BrowseSession(Session):
         self.job = None             # {gen, index, new, t0} of the request in progress
         self.reloading = False
         self.loads = 0
-        self.alt = {}               # https key -> http alternative for addresses typed without a scheme
         self.links = {}             # target_node -> URL, of the document shown
         self.shown_size = None      # (w, h) the document shown was laid out for
         self.recap = None           # the late recapture planned: origin, gen (None: not started), load
@@ -81,8 +80,8 @@ class BrowseSession(Session):
                       f"(viewport {self.vw}x{self.vh}, {b.memory_kib() // 1024} MB resident)")
 
     def resolve(self, typed):
-        """http and https only. An address without a scheme is tried with https, then
-        http (D-085). Where it may go is decided per request by the network guard."""
+        """The entry key is the original address, the announced URL includes the scheme.
+        Only open_entry may use a missing scheme to offer a fallback (D-217)."""
         t = typed.strip()
         if not t or any(c in t for c in " \t\r\n"):
             return None
@@ -91,9 +90,7 @@ class BrowseSession(Session):
             if scheme.lower() not in ("http", "https") or not rest:
                 return None
             return t, t
-        key = "https://" + t
-        self.alt[key] = "http://" + t
-        return key, key
+        return t, "https://" + t
 
     def no_page(self, typed):
         return f"cannot open {typed}: only http:// and https:// addresses"
@@ -106,15 +103,17 @@ class BrowseSession(Session):
         """A typed address or a link. The address of the document shown reloads it; a
         fragment of it is handled by the session core without a load (D-094, D-115)."""
         r = self.resolve(typed)
-        if r and self.shown >= 0 and self.last_page is not None and "#" not in r[0] \
-                and norm(r[0]) == norm(self.history[self.shown][1]):
-            log(self.sid, f"{r[0]}: the address shown, reloaded")
+        if r and self.shown >= 0 and self.last_page is not None and "#" not in r[1] \
+                and norm(r[1]) == norm(self.history[self.shown][1]):
+            log(self.sid, f"{r[1]}: the address shown, reloaded")
             self.on_reload({})
             return
         super().go(typed)
 
     def open_entry(self, r):
-        self.request(self.at, new=True)
+        typed, url = r
+        self.history[self.at] = (url, url)
+        self.request(self.at, new=True, alt="http://" + typed if typed != url else None)
 
     def show(self):
         """BACK, FORWARD, RELOAD, RESIZE: (re)load the entry self.at on the worker."""
@@ -164,15 +163,15 @@ class BrowseSession(Session):
             del self.history[job["index"]:]
         self.at = self.shown if 0 <= self.shown < len(self.history) else len(self.history) - 1
 
-    def request(self, idx, new):
+    def request(self, idx, new, alt=None):
         if self.job:
             self.abandon()
         self.gen += 1
-        key, url = self.history[idx]
+        url = self.history[idx][1]
         referer = self.history[self.shown][1] if new and self.shown >= 0 else None
         self.job = {"gen": self.gen, "index": idx, "new": new, "t0": time.monotonic()}
         self.at = idx
-        self.worker.submit({"gen": self.gen, "url": url, "alt": self.alt.get(url),
+        self.worker.submit({"gen": self.gen, "url": url, "alt": alt,
                             "reload": self.reloading, "referer": referer})
 
     def tick(self):

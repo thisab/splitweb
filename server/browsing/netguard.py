@@ -122,7 +122,13 @@ class _Handler(socketserver.BaseRequestHandler):
             if method == "CONNECT":
                 host, _, port = target.rpartition(":")
                 dest = g.policy.destination(host, int(port))
-                up = socket.create_connection(dest, timeout=CONNECT_TIMEOUT)
+                try:
+                    up = socket.create_connection(dest, timeout=CONNECT_TIMEOUT)
+                except ConnectionRefusedError:
+                    # Positive evidence of a refusal before a tunnel existed (D-217).
+                    # A generic 502 or Chromium tunnel error is insufficient.
+                    g.note("connect_refused", target)
+                    return self.reply(502, "connection refused")
                 g.note("allowed", f"CONNECT {target} -> {dest[0]}")
                 c.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 if rest:
@@ -185,7 +191,7 @@ class Guard:
     def __init__(self, policy, log=None):
         self.policy, self.log = policy, log
         self.lock = threading.Lock()
-        self.events = []        # (kind, text): allowed, refused, failed, stopped
+        self.events = []        # (kind, text): allowed, refused, connect_refused, failed, stopped
         self.active = set()     # (client, upstream) sockets being relayed
         self.blocked = False
         self.srv = _Server(("127.0.0.1", 0), _Handler)

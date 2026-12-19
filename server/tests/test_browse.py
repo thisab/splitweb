@@ -48,13 +48,15 @@ class BrowseTest(unittest.TestCase):
             for fmt, extra in (("rgb555", []), ("pal8", ["--document-budget", "1500"])):
                 r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "synthetic", "check.py"),
                                     "--port", str(sp), "--format", fmt] + extra +
-                                   [f"go:127.0.0.1:{wp}/text.html", "resize:800x500",
+                                   [f"go:127.0.0.1:{wp}/text.html",   # TLS to a plaintext server must fail
+                                    f"go:http://127.0.0.1:{wp}/text.html", "resize:800x500",
                                     f"go:http://127.0.0.1:{wp}/boxes.html", "reload",
                                     "go:nosuch.invalid", "go:http://10.0.0.1/", "_go:ftp://x/", "ping:7", "back"],
                                    capture_output=True, text=True, timeout=180)
                 out = r.stdout + r.stderr
                 self.assertIn(" 0 problems", out, out[-3000:])
                 self.assertEqual(r.returncode, 0, out[-3000:])
+                self.assertIn(f"https://127.0.0.1:{wp}/text.html", out)
                 self.assertIn(f"http://127.0.0.1:{wp}/text.html", out)
             time.sleep(3)       # the last session closes its browser
         finally:
