@@ -8874,3 +8874,44 @@ on shell and headed, each with 424 passes and six opt-in Xvfb tests skipped.
 Separate sandbox checks passed for both. Both reported software compositing.
 Secure loopback probes obtained no WebGPU adapter, including explicit fallback
 and compatibility requests. This measures these builds on this host only.
+
+## D-221 · 2026-12-19 · Diagnostics for bitmaps, background images and blank captures
+
+**Decision.** Add three log-only diagnostics to every capture line, with no change to
+the protocol, the Page or any image budget or document limit.
+D1: the lines of captures other than a load (refresh, interaction, relayout) also give
+the bitmaps by kind, reused and not captured, and the boxes clipped out, as the load
+line already did.
+D2: a census of boxes with a computed `background-image`: boxes, those in the viewport,
+pseudo-elements, layers by kind (`url()`, `image-set()` in both spellings, gradients of
+every form, other functions), boxes inside their own bitmap (replaced elements and form
+controls), boxes clipped to their text, and boxes not drawn, split into bare boxes and
+boxes with painted content of their own over them (text, child boxes, pseudo-elements;
+each painting entry is checked against its nearest such ancestor). Element names come
+from a fixed set; all other names are counted as "other" or "other pseudo". The visible
+area not drawn is summed. Hidden, transparent and clipped-out boxes are not counted.
+D3: captured bitmaps of at least 8 px on each side whose pixels have one colour, by kind,
+and whether the element or an ancestor is translucent, has a non-zero transition
+duration or names an animation. Two computed properties, `transition-duration` and
+`animation-name`, are added to the snapshot for this.
+
+**Privacy and bounds.** No URL, host, query, class name, identifier or text reaches the
+log: counts, a fixed set of names, areas and times only. Layer kinds are read from the
+computed value once per distinct value; quoted strings are skipped with a search for the
+closing quote, so a long `data:` URL costs one search. The foreground check is one pass
+over the layout entries with memoised ancestor lookups, run only when some background
+image is not drawn. The flatness check is one Pillow extrema pass per captured box.
+
+**Alternatives.** Logging the URLs or selectors of the boxes would identify the images
+but would put page content into records kept on disk. A separate diagnostic channel
+would add a control surface to the server. Checking overlap with content painted later
+but not inside the box would need a comparison of every pair of boxes. Detecting blank
+captures by comparing with an earlier capture would need retained pixels.
+
+**Costs.** Measured on this host, both backends, medians: the snapshot with and without
+the two properties differed within noise on pages of 21 to 43 elements (-4.7 % to +1.9 %)
+and by 1.0 % to 2.6 % (2 to 6 ms of about 250 ms) on a stress page of 4,522 elements with
+3,000 background-image boxes. The census took 0.1 to 0.2 ms on the fixtures and 29 ms on
+the stress page (6.3 % of its conversion). The flatness check took 6 ms for 12 large
+gallery images (0.3 %). A box hidden by unrelated content painted later is still counted
+as not drawn; a flat bitmap may be a legitimately uniform image.

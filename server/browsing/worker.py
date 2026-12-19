@@ -338,7 +338,7 @@ class Worker(threading.Thread):
                  f"store {len(self.store.entries)} images, {self.store.stored_bytes()} bytes, "
                  f"{self.store.stats['encoded']} encoded in {self.store.stats['encode_ms']:.0f} ms), "
                  f"{st['links']} links in {st['regions']} regions ({st['regions_covered']} covered), "
-                 f"{st.get('anchors', 0)} fragment targets{layers_note(st)}; "
+                 f"{st.get('anchors', 0)} fragment targets{layers_note(st)}{bg_note(st)}{flat_note(st)}; "
                  f"{st['unknown_colors']} unknown colours, {st['transparent_text']} transparent text runs, "
                  f"{st['effect_text']} as bitmaps, {st['stroke_text']} stroked; "
                  f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
@@ -448,8 +448,8 @@ class Worker(threading.Thread):
         self.last_stats = st
         self.log(f"captured again: {len(page.objects)} objects, {st['regions']} regions "
                  f"({st.get('controls', 0)} controls), capture {int((t2 - t1) * 1000)} ms {tm}, "
-                 f"convert {int((t3 - t2) * 1000)} ms{note}{tiles_note(st)}{layers_note(st)}; "
-                 f"lazy images {lazy_note(cap)}")
+                 f"convert {int((t3 - t2) * 1000)} ms{note}{tiles_note(st)}{layers_note(st)}"
+                 f"{paint_note(st)}{bg_note(st)}{flat_note(st)}; lazy images {lazy_note(cap)}")
         return page, size, key
 
     def interact(self, job):
@@ -581,6 +581,38 @@ def layers_note(st):
     why = ", ".join(f"{n} {k}" for k, n in fb.items())
     return f"; {st.get('layers', 0)} fixed layers ({st.get('layered_objects', 0)} objects)" + (
         f", {why} left in the document" if why else "")
+
+
+def paint_note(st):
+    """D1: the bitmaps of a capture by kind and the boxes clipped out, for the lines of captures
+    other than a load (whose line has them already)."""
+    return (f"; {st.get('bitmaps', 0)} bitmaps {st.get('bitmap_kinds') or {}} "
+            f"({st.get('bitmap_reused', 0)} reused, not captured {st.get('not_captured') or 0}), "
+            f"{st.get('clipped_out', 0)} clipped out")
+
+
+def bg_note(st):
+    """D2: boxes with CSS background images (url(), image-set(), gradients, other) and how many
+    the conversion does not draw, with or without content painted over them; counts, element
+    names from a fixed set and areas only, never URLs."""
+    b = st.get("bg_images")
+    if not b or not b.get("boxes"):
+        return ""
+    return (f"; background images: {b['boxes']} boxes ({b['in_view']} in view, {b['pseudo']} pseudo-elements), "
+            f"layers {b['layers']}, {b['in_bitmap']} inside bitmaps, {b['text_clip']} clipped to text, "
+            f"{b['not_drawn']} not drawn ({b['bare']} bare, {b['with_content']} with content over them) "
+            f"{b['by_element']}, {b['area']} px2 not drawn, {b['ms']} ms")
+
+
+def flat_note(st):
+    """D3: captured bitmaps whose pixels are a single colour, by kind, and the state of their
+    element or its ancestors (translucent, with a transition, animated)."""
+    f = st.get("flat_bitmaps")
+    if not f or not f.get("checked"):
+        return ""
+    return (f"; {f['count']} flat bitmaps of {f['checked']} checked {f['kinds']} "
+            f"({f['translucent']} translucent, {f['transitions']} with transitions, {f['animated']} animated), "
+            f"{f['ms']} ms")
 
 
 def unloaded_note(cap):

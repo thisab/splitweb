@@ -51,6 +51,7 @@ STYLE_PROPS = [
     "clip",
     "-webkit-text-fill-color", "-webkit-text-stroke-width", "-webkit-text-stroke-color",
     "text-shadow", "background-clip", "background-image", "white-space-collapse", "cursor",
+    "transition-duration", "animation-name",        # flat-bitmap diagnostic only (D3)
 ]
 PRESERVED = {"preserve", "preserve-spaces", "break-spaces"}     # white-space-collapse values
                                                                 # that keep spaces and tabs
@@ -60,6 +61,68 @@ COLOR_PROPS = ["color", "background-color", "border-top-color", "border-right-co
                "-webkit-text-stroke-color"]
 S = {p: i for i, p in enumerate(STYLE_PROPS)}
 REPLACED = {"IMG", "SVG", "CANVAS", "VIDEO"}
+# Background-image census (diagnostic D2, log only): the element names counted by name; any
+# other element is "other", any other pseudo-element "other pseudo" (a fixed, bounded set)
+BG_NAMES = ("DIV", "SPAN", "A", "BUTTON", "LABEL", "LI", "SECTION", "HTML", "BODY", "INPUT",
+            "::before", "::after")
+BG_SPECIAL = re.compile(r"""["'(),\\]""")
+
+
+def bg_layer_kind(layer):
+    """The kind of one computed background-image layer: "url", "image-set", "gradient",
+    "other" (cross-fade(), paint(), element() and the like), or None for none."""
+    s = layer.strip()
+    p = s.find("(")
+    name = (s[:p] if p >= 0 else s).strip().lower()
+    if p < 0:
+        return None if name in ("", "none") else "other"
+    if name == "url":
+        return "url"
+    if name in ("image-set", "-webkit-image-set"):
+        return "image-set"
+    if name.endswith("gradient"):       # linear-, radial-, conic-, repeating-*, -webkit-*
+        return "gradient"
+    return "other"
+
+
+def bg_layers(value):
+    """The kinds of the layers of a computed background-image value, in order (() for none).
+    Commas split layers only outside parentheses and quoted strings; quoted strings (a data:
+    URL can be long) are skipped with str.find, so the cost follows the punctuation outside
+    them, not the length of the URL."""
+    if not value or value == "none":
+        return ()
+    kinds, depth, start, i, n = [], 0, 0, 0, len(value)
+    while True:
+        m = BG_SPECIAL.search(value, i)
+        if m is None:
+            break
+        c, i = m.group(), m.end()
+        if c in "\"'":
+            j = i
+            while True:
+                j = value.find(c, j)
+                if j < 0:
+                    j = n
+                    break
+                k, bs = j - 1, 0
+                while k >= i and value[k] == "\\":
+                    bs, k = bs + 1, k - 1
+                if bs % 2 == 0:
+                    break
+                j += 1
+            i = j + 1
+        elif c == "\\":
+            i += 1
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0:                # a comma between layers
+            kinds.append(bg_layer_kind(value[start:m.start()]))
+            start = i
+    kinds.append(bg_layer_kind(value[start:]))
+    return tuple(k for k in kinds if k)
 # Elements that show another document or a plugin (D-212). Never an interactive region: a click
 # there would act inside the frame, which no decision allows yet (D-191, D-193). The frame
 # elements among them may be shown as bitmaps of Chromium's pixels (kind "frame"), when the
@@ -1213,6 +1276,27 @@ class Converter:
                 return None
             return (a, bids[a], tuple(lay["bounds"][layout_of[a]]), names[a] == "#text" or is_replaced(names[a]))
 
+        flat = {"count": 0, "kinds": {}, "translucent": 0, "transitions": 0, "animated": 0}
+
+        def flat_state(kind, n):
+            """D3 (log only): a bitmap whose captured pixels are one colour; whether node n or an
+            ancestor is translucent, has a transition duration or names an animation (a likely
+            sign of content not yet painted when the screenshot was taken)."""
+            flat["count"] += 1
+            flat["kinds"][kind] = flat["kinds"].get(kind, 0) + 1
+            seen_t = seen_tr = seen_an = False
+            a = n
+            while 0 <= a < len(names):
+                s_ = style_of.get(a)
+                if s_ is not None and len(s_) == len(STYLE_PROPS):
+                    seen_t = seen_t or s_[S["opacity"]] not in ("1", "")
+                    seen_tr = seen_tr or any(d.strip() not in ("0s", "") for d in s_[S["transition-duration"]].split(","))
+                    seen_an = seen_an or s_[S["animation-name"]] not in ("none", "")
+                a = parent[a] if a < len(parent) else -1
+            flat["translucent"] += seen_t
+            flat["transitions"] += seen_tr
+            flat["animated"] += seen_an
+
         def bitmap(kind, order, phase, x, y, w, h, clip, unavailable=False, node=None, seen=None):
             lr = rootof(node) if node is not None else -1
 
@@ -1221,6 +1305,8 @@ class Converter:
                     add(order, phase, o, clip, lr)
                     if seen is not None:
                         seen[node] = o          # D-214: the frame's image was drawn
+                    if node is not None and o["image_id"] in bm.flat_keys:
+                        flat_state(kind, node)
             return bm.request(kind, x, y, w, h, clip, target, unavailable=unavailable,
                               owner=owner(node) if node is not None else None, layer=lr if lr >= 0 else None)
 
@@ -1557,6 +1643,41 @@ class Converter:
                     "in_view": x_ < vp_info.get("width", 0) and y_ < vp_info.get("height", 0) and x_ + w_ > 0 and y_ + h_ > 0,
                     "lazy": (attr(n, "loading") or "").strip().lower() == "lazy"}
 
+        # D2 (log only): boxes with a computed background-image, which the conversion does not draw
+        # unless the box is itself a bitmap. Counts, kinds and element names from a fixed set only.
+        bgc = {"boxes": 0, "in_view": 0, "pseudo": 0, "layers": {}, "in_bitmap": 0, "text_clip": 0,
+               "not_drawn": 0, "by_element": {}, "area": 0}
+        bg_kinds, bg_boxes, bg_t = {}, {}, [0.0]
+
+        def bg_census(n, s, box, clip):
+            t0 = time.perf_counter()
+            v = s[S["background-image"]]
+            lk = bg_kinds.get(v)
+            if lk is None:
+                lk = bg_kinds[v] = bg_layers(v)
+            if lk:
+                name = names[n]
+                bgc["boxes"] += 1
+                for k in lk:
+                    bgc["layers"][k] = bgc["layers"].get(k, 0) + 1
+                pseudo = name.startswith("::")
+                bgc["pseudo"] += pseudo
+                vis = intersect(clip, box) if clip is not None else box
+                if vp_rect[2] > 0 and vp_rect[3] > 0:
+                    iv = intersect(vp_rect, vis)
+                    bgc["in_view"] += iv[2] > 0 and iv[3] > 0
+                if is_replaced(name) or (self.interaction and name in ("INPUT", "TEXTAREA", "SELECT")):
+                    bgc["in_bitmap"] += 1       # its bitmap is Chromium's pixels, background included
+                elif "text" in s[S["background-clip"]].split(", "):
+                    bgc["text_clip"] += 1       # drawn with its text, or not, by the text code
+                else:
+                    bgc["not_drawn"] += 1
+                    b = name if name in BG_NAMES else ("other pseudo" if pseudo else "other")
+                    bgc["by_element"][b] = bgc["by_element"].get(b, 0) + 1
+                    bgc["area"] += int(max(0, vis[2]) * max(0, vis[3]))
+                    bg_boxes[n] = box
+            bg_t[0] += time.perf_counter() - t0
+
         # element boxes: backgrounds, borders, replaced content
         for li, n in enumerate(lay["nodeIndex"]):
             if layout_of.get(n) != li or n >= len(names) or not names[n] or names[n].startswith("#"):
@@ -1592,6 +1713,8 @@ class Converter:
                         frame_state[n] = "clipped"
                     continue
             order = paint[li]
+            if s[S["background-image"]] not in ("none", ""):
+                bg_census(n, s, (x, y, w, h), clip)
             if is_replaced(names[n]) or (names[n] == "A" and s[S["display"]] != "inline"):
                 region(order, n, (x, y, w, h), clip, s)
             ik = interactive_kind(n, s) if self.interaction else None
@@ -1646,6 +1769,44 @@ class Converter:
                 # the browser's own drawing of the control: its value (password fields
                 # masked by the browser), checkmark or radio dot (D9-INTERACTION 3.2)
                 bitmap("control", order, 1, x, y, w, h, clip, node=n)
+        if bg_boxes:
+            # D2: does anything inside a box whose background image is not drawn paint over it (its
+            # text, child boxes, pseudo-elements)? Each painting layout entry is checked against its
+            # nearest such ancestor only; that ancestor itself paints, so the outer ones are covered
+            # in turn. One pass, ancestor lookups memoised.
+            t0 = time.perf_counter()
+            near, with_content = {}, set()
+
+            def bg_owner(m):
+                path, res = [], -1
+                while 0 <= m < len(names):
+                    if m in near:
+                        res = near[m]
+                        break
+                    path.append(m)
+                    if m in bg_boxes:
+                        res = m
+                        break
+                    m = parent[m] if m < len(parent) else -1
+                for q in path:
+                    near[q] = res
+                return res
+
+            for li, n in enumerate(lay["nodeIndex"]):
+                if not (0 <= n < len(parent)) or within_replaced(n) or not paints(n, li):
+                    continue
+                q = bg_owner(parent[n])
+                if q < 0 or q in with_content:
+                    continue
+                v = intersect(bg_boxes[q], lay["bounds"][li])
+                if v[2] > 0 and v[3] > 0:
+                    with_content.add(q)
+            bgc["with_content"] = len(with_content)
+            bg_t[0] += time.perf_counter() - t0
+        bgc["bare"] = bgc["not_drawn"] - bgc.get("with_content", 0)
+        bgc.setdefault("with_content", 0)
+        bgc["ms"] = round(bg_t[0] * 1000, 1)
+        st["bg_images"] = bgc
         # text boxes
         def run_text(k, li):
             """(styles, raw text, body, face, size, kept) of text box k, or None if it has
@@ -1919,6 +2080,8 @@ class Converter:
         self.images = bm.resolve()
         self.image_kinds = bm.kinds
         st.update(bm.stats)
+        flat["checked"], flat["ms"] = bm.stats.get("flat_checked", 0), bm.stats.get("flat_ms", 0.0)
+        st["flat_bitmaps"] = flat
         fscan = cap.get("frame_scan")
         if fscan is not None and self.interaction:
             self.frame_regions(fscan, frame_at, frame_seen, bids, regions, rinfo, targets, target_dom, links,

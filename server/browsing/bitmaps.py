@@ -176,6 +176,7 @@ TILE_CHECK_JS = "(idx) => { " + _RECT + """
 }"""
 ANCHORS_END_JS = "() => { delete globalThis.__swAnchors; return 0; }"
 ANCHOR_TOLERANCE_PX = 1.0
+FLAT_MIN_PX = 8             # D3 (log only): boxes smaller than this on a side are not checked for flatness
 
 
 def close(m, ref, tol=ANCHOR_TOLERANCE_PX):
@@ -212,6 +213,18 @@ class ShotSource:
 
     def grab(self, boxes):
         return {b: self.img.crop(b) for b in boxes}
+
+
+def is_flat(img):
+    """D3 (log only): the image is at least FLAT_MIN_PX on each side and all its pixels have
+    one colour (one pass in Pillow, no copy)."""
+    w, h = img.size
+    if w < FLAT_MIN_PX or h < FLAT_MIN_PX:
+        return False
+    e = img.getextrema()
+    if e and isinstance(e[0], tuple):
+        return all(lo == hi for lo, hi in e)
+    return e[0] == e[1]
 
 
 class BandSource:
@@ -651,6 +664,7 @@ class Bitmaps:
                       "bitmap_bytes": 0, "not_captured": {}, "not_verified": {}, "capture_failed": 0,
                       "boxes": [], "boxes_dropped": 0}
         self.frames_asked, self.frame_px = 0, 0     # frame boxes asked for (D-212)
+        self.flat_keys = set()      # D3: content keys of captured bitmaps whose pixels are one colour
 
     def request(self, kind, x, y, w, h, clip, target, unavailable=False, owner=None, layer=None):
         """Asks for the page's pixels of box (x, y, w, h) px, cut by clip. target receives
@@ -854,6 +868,10 @@ class Bitmaps:
         if boxes and hasattr(self.source, "verify"):
             self.source.verify(self.anchor_of, self.refs, self.k0)
         pixels = self.source.grab(set(boxes)) if boxes else {}
+        t_flat = time.perf_counter()
+        flat_boxes = {b for b, img in pixels.items() if img is not None and is_flat(img)}
+        st["flat_checked"] = sum(1 for img in pixels.values() if img is not None)
+        t_flat = time.perf_counter() - t_flat
         why_lost = getattr(self.source, "why", {})
         made = {}                   # box -> content key
         if strat is not None and pixels:
@@ -870,6 +888,8 @@ class Bitmaps:
                 self.images[key] = G.ImageIn(key, c)
                 st["bitmap_bytes"] += c.stored_bytes
             del img
+        self.flat_keys = {made[b] for b in flat_boxes if b in made}
+        st["flat_ms"] = round(t_flat * 1000, 1)
         for _, _, _, kind, box, _, target in reqs:
             x0, y0, x1, y1 = box
             glyph = kind == "glyph"
