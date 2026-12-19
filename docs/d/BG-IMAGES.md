@@ -1,6 +1,8 @@
 # CSS background images: rendering design (proposal, for review)
 
-Status: proposal, 2026-12-19. Nothing here is implemented. Evidence: D-221 (diagnostics),
+Status: phase 1 (§3) implemented 2026-12-19 (D-223), with one bound added after measurement: at
+most four viewport heights of capture that no other bitmap needs (§3.5). Later phases (§4) are
+not implemented. Originally a proposal of the same day. Evidence: D-221 (diagnostics),
 D-222 (fixtures `server/tests/pages/bgimg.html`), and a host simulation of the strategies
 below on those fixtures. The protocol does not change: every strategy uses `DRAW_IMAGE`
 with Chromium's pixels, as `<img>`, `<svg>`, `<canvas>` and frames already do (D-096, D-212).
@@ -85,6 +87,8 @@ element; not strong, since a box may move. A tile with a moved or clipped owner 
 - Planned after `<img>`, glyph and frame bitmaps, so a background image never displaces content.
 - A per-document cap like D-212's frames: at most `BG_MAX` = 256 bitmaps and `BG_PX_MAX` =
   1,500,000 px (about 3 MB at 16 bpp in the client before deduplication).
+- A capture bound (D-223): at most `BG_NEW_BANDS` = 4 viewport heights that no other bitmap
+  needs, so that boxes spread down a long page cannot each cost a screenshot tile.
 - `MAX_PAGE_SHARE` (half the page) applies unchanged.
 - **No placeholder.** A background image refused by any budget or not captured produces no
   `DRAW_IMAGE`; the box keeps its colour, as today. A frame of "image unavailable" over every

@@ -1,11 +1,12 @@
-"""Tile grids and CSS background images: the census (D2), flat bitmaps (D3) and the log notes
-(D1), and the fidelity of tile grids measured by pixels, Chromium's screenshot against the
-conversion drawn on the host (tests/render.py), never by bitmap counts or encodings alone.
+"""Tile grids and CSS background images: the census (D2), flat bitmaps (D3), the log notes (D1),
+background bitmaps of bare boxes (D-223), and the fidelity of tile grids measured by pixels,
+Chromium's screenshot against the conversion drawn on the host (tests/render.py), never by
+bitmap counts or encodings alone.
 
 tests/pages/bgimg.html, a 3x3 grid of 96 px tiles in a fixed dialog with an instruction and a
 Submit button, one variant each:
   F1 <img> tiles                         drawn (Chromium's pixels)
-  F2 <div> tiles with background images   not drawn: the known gap (D-091), recorded here
+  F2 <div> tiles with background images   drawn from Chromium's pixels (D-223)
   F3 <button> tiles with background images        idem
   F4 <label> tiles over hidden checkboxes          idem
   F5 <img> tiles fading in (opacity transition)   drawn as Chromium shows them then: blank,
@@ -15,7 +16,8 @@ Submit button, one variant each:
   F8 background images under foreground content: an opaque caption bar, text on the image,
      a translucent bar, child boxes, a gradient with text, image-set() and a ::before image
   census: one box per background-image case
-The F2-F4 and F8 tests assert today's gap; a rendering of background images changes them.
+  rules, root, many, big, mixed: the eligibility rules, caps and refusals of D-223
+F8's boxes with content over their image stay without it (phase 1 draws bare boxes only).
 
 Run from server/: ../.venv/bin/python -m unittest tests.test_bgimg
 (SPLITWEB_TEST_BROWSER=headed for the headed backend.)
@@ -83,9 +85,14 @@ class Notes(unittest.TestCase):
         self.assertEqual(bg_note({"bg_images": {"boxes": 0}}), "")
         self.assertEqual(flat_note({"flat_bitmaps": {"checked": 0}}), "")
         b = {"boxes": 2, "in_view": 1, "pseudo": 1, "layers": {"url": 1, "gradient": 1}, "in_bitmap": 0,
-             "text_clip": 0, "not_drawn": 2, "bare": 1, "with_content": 1, "by_element": {"DIV": 1, "::before": 1},
+             "text_clip": 0, "candidates": 2, "bare": 1, "with_content": 1, "by_element": {"DIV": 1, "::before": 1},
              "area": 100, "ms": 0.1}
-        self.assertIn("2 not drawn (1 bare, 1 with content over them)", bg_note({"bg_images": b}))
+        self.assertIn("2 candidates (1 bare, 1 with content over them)", bg_note({"bg_images": b}))
+        r = {"candidates": 2, "eligible": 1, "excluded": {"content over it": 1}, "requested": 1, "px": 50,
+             "drawn": 1, "refused": {}, "images": 1, "encoded_bytes": 30, "stored_bytes": 80, "decoded_bytes": 150,
+             "ms": 0.1}
+        self.assertIn("background bitmaps (D-223): 1 eligible of 2, excluded {'content over it': 1}, 1 requested "
+                      "(50 px), 1 drawn", bg_note({"bg_images": b, "bg_render": r}))
         f = {"count": 1, "checked": 4, "kinds": {"img": 1}, "translucent": 1, "transitions": 1, "animated": 0, "ms": 0.2}
         self.assertEqual(flat_note({"flat_bitmaps": f}), "; 1 flat bitmaps of 4 checked {'img': 1} (1 translucent, "
                                                          "1 with transitions, 0 animated), 0.2 ms")
@@ -148,10 +155,13 @@ class BgImageTest(unittest.TestCase):
         b.pop("ms")
         self.assertEqual(b, {"boxes": 13, "in_view": 12, "pseudo": 2,
                              "layers": {"url": 7, "image-set": 2, "gradient": 5},
-                             "in_bitmap": 1, "text_clip": 1, "not_drawn": 11,
+                             "in_bitmap": 1, "text_clip": 1, "candidates": 11,
                              "by_element": {"DIV": 8, "SPAN": 1, "::before": 1, "::after": 1},
                              "area": 15200, "bare": 10, "with_content": 1})
-        self.assertEqual(st["bitmap_kinds"], {"img": 1, "effect": 1})
+        r = st["bg_render"]
+        self.assertEqual((r["candidates"], r["eligible"], r["excluded"], r["drawn"]),
+                         (11, 10, {"content over it": 1}, 10))
+        self.assertEqual(st["bitmap_kinds"], {"img": 1, "effect": 1, "background": 10})
         self.assertEqual(st["clipped_out"], 1)
 
     def test_drawn(self):
@@ -173,21 +183,54 @@ class BgImageTest(unittest.TestCase):
                     area = (slice(y + 252, y + 300), slice(x + 110, x + w))
                     self.assertLessEqual(float(abs(shot[area] - split[area]).mean()), DRAWN_MAE)
 
-    def test_background_gap(self):
-        """F2-F4: tiles made of div, button or label boxes with background images are blank in the
-        conversion (the known gap of D-091); the census names them, all bare, all in view."""
+    def test_backgrounds(self):
+        """F2-F4: tiles made of div, button or label boxes with background images are drawn from
+        Chromium's pixels (D-223) and match it; each tile is one image, after the box's own colour."""
+        from swcore.session import P
         for v, name in (("f2", "DIV"), ("f3", "BUTTON"), ("f4", "LABEL")):
             with self.subTest(v):
                 page, st, shot, split = self.convert(v)
-                b = st["bg_images"]
-                self.assertEqual((b["not_drawn"], b["bare"], b["in_view"], b["by_element"], b["layers"]),
+                b, r = st["bg_images"], st["bg_render"]
+                self.assertEqual((b["candidates"], b["bare"], b["in_view"], b["by_element"], b["layers"]),
                                  (9, 9, 9, {name: 9}, {"url": 9}))
-                self.assertEqual(b["area"], 9 * 96 * 96)
-                self.assertEqual(st.get("bitmap_kinds"), {})
+                self.assertEqual((r["eligible"], r["requested"], r["drawn"], r["images"], r["excluded"], r["refused"]),
+                                 (9, 9, 9, 9, {}, {}))
+                self.assertEqual(r["px"], 9 * 96 * 96)
+                self.assertEqual(st["bitmap_kinds"], {"background": 9})
                 for k in range(9):
-                    self.assertGreaterEqual(self.tile_mae(shot, split, k), MISSING_MAE, (v, k))
+                    self.assertLessEqual(self.tile_mae(shot, split, k), DRAWN_MAE, (v, k))
                     x, y, w, h = self.box(f"t{k}")
-                    self.assertEqual(int(split[y:y + h, x:x + w].min()), 255, (v, k))     # white
+                    i_img = [i for i, o in enumerate(page.objects) if o["op"] == P.DRAW_IMAGE
+                             and tuple(c // 64 for c in o["dest"]) == (x, y, w, h)]
+                    i_rect = [i for i, o in enumerate(page.objects) if o["op"] == P.RECT
+                              and tuple(c // 64 for c in o["bounds"]) == (x, y, w, h)]
+                    self.assertEqual(len(i_img), 1, (v, k))
+                    self.assertTrue(i_rect and i_rect[0] < i_img[0], (v, k))       # colour first, image over it
+
+    def test_off_keeps_regions(self):
+        """With background bitmaps off the tiles are blank (as before D-223); on or off, the
+        interactive regions and every other object are the same: the images are added, nothing else."""
+        from browsing import convert as C
+        from swcore.session import P
+        for v in ("f3", "f4", "rules"):
+            with self.subTest(v):
+                on, st_on, _, _ = self.convert(v)
+                C.BACKGROUNDS = False
+                try:
+                    off, st_off, shot, split = self.convert(v)
+                finally:
+                    C.BACKGROUNDS = True
+                self.assertEqual(st_off["bg_render"]["excluded"].get("off"), st_off["bg_render"]["candidates"])
+                self.assertEqual(st_off.get("bitmap_kinds", {}).get("background", 0), 0)
+                strip = lambda pg: [(o["op"], o.get("bounds"), o.get("kind"), o.get("target_node"))
+                                    for o in pg.objects if o["op"] != P.DRAW_IMAGE]
+                self.assertEqual(strip(on), strip(off))
+                added = sum(1 for o in on.objects if o["op"] == P.DRAW_IMAGE) - \
+                    sum(1 for o in off.objects if o["op"] == P.DRAW_IMAGE)
+                self.assertEqual(added, st_on["bg_render"]["drawn"])
+                if v == "f3":
+                    for k in range(9):
+                        self.assertGreaterEqual(self.tile_mae(shot, split, k), MISSING_MAE, k)
 
     def test_fade(self):
         """F5: <img> tiles whose opacity transition has not progressed are blank in Chromium's pixels
@@ -208,8 +251,12 @@ class BgImageTest(unittest.TestCase):
         from swcore.session import P
         page, st, shot, split = self.convert("f8")
         b = st["bg_images"]
-        self.assertEqual((b["not_drawn"], b["with_content"], b["bare"], b["pseudo"], b["layers"], b["by_element"]),
+        self.assertEqual((b["candidates"], b["with_content"], b["bare"], b["pseudo"], b["layers"], b["by_element"]),
                          (9, 7, 2, 1, {"url": 7, "gradient": 1, "image-set": 1}, {"DIV": 8, "::before": 1}))
+        r = st["bg_render"]
+        self.assertEqual((r["eligible"], r["drawn"], r["excluded"]), (2, 2, {"content over it": 7}))
+        for k in (7, 8):                    # image-set() and ::before, bare: drawn
+            self.assertLessEqual(self.tile_mae(shot, split, k), DRAWN_MAE, k)
         texts = [o["text"] for o in page.objects if o["op"] == P.TEXT]
         for k in (1, 2, 3, 7):
             self.assertEqual(texts.count(b"Tile %d" % k), 1, texts)
@@ -218,10 +265,101 @@ class BgImageTest(unittest.TestCase):
         x, y, w, h = self.box("t0")
         bar = (slice(y + h - 22, y + h), slice(x, x + w))
         self.assertLessEqual(float(abs(shot[bar] - split[bar]).mean()), 12.0)   # glyphs differ a little
-        for k in (0, 3, 7, 8):
+        for k in (0, 3):                    # content over the image: not drawn in phase 1
             x, y, w, h = self.box(f"t{k}")
             top = (slice(y, y + 60), slice(x + 24, x + 70))         # no foreground content there
             self.assertGreaterEqual(float(abs(shot[top] - split[top]).mean()), MISSING_MAE, k)
+
+    def test_rules(self):
+        """The eligibility rules: a box overlapped by a later sibling, with a fixed attachment, or
+        smaller than 4 px is left out; over an earlier sibling, with text clipped to nothing or an
+        invisible child, inside a fixed layer, under a fixed layer (faded while captured), clipped
+        by its container, or a button: drawn, and equal to Chromium's pixels."""
+        from swcore.session import P
+        page, st, shot, split = self.convert("rules")
+        r = st["bg_render"]
+        self.assertEqual((r["candidates"], r["eligible"], r["drawn"], r["excluded"]),
+                         (11, 8, 8, {"fixed attachment": 1, "small": 1, "overlapped": 1}))
+        self.assertEqual(st["layers"], 1)
+
+        def mae(el):
+            x, y, w, h = self.box(el)
+            return float(abs(shot[y:y + h, x:x + w] - split[y:y + h, x:x + w]).mean())
+
+        for el in ("r1", "r3", "r6", "r7", "r8", "r9", "r10", "r11"):
+            self.assertLessEqual(mae(el), DRAWN_MAE, el)
+        for el in ("r2", "r4"):
+            self.assertGreaterEqual(mae(el), MISSING_MAE, el)
+        ids = {o["object_id"]: o for o in page.objects}
+
+        def draw_at(el):
+            x, y, w, h = self.box(el)
+            return [o for o in page.objects if o["op"] == P.DRAW_IMAGE and tuple(c // 64 for c in o["dest"])[2:] == (w, h)
+                    and abs(o["dest"][0] // 64 - x) <= 1 and abs(o["dest"][1] // 64 - y) <= 1]
+
+        (icon,) = draw_at("r8")                                     # inside the header's layer
+        self.assertEqual(ids[icon["parent_id"]]["op"], P.LAYER)
+        (under,) = draw_at("r9")                                    # in the document, under the layer
+        self.assertEqual(under["parent_id"], 0)
+        (r3,) = draw_at("r3")
+        green = [o for o in page.objects if o["op"] == P.RECT and o["flags"] & 1 and o["fill"] == (0, 170, 0)]
+        self.assertTrue(green and green[0]["paint_order"] < r3["paint_order"])
+        x, y, w, _ = self.box("r10")                                # clipped to its container's 40 px
+        (r10,) = [o for o in page.objects if o["op"] == P.DRAW_IMAGE and o["dest"][0] // 64 == x and o["dest"][1] // 64 == y]
+        self.assertEqual(r10["dest"][3] // 64, 40)
+        regions = [o for o in page.objects if o["op"] == P.INTERACTIVE_REGION and o["kind"] == P.BUTTON]
+        self.assertEqual(len(regions), 1)                           # the button keeps its region
+
+    def test_root(self):
+        """The body's background image (the canvas) is never a background bitmap."""
+        page, st, _, _ = self.convert("root")
+        self.assertEqual(st["bg_render"]["excluded"], {"root": 1})
+        self.assertEqual(st.get("bitmap_kinds", {}).get("background", 0), 0)
+
+    def test_caps(self):
+        """At most BG_MAX bitmaps and BG_PX_MAX pixels per document, top to bottom, before any
+        capture; identical boxes share one image."""
+        from browsing import convert as C
+        page, st, _, _ = self.convert("many")
+        r = st["bg_render"]
+        self.assertEqual((r["candidates"], r["requested"], r["drawn"], r["excluded"], r["images"]),
+                         (300, C.BG_MAX, C.BG_MAX, {"cap count": 300 - C.BG_MAX}, 5))
+        page, st, _, _ = self.convert("big")
+        r = st["bg_render"]
+        self.assertEqual((r["requested"], r["px"], r["excluded"]), (6, 6 * 600 * 400, {"cap pixels": 2}))
+        self.assertLessEqual(r["px"], C.BG_PX_MAX)
+
+    def test_capture_bound(self):
+        """Background bitmaps may make the capture visit at most BG_NEW_BANDS viewport heights that no
+        other bitmap needs: twelve boxes 600 px apart on a page without other images, four drawn."""
+        from browsing import convert as C
+        page, st, _, _ = self.convert("spread")
+        r = st["bg_render"]
+        self.assertEqual((r["candidates"], r["requested"], r["drawn"], r["excluded"]),
+                         (12, C.BG_NEW_BANDS, C.BG_NEW_BANDS, {"cap capture": 12 - C.BG_NEW_BANDS}))
+
+    def test_refused_without_placeholder(self):
+        """Under a client budget with room for three tile images, the <img> tiles come first; the
+        background tiles are refused and draw nothing: no placeholder, no image, no other object."""
+        from browsing.convert import Converter, capture
+        from render import CLIENT_FACES
+        from swcore import imgenc as E, imgplan as G
+        from swcore.session import P
+        b = self.browser
+        b.page.goto(f"http://127.0.0.1:{self.port}/bgimg.html?mixed", wait_until="load")
+        b.page.wait_for_timeout(300)
+        cap, _ = capture(b.page, b.cdp)
+        lim = G.Limits(1024, 40000, 34000, 6000, 40000)        # room 6,000: C2 admits 3 tiles of 27,648
+        conv = Converter(self.fonts, CLIENT_FACES, E.Policy(4, deflate=True, jpeg=True), lim, interaction=True)
+        conv.prepare(cap, page=b.page, cdp=b.cdp)
+        page, st = conv.to_page(cap, cap["url"])
+        r = st["bg_render"]
+        self.assertEqual(st["bitmap_kinds"], {"img": 3})
+        self.assertEqual((r["requested"], r["drawn"], r["refused"]), (6, 0, {"CACHE_FULL": 6}))
+        self.assertEqual(st["not_captured"], {})
+        draws = [o for o in page.objects if o["op"] == P.DRAW_IMAGE]
+        self.assertEqual(len(draws), 3)
+        self.assertTrue(all(page.images[o["image_id"]].candidate is not None for o in draws))
 
     def test_log_notes(self):
         """The D1-D3 notes of a real conversion hold counts and names only: no URL, host or query."""

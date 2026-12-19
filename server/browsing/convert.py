@@ -52,6 +52,7 @@ STYLE_PROPS = [
     "-webkit-text-fill-color", "-webkit-text-stroke-width", "-webkit-text-stroke-color",
     "text-shadow", "background-clip", "background-image", "white-space-collapse", "cursor",
     "transition-duration", "animation-name",        # flat-bitmap diagnostic only (D3)
+    "background-attachment",                        # background bitmaps (D-223)
 ]
 PRESERVED = {"preserve", "preserve-spaces", "break-spaces"}     # white-space-collapse values
                                                                 # that keep spaces and tabs
@@ -66,6 +67,16 @@ REPLACED = {"IMG", "SVG", "CANVAS", "VIDEO"}
 BG_NAMES = ("DIV", "SPAN", "A", "BUTTON", "LABEL", "LI", "SECTION", "HTML", "BODY", "INPUT",
             "::before", "::after")
 BG_SPECIAL = re.compile(r"""["'(),\\]""")
+# Background bitmaps (D-223): a bare box with a background image is drawn from Chromium's
+# pixels; at most BG_MAX of them and BG_PX_MAX pixels per document, planned after every other
+# bitmap, never a placeholder. BACKGROUNDS False turns them off (tests and measurements).
+BACKGROUNDS = True
+BG_MAX = 256
+BG_PX_MAX = 1_500_000
+BG_MIN_PX = 4               # px on each side, after clipping
+BG_CELL = 128               # px: the cells of the overlap index
+BG_NEW_BANDS = 4            # viewport heights of the page that only background bitmaps would make
+                            # the capture visit, at most (each costs a screenshot tile or more)
 
 
 def bg_layer_kind(layer):
@@ -1646,10 +1657,11 @@ class Converter:
         # D2 (log only): boxes with a computed background-image, which the conversion does not draw
         # unless the box is itself a bitmap. Counts, kinds and element names from a fixed set only.
         bgc = {"boxes": 0, "in_view": 0, "pseudo": 0, "layers": {}, "in_bitmap": 0, "text_clip": 0,
-               "not_drawn": 0, "by_element": {}, "area": 0}
+               "candidates": 0, "by_element": {}, "area": 0}
         bg_kinds, bg_boxes, bg_t = {}, {}, [0.0]
+        bg_cand = {}            # node -> (layout index, paint order, clip, visible box): D-223
 
-        def bg_census(n, s, box, clip):
+        def bg_census(n, li, s, box, clip):
             t0 = time.perf_counter()
             v = s[S["background-image"]]
             lk = bg_kinds.get(v)
@@ -1671,11 +1683,12 @@ class Converter:
                 elif "text" in s[S["background-clip"]].split(", "):
                     bgc["text_clip"] += 1       # drawn with its text, or not, by the text code
                 else:
-                    bgc["not_drawn"] += 1
+                    bgc["candidates"] += 1
                     b = name if name in BG_NAMES else ("other pseudo" if pseudo else "other")
                     bgc["by_element"][b] = bgc["by_element"].get(b, 0) + 1
                     bgc["area"] += int(max(0, vis[2]) * max(0, vis[3]))
                     bg_boxes[n] = box
+                    bg_cand[n] = (li, paint[li], clip, vis)
             bg_t[0] += time.perf_counter() - t0
 
         # element boxes: backgrounds, borders, replaced content
@@ -1714,7 +1727,7 @@ class Converter:
                     continue
             order = paint[li]
             if s[S["background-image"]] not in ("none", ""):
-                bg_census(n, s, (x, y, w, h), clip)
+                bg_census(n, li, s, (x, y, w, h), clip)
             if is_replaced(names[n]) or (names[n] == "A" and s[S["display"]] != "inline"):
                 region(order, n, (x, y, w, h), clip, s)
             ik = interactive_kind(n, s) if self.interaction else None
@@ -1803,10 +1816,135 @@ class Converter:
                     with_content.add(q)
             bgc["with_content"] = len(with_content)
             bg_t[0] += time.perf_counter() - t0
-        bgc["bare"] = bgc["not_drawn"] - bgc.get("with_content", 0)
+        bgc["bare"] = bgc["candidates"] - bgc.get("with_content", 0)
         bgc.setdefault("with_content", 0)
         bgc["ms"] = round(bg_t[0] * 1000, 1)
         st["bg_images"] = bgc
+        # D-223: background bitmaps for bare boxes. A candidate is drawn from Chromium's pixels only
+        # when no layout entry painted at or after it overlaps its visible box: neither its own
+        # content nor any other element (a crop holds whatever was painted there). Entries of another
+        # viewport-fixed layer are left out: they are faded while the box's tiles are taken. Equal
+        # paint orders count as over it. The caps apply top to bottom before anything is captured.
+        bgr = {"candidates": len(bg_cand), "eligible": 0, "requested": 0, "px": 0, "excluded": {}}
+        if bg_cand:
+            t0 = time.perf_counter()
+
+            def excl(why):
+                bgr["excluded"][why] = bgr["excluded"].get(why, 0) + 1
+
+            pending = {}
+            for q, (li_q, o_q, clip_q, vis_q) in bg_cand.items():
+                name, s_q = names[q], style_of[q]
+                if not BACKGROUNDS:
+                    excl("off")
+                elif name in ("HTML", "BODY"):
+                    excl("root")
+                elif name in FRAME_HOSTS:
+                    excl("frame host")
+                elif "fixed" in (a.strip() for a in s_q[S["background-attachment"]].split(",")):
+                    excl("fixed attachment")
+                elif round(vis_q[2]) < BG_MIN_PX or round(vis_q[3]) < BG_MIN_PX:
+                    excl("small")
+                elif not lay.get("paintOrders"):
+                    excl("no paint order")
+                else:
+                    pending[q] = (li_q, o_q, clip_q, vis_q, rootof(q))
+
+            def cell_range(r):
+                return (int(r[0] // BG_CELL), int((r[0] + r[2]) // BG_CELL),
+                        int(r[1] // BG_CELL), int((r[1] + r[3]) // BG_CELL))
+
+            cells = {}
+            if pending:
+                for v in pending.values():
+                    x0c, x1c, y0c, y1c = cell_range(v[3])
+                    for cx in range(x0c, x1c + 1):
+                        for cy in range(y0c, y1c + 1):
+                            cells[(cx, cy)] = []
+                lowest = min(v[1] for v in pending.values())
+                for li, n in enumerate(lay["nodeIndex"]):
+                    if paint[li] < lowest or not (0 <= n < len(parent)) or within_replaced(n) or not paints(n, li):
+                        continue
+                    clip_e, inv = content_state(parent[n])
+                    if inv:
+                        continue
+                    r = lay["bounds"][li] if clip_e is None else intersect(clip_e, lay["bounds"][li])
+                    if r[2] <= 0 or r[3] <= 0:
+                        continue
+                    e = (n, paint[li], r)
+                    x0c, x1c, y0c, y1c = cell_range(r)
+                    if (x1c - x0c + 1) * (y1c - y0c + 1) > len(cells):     # a large entry: the candidates' cells
+                        for (cx, cy), lst in cells.items():
+                            if x0c <= cx <= x1c and y0c <= cy <= y1c:
+                                lst.append(e)
+                    else:
+                        for cx in range(x0c, x1c + 1):
+                            for cy in range(y0c, y1c + 1):
+                                lst = cells.get((cx, cy))
+                                if lst is not None:
+                                    lst.append(e)
+
+            def inside(n, q):
+                n = parent[n] if 0 <= n < len(parent) else -1
+                while 0 <= n < len(names):
+                    if n == q:
+                        return True
+                    n = parent[n] if n < len(parent) else -1
+                return False
+
+            # the capture bound: the viewport-height bands the other bitmaps already need (requested in
+            # the element pass above); background bitmaps may add BG_NEW_BANDS more, top to bottom
+            vh = vp_rect[3] if vp_rect[3] > 0 else 768
+
+            def bands(y0, y1):
+                return set(range(int(max(0, y0) // vh), int(max(0, y1 - 1) // vh) + 1))
+
+            needed, added = set(), set()
+            for r in bm.requests:
+                needed |= bands(r[4][1], r[4][3])
+            for q in sorted(pending, key=lambda q: (pending[q][3][1], pending[q][3][0], q)):
+                li_q, o_q, clip_q, vis_q, lr_q = pending[q]
+                hit, x0c, x1c, y0c, y1c = None, *cell_range(vis_q)
+                for cx in range(x0c, x1c + 1):
+                    for cy in range(y0c, y1c + 1):
+                        for n, o, r in cells.get((cx, cy), ()):
+                            if n == q or o < o_q:
+                                continue
+                            lr_e = rootof(n)
+                            if lr_e >= 0 and lr_e != lr_q:
+                                continue
+                            v = intersect(vis_q, r)
+                            if v[2] > 0 and v[3] > 0:
+                                hit = n
+                                break
+                        if hit is not None:
+                            break
+                    if hit is not None:
+                        break
+                if hit is not None:
+                    excl("content over it" if inside(hit, q) else "overlapped")
+                    continue
+                bgr["eligible"] += 1
+                px_ = max(0, round(vis_q[0] + vis_q[2]) - round(vis_q[0])) * max(0, round(vis_q[1] + vis_q[3]) - round(vis_q[1]))
+                if bgr["requested"] >= BG_MAX:
+                    excl("cap count")
+                    continue
+                if bgr["px"] + px_ > BG_PX_MAX:
+                    excl("cap pixels")
+                    continue
+                new = bands(vis_q[1], vis_q[1] + vis_q[3]) - needed
+                if len(added | new) > BG_NEW_BANDS:
+                    excl("cap capture")
+                    continue
+                x, y, w, h = lay["bounds"][li_q]
+                if bitmap("background", o_q, 0, x, y, w, h, clip_q, node=q):
+                    bgr["requested"] += 1
+                    bgr["px"] += px_
+                    added |= new
+                else:
+                    excl("not requested")       # no pixel box, or more than half the page
+            bgr["ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        st["bg_render"] = bgr
         # text boxes
         def run_text(k, li):
             """(styles, raw text, body, face, size, kept) of text box k, or None if it has
@@ -2082,6 +2220,17 @@ class Converter:
         st.update(bm.stats)
         flat["checked"], flat["ms"] = bm.stats.get("flat_checked", 0), bm.stats.get("flat_ms", 0.0)
         st["flat_bitmaps"] = flat
+        # D-223: what the background bitmaps cost: images made, shared by several boxes, bytes stored
+        # on the server, bytes the client decodes, and the requests refused or lost (no placeholder)
+        bgr["drawn"] = st["bitmap_kinds"].get("background", 0)
+        keys = [k for k, kd in bm.kinds.items() if kd == "background" and k in self.images]
+        cands = [self.images[k].candidate for k in keys if self.images[k].candidate is not None]
+        bgr["images"] = len(keys)
+        bgr["stored_bytes"] = sum(getattr(c, "stored_bytes", 0) for c in cands)
+        bgr["encoded_bytes"] = sum(min((len(v) for v in (getattr(c, "forms", None) or {}).values()), default=0)
+                                   for c in cands)        # the smallest form of each, as a client may get it
+        bgr["decoded_bytes"] = sum(getattr(c, "s", 0) for c in cands)
+        bgr["refused"] = dict(bm.stats.get("bg_refused") or {})
         fscan = cap.get("frame_scan")
         if fscan is not None and self.interaction:
             self.frame_regions(fscan, frame_at, frame_seen, bids, regions, rinfo, targets, target_dom, links,

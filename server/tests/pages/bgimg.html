@@ -137,6 +137,62 @@ if (v === "census") {
   document.head.appendChild(s2);
   document.body.appendChild(c);
 }
+if (["rules", "root", "many", "big", "spread"].includes(v)) document.getElementById("modal").style.display = "none";
+if (v === "mixed") {
+  // three <img> tiles and six background tiles: under a small client budget the images come first
+  grid.innerHTML = "";
+  for (let k = 0; k < 9; k++) {
+    if (k < 3) {
+      const im = document.createElement("img");
+      im.width = 96; im.height = 96; im.src = photo(k); im.alt = "";
+      place(im, k);
+    } else place(document.createElement("div"), k).style.backgroundImage = `url(${photo(k)})`;
+  }
+}
+if (v === "rules") {
+  // one box per eligibility rule of D-223; expectations in test_bgimg.py
+  const p = (k, w, h) => `url(/photo?w=${w}&h=${h}&seed=${k})`;
+  const add = (html) => document.body.insertAdjacentHTML("beforeend", html);
+  add(`<div id="hdr" style="position:fixed;left:0;top:0;width:640px;height:30px;background:#335;z-index:20">
+         <div id="r8" style="position:absolute;left:600px;top:3px;width:24px;height:24px;background-image:${p(21, 24, 24)}"></div></div>`);
+  add(`<div id="r9" style="position:absolute;left:300px;top:10px;width:120px;height:80px;background-image:${p(22, 120, 80)}"></div>`);
+  add(`<div id="r1" style="position:absolute;left:20px;top:110px;width:80px;height:60px;background-image:${p(23, 80, 60)}"></div>`);
+  add(`<div id="r2" style="position:absolute;left:120px;top:110px;width:80px;height:60px;background-image:${p(24, 80, 60)}"></div>`);
+  add(`<div id="r2o" style="position:absolute;left:170px;top:150px;width:60px;height:40px;background:#c00"></div>`);
+  add(`<div id="r3u" style="position:absolute;left:210px;top:100px;width:100px;height:80px;background:#0a0"></div>`);
+  add(`<div id="r3" style="position:absolute;left:220px;top:110px;width:80px;height:60px;background-image:${p(25, 80, 60)}"></div>`);
+  add(`<div id="r4" style="position:absolute;left:320px;top:110px;width:80px;height:60px;background-image:${p(26, 80, 60)};background-attachment:fixed"></div>`);
+  add(`<div id="r5" style="position:absolute;left:420px;top:110px;width:3px;height:3px;background-image:${p(27, 3, 3)}"></div>`);
+  add(`<div id="r6" style="position:absolute;left:20px;top:200px;width:80px;height:60px;background-image:${p(28, 80, 60)}">` +
+      `<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap">Only for screen readers</span></div>`);
+  add(`<div id="r7" style="position:absolute;left:120px;top:200px;width:80px;height:60px;background-image:${p(29, 80, 60)}">` +
+      `<span style="opacity:0">invisible</span></div>`);
+  add(`<div style="position:absolute;left:220px;top:200px;width:80px;height:40px;overflow:hidden">` +
+      `<div id="r10" style="width:80px;height:60px;background-image:${p(30, 80, 60)}"></div></div>`);
+  add(`<button id="r11" type="button" style="position:absolute;left:320px;top:200px;width:80px;height:60px;border:0;padding:0;background-image:${p(31, 80, 60)}"></button>`);
+}
+if (v === "root") { document.body.style.minHeight = "300px"; document.body.style.backgroundImage = "url(/photo?w=64&h=64&seed=40)"; }
+if (v === "many") {
+  let h = "";
+  for (let i = 0; i < 300; i++)
+    h += `<div style="display:inline-block;width:40px;height:30px;margin:1px;background-image:url(/photo?w=40&h=30&seed=${i % 5 + 1})"></div>`;
+  document.body.insertAdjacentHTML("beforeend", `<div id="many" style="position:absolute;left:0;top:30px;width:640px">${h}</div>`);
+}
+if (v === "big") {
+  let h = "";
+  for (let i = 0; i < 8; i++)
+    h += `<div style="width:600px;height:400px;margin:4px;background-image:url(/photo?w=600&h=400&seed=${i + 50})"></div>`;
+  // a thin image down the whole page: its tiles are needed anyway, so the pixel cap binds first
+  document.body.insertAdjacentHTML("beforeend", `<img src="/photo?w=4&h=3300&seed=60" width="4" height="3300" alt=""
+    style="position:absolute;left:0;top:30px"><div id="big" style="position:absolute;left:8px;top:30px">${h}</div>`);
+}
+if (v === "spread") {
+  // twelve small bare boxes, one every 600 px: only background bitmaps would need these bands
+  let h = "";
+  for (let i = 0; i < 12; i++)
+    h += `<div style="position:absolute;left:20px;top:${30 + i * 600}px;width:40px;height:30px;background-image:url(/photo?w=40&h=30&seed=${i + 70})"></div>`;
+  document.body.insertAdjacentHTML("beforeend", h);
+}
 addEventListener("load", () => {
   for (const e of document.querySelectorAll(".fade")) e.classList.add("on");
 });

@@ -598,10 +598,17 @@ def bg_note(st):
     b = st.get("bg_images")
     if not b or not b.get("boxes"):
         return ""
-    return (f"; background images: {b['boxes']} boxes ({b['in_view']} in view, {b['pseudo']} pseudo-elements), "
-            f"layers {b['layers']}, {b['in_bitmap']} inside bitmaps, {b['text_clip']} clipped to text, "
-            f"{b['not_drawn']} not drawn ({b['bare']} bare, {b['with_content']} with content over them) "
-            f"{b['by_element']}, {b['area']} px2 not drawn, {b['ms']} ms")
+    out = (f"; background images: {b['boxes']} boxes ({b['in_view']} in view, {b['pseudo']} pseudo-elements), "
+           f"layers {b['layers']}, {b['in_bitmap']} inside bitmaps, {b['text_clip']} clipped to text, "
+           f"{b['candidates']} candidates ({b['bare']} bare, {b['with_content']} with content over them) "
+           f"{b['by_element']}, {b['area']} px2, {b['ms']} ms")
+    r = st.get("bg_render")
+    if r and r.get("candidates"):
+        out += (f"; background bitmaps (D-223): {r['eligible']} eligible of {r['candidates']}, "
+                f"excluded {r['excluded']}, {r['requested']} requested ({r['px']} px), {r.get('drawn', 0)} drawn, "
+                f"refused {r.get('refused') or {}}, {r.get('images', 0)} images, {r.get('encoded_bytes', 0)} bytes "
+                f"encoded at least, {r.get('stored_bytes', 0)} stored, {r.get('decoded_bytes', 0)} decoded, {r.get('ms', 0)} ms")
+    return out
 
 
 def flat_note(st):

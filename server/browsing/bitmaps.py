@@ -846,7 +846,9 @@ class Bitmaps:
         target; returns {key: imgplan.ImageIn} in planner order."""
         from .convert import P
         st = self.stats
-        reqs = sorted(self.requests, key=lambda r: (r[3] != "glyph", r[3] == "frame", r[0], r[1], r[2]))
+        # glyphs first, then content images, frames, and background images last (D-223)
+        reqs = sorted(self.requests, key=lambda r: (r[3] != "glyph", r[3] == "background", r[3] == "frame",
+                                                    r[0], r[1], r[2]))
         limits = CaptureLimits(self.limits, self.policy.fmt)
         strat = self.strategy if self.strategy is not None and self.strategy.active else None
         kinds_of = {}
@@ -907,6 +909,12 @@ class Bitmaps:
                         continue
                     why = G.UNAVAILABLE
                 name = G.REASONS[why]
+                if kind == "background":            # decorative: refused or lost, nothing is drawn (D-223)
+                    rf = st.setdefault("bg_refused", {})
+                    rf[name] = rf.get(name, 0) + 1
+                    self.log_box(kind, box, why, None, over_page_share)
+                    target(None)
+                    continue
                 st["not_captured"][name] = st["not_captured"].get(name, 0) + 1
                 self.log_box(kind, box, why, None, over_page_share)
                 key = ("box", why) + box

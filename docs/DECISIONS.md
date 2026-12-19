@@ -8938,3 +8938,47 @@ Text, bars and child boxes of F8 are drawn natively once.
 **Host evidence.** Both backends gave identical per-tile results. The full server suite
 passed on shell and headed with D-221 and these fixtures (440 tests, 434 passes and six
 opt-in skips each).
+
+## D-223 · 2026-12-19 · CSS background images of bare boxes as bitmaps (phase 1)
+
+**Decision.** Implement phase 1 of `docs/d/BG-IMAGES.md`, strategy B. A box with a computed
+`background-image` (any layer kind) gets a `DRAW_IMAGE` of Chromium's pixels at its own paint
+order, after its `RECT`, when no layout entry painted at or after it overlaps its visible box.
+That covers its own content and any unrelated element, since a crop holds everything painted
+there. Entries are counted after the converter's own visibility and clip state, so text clipped
+to nothing and invisible children do not exclude a box. Entries of another viewport-fixed layer
+are not counted, because they are faded while the box's tiles are taken. Equal paint orders count
+as overlapping. Excluded: boxes with content over them, overlapped boxes,
+`background-attachment: fixed` (one more snapshot property), root and body backgrounds, frame
+hosts, boxes under 4 px on a side after clipping, and documents without paint orders. Boxes that
+are their own bitmap and backgrounds clipped to text are unchanged. Every exclusion is counted
+by reason in the log.
+
+**Bounds, priority, budgets.** At most 256 background bitmaps and 1,500,000 px per document,
+top to bottom. They may also make the capture visit at most four viewport heights that no other
+bitmap needs. All three bounds are applied before any screenshot is taken. Background bitmaps
+are planned after every other bitmap, and `MAX_PAGE_SHARE` applies. The client's negotiated
+budgets and the document limits stay authoritative. A background refused by them, or not
+captured or not verified, draws nothing: no placeholder, no `DRAW_IMAGE`, the box's colour as
+before. Identical crops share one content key, as for every bitmap. No protocol change.
+
+**Rationale and alternatives.** Drawing a crop under natively drawn content would paint text
+twice on the client, whose fonts differ from Chromium's, and translucent children are blended
+over white. Drawing whole boxes as pixels (strategy D) turns text into pixels. Both are left to
+later phases. The capture bound was added after measuring: the count and pixel caps alone allowed
+one screenshot tile per box on a long page.
+
+**Measured costs** (host, both backends equal within noise, Win32 RGB555 session emulation with
+the 0.5-A client's announced budget):
+
+| Page | Drawn | Images | Smallest encoded | Decoded | Display records added | Conversion |
+|---|---|---|---|---|---|---|
+| F2 grid, 9 tiles | 9 | 9 | 21.9 KB | 166 KB | 9 | +107 ms |
+| 300 identical small boxes | 256 | 5 | 4.4 KB | 12 KB | 256 (+17 KB) | +350 ms |
+| 8 boxes of 600x400 | 6 (pixel cap) | 6 | 99 KB | 2.88 MB | 6 | +690 ms |
+| 3,000-box stress page | 165 (capture cap) | 23 | 10.4 KB | 110 KB | 165 | +620 ms |
+| gallery without backgrounds | 0 | 0 | 0 | 0 | 0 | within noise |
+
+On a refresh, every background image was already held by the session; only the display records
+are sent again. The cost is the capture of tiles that no other bitmap needed, about 100 ms each,
+then verification and encoding. Pages without background images pay nothing measurable.
