@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>no region, many</title>
+<style>body { margin:0; background:#ffffee } .t { position:absolute; width:40px; height:40px;
+  background:url(grad.png) 0 0 / 40px 40px no-repeat }</style></head>
+<body>
+<!-- D-227: 40 pictures with a delegated click listener: the caps of the log and of the live part -->
+<div id="g"></div>
+<script>
+  const g = document.getElementById('g');
+  for (let i = 0; i < 40; i++) {
+    const d = document.createElement('div');
+    d.className = 't';
+    d.style.left = (10 + (i % 10) * 50) + 'px';
+    d.style.top = (10 + Math.floor(i / 10) * 50) + 'px';
+    g.appendChild(d);
+  }
+  g.addEventListener('click', function () {});
+</script>
+</body></html>

@@ -9064,3 +9064,34 @@ was being identified", which hid the guard's reason; a test saw this once in a f
 and pidfd checks are unchanged; no signal by bare pid. Tests: the guard's refusal with a delay
 after pidfd_open (fails without this change), and a sandbox still running whose init's start time
 differs at the second reading (refused with the identity message).
+
+## D-227 · 2026-12-19 · Diagnostic: drawn pictures without a region, and why
+
+**Decision.** A log-only diagnostic for the pictures a user may try to click that have no region:
+a click the client receives outside every region is never sent, so such a click leaves no trace
+on the server. With INTERACTION, after each conversion (`browsing/noregion.py`):
+
+- from the snapshot, every drawn picture (image, SVG, canvas, video, CSS background, small masked
+  icon) at least 12 px a side whose centre lies in no region, counted by kind and by one reason:
+  pointer-events none, inert, aria-disabled, disabled, a kind whose region lies elsewhere, a role
+  without an action, a tabindex alone, an inline handler attribute alone, or no signal at all; with
+  the share of the picture that regions cover, the regions inside it, its clipping and whether it
+  lies outside the viewport;
+- after the answer was posted, for the 12 largest, through CDP: the browser's hit test at the
+  picture's centre (the element, something inside it, an ancestor, another element over it, or
+  outside the viewport) and the click, mouse button, pointer button and touch listeners of the
+  element, its ancestors, the document and the window (`DOMDebugger.getEventListeners` on the
+  page's own objects), reported as the nearest place a listener sits and the event classes found.
+
+**Bounds.** 512 pictures examined, 8 described per line, 12 checked live, 32 ancestors, 0.25 s and
+160 CDP calls for the live part, at most 3 live parts per page load and once per set of pictures,
+never while another request waits; its time and calls are logged.
+
+**Privacy.** Counts, reasons from fixed sets, element names, roles and cursor keywords as bounded
+tokens, sizes and positions only: never text, values, URLs, ids, classes or script locations.
+
+**Not changed.** No region, no click and no protocol message changes. The live part reads only:
+it runs no page script, does not scroll and dispatches nothing. A listener on an ancestor, the
+document or the window shows that delegation is possible, not that the picture acts (pages listen
+there for many reasons); the diagnostic is evidence for a later design of script-only click
+targets, which stays deferred.

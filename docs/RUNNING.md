@@ -506,6 +506,10 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
   are not clickable. Nothing inside a frame can be typed into. Elements with an ARIA checkbox, switch or
   radio role count as checkboxes, inside frames and out (D-215). After each frame scan the log has one line
   per frame document, giving the elements that look like controls but got no region, and why.
+- With INTERACTION, after each conversion the log has a "no region (D-227)" line: the drawn pictures whose
+  centre lies in no region, by reason; after the page was sent, a "no region, live" line gives the browser's
+  hit test at their centre and where click, mouse, pointer and touch listeners sit (the element, an ancestor,
+  the document, the window). Log only: clicks outside every region are still not sent.
 - A page is laid out at the client's window width; a page wider than the window is
   clamped.
 

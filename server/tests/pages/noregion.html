@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>no region</title>
+<style>
+body { margin:0; background:#ffffee; font:12px 'Liberation Sans'; height:1600px }
+.t { position:absolute; width:60px; height:60px; background:url(grad.png) 0 0 / 60px 60px no-repeat; display:block }
+img.t { background:none }
+</style></head>
+<body>
+<!-- D-227 fixtures: 60x60 pictures, each with one reason for having no region (row 1 and 2), and
+     pictures that have one (row 3). Ids, classes and text here must never reach the log. -->
+<div id="t1" class="t secretclass" style="left:10px;top:10px"></div>
+<div id="grid" style="position:absolute;left:80px;top:10px;width:130px;height:60px">
+  <div id="t2" class="t" style="left:0;top:0"></div><div id="t3" class="t" style="left:70px;top:0"></div>
+</div>
+<div id="t4" class="t" style="left:220px;top:10px" onclick="window.acts=(window.acts||0)+1"></div>
+<div id="t5" class="t" style="left:290px;top:10px"></div>
+<img id="t6" class="t" src="grad.png" tabindex="0" style="left:360px;top:10px">
+<img id="t7" class="t" src="grad.png" role="img" style="left:430px;top:10px">
+<div id="t8" class="t" style="left:500px;top:10px"></div>
+<div id="cover" style="position:absolute;left:500px;top:10px;width:60px;height:60px;z-index:5"></div>
+<div id="t9" class="t" style="left:570px;top:10px;pointer-events:none"></div>
+
+<div style="position:absolute;left:10px;top:90px;width:60px;height:24px;overflow:hidden">
+  <div id="t10" class="t" style="left:0;top:0"></div></div>
+<div inert style="position:absolute;left:80px;top:90px;width:60px;height:60px">
+  <div id="t11" class="t" style="left:0;top:0"></div></div>
+<div id="t12" class="t" role="button" aria-disabled="true" style="left:150px;top:90px"></div>
+<img id="t13" class="t" src="grad.png" style="left:220px;top:1400px">
+<span style="position:absolute;left:290px;top:90px">SECRETTEXT</span>
+
+<a href="/next.html" style="position:absolute;left:10px;top:180px"><img id="p1" class="t" src="grad.png" style="position:static"></a>
+<div id="p2" class="t" style="left:80px;top:180px;cursor:pointer"></div>
+<div role="button" style="position:absolute;left:150px;top:180px;width:60px;height:60px"><div id="p3" class="t" style="left:0;top:0"></div></div>
+<div id="tiny" class="t" style="left:220px;top:180px;width:8px;height:8px"></div>
+<script>
+  document.getElementById('t1').addEventListener('click', function () { window.acts = (window.acts || 0) + 1; });
+  document.getElementById('grid').addEventListener('pointerdown', function () { window.acts = (window.acts || 0) + 1; });
+</script>
+</body></html>

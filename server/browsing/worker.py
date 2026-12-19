@@ -115,6 +115,8 @@ class Worker(threading.Thread):
         self.closing = threading.Event()
         self.browser_pid = None
         self.store = None           # the session's candidate store (D-137 U7): this thread only
+        self.noregion_pending = None    # D-227: (page load, static part) of the last capture, for the live part
+        self.noregion_runs = {"key": None, "n": 0, "seen": set()}
 
     # ------------------------------------------------ session thread
     def submit(self, job):
@@ -184,14 +186,15 @@ class Worker(threading.Thread):
                 deadline = job.get("deadline") or time.monotonic() + getattr(self.a, "page_deadline",
                                                                              PAGE_DEADLINE_S)
                 self.cur = {"job": job, "stage": None, "deadline": deadline, "ended": None}
+                self.noregion_pending = None
                 try:
                     if job.get("task") == "interact":
                         self.interact(job)
-                        continue
-                    if job.get("task") == "recapture":
+                    elif job.get("task") == "recapture":
                         self.recapture(job)
-                        continue
-                    self.handle(job)
+                    else:
+                        self.handle(job)
+                    self.noregion_after(job)
                 except Exception as e:
                     self.tab_url = None
                     ended = self.cur["ended"]
@@ -210,6 +213,38 @@ class Worker(threading.Thread):
         finally:
             self.closing.set()
             self.alive_after_close = self.browser.close()
+
+    def noregion_after(self, job):
+        """D-227 (log only): the live part of the no-region diagnostic, after the answer was posted,
+        for the pictures of the last capture; at most LIVE_RUNS_PER_LOAD times per page load, once per
+        set of pictures, never while another request waits."""
+        from .noregion import LIVE_RUNS_PER_LOAD, live, live_note
+        p, self.noregion_pending = self.noregion_pending, None
+        if not p:
+            return
+        key, nr = p
+        runs = self.noregion_runs
+        if runs["key"] != key:
+            runs.update(key=key, n=0, seen=set())
+        sig = tuple(d["chain"][0] for d in nr["live"] if d["chain"])
+        if sig in runs["seen"] or runs["n"] >= LIVE_RUNS_PER_LOAD:
+            return
+        if not self.jobs.empty() or self.stale(job):
+            self.log("no region, live (D-227): not read (a request is waiting)")
+            return
+        runs["n"] += 1
+        runs["seen"].add(sig)
+        from .interact import load_key
+        try:
+            with self.stage(job, "no-region diagnostic"):
+                if load_key(self.browser.cdp) != key:
+                    self.log("no region, live (D-227): not read (another page load)")
+                    return
+                res = live(self.browser.cdp, World.of(self.browser.cdp), nr)
+        except Exception as e:
+            self.log(f"no region, live (D-227): not read ({type(e).__name__})")
+            return
+        self.log(live_note(res))
 
     # ------------------------------------------------ stages, deadline, watchdog
     def check(self, job):
@@ -420,6 +455,11 @@ class Worker(threading.Thread):
                          f"snapshot had them, sent as placeholders")
                 note += f", {moved} bitmaps not shown (the page kept moving)"
             if tuple(self.viewport()) == size or relayouts + 1 >= MAX_RELAYOUTS:
+                nr = st.get("noregion")
+                if nr and nr.get("pictures"):
+                    from .noregion import note as noregion_note
+                    self.log(noregion_note(nr))
+                self.noregion_pending = (key, nr) if nr and nr.get("live") else None
                 break
             relayouts += 1
             acquire = mode is True      # a load acquires again for the new layout; a light one does not

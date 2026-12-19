@@ -1601,11 +1601,15 @@ class Converter:
             flat["transitions"] += seen_tr
             flat["animated"] += seen_an
 
+        drawn = []              # D-227: (kind, node, box, clip) of the bitmaps drawn (log only)
+
         def bitmap(kind, order, phase, x, y, w, h, clip, unavailable=False, node=None, seen=None):
             lr = rootof(node) if node is not None else -1
 
             def target(o):
                 if o is not None:
+                    if node is not None:
+                        drawn.append((kind, node, (x, y, w, h), clip))
                     add(order, phase, o, clip, lr)
                     if seen is not None:
                         seen[node] = o          # D-214: the frame's image was drawn
@@ -2651,6 +2655,22 @@ class Converter:
         st["links"], st["regions"] = len(links), len(merged)
         st["controls"] = n_controls[0]
         st["labels"] = lab
+        if self.interaction:
+            # D-227 (log only): the drawn pictures whose centre lies in no region, and why; read
+            # without touching the conversion's own counters (labels are read from their memo only)
+            from types import SimpleNamespace
+            from .noregion import static as noregion_static
+
+            def nr_kind(k):
+                if names[k] == "LABEL" and k not in label_memo:
+                    return None
+                s_ = style_of.get(k)
+                return interactive_kind(k, s_ if s_ is not None and len(s_) == len(STYLE_PROPS) else neutral)
+            other_scheme = st["links_other_scheme"]
+            st["noregion"] = noregion_static(drawn, [r for _, r, _ in merged], SimpleNamespace(
+                names=names, parent=parent, attr=attr, style=style_of.get, S=S, kind=nr_kind, link=link_of,
+                role=lambda k: role_of(attr(k, "role")), bids=bids, vp=vp_rect))
+            st["links_other_scheme"] = other_scheme
         for i, o in enumerate(out):
             o["object_id"], o["paint_order"] = i + 1, i
         for o, lr in zip(out, tags):

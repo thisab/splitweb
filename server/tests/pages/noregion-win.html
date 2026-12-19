@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>no region, window</title>
+<style>body { margin:0; background:#ffffee } .t { position:absolute; width:60px; height:60px;
+  background:url(grad.png) 0 0 / 60px 60px no-repeat }</style></head>
+<body>
+<!-- D-227: a picture whose only listener is on the window, for touch events -->
+<div id="t1" class="t" style="left:10px;top:10px"></div>
+<script>window.addEventListener('touchstart', function () {}, {passive: true});</script>
+</body></html>
