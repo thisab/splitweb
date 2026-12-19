@@ -72,12 +72,10 @@ class BrowseSession(Session):
         self.worker = Worker(self.sid, self.a, lambda: (self.vw, self.vh), args,
                              lambda: self.gen, lambda s: log(self.sid, s), interaction=self.interacting())
         self.worker.start()
-        self.worker.ready.wait(120)
-        if self.worker.browser is None:
+        if not self.worker.ready.wait(120):
+            raise Closed("Chromium startup timed out")
+        if self.worker.start_error is not None:
             raise Closed(f"Chromium did not start: {self.worker.start_error}")
-        b = self.worker.browser
-        log(self.sid, f"Chromium started in {b.startup_ms} ms "
-                      f"(viewport {self.vw}x{self.vh}, {b.memory_kib() // 1024} MB resident)")
 
     def resolve(self, typed):
         """The entry key is the original address, the announced URL includes the scheme.

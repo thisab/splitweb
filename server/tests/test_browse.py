@@ -10,6 +10,8 @@ import sys
 import threading
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from tests import BROWSER_ARGS
 
@@ -29,6 +31,30 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 
 class BrowseTest(unittest.TestCase):
+    def test_startup_statistics_on_owner_thread(self):
+        from browse import BrowseSession
+        s = BrowseSession(None, 1, SimpleNamespace(policy=None))
+        s.vw, s.vh, s.features = 640, 480, []
+        s.fonts_db = lambda: None
+        s.face_info = s.policy = s.limits = s.strategy = None
+        callers = []
+        b = Mock(bpid=17, startup_ms=42)
+
+        def memory():
+            callers.append(threading.current_thread())
+            return 2048
+
+        b.memory_kib.side_effect = memory
+        b.close.return_value = []
+        with patch("browsing.chromium.Browser", return_value=b), patch("browse.log") as log:
+            try:
+                s.after_hello()
+                self.assertEqual(callers, [s.worker])
+                self.assertEqual(s.worker.browser_pid, b.bpid)
+                log.assert_called_once_with(1, "Chromium started in 42 ms (viewport 640x480, 2 MB resident)")
+            finally:
+                s.worker.stop()
+
     def test_end_to_end(self):
         web = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
                                               functools.partial(Quiet, directory=os.path.join(HERE, "pages")))

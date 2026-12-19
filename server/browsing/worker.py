@@ -162,12 +162,18 @@ class Worker(threading.Thread):
         from .chromium import Browser
         try:
             w, h = self.viewport()
-            self.browser = Browser(self.a.policy, w, h, self.log, backend=getattr(self.a, "browser", None))
+            b = self.browser = Browser(self.a.policy, w, h, self.log, backend=getattr(self.a, "browser", None))
+            self.browser_pid = b.bpid
+            # memory_kib queries SystemInfo over the worker's Playwright session.
+            self.log(f"Chromium started in {b.startup_ms} ms "
+                     f"(viewport {w}x{h}, {b.memory_kib() // 1024} MB resident)")
         except Exception as e:
             self.start_error = str(e).splitlines()[0] if str(e) else type(e).__name__
+            if self.browser is not None:
+                self.alive_after_close = self.browser.close()
+            self.closing.set()
             self.ready.set()
             return
-        self.browser_pid = next((p for t, p in self.browser.processes() if t == "browser"), None)
         threading.Thread(target=self.watch, daemon=True, name=f"watchdog-{self.sid}").start()
         self.ready.set()
         try:

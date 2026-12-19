@@ -8810,3 +8810,15 @@ This narrower exception still permits a network adversary to force a refusal for
 name. Use an explicit HTTPS address to require HTTPS for the initial request. Ambiguous
 guard activity fails closed. HTTP-only services answering on the same port need an
 explicit scheme. No change to server-client transport or the wire format.
+
+## D-218 · 2026-12-19 · Measure startup on the Chromium worker
+
+**Decision.** Have the worker log startup time, viewport and resident memory before
+signalling readiness. Reuse the browser PID verified at launch for the watchdog.
+The session waits for readiness and reads the startup error, if any.
+
+**Rationale and costs.** Reading memory also queries CDP for process IDs. Running
+that query on the session thread violated Playwright ownership and could silently
+leave the count based on old process IDs. A lock would still run the call on the
+wrong thread. Readiness now includes the measurement. The existing thread-safe guard
+interrupt remains available to the session, including during a blocked navigation.
