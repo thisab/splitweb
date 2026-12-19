@@ -122,9 +122,10 @@ snapshot's paint order (a late popup) is caught only by the owner checks.
 
 ## 4. Later phases (decisions needed)
 
-- **1b. Legibility for boxes with content (cheap).** Fill the box with the mean colour of its
-  crop as a `RECT` instead of nothing. No double painting, a few bytes per box; white text on a
-  dark image becomes readable. Inexact by design.
+- **1b. Legibility for boxes with content (cheap).** Implemented for single gradients only
+  (D-224): the mean of the computed stops, used only where the text standing on the box gains
+  0.5 in contrast ratio from below 4.5. `url()` images are deferred: their colour needs pixels,
+  either an extra capture or decoding the page's image files on the server.
 - **2a. Strategy D for small boxes.** The crop drawn over the box's content for boxes up to a
   size limit (for example 160x160 px): exact (F8: 0.0), but the box's text becomes pixels in
   Chromium's font, and memory follows the box area. Regions stay separate objects, so clicks work.

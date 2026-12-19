@@ -193,6 +193,23 @@ if (v === "spread") {
     h += `<div style="position:absolute;left:20px;top:${30 + i * 600}px;width:40px;height:30px;background-image:url(/photo?w=40&h=30&seed=${i + 70})"></div>`;
   document.body.insertAdjacentHTML("beforeend", h);
 }
+if (v === "fill") {
+  // D-224: boxes with a gradient (or not) and text on it; expectations in test_bgimg.py
+  document.getElementById("modal").style.display = "none";
+  const box = (id, left, top, bg, inner, extra) => document.body.insertAdjacentHTML("beforeend",
+    `<div id="${id}" style="position:absolute;left:${left}px;top:${top}px;width:140px;height:60px;` +
+    `font:16px/20px sans-serif;background-image:${bg};${extra || ""}">${inner}</div>`);
+  box("g1", 10, 40, "linear-gradient(rgb(10, 40, 90), rgb(30, 80, 160))", `<span style="color:#fff">Dark text</span>`);
+  box("g2", 160, 40, "linear-gradient(rgb(240, 240, 240), rgb(220, 220, 220))", `<span style="color:#000">Light</span>`);
+  box("g3", 310, 40, "linear-gradient(rgb(20, 20, 20), rgb(200, 200, 200))", `<span style="color:#777">Grey text</span>`);
+  box("g4", 460, 40, `url(/photo?w=140&h=60&seed=80)`, `<span style="color:#fff">On a photo</span>`);
+  box("g5", 10, 120, "linear-gradient(rgb(10, 40, 90), rgb(30, 80, 160))",
+      `<div style="background:#fff;color:#000;width:100px">In a box</div>`);
+  box("g6", 160, 120, "linear-gradient(lab(30% 20 -40), lab(50% 10 -30))", `<span style="color:#fff">Lab</span>`);
+  box("g7", 310, 120, "linear-gradient(rgb(10, 40, 90), rgb(30, 80, 160))", `<span style="color:#fff">Own colour</span>`,
+      "background-color:#222");
+  box("g8", 460, 120, `url(/photo?w=140&h=60&seed=81), linear-gradient(red, blue)`, `<span style="color:#fff">Two</span>`);
+}
 addEventListener("load", () => {
   for (const e of document.querySelectorAll(".fade")) e.classList.add("on");
 });

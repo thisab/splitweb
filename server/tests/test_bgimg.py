@@ -361,6 +361,53 @@ class BgImageTest(unittest.TestCase):
         self.assertEqual(len(draws), 3)
         self.assertTrue(all(page.images[o["image_id"]].candidate is not None for o in draws))
 
+    def test_fill(self):
+        """D-224: a box whose only background image is a gradient, with text standing directly on it,
+        is filled with the mean of the stops when that raises the worst contrast ratio by 0.5 at
+        least from below 4.5; an adequate background (white, or the box's own colour), a fill that
+        would not help, an image, text on a box of its own, or another colour space: unchanged."""
+        from browsing import convert as C
+        from swcore.session import P
+        page, st, shot, split = self.convert("fill")
+        f = dict(st["bg_fill"])
+        f.pop("ms", None)
+        self.assertEqual(f, {"considered": 8, "filled": 1, "adequate": 2, "no gain": 1, "not one gradient": 2,
+                             "no text on it": 1, "unparsed": 1})
+
+        def fills_at(el):
+            x, y, w, h = self.box(el)
+            return [o["fill"] for o in page.objects if o["op"] == P.RECT and o["flags"] & 1
+                    and tuple(c // 64 for c in o["bounds"]) == (x, y, w, h)]
+
+        self.assertEqual(fills_at("g1"), [(20, 60, 125)])
+        self.assertEqual(fills_at("g7"), [(34, 34, 34)])            # its own colour is kept
+        for el in ("g2", "g3", "g4", "g5", "g6", "g8"):
+            self.assertEqual(fills_at(el), [], el)
+        C.BG_FILL = False
+        try:
+            _, st_off, shot_off, split_off = self.convert("fill")
+        finally:
+            C.BG_FILL = True
+        self.assertEqual(st_off["bg_fill"], {"considered": 0, "filled": 0})
+        x, y, w, h = self.box("g1")
+        on = float(abs(shot[y:y + h, x:x + w] - split[y:y + h, x:x + w]).mean())
+        off = float(abs(shot_off[y:y + h, x:x + w] - split_off[y:y + h, x:x + w]).mean())
+        self.assertLess(on, off / 4)                                # much closer to Chromium
+
+    def test_fill_f8(self):
+        """F8's gradient tile with white text on it is filled; its other tiles with content are not."""
+        from browsing import convert as C
+        page, st, shot, split = self.convert("f8")
+        self.assertEqual(st["bg_fill"]["filled"], 1)
+        on = self.tile_mae(shot, split, 6)
+        C.BG_FILL = False
+        try:
+            _, _, shot_off, split_off = self.convert("f8")
+        finally:
+            C.BG_FILL = True
+        self.assertLess(on, self.tile_mae(shot_off, split_off, 6) / 3)
+        self.assertGreaterEqual(self.tile_mae(shot, split, 0), MISSING_MAE)
+
     def test_log_notes(self):
         """The D1-D3 notes of a real conversion hold counts and names only: no URL, host or query."""
         from browsing.worker import bg_note, flat_note, paint_note

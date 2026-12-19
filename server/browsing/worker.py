@@ -608,6 +608,10 @@ def bg_note(st):
                 f"excluded {r['excluded']}, {r['requested']} requested ({r['px']} px), {r.get('drawn', 0)} drawn, "
                 f"refused {r.get('refused') or {}}, {r.get('images', 0)} images, {r.get('encoded_bytes', 0)} bytes "
                 f"encoded at least, {r.get('stored_bytes', 0)} stored, {r.get('decoded_bytes', 0)} decoded, {r.get('ms', 0)} ms")
+    f = st.get("bg_fill")
+    if f and f.get("considered"):
+        rest = {k: v for k, v in f.items() if k not in ("considered", "filled", "ms")}
+        out += f"; gradient fills (D-224): {f['filled']} of {f['considered']} {rest}, {f.get('ms', 0)} ms"
     return out
 
 

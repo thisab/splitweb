@@ -8982,3 +8982,29 @@ the 0.5-A client's announced budget):
 On a refresh, every background image was already held by the session; only the display records
 are sent again. The cost is the capture of tiles that no other bitmap needed, about 100 ms each,
 then verification and encoding. Pages without background images pay nothing measurable.
+
+## D-224 · 2026-12-19 · A legibility fill for gradients under text
+
+**Decision.** A box left out of the background bitmaps (D-223) because its own content is over
+it, whose background image is a single gradient with every stop written as `rgb()` or `rgba()`,
+is filled with the mean of its stops. Each stop is first blended over the colour the client shows
+behind the box: the nearest filled box, blended over white as the RECTs are, else the document's
+background. Only text standing directly on the box counts, meaning its nearest box with a colour
+or a background image is this box. The fill is used only when the worst contrast ratio of that text
+against what the client shows today is below 4.5 and the fill raises it by 0.5 at least. The box's
+own RECT takes the fill (its borders stay); otherwise one RECT is added at the box's paint order.
+Counted by reason: filled, adequate, no gain, no text on it, not one gradient, unparsed (another
+colour space). A switch turns it off for tests and measurements.
+
+**Not covered, and why.** `url()` and `image-set()` images and several layers: their colours are
+known only from pixels. Pixels would need a screenshot of a box that phase 1 does not capture
+(an extra capture pass), or decoding the page's image files on the server (untrusted input to a
+decoder the server does not use today). Both are excluded by the requirements of this change. The
+mean of the stops ignores their positions and the gradient's geometry. Contrast is computed from
+the mean, not from the darkest or lightest part under each glyph, so the fill can improve the
+measured worst case and still leave some text hard to read. It never replaces a colour that already
+gives 4.5 or more, nor one the fill would not improve by 0.5.
+
+**Costs.** Measured on this host, both backends: 0.1 to 0.2 ms on the fixtures, 27 to 32 ms on a
+stress page with 1,500 candidates (about 3 % of its conversion). No capture, no image, no protocol
+change; at most one RECT per filled box.

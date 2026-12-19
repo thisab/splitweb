@@ -75,6 +75,11 @@ BG_MAX = 256
 BG_PX_MAX = 1_500_000
 BG_MIN_PX = 4               # px on each side, after clipping
 BG_CELL = 128               # px: the cells of the overlap index
+BG_FILL = True              # D-224: gradient fills for legibility (False: off, tests and measurements)
+BG_FILL_ADEQUATE = 4.5      # D-224: a contrast ratio kept as it is (WCAG 2 AA, normal text)
+BG_FILL_GAIN = 0.5          # D-224: the least gain in the worst contrast ratio for a fill to be used
+BG_COLOR_FN = re.compile(r"\b(?:color|lab|lch|oklab|oklch|hsla?|hwb|color-mix|light-dark)\(", re.I)
+BG_RGB = re.compile(r"rgba?\(([^()]*)\)")
 BG_NEW_BANDS = 4            # viewport heights of the page that only background bitmaps would make
                             # the capture visit, at most (each costs a screenshot tile or more)
 
@@ -134,6 +139,36 @@ def bg_layers(value):
             start = i
     kinds.append(bg_layer_kind(value[start:]))
     return tuple(k for k in kinds if k)
+
+
+def gradient_stops(value):
+    """The colour stops (r, g, b, a) of a computed value holding one gradient, or None when a
+    colour is not written as rgb() or rgba() (another colour space: not approximated)."""
+    if BG_COLOR_FN.search(value):
+        return None
+    out = []
+    for m in BG_RGB.finditer(value):
+        parts = [p.strip() for p in m.group(1).replace("/", ",").split(",")]
+        try:
+            r, g, b = (float(v) for v in parts[:3])
+            a = float(parts[3]) if len(parts) > 3 else 1.0
+        except ValueError:
+            return None
+        out.append((r, g, b, max(0.0, min(1.0, a))))
+    return out or None
+
+
+def luminance(c):
+    """WCAG 2 relative luminance of an sRGB colour (0-255 channels)."""
+    def lin(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+
+
+def contrast(a, b):
+    la, lb = luminance(a), luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 # Elements that show another document or a plugin (D-212). Never an interactive region: a click
 # there would act inside the frame, which no decision allows yet (D-191, D-193). The frame
 # elements among them may be shown as bitmaps of Chromium's pixels (kind "frame"), when the
@@ -963,6 +998,118 @@ class Converter:
         overrides the network guard, which acts on requests."""
         return "show" if self.frames == "show" else "omit"
 
+    def readability_fill(self, why, cand, names, parent, style_of, lay, paint, rect_of, content_state,
+                         rootof, add, rgba, page_bg, st):
+        """D-224: a box whose background image is a single gradient, left out of the background
+        bitmaps because of its own content over it, is filled with the mean of the gradient's
+        stops (each over the colour the client shows behind it) when the text standing directly on
+        it would be more legible: the worst contrast ratio of that text against what the client
+        shows now is below BG_FILL_ADEQUATE, and the fill raises it by BG_FILL_GAIN at least.
+        No pixels, no capture; text on a box of its own inside it is not counted. Counts only."""
+        out = {"considered": 0, "filled": 0}
+        qs = [q for q, w in why.items() if w == "content over it"]
+        if not qs or not BG_FILL:
+            return out
+        t0 = time.perf_counter()
+
+        def note(k):
+            out[k] = out.get(k, 0) + 1
+
+        def fill_of(n):
+            s_ = style_of.get(n)
+            c = rgba(s_[S["background-color"]]) if s_ is not None else None
+            return c if c is not None and c[3] > 0 else None
+
+        def shown_behind(q):
+            """What the client shows under box q's content today: the nearest filled box (blended
+            over white, as the RECTs are), else the document's background."""
+            n = q
+            while 0 <= n < len(names):
+                c = fill_of(n)
+                if c is not None:
+                    return over_white(c)
+                n = parent[n] if n < len(parent) else -1
+            return page_bg
+
+        plan = {}
+        for q in qs:
+            out["considered"] += 1
+            s_ = style_of[q]
+            v = s_[S["background-image"]]
+            kinds = bg_layers(v)
+            if kinds != ("gradient",):
+                note("not one gradient")
+                continue
+            stops = gradient_stops(v)
+            if not stops:
+                note("unparsed")
+                continue
+            behind = shown_behind(q)
+            mix = [tuple(a * c + (1 - a) * b for c, b in zip((r, g, bl), behind)) for r, g, bl, a in stops]
+            rep_ = tuple(int(round(sum(m[i] for m in mix) / len(mix))) for i in range(3))
+            plan[q] = (behind, rep_, [])
+        if plan:
+            # the text standing directly on each planned box: its nearest box with a fill or a
+            # background image is the planned box itself
+            memo = {}
+
+            def surface(n):
+                path, res = [], -1
+                while 0 <= n < len(names):
+                    if n in memo:
+                        res = memo[n]
+                        break
+                    path.append(n)
+                    s_ = style_of.get(n)
+                    if n in plan or fill_of(n) is not None or (s_ is not None and s_[S["background-image"]] not in ("none", "")):
+                        res = n
+                        break
+                    n = parent[n] if n < len(parent) else -1
+                for p_ in path:
+                    memo[p_] = res
+                return res
+
+            for li, n in enumerate(lay["nodeIndex"]):
+                if lay["text"][li] < 0 or not (0 <= n < len(parent)):
+                    continue
+                q = surface(parent[n])
+                if q not in plan:
+                    continue
+                s_ = style_of.get(n)
+                if s_ is None or s_[S["visibility"]] != "visible":
+                    continue
+                _, inv = content_state(parent[n])
+                if inv:
+                    continue
+                c = rgba(s_[S["-webkit-text-fill-color"]]) or rgba(s_[S["color"]])
+                if c is None or c[3] <= 0:
+                    continue
+                plan[q][2].append(over_white(c))
+        for q, (behind, rep_, texts) in plan.items():
+            if not texts:
+                note("no text on it")
+                continue
+            now = min(contrast(t, behind) for t in texts)
+            new = min(contrast(t, rep_) for t in texts)
+            if now >= BG_FILL_ADEQUATE:
+                note("adequate")
+                continue
+            if new < now + BG_FILL_GAIN:
+                note("no gain")
+                continue
+            o = rect_of.get(q)
+            if o is not None:
+                o["fill"], o["flags"] = rep_, o["flags"] | 1
+            else:
+                li_q, o_q, clip_q, _ = cand[q]
+                x, y, w, h = lay["bounds"][li_q]
+                add(o_q, 0, {"op": P().RECT, "bounds": (fx(x), fx(y), fx(w), fx(h)), "flags": 1, "fill": rep_,
+                             "borders": [(0, 0, (0, 0, 0))] * 4}, clip_q, rootof(q))
+                st["rects"] += 1
+            out["filled"] += 1
+        out["ms"] = round((time.perf_counter() - t0) * 1000, 2)
+        return out
+
     def frame_regions(self, fscan, frame_at, frame_seen, bids, regions, rinfo, targets, target_dom, links,
                       n_controls, st):
         """Regions inside the frames shown (D-214, PROTOCOL.md 9.5.1), after their pixels were taken:
@@ -1691,6 +1838,7 @@ class Converter:
                     bg_cand[n] = (li, paint[li], clip, vis)
             bg_t[0] += time.perf_counter() - t0
 
+        rect_of = {}            # node -> its RECT object, if any (D-224 may fill it)
         # element boxes: backgrounds, borders, replaced content
         for li, n in enumerate(lay["nodeIndex"]):
             if layout_of.get(n) != li or n >= len(names) or not names[n] or names[n].startswith("#"):
@@ -1754,10 +1902,10 @@ class Converter:
                 if not (w <= ICON_MAX and h <= ICON_MAX and bitmap("mask", order, 1, x, y, w, h, clip, node=n)):
                     st["masked"] += 1
             if has_fill or any_border:
-                add(order, 0, {"op": P().RECT, "bounds": (fx(x), fx(y), fx(w), fx(h)),
-                               "flags": 1 if has_fill else 0,
-                               "fill": over_white(fill) if has_fill else (0, 0, 0), "borders": borders},
-                    clip, lr)
+                rect_of[n] = {"op": P().RECT, "bounds": (fx(x), fx(y), fx(w), fx(h)),
+                              "flags": 1 if has_fill else 0,
+                              "fill": over_white(fill) if has_fill else (0, 0, 0), "borders": borders}
+                add(order, 0, rect_of[n], clip, lr)
                 st["rects"] += 1
             if is_replaced(names[n]):
                 bitmap(names[n].lower(), order, 1, x, y, w, h, clip,
@@ -1826,11 +1974,14 @@ class Converter:
         # viewport-fixed layer are left out: they are faded while the box's tiles are taken. Equal
         # paint orders count as over it. The caps apply top to bottom before anything is captured.
         bgr = {"candidates": len(bg_cand), "eligible": 0, "requested": 0, "px": 0, "excluded": {}}
+        bg_why = {}             # candidate node -> why it is not a background bitmap (D-224)
         if bg_cand:
             t0 = time.perf_counter()
 
-            def excl(why):
+            def excl(why, q=None):
                 bgr["excluded"][why] = bgr["excluded"].get(why, 0) + 1
+                if q is not None:
+                    bg_why[q] = why
 
             pending = {}
             for q, (li_q, o_q, clip_q, vis_q) in bg_cand.items():
@@ -1922,7 +2073,7 @@ class Converter:
                     if hit is not None:
                         break
                 if hit is not None:
-                    excl("content over it" if inside(hit, q) else "overlapped")
+                    excl("content over it" if inside(hit, q) else "overlapped", q)
                     continue
                 bgr["eligible"] += 1
                 px_ = max(0, round(vis_q[0] + vis_q[2]) - round(vis_q[0])) * max(0, round(vis_q[1] + vis_q[3]) - round(vis_q[1]))
@@ -1945,6 +2096,8 @@ class Converter:
                     excl("not requested")       # no pixel box, or more than half the page
             bgr["ms"] = round((time.perf_counter() - t0) * 1000, 1)
         st["bg_render"] = bgr
+        st["bg_fill"] = self.readability_fill(bg_why, bg_cand, names, parent, style_of, lay, paint, rect_of,
+                                              content_state, rootof, add, rgba, bg, st)
         # text boxes
         def run_text(k, li):
             """(styles, raw text, body, face, size, kept) of text box k, or None if it has
