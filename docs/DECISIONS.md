@@ -8822,3 +8822,24 @@ that query on the session thread violated Playwright ownership and could silentl
 leave the count based on old process IDs. A lock would still run the call on the
 wrong thread. Readiness now includes the measurement. The existing thread-safe guard
 interrupt remains available to the session, including during a blocked navigation.
+
+## D-219 · 2026-12-19 · Dispatch immediately after the final target check
+
+**Decision.** Use the same dispatch path for main-document and frame clicks and
+the same expiry check for text focus (PROTOCOL.md 10.12). Take the history snapshot
+before the live checks. Keep frame state checks and the inner-to-outer hit order.
+After the final successful check, consult only local navigation, cancellation and
+deadline state before starting input. Release CDP object groups after input or an
+aborted attempt. The navigation count from before focus is available even when
+focus throws. A navigation during focus prevents text entry.
+
+**Rationale and costs.** A history query or frame cleanup after the last hit test
+left extra time for the page to change. Checking expiry before that hit could allow
+a late click. The ten-second limit applies to starting dispatch. Once started, a
+mouse press still needs its release and focus still needs the prescribed rechecks.
+Never retry input. A history change during validation may now be observed during
+completion. Separate Chromium commands cannot make a hit test and input atomic.
+Targets that start navigating during a check may now yield STALE more often.
+
+**Evidence.** Deterministic tests record the command order and cover expiry during
+the last check, cancellation and a focus exception during navigation.

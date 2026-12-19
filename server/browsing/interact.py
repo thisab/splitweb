@@ -310,29 +310,52 @@ class Interaction:
         self.dispatched = True
 
     def run(self):
-        if self.job.get("frame"):
-            return self.run_frame()
         w, b, job = self.w, self.b, self.job
         cdp = b.cdp
         w.check(job)
         b.close_popups()
         b.guard.take()
+        # Snapshot history before step 4. No protocol calls between the last
+        # successful hit test and dispatch (10.12, D-219).
+        nav0, hist0, url0 = b.nav_requests, history_index(cdp), b.page.url
         if load_key(cdp) != job["load"]:
             self.log("the page navigated by itself since the document")
             return self.new_load(STALE)
         world = World.of(cdp)
         world.fresh()
-        a = {"op": job["op"], "kind": job["kind"], "multiline": bool(job.get("multiline")),
-             "line_break": "\n" in job.get("text", ""), "submit": bool(job.get("submit")),
-             "vkey": job.get("vkey"), "x": job.get("x", 0), "y": job.get("y", 0),
-             "sx": job.get("sx", 0), "sy": job.get("sy", 0), "layer": job.get("layer"),
-             "phase": "scroll" if job["op"] == "click" else None}
-        oid, r = None, {}
-        nav_a = b.nav_requests
+        levels = []
         try:
-            oid = world.resolve(job["bid"], GROUP)
+            answer = self.check_and_dispatch(world, levels, nav0)
+        finally:
+            for fw, _, _ in levels:
+                fw.release(GROUP)
+            world.release(GROUP)
+        if answer is not None:
+            return answer
+        return self.complete(nav0, url0, hist0)
+
+    def check_and_dispatch(self, world, levels, nav_a):
+        """Steps 4 and 5. Return an early answer, or None to proceed to completion."""
+        b, job = self.b, self.job
+        cdp = b.cdp
+        chain = job["frame"]["chain"] if job.get("frame") else None
+        if chain is not None:
+            if job["op"] != "click" or not chain:
+                return self.answer(REFUSED)
+            bid = chain[0]["owner"]
+            a = {"op": "owner", "box": list(chain[0]["box"]), "x": job["x"], "y": job["y"], "sx": job["sx"],
+                 "sy": job["sy"], "layer": job.get("layer"), "phase": "scroll"}
+        else:
+            bid = job["bid"]
+            a = {"op": job["op"], "kind": job["kind"], "multiline": bool(job.get("multiline")),
+                 "line_break": "\n" in job.get("text", ""), "submit": bool(job.get("submit")),
+                 "vkey": job.get("vkey"), "x": job.get("x", 0), "y": job.get("y", 0),
+                 "sx": job.get("sx", 0), "sy": job.get("sy", 0), "layer": job.get("layer"),
+                 "phase": "scroll" if job["op"] == "click" else None}
+        try:
+            oid = world.resolve(bid, GROUP)
             if oid is None:
-                return self.stale("the element is gone")
+                return self.stale("the frame element is gone" if chain else "the element is gone")
             r = world.call_on(INTERACT_JS, oid, a, GROUP) or {}
             if job["op"] == "click" and r.get("r") == "ok":
                 # D-200: the page reacts to the restored scroll, then everything is checked again
@@ -347,7 +370,10 @@ class Interaction:
                         return self.navigated_meanwhile(nav_a, "during the wait after the scroll")
                     if took > SCROLL_SETTLE_MAX_MS + SCROLL_WAIT_SLACK_MS:
                         return self.stale(f"the page took {took} ms to react to the scroll")
-                r = world.call_on(INTERACT_JS, oid, dict(a, phase="hit"), GROUP) or {}
+                if chain:
+                    r = self.check_frame(world, oid, a, chain, levels)
+                if r.get("r") == "ok":
+                    r = world.call_on(INTERACT_JS, oid, dict(a, phase="hit"), GROUP) or {}
         except Exception as e:         # the document went away during the checks
             if load_key(cdp) != job["load"]:
                 self.log("the page navigated during the checks")
@@ -360,100 +386,37 @@ class Interaction:
             if r.get("diag"):
                 self.log(hit_note(r["diag"]))
             return self.stale(r.get("why") or "?")
-        if time.monotonic() > job["origin"] + DISPATCH_MAX_S:
-            self.log(f"expired before its dispatch ({time.monotonic() - job['origin']:.1f} s after receipt)")
-            return self.answer(STALE)
-        if job["op"] == "click" and b.nav_requests > nav_a:
-            return self.navigated_meanwhile(nav_a, "during the checks")
-        nav0, url0, hist0 = b.nav_requests, b.page.url, history_index(cdp)
-        if job["op"] == "click":
-            self.begin_dispatch()
-            for t, buttons in (("mousePressed", 1), ("mouseReleased", 0)):
-                cdp.send("Input.dispatchMouseEvent", {"type": t, "x": r["vx"], "y": r["vy"], "button": "left",
-                                                      "buttons": buttons, "clickCount": 1})
-            self.log(f"clicked at {r['vx']:.1f},{r['vy']:.1f} (viewport)")
-        else:
-            res = self.enter(world, oid, a)
-            if res is not None:
-                return res
-        world.release(GROUP)
-        return self.complete(nav0, url0, hist0)
-
-    def run_frame(self):
-        """A CLICK on a region inside a frame (D-214, 10.12 step 4 item 4.4): the main document's
-        frame element as an owner (scroll restored, its content box, nothing over it), then every
-        level of the chain: the frame element shows the same frame, the frame's load and visible
-        state (digest) are the document's, the next frame element or the target; all state checks
-        first, then the hit tests innermost first and the main document last, then the dispatch at
-        the main viewport point. The server never scrolls a frame."""
-        w, b, job = self.w, self.b, self.job
-        cdp = b.cdp
-        chain = job["frame"]["chain"]
-        w.check(job)
-        b.close_popups()
-        b.guard.take()
-        if load_key(cdp) != job["load"]:
-            self.log("the page navigated by itself since the document")
-            return self.new_load(STALE)
-        world = World.of(cdp)
-        world.fresh()
-        a = {"op": "owner", "box": list(chain[0]["box"]), "x": job["x"], "y": job["y"], "sx": job["sx"],
-             "sy": job["sy"], "layer": job.get("layer"), "phase": "scroll"}
-        nav_a = b.nav_requests
-        levels = []
-        try:
-            oid = world.resolve(chain[0]["owner"], GROUP)
-            if oid is None:
-                return self.stale("the frame element is gone")
-            r = world.call_on(INTERACT_JS, oid, a, GROUP) or {}
-            if r.get("r") == "ok" and r.get("moved", 0) > 1:
-                t_w = time.monotonic()
-                ok, ms = world.run(SCROLL_SETTLE_JS, {"quiet": SCROLL_QUIET_MS, "max": SCROLL_SETTLE_MAX_MS})
-                took = int((time.monotonic() - t_w) * 1000)
-                self.log(f"scrolled {r['moved']} px; the page " + (f"settled in {ms} ms" if ok
-                         else f"still changing after {ms} ms") + f" ({took} ms); checking again")
-                if load_key(cdp) != job["load"] or b.nav_requests > nav_a:
-                    return self.navigated_meanwhile(nav_a, "during the wait after the scroll")
-                if took > SCROLL_SETTLE_MAX_MS + SCROLL_WAIT_SLACK_MS:
-                    return self.stale(f"the page took {took} ms to react to the scroll")
-            if r.get("r") == "ok":
-                r = world.call_on(INTERACT_JS, oid, dict(a, phase="state"), GROUP) or {}
-            if r.get("r") == "ok":
-                r = self.frame_levels(world, r, chain, levels)
-            if r.get("r") == "ok":
-                # the hit tests, innermost first: an overlay over the frame is the likeliest change
-                for fw, eo, arg in reversed(levels):
-                    r = fw.call_on(FRAME_CHECK_JS, eo, dict(arg, phase="hit"), GROUP) or {}
-                    if r.get("r") != "ok":
-                        break
-            if r.get("r") == "ok":
-                if time.monotonic() > job["origin"] + DISPATCH_MAX_S:
-                    self.log(f"expired before its dispatch ({time.monotonic() - job['origin']:.1f} s after receipt)")
-                    return self.answer(STALE)
-                r = world.call_on(INTERACT_JS, oid, dict(a, phase="hit"), GROUP) or {}
-        except Exception as e:         # a document went away during the checks
-            if load_key(cdp) != job["load"]:
-                self.log("the page navigated during the checks")
-                return self.new_load(STALE)
-            return self.stale(f"the checks inside the frame failed ({type(e).__name__})")
-        finally:
-            for fw, _, _ in levels:
-                fw.release(GROUP)
-        if r.get("r") == "refused":
-            self.log(f"refused: {r.get('why')}")
-            return self.answer(REFUSED)
-        if r.get("r") != "ok":
-            return self.stale(r.get("why") or "?")
         if b.nav_requests > nav_a:
             return self.navigated_meanwhile(nav_a, "during the checks")
-        nav0, url0, hist0 = b.nav_requests, b.page.url, history_index(cdp)
+        self.w.check(job)
+        elapsed = time.monotonic() - job["origin"]
+        if elapsed > DISPATCH_MAX_S:
+            self.log(f"expired before its dispatch ({elapsed:.1f} s after receipt)")
+            return self.answer(STALE)
         self.begin_dispatch()
+        if job["op"] == "text":
+            return self.enter(world, oid, a, nav_a)
         for t, buttons in (("mousePressed", 1), ("mouseReleased", 0)):
             cdp.send("Input.dispatchMouseEvent", {"type": t, "x": r["vx"], "y": r["vy"], "button": "left",
                                                   "buttons": buttons, "clickCount": 1})
-        self.log(f"clicked at {r['vx']:.1f},{r['vy']:.1f} (viewport), inside a frame ({len(chain)} levels)")
-        world.release(GROUP)
-        return self.complete(nav0, url0, hist0)
+        where = f", inside a frame ({len(chain)} levels)" if chain else ""
+        self.log(f"clicked at {r['vx']:.1f},{r['vy']:.1f} (viewport){where}")
+        return None
+
+    def check_frame(self, world, oid, a, chain, levels):
+        """Check all frame states, then hit tests innermost first. The caller
+        checks the main document last and dispatches at the viewport point (D-214)."""
+        r = world.call_on(INTERACT_JS, oid, dict(a, phase="state"), GROUP) or {}
+        if r.get("r") != "ok":
+            return r
+        r = self.frame_levels(world, r, chain, levels)
+        if r.get("r") != "ok":
+            return r
+        for fw, eo, arg in reversed(levels):
+            r = fw.call_on(FRAME_CHECK_JS, eo, dict(arg, phase="hit"), GROUP) or {}
+            if r.get("r") != "ok":
+                break
+        return r
 
     def frame_levels(self, world, r, chain, levels):
         """The state checks of every level of the chain (10.12 step 4 items 4.4.1 to 4.4.4), from
@@ -494,16 +457,14 @@ class Interaction:
             parent = s
         return {"r": "ok"}
 
-    def enter(self, world, oid, a):
+    def enter(self, world, oid, a, nav_f):
         """10.12 step 5 for INPUT_TEXT: focus, check again, enter, check before Enter. None
         when the text was entered (with or without Enter), else the answer."""
         b, job = self.b, self.job
         cdp = b.cdp
-        self.begin_dispatch()           # focusing may run page code
         try:
             cdp.send("DOM.focus", {"backendNodeId": job["bid"]})
-            nav_f = b.nav_requests
-            if load_key(cdp) != job["load"]:
+            if load_key(cdp) != job["load"] or b.nav_requests > nav_f:
                 r = {"r": "stale", "why": "the page navigated after the focus"}
             else:
                 r = world.call_on(INTERACT_JS, oid, dict(a, op="focused"), GROUP) or {}
@@ -740,7 +701,8 @@ class Interaction:
         """A navigation the page started itself while a click was checked (D-200): nothing is
         clicked; STALE with a document of the new page load, or after a refresh if the
         navigation did not replace the page."""
-        self.log(f"the page started a navigation {when}: nothing clicked")
+        action = "clicked" if self.job["op"] == "click" else "entered"
+        self.log(f"the page started a navigation {when}: nothing {action}")
         self.wait_navigation(nav_a)
         if load_key(self.b.cdp) != self.job["load"]:
             return self.new_load(STALE)
