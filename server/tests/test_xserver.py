@@ -402,6 +402,30 @@ class FakeSandbox(RootCase):
         self.failing("exit97", "guard refused to start Xvfb: guard: /tmp/.X11-unix is not empty")
         self.failing("exit97_early", "guard refused to start Xvfb: guard: refused early")
 
+    def test_guard_refusal_while_identified(self):
+        """D-226: the guard refuses and bwrap reaps it between the pidfd and the identity check
+        (made certain by a delay after pidfd_open): still refused, with the guard's own reason."""
+        real = os.pidfd_open
+
+        def slow(pid, *a):
+            fd = real(pid, *a)
+            time.sleep(0.3)
+            return fd
+        with mock.patch.object(xserver.os, "pidfd_open", slow):
+            self.failing("exit97", "guard refused to start Xvfb: guard: /tmp/.X11-unix is not empty")
+
+    def test_identity_changed_while_identified(self):
+        """D-226: a sandbox still running whose init is not the process first seen (its start time
+        differs at the second reading) is refused as before: fail closed, nothing left behind."""
+        real, seen = xserver._proc_start, []
+
+        def start(pid):
+            v = real(pid)
+            seen.append(pid)
+            return v + "0" if v is not None and len(seen) == 2 else v    # the second reading only
+        with mock.patch.object(xserver, "_proc_start", start):
+            self.failing("ok", "the sandbox's init changed while it was being identified")
+
     def test_regular_file_is_not_a_socket(self):
         self.failing("regular", "did not listen within the deadline", deadline_s=0.5)
 

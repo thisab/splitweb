@@ -350,7 +350,9 @@ class XServer:
             except OSError as e:
                 raise XServerError("cannot hold the sandbox's init: %s" % e.strerror)
             if _ppid(pid) != self.pid or _proc_start(pid) != start:     # the pidfd is that process
-                raise XServerError("the sandbox's init changed while it was being identified")
+                # refused either way; when the sandbox has exited meanwhile (a guard that refused
+                # at once, reaped by bwrap), its own reason is the one reported (D-226)
+                raise XServerError(self._failure() or "the sandbox's init changed while it was being identified")
             return pid, start
 
     def _wait_socket(self, sock, t0):

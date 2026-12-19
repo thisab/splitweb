@@ -9050,3 +9050,17 @@ the frames, which report the browser's own association.
 **Invisible controls not reached by a label.** Left for a separate, constrained design: giving
 regions to transparent elements would let a page put an invisible control over something else
 the user believes they are clicking.
+
+## D-226 · 2026-12-19 · The sandbox's own reason when its init exits while being identified
+
+**Decision.** When the private X server's sandbox reports its init and the init is gone, or
+another process, at the identity check after the pidfd was taken, the start is refused as before;
+the reason reported is now the sandbox's own when it has exited meanwhile (its exit status and last
+error line, as for the checks before the pidfd), else the identity message. A guard that refused at
+once and was reaped by bwrap in that interval was reported as "the sandbox's init changed while it
+was being identified", which hid the guard's reason; a test saw this once in a full run.
+
+**Kept.** Fail closed: every path still raises and leaves nothing behind; the parent, start-time
+and pidfd checks are unchanged; no signal by bare pid. Tests: the guard's refusal with a delay
+after pidfd_open (fails without this change), and a sandbox still running whose init's start time
+differs at the second reading (refused with the identity message).
