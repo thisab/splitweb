@@ -9008,3 +9008,45 @@ gives 4.5 or more, nor one the fill would not improve by 0.5.
 **Costs.** Measured on this host, both backends: 0.1 to 0.2 ms on the fixtures, 27 to 32 ms on a
 stress page with 1,500 candidates (about 3 % of its conversion). No capture, no image, no protocol
 change; at most one RECT per filled box.
+
+## D-225 · 2026-12-19 · Label activation for checkboxes, radio buttons and buttons
+
+**Decision.** A `<label>` whose control is a checkbox, a radio button or a button (`<button>`,
+`<input type=submit|button|reset|image>`) has a region of its control's kind and flags over the
+label's own boxes, in the main document and in the frames shown (D-214). Many pages hide the
+control and show only the label, often a picture; until now such a label had no region and the
+user could not act on it. The region's target is the label; the control rides along with it in the
+server's target table only (no protocol change).
+
+**Association.** In a frame, the scan reads the browser's own `label.control`. In the main
+document the converter predicts it from the DOM snapshot with HTML's rule: `for=` names the first
+element with that id in the label's own tree (the document, or the shadow tree its host holds),
+which must be labelable; without `for=`, the first labelable descendant in the same tree, read over
+at most 256 nodes. Either way, before the click the live `label.control` must still be the control
+the region was made for: a prediction that was wrong, or a page that changed, gives STALE, never a
+click on something else.
+
+**Checks before the click.** Both phases of the click check (D-200), and every level of a frame
+chain, check the label and its control together: the label is a label, its `label.control` is the
+same control, still of the region's kind; a disabled or inert control or label gives REFUSED. The
+hit test must find the label or an element inside it, and no other interactive element (a link, a
+form control, another label, a frame, an editable or role-bearing element) between that element
+and the label, other than the control itself: STALE otherwise. Then the user's click is dispatched
+once, at its own point, as for any region; the browser performs the label's activation itself.
+The interaction is never dispatched twice or replayed (D-207).
+
+**Kept.** A label of a disabled control (attribute or disabled fieldset) has no region, even with
+`cursor: pointer`. A label of a text field, a select or nothing keeps the earlier rules (a role or
+`cursor: pointer`). Controls inside a label keep their own regions, above the label's (they paint
+after it). Elements with `opacity: 0` still get no region of their own: an invisible control is
+reached only through a visible label that is its own. Script-only click handlers are deferred.
+
+**Diagnostics.** Per capture, counters only (log): labels, labels with regions by kind, labels
+without one by reason (no control, other control, disabled control, control not eligible, subtree
+over the cap), checkboxes, radio buttons and buttons nobody can see (hidden, opacity 0, at most
+4 px²), and the controls of labels with regions that cannot be seen; for the main document and for
+the frames, which report the browser's own association.
+
+**Invisible controls not reached by a label.** Left for a separate, constrained design: giving
+regions to transparent elements would let a page put an invisible control over something else
+the user believes they are clicking.

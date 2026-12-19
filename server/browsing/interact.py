@@ -41,7 +41,7 @@ LOST_CONTEXT = ("cannot find context with specified id", "execution context was 
 # A click is checked twice (D-200): phase "scroll" checks the element and restores the scroll
 # (returning how far it moved); after the page's reaction to it, phase "hit" checks everything
 # again and runs the hit test; on failure it describes what was found (names and boxes only).
-INTERACT_JS = r"""function (el, a) {""" + FRAME_LIB + r"""
+INTERACT_JS = r"""function (el, a, ctl) {""" + FRAME_LIB + r"""
   const TEXTY = ['text', 'search', 'email', 'url', 'tel', 'number', 'password'];
   const BUTTONS = ['submit', 'button', 'reset', 'image'];
   const HTML = 'http://www.w3.org/1999/xhtml';
@@ -96,7 +96,10 @@ INTERACT_JS = r"""function (el, a) {""" + FRAME_LIB + r"""
     if (el.type === 'password') return no('stale', 'the field is a password field');
     return {r: 'ok'};
   }
-  if (a.op !== 'owner' && kindOf(el, cs) !== a.kind) return no('stale', 'the element is of another kind');
+  if (a.op !== 'owner' && a.label) {                 // D-225: a label's region
+    const lr = labelCheck(el, ctl, a.kind);
+    if (lr) return lr;
+  } else if (a.op !== 'owner' && kindOf(el, cs) !== a.kind) return no('stale', 'the element is of another kind');
   if (a.op !== 'owner' && el.matches(':disabled')) return no('refused', 'the element is disabled');
   if (a.op === 'click' && a.kind === 4 && byRole(el) && ariaTrue(el, 'aria-disabled'))
     return no('refused', 'the element is disabled (aria-disabled)');
@@ -154,6 +157,10 @@ INTERACT_JS = r"""function (el, a) {""" + FRAME_LIB + r"""
   const up = (n) => n.nodeType === 11 ? n.host : (n.parentNode || null);
   if (h && h !== el && h.namespaceURI === HTML && FRAME_HOSTS.includes(h.localName))
     return no('stale', 'a frame is at the point (' + h.localName + ')');   // D-212: no click into a frame
+  if (a.label && h && within(h, el)) {
+    const t = labelInner(h, el, ctl);
+    if (t) return no('stale', 'an interactive element inside the label is at the point (' + t + ')');
+  }
   for (let n = h; n; n = up(n))
     if (n === el) return {r: 'ok', vx, vy};
   const b = el.getBoundingClientRect();
@@ -289,6 +296,7 @@ class Interaction:
         self.cap_load = self.cap_nav = None     # the page load and navigation count when its last capture began
         self.cap_failed = False         # its last capture raised (the only errors D-207 recovers from)
         self.flags = 0
+        self.frame_ctl = None           # D-225: the control of a label inside a frame (its world's object)
 
     def log(self, text):
         self.w.log(f"interaction {self.job['seq']}: {text}")
@@ -347,7 +355,8 @@ class Interaction:
                  "sy": job["sy"], "layer": job.get("layer"), "phase": "scroll"}
         else:
             bid = job["bid"]
-            a = {"op": job["op"], "kind": job["kind"], "multiline": bool(job.get("multiline")),
+            a = {"op": job["op"], "kind": job["kind"], "label": bool(job.get("label")),
+                 "multiline": bool(job.get("multiline")),
                  "line_break": "\n" in job.get("text", ""), "submit": bool(job.get("submit")),
                  "vkey": job.get("vkey"), "x": job.get("x", 0), "y": job.get("y", 0),
                  "sx": job.get("sx", 0), "sy": job.get("sy", 0), "layer": job.get("layer"),
@@ -356,7 +365,14 @@ class Interaction:
             oid = world.resolve(bid, GROUP)
             if oid is None:
                 return self.stale("the frame element is gone" if chain else "the element is gone")
-            r = world.call_on(INTERACT_JS, oid, a, GROUP) or {}
+            ctl = None
+            if job.get("label") and chain is None:      # D-225: the label's control, checked with it
+                if job["op"] != "click":
+                    return self.answer(REFUSED)
+                ctl = world.resolve(job["label"]["control"], GROUP)
+                if ctl is None:
+                    return self.stale("the label's control is gone")
+            r = self.call(world, INTERACT_JS, oid, a, ctl) or {}
             if job["op"] == "click" and r.get("r") == "ok":
                 # D-200: the page reacts to the restored scroll, then everything is checked again
                 # (item 1 first) and the hit test runs; the dispatch follows at once
@@ -373,7 +389,7 @@ class Interaction:
                 if chain:
                     r = self.check_frame(world, oid, a, chain, levels)
                 if r.get("r") == "ok":
-                    r = world.call_on(INTERACT_JS, oid, dict(a, phase="hit"), GROUP) or {}
+                    r = self.call(world, INTERACT_JS, oid, dict(a, phase="hit"), ctl) or {}
         except Exception as e:         # the document went away during the checks
             if load_key(cdp) != job["load"]:
                 self.log("the page navigated during the checks")
@@ -403,6 +419,11 @@ class Interaction:
         self.log(f"clicked at {r['vx']:.1f},{r['vy']:.1f} (viewport){where}")
         return None
 
+    @staticmethod
+    def call(world, fn, oid, arg, ctl):
+        """world.call_on, with a label's control as a third argument when there is one (D-225)."""
+        return world.call_on(fn, oid, arg, GROUP) if ctl is None else world.call_on(fn, oid, arg, GROUP, ctl)
+
     def check_frame(self, world, oid, a, chain, levels):
         """Check all frame states, then hit tests innermost first. The caller
         checks the main document last and dispatches at the viewport point (D-214)."""
@@ -413,7 +434,8 @@ class Interaction:
         if r.get("r") != "ok":
             return r
         for fw, eo, arg in reversed(levels):
-            r = fw.call_on(FRAME_CHECK_JS, eo, dict(arg, phase="hit"), GROUP) or {}
+            ctl = self.frame_ctl if arg.get("role") == "target" else None
+            r = self.call(fw, FRAME_CHECK_JS, eo, dict(arg, phase="hit"), ctl) or {}
             if r.get("r") != "ok":
                 break
         return r
@@ -444,7 +466,13 @@ class Interaction:
                    "box": None if last else list(chain[i + 1]["box"]), "phase": "state",
                    "max_nodes": SCAN_NODES_MAX, "px": px, "py": py}
             levels.append((fw, eo, arg))
-            rr = fw.call_on(FRAME_CHECK_JS, eo, arg, GROUP) or {}
+            ctl = None
+            if last and job.get("label"):          # D-225: a label inside the frame
+                arg["label"] = True
+                ctl = self.frame_ctl = fw.resolve(job["label"]["control"], GROUP)
+                if ctl is None:
+                    return {"r": "stale", "why": "the label's control inside the frame is gone"}
+            rr = self.call(fw, FRAME_CHECK_JS, eo, arg, ctl) or {}
             if rr.get("r") != "ok":
                 return rr
             if list(rr.get("digest") or ()) != list(lv["digest"]):

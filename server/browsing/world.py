@@ -102,13 +102,16 @@ class World:
             raise ScriptError(r["exceptionDetails"].get("text") or "script error")
         return _value(r.get("result", {}))
 
-    def call_on(self, fn, object_id, arg, group):
-        """fn(object, arg) in this world, by value: arg is a JSON value. Raises ScriptError if
-        it throws."""
+    def call_on(self, fn, object_id, arg, group, extra=None):
+        """fn(object, arg[, extra]) in this world, by value: arg is a JSON value, extra another
+        object from resolve() (D-225: a label's control). Raises ScriptError if it throws."""
         glob = self._send("Runtime.evaluate", {"expression": "globalThis", "objectGroup": group})
+        args = [{"objectId": object_id}, {"value": arg}]
+        if extra is not None:
+            args.append({"objectId": extra})
         r = self.cdp.send("Runtime.callFunctionOn", {
             "functionDeclaration": fn, "objectId": glob["result"]["objectId"], "returnByValue": True,
-            "awaitPromise": False, "arguments": [{"objectId": object_id}, {"value": arg}]})
+            "awaitPromise": False, "arguments": args})
         if "exceptionDetails" in r:
             raise ScriptError(r["exceptionDetails"].get("text") or "script error")
         return _value(r.get("result", {}))

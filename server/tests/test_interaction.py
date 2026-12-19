@@ -160,15 +160,19 @@ class FormsTest(EndToEnd):
         st = self.steps(self.check(self.url("forms.html"), "ckind:checkbox#1", "ckind:button#3",
                                    "ckind:button#2", "type:3=abc", "type:1=world!", "back"))
         first = st[self.url("forms.html")]
-        for want in ("region 3 CHECKBOX []", "region 4 CHECKBOX [CHECKED, RADIO]", "region 5 CHECKBOX [RADIO]",
-                     "region 7 BUTTON [SUBMIT]", "region 8 BUTTON []", "region 9 BUTTON []",
+        # the checkbox and the radio buttons are inside labels with text: each label has a region
+        # of its control's kind (D-225), before its control's
+        for want in ("region 3 CHECKBOX []", "region 4 CHECKBOX []", "region 5 CHECKBOX [CHECKED, RADIO]",
+                     "region 6 CHECKBOX [CHECKED, RADIO]", "region 7 CHECKBOX [RADIO]", "region 8 CHECKBOX [RADIO]",
+                     "region 10 BUTTON [SUBMIT]", "region 11 BUTTON []", "region 12 BUTTON []",
                      f"region 1 TEXT_INPUT [] value 5 bytes crc {zlib.crc32(b'hello'):08x}",
                      f"region 2 TEXT_INPUT [MULTILINE] value 18 bytes crc {zlib.crc32(b'line one' + bytes([13, 10]) + b'line two'):08x}",
-                     f"region 6 TEXT_INPUT [PASSWORD] value 0 bytes crc {zlib.crc32(b''):08x}"):
+                     f"region 9 TEXT_INPUT [PASSWORD] value 0 bytes crc {zlib.crc32(b''):08x}"):
             self.assertIn(want, first)
-        self.assertEqual(sum(1 for ln in first if ln.startswith("region ")), 9)   # not disabled, not read-only
-        cb = st["ckind:checkbox#1"]
+        self.assertEqual(sum(1 for ln in first if ln.startswith("region ")), 12)  # not disabled, not read-only
+        cb = st["ckind:checkbox#1"]         # the label "Check me": the browser checks its checkbox
         self.assertIn("region 3 CHECKBOX [CHECKED]", cb)
+        self.assertIn("region 4 CHECKBOX [CHECKED]", cb)
         self.assertTrue(self.docs(cb)[0].endswith("flags 4 cost " + self.docs(cb)[0].split()[-1]))
         self.assertTrue(any(ln.startswith("SCROLL_TO RESTORE") for ln in cb))
         self.assertTrue(self.result(cb).startswith("RESULT 1 REFRESHED"))

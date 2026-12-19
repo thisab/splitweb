@@ -194,6 +194,12 @@ LAYER_REASONS = ("ancestry", "topLayer", "paint", "pointer", "offscreen", "cap",
 REGION_TEXT_MAX = 1024
 REGION_VALUES_MAX = 16384
 MAX_CONTROL_REGIONS = 512         # elements other than links, per document, in document order
+# D-225: HTML label activation. The labelable elements (HTML 4.10.2; form-associated custom
+# elements are not recognised: such a label has no region), and the nodes of a label's subtree
+# read for its first labelable descendant, at most (more: no region, counted).
+LABELABLE = {"BUTTON", "INPUT", "METER", "OUTPUT", "PROGRESS", "SELECT", "TEXTAREA"}
+LABEL_SCAN_MAX = 256
+TINY_CONTROL_PX = 4               # a control box of at most this many px2 counts as invisible (log only)
 
 
 def input_type(value):
@@ -1120,7 +1126,7 @@ class Converter:
         since the snapshot, scaled (its content box differs from its viewport), too large to read
         whole, or whose visible state changed while its pixels were taken."""
         from .frames import DEPTH_MAX, FRAME_REGIONS_MAX
-        fs = {}
+        fs, fl = {}, {}
 
         def count(why):
             fs[why] = fs.get(why, 0) + 1
@@ -1147,7 +1153,13 @@ class Converter:
             chain = chain + [{"owner": own.bid, "frame": fd.frame_id, "loader": fd.loader, "box": own.box,
                               "digest": fd.digest, "size": fd.size, "scroll": fd.scroll}]
             k = 0
-            for kind, flags, href, rects, bid in fd.items:
+            for key, v in fd.labels.items():       # D-225 counters, log only
+                if isinstance(v, dict):
+                    for x, c in v.items():
+                        fl.setdefault(key, {})[x] = fl.get(key, {}).get(x, 0) + c
+                else:
+                    fl[key] = fl.get(key, 0) + v
+            for kind, flags, href, rects, bid, ctl in fd.items:
                 if k >= FRAME_REGIONS_MAX:
                     count("over the regions of a frame")
                     break
@@ -1158,7 +1170,8 @@ class Converter:
                         break
                     n_controls[0] += 1
                     rinfo[tn] = (kind, flags, display_url(href) if kind == LINK else b"")
-                    targets[tn] = (bid, kind, {"chain": chain, "image": img})
+                    targets[tn] = (bid, kind, {"chain": chain, "image": img}) if ctl is None else \
+                        (bid, kind, {"chain": chain, "image": img}, {"control": ctl})
                     target_dom[tn] = n
                     if kind == LINK:
                         links[tn] = href
@@ -1199,6 +1212,7 @@ class Converter:
             emit(own, n, order, own.box[:2], clipr, [], frame_seen[n]["image_id"], 1)
         fs.update({f"scan: {k}": v for k, v in fscan.stats.items()})
         st["frame_regions"] = fs
+        st["frame_labels"] = fl
 
     def to_page(self, cap, announced):
         """(Page, statistics) for a capture."""
@@ -1301,6 +1315,125 @@ class Converter:
                 yield n
                 n = parent[n] if n < len(parent) else -1
 
+        # D-225: a <label> whose control (HTML label.control, predicted here from the snapshot:
+        # for= in the label's own tree, else its first labelable descendant) is a checkbox, a radio
+        # button or a button has the control's kind and flags, and a region over the label's own
+        # boxes; the live page's label.control is checked again before the click (interact.py).
+        lab = {"labels": 0, "with_regions": 0, "kinds": {}, "excluded": {}, "invisible_controls": {},
+               "invisible_labelled": {}}
+        label_ctl = {}          # label node -> its control's node, for the labels with a region
+        label_memo = {}
+        scope_memo, ids = {}, [None]
+        neutral = [""] * len(STYLE_PROPS)
+
+        def lab_count(d, k):
+            d[k] = d.get(k, 0) + 1
+
+        shadow = set(rare("shadowRootType")[0])     # the snapshot marks every node of a shadow tree
+
+        def scope_of(k):
+            """k's tree: -1 for the document, else the host of its shadow tree (nested shadow trees
+            are not told apart here: the live label.control decides before the click)."""
+            path = []
+            while k not in scope_memo:
+                path.append(k)
+                if k not in shadow:
+                    scope_memo[k] = -1
+                    break
+                p = parent[k] if 0 <= k < len(parent) else -1
+                if p < 0 or p not in shadow:
+                    scope_memo[k] = p
+                    break
+                k = p
+            r = scope_memo[k]
+            for q in path:
+                scope_memo[q] = r
+            return r
+
+        def by_id(n, ident):
+            if ids[0] is None:
+                ids[0] = {}
+                for k in range(min(len(names), len(parent))):
+                    v = attr(k, "id")
+                    if v is not None:
+                        ids[0].setdefault((scope_of(k), v), k)
+            return ids[0].get((scope_of(n), ident))
+
+        def click_control(k):
+            """A checkbox, radio button or button element (log only)."""
+            return names[k] == "BUTTON" or (names[k] == "INPUT" and (
+                input_type(attr(k, "type")) in ("checkbox", "radio") or input_type(attr(k, "type")) in BUTTON_TYPES))
+
+        def labelable(k):
+            return names[k] in LABELABLE and not (names[k] == "INPUT" and input_type(attr(k, "type")) == "hidden")
+
+        def first_labelable(n):
+            """(node, None) of the first labelable descendant of n in tree order, or (None, why):
+            the snapshot lists a subtree right after its root; the nodes of another tree (a shadow
+            tree inside the label) are not its descendants."""
+            inside_ = {n}
+            end = min(len(names), len(parent))
+            for k in range(n + 1, min(end, n + 1 + LABEL_SCAN_MAX)):
+                p = parent[k]
+                if p not in inside_:
+                    return None, "no control"
+                inside_.add(k)
+                if (k in shadow) != (n in shadow) or scope_of(k) != scope_of(n):
+                    continue
+                if labelable(k):
+                    return k, None
+            return None, "no control" if n + 1 + LABEL_SCAN_MAX >= end else "subtree over the cap"
+
+        def invisible_why(k):
+            """Why control k cannot be seen (log only), or None."""
+            li_ = layout_of.get(k)
+            if li_ is None:
+                return "no box"
+            def sv(q, prop):
+                v = style_of.get(q)
+                return v[S[prop]] if v is not None and len(v) == len(STYLE_PROPS) else ""
+            if sv(k, "visibility") not in ("visible", ""):
+                return "hidden"
+            if sv(k, "opacity") == "0" or any(sv(a, "opacity") == "0" for a in ancestors(k)):
+                return "opacity 0"
+            b = lay["bounds"][li_]
+            if b[2] * b[3] <= TINY_CONTROL_PX:
+                return "tiny"
+            return None
+
+        def label_kind(n):
+            """((kind, flags) or None, why not) of label n from its control (memoised per label);
+            a label without one keeps the other rules (a role, cursor: pointer)."""
+            if n in label_memo:
+                return label_memo[n]
+            lab["labels"] += 1
+            f = attr(n, "for")
+            if f is not None:
+                c = by_id(n, f)
+                why = None if c is not None and labelable(c) else "no control"
+            else:
+                c, why = first_labelable(n)
+            res = None
+            if why is None:
+                t = input_type(attr(c, "type")) if names[c] == "INPUT" else None
+                if not (names[c] == "BUTTON" or t in ("checkbox", "radio") or t in BUTTON_TYPES):
+                    why = "other control"
+            if why is None:
+                res = interactive_kind(c, neutral)
+                if res is None or res[0] not in (CHECKBOX, BUTTON):
+                    disabled = attr(c, "disabled") is not None or any(
+                        names[a] == "FIELDSET" and attr(a, "disabled") is not None for a in ancestors(c))
+                    why, res = ("disabled control" if disabled else "control not eligible"), None
+            if res is None:
+                lab_count(lab["excluded"], why)
+            else:
+                label_ctl[n] = c
+                iw = invisible_why(c)
+                if iw:
+                    lab_count(lab["invisible_labelled"], iw)
+            label_memo[n] = (res, why)
+            return label_memo[n]
+
         def interactive_kind(n, s):
             """(kind, flags) of an element the user can act on, or None (D9-INTERACTION 3.2):
             disabled, read-only, inert and pointer-events: none elements have none, and
@@ -1341,6 +1474,12 @@ class Converter:
                 return None
             if name == "SUMMARY":
                 return BUTTON, 0
+            if name == "LABEL":         # D-225: a label of a checkbox, radio button or button
+                lk, why = label_kind(n)
+                if lk is not None:
+                    return lk
+                if why == "disabled control":
+                    return None         # never a region that would act on a disabled control
             rk = role_kind(role_of(attr(n, "role")), attr(n, "aria-checked"))     # D-195, D-215
             if rk is not None:
                 return rk
@@ -1370,7 +1509,14 @@ class Converter:
                         room[0] -= len(text)
                         fields[tn] = (flags, value_key(v))
                 rinfo[tn] = (kind, flags, text)
-                targets[tn] = (bids[n], kind)
+                c = label_ctl.get(n, -1)
+                if 0 <= c < len(bids):      # D-225: the label's control, checked again before the click
+                    targets[tn] = (bids[n], kind, None, {"control": bids[c]})
+                    lab["with_regions"] += 1
+                    lab_count(lab["kinds"], "radio" if flags & RF_RADIO else
+                              "checkbox" if kind == CHECKBOX else "button")
+                else:
+                    targets[tn] = (bids[n], kind)
                 target_dom[tn] = n
             if clip is not None:
                 rect = intersect(clip, rect)
@@ -1865,7 +2011,12 @@ class Converter:
             if invisible or s[S["visibility"]] != "visible" or s[S["opacity"]] == "0":
                 if names[n] in FRAME_HOSTS:
                     frame_state[n] = "hidden"
+                if self.interaction and click_control(n):      # D-225, log only
+                    lab_count(lab["invisible_controls"], "hidden" if s[S["visibility"]] != "visible"
+                              else "opacity 0")
                 continue
+            if self.interaction and w * h <= TINY_CONTROL_PX and click_control(n):
+                lab_count(lab["invisible_controls"], "tiny")
             if clip is not None:
                 vis = intersect(clip, (x, y, w, h))
                 if vis[2] <= 0 or vis[3] <= 0:
@@ -2499,6 +2650,7 @@ class Converter:
                    "header_flags": 0, "parent_id": 0}, rl)
         st["links"], st["regions"] = len(links), len(merged)
         st["controls"] = n_controls[0]
+        st["labels"] = lab
         for i, o in enumerate(out):
             o["object_id"], o["paint_order"] = i + 1, i
         for o, lr in zip(out, tags):

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>labels</title>
+<style>
+body { margin:0; background:#ffffee; font:12px 'Liberation Sans' }
+.t { position:absolute; width:40px; height:40px; background:linear-gradient(#c84, #48c); display:block }
+.sr { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); border:0; padding:0 }
+.off { position:absolute; left:-9999px }
+</style></head>
+<body>
+<!-- D-225 fixtures: labels of checkboxes, radio buttons and buttons, 40x40 tiles at fixed places
+     (row 1: label regions; row 2: no label region; row 3: mixed content inside a label) -->
+<label id="w1" class="t" style="left:10px;top:10px"><input type="checkbox" id="k1" class="sr"></label>
+<input type="checkbox" id="k2" style="display:none"><label id="w2" for="k2" class="t" style="left:60px;top:10px"></label>
+<input type="radio" name="g" id="k3" class="sr"><label id="w3" for="k3" class="t" style="left:110px;top:10px"></label>
+<button type="button" id="k5" class="off">b</button><label id="w5" for="k5" class="t" style="left:160px;top:10px"></label>
+<label id="w7" class="t" style="left:210px;top:10px"><input type="checkbox" id="k7"
+  style="position:absolute;left:0;top:0;width:40px;height:40px;margin:0;opacity:0"></label>
+<input type="checkbox" id="k4" class="sr"><label id="w4" for="k4" class="t" style="left:260px;top:10px;cursor:pointer"></label>
+
+<input type="checkbox" id="k8" class="sr" disabled><label id="n1" for="k8" class="t" style="left:10px;top:60px;cursor:pointer"></label>
+<input type="text" id="k9" class="off"><label id="n2" for="k9" class="t" style="left:60px;top:60px"></label>
+<label id="n3" for="nothing" class="t" style="left:110px;top:60px"></label>
+<label id="n4" class="t" style="left:160px;top:60px;cursor:pointer"></label>
+<fieldset disabled class="off"><input type="checkbox" id="k10"></fieldset><label id="n5" for="k10" class="t" style="left:210px;top:60px"></label>
+<input type="checkbox" id="k11" style="position:absolute;left:260px;top:60px;width:40px;height:40px;margin:0;opacity:0">
+<div id="host" style="position:absolute;left:310px;top:60px"></div>
+
+<label id="w6" class="t" style="left:10px;top:110px;width:140px"><input type="checkbox" id="k6"
+  style="position:absolute;left:5px;top:12px;width:16px;height:16px;margin:0"><a id="a6" href="#six"
+  style="position:absolute;left:90px;top:0;width:50px;height:40px;background:#363"></a></label>
+<script>
+// what each control received, for the tests (read through Playwright): its change and click
+// events (a label's click activates its control once, through a click on the control)
+window.acts = {};
+const note = (id, what) => { (window.acts[id] = window.acts[id] || []).push(what); };
+for (const e of document.querySelectorAll('input, button')) {
+  e.addEventListener('change', () => note(e.id, 'change'));
+  e.addEventListener('click', () => note(e.id, 'click'));
+}
+document.getElementById('a6').addEventListener('click', (ev) => { ev.preventDefault(); note('a6', 'click'); });
+// a label in a shadow tree, for= an id of the document: no control (another tree)
+const sr = document.getElementById('host').attachShadow({mode: 'open'});
+sr.innerHTML = '<label id="n6" for="k1" style="position:absolute;left:0;top:0;width:40px;height:40px;display:block;background:#999"></label>';
+function el(id) { return document.getElementById(id); }
+</script>
+</body></html>

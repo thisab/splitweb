@@ -251,6 +251,8 @@ class BrowseSession(Session):
                "kind": r["kind"], "url": "(interaction)"}
         if len(info) > 2 and info[2]:
             job["frame"] = info[2]
+        if len(info) > 3 and info[3]:
+            job["label"] = info[3]          # D-225: a label's region; its control is checked too
         if ia["op"] == P.CLICK:
             job.update(op="click", x=m["x"] / 64, y=m["y"] / 64, sx=m["scroll_x"] / 64, sy=m["scroll_y"] / 64,
                        layer=ia.get("layer"))

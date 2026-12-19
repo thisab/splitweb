@@ -67,9 +67,9 @@ region like a link").
 | kind | emitted for | flags |
 |---|---|---|
 | 1 LINK | as in 0.4 | 0 |
-| 2 BUTTON | `<button>`, `<input type=submit|button|reset|image>`, `<summary>`, `[role=button]`, and elements whose computed `cursor` is `pointer` and are not links (bounded, §3.7) | bit 0 SUBMIT: submits a form (informative) |
+| 2 BUTTON | `<button>`, `<input type=submit|button|reset|image>`, `<summary>`, `[role=button]`, a `<label>` of such a button (D-225), and elements whose computed `cursor` is `pointer` and are not links (bounded, §3.7) | bit 0 SUBMIT: submits a form (informative) |
 | 3 TEXT_INPUT | `<input>` of a text-like type (text, search, email, url, tel, number), and `<textarea>` | bit 0 MULTILINE; bit 1 PASSWORD (§5); bit 2 TRUNCATED: the value sent is shortened |
-| 4 CHECKBOX | `<input type=checkbox|radio>`; elements without a kind of their own whose first ARIA role is `checkbox`, `switch`, `menuitemcheckbox` (CHECKED when `aria-checked="true"`), `radio` or `menuitemradio` (RADIO as well), and not `aria-disabled` (D-215) | bit 0 CHECKED; bit 1 RADIO |
+| 4 CHECKBOX | `<input type=checkbox|radio>`; a `<label>` of one, with its flags (D-225); elements without a kind of their own whose first ARIA role is `checkbox`, `switch`, `menuitemcheckbox` (CHECKED when `aria-checked="true"`), `radio` or `menuitemradio` (RADIO as well), and not `aria-disabled` (D-215) | bit 0 CHECKED; bit 1 RADIO |
 
 - Disabled, read-only, hidden and zero-size controls get no region.
 - `target_node`: a nonzero id, unique within the document, that names the element. It is the key for §3.4 and §4.

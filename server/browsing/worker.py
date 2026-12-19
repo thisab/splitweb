@@ -338,7 +338,7 @@ class Worker(threading.Thread):
                  f"store {len(self.store.entries)} images, {self.store.stored_bytes()} bytes, "
                  f"{self.store.stats['encoded']} encoded in {self.store.stats['encode_ms']:.0f} ms), "
                  f"{st['links']} links in {st['regions']} regions ({st['regions_covered']} covered), "
-                 f"{st.get('anchors', 0)} fragment targets{layers_note(st)}{bg_note(st)}{flat_note(st)}; "
+                 f"{st.get('anchors', 0)} fragment targets{layers_note(st)}{bg_note(st)}{flat_note(st)}{label_note(st)}; "
                  f"{st['unknown_colors']} unknown colours, {st['transparent_text']} transparent text runs, "
                  f"{st['effect_text']} as bitmaps, {st['stroke_text']} stroked; "
                  f"page {page.w // 64}x{page.h // 64} px; Chromium {mem // 1024} MB, "
@@ -449,7 +449,7 @@ class Worker(threading.Thread):
         self.log(f"captured again: {len(page.objects)} objects, {st['regions']} regions "
                  f"({st.get('controls', 0)} controls), capture {int((t2 - t1) * 1000)} ms {tm}, "
                  f"convert {int((t3 - t2) * 1000)} ms{note}{tiles_note(st)}{layers_note(st)}"
-                 f"{paint_note(st)}{bg_note(st)}{flat_note(st)}; lazy images {lazy_note(cap)}")
+                 f"{paint_note(st)}{bg_note(st)}{flat_note(st)}{label_note(st)}; lazy images {lazy_note(cap)}")
         return page, size, key
 
     def interact(self, job):
@@ -613,6 +613,21 @@ def bg_note(st):
         rest = {k: v for k, v in f.items() if k not in ("considered", "filled", "ms")}
         out += f"; gradient fills (D-224): {f['filled']} of {f['considered']} {rest}, {f.get('ms', 0)} ms"
     return out
+
+
+def label_note(st):
+    """D-225: labels of checkboxes, radio buttons and buttons, and controls nobody can see
+    (counters only, main document then frames)."""
+    def part(lb):
+        if not lb or not (lb.get("labels") or lb.get("invisible_controls")):
+            return ""
+        return (f"{lb.get('labels', 0)} labels, {lb.get('with_regions', 0)} with regions {lb.get('kinds') or {}}, "
+                f"excluded {lb.get('excluded') or {}}, invisible controls {lb.get('invisible_controls') or {}} "
+                f"(labelled {lb.get('invisible_labelled') or {}})")
+    main, fr = part(st.get("labels")), part(st.get("frame_labels"))
+    if not main and not fr:
+        return ""
+    return "; labels (D-225): " + (main or "none") + (f"; in frames: {fr}" if fr else "")
 
 
 def flat_note(st):

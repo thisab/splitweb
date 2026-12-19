@@ -79,6 +79,35 @@ LIB = ROLES_JS + r"""
     return h;
   }
   function within(h, el) { for (let n = h; n; n = upC(n)) if (n === el) return true; return false; }
+  // D-225: a label's region, checked on the label (el) and its control (ctl) as they are now:
+  // the browser's label.control must still be ctl, of the region's kind, enabled and not inert
+  function ctlKind(c) {
+    if (!c || c.namespaceURI !== HTMLNS) return 0;
+    if (c.localName === 'button') return 2;
+    if (c.localName !== 'input') return 0;
+    return (c.type === 'checkbox' || c.type === 'radio') ? 4 : ['submit', 'button', 'reset', 'image'].includes(c.type) ? 2 : 0;
+  }
+  function labelCheck(el, ctl, kind) {
+    if (!(el.namespaceURI === HTMLNS && el.localName === 'label')) return {r: 'stale', why: 'not a label'};
+    if (!ctl || !ctl.isConnected) return {r: 'stale', why: 'the label\'s control is gone'};
+    if (el.control !== ctl) return {r: 'stale', why: 'the label\'s control changed'};
+    if (ctlKind(ctl) !== kind) return {r: 'stale', why: 'the label\'s control is of another kind'};
+    if (ctl.matches(':disabled')) return {r: 'refused', why: 'the label\'s control is disabled'};
+    if (ctl.closest('[inert]') || el.closest('[inert]')) return {r: 'refused', why: 'the label or its control is inert'};
+    return null;
+  }
+  // the interactive element between the hit element h and the label el (exclusive) that would take
+  // the click instead of the label, other than its control: its tag, or ''
+  function labelInner(h, el, ctl) {
+    for (let n = h; n && n !== el; n = upC(n)) {
+      if (n === ctl || n.nodeType !== 1) continue;
+      const t = n.localName, ht = n.namespaceURI === HTMLNS;
+      if (ht && (['button', 'select', 'textarea', 'summary', 'label', 'details'].includes(t) || FH.includes(t) ||
+                 (t === 'input' && n.type !== 'hidden') || (t === 'a' && n.hasAttribute('href')))) return t;
+      if (n.isContentEditable || roleKind(n)) return t;
+    }
+    return '';
+  }
   // [kind, flags] of an element whose kind comes from its ARIA role (D-215): one without a kind
   // of its own (a link, a form control, a button, a summary or a frame host), or null
   function byRole(e) {
@@ -191,8 +220,57 @@ SCAN_JS = r"""(a) => {""" + LIB + r"""
     }
     return [x0, y0, x1, y1];
   }
-  // [kind, flags, why it has none]
+  // D-225: a label of a checkbox, radio button or button (the browser's label.control): [kind,
+  // flags, control] or [0, why]; counters only (lab), never names, values or addresses
+  const lab = {labels: 0, with_regions: 0, kinds: {}, excluded: {}, invisible_controls: {}, invisible_labelled: {}};
+  const inc = (d, k) => { d[k] = (d[k] || 0) + 1; };
+  function clickControl(c) {
+    if (c.namespaceURI !== HTMLNS) return false;
+    if (c.localName === 'button') return true;
+    return c.localName === 'input' && ['checkbox', 'radio', 'submit', 'button', 'reset', 'image'].includes(c.type);
+  }
+  function invisibleWhy(c) {
+    if (c.getClientRects().length === 0) return 'no box';
+    if (getComputedStyle(c).visibility !== 'visible') return 'hidden';
+    if (hiddenUp(c)) return 'opacity 0';
+    const r = c.getBoundingClientRect();
+    return r.width * r.height <= 4 ? 'tiny' : '';
+  }
+  function labelKind(e) {
+    lab.labels++;
+    const c = e.control;
+    if (!c) return [0, 'no control'];
+    if (!clickControl(c)) return [0, 'other control'];
+    if (c.matches(':disabled')) return [0, 'disabled control'];
+    if (c.closest('[inert]')) return [0, 'control not eligible'];
+    for (let p = upC(c); p && p.nodeType === 1; p = upC(p))
+      if (['input', 'textarea', 'select', 'button'].includes(p.localName) || (p.localName === 'a' && p.hasAttribute('href')))
+        return [0, 'control not eligible'];
+    const inForm = c.hasAttribute('form') || !!c.closest('form');
+    let kf;
+    if (c.localName === 'input' && (c.type === 'checkbox' || c.type === 'radio'))
+      kf = [4, (c.checked ? 1 : 0) | (c.type === 'radio' ? 2 : 0)];
+    else if (c.localName === 'input') kf = [2, (c.type === 'submit' || c.type === 'image') && inForm ? 1 : 0];
+    else {
+      const t = (c.getAttribute('type') || 'submit').trim().toLowerCase();
+      kf = [2, t !== 'button' && t !== 'reset' && inForm ? 1 : 0];
+    }
+    return [kf[0], kf[1], c];
+  }
+  // [kind, flags, why it has none, the label's control]
   function scanKind(e, cs) {
+    if (e.namespaceURI === HTMLNS && e.localName === 'label' && cs.pointerEvents !== 'none' && !e.closest('[inert]')) {
+      let inside = false;
+      for (let p = upC(e); p && p.nodeType === 1; p = upC(p))
+        if (['input', 'textarea', 'select', 'button'].includes(p.localName) || (p.localName === 'a' && p.hasAttribute('href')))
+          inside = true;
+      if (!inside) {
+        const lk = labelKind(e);
+        if (lk[0]) return [lk[0], lk[1], '', lk[2]];
+        inc(lab.excluded, lk[1]);
+        if (lk[1] === 'disabled control') return [0, 0, 'disabled'];
+      }
+    }
     const k = frameKind(e, cs);
     if (!k) return [0, 0, 'no kind'];
     if (cs.pointerEvents === 'none') return [0, 0, 'pointer-events'];
@@ -263,7 +341,10 @@ SCAN_JS = r"""(a) => {""" + LIB + r"""
     if (items.length >= a.max_items) return leave(e, cs, 'over the item cap');
     const kf = scanKind(e, cs);
     if (!kf[0]) return leave(e, cs, kf[2]);
-    if (cs.visibility !== 'visible' || hiddenUp(e)) return leave(e, cs, 'hidden');
+    if (cs.visibility !== 'visible' || hiddenUp(e)) {
+      if (clickControl(e)) inc(lab.invisible_controls, cs.visibility !== 'visible' ? 'hidden' : 'opacity 0');
+      return leave(e, cs, 'hidden');
+    }
     const cl = clipOf(e);
     if (!cl) return leave(e, cs, 'clipped');
     const rects = [];
@@ -272,11 +353,22 @@ SCAN_JS = r"""(a) => {""" + LIB + r"""
       if (x1 > x0 && y1 > y0) rects.push([x0, y0, x1 - x0, y1 - y0]);
     }
     if (!rects.length) return leave(e, cs, e.getClientRects().length ? 'clipped' : 'no box');
+    const bb = e.getBoundingClientRect();
+    if (clickControl(e) && bb.width * bb.height <= 4) inc(lab.invisible_controls, 'tiny');      // log only
     // the frame's own hit test at the centre of its first part: covered there, it is left out
     const q = rects[0];
     if (!within(hitAt(q[0] + q[2] / 2, q[1] + q[3] / 2), e)) return leave(e, cs, 'covered');
-    items.push({i: els.length, k: kf[0], f: kf[1], href: kf[0] === 1 ? e.href : '', rects});
+    const it = {i: els.length, k: kf[0], f: kf[1], href: kf[0] === 1 ? e.href : '', rects};
+    items.push(it);
     els.push(e);
+    if (kf[3]) {
+      it.c = els.length;
+      els.push(kf[3]);
+      lab.with_regions++;
+      inc(lab.kinds, kf[0] === 4 ? (kf[1] & 2 ? 'radio' : 'checkbox') : 'button');
+      const iw = invisibleWhy(kf[3]);
+      if (iw) inc(lab.invisible_labelled, iw);
+    }
   }, a.mode === 'full' ? a.max_nodes : 1e9);
   globalThis.__swScan = els;
   const out = {owners, sx: scrollX, sy: scrollY, w: W, h: H};
@@ -286,6 +378,7 @@ SCAN_JS = r"""(a) => {""" + LIB + r"""
     out.digest = digest(a.max_nodes);
     out.left = left;
     out.cand = prio.concat(rest).slice(0, a.diag_max);
+    out.labels = lab;
   }
   return out;
 }"""
@@ -294,7 +387,7 @@ SCAN_JS = r"""(a) => {""" + LIB + r"""
 # element of the chain (role "owner", its content box `box` in this document's viewport) or the
 # target (role "target", its kind). phase "state": the checks and this document's digest;
 # phase "hit": the hit test at (px, py) of this document's viewport.
-FRAME_CHECK_JS = r"""function (el, a) {""" + LIB + r"""
+FRAME_CHECK_JS = r"""function (el, a, ctl) {""" + LIB + r"""
   const no = (r, why) => ({r, why});
   if (!el || !el.isConnected) return no('stale', 'the element is gone');
   const cs = getComputedStyle(el);
@@ -306,6 +399,9 @@ FRAME_CHECK_JS = r"""function (el, a) {""" + LIB + r"""
     if (e) return no('stale', 'the frame element is altered (' + e + ')');
     cb = contentBox(el);
     for (let i = 0; i < 4; i++) if (Math.abs(cb[i] - a.box[i]) > 1) return no('stale', 'the frame element moved or was resized');
+  } else if (a.label) {
+    const lr = labelCheck(el, ctl, a.kind);
+    if (lr) return lr;
   } else {
     if (frameKind(el, cs) !== a.kind) return no('stale', 'the element is of another kind');
     if (el.matches(':disabled')) return no('refused', 'the element is disabled');
@@ -322,6 +418,10 @@ FRAME_CHECK_JS = r"""function (el, a) {""" + LIB + r"""
   }
   if (h && h !== el && isHost(h)) return no('stale', 'a frame is at the point (' + h.localName + ')');
   if (!within(h, el)) return no('stale', 'another element is at the point (' + (h ? h.localName : 'nothing') + ')');
+  if (a.label) {
+    const t = labelInner(h, el, ctl);
+    if (t) return no('stale', 'an interactive element inside the label is at the point (' + t + ')');
+  }
   return {r: 'ok'};
 }"""
 
@@ -412,14 +512,15 @@ class Owner:
 class FrameDoc:
     """A frame's document as read: its frame and load, viewport size and scroll, digest,
     whether it was too large to read whole (over), its items [(kind, flags, href, rects in its
-    viewport px, bid)] and its frame elements [Owner]."""
+    viewport px, bid, the bid of a label's control or None)], its frame elements [Owner] and its
+    label counters (D-225)."""
     __slots__ = ("frame_id", "loader", "size", "scroll", "digest", "over", "items", "owners", "world", "depth",
-                 "left", "cand")
+                 "left", "cand", "labels")
 
     def __init__(self, frame_id, loader, world, depth=1):
         self.frame_id, self.loader, self.world, self.depth = frame_id, loader, world, depth
         self.size, self.scroll, self.digest, self.over, self.items, self.owners = (0, 0), (0, 0), None, False, [], []
-        self.left, self.cand = {}, []
+        self.left, self.cand, self.labels = {}, [], {}
 
 
 class FrameScan:
@@ -470,6 +571,25 @@ def _diag(res):
                      "b": tuple(num(v) for v in b[:4]) if isinstance(b, list) and len(b) == 4 else None,
                      "why": c["why"]})
     return left, cand
+
+
+LABEL_COUNTS = ("labels", "with_regions")
+LABEL_MAPS = {"kinds": ("checkbox", "radio", "button"),
+              "excluded": ("no control", "other control", "disabled control", "control not eligible"),
+              "invisible_controls": ("hidden", "opacity 0", "tiny"),
+              "invisible_labelled": ("no box", "hidden", "opacity 0", "tiny")}
+
+
+def _labels(d):
+    """The scan's label counters (D-225), checked again here: known keys and bounded numbers only."""
+    def num(v):
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e6 else 0
+    d = d if isinstance(d, dict) else {}
+    out = {k: num(d.get(k)) for k in LABEL_COUNTS}
+    for k, keys in LABEL_MAPS.items():
+        m = d.get(k) if isinstance(d.get(k), dict) else {}
+        out[k] = {x: num(m.get(x)) for x in keys if num(m.get(x))}
+    return out
 
 
 def report(sc):
@@ -550,10 +670,18 @@ def _read(sc, page, parent, sessions, owner, depth, t_end):
         fd.size, fd.scroll = (res["w"], res["h"]), (res["sx"], res["sy"])
         fd.digest, fd.over = res["digest"], bool(res.get("over"))
         fd.owners, nodes = _owners(w, res)
+        fd.labels = _labels(res.get("labels"))
         for it in res.get("items", ()):
             nd = nodes.get(it["i"])
-            if nd is not None:
-                fd.items.append((it["k"], it["f"], it["href"], [tuple(r) for r in it["rects"]], nd[0]))
+            if nd is None:
+                continue
+            ctl = None
+            if it.get("c") is not None:             # D-225: a label's control
+                cn = nodes.get(it["c"])
+                if cn is None:
+                    continue
+                ctl = cn[0]
+            fd.items.append((it["k"], it["f"], it["href"], [tuple(r) for r in it["rects"]], nd[0], ctl))
         w.release(GROUP)
     except Exception as e:
         owner.why = f"not read ({type(e).__name__})"
