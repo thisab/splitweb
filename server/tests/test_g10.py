@@ -344,8 +344,8 @@ class G10Test(unittest.TestCase):
         # (the image itself, nothing shifted), the others are placeholders
         from browsing.convert import capture
         want = {photo_key(200 + 10 * i, 120 + 5 * i, 60 + i) for i in range(4)}
-        beyond = self.no_capture_beyond()
         page = self.load("moving.html")
+        beyond = self.no_capture_beyond()
         for _ in range(2):
             cap, _ = capture(page, self.browser.cdp)
             doc, st = self.convert(cap)
@@ -354,6 +354,54 @@ class G10Test(unittest.TestCase):
             self.assertEqual(len(got) + len(ph), 4)
             self.assertEqual(len(ph), st["moved"] + st["unreachable"], st)
         self.assertGreater(st["checks"], 0, st)
+        self.assertEqual(beyond, [])
+
+    def test_tile_clipped_by_scroll(self):
+        """D-220. The owners stay put. Scrolling just before or during capture
+        must never deliver an image with a white strip outside the viewport."""
+        from unittest.mock import patch
+        from browsing.bitmaps import SCROLL_JS
+        from browsing.convert import capture
+        from browsing.world import World
+        page = self.load("moving.html")
+        page.add_style_tag(content="#pulse { height: 0px !important }")
+        beyond = self.no_capture_beyond()
+        cdp = self.browser.cdp
+        world = World.of(cdp)
+        send, run = cdp.send, world.run
+        dest = self.box("#m2")
+        top = dest[1] // 64
+        want = {photo_key(200 + 10 * i, 120 + 5 * i, 60 + i) for i in range(4)}
+
+        def scroll(fn, arg=None):
+            result = run(fn, arg)
+            if phase == "before" and fn == SCROLL_JS and arg[1] == top:
+                page.evaluate("scrollBy(0, 37)")
+            return result
+
+        def screenshot(method, params=None):
+            if method == "Page.captureScreenshot" and params["clip"]["y"] == top:
+                shots.append(top)
+                if phase == "during":
+                    page.evaluate("scrollBy(0, 37)")
+            return send(method, params)
+
+        for phase in ("stable", "before", "during"):
+            with self.subTest(phase=phase):
+                shots = []
+                cap, _ = capture(page, cdp)
+                with patch.object(world, "run", scroll), patch.object(cdp, "send", screenshot):
+                    doc, st = self.convert(cap)
+                got, ph = self.registered(doc)
+                self.assertEqual(shots, [] if phase == "before" else [top])
+                self.assertEqual(self.scroll(), [0, 0])
+                if phase == "stable":
+                    self.assertEqual(set(got.values()), want)
+                    self.assertEqual(ph, [])
+                else:
+                    self.assertEqual(set(got.values()), want - {photo_key(220, 130, 62)})
+                    self.assertEqual(ph, [dest])
+                    self.assertEqual(st["unreachable"], 1)
         self.assertEqual(beyond, [])
 
     def test_growing_feed_verified(self):

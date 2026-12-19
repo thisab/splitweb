@@ -8843,3 +8843,34 @@ Targets that start navigating during a check may now yield STALE more often.
 
 **Evidence.** Deterministic tests record the command order and cover expiry during
 the last check, cancellation and a focus exception during navigation.
+
+## D-220 · 2026-12-19 · Verify viewport coverage on both sides of tile capture
+
+**Evidence.** Two headed runs of the moving-page fixture exposed different
+conditions. All four owners could already have moved at resolution, leaving
+four safe placeholders and no later owner measurements. In another run an
+image had 37 white rows at the top. Moving the viewport down 37 CSS pixels
+immediately before the screenshot, while leaving the owners fixed, reproduced
+the same image key. The exact sequence of scroll events on the original page
+was not recorded.
+
+**Decision.** Extend D-192. Read the live viewport and the owners together
+in the isolated world immediately before and after each screenshot. Require
+the viewport to contain the entire tile and a fixed layer to keep its scroll
+position. Treat a clipped tile as unreachable and retain the placeholder path.
+Count these checks even when all owners were rejected at resolution, since
+viewport coverage is still measured. Preserve the existing time and tile bounds.
+
+**Rationale and costs.** Checking only document coordinates misses scrolling
+after the last scroll readback. A larger screenshot would break the capture
+bounds. This approach uses the existing calls for tiles with live owners and
+adds coverage checks for the others. A page that keeps scrolling may show
+more placeholders. Changes that reverse between measurements can still escape
+detection. The local regression checks exact pixels with a stable viewport
+and rejection of just the clipped image when scrolled before or during capture.
+
+**Host validation of D-216 through D-220.** The full local server suite passed
+on shell and headed, each with 424 passes and six opt-in Xvfb tests skipped.
+Separate sandbox checks passed for both. Both reported software compositing.
+Secure loopback probes obtained no WebGPU adapter, including explicit fallback
+and compatibility requests. This measures these builds on this host only.

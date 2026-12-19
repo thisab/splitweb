@@ -169,7 +169,11 @@ _RECT = r"""const rect = (e) => { try {
     return [r.left + scrollX, r.top + scrollY, r.width, r.height];
   } catch (err) { return null; } };"""
 ANCHORS_STASH_JS = "function (...els) { " + _RECT + " globalThis.__swAnchors = els; return els.map(rect); }"
-ANCHORS_MEASURE_JS = "(idx) => { " + _RECT + " const els = globalThis.__swAnchors || []; return idx.map(i => rect(els[i])); }"
+TILE_CHECK_JS = "(idx) => { " + _RECT + """
+  const els = globalThis.__swAnchors || [];
+  const boxes = idx.map(i => rect(els[i]));
+  return [boxes, scrollX, scrollY, innerWidth, innerHeight];
+}"""
 ANCHORS_END_JS = "() => { delete globalThis.__swAnchors; return 0; }"
 ANCHOR_TOLERANCE_PX = 1.0
 
@@ -360,18 +364,21 @@ class BandSource:
                 self.lost.add(a)
         return {a: i for i, a in enumerate(aids)}
 
-    def anchors_check(self, aids, index):
-        """Measures the anchors now (document coordinates) and marks those not at their
-        reference. Where a moved anchor was seen is kept (self.seen) for relocate()."""
+    def tile_check(self, tile, aids, index):
+        """Measure the owners and the actual viewport together (D-220). A scroll
+        can clip a tile even when every owner kept its document coordinates."""
         todo = [a for a in aids if a not in self.lost]
-        if not todo:
-            return
-        rects = self.world.run(ANCHORS_MEASURE_JS, [index[a] for a in todo]) or []
+        rects, x, y, w, h = self.world.run(TILE_CHECK_JS, [index[a] for a in todo])
         self.stats["checks"] += 1
-        for a, m in zip(todo, rects):
+        for a, m in zip(todo, rects, strict=True):
             if not (m and close(m, self.ref[a])):
                 self.bad.add(a)
                 self.seen.setdefault(a, []).append(m)
+        previous, self.at = self.at, (x, y)
+        if self.cur is not None and self.at != previous:
+            return False
+        x0, y0, x1, y1 = tile
+        return x <= x0 and x1 <= x + w and y <= y0 and y1 <= y + h
 
     def relocate(self, moved):
         """The boxes whose owners moved by a translation only (D-192): every owner of the box
@@ -584,18 +591,21 @@ class BandSource:
         if want != hidden:
             self.world.run(OVERLAYS_JS, ["hide", list(want)])
             hidden = want
-        if aids:
-            self.anchors_check(aids, index)
+        if not self.tile_check(tile, aids, index):
+            st["fallback_tiles"] += 1
+            return "unreachable", hidden
         import base64
         r = self.cdp.send("Page.captureScreenshot", {
             "format": "png", "captureBeyondViewport": False,
             "clip": {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0, "scale": 1}})
         png = base64.b64decode(r["data"])
-        if aids:
-            self.anchors_check(aids, index)
+        covered = self.tile_check(tile, aids, index)
         st["tiles"] += 1
         if time.monotonic() - t0 > SLOW_CAPTURE_S:
             st["capture_stopped"] = "slow"
+        if not covered:
+            st["fallback_tiles"] += 1
+            return "unreachable", hidden
         img = Image.open(io.BytesIO(png)).convert("RGB")
         if img.size != (x1 - x0, y1 - y0):
             img = img.resize((x1 - x0, y1 - y0))
