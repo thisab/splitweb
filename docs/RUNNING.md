@@ -511,9 +511,10 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
   hit test at their centre and where click, mouse, pointer and touch listeners sit (the element, an ancestor,
   the document, the window). Log only: clicks outside every region are still not sent.
 - After a click, a frame that changed while its pixels were taken (an animation that had just started) would
-  have no regions; the page is captured again, at most twice within about one second, until the frame is read
-  unchanged (D-228, "frame recovery" in the log). A frame that never stops changing keeps no regions and is not
-  waited for again during that page load.
+  have no regions; the frame's visible state is read every 0.1 s until it holds still, and the page is then
+  captured again, at most twice within 2.5 s, until the frame is read unchanged (D-228, D-229, "frame recovery"
+  in the log). A frame that never stops changing keeps no regions and is not waited for again during that page
+  load.
 - A page is laid out at the client's window width; a page wider than the window is
   clamped.
 

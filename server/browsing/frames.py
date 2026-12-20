@@ -538,13 +538,20 @@ class FrameScan:
         again (after the frame's pixels were taken: 9.5.1 Coherence)."""
         changed = set()
         for fd in self.docs:
-            try:
-                d = fd.world.run(SCAN_JS, {"mode": "digest", "max_nodes": SCAN_NODES_MAX})
-                if d.get("digest") != fd.digest:
-                    changed.add(fd.frame_id)
-            except Exception:
+            d = read_digest(fd)
+            if d is None or d != fd.digest:
                 changed.add(fd.frame_id)
         return changed
+
+
+def read_digest(fd):
+    """The digest of a frame document read now, in its isolated world; None when it cannot be
+    read (the frame gone, navigated, or its process ended)."""
+    try:
+        d = fd.world.run(SCAN_JS, {"mode": "digest", "max_nodes": SCAN_NODES_MAX}).get("digest")
+    except Exception:
+        return None
+    return d
 
 
 _TOKEN = re.compile(r"[a-z][a-z0-9-]{0,23}|\?")

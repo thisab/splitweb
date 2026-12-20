@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>frame recovery inner</title></head>
 <body style="margin:0;background:#eeeeff;font:14px 'Liberation Sans'">
-<!-- D-228 fixtures: each button changes this document in its own way after a trusted click.
-     b: a temporary change (text for ANIM_MS); r: the button replaced after a delay, the new one
+<!-- D-228, D-229 fixtures: each button changes this document in its own way after a trusted click.
+     b: a temporary change (text for ANIM_MS); l: a longer one (LONG_MS); r: the button replaced after a delay, the new one
      fading in; k: changes until the parent removes this frame; n: changes until the parent
      navigates; p: no change. A message "animate": the temporary change. ?mode=cont: the text changes all the time from the start. -->
 <button id="b" style="position:absolute;left:10px;top:10px;width:100px;height:30px">TILE</button>
@@ -10,9 +10,10 @@
 <button id="k" style="position:absolute;left:10px;top:50px;width:100px;height:30px">GONE</button>
 <button id="n" style="position:absolute;left:130px;top:50px;width:100px;height:30px">AWAY</button>
 <button id="p" style="position:absolute;left:10px;top:90px;width:100px;height:30px">PLAIN</button>
-<span id="s" style="position:absolute;left:130px;top:95px">0</span>
+<button id="l" style="position:absolute;left:130px;top:90px;width:100px;height:30px">LONG</button>
+<span id="s" style="position:absolute;left:250px;top:95px">0</span>
 <script>
-const ANIM_MS = 800, AFTER_MS = 1000;
+const ANIM_MS = 800, LONG_MS = 1800, AFTER_MS = 1000;
 window.hits = [];
 let n = 0;
 function animate(ms) {
@@ -30,6 +31,7 @@ function on(id, f) {
   document.getElementById(id).addEventListener('click', (e) => { if (e.isTrusted) { count(id); f && f(); } });
 }
 on('b', () => animate(ANIM_MS));
+on('l', () => animate(LONG_MS));
 on('r', () => setTimeout(() => {
   const old = document.getElementById('r'), nb = old.cloneNode(true);
   nb.id = 'r2';

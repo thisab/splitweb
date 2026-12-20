@@ -9135,3 +9135,71 @@ recovery is therefore started only by the frames concerned, and repeats the whol
 unchanged, frames gone, or still changing with the reason: attempts, time budget, deadline,
 request abandoned, another page load), the captures added and the latency added; the session's
 counters (captures, recovered, exhausted, skipped, total latency added).
+
+## D-229 · 2026-12-19 · Frame recovery waits for the frames to hold still before capturing
+
+**Context.** In a manual session on the headed backend, D-228 recovered 12 of 17 frame changes
+and gave up on 5. All 5 were frames whose animation lasted longer than D-228's budget of 1 s: two
+captures 0.15 s apart, each about 0.35 s, read the frame still changing both times. The regions
+of the frame were then left out, and later clicks of the same page load were not recovered.
+
+**Decision.** D-228 is kept, with these changes (`Worker.frame_recovery`, `Worker.frame_settle`):
+
+- Before each additional capture, the digests of the frames that changed (the visible state that
+  D-214 reads) are read every 0.1 s. The capture starts once each of them has been read unchanged
+  twice in a row, that is, has held still for 0.2 s. A frame that can no longer be read counts as
+  still, so the capture finds it gone or navigated.
+- Only the frames that changed and would have regions are read, never the main document or other
+  frames, and nothing in the page is changed.
+- The budget is 2.5 s from the end of the first capture. It covers the readings, the waits, the
+  captures and the conversions. A reading is taken only while one more capture would still fit
+  before that end, and before the request's deadline less the capture reserve.
+- At most 2 additional captures, as before. A second capture is taken only if the frames
+  changed again during the first.
+- When some frames hold still and others do not by the end of the budget, one last capture is
+  taken while there is room. The frames that held still get their regions, and the others are
+  left out.
+- A frame still changing at the end is remembered for the page load, as in D-228. Later requests
+  neither read it nor wait for it.
+
+**Kept.** D-228's guarantees are kept:
+
+- Nothing is dispatched again.
+- There is one recovery per request.
+- Each request has one result and one document.
+- D-214's check after each capture is unchanged, and D-207 is unchanged.
+- The recovery stops on a stop, a new page load or the deadline. When stability cannot be
+  established, the last capture is sent with the unstable frames' regions left out.
+
+**Alternatives.**
+
+- Raising D-228's budget and number of attempts: each capture costs about 0.35 s and repeats the
+  whole page, while one reading of a frame's digest costs a few milliseconds.
+- Waiting for every animation in the page: the main document and unrelated frames would add
+  latency to every click.
+- Capturing only the changed frame and merging it into the older document: rejected in D-228,
+  because paint order, clip and frame box come from one snapshot.
+
+**Costs.** A recovered click now waits at least 0.2 s of quiet before its capture, where D-228
+waited a fixed 0.15 s. A frame that never holds still costs up to 2.5 s once per page load,
+instead of about 1 s. Holding still for 0.2 s does not prove that an animation has ended: a pause
+longer than that is followed by a capture that reads the frame changed, and then by the second
+attempt.
+
+**Diagnostics.** Log lines "frame recovery (D-229)":
+
+- each attempt, with the time waited and how many of the frames held still;
+- the outcome, with the captures and readings added and the latency added;
+- the session's counters: captures, recovered, exhausted, skipped, readings and total latency
+  added.
+
+**Evidence.**
+
+- `server/tests/test_frame_recovery.py`, on a fake clock: a frame already still, a 1.8 s change,
+  continuous change, one frame still beside one that is not, only changed frames read, a frame
+  gone while read, attempts, budget, slow captures, deadline, abandonment while reading, one
+  recovery per request, and page loads.
+- The same file, on local pages on both backends: a 1.8 s change in a same-origin and a
+  cross-origin frame is recovered by one capture within 2.5 s. The D-228 cases also pass:
+  temporary, delayed replacement, continuous, nested, two frames, frame removed, navigation and
+  deadline. User input is counted by the page exactly once.
