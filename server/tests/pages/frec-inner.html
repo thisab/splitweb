@@ -4,7 +4,8 @@
 <!-- D-228, D-229 fixtures: each button changes this document in its own way after a trusted click.
      b: a temporary change (text for ANIM_MS); l: a longer one (LONG_MS); r: the button replaced after a delay, the new one
      fading in; k: changes until the parent removes this frame; n: changes until the parent
-     navigates; p: no change. A message "animate": the temporary change. ?mode=cont: the text changes all the time from the start. -->
+     navigates; p: no change. A message "animate": the temporary change. ?mode=cont: the text changes all the time from the start.
+     A message {stopIn: ms} (D-231): every change stops ms later. -->
 <button id="b" style="position:absolute;left:10px;top:10px;width:100px;height:30px">TILE</button>
 <button id="r" style="position:absolute;left:130px;top:10px;width:100px;height:30px">SWAP</button>
 <button id="k" style="position:absolute;left:10px;top:50px;width:100px;height:30px">GONE</button>
@@ -16,12 +17,14 @@
 const ANIM_MS = 800, LONG_MS = 1800, AFTER_MS = 1000;
 window.hits = [];
 let n = 0;
+const ivs = [];
 function animate(ms) {
   const t0 = performance.now();
   const iv = setInterval(() => {
     document.getElementById('s').textContent = String(++n);
     if (ms && performance.now() - t0 > ms) clearInterval(iv);
   }, 30);
+  ivs.push(iv);
 }
 function count(id) {
   window.hits.push(id);
@@ -46,6 +49,9 @@ on('k', () => { animate(0); setTimeout(() => window.frameElement && window.frame
 on('n', () => { animate(0); setTimeout(() => { parent.location.href = 'frec-next.html'; }, AFTER_MS); });
 on('p');
 if (new URLSearchParams(location.search).get('mode') === 'cont') animate(0);
-window.addEventListener('message', (e) => { if (e.data === 'animate') animate(ANIM_MS); });
+window.addEventListener('message', (e) => {
+  if (e.data === 'animate') animate(ANIM_MS);
+  else if (e.data && e.data.stopIn) setTimeout(() => ivs.forEach(clearInterval), e.data.stopIn);
+});
 </script>
 </body></html>

@@ -514,7 +514,7 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
   have no regions; the frame's visible state is read every 0.1 s until it holds still, and the page is then
   captured again, at most twice within 2.5 s, until the frame is read unchanged (D-228, D-229, "frame recovery"
   in the log). A frame that never stops changing keeps no regions and is not waited for again during that page
-  load.
+  load, until any later capture (a resize included) reads it unchanged (D-231).
 - A page is laid out at the client's window width; a page wider than the window is
   clamped.
 

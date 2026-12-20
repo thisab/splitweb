@@ -127,7 +127,7 @@ class Worker(threading.Thread):
         self.noregion_pending = None    # D-227: (page load, static part) of the last capture, for the live part
         self.noregion_runs = {"key": None, "n": 0, "seen": set()}
         # D-228: frames of the page load shown that kept changing through a recovery (no recovery
-        # for them again until they are read unchanged), and the session's counters
+        # for them again until any capture reads them unchanged, D-231), and the session's counters
         self.frames_unstable = {"key": None, "ids": set()}
         self.frame_recovery_stats = {"attempts": 0, "recovered": 0, "exhausted": 0, "skipped": 0, "ms": 0,
                                      "samples": 0}
@@ -237,17 +237,25 @@ class Worker(threading.Thread):
         frames are watched until they hold still (frame_settle); at most FRAME_RECOVERY_ATTEMPTS
         captures, all within FRAME_RECOVERY_BUDGET_S and before the request's deadline less the
         capture reserve; not for frames that kept changing through an earlier recovery of the same
-        page load. When the frames do not settle, the last capture is used as it is: their regions
+        page load, until a capture of any kind reads them unchanged (D-231: every capture of the
+        page with frames shown comes here first). When the frames do not settle, the last capture is used as it is: their regions
         left out. cost: the last capture and conversion, in seconds (an attempt needs as long
         again); fscan: the last capture's frames (frames.FrameScan), whose documents are read."""
-        cur = self.cur
-        if cur is None or job.get("task") != "interact" or "frames_changed" not in st:
-            return False
         uns, fst = self.frames_unstable, self.frame_recovery_stats
         if uns["key"] != key:
             uns.update(key=key, ids=set())
         stable = st.get("frames_stable") or set()
-        uns["ids"] -= stable                                # read unchanged: may be recovered again
+        # D-231: any capture of the page load that reads a frame unchanged (an interaction's, a
+        # relayout's, a refresh's or a late recapture's) makes it recoverable again
+        cleared = uns["ids"] & stable
+        if cleared:
+            uns["ids"] -= cleared
+            if job.get("task") != "interact":
+                self.log(f"frame recovery (D-231): {len(cleared)} frames that kept changing were read unchanged; "
+                         f"a later interaction may recover them again")
+        cur = self.cur
+        if cur is None or job.get("task") != "interact" or "frames_changed" not in st:
+            return False
         changed = {f for f, has_regions in st["frames_changed"].items() if has_regions}
         rec = cur.get("frame_recovery")
         now = time.monotonic()

@@ -9253,3 +9253,41 @@ viewport:
 
 `test_frames.test_over_page_share` now expects the frame to be shown.
 
+
+## D-231 · 2026-12-20 · Any capture that reads a frame unchanged makes it recoverable again
+
+**Context.** D-228 marks a frame that kept changing through a recovery, so that later
+interactions of the same page load do not spend the recovery budget on it again. The mark was
+cleared only when an interaction's capture read the frame unchanged. In a manual session on the
+headed backend, a challenge frame outlasted the 2.5 s budget once. A relayout then read it
+unchanged and showed its regions again, but the mark stayed. Each later click that changed the
+frame for a moment was answered without a recovery and without the frame's regions, so the frame
+could be used only after another relayout.
+
+**Decision.** `Worker.frame_recovery` updates the mark for every capture of the page load with
+frames shown: a load's, a relayout's, a refresh's, a late recapture's or an interaction's. A frame
+any of them reads unchanged is recoverable again. A capture other than an interaction's only
+updates the mark: it reads no digests and starts no recovery. Clearing the mark that way is logged
+as `frame recovery (D-231)`.
+
+**Rationale.** The mark records that the frame was moving the last time it was looked at. Any
+capture that reads its visible state unchanged contradicts that, whatever asked for the capture.
+
+**Alternatives.**
+
+- Expiring the mark after a fixed time: a guess at how long a page animates.
+- Removing the mark: a frame that never stops changing would cost every interaction the whole
+  budget.
+
+**Costs.** None outside interactions. An interaction on a frame cleared that way may spend up to
+the recovery budget again, as for any frame that is not marked.
+
+**Evidence.** `server/tests/test_frame_recovery.py`, on both backends:
+
+- `test_marker_cleared_by_any_capture` (fake clock): a relayout's capture clears the mark without
+  reading digests; a capture that reads the frame changing keeps it; another page load forgets it
+  without a note.
+- `test_relayout_makes_recoverable_again` (`frec-settle.html`): a frame that keeps changing loses
+  its regions after a click; it holds still later; a relayout reads it unchanged and its regions
+  are back; the next click that makes it change for 0.8 s is recovered. Without the change, that
+  click is answered with "no recovery", as in the manual session.

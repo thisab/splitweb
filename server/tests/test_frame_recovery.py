@@ -2,7 +2,8 @@
 its pixels were taken loses its regions (D-214); its digest is then read every 0.1 s until it holds
 still, and the page is captured again: at most twice, all within 2.5 s (readings, captures and
 conversions counted) and before the request's deadline, once per request, and not again for a frame
-that kept changing through an earlier recovery of the same page load. Nothing is dispatched again;
+that kept changing through an earlier recovery of the same page load, until any capture reads it
+unchanged again (D-231). Nothing is dispatched again;
 one result and one document per request. When the frames do not settle, their regions stay left
 out.
 
@@ -195,6 +196,29 @@ class FrameRecoveryLogic(unittest.TestCase):
         self.job()
         self.assertTrue(self.step(changed={"B"}, key="L2"))
 
+    def test_marker_cleared_by_any_capture(self):
+        """D-231: a frame known to keep changing becomes recoverable again when any capture of the
+        page load reads it unchanged: a relayout's, a refresh's or a late recapture's, not only an
+        interaction's. Such a capture reads no digests and starts no recovery."""
+        self.w.frames_unstable.update(key="L1", ids={"A", "B"})
+        self.job(task=None)                                    # a relayout (or a load of the same page)
+        self.assertFalse(self.step(stable={"A"}))
+        self.assertEqual(self.w.frames_unstable["ids"], {"B"})
+        self.assertIn("frame recovery (D-231): 1 frames that kept changing were read unchanged", self.w.log_lines[-1])
+        self.job(task="recapture")
+        self.assertFalse(self.step(changed={"B"}))              # read changing again: still known
+        self.assertEqual(self.w.frames_unstable["ids"], {"B"})
+        self.assertEqual((self.stats()["attempts"], self.stats()["samples"]), (0, 0))
+        self.job()
+        self.assertTrue(self.step(changed={"A"}))               # recovered again after a click
+        self.job()
+        self.assertFalse(self.step(changed={"B"}))              # B: still no recovery
+        self.assertEqual(self.stats()["skipped"], 1)
+        n = len(self.w.log_lines)
+        self.job(task=None)
+        self.assertFalse(self.step(stable={"B"}, key="L2"))     # another page load: forgotten, no note
+        self.assertEqual((self.w.frames_unstable, len(self.w.log_lines)), ({"key": "L2", "ids": set()}, n))
+
     def test_time_budget_counts_captures(self):
         self.assertTrue(self.step(changed={"A"}, cost=1.2))     # 0.2 s of readings + 1.2 <= 2.5
         self.assertFalse(self.step(changed={"A"}, cost=1.2))    # 1.4 + 0.1 + 1.2 > 2.5
@@ -373,6 +397,42 @@ class FrameRecovery(unittest.TestCase):
         self.assertEqual(hits, ["b", "p"])
         self.assertFalse(any("capturing again" in ln for ln in rec), rec)
         self.assertTrue(any("no recovery" in ln for ln in rec), rec)
+
+    def test_relayout_makes_recoverable_again(self):
+        """D-231: a frame that kept changing through a recovery (its regions left out) holds still
+        later; a relayout of the same page load reads it unchanged, and its regions are back. The
+        next click in it that makes it change for a while is recovered, not skipped as before."""
+        type(self).seq += 1
+        url = f"http://127.0.0.1:{self.port}/frec-settle.html?n={self.seq}"
+
+        def submit(url):
+            start = len(self.log)
+            self.w.submit({"gen": 1, "url": url, "alt": None, "reload": False, "referer": None})
+            res = self.results()
+            self.assertEqual(len(res), 1)
+            self.assertIsNone(res[0].error, res[0].error)
+            return res[0], self.log[start:]
+        doc, _ = submit(url)
+        t_click = time.monotonic()
+        out, hits, lines, _ = self.act(doc, at(SAME, B), after=self.hits(["a"]))
+        rec = self.rec_lines(lines)
+        self.assertEqual(hits, ["b"])
+        self.assertIn("still changing", rec[-1], rec)
+        self.assertIsNone(self.region_object(self.last.page, at(CROSS, PLAIN)))      # #c: left out
+        time.sleep(max(0.0, t_click + 5.5 - time.monotonic()))                       # #c stops at +4.5 s
+        doc, lines = submit(url)                                                     # a relayout
+        self.assertTrue(any("laid out again" in ln for ln in lines), lines[-8:])
+        relayout = lines
+        self.assertEqual(doc.load, self.last.load)
+        self.assertIsNotNone(self.region_object(doc.page, at(CROSS, PLAIN)))         # #c: regions back
+        out, hits, lines, _ = self.act(doc, at(CROSS, B), after=self.hits(["c"]))
+        rec = self.rec_lines(lines)
+        self.assertEqual((out, hits), ("REFRESHED", ["b"]), lines[-12:])
+        self.assertFalse(any("no recovery" in ln for ln in rec), rec)
+        self.assertTrue(any("capturing again" in ln for ln in rec), rec)
+        self.assertIn("read unchanged", rec[-1], rec)
+        self.assertIsNotNone(self.region_object(self.last.page, at(CROSS, PLAIN)))
+        self.assertTrue(any(ln.startswith("frame recovery (D-231): 1 frames") for ln in relayout), relayout[-12:])
 
     def test_multiple_frames(self):
         """A form submission makes two frames (one of another site) change for a while at once:
