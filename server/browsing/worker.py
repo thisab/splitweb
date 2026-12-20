@@ -43,7 +43,7 @@ SETTLE_CONTINUOUS_S = 3.0   # a frame changing this long without holding still d
 SETTLE_FRAMES_MAX = 4       # frames watched per interaction
 SETTLE_REFRESHES_MAX = 2    # refreshes per interaction
 SETTLE_CAPTURES_MAX = 4     # captures per interaction (refreshes, and captures that sent nothing)
-SETTLE_PER_LOAD = 3         # watches per page load
+SETTLE_PER_LOAD = 3         # watches per page load that end with frames still changing (D-233)
 SETTLE_MARGIN_S = 0.3       # a capture must end this long before the window does
 PAGE_DEADLINE_S = 60        # one request, load to converted page (--page-deadline)
 CANCEL_GRACE_S = 2.0        # an abandoned request still blocked in Chromium after this ...
@@ -720,7 +720,9 @@ class Worker(threading.Thread):
         had regions in the document shown before the interaction or contain its target; and the
         frames that contain its target, read unchanged, for SETTLE_ARMING_S (a change that starts
         late). Never a frame no capture of this page load read since its last watch ended while it
-        still changed; at most SETTLE_FRAMES_MAX frames, SETTLE_PER_LOAD watches per page load.
+        still changed; at most SETTLE_FRAMES_MAX frames. After SETTLE_PER_LOAD watches of the page load
+        ended with frames still changing, none (D-233: watches cancelled by the client or ended
+        otherwise do not count; they cost a few readings each, and one per interaction at most).
         The watch is kept here; the session learns its id and size only."""
         from .interact import NO_CHANGE, REFRESHED
         self.settle_watching = None
@@ -750,9 +752,9 @@ class Worker(threading.Thread):
         if wl["key"] != key:
             wl.update(key=key, n=0)
         if wl["n"] >= SETTLE_PER_LOAD:
-            self.log(f"settle watch (D-232): not planned, {SETTLE_PER_LOAD} watches in this page load already")
+            self.log(f"settle watch (D-233): not planned, {SETTLE_PER_LOAD} watches in this page load ended with "
+                     f"frames still changing")
             return None
-        wl["n"] += 1
         frames = {}
         for f in (left + arming)[:SETTLE_FRAMES_MAX]:
             frames[f] = {"fd": docs[f], "mode": "left" if f in left else "arming",
@@ -809,6 +811,9 @@ class Worker(threading.Thread):
         ws = self.watch_stats
         if counter:
             ws[counter] += 1
+        wl = self.watch_loads
+        if counter == "expired" and wl["key"] == W["load"]:
+            wl["n"] += 1                    # D-233: only these count toward SETTLE_PER_LOAD
         read_ms, cap_ms, cpu_ms = int(W["read_s"] * 1000), int(W["capture_s"] * 1000), int(W["cpu_s"] * 1000)
         ws["readings"] += W["readings"]
         ws["captures"] += W["captures"]

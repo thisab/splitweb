@@ -366,12 +366,28 @@ class SettleLogic(unittest.TestCase):
         many = [f"F{i}" for i in range(6)]
         plan = self.interact(left=many, had=many)
         self.assertEqual(plan["frames"], 4)
-        self.assertIsNotNone(self.interact(left=["A"], had=["A"]))
-        self.assertIsNotNone(self.interact(left=["A"], had=["A"]))
-        self.assertIsNone(self.interact(left=["A"], had=["A"]))        # 3 watches per page load
-        self.assertIn("3 watches in this page load already", self.w.log_lines[-1])
+        for i in range(3):                                              # 3 watches that ended with
+            self.assertIsNotNone(self.interact(left=[f"B{i}"], had=[f"B{i}"]))     # frames still changing
+            self.w.settle_end(self.w.settle_watching, "the window ended", "expired")
+        self.assertIsNone(self.interact(left=["A"], had=["A"]))
+        self.assertIn("3 watches in this page load ended with frames still changing", self.w.log_lines[-1])
         self.load = "L2"
         self.assertIsNotNone(self.interact(left=["A"], had=["A"]))
+
+    def test_many_clicks_in_one_page_load(self):
+        """D-233: a challenge clicked tile after tile. Watches the next click cancels, or that end
+        with nothing changed, do not count toward the page load's limit: the 12th click is still
+        watched (before D-233, the 4th was not, and a tile left without regions stayed so)."""
+        for i in range(12):
+            plan = self.interact(left=["A"] if i % 2 else [], chain=["A"], had=["A"])
+            self.assertIsNotNone(plan, f"click {i + 1}")
+            W = self.w.settle_watching
+            if i % 3 == 0:
+                self.w.settle_end(W, "nothing changed", None)
+            else:
+                self.w.settle_end(W, "cancelled by a request", "cancelled")
+        self.assertEqual(self.w.watch_stats["watches"], 12)
+        self.assertFalse(any("not planned" in ln for ln in self.w.log_lines))
 
 
 # ------------------------------------------------------------------------------------- the pages

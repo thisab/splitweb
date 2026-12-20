@@ -9439,3 +9439,44 @@ load.
 - The behaviour of 0.5-A's interface with an open text entry, local scrolling and a click that
   crosses a refresh comes from source review of the released revision (`ia.c`, `doc.c`,
   `interact.c`). The physical run on the P233 is recorded separately.
+
+## D-233 · 2026-12-20 · The per-page-load watch limit counts only watches that ended with frames still changing
+
+**Context.** D-232 allowed at most 3 settle watches per page load and counted every watch it
+planned. In a manual session on the headed backend, an image challenge was clicked tile after
+tile. The next click cancelled each watch within about a second, at a cost of 10 to 30 ms of server
+CPU. The first three clicks used up the limit. From the fourth click on, every click logged
+"not planned, 3 watches in this page load already". Three tiles that changed for longer than the
+in-request recovery were then left without regions, and the user had to resize the window. Once,
+on a new page load, a watch sent the tile 6 s after the result, as intended.
+
+**Decision.** `Worker.settle_plan` still refuses a watch once `SETTLE_PER_LOAD` (3) watches of
+the page load have ended, but only watches that ended with frames still changing at the end of the
+window count. `settle_end` counts them. A watch the client cancels, or one that ends because
+nothing changed, after its refreshes, or for any other reason, does not count. The log line is now
+`settle watch (D-233): not planned, 3 watches in this page load ended with frames still changing`.
+
+**Rationale.** The limit exists to bound the cost of frames that never hold still. Each such
+watch costs about 15 s of readings, and those frames are also kept from being watched again until a
+capture reads them unchanged (D-231, D-232). A watch that a click cancels, or that finds nothing to
+do, costs a few readings. There is at most one per interaction, so its cost follows the user's own
+clicks.
+
+**Alternatives.**
+
+- A higher count: it only moves the point at which a long challenge stops being refreshed.
+- A per-page-load budget of readings or CPU time: bounded in the same way, but harder to explain in
+  the log, for no gain over counting the costly case.
+
+**Costs.** A page load where the user clicks often can run one short watch per click. It never
+runs more than one at a time, and only while the worker is idle.
+
+**Evidence.**
+
+- `test_settle.SettleLogic.test_many_clicks_in_one_page_load` (fake clock): 12 clicks in one page
+  load, each watch cancelled or ended with nothing changed; all 12 are watched. Without the change
+  the test fails at click 4, as in the manual session.
+- `test_plan_bounds` now shows that three watches that end with frames still changing stop a
+  fourth, and that a new page load starts again.
+- Regression set (182 tests, as for D-232 plus the new test): OK on the shell backend (591 s) and
+  on the headed backend (610 s).
