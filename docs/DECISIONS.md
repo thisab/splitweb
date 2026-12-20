@@ -9203,3 +9203,53 @@ attempt.
   cross-origin frame is recovered by one capture within 2.5 s. The D-228 cases also pass:
   temporary, delayed replacement, continuous, nested, two frames, frame removed, navigation and
   deadline. User input is counted by the page exactly once.
+
+## D-230 · 2026-12-20 · Frames are exempt from the half-page bitmap rule
+
+**Context.** `MAX_PAGE_SHARE` (0.5) refuses to capture any box that covers more than half the
+page's area. D-212 applied it to frame bitmaps as to `<img>`. In a manual session on the headed
+backend, a 388 × 568 challenge frame was sent as an UNAVAILABLE placeholder whenever the client's
+window made the page smaller than twice its area. At a height of 630 px this happened at 695 px wide
+or less, and the frame was shown at 711 px or more, although it fit on screen either way.
+
+**Decision.** `MAX_PAGE_SHARE` no longer applies to frame bitmaps (`bitmaps.py`
+`BitmapPlan.request`). The following still apply to them:
+
+- `FRAME_MAX` and `FRAME_PX_MAX` per document;
+- the client's negotiated image limits (C1, the planner's budget, `max_encoded` and `max_decoded`);
+- the C3 limit per document;
+- clipping, and the viewport tiles of D-191 C2;
+- planning after every other bitmap;
+- D-214's checks for regions inside frames.
+
+Every other kind is unchanged: an `<img>` over half the page is still an UNAVAILABLE placeholder
+(D-146), and the other kinds are still not drawn.
+
+**Rationale.** The rule exists so that no element's box becomes a capture of the whole page. A
+frame is one element, and what it shows is its own document. On a small page, a frame larger than
+half of it is ordinary: a dialog, a challenge, a page that is one embedded document. The frame caps
+already bound the pixels and the time spent on frames.
+
+**Alternatives.**
+
+- A higher threshold for frames: arbitrary, and the same failure at smaller windows.
+- Comparing with the viewport instead of the page: the same failure on short pages.
+- Capturing only the visible part: changes the capture policy for one kind.
+
+**Costs.** A page that is mostly one frame now costs one frame bitmap, up to `FRAME_PX_MAX`,
+where it used to cost a placeholder.
+
+**Evidence.** `server/tests/test_frame_share.py`, on both backends, with the page exactly the
+viewport:
+
+- A frame one row below and one row above half the page, at 320 × 240, 512 × 384, 640 × 480 and
+  800 × 600, is shown in every case.
+- An `<img>` of the same sizes is shown below the threshold and refused above it.
+- A frame over `FRAME_PX_MAX` is still a placeholder.
+- A client budget too small for the frame still prevents it from being shown.
+- A frame filling the whole viewport is shown.
+- At 320 × 240 and 640 × 480, a frame above the old threshold keeps its regions inside, and a
+  click there reaches its element once.
+
+`test_frames.test_over_page_share` now expects the frame to be shown.
+

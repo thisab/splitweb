@@ -3,7 +3,7 @@ pixels, planned after the page's other images, within a per-document cap, never 
 with "off" (the default) nothing is shown, as before. Local pages only (server/tests/pages):
 a same-origin frame, a frame of another site (127.0.0.1 and localhost: its own process where
 Chromium isolates sites, as under the headed backend), srcdoc, nested frames, overlays, hidden
-and clipped frames, many frames, a frame over half the page, a frame that moves and grows, and
+and clipped frames, many frames, a frame over half the page (shown, D-230), a frame that moves and grows, and
 frames below the first viewport (taken through the viewport tiles of D-191 C2).
 
 Run from server/: ../.venv/bin/python -m unittest tests.test_frames
@@ -194,16 +194,16 @@ class FramesTest(unittest.TestCase):
         # admission follows planner order (C2, test_convert): content images take the room first
 
     def test_over_page_share(self):
-        """A frame over half the page's area is an UNAVAILABLE placeholder, not a silent blank."""
-        from swcore import imgplan as G
+        """A frame over half the page's area is shown (D-230: the half-page rule is not applied to
+        frames; FRAME_PX_MAX bounds them), taken through the viewport tiles."""
         self.load("frames-big.html")
         page, st, img = self.convert()
-        d = self.draws_at(page, self.box("big"))
+        b = self.box("big")
+        d = self.draws_at(page, b)
         self.assertEqual(len(d), 1)
-        im = page.images[d[0]["image_id"]]
-        self.assertIsNone(im.candidate)
-        self.assertEqual(im.reason, G.UNAVAILABLE)
-        self.assertEqual(st["frame_bitmaps"], {"UNAVAILABLE": 1})
+        self.assertIsNotNone(page.images[d[0]["image_id"]].candidate)
+        self.assertEqual(st["frame_bitmaps"], {"shown": 1})
+        self.assertGreater(colour_count(img, b, green), b[2] * b[3] * 0.9)
 
     def test_geometry_and_viewport_tiles(self):
         """A frame that moves and grows between two captures is drawn at its new box with its own

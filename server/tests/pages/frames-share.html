@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>a box near half the page</title>
+<style>html, body { margin: 0; height: 100%; overflow: hidden; background: #ffffff }
+#box { position: absolute; left: 0; top: 0; border: 0; display: block }</style></head>
+<body>
+<!-- D-230 fixture: one box of w x h px at the page's top left corner, the page exactly the
+     viewport (no scrolling), so its share of the page is known. ?kind=frame: an <iframe>
+     (green, or ?src= a local page); ?kind=img: an <img> of the same size; ?fit=0: the page may
+     grow past the viewport (a box larger than it). -->
+<script>
+const q = new URLSearchParams(location.search);
+const w = Number(q.get('w')), h = Number(q.get('h'));
+let el;
+if (q.get('kind') === 'img') {
+  el = document.createElement('img');
+  el.src = 'grad.png';
+} else {
+  el = document.createElement('iframe');
+  if (q.get('src')) el.src = q.get('src');
+  else el.srcdoc = "<body style='margin:0;background:#00aa00'></body>";
+}
+el.id = 'box';
+el.style.width = w + 'px';
+el.style.height = h + 'px';
+if (q.get('fit') === '0') {
+  document.documentElement.style.overflow = 'visible';
+  document.body.style.overflow = 'visible';
+  document.body.style.height = 'auto';
+}
+document.body.appendChild(el);
+</script>
+</body></html>

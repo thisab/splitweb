@@ -28,7 +28,7 @@ captures the ones that may be captured and turns them into images of the session
 
 Never the whole page: requests are element boxes, and MAX_PAGE_SHARE prevents capturing
 a box that covers more than half the page area. For an <img>, that refusal becomes a
-placeholder.
+placeholder. Frames are exempt (D-230): FRAME_MAX and FRAME_PX_MAX bound them instead.
 
 The pixels come from a source, asked once for all the boxes in resolve():
 - ShotSource: a full-page screenshot already taken (tests, stored captures);
@@ -58,7 +58,9 @@ MAX_PAGE_SHARE = 0.5        # a bitmap never covers more than half the page's ar
 # kind "frame". They are planned after every other bitmap, so content images keep the client's
 # image budget, the 8 Mpx of C3 and the capture time first, and at most FRAME_MAX boxes and
 # FRAME_PX_MAX pixels per document are captured; the rest are UNAVAILABLE placeholders, as is a
-# frame over MAX_PAGE_SHARE. Provisional values, to be measured on frame-heavy pages.
+# frame over the client's limits. MAX_PAGE_SHARE does not apply to frames (D-230): a frame is
+# one element whose box is the content it shows, bounded by these caps instead. Provisional
+# values, to be measured on frame-heavy pages.
 FRAME_MAX = 16
 FRAME_PX_MAX = 2_000_000
 # Band merging (D-097). One Page.captureScreenshot call costs about as much as capturing
@@ -686,12 +688,15 @@ class Bitmaps:
         if unavailable:
             self.unloaded.add(box)
         x0, y0, x1, y1 = box
-        over_page_share = bool(self.page_area and (x1 - x0) * (y1 - y0) > MAX_PAGE_SHARE * self.page_area)
+        # D-230: frames are bounded by FRAME_MAX and FRAME_PX_MAX (and the client's limits), not by
+        # their share of the page: a frame larger than half a small page is still one element's box
+        over_page_share = bool(kind != "frame" and self.page_area
+                               and (x1 - x0) * (y1 - y0) > MAX_PAGE_SHARE * self.page_area)
         if over_page_share:
             self.stats["bitmap_refused"] += 1
-            if kind not in ("img", "frame"):
+            if kind != "img":
                 return False
-        if kind == "frame" and not over_page_share:
+        if kind == "frame":
             self.frames_asked += 1
             self.frame_px += (x1 - x0) * (y1 - y0)
             if self.frames_asked > FRAME_MAX or self.frame_px > FRAME_PX_MAX:
