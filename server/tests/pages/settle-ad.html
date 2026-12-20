@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>animated frame</title></head>
+<body style="margin:0;background:#ffeecc;font:14px 'Liberation Sans'">
+<!-- D-232 fixture: an animated frame with nothing to click (an advertisement, for the watch) -->
+<div id="a" style="position:absolute;left:10px;top:10px">0</div>
+<script>let n = 0; setInterval(() => { document.getElementById('a').textContent = String(++n); }, 40);</script>
+</body></html>

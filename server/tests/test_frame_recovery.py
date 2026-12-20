@@ -66,6 +66,7 @@ class FrameRecoveryLogic(unittest.TestCase):
         w.log = w.log_lines.append
         w.current_gen = lambda: 1
         w.frames_unstable = {"key": None, "ids": set()}
+        w.watch_unstable = {"key": None, "ids": set()}      # D-232: frames the automatic refresh gave up on
         w.frame_recovery_stats = {"attempts": 0, "recovered": 0, "exhausted": 0, "skipped": 0, "ms": 0, "samples": 0}
         w.frame_digests = self.digests
         self.w = w

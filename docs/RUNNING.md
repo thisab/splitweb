@@ -515,6 +515,12 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
   captured again, at most twice within 2.5 s, until the frame is read unchanged (D-228, D-229, "frame recovery"
   in the log). A frame that never stops changing keeps no regions and is not waited for again during that page
   load, until any later capture (a resize included) reads it unchanged (D-231).
+- When the click's frame is still changing after the result, or starts changing within 3 s of it, the server
+  keeps reading the frame while it has nothing else to do. Once the frame holds still for 0.3 s, it sends the
+  page again by itself: a SAME_PAGE document with the regions back, the scroll position kept. This happens at
+  most twice per click and within 15 s of the result (D-232, protocol §10.13.2). No refresh is sent if a text
+  field on the page changed meanwhile, and anything the client asks for cancels the wait. "settle watch" and
+  "automatic refresh" in the log.
 - A page is laid out at the client's window width; a page wider than the window is
   clamped.
 

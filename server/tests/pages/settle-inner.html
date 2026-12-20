@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>automatic refresh inner</title></head>
+<body style="margin:0;background:#eef6ee;font:14px 'Liberation Sans'">
+<!-- D-232 fixtures: each button changes this document after a trusted click, as a timeline of
+     [start, end] ms intervals during which the text of #s changes every 30 ms.
+     S: 0-4000 (longer than the in-request recovery); T: 0-3500 then 5000-7000 (two changes);
+     L: 1500-4000 (starts late, within the watch's arming time); V: 6000-7000 (starts too late);
+     C: changes forever; X: 0-5000, and at 4000 the parent changes a text field; P: no change.
+     Each trusted click is reported to the parent ("hit:" and the letter) and kept in window.hits. -->
+<button id="S" style="position:absolute;left:10px;top:10px;width:100px;height:30px">SLOW</button>
+<button id="T" style="position:absolute;left:130px;top:10px;width:100px;height:30px">TWO</button>
+<button id="L" style="position:absolute;left:10px;top:50px;width:100px;height:30px">LATE</button>
+<button id="V" style="position:absolute;left:130px;top:50px;width:100px;height:30px">VERYLATE</button>
+<button id="C" style="position:absolute;left:10px;top:90px;width:100px;height:30px">CONT</button>
+<button id="X" style="position:absolute;left:130px;top:90px;width:100px;height:30px">TEXT</button>
+<button id="P" style="position:absolute;left:10px;top:130px;width:100px;height:30px">PLAIN</button>
+<span id="s" style="position:absolute;left:130px;top:135px">0</span>
+<script>
+const PLAN = {S: [[0, 4000]], T: [[0, 3500], [5000, 7000]], L: [[1500, 4000]], V: [[6000, 7000]],
+              C: [[0, Infinity]], X: [[0, 5000]], P: []};
+window.hits = [];
+let n = 0;
+function run(spans) {
+  const t0 = performance.now();
+  const iv = setInterval(() => {
+    const t = performance.now() - t0;
+    if (spans.some(([a, b]) => t >= a && t < b)) document.getElementById('s').textContent = String(++n);
+    if (spans.every(([a, b]) => t >= b)) clearInterval(iv);
+  }, 30);
+}
+for (const id of Object.keys(PLAN)) {
+  document.getElementById(id).addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    window.hits.push(id);
+    parent.postMessage('hit:' + id, '*');
+    run(PLAN[id]);
+    if (id === 'X') setTimeout(() => parent.postMessage('textchg', '*'), 4000);
+  });
+}
+</script>
+</body></html>

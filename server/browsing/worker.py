@@ -31,6 +31,20 @@ FRAME_RECOVERY_ATTEMPTS = 2
 FRAME_RECOVERY_BUDGET_S = 2.5
 FRAME_SAMPLE_S = 0.1
 FRAME_QUIET_SAMPLES = 2
+# D-232: the automatic refresh after an interaction (PROTOCOL.md 10.13.2): the frames that were
+# left without regions, or the click's own frames, are watched while the worker is idle
+SETTLE_WINDOW_S = 15.0      # from the INTERACTION_RESULT to the refresh's BEGIN_DOCUMENT
+SETTLE_ARMING_S = 3.0       # the click's own frames, read unchanged, are watched this long for a change
+SETTLE_QUIET_S = 0.3        # a frame read unchanged this long holds still
+SETTLE_SAMPLE_S = 0.1       # readings this often ...
+SETTLE_SLOW_SAMPLE_S = 0.25     # ... and this often after SETTLE_SLOW_AFTER_S
+SETTLE_SLOW_AFTER_S = 3.0
+SETTLE_CONTINUOUS_S = 3.0   # a frame changing this long without holding still does not hold the others back
+SETTLE_FRAMES_MAX = 4       # frames watched per interaction
+SETTLE_REFRESHES_MAX = 2    # refreshes per interaction
+SETTLE_CAPTURES_MAX = 4     # captures per interaction (refreshes, and captures that sent nothing)
+SETTLE_PER_LOAD = 3         # watches per page load
+SETTLE_MARGIN_S = 0.3       # a capture must end this long before the window does
 PAGE_DEADLINE_S = 60        # one request, load to converted page (--page-deadline)
 CANCEL_GRACE_S = 2.0        # an abandoned request still blocked in Chromium after this ...
 KILL_GRACE_S = 5.0          # ... or one this long past its deadline: its renderers are ended
@@ -70,13 +84,15 @@ class Result:
     reached or was refused), "timeout" (the request passed its deadline) or "internal"
     (a failure inside the server). load: the page load the page shows (interact.load_key).
     interaction: for an interaction job, its answer (interact.Interaction.answer); recapture:
-    True for a late recapture (10.13), whose page is None when nothing is to be sent."""
+    True for a late recapture (10.13), whose page is None when nothing is to be sent; settle:
+    for a settle watch (D-232), {"state": "paused", "refresh" or "done", ...}."""
     def __init__(self, gen, page=None, url=None, error=None, size=None, kind=None, load=None,
-                 interaction=None, recapture=False):
+                 interaction=None, recapture=False, settle=None):
         self.gen, self.page, self.url, self.error = gen, page, url, error
         self.size = size            # (w, h) of the viewport the page was laid out for
         self.kind = kind or ("page" if error is None else "network")
         self.load, self.interaction, self.recapture = load, interaction, recapture
+        self.settle = settle
 
 
 SIGNATURE_JS = """() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight,
@@ -131,6 +147,18 @@ class Worker(threading.Thread):
         self.frames_unstable = {"key": None, "ids": set()}
         self.frame_recovery_stats = {"attempts": 0, "recovered": 0, "exhausted": 0, "skipped": 0, "ms": 0,
                                      "samples": 0}
+        # D-232: the settle watch planned by the last interaction (this thread only), the frames of
+        # the page load whose watch ended while they still changed (none again until a capture
+        # reads them unchanged, as D-231), the watches of the page load, and the session's counters
+        self.settle_watching = None
+        self.watch_ids = 0
+        self.watch_unstable = {"key": None, "ids": set()}
+        self.watch_loads = {"key": None, "n": 0}
+        self.watch_stats = {"watches": 0, "refreshes": 0, "unchanged": 0, "cancelled": 0, "expired": 0,
+                            "readings": 0, "captures": 0, "read_ms": 0, "capture_ms": 0, "cpu_ms": 0}
+        self.last_fscan = None      # the frames of the last capture_for (frames.FrameScan), its job's gen,
+        self.last_cap_gen = None    # and how long it took (capture and conversion, seconds)
+        self.last_cost = None
 
     # ------------------------------------------------ session thread
     def submit(self, job):
@@ -201,11 +229,16 @@ class Worker(threading.Thread):
                                                                              PAGE_DEADLINE_S)
                 self.cur = {"job": job, "stage": None, "deadline": deadline, "ended": None}
                 self.noregion_pending = None
+                if self.settle_watching is not None and job.get("task") != "settle":
+                    # the session submits another request only after cancelling the watch (D-232)
+                    self.settle_end(self.settle_watching, "cancelled by a request", "cancelled")
                 try:
                     if job.get("task") == "interact":
                         self.interact(job)
                     elif job.get("task") == "recapture":
                         self.recapture(job)
+                    elif job.get("task") == "settle":
+                        self.settle_watch(job)
                     else:
                         self.handle(job)
                     self.noregion_after(job)
@@ -253,6 +286,10 @@ class Worker(threading.Thread):
             if job.get("task") != "interact":
                 self.log(f"frame recovery (D-231): {len(cleared)} frames that kept changing were read unchanged; "
                          f"a later interaction may recover them again")
+        wu = self.watch_unstable
+        if wu["key"] != key:
+            wu.update(key=key, ids=set())
+        wu["ids"] -= stable                                 # D-232: may be watched again
         cur = self.cur
         if cur is None or job.get("task") != "interact" or "frames_changed" not in st:
             return False
@@ -637,6 +674,7 @@ class Worker(threading.Thread):
             job, size, "", acquire=True if acquire else "light", cancel=lambda: self.stale(job))
         self.tab_url = cap["url"]
         self.last_stats = st
+        self.last_fscan, self.last_cap_gen, self.last_cost = cap.get("frame_scan"), job["gen"], t3 - t1
         self.log(f"captured again: {len(page.objects)} objects, {st['regions']} regions "
                  f"({st.get('controls', 0)} controls), capture {int((t2 - t1) * 1000)} ms {tm}, "
                  f"convert {int((t3 - t2) * 1000)} ms{note}{tiles_note(st)}{layers_note(st)}"
@@ -661,6 +699,11 @@ class Worker(threading.Thread):
             else:
                 self.log(f"interaction {job['seq']}: internal error ({what})")
             ans = ia.answer(FAILED if ia.dispatched else STALE)
+        try:
+            ans["settle"] = self.settle_plan(job, ans)
+        except Exception as e:          # the watch is an addition: never the interaction's failure
+            self.settle_watching = None
+            self.log(f"settle watch (D-232): not planned ({type(e).__name__})")
         self.log(f"interaction {job['seq']}: {OUTCOME_NAMES[ans['outcome']]}"
                  + (f", {ans['doc']} document" if ans.get("doc") else "")
                  + (", fragment" if ans.get("fragment") else "")
@@ -668,6 +711,246 @@ class Worker(threading.Thread):
                  + f", {time.monotonic() - job['origin']:.2f} s after receipt")
         self.post(Result(job["gen"], page=ans.get("page"), url=ans.get("url"), size=ans.get("size"),
                          load=ans.get("load"), error=ans.get("error"), interaction=ans))
+
+    # ------------------------------------------------ the automatic refresh (D-232, 10.13.2)
+    def settle_plan(self, job, ans):
+        """D-232: after an interaction answered REFRESHED or NO_CHANGE without a new page load, the
+        frames to watch for the automatic refresh, or None. Watched: the frames of its last capture
+        left without regions because they changed while their pixels were taken (D-214), when they
+        had regions in the document shown before the interaction or contain its target; and the
+        frames that contain its target, read unchanged, for SETTLE_ARMING_S (a change that starts
+        late). Never a frame no capture of this page load read since its last watch ended while it
+        still changed; at most SETTLE_FRAMES_MAX frames, SETTLE_PER_LOAD watches per page load.
+        The watch is kept here; the session learns its id and size only."""
+        from .interact import NO_CHANGE, REFRESHED
+        self.settle_watching = None
+        if not self.interaction or getattr(self.a, "frames", "off") != "show":
+            return None
+        if ans.get("outcome") not in (NO_CHANGE, REFRESHED) or ans.get("doc") not in (None, "refresh"):
+            return None
+        fscan, st = self.last_fscan, self.last_stats
+        if fscan is None or st is None or self.last_cap_gen != job["gen"] or "frames_changed" not in st:
+            return None
+        key = ans.get("load") or job.get("load")
+        docs = {fd.frame_id: fd for fd in fscan.docs}
+        had = set()
+        for info in (getattr(job.get("shown"), "targets", None) or {}).values():
+            if len(info) > 2 and info[2]:
+                had.update(c["frame"] for c in info[2]["chain"])
+        chain = [c["frame"] for c in job["frame"]["chain"]] if job.get("frame") else []
+        wu = self.watch_unstable
+        known = wu["ids"] if wu["key"] == key else set()
+        left = [f for f, has_regions in st["frames_changed"].items()
+                if has_regions and (f in had or f in chain) and f in docs and f not in known]
+        arming = [f for f in chain if f not in left and f in st.get("frames_stable", ()) and f in docs
+                  and f not in known]
+        if not left and not arming:
+            return None
+        wl = self.watch_loads
+        if wl["key"] != key:
+            wl.update(key=key, n=0)
+        if wl["n"] >= SETTLE_PER_LOAD:
+            self.log(f"settle watch (D-232): not planned, {SETTLE_PER_LOAD} watches in this page load already")
+            return None
+        wl["n"] += 1
+        frames = {}
+        for f in (left + arming)[:SETTLE_FRAMES_MAX]:
+            frames[f] = {"fd": docs[f], "mode": "left" if f in left else "arming",
+                         "shown": None if f in left else docs[f].digest, "last": None, "since": None, "dirty_at": None}
+        self.watch_ids += 1
+        self.watch_stats["watches"] += 1
+        self.settle_watching = {"id": self.watch_ids, "load": key, "seq": job.get("seq"), "frames": frames, "refreshes": 0,
+                      "captures": 0, "unchanged": 0, "readings": 0, "read_s": 0.0, "capture_s": 0.0, "cpu_s": 0.0,
+                      "cost": max(0.3, self.last_cost or 0.0), "t0": time.monotonic(), "gone": 0}
+        n_left = sum(1 for v in frames.values() if v["mode"] == "left")
+        self.log(f"settle watch (D-232): planned for interaction {job.get('seq')}: {n_left} frames left without "
+                 f"regions, {len(frames) - n_left} of the click's frames for {SETTLE_ARMING_S:g} s")
+        return {"id": self.watch_ids, "frames": len(frames)}
+
+    def settle_watch(self, job):
+        """D-232: one turn of the settle watch (a soft job: its gen is the session's watch). Reads
+        the watched frames until a refresh is taken, another job waits (paused: the session
+        submits the next turn when the worker is idle again), the watch ends, or the session
+        cancels it (stale: nothing is posted). Posts Result(settle=...)."""
+        W = self.settle_watching
+        if W is None or W["id"] != job.get("id"):
+            self.post(Result(job["gen"], settle={"state": "done", "why": "no watch"}))
+            return
+        t_cpu = time.thread_time()
+        out = None
+        try:
+            with self.stage(job, "settle watch"):
+                out = self.settle_turn(job, W)
+        except Abandoned:
+            out = None
+        except Overdue:
+            out = {"state": "done", "why": "the window ended"}
+        except Exception as e:
+            if self.stale(job):
+                out = None
+            else:
+                out = {"state": "done", "why": f"ended ({type(e).__name__})"}
+        finally:
+            W["cpu_s"] += time.thread_time() - t_cpu
+        if out is None or self.stale(job):
+            self.settle_end(W, "cancelled by a request", "cancelled")
+            return
+        if out["state"] == "done":
+            self.settle_end(W, out["why"], "expired" if out.get("expired") else None)
+        elif out["state"] == "refresh" and out.get("last"):
+            self.settle_end(W, f"{W['refreshes']} refreshes", None)
+        self.post(Result(job["gen"], page=out.get("page"), url=out["page"].url if out.get("page") else None,
+                         size=out.get("size"), load=out.get("load"), settle=out))
+
+    def settle_end(self, W, why, counter):
+        """The watch W ends: logged with its counters and the session's."""
+        if self.settle_watching is W:
+            self.settle_watching = None
+        ws = self.watch_stats
+        if counter:
+            ws[counter] += 1
+        read_ms, cap_ms, cpu_ms = int(W["read_s"] * 1000), int(W["capture_s"] * 1000), int(W["cpu_s"] * 1000)
+        ws["readings"] += W["readings"]
+        ws["captures"] += W["captures"]
+        ws["read_ms"] += read_ms
+        ws["capture_ms"] += cap_ms
+        ws["cpu_ms"] += cpu_ms
+        self.log(f"settle watch (D-232): ended for interaction {W['seq']}: {why}; {W['refreshes']} refreshes, "
+                 f"{W['captures']} captures, {W['readings']} readings ({read_ms} ms), captures {cap_ms} ms, "
+                 f"server CPU {cpu_ms} ms, {int((time.monotonic() - W['t0']) * 1000)} ms in all (session: "
+                 f"{ws['watches']} watches, {ws['refreshes']} refreshes, {ws['unchanged']} unchanged, "
+                 f"{ws['cancelled']} cancelled, {ws['expired']} expired, {ws['readings']} readings, "
+                 f"{ws['captures']} captures, CPU {ws['cpu_ms']} ms)")
+
+    def settle_turn(self, job, W):
+        """Readings every SETTLE_SAMPLE_S (SETTLE_SLOW_SAMPLE_S once SETTLE_SLOW_AFTER_S have passed
+        since the result) of the frames still watched, each only its digest (frames.read_digest:
+        nothing in the page is changed). A frame is dirty when its digest is not the one of the
+        document the client has ("left" frames: unknown, so dirty), and holds still when read
+        unchanged for SETTLE_QUIET_S. A capture is taken when a dirty frame holds still and every
+        other dirty one holds still too or has changed for SETTLE_CONTINUOUS_S without holding
+        still. "arming" frames not dirty by SETTLE_ARMING_S are dropped; a frame that cannot be
+        read is dropped."""
+        from .interact import load_key
+        b = self.browser
+        if load_key(b.cdp) != W["load"]:
+            return {"state": "done", "why": "another page load"}
+        origin, end = job["origin"], job["origin"] + SETTLE_WINDOW_S
+        while True:
+            if self.stale(job):
+                raise Abandoned()
+            if not self.jobs.empty():
+                return {"state": "paused"}
+            now = time.monotonic()
+            age = now - origin
+            for f, v in list(W["frames"].items()):
+                if v["mode"] == "arming" and age > SETTLE_ARMING_S and (v["last"] is None or v["last"] == v["shown"]):
+                    del W["frames"][f]
+            if not W["frames"]:
+                return {"state": "done", "why": "nothing changed" if not W["refreshes"] else "no further change"}
+            if now + W["cost"] > end - SETTLE_MARGIN_S:
+                moving = [f for f, v in W["frames"].items() if v["last"] != v["shown"]]
+                if moving:
+                    wu = self.watch_unstable
+                    if wu["key"] != W["load"]:
+                        wu.update(key=W["load"], ids=set())
+                    wu["ids"].update(moving)
+                return {"state": "done", "expired": bool(moving),
+                        "why": f"{len(moving)} frames still changing at the end of the window" if moving
+                        else "the window ended"}
+            t_r = time.monotonic()
+            got = self.frame_digests([v["fd"] for v in W["frames"].values()])
+            t_e = time.monotonic()
+            W["readings"] += 1
+            W["read_s"] += t_e - t_r
+            for f, v in list(W["frames"].items()):
+                d = got.get(f)
+                if d is None:
+                    del W["frames"][f]
+                    W["gone"] += 1
+                    continue
+                if d != v["last"]:
+                    v["last"], v["since"] = d, t_e
+                if d != v["shown"]:
+                    if v["dirty_at"] is None:
+                        v["dirty_at"] = t_e
+                    v["mode"] = "left" if v["mode"] == "arming" else v["mode"]
+                else:
+                    v["dirty_at"] = None
+            dirty = [f for f, v in W["frames"].items() if v["last"] != v["shown"]]
+            quiet = [f for f in dirty if t_e - W["frames"][f]["since"] >= SETTLE_QUIET_S]
+            cont = [f for f in dirty if f not in quiet and t_e - W["frames"][f]["dirty_at"] >= SETTLE_CONTINUOUS_S]
+            if quiet and len(quiet) + len(cont) == len(dirty):
+                if W["captures"] >= SETTLE_CAPTURES_MAX:
+                    return {"state": "done", "why": f"{SETTLE_CAPTURES_MAX} captures"}
+                out = self.settle_capture(job, W, quiet)
+                if out is not None:
+                    return out
+                continue
+            step = SETTLE_SAMPLE_S if age < SETTLE_SLOW_AFTER_S else SETTLE_SLOW_SAMPLE_S
+            time.sleep(max(0.0, step - (time.monotonic() - t_r)))
+
+    def settle_capture(self, job, W, quiet):
+        """A light capture once frames hold still (capture_for, as the late recapture's: D-214's
+        checks apply). Returns the refresh to post, the watch's end, or None to go on reading:
+        the capture was incomplete, the frames that held still changed during it, or it shows
+        what the client has. The refresh is taken only if every TEXT_INPUT region of the document
+        the client has is unchanged in it (target, action, flags, value: an open text entry is
+        then kept, 10.14), and differs visibly."""
+        from .interact import same_page
+        W["captures"] += 1
+        t0 = time.monotonic()
+        page, size, key = self.capture_for(job, acquire=False)
+        dt = time.monotonic() - t0
+        W["capture_s"] += dt
+        W["cost"] = max(W["cost"], dt)
+        st = self.last_stats
+        if key != W["load"]:
+            return {"state": "done", "why": "another page load"}
+        if st.get("capture_stopped") or st.get("not_verified", {}).get("moved"):
+            self.log("settle watch (D-232): the capture was not complete; reading on")
+            return None
+        docs = {fd.frame_id: fd for fd in (self.last_fscan.docs if self.last_fscan is not None else ())}
+        stable, changed = st.get("frames_stable", set()), st.get("frames_changed", {})
+        shown = {}
+        for f in list(W["frames"]):
+            if f in stable and f in docs:
+                shown[f] = docs[f].digest
+            elif f in changed:
+                shown[f] = None
+            else:
+                del W["frames"][f]          # no longer drawn (hidden, scrolled away, removed)
+                W["gone"] += 1
+        if not any(f in stable for f in quiet):
+            self.log(f"settle watch (D-232): the {len(quiet)} frames that held still changed during the capture; "
+                     f"reading on")
+            return None
+        if text_regions(page) != text_regions(job["shown"]):
+            return {"state": "done", "why": "a text field differs from the document shown: no refresh"}
+
+        def commit():
+            for f, d in shown.items():
+                if f in W["frames"]:
+                    v = W["frames"][f]
+                    v["shown"], v["fd"] = d, docs.get(f, v["fd"])
+                    v["dirty_at"] = None if v["last"] == d else v["dirty_at"]
+                    if v["mode"] == "arming":
+                        v["mode"] = "left"      # watched to the window's end from now on
+        if same_page(page, job["shown"]):
+            commit()
+            W["unchanged"] += 1
+            self.watch_stats["unchanged"] += 1
+            self.log("settle watch (D-232): the frames hold still and the page shows what the client has; "
+                     "reading on")
+            return None
+        commit()
+        W["refreshes"] += 1
+        self.watch_stats["refreshes"] += 1
+        self.log(f"settle watch (D-232): refresh {W['refreshes']} of {SETTLE_REFRESHES_MAX} for interaction "
+                 f"{W['seq']}: {len(quiet)} frames held still, capture {int(dt * 1000)} ms, "
+                 f"{int((time.monotonic() - job['origin']) * 1000)} ms after the result")
+        return {"state": "refresh", "page": page, "size": size, "load": key,
+                "last": W["refreshes"] >= SETTLE_REFRESHES_MAX}
 
     def recapture(self, job):
         """The late recapture (PROTOCOL.md 10.13): a page of the same page load, posted only
@@ -944,3 +1227,12 @@ def own_rss_kib():
             if line.startswith("VmRSS:"):
                 return int(line.split()[1])
     return 0
+
+
+def text_regions(page):
+    """D-232: the TEXT_INPUT regions of a page as the client compares them for an open text entry
+    (ia_doc_end: target, action, flags, value)."""
+    from .convert import P, TEXT_INPUT
+    op = P().INTERACTIVE_REGION
+    return {(o["target_node"], o["action"], o["flags"], o["text"])
+            for o in (page.objects if page is not None else ()) if o["op"] == op and o["kind"] == TEXT_INPUT}

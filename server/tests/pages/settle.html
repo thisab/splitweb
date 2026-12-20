@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>automatic refresh</title></head>
+<body style="margin:0;font:16px 'Liberation Sans';height:560px">
+<!-- D-232 fixtures: #f holds buttons that change it after a trusted click (settle-inner.html);
+     #ad changes all the time and has nothing to click; #count shows the clicks the frame
+     received (S, T, L, V, C, X, P: one letter and its count each); #q is changed by the
+     page when button X asks for it. -->
+<iframe id="f" src="settle-inner.html" style="position:absolute;left:20px;top:20px;width:300px;height:200px;border:0"></iframe>
+<iframe id="ad" src="settle-ad.html" style="position:absolute;left:360px;top:20px;width:200px;height:100px;border:0"></iframe>
+<input id="count" type="text" value="" style="position:absolute;left:20px;top:250px;width:260px">
+<input id="q" type="text" value="before" style="position:absolute;left:20px;top:290px;width:260px">
+<p style="position:absolute;left:20px;top:330px;margin:0">Automatic refresh fixture</p>
+<script>
+const counts = {S: 0, T: 0, L: 0, V: 0, C: 0, X: 0, P: 0};
+function show() {
+  document.getElementById('count').value = Object.keys(counts).map(k => k + counts[k]).join(' ');
+}
+show();
+window.addEventListener('message', (e) => {
+  if (typeof e.data !== 'string') return;
+  if (e.data.startsWith('hit:') && e.data.slice(4) in counts) { counts[e.data.slice(4)]++; show(); }
+  else if (e.data === 'textchg') document.getElementById('q').value = 'changed by the page';
+});
+</script>
+</body></html>

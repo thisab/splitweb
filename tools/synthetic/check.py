@@ -5,7 +5,7 @@ Usage:
          [--max-message N] [--image-budget N] [--decode-reserve N] [--max-encoded N]
          [--max-decoded N] [--max-images N] [--document-budget N] [--viewport WxH]
          [--no-sticky] [--no-stretch] [--no-deflate] [--no-jpeg] [--no-masks] [--faces 1,2,...]
-         [--no-downloads] [--no-scroll] [--credit N] [--max-size N] ACTION...
+         [--no-downloads] [--no-scroll] [--credit N] [--max-size N] [--record FILE] ACTION...
 
 Actions: go:URL, back, resize:WxH, click:X,Y[,LAYER] (document coordinates, pixels;
 without LAYER, the layer of the last interactive region of the document shown that
@@ -120,6 +120,8 @@ def main():
     ap.add_argument("--credit", type=int, default=16384, help="initial download credit")
     ap.add_argument("--max-size", type=int, default=P.U64_MAX)
     ap.add_argument("--interaction", action="store_true", help="offer INTERACTION (13) and SCROLL_POSITION")
+    ap.add_argument("--record", metavar="FILE",
+                    help="write every byte the server sends, its preamble first, to FILE (for decoder replays)")
     ap.add_argument("actions", nargs="+")
     a = ap.parse_args()
     vw, vh = (int(x) for x in a.viewport.split("x"))
@@ -188,6 +190,9 @@ def main():
                      document_budget=a.document_budget, palette=256,
                      faces={f: (True, {}) for f in faces}, viewport=(vw, vh), offered=feats)
     dec = P.StreamDecoder(sess)
+    record = open(a.record, "wb") if a.record else None
+    if record:
+        record.write(pre)
     pending = deque(dec.feed(pre))
     count = {"bytes": len(pre), "frames": 0, "problems": 0}
     shown = []
@@ -291,6 +296,9 @@ def main():
                 if not b:
                     raise Closed("connection closed by the server")
                 count["bytes"] += len(b)
+                if record:
+                    record.write(b)
+                    record.flush()
                 pending.extend(dec.feed(b))
             f = pending.popleft()
             count["frames"] += 1

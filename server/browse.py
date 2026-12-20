@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from swcore.session import (Closed, Session, add_common_args, log, norm, same_document, serve,  # noqa: E402
-                            FEATURES, REFUSED)
+                            FEATURES, NO_CHANGE, REFRESHED, REFUSED)
 from swcore.ref04 import P  # noqa: E402
 from browsing.netguard import Policy  # noqa: E402
 
@@ -33,6 +33,7 @@ LOAD_TIMEOUT_MS = 30000
 RECAP_DELAY_S = 2.0         # late recapture (10.13): the check starts this long after END_DOCUMENT,
 RECAP_START_BY_S = 5.0      # at the latest this long after it,
 RECAP_BEGIN_BY_S = 10.0     # and its document is begun by then, or nothing is sent
+SETTLE_WINDOW_S = 15.0      # D-232: an automatic refresh is begun at most this long after the result (10.13.2)
 
 
 
@@ -62,6 +63,7 @@ class BrowseSession(Session):
         self.links = {}             # target_node -> URL, of the document shown
         self.shown_size = None      # (w, h) the document shown was laid out for
         self.recap = None           # the late recapture planned: origin, gen (None: not started), load
+        self.watch = None           # D-232: the settle watch after an interaction: id, origin, gen, refreshes
 
     # ----------------------------------------------------------- hooks
     def after_hello(self):
@@ -184,6 +186,9 @@ class BrowseSession(Session):
             if res.recapture:
                 self.end_recapture(res)
                 continue
+            if res.settle is not None:
+                self.end_settle(res)
+                continue
             if not self.job or res.gen != self.job["gen"]:
                 continue        # abandoned: never replaces a newer document
             job, self.job = self.job, None
@@ -215,6 +220,7 @@ class BrowseSession(Session):
             elif not same:
                 self.plan_recapture()
         self.recapture_tick()
+        self.settle_tick()
 
     def error_page(self, res, url):
         from browsing.convert import message_page
@@ -306,6 +312,7 @@ class BrowseSession(Session):
             self.history_push(a["fragment"])
             self.scroll_to_fragment()
         self.finish(a["outcome"], a.get("flags", 0))
+        self.plan_settle(a)
 
     # ----------------------------------------------------------- late recapture (10.13)
     def plan_recapture(self):
@@ -335,6 +342,12 @@ class BrowseSession(Session):
         if rc is not None and rc["gen"] is not None and rc["gen"] == self.gen:
             self.gen += 1               # the worker stops at its next check (soft: no renderer ended)
             log(self.sid, "late recapture: cancelled by a request")
+        w, self.watch = self.watch, None
+        if w is not None:
+            if w["gen"] is not None and w["gen"] == self.gen:
+                self.gen += 1           # the same: the watch stops at its next reading
+            log(self.sid, f"automatic refresh (D-232): cancelled by a request, "
+                          f"{int((time.monotonic() - w['origin']) * 1000)} ms after the result")
 
     def end_recapture(self, res):
         rc = self.recap
@@ -350,6 +363,64 @@ class BrowseSession(Session):
         self.history[self.shown] = (res.url, res.url)
         self.links = getattr(res.page, "links", {})
         self.present(res.page, rc["origin"], same_page=True, restore=True)
+
+    # ----------------------------------------------------------- automatic refresh (10.13.2, D-232)
+    def plan_settle(self, a):
+        """After an interaction's result: the worker's settle watch, if it planned one (frames that
+        were left without regions, or the click's frames). Its origin is now, the result sent."""
+        st = a.get("settle")
+        if not st or not self.interacting() or a.get("outcome") not in (REFRESHED, NO_CHANGE):
+            return
+        if self.job is not None or self.ia is not None or self.shown_load is None:
+            log(self.sid, "automatic refresh (D-232): not started, a request is in progress")
+            return
+        self.watch = {"id": st["id"], "origin": time.monotonic(), "gen": None, "refreshes": 0,
+                      "load": self.shown_load}
+
+    def settle_tick(self):
+        """Submits the watch's next turn when the worker is free (a soft job: anything the client
+        asks cancels it first, PROTOCOL.md 10.13 Cancellation)."""
+        w = self.watch
+        if w is None or w["gen"] is not None:
+            return
+        if time.monotonic() - w["origin"] > SETTLE_WINDOW_S:
+            log(self.sid, "automatic refresh (D-232): the window ended while the worker was busy")
+            self.watch = None
+        elif self.job is None and self.ia is None and self.recap is None:
+            self.gen += 1
+            w["gen"] = self.gen
+            self.worker.submit({"task": "settle", "gen": self.gen, "soft": True, "id": w["id"], "load": w["load"],
+                                "shown": self.last_page, "origin": w["origin"],
+                                "deadline": w["origin"] + SETTLE_WINDOW_S, "url": "(settle watch)"})
+
+    def end_settle(self, res):
+        w = self.watch
+        if w is None or res.gen != w["gen"]:
+            return                      # cancelled: never shown
+        st = res.settle
+        if st["state"] == "paused":
+            w["gen"] = None             # another request was handled first; the next turn when idle
+            return
+        if st["state"] != "refresh" or res.page is None:
+            self.watch = None
+            return
+        late = time.monotonic() - w["origin"]
+        if late > SETTLE_WINDOW_S or res.load != self.shown_load or res.size != (self.vw, self.vh):
+            log(self.sid, f"automatic refresh (D-232): not sent ({'too late' if late > SETTLE_WINDOW_S else 'the page or the viewport changed'})")
+            self.watch = None
+            return
+        res.page.load = res.load
+        self.history[self.shown] = (res.url, res.url)
+        self.shown_size = res.size
+        self.links = getattr(res.page, "links", {})
+        self.present(res.page, w["origin"], same_page=True, restore=True)
+        w["refreshes"] += 1
+        log(self.sid, f"automatic refresh (D-232): document {self.revision} sent {int(late * 1000)} ms after the "
+                      f"result (refresh {w['refreshes']})")
+        if st.get("last"):
+            self.watch = None
+        else:
+            w["gen"] = None
 
     def poll(self, timeout):
         """Waits for the client or for the worker's results."""

@@ -9291,3 +9291,151 @@ the recovery budget again, as for any frame that is not marked.
   its regions after a click; it holds still later; a relayout reads it unchanged and its regions
   are back; the next click that makes it change for 0.8 s is recovered. Without the change, that
   click is answered with "no recovery", as in the manual session.
+
+## D-232 · 2026-12-20 · Automatic refresh after an interaction (protocol 0.5, §10.13.2)
+
+**Context.** After a click inside a frame, the frame can keep changing for seconds. D-214 leaves
+out the regions of a frame that changed while its pixels were taken. D-228 and D-229 wait up to
+2.5 s inside the request. In a manual session a challenge frame changed for 6 to 12 s, so the
+client showed a frame without regions until the user resized the window to get a new capture.
+Before this decision §10.13 let the server send an unrequested refresh only once, after a page
+load.
+
+**Decision.**
+
+- **Protocol.** §10.13 becomes "Late recapture and automatic refresh". §10.13.2 is added to
+  protocol 0.5 as a server-processing rule; the wire format is unchanged.
+  - After an INTERACTION_RESULT with REFRESHED or NO_CHANGE, the server may send at most two
+    SAME_PAGE refresh documents for that interaction.
+  - Each one's BEGIN_DOCUMENT is sent within 15 s of the result.
+  - Each one requires the same page load, a visible change, and TEXT_INPUT regions identical
+    to the document shown.
+  - The second requires a further change after the first.
+  - Cancellation and "Begun" are as in §10.13.1. The server dispatches no input.
+  - None is sent while a §10.13.1 recapture is planned, and none after STALE, REFUSED,
+    SUPERSEDED, FAILED or NAVIGATED.
+- **Trigger (worker, `settle_plan`).** It applies only with INTERACTION and `--frames show`.
+  - Watched: frames that the interaction's last capture left without regions because they
+    changed (D-214), provided they had regions in the document shown or contain the click's
+    target.
+  - Also watched, for 3 s: the click's own frames that the capture read unchanged, so that a
+    change starting late is caught.
+  - At most 4 frames per watch and 3 watches per page load.
+  - A frame whose watch ended while it still changed is not watched again until a capture reads
+    it unchanged (as D-231).
+- **Watch (worker, `settle_watch`, soft job).** It runs only while the worker is idle. The
+  session submits each turn and the worker yields as soon as another job is queued.
+  - Readings: one digest per watched frame every 0.1 s, then every 0.25 s after 3 s.
+  - A frame holds still after 0.3 s of unchanged readings.
+  - A frame that has changed for 3 s without holding still no longer holds back the others.
+  - When the frames hold still, one light capture (at most 4 captures per watch). It is
+    discarded when the capture was incomplete, the frames moved during it, the page load
+    changed, or a TEXT_INPUT region (target, action, flags, value) differs from the document
+    shown.
+  - It is sent as a refresh only when it differs from the document shown. Otherwise the
+    reading continues.
+  - The watch ends after 2 refreshes, when no watched frame is left, or at the end of the
+    window.
+- **Session (`browse.py`).** The watch starts when the result has been sent; its origin is that
+  moment. Every request in `CANCELS_RECAPTURE` cancels it. A refresh is presented like a
+  §10.13.1 recapture: `present(same_page=True, restore=True)`, with the session's next
+  revision, after the result, and only if its generation is current and it is begun within 15 s.
+- **Log.** The log has `settle watch (D-232)` lines: planned, not planned, and ended (why,
+  refreshes, captures, readings, server CPU, session counters). It also has `automatic refresh
+  (D-232)` lines: sent (revision, time after the result), cancelled, and not sent. No text or
+  URLs are logged.
+
+**Rationale.**
+
+- **Why an amendment of 0.5.** The rule says *when* a server may send a document whose meaning
+  §9.1 and §10.12 already define. It changes the meaning of no message, field or value, so §6.2
+  does not require a minor version. The client obligations are those every 0.5 client already
+  has for the §10.13.1 refresh.
+- **The released 0.5-A client handles it unchanged:**
+  - its decoder accepts a SAME_PAGE document that answers no request, as long as its revision
+    increases;
+  - a result must name the latest completed document, and the server sends the refresh only
+    after the result;
+  - RESTORE keeps local scrolling;
+  - an open text entry whose field is unchanged is kept with the new revision;
+  - a click that crosses a begun refresh is answered STALE, and the user retries.
+- **Two refreshes.** An animation can pause longer than the quiet window in the middle: one
+  refresh would leave the intermediate picture on the client. Two cover the common fade-out,
+  load, fade-in sequence, and the bound stays small.
+- **Text fields.** Text fields that differ from the document shown block the refresh. A refresh
+  that changed one would close and reopen an entry the user may be typing in, or overwrite what
+  the client shows as the field's value.
+- **Nothing site-specific.** The trigger is the frame's own change after the user's click.
+  Unrelated animated frames are not watched: frames that had no regions and are not on the
+  click's chain are left alone.
+
+**Alternatives.**
+
+- A negotiated feature or protocol 0.6: the released client would not offer it, and with exact
+  version matching it would refuse a 0.6 server. The user would gain nothing without a client
+  rebuild.
+- Waiting longer inside the request (a longer D-229 budget): the result, and with it the whole
+  session, would be held for seconds; the client cannot be told the click was received.
+- One refresh with a longer quiet window (1 s): slower for every interaction and still wrong
+  for a pause longer than the window.
+- General live updates (any change, any time): needs client opt-in and rate limits; left to a
+  later protocol version.
+
+**Costs.**
+
+- At most 15 s of readings per interaction while the worker is idle.
+- At most 4 captures and 2 documents per interaction.
+- A click that crosses a refresh being sent is answered STALE (§10.13 Begun) and has to be
+  repeated.
+- 0.5-A clears its "loading" indicator at the end of any document, so a refresh that ends while
+  a click is outstanding clears it early. This is cosmetic.
+- A frame that changes without end costs one 15 s watch per page load, until a capture reads it
+  unchanged.
+
+**Evidence.**
+
+- `server/tests/test_settle.py`, on both backends:
+  - `SettleLogic` (19 tests, fake clock) covers:
+    - a delayed change, two changes, and no third refresh;
+    - a late start, a change after the arming time, and a continuous change;
+    - a continuous frame that does not hold back another frame, and an unrelated frame;
+    - a changed text field, and the document shown being the client's;
+    - preemption, resumption and cancellation;
+    - a frame that is gone, and a change during the capture;
+    - no room left in the window, and the capture and plan bounds.
+  - `SettleFrames` (8 tests) uses `settle.html`, whose buttons inside a frame change it after a
+    trusted click with fixed timelines. The figures below are from the headed run:
+    - a change that outlasts the in-request recovery (4 s): one refresh, 1.6 s after the
+      result;
+    - a change that starts 1.5 s after the click, after the result: one refresh, 4.1 s after
+      the result;
+    - two changes: refreshes 0.9 s and 4.7 s after the result;
+    - a change after the arming time: none;
+    - a text field changed by the page: none ("a text field differs");
+    - no change: none;
+    - a frame that never stops changing: no capture. The watch expired after 14.5 s with 76
+      readings (201 ms) and 52 ms of server CPU.
+    - Each refresh capture took 118 to 137 ms.
+  - `SettleSession` (2 tests) runs through `browse.py` and the reference checker, with 0
+    problems:
+    - the refresh is the document after the result's, with SAME_PAGE and SCROLL_TO RESTORE,
+      sent 1.5 to 1.6 s after the result; 5.0 KB against 5.8 KB for the result's document;
+    - a RESIZE right after the result cancels the watch, and the relayout is the only document.
+- Regression set (181 tests): `test_settle` plus the frame, interaction, stale, navigation,
+  deadline, scroll, dispatch and conversion modules. OK on the shell backend (591 s) and on the
+  headed backend (612 s).
+  - The first run found that the worker's new watch attribute hid its watchdog method: the
+    watchdog thread never ran, and `test_deadline` hung. The attribute was renamed before
+    anything was committed.
+- Released 0.5-A decoder, on the host:
+  - `libsplitweb` `make test` passed.
+  - The byte streams the server sent in `SettleSession`, recorded with `check.py --record` on
+    both backends, were fed through `sw_describe_session` in three ways: whole, byte by byte,
+    and in random pieces. All three gave identical output, with 0 problems: a REFRESHED result
+    for revision 2, then the SAME_PAGE refresh, revision 3.
+  - The same stream with the result moved after the refresh is rejected: "revision 2 is not the
+    latest completed document (3)".
+  - That confirms the ordering rule the server follows.
+- The behaviour of 0.5-A's interface with an open text entry, local scrolling and a click that
+  crosses a refresh comes from source review of the released revision (`ia.c`, `doc.c`,
+  `interact.c`). The physical run on the P233 is recorded separately.

@@ -2223,10 +2223,17 @@ at the point is STALE (D-200).
 The length of a text, `seq`, `target_node` and the outcome may be recorded. The URLs sent in
 the protocol itself (`BEGIN_DOCUMENT.url`, `SCROLL_TO.url`) are not logs: the client shows them.
 
-### 10.13 Late recapture (feature 13)
+### 10.13 Late recapture and automatic refresh (feature 13)
+
+The server MAY send a refresh (§10.12 step 6: SAME_PAGE, RESTORE) that no request asked for,
+in the two cases below and in no other. Both are server behaviour within protocol 0.5: no
+message, field or value changes, and a client handles such a refresh as every refresh of the
+same page load (§9.1, §10.9 RESTORE, §10.14).
+
+#### 10.13.1 After a page load
 
 After a document of a new page load, the server MAY check the page **once** and send one
-refresh (§10.12 step 6: SAME_PAGE, RESTORE).
+refresh.
 
 - **Origin:** the moment the server has sent that document's `END_DOCUMENT`.
 - **Timing.** The check (its capture of the page) begins at most 5 s after the origin. If the
@@ -2246,6 +2253,31 @@ refresh (§10.12 step 6: SAME_PAGE, RESTORE).
 - **No result message.** It is not an interaction: no `INTERACTION_RESULT` is sent for it.
 - **At most one** per page load, and none once any of the requests listed above has been
   received during that page load.
+
+#### 10.13.2 After an interaction
+
+After the `INTERACTION_RESULT` of an interaction answered REFRESHED or NO_CHANGE, the page can
+still change visibly, for example a picture that fades out and another that fades in. The
+server MAY watch the page and send **at most two** refreshes. Which changes it watches for is
+its own choice; this section bounds what it sends.
+
+- **Origin:** the moment the server has sent that `INTERACTION_RESULT`.
+- **Timing.** Each refresh's `BEGIN_DOCUMENT` is sent at most **15 s** after the origin;
+  afterwards nothing more is sent for that interaction.
+- **Condition.** A refresh is sent only if:
+  - the page load is the one of the latest document;
+  - the page changed visibly since the latest document;
+  - every TEXT_INPUT region of the latest document is present in the refresh with the same
+    `target_node`, action, flags and `text`, and the refresh has no other TEXT_INPUT region. An
+    open text entry (§10.14) is then kept, with its own copy.
+- **The second refresh** follows a further change after the first.
+- **Cancellation, Begun, No result message:** as §10.13.1. Any request listed there that is
+  received before a refresh's `BEGIN_DOCUMENT` has been sent ends the watch: nothing more is
+  sent for that interaction.
+- **No input.** The server never repeats or adds input for it: no click, key, text or form
+  submission. Only the page as it is is captured.
+- **No two at once.** None while a §10.13.1 recapture is planned, and none for an interaction
+  answered STALE, REFUSED, SUPERSEDED, FAILED or NAVIGATED.
 
 ### 10.14 Client behaviour for interaction (normative where marked)
 
