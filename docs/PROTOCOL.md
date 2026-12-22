@@ -11,13 +11,16 @@ carried by a channel defined in §6.1: in this version, plaintext TCP on a trust
 
 Every protocol change starts in this document and in `protocol/vectors/`, and only then
 goes into code. Design rationale is in `docs/DECISIONS.md` (D-026 onward; D-114 for the
-0.x series; D-124 to D-129 for 0.4; D-191 to D-194 for 0.5, amended by D-200).
+0.x series; D-124 to D-129 for 0.4; D-191 to D-194 for 0.5, amended by D-200, D-214 and D-232).
 
 **Status: experimental, version 0.5** (D-114 to D-116, D-124 to D-129; 0.4 frozen 2026-12-09; 0.5, page
 interaction, D-191 to D-194, frozen 2026-12-16; amended before any release by D-200, a pre-release
 correction of the server's processing that keeps the wire format and the version, with no backward
-compatibility required). Splitweb has no installed base: every
-client and server is built from this repository. While the major version is 0:
+compatibility required). The client of release 0.5-A (2026-12-18) implements this version. Two later
+additions keep the wire format, the version and that client's compatibility: regions inside frames
+(§9.5.1 and the frame checks of §10.12 step 4, D-214) and the automatic refresh after an interaction
+(§10.13.2, D-232). Both are server rules: a client that implements §9.5 and §10.13.1 needs
+nothing more. While the major version is 0:
 - this document describes one version, the current one;
 - any change may break compatibility, and every change to the wire format or to the
   meaning of a message, field or value increments the minor version;

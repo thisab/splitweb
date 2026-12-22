@@ -1267,7 +1267,7 @@ Windows 3.11 client for 386/486-class hardware and independent DOS clients for e
 possibly over a serial transport, reusing libsplitweb and the protocol. The Win32 client is not
 constrained indefinitely around hardware those environments would serve better.
 
-### H: frames and verification pages (post-release; high priority; phase 1 D-212 and phase 2 D-214 implemented on branch `frames`, under operator testing)
+### H: frames and verification pages (post-release; high priority; implemented on branch `frames`, D-212 to D-233; D-232 and D-233 functionally accepted 2026-12-22; not yet in `main`)
 
 Reported by the operator on 2026-12-18 while browsing with release 0.5-A (backend C, Pentium MMX 233):
 - **Google.** Submitting a search works, but Google answers with its human-verification page (`/sorry/`), and the
@@ -1304,12 +1304,33 @@ Status:
   CHECKBOX regions, in frames and in the main document; frame-scan clipping corrected; a per-frame diagnostic in
   the log. The checkbox on the operator's verification page had no region; the cause is to be confirmed from
   the diagnostic at the next visit.
+- D-225: a `<label>` of a checkbox, radio button or button has a region of its control's kind, in frames and in
+  the main document.
+- D-228 to D-231: bounded capture recovery for frames that change while their pixels are taken; recovery waits
+  for the frames to hold still; frames are exempt from the half-page bitmap rule; a capture that reads a frame
+  unchanged makes it recoverable again.
+- D-232 and D-233: automatic refresh after an interaction (protocol 0.5, §10.13.2, a server-processing rule
+  with no wire change): at most two refresh documents within 15 s while the clicked frames settle, and a
+  per-page-load limit that counts only watches that ended with frames still changing. The 0.5-A client needs
+  no change. Validated on the Pentium MMX 233 and accepted by the operator.
 - Deferred: text entry inside frames, `<object>`/`<embed>`, a protocol 0.6 notice naming the frame's host,
   further ARIA widget roles, and the main document's loss of positioned links inside inline `overflow: hidden`
   boxes.
 - The operator reported on the Pentium MMX 233 that phase 1 shows a verification page's checkbox. Whether such
   a widget accepts the user's own click is for the operator's manual testing. The server neither solves nor
   automates it.
+
+Other work on branch `frames`, not specific to frames:
+- D-216: the Chromium launch policy (exact versions, a checked switch inventory, the executable verified).
+- D-217 to D-220: the HTTP retry limited to the original address request; startup measured on the Chromium
+  worker; dispatch immediately after the final target check; viewport coverage verified on both sides of tile
+  capture.
+- D-221 to D-224: CSS background images of bare boxes as bitmaps (phase 1 of `docs/d/BG-IMAGES.md`), with
+  diagnostics, regression fixtures and a legibility fill for gradients under text. This lifts the phase 1 limit
+  on missing background images for those boxes; the exclusions are listed in D-223.
+- D-226, D-227: the sandbox's own reason when its init exits; a diagnostic for drawn pictures without a region.
+- D-234: the third-party record corrected; the headed backend's browser is an open licensing item (B2), not an
+  exception. The choice of a production browser is open.
 
 ### I: server-side ad blocking (post-release; high priority; follow-up to section H; not begun)
 
