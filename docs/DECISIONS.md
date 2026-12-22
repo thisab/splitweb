@@ -9480,3 +9480,11 @@ runs more than one at a time, and only while the worker is idle.
   fourth, and that a new page load starts again.
 - Regression set (182 tests, as for D-232 plus the new test): OK on the shell backend (591 s) and
   on the headed backend (610 s).
+- Manual session on the headed backend, released 0.5-A client on the physical P233, the same kind
+  of image challenge:
+  - 15 interactions: 13 REFRESHED and 2 NAVIGATED; no STALE, no internal errors, no watchdog.
+  - 12 watches were planned and none was refused.
+  - 10 tiles were left without regions after the in-request recovery. Each one was sent again
+    by an automatic refresh 5.96 to 6.01 s after its result, with no resize.
+  - Each watch cost 21 to 143 ms of server CPU.
+  - The operator confirmed that the images updated by themselves.
