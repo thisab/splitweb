@@ -71,7 +71,7 @@ class SessionResizeTest(unittest.TestCase):
         s.links, s.reloading = {}, False
         s.presented, s.submitted = [], []
         s.present = lambda page, t0, **kw: s.presented.append(page)
-        s.ia = s.recap = s.shown_load = None
+        s.ia = s.recap = s.shown_load = s.watch = None     # watch: D-232
         s.features, s.a = [], SimpleNamespace()
         return s
 
