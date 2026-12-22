@@ -1483,6 +1483,14 @@ milestone 2 phase 3 remain) is complete.
     user-chosen home; never `scene.invalid/page`.
   - P9 (B): cosmetic: log the `masks:` line after palette activation (client). Done in
     64c3674 together with P5 (D-123).
+- **Maintenance: temporary directories left by the server test suite** (recorded 2026-12-22). Each
+  full run of `server/tests` leaves about 31 empty `tmp*` directories in the system temporary
+  directory. `tests/test_soak.py` passes `tempfile.mkdtemp()` as the `--out` directory of the
+  argument sets it only validates (`args()`, and one direct call in
+  `test_negative_controls_rejected`), and nothing removes them. They are empty and harmless, but they
+  accumulate. Correction: create them under a per-test temporary directory that is removed at the
+  end of the test, then check that a full run leaves nothing in the temporary directory. Removing
+  the directories already left is a separate step, for the machine's operator.
 
 ## Milestone 5: measurements
 
