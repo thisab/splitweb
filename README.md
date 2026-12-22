@@ -235,6 +235,9 @@ beyond TCP checksums. It is meant for a trusted network isolated by its operator
 - Plaintext is enabled only when configured explicitly at both ends (`--plaintext` on the
   server, `transport=plaintext` in the client), and the server binds `127.0.0.1` by default.
 - Chromium always runs with its sandbox; there is no option to disable it.
+- The browser builds Playwright installs do not update themselves, and Chromium's own guidance
+  is not to use them for untrusted sites. Upgrade Playwright promptly; see
+  [`docs/RUNNING.md`](docs/RUNNING.md) section 5.2.
 - A network guard is designed to refuse private, loopback and other non-public
   destinations. It reduces the risk of the browser being used to reach the server's own
   network, but it is not a guarantee; see its documented limits.

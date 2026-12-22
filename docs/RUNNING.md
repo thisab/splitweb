@@ -346,6 +346,33 @@ features they implement. Both disable WebGL, including SwiftShader WebGL. Sites 
 3D graphics may show a fallback or a blank area. Canvas 2D and software compositing remain
 available. WebGPU is a separate API. The local test reports whether it can obtain an adapter.
 
+**Browser builds and security updates.** Playwright downloads Google's builds: the headless
+shell (`chrome-headless-shell`) for the default backend and Chrome for Testing for the headed
+backend (5.9). Neither updates itself. Chromium's security FAQ says of them
+(https://chromium.googlesource.com/chromium/src/+/HEAD/docs/security/faq.md, "What is the threat
+model for Chrome for Testing?", read on 2026-12-22):
+
+> Chrome for Testing is a distribution of current and older versions of Chrome. It does not
+> auto-update. Therefore, it may lack recent fixes for security bugs. Security bugs can more easily
+> be exploited once their fixes are published in the main Chromium source code repository and so
+> it is unsafe to use Chrome for Testing to access any untrusted website. You should use Chrome for
+> Testing only for browser automation and testing purposes, consuming only trustworthy content.
+> `chrome-headless-shell` also lacks auto-updates and so, for the same reason, should only be used
+> to consume trusted content.
+
+A browsing server loads whatever site its user asks for, so every site it visits counts as
+untrusted in this sense, on both backends. The same FAQ recommends tracking the latest stable
+release ("the safest version of Chrome/Chromium is always the latest stable version"). The pinned
+build, 159.0.8154.6, is fixed for each Playwright version; it receives security fixes only when
+the operator upgrades Playwright and its pinned build, as below. Between upgrades it falls behind
+Chrome's stable releases. The server's other protections (the sandbox, the network guard, the
+launch policy, the memory limits, one session at a time, a fresh profile per session) reduce
+the harm a compromised renderer can do; they do not replace security fixes. Until a maintained
+browser distribution is chosen and supported, use the browsing server only on the isolated,
+trusted network described at the start of this section, for a single operator, and upgrade
+Playwright promptly. The Chrome for Testing archive also contains Google's non-free Widevine
+module; licensing of both builds: `THIRD_PARTY.md`, "Browser builds".
+
 **After a Playwright or Chromium upgrade.** Review the bundled driver's default switches,
 including the full ordered `--disable-features` argument, before updating the policy and
 dependency pins together. The browser distribution requires operator-managed security updates.
@@ -570,7 +597,9 @@ virtual X server per session, instead of the headless shell (D-204, D-206). The 
 `--browser shell`, is unchanged and needs none of this section. The headed backend exists for
 sites that refuse the headless shell's identity (one news site in D-204); it changes no
 identification on its own (`navigator.webdriver` stays true) and is not a general
-compatibility fix.
+compatibility fix. Its browser is Google's Chrome for Testing, with the same security caveat as
+the headless shell (5.2, "Browser builds and security updates") and a non-free component
+(`THIRD_PARTY.md`, "Browser builds").
 
 **Packages** (as root, once): `xvfb` (the virtual X server) and `bubblewrap` (`bwrap`, the
 sandbox it runs in). **Browser** (as the server's user, or as root with

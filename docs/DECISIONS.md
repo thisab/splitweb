@@ -9523,3 +9523,55 @@ runs more than one at a time, and only while the worker is idle.
     by an automatic refresh 5.96 to 6.01 s after its result, with no resize.
   - Each watch cost 21 to 143 ms of server CPU.
   - The operator confirmed that the images updated by themselves.
+
+## D-234 · 2026-12-22 · Third-party record corrected; the headed backend's browser is an open nonconformity, not an exception
+
+**Context.** A licensing review of the server (2026-12-19, repeated on 2026-12-22) found
+`THIRD_PARTY.md` inaccurate for the browsers. It listed both Playwright downloads as "Chromium …
+BSD-3-Clause". They are Google's builds: chrome-headless-shell and Chrome for Testing, whose `ABOUT`
+files name Google Chrome and Google's terms. Chrome for Testing also contains the Widevine module,
+whose license is explicitly non-free. The record also lacked bubblewrap, Playwright Core, Node.js,
+Playwright's FFmpeg build, and the native libraries bundled in the Pillow and NumPy wheels. It
+still described the client runtime as never released, although release 0.5-A was published.
+`docs/RUNNING.md` did not repeat Chromium's own security guidance on these builds.
+
+**Decision.**
+
+- `THIRD_PARTY.md` identifies each server dependency as installed, including the components
+  bundled inside other packages. A new section separates what Splitweb redistributes (the
+  repository and the 0.5-A client package) from external runtime dependencies, which the operator
+  installs. A new "Browser builds" section records two open items and the AVC patent notice:
+  - B1: the license of chrome-headless-shell is unresolved;
+  - B2: Chrome for Testing and its Widevine module do not meet the policy.
+- B2 is an open nonconformity, not an exception to the free-software policy. It stays confined to
+  the optional, experimental headed backend, and it is to be resolved by the choice of a
+  production browser. No package, image or service may include that archive.
+- The AVC notice is quoted from Google's terms and read conservatively. Uses with remuneration are
+  outside it. Personal use is within it. Non-remunerated organisational use and the
+  licensed-provider condition are not treated as settled.
+- The review's result is recorded as "no confirmed violations identified within the audited
+  scope", with the open items listed.
+- `docs/RUNNING.md` 5.2 quotes the Chrome Security FAQ on Chrome for Testing and
+  chrome-headless-shell and states what it means for a browsing server. 5.9 and `README.md` point
+  to it.
+
+**Rationale.** What the project redistributes and what it depends on carry different
+obligations, and the record has to say which is which. Recording B2 as an open item keeps the
+policy intact while the headed backend remains useful for testing. A permanent exception would
+decide the production-browser question before it has been investigated.
+
+**Alternatives.**
+
+- An exception for browser executables the operator installs: rejected at this stage.
+- Removing the headed backend until a compliant browser is chosen: it would lose the compatibility
+  measurements D-204 relies on, and it would gain nothing while nothing is redistributed.
+
+**Costs.** None in code. The headed backend keeps a documented nonconformity until the browser
+decision.
+
+**Evidence.** Local checks on the development host on 2026-12-22, all on local pages:
+- both builds answer "probably" to `canPlayType` for H.264 and AAC;
+- `requestMediaKeySystemAccess("com.widevine.alpha")` succeeds in Chrome for Testing and fails in
+  the headless shell;
+- the wheels' license files and SBOMs;
+- the SPDX license list of 2026-11-25 for the OSI flags.

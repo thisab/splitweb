@@ -25,7 +25,26 @@ See `docs/DECISIONS.md` (D-018, D-025, D-037).
 Each entry gives the version, the license (SPDX id, from the package metadata) and how the
 project uses it. Update this file in the same commit that adds, removes or upgrades a
 component. "OSI" is the `isOsiApproved` flag of the SPDX license list
-(https://github.com/spdx/license-list-data), checked on 2026-12-05.
+(https://github.com/spdx/license-list-data), checked on 2026-12-05; the rows added on 2026-12-22
+were checked against the list of 2026-11-25.
+
+## What Splitweb redistributes, and what it does not
+
+The project's own obligations (notices, license texts, source locations) apply to what it
+redistributes. Everything else is installed by the operator, from its own source and under its own
+terms; for those components the project's obligation is to record them accurately here.
+
+| | Components | Where recorded |
+|---|---|---|
+| **Redistributed by Splitweb** | the source repository: Splitweb's MIT code and the incorporated third-party code, each under its own license | "Incorporated code" |
+| | the client package of release 0.5-A (`splitweb-0.5-A-win9x.zip`): the Win32 client executable, which contains Splitweb's MIT code, the incorporated code its build links and the Open Watcom C runtime, with `LICENSE.TXT`, `OWPL.TXT`, `NOTICE.TXT`, `JPEG-IJG.TXT` and `JPEG-LIC.TXT` | "Incorporated code", "Redistributed runtimes", `docs/RELEASING.md` |
+| **Not redistributed: external runtime dependencies** | the servers' Python packages, installed from the Python Package Index by the operator, with the programs and libraries bundled inside their wheels | "External dependencies (server)" |
+| | the browser builds and Playwright's FFmpeg build, downloaded by `playwright install` from Playwright's download server | "External dependencies (server)", "Browser builds" |
+| | the operating system's packages (Xvfb, bubblewrap, the Liberation fonts, the system zlib) | "External dependencies (server)" |
+| **Not redistributed: development tools** | compilers, assemblers and test tools | "Development and test tools" |
+
+The servers are distributed as source only. "Server distribution" at the end of this file says what
+would change if a server package, wheel set or container image were ever published.
 
 ## Incorporated code
 
@@ -43,18 +62,91 @@ below, separate from Splitweb's MIT code; each `third_party/` directory keeps it
 
 ## External dependencies (server)
 
+None of these is redistributed by Splitweb (see "What Splitweb redistributes"). Programs and libraries
+that arrive inside another package are listed in their own rows, marked "inside".
+
 | Component | Version | License | OSI | Accepted under | Use |
 |---|---|---|---|---|---|
 | Playwright for Python | 1.65.3 | Apache-2.0 | yes | OSI | browsing server (`server/browse.py`): drives Chromium over CDP; also used by the spikes |
+| Playwright Core, the driver package (inside the Playwright wheel, `driver/package`) | 1.65.2 | Apache-2.0. Its `NOTICE`: Microsoft, with code derived from the Puppeteer project (Apache-2.0). The npm packages inlined into its bundles are listed, with their license texts, in `lib/*.js.LICENSE` (MIT, ISC, BSD-3-Clause, BlueOak-1.0.0); its WebP codec in `lib/webp_codec.LICENSE` (libwebp, BSD-3-Clause; Emscripten output, MIT or NCSA) | yes | OSI | the driver process that Playwright for Python starts; it speaks the Chrome DevTools Protocol to the browser |
+| Node.js (inside the Playwright wheel, `driver/node`) | 26.14.0 | MIT. Its `LICENSE` also carries the licenses of the 43 components built into the binary, among them V8, ICU (Unicode-3.0), OpenSSL (Apache-2.0), libuv, llhttp, nghttp2, zlib and npm (Artistic-2.0); all are OSI-approved or permissive, and one (SipHash) is dedicated to the public domain | yes | OSI | runs the Playwright driver |
 | greenlet (Playwright dependency) | 3.5.6 | MIT AND PSF-2.0 | MIT yes, PSF-2.0 no | OSI + permissive | installed by Playwright |
-| Chromium (Chrome Headless Shell, downloaded by Playwright) | 159.0.8154.6 | BSD-3-Clause, plus the licenses of its bundled components | yes | OSI | renders pages. Downloaded to `~/.cache/ms-playwright`; not part of this repository |
-| Chromium (full build, downloaded by Playwright) | 159.0.8154.6 | BSD-3-Clause, plus the licenses of its bundled components | yes | OSI | optional headed browsing backend on a private Xvfb display (D-206, D-216). Downloaded to `~/.cache/ms-playwright`; not part of this repository |
+| chrome-headless-shell, Google's build (downloaded by `playwright install chromium-headless-shell`) | 159.0.8154.6 (Playwright browser build 1255) | not settled. The executable's `ABOUT` file reads "Google Chrome", "Copyright 2026 Google LLC. All rights reserved." and refers to Google's Terms of Service; the same archive carries Chromium's license file `LICENSE.headless_shell` (BSD-3-Clause for Chromium's own code, and the licenses of its bundled components). Google publishes no statement of which terms govern this binary | not determined | open item B1 ("Browser builds") | the default backend (`--browser shell`): renders pages. Downloaded to `~/.cache/ms-playwright`; not part of this repository. Contains no Widevine module. Decodes H.264 video and AAC audio ("AVC patent notice") |
+| Chrome for Testing, Google's build (downloaded by `playwright install chromium`; Playwright's `chromium` channel) | 159.0.8154.6 (Playwright browser build 1255) | proprietary executable: Google's terms (the `ABOUT` file as above; Google's Chrome Additional Terms "apply to the executable code version of Chrome"). Its source code is Chromium's, under BSD-3-Clause and the licenses listed at `chrome://credits` | no | **not accepted under this file's policy: open nonconformity B2** ("Browser builds") | the optional headed backend (`--browser headed`) on a private Xvfb display (D-206, D-216). Downloaded to `~/.cache/ms-playwright`; not part of this repository. Contains the Widevine module (next row). Decodes H.264 video and AAC audio |
+| Widevine Content Decryption Module (inside the Chrome for Testing archive, `WidevineCdm/`) | 4.10.3112.0 | proprietary. Its `LICENSE`: "You may not use, modify, sell, or otherwise distribute the Software without a separate license agreement with Google. The Software is not open source software." | no | **not accepted: part of open nonconformity B2** | not used by Splitweb. The browser offers it to pages for encrypted media (checked on the development host on 2026-12-22: available in this build, absent from the headless shell). The server neither needs nor seeks protected-media playback and never circumvents it |
+| Playwright's FFmpeg build (downloaded by `playwright install` with the browsers) | Playwright build 1013 | LGPL-2.1 (`COPYING.LGPLv2.1` next to it) | yes | OSI | not used: Playwright uses it only to record video, which the server never does |
 | Xvfb (system package `xvfb`, X.Org server) | 21.1.22 | MIT (X11 license family) | yes | OSI | private virtual display for the optional headed Chromium backend (D-206) |
+| bubblewrap (system package `bubblewrap`) | 0.11.1 | LGPL-2.0-or-later | yes | OSI | the sandbox the headed backend runs its Xvfb in (D-206); executed as a separate program, not linked |
 | Pillow | 13.0.0 | MIT-CMU | no (an HPND variant; HPND is OSI-approved) | permissive | browsing server: decodes the page screenshot and crops images; both servers: encode baseline JPEG images (protocol 0.4, C2g; D-137 U9, U12) through the bundled libjpeg-turbo (row below); tests and spike analyzer; `libsplitweb/tests/bench/gen_bench.py` (input generator of the controlled decoder benchmark) |
 | libjpeg-turbo (bundled in the Pillow wheel) | 3.2.0 | IJG (the wheel's licence file carries the IJG terms under "LIBJPEG"); libjpeg-turbo's own terms add BSD-3-Clause and Zlib for parts of it | IJG no (FSF-free); BSD-3-Clause and Zlib yes | OSI + permissive | the JPEG encoder Pillow calls for the servers' JPEG image forms. The IJG terms ask for this acknowledgement: the servers use software from the Independent JPEG Group, through libjpeg-turbo |
+| Other native libraries inside the Pillow wheel (`pillow.libs/`; versions from the wheel's SBOM and file names) | FreeType 2.14.3, HarfBuzz 14.5.0, raqm 0.11.0, Little CMS 2.19.1, libtiff 4.7.2, libwebp 1.6.0 (with libsharpyuv, demux and mux), libavif 1.4.2, OpenJPEG 2.5.4, libpng 1.6.58, liblzma 5.8.4, Zstandard 1.5.7, Brotli 1.2.0, libxcb 1.17.0, libXau 1.0.9 | FreeType: FTL (FreeType is offered under FTL or GPL-2.0; the SBOM records FTL); HarfBuzz, raqm, Little CMS, Brotli: MIT; libtiff: libtiff; libwebp: BSD-3-Clause; libavif, OpenJPEG: BSD-2-Clause; libpng: libpng-2.0; liblzma: 0BSD; Zstandard: BSD-3-Clause; libxcb: X11; libXau: MIT-open-group. The wheel's `licenses/LICENSE` carries these texts and those of components compiled into them (AOM, dav1d, libyuv, bzip2) | FTL, libtiff, libpng-2.0, X11, MIT-open-group: no; the others yes | OSI + permissive (FTL and X11 are FSF-free; libtiff, libpng-2.0 and MIT-open-group are permission notices of the same kind as Pillow's own MIT-CMU) | loaded with Pillow; the servers use Pillow for PNG and JPEG images only. Pillow also finds the system's FriBiDi (LGPL-2.1-or-later) at run time if installed; it is not in the wheel. The SBOM also names libimagequant (GPL-3.0-or-later), which this wheel does not contain (`PIL.features` reports it unavailable) |
 | Python `zlib` module (standard library), linking zlib | zlib 1.3.1 on the development host (`zlib.ZLIB_RUNTIME_VERSION`) | Python-2.0 (the module, as part of the standard library row below), Zlib (the library) | yes | OSI | both servers: DEFLATE image forms (protocol 0.4, C2g; D-137 U12); the system's zlib, not bundled |
-| NumPy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | yes except CC0-1.0 | OSI + permissive | browsing server: converts image crops to the client's pixel format; spike analyzer; libsplitweb JPEG study tools (`tests/jpeg_study.py`, `tests/jpeg_corpus/`); `libsplitweb/tests/bench/gen_bench.py` (input generator of the controlled decoder benchmark) |
+| NumPy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 (the package metadata). The wheel also bundles, in `numpy.libs/`, OpenBLAS (BSD-3-Clause) with LAPACK (BSD-3-Clause-Open-MPI) and the GCC runtime library libgfortran (GPL-3.0-or-later WITH GCC-exception-3.1, which permits this use); its `LICENSE.txt` records them | yes except CC0-1.0 | OSI + permissive | browsing server: converts image crops to the client's pixel format; spike analyzer; libsplitweb JPEG study tools (`tests/jpeg_study.py`, `tests/jpeg_corpus/`); `libsplitweb/tests/bench/gen_bench.py` (input generator of the controlled decoder benchmark) |
 | Liberation fonts (system package `fonts-liberation`) | 2.1.5 | OFL-1.1 | yes | OSI | browsing server: Chromium draws pages with them and the server reads their advance widths (D-091). Read from the system font directories through fontconfig; not bundled. If the server ever bundles them, the OFL text goes next to them |
+
+## Browser builds
+
+The browsers Playwright 1.65.3 downloads are Google's builds, not builds of the open-source
+Chromium project: chrome-headless-shell for the default backend and Chrome for Testing for the
+headed backend. Chromium's BSD-3-Clause license governs Chromium's source code; it does not by itself
+describe these executables. The project never redistributes them (D-216 pins the version and checks
+the executable; it does not bundle it). Security: Chromium's own guidance on these two builds is
+quoted in `docs/RUNNING.md` 5.2.
+
+**Open items (2026-12-22).** Neither is a permanent exception to the policy at the top of this file.
+
+- **B1. chrome-headless-shell: license classification unresolved.** The archive carries Chromium's
+  full license file, but its `ABOUT` file names Google Chrome, Google's copyright with all rights
+  reserved, and Google's Terms of Service. Google publishes no license statement specific to this
+  build. Until that is settled, the build is treated as possibly governed by Google's terms, and
+  it is not redistributed in any form.
+- **B2. Chrome for Testing and its Widevine module do not meet the policy.** The executable is under
+  Google's terms and contains the Widevine module, whose license is explicitly non-free. This is
+  recorded as an open nonconformity, not accepted as an exception. It is confined to the optional,
+  experimental headed backend, which the operator installs and selects; the default backend does
+  not use this archive. It is to be resolved by the choice of a production browser
+  (`docs/RUNNING.md` 5.2, "Browser builds and security updates"), and no package, image or service
+  may include this archive.
+
+**AVC patent notice.** Both builds decode H.264 (AVC) video and AAC audio (checked on the
+development host on 2026-12-22: `canPlayType` answers "probably" for both in each build). Google's
+Chrome and ChromeOS Additional Terms of Service (last modified 30 September 2025), which "apply to the
+executable code version of Chrome", carry this notice:
+
+> THIS PRODUCT IS LICENSED UNDER THE AVC PATENT PORTFOLIO LICENSE FOR THE PERSONAL USE OF A
+> CONSUMER OR OTHER USES IN WHICH IT DOES NOT RECEIVE REMUNERATION TO (i) ENCODE VIDEO IN
+> COMPLIANCE WITH THE AVC STANDARD (“AVC VIDEO”) AND/OR (ii) DECODE AVC VIDEO THAT WAS ENCODED BY A
+> CONSUMER ENGAGED IN A PERSONAL ACTIVITY AND/OR WAS OBTAINED FROM A VIDEO PROVIDER LICENSED TO
+> PROVIDE AVC VIDEO. NO LICENSE IS GRANTED OR SHALL BE IMPLIED FOR ANY OTHER USE. ADDITIONAL
+> INFORMATION MAY BE OBTAINED FROM MPEG LA, L.L.C. SEE HTTPS://WWW.VIA-LA.COM
+
+The pool's administrator, Via LA, summarises the end user's right as use "for personal and consumer
+(including internal business) purposes without remuneration but not for other uses", and states
+that "the actual License agreement provides the only definitive and reliable statement of license
+terms". How the notice is read here (an engineering reading, not legal advice):
+
+- It is a patent notice, separate from the copyright licenses above. It grants nothing for uses with
+  remuneration: a paid service, or one run as part of a paid offering, is outside it.
+- A person running the server for their own browsing, without remuneration, is within "the personal
+  use of a consumer". A use without remuneration by an organisation for its internal purposes
+  appears to fall within "other uses in which it does not receive remuneration" and Via LA's
+  "internal business" wording. Whether "it" means the user, and whether an indirect benefit counts as
+  remuneration, is not defined in the notice; such uses are therefore not treated as settled.
+- Decoding is granted only for video encoded by a consumer in a personal activity or obtained from a
+  licensed video provider. Splitweb cannot check this for a site's video; it is the same condition
+  any user of these builds is under.
+- The server sends the client still images captured from the page, never AVC video. The notice does
+  not address sending decoded pictures to a second device.
+- Whether Google's AVC license covers Chrome for Testing and chrome-headless-shell at all is not
+  stated anywhere Google publishes (B1). An open-source Chromium build that decodes H.264 carries no
+  such notice and no license from Google; moving to one does not resolve the patent question unless
+  the build leaves H.264 out.
+
+**Review result.** No confirmed violations were identified within the audited scope: the
+repository, the 0.5-A client package, and the server's dependencies as installed on the development
+host, reviewed on 2026-12-19 and again on 2026-12-22. This is a technical review, not legal advice;
+B1, B2 and the AVC reading above remain open, and any redistribution of server components or any
+shared or paid service needs the review described in "Server distribution".
 
 ## Development and test tools
 
@@ -75,11 +167,11 @@ below, separate from Splitweb's MIT code; each `third_party/` directory keeps it
 
 None.
 
-## Redistributed runtimes (planned)
+## Redistributed runtimes
 
 | Component | Version | License | OSI | Accepted under | Use |
 |---|---|---|---|---|---|
-| Open Watcom C runtime (`clib3r.lib`) | same as the compiler | Watcom-1.0 | yes (not FSF-free) | OSI | linked statically and unmodified into the Win32 client (and into the libsplitweb test executable `sw_test.exe`, built locally, not distributed). The client carries the OWPL notice in Help, About (`a351ac2`); `OWPL.TXT` and `NOTICE.TXT` ship with every binary release (D-132). No binary has been released yet |
+| Open Watcom C runtime (`clib3r.lib`) | same as the compiler | Watcom-1.0 | yes (not FSF-free) | OSI | linked statically and unmodified into the Win32 client (and into the libsplitweb test executable `sw_test.exe`, built locally, not distributed). The client carries the OWPL notice in Help, About (`a351ac2`); `OWPL.TXT` and `NOTICE.TXT` ship with every binary release (D-132). First published in the client package of release 0.5-A (`docs/RELEASE-NOTES-0.5-A.md`) |
 
 ## Open Watcom toolchain and runtime
 
@@ -146,8 +238,9 @@ by an independent rebuild of the toolchain.
 ### Historical development binaries (not to be published)
 
 Executables were built during development and validated on the project's own test machines.
-None of them has been released. The Git hosting shows no release or tag (checked 2026-12-12),
-but that does not prove that no copy was ever passed on by other means; that part of the
+None of them has been released (release 0.5-A, published later, is not one of them). The Git
+hosting showed no release or tag when checked on 2026-12-12, but that does not prove that no
+copy was ever passed on by other means; that part of the
 distribution history is not established. The label shown in a binary is not enough to
 identify it: two different executables are labelled "0.3-B". Each is identified by its SHA-256.
 
@@ -182,15 +275,12 @@ would involve:
 |---|---|
 | Server source in this repository, dependencies installed from PyPI by the user | none beyond the inventory above: the project redistributes no dependency |
 | Redistributing Python wheels (for example an offline wheel set) | each wheel's licence files and notices go with it, including those of the native libraries it bundles |
-| A self-contained server bundle (virtual environment, installer, frozen executable) | as for wheels, plus Python and its standard library (Python-2.0), and Chromium's licence notices if the browser is bundled |
+| A self-contained server bundle (virtual environment, installer, frozen executable) | as for wheels, plus Python and its standard library (Python-2.0). The browser builds Playwright downloads must not be bundled ("Browser builds", B1 and B2; the Widevine module forbids distribution); a bundle would need a browser whose license allows redistribution, with its notices |
 | A container image | everything in the image that is redistributed: the above, plus the base system's packages |
 
-The Pillow 13.0.0 wheel bundles native libraries besides libjpeg-turbo: on the development
-host, `pillow.libs/` holds freetype, harfbuzz, libpng, libtiff, libwebp (with demux and mux),
-libsharpyuv, OpenJPEG, Little CMS, libavif, brotli, zstd, liblzma, libxcb and libXau. The
-wheel carries their licences under `licenses/` and an SBOM under `sboms/` in its
-`.dist-info`. Playwright's wheel bundles a Node.js driver. These components are used, not
-redistributed, by the project today.
+The programs and native libraries inside the Playwright, Pillow and NumPy wheels are listed in
+"External dependencies (server)"; each wheel carries their licenses (Pillow also an SBOM under
+`sboms/` in its `.dist-info`). They are used, not redistributed, by the project today.
 
 **Release gate.** No wheel set, server bundle or container image is published until its
 bundled native and Python dependencies have been inventoried from the artefact itself (the
