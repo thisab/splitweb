@@ -9438,7 +9438,42 @@ load.
   - That confirms the ordering rule the server follows.
 - The behaviour of 0.5-A's interface with an open text entry, local scrolling and a click that
   crosses a refresh comes from source review of the released revision (`ia.c`, `doc.c`,
-  `interact.c`). The physical run on the P233 is recorded separately.
+  `interact.c`). The physical run on the P233 follows.
+- Physical client (2026-12-22): the released 0.5-A executable, unchanged, on the P233 (Windows 98,
+  64 MB), against a separate headed server with frames shown and the late recapture at its
+  default, on the local `settle*.html` fixtures. No resize, reload or other action by the user.
+  - A first job loaded the fixtures by an address without a scheme, which the server opens as
+    https: every load failed and nothing could be clicked. The job tool was at fault; no result
+    of it is counted.
+  - Job 2:
+    - a change that outlasts the in-request recovery: one refresh, 1.5 s after the result;
+    - two changes: refreshes 1.0 s and 4.7 s after the result;
+    - a change that starts late: one refresh, 4.1 s after the result;
+    - a second click during the watch: the watch was cancelled, and the second click was
+      answered and then refreshed 3.0 s after its result;
+    - the page counted each click exactly once;
+    - an entry dialog open on a text field when a refresh arrived stayed open: it was not
+      closed, reopened or marked as changed.
+    - Because of that, the test script, which cannot go on while a dialog it left open stays
+      open, ended at its watchdog. That is a limit of the test mode, not of the client.
+  - Job 3: all checks passed, with 0 failures:
+    - a text field changed by the page: no refresh, and the field shown kept its value;
+    - a RESIZE 0.5 s after the result: the watch was cancelled, and the relayout was the only
+      document;
+    - scrolled by 30 px: the refresh came 4.9 s after the click, the animation having ended
+      4 s after it, and the scroll position stayed at 30 px;
+    - a frame that never stops changing: no refresh, and the watch expired at 14.5 s;
+    - a text entered 0.4 s after a result while that click's watch ran: the watch was
+      cancelled, and the text was answered REFRESHED with the field showing it;
+    - one CLICK or INPUT_TEXT reached the server per action;
+    - revisions were in order, and the client reported no protocol error;
+    - at exit, 0 bytes of the client's heap and 0 GDI objects were live.
+  - Cost, measured on the server host for the server and its browser together: 11.3 % of a CPU
+    core during a 14 s watch, against 9.9 % for the same animation without a watch. The extra
+    1.4 % includes the server thread's 47 ms. The refresh document was 5.0 KB. The scope's
+    memory peaked at 349 MiB. The client received 54.7 KB in the whole of job 3.
+  - Host checks: Chromium and its X server stayed in the job's scope (575 scans, no violation),
+    nothing was left after the stop, the ports were freed, and the live server was not touched.
 
 ## D-233 · 2026-12-20 · The per-page-load watch limit counts only watches that ended with frames still changing
 
