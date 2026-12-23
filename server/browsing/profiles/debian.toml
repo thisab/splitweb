@@ -1,0 +1,18 @@
+# Debian's own packages (source package "chromium", section main). Data only: read by browsing/sysbrowser.py.
+name = "debian"
+packages = "dpkg"
+source = "chromium"                 # all its binary packages share one version
+companions = ["chromium-common"]    # must be installed at the browser package's version
+os_id = "debian"
+releases = ["trixie"]               # releases whose chromium receives security updates (D-235)
+
+[shell]
+executables = ["/usr/lib/chromium/chromium-headless-shell"]
+
+[headed]
+executables = ["/usr/lib/chromium/chromium"]
+xvfb = "/usr/bin/Xvfb"
+bwrap = "/usr/bin/bwrap"
+
+[files]     # the browser's system configuration: part of the qualification's key
+config = ["/etc/chromium", "/etc/chromium.d"]

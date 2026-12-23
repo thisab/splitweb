@@ -20,6 +20,7 @@ import argparse
 import select
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -470,26 +471,44 @@ def main():
                     metavar="ADDRESS:PORT",
                     help="testing only: also allow this exact non-public address and port "
                          "(local test pages); never needed to browse websites")
-    ap.add_argument("--browser", choices=("shell", "headed"), default="shell",
+    ap.add_argument("--browser", choices=("shell", "headed"), default=None,
                     help="browser backend: shell (default) is the headless shell; headed: the full "
                          "Chromium build in a private X server per session (Xvfb); opt-in, D-204")
+    ap.add_argument("--browser-config", metavar="FILE",
+                    help="TOML file that selects the operating system's own browser (D-235, "
+                         "docs/RUNNING.md 5.10). Without it the pinned test build runs, which opens "
+                         "only local test pages (--allow-test-origin)")
     ap.add_argument("--frames", choices=("off", "show"), default="off",
                     help="frame content (<iframe>, <frame>): off (default) is not shown; show: each "
                          "visible frame box is sent as a bitmap of Chromium's pixels, after the page's "
                          "other images and within a per-page cap (D-212); never clickable")
     a = ap.parse_args()
     a.policy = Policy(a.allow_test_origin)
+    from browsing import browserconf, sysbrowser
     from browsing.chromium import preflight
     from browsing.fonts import Fonts
     missing = Fonts().missing()
     if missing:
         sys.exit(f"splitweb browse: the Liberation fonts are not installed ({', '.join(missing)}). "
                  f"See docs/RUNNING.md, \"Browsing server\".")
-    ok, msg = preflight(backend=a.browser)
+    try:
+        conf = browserconf.load(a.browser_config) if a.browser_config else browserconf.BrowserConfig()
+        conf = replace(conf, backend=a.browser or conf.backend)
+        a.browser = conf.backend
+        a.system = sysbrowser.SystemBrowser(conf, lambda s: print(f"splitweb browse: {s}", flush=True)) \
+            if conf.source == "system" else None
+    except browserconf.ConfigError as e:
+        sys.exit(f"splitweb browse: the browser configuration {e}")
+    except sysbrowser.BrowserRefused as e:
+        sys.exit(f"splitweb browse: the system browser is refused: {e}")
+    ok, msg = preflight(backend=a.browser, system=a.system)
     if not ok:
         sys.exit(f"splitweb browse: {msg}")
     print(f"splitweb browse: {msg}", flush=True)
     print(f"splitweb browse: browser backend {a.browser}, frames {a.frames}", flush=True)
+    if a.system is None:
+        print("splitweb browse: PINNED TEST BROWSER: only local test pages can be opened (--allow-test-origin); "
+              "browsing needs the system browser (--browser-config, docs/RUNNING.md 5.10)", flush=True)
     from browsing.xserver import abandoned, orphans
     for name, removed, why in abandoned():
         if removed:
@@ -497,6 +516,9 @@ def main():
         else:
             print(f"splitweb browse: private X directory {name} not removed (uncertain ownership "
                   f"or in use): {why}", flush=True)
+    for name, removed, why in sysbrowser.abandoned_homes():
+        print(f"splitweb browse: private browser home {name} {'removed' if removed else 'not removed'}: {why}",
+              flush=True)
     for pid, _ in orphans():        # reported, never ended by the server (D-204)
         print(f"splitweb browse: WARNING: X server sandbox not owned by this server "
               f"(an earlier run or another server): pid {pid}", flush=True)

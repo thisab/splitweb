@@ -90,8 +90,10 @@ class BrowseTest(unittest.TestCase):
             log = start + srv.communicate(timeout=30)[0]
             web.shutdown()
         self.assertIn("Chromium sandbox verified", log)
-        self.assertIn("load failed (network): the name could not be resolved", log)
-        self.assertIn("load failed (network): refused: the address is not a public internet destination", log)
+        # the pinned build opens local test pages only (D-235): in each of the two sessions the name (not
+        # even resolved), the address, and the name again on "back"
+        self.assertEqual(log.count("load failed (network): refused: this server runs the pinned test browser"), 6)
+        self.assertIn("PINNED TEST BROWSER", log)
         self.assertIn("ERROR 4", log)
         self.assertEqual(log.count("Chromium closed"), 2)
         self.assertNotIn("processes still alive", log)

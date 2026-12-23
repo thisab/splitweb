@@ -1,0 +1,567 @@
+"""The system browser (D-235, docs/d/SYSTEM-BROWSER.md): configuration, versions, ownership, packages,
+update refusal and executable mappings, with temporary files and mocks; then real sandboxed
+launches on local pages: the pinned shell treated as an installed browser, and the distribution's own
+Chromium where there is one. Nothing is installed and no public address is opened."""
+import mmap
+import os
+import re
+import shutil
+import socket
+import stat
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from browsing import browserconf as C, launch_policy as L, sysbrowser as S, updates as U
+from browsing.chromium import SYSTEM_ENV, BackendError, Browser
+from browsing.netguard import Policy, Refused
+from tests import pagesrv
+
+ME = os.geteuid()
+ELF = b"\x7fELF" + bytes(60)
+
+
+class Config(unittest.TestCase):
+    def test_accepted(self):
+        c = C.parse('[browser]\nsource="system"\nbackend="headed"\nprofile="debian"\nminimum_version="156.0.8078.160"\n'
+                    '[updates]\nmax_lag_days=3\nreplace_within_hours=12.5\n')
+        self.assertEqual((c.source, c.backend, c.profile, c.max_lag_days, c.replace_within_hours),
+                         ("system", "headed", "debian", 3, 12.5))
+        self.assertEqual(C.parse(""), C.BrowserConfig())
+
+    def test_refused(self):
+        for text in ('x', '[other]\n', '[browser]\nsandbox=false\n', '[browser]\nsource="auto"\n',
+                     '[browser]\nsource="system"\n', '[browser]\nsource="system"\nprofile="generic"\n',
+                     '[browser]\nsource="system"\nprofile="debian"\nexecutable="chromium"\n',
+                     '[browser]\nminimum_version="156"\n', '[browser]\nsource="pinned"\nexecutable="/usr/bin/x"\n',
+                     '[updates]\nmax_lag_days=8\n', '[updates]\nmax_lag_days=-1\n', '[updates]\nmax_lag_days=true\n',
+                     '[updates]\nmax_lag_days=nan\n', '[updates]\nreplace_within_hours=25\n', 'browser="system"\n'):
+            with self.subTest(text=text):
+                self.assertRaises(C.ConfigError, C.parse, text)
+
+    def test_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "b.toml")
+            with open(p, "w") as f:
+                f.write('[browser]\nbackend="headed"\n')
+            os.chmod(p, 0o644)
+            self.assertEqual(C.load(p).backend, "headed")
+            os.chmod(p, 0o664)
+            self.assertRaises(C.ConfigError, C.load, p)
+            os.chmod(p, 0o600)
+            os.symlink(p, p + "l")
+            for q in (p + "l", d, p + "none"):
+                self.assertRaises(C.ConfigError, C.load, q)
+
+
+class Versions(unittest.TestCase):
+    def test_floors_belong_to_a_major(self):
+        for v in ("156.0.8078.159", "156.0.8078.200", "159.0.8154.112", "160.0.0.1", "999.0.0.0"):
+            self.assertEqual(L.system_state(v), "new", v)
+        for v in ("156.0.8078.158", "155.0.9999.999", "157.0.8103.38", "158.0.8127.107", "159.0.8154.6", "156",
+                  "156.0.8078.159-1", "", None):
+            with self.subTest(v=v):
+                self.assertRaises(L.PolicyError, L.system_state, v)
+
+    def test_minimum_only_raises(self):
+        self.assertRaises(L.PolicyError, L.system_state, "156.0.8078.159", "156.0.8078.160")
+        self.assertRaises(L.PolicyError, L.system_state, "156.0.8078.158", "100.0.0.0")
+
+    def test_qualified_major(self):
+        with mock.patch.dict(L.QUALIFIED_MAJORS, {L.PLAYWRIGHT_VERSION: frozenset({156})}):
+            self.assertEqual(L.system_state("156.0.8078.159"), "qualified")
+            self.assertEqual(L.system_state("159.0.8154.112"), "new")
+
+    def test_package_version_is_not_the_browser_version(self):
+        for pv, up in (("156.0.8078.159-1~deb13u1", "156.0.8078.159"), ("2:156.0.8078.159-1xtra1.2604.1", "156.0.8078.159"),
+                       ("156.0.8078.159", "156.0.8078.159")):
+            self.assertEqual(S.upstream_version(pv), up)
+        for pv in ("2:1snap1-0ubuntu4", "156.0.8078.159+dfsg-1", "-1", ""):
+            self.assertRaises(S.BrowserRefused, S.upstream_version, pv)
+        inst = SimpleNamespace(minimum=None, upstream="156.0.8078.159")
+        L.check_version("156.0.8078.159", inst)
+        self.assertRaises(L.PolicyError, L.check_version, "156.0.8078.160", inst)
+        self.assertRaises(L.PolicyError, L.check_version, "156.0.8078.160", None)      # the pinned rule
+
+
+class Owned(unittest.TestCase):
+    """Files of this user stand for root's: SYSTEM_UID is this user, and the server's account is
+    taken as unable to write unless a test says otherwise."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.d = os.path.join(os.path.realpath(t.name), "lib")
+        os.mkdir(self.d, 0o755)
+        self.exe = os.path.join(self.d, "chromium")
+        with open(self.exe, "wb") as f:
+            f.write(ELF)
+        os.chmod(self.exe, 0o755)
+        self.writable = set()
+        for p in (mock.patch.object(S, "SYSTEM_UID", ME),
+                  mock.patch.object(S, "_writable", lambda p: p in self.writable),
+                  mock.patch.object(S.Trust, "__init__", lambda trust: self.trust_init(trust))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def trust_init(self, trust):
+        # the temporary directory's parents (/, /tmp) are not this user's: taken as good
+        trust.good = set()
+        p = os.path.dirname(self.d)
+        while True:
+            trust.good.add(p)
+            if p == "/":
+                break
+            p = os.path.dirname(p)
+
+    def refused(self, text, fn, *a):
+        with self.assertRaises(S.BrowserRefused) as e:
+            fn(*a)
+        self.assertIn(text, str(e.exception))
+
+
+class Ownership(Owned):
+    def test_good(self):
+        self.assertEqual(S.check_executable(self.exe).ino, os.stat(self.exe).st_ino)
+
+    def test_file(self):
+        for mode, text in ((0o775, "written by others"), (0o757, "written by others"), (0o4755, "setuid"),
+                           (0o2755, "setuid"), (0o644, "not an executable")):
+            os.chmod(self.exe, mode)
+            self.refused(text, S.check_executable, self.exe)
+        os.chmod(self.exe, 0o755)
+        self.writable.add(self.exe)
+        self.refused("server's account", S.check_executable, self.exe)
+
+    def test_wrong_owner(self):
+        with mock.patch.object(S, "SYSTEM_UID", ME + 1):
+            self.refused("does not belong to root", S.check_executable, self.exe)
+
+    def test_directory(self):
+        os.chmod(self.d, 0o777)
+        self.refused("written by others", S.check_executable, self.exe)
+        os.chmod(self.d, 0o755)
+        self.writable.add(self.d)
+        self.refused("server's account", S.check_executable, self.exe)
+
+    def test_wrapper_script(self):
+        with open(self.exe, "wb") as f:
+            f.write(b"#!/bin/sh\nexec /usr/lib/chromium/chromium \"$@\"\n")
+        self.refused("wrapper", S.check_executable, self.exe)
+
+    def test_links_are_followed_and_checked(self):
+        link = os.path.join(self.d, "link")
+        os.symlink("chromium", link)
+        self.assertEqual(S.check_executable(link).path, self.exe)
+        bad = os.path.join(os.path.dirname(self.d), "open")
+        os.mkdir(bad)
+        os.chmod(bad, 0o777)
+        shutil.copy2(self.exe, os.path.join(bad, "x"))
+        os.unlink(link)
+        os.symlink("../open/x", link)
+        self.refused("written by others", S.check_executable, link)
+        os.unlink(link)
+        os.symlink("link", link)
+        self.refused("too many", S.check_executable, link)
+
+    def test_paths(self):
+        for p in ("chromium", self.d + "/../lib/chromium", self.exe + "/x", self.d, self.exe + "-none"):
+            with self.subTest(p=p):
+                self.assertRaises(S.BrowserRefused, S.check_executable, p)
+
+    def test_neighbouring_files(self):
+        lib = os.path.join(self.d, "libEGL.so")
+        open(lib, "wb").close()
+        os.chmod(lib, 0o644)
+        self.assertEqual(len(S.tree_ids(self.d, S.Trust())), 2)
+        os.chmod(lib, 0o666)
+        self.refused("written by others", S.tree_ids, self.d, S.Trust())
+
+
+class FakePackages:
+    def __init__(self, version="156.0.8078.159-1~deb13u1"):
+        self.versions = {"chromium-headless-shell": version, "chromium-common": version}
+        self.lists, self.age = [version], 1.0
+        self.calls = 0
+
+    def owner(self, path):
+        return "chromium-headless-shell"
+
+    def installed(self, names):
+        self.calls += 1
+        return {n: self.versions[n] for n in names}
+
+    def newer(self, a, b):
+        def key(v):
+            return [int(n) for n in re.findall(r"\d+", v)]
+        return key(a) > key(b)
+
+    def available(self, names, codename):
+        return self.lists
+
+    def lists_age_days(self, codename, now=None):
+        return self.age
+
+
+class Current(Owned):
+    def manager(self, profile="debian", rel=None, env=None, **conf):
+        self.log = []
+        state = os.path.join(os.path.dirname(self.d), "state")
+        conf = C.BrowserConfig(source="system", profile=profile, executable=self.exe, state_dir=state, **conf)
+        with mock.patch.object(S, "os_release", lambda: rel or {"ID": "debian", "VERSION_CODENAME": "trixie"}), \
+                mock.patch.dict(os.environ, env or {"PATH": "/usr/bin"}, clear=True):
+            m = S.SystemBrowser(conf, self.log.append)
+        if m.packages:
+            m.packages = self.pk = FakePackages()
+        return m
+
+    def at(self, day):
+        return mock.patch.object(U.time, "time", lambda: 1.8e9 + day * 86400)
+
+    def test_found(self):
+        inst = self.manager().current()
+        self.assertEqual((inst.exe.path, inst.upstream, inst.package_version, inst.fresh),
+                         (self.exe, "156.0.8078.159", "156.0.8078.159-1~deb13u1", True))
+        self.assertEqual(self.log, [])
+
+    def test_wrong_distribution_or_release(self):
+        self.refused("another distribution", self.manager, "debian", {"ID": "ubuntu", "VERSION_CODENAME": "trixie"})
+        self.refused("not on the debian profile's", self.manager, "debian", {"ID": "debian", "VERSION_CODENAME": "bookworm"})
+
+    def test_loader_and_driver_overrides(self):
+        for k in ("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "GLIBC_TUNABLES", "NODE_OPTIONS", "PLAYWRIGHT_NODEJS_PATH",
+                  "PW_CHROMIUM_ATTACH_TO_OTHER", "PWDEBUG"):
+            self.refused(k, self.manager, "debian", None, {k: "x"})
+        self.manager("debian", None, {"PWD": "/", "OLDPWD": "/", "PATH": "/usr/bin"})
+
+    def test_root(self):
+        with mock.patch.object(S.os, "geteuid", lambda: 0):
+            self.refused("must not run as root", self.manager)
+
+    def test_mixed_packages(self):
+        m = self.manager()
+        self.pk.versions["chromium-common"] = "156.0.8078.149-1~deb13u1"
+        self.refused("different versions", m.current)
+
+    def test_old_browser(self):
+        m = self.manager()
+        for v in self.pk.versions:
+            self.pk.versions[v] = "156.0.8078.79-1~deb13u1"
+        self.refused("below the minimum", m.current)
+
+    def test_update_during_the_check(self):
+        m = self.manager()
+        real = S.tree_ids
+
+        def tree(*a):
+            for v in self.pk.versions:
+                self.pk.versions[v] = "156.0.8078.170-1~deb13u1"
+            return real(*a)
+        with mock.patch.object(S, "tree_ids", tree):
+            self.refused("being updated", m.current)
+
+    def test_overdue_update_refuses_new_sessions_even_after_a_restart(self):
+        with self.at(0):
+            m = self.manager()
+            self.pk.lists = ["156.0.8078.170-1~deb13u1"]
+            m.current()
+        self.assertIn("is not installed", self.log[-1])
+        with self.at(6.9):
+            m = self.manager()                      # a restart; the lists are gone
+            self.pk.lists, self.pk.age = None, None
+            m.current()
+        with self.at(7):
+            m = self.manager()
+            self.pk.lists = ["156.0.8078.180-1~deb13u1"]    # a newer release does not restart the time
+            self.refused("outstanding for 7.0 days", m.current)
+            for v in self.pk.versions:              # only the installation ends it
+                self.pk.versions[v] = "156.0.8078.180-1~deb13u1"
+            m.current()
+
+    def test_revision_only_update_counts(self):
+        with self.at(0):
+            m = self.manager()
+            self.pk.lists = ["156.0.8078.159-1~deb13u2"]
+            m.current()
+        with self.at(8):
+            self.refused("outstanding", m.current)
+
+    def test_stale_lists_are_reported(self):
+        m = self.manager()
+        self.pk.age = 8.0
+        m.current()
+        m.current()
+        self.assertEqual(len([x for x in self.log if "update state unknown" in x]), 1)
+
+    def test_damaged_state_is_refused(self):
+        m = self.manager()
+        m.current()
+        with open(os.path.join(m.state, "updates.json"), "w") as f:
+            f.write("{}")
+        self.refused("damaged", m.current)
+
+    def test_generic(self):
+        inst = self.manager("generic").current()
+        self.assertEqual((inst.packages, inst.upstream), ((), None))
+        self.assertIn("cannot tell", self.log[0])
+
+    def test_no_fallback(self):
+        m = self.manager()
+        os.unlink(self.exe)
+        self.refused("no shell browser is installed", m.current)
+
+
+class DpkgOutput(unittest.TestCase):
+    """The parsing of the package manager's answers."""
+
+    def run_with(self, out, fn, *a):
+        with mock.patch.object(S, "command", lambda *b, **k: out):
+            return fn(*a)
+
+    def test_owner(self):
+        k = S.Dpkg()
+        self.assertEqual(self.run_with("chromium: /x/c\n", k.owner, "/x/c"), "chromium")
+        self.assertEqual(self.run_with("chromium:amd64: /x/c\n", k.owner, "/x/c"), "chromium")
+        for out in (None, "", "chromium: /x/other\n", "a: /x/c\nb: /x/c\n", "a, b: /x/c\n"):
+            self.assertRaises(S.BrowserRefused, self.run_with, out, k.owner, "/x/c")
+
+    def test_installed(self):
+        k = S.Dpkg()
+        self.assertEqual(self.run_with("a\t1-1\tii \nb\t1-1\thi \n", k.installed, ["a", "b"]), {"a": "1-1", "b": "1-1"})
+        for out in (None, "a\t1-1\tii \n", "a\t1-1\tiU \nb\t1-1\tii \n", "a\t1-1\tiF \nb\t1-1\tii \n",
+                    "a\t1-1\tiiR\nb\t1-1\tii \n", "a\t\tun \nb\t1-1\tii \n"):
+            with self.subTest(out=out):
+                self.assertRaises(S.BrowserRefused, self.run_with, out, k.installed, ["a", "b"])
+
+    def test_available_from_the_release_only(self):
+        out = "\n".join(f" chromium | {v} | http://deb.example {suite}/main amd64 Packages" for v, suite in
+                        (("3-1", "trixie-security"), ("2-1", "trixie"), ("4-1", "trixie-backports"), ("5-1", "sid"),
+                         ("2-2", "stable-updates")))
+        out += "\n chromium | 9-1 | http://deb.example trixie/main Sources\n other | 8-1 | http://x trixie/main amd64 Packages"
+        self.assertEqual(self.run_with(out, S.Dpkg().available, ["chromium"], "trixie"), ["2-1", "2-2", "3-1"])
+        self.assertIsNone(self.run_with(None, S.Dpkg().available, ["chromium"], "trixie"))
+
+    def test_lists_age(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(S.Dpkg, "LISTS", d):
+            k = S.Dpkg()
+            self.assertIsNone(k.lists_age_days("trixie"))
+            for n, code, date in (("a_InRelease", "trixie-security", "Tue, 22 Dec 2026 18:33:19 UTC"),
+                                  ("b_InRelease", "trixie", "Wed, 23 Dec 2026 18:33:19 UTC"),
+                                  ("c_InRelease", "trixie-security", "nonsense")):
+                with open(os.path.join(d, n), "w") as f:
+                    f.write(f"Origin: Debian\nCodename: {code}\nDate: {date}\n")
+            self.assertAlmostEqual(k.lists_age_days("trixie", now=1797964399 + 86400), 1.0, places=2)
+
+    @unittest.skipUnless(os.path.exists("/usr/bin/dpkg"), "no dpkg")
+    def test_real_comparison(self):
+        k = S.Dpkg()
+        self.assertTrue(k.newer("156.0.8078.159-1~deb13u1", "156.0.8078.79-1~deb13u1"))
+        self.assertTrue(k.newer("156.0.8078.159-1~deb13u2", "156.0.8078.159-1~deb13u1"))
+        self.assertTrue(k.newer("1:1-1", "156.0.8078.159-1"))
+        self.assertFalse(k.newer("156.0.8078.159-1~deb13u1", "156.0.8078.159-1"))
+        self.assertRaises(S.BrowserRefused, k.newer, "not a version", "1-1")
+
+
+class Mappings(Owned):
+    def m(self, perms, name, ino=None, dev=None):
+        st = os.stat(self.exe)
+        file = name.startswith("/")
+        return S.Mapping(perms, dev or ((os.major(st.st_dev), os.minor(st.st_dev)) if file else (0, 0)),
+                         st.st_ino if ino is None and file else ino or 0, name)
+
+    def ok(self, m, generated=False):
+        S.MapJudge().check(m, generated)
+
+    def bad(self, m, generated=False, text=""):
+        self.refused(text, S.MapJudge().check, m, generated)
+
+    def test_allowed(self):
+        self.ok(self.m("r-xp", self.exe))
+        self.ok(self.m("r-xp", "[vdso]"))
+        self.ok(self.m("--xp", "[vsyscall]"))
+        for name in ("", "[anon:v8]", "[heap]"):    # [heap]: V8's area covering the heap's address
+            self.ok(self.m("rwxp", name), generated=True)
+
+    def test_not_executable_is_not_judged(self):
+        for m in (self.m("rw-s", "/memfd:shared-memory-region (deleted)", 5), self.m("r--p", "/x (deleted)", 5),
+                  self.m("rw-p", "[heap]"), self.m("rw-p", "")):
+            self.ok(m)
+
+    def test_refused_everywhere(self):
+        for perms, name, ino in (("r-xs", "/memfd:x (deleted)", 5), ("r-xp", "/memfd:x (deleted)", 5),
+                                 ("r-xs", "/dev/shm/x (deleted)", 5), ("rwxs", "/dev/zero (deleted)", 5),
+                                 ("rwxs", "/SYSV00000000 (deleted)", 5), ("r-xp", "[heap]", 7), ("rwxp", "[stack]", 0),
+                                 ("r-xp", "[other]", 0), ("rwxp", "[vdso]", 0), ("r-xp", "[vdso]", 7), ("rwxp", "", 7),
+                                 ("r-xp", "anon_inode:x", 0), ("r-xp", "/dev/shm/none", 5)):
+            for generated in (False, True):
+                with self.subTest(perms=perms, name=name, generated=generated):
+                    self.bad(self.m(perms, name, ino), generated)
+
+    def test_generated_code_only_in_a_renderer(self):
+        self.bad(self.m("rwxp", ""), text="outside a sandboxed renderer")
+        self.bad(self.m("r-xp", "[anon:v8]"), text="outside a sandboxed renderer")
+        self.bad(self.m("rwxp", "[heap]"), text="outside a sandboxed renderer")
+
+    def test_files(self):
+        self.bad(self.m("r-xp", self.exe + " (deleted)"), text="deleted or replaced")
+        self.bad(self.m("rwxp", self.exe), text="writable or shared")
+        self.bad(self.m("r-xs", self.exe), text="writable or shared")
+        self.bad(self.m("r-xp", self.exe, ino=1), text="no longer the installed file")
+        link = os.path.join(self.d, "l")
+        os.symlink(self.exe, link)
+        self.bad(self.m("r-xp", link), text="not a plain file")
+        os.chmod(self.exe, 0o777)
+        self.bad(self.m("r-xp", self.exe), text="written by others")
+
+    def test_other_device_numbers_are_settled_by_mapping_the_file(self):
+        st = os.stat(self.exe)
+        with mock.patch.object(S, "mapped_identity", lambda p: {((0, 99), st.st_ino)}):
+            self.ok(self.m("r-xp", self.exe, dev=(0, 99)))
+            self.bad(self.m("r-xp", self.exe, dev=(0, 98)), text="no longer")
+        self.assertIn(((os.major(st.st_dev), os.minor(st.st_dev)), st.st_ino), S.mapped_identity(self.exe))
+
+    def test_unknown_format_and_unreadable_maps(self):
+        self.assertRaises(S.BrowserRefused, S.parse_maps, "garbage\n")
+        self.assertRaises(S.BrowserRefused, S.check_mappings, [1], lambda p: True)      # another user's process
+        S.check_mappings([2 ** 22 + 1], lambda p: False)                                 # a process that ended
+
+    def test_own_process(self):
+        """Real anonymous and memfd code in a real process (this one)."""
+        page = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_EXEC, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+        self.addCleanup(page.close)
+        with open("/proc/self/maps") as f:
+            anon = [m for m in S.parse_maps(f.read()) if "x" in m.perms and not m.name.startswith(("/", "[v"))]
+        self.assertTrue(anon)
+        self.bad(anon[0], text="outside a sandboxed renderer")
+        fd = os.memfd_create("code")
+        self.addCleanup(os.close, fd)
+        os.truncate(fd, 4096)
+        code = mmap.mmap(fd, 4096, prot=mmap.PROT_READ | mmap.PROT_EXEC, flags=mmap.MAP_PRIVATE)
+        self.addCleanup(code.close)
+        with open("/proc/self/maps") as f:
+            mem = [m for m in S.parse_maps(f.read()) if m.name.startswith("/memfd:code")]
+        self.assertTrue(mem)
+        self.bad(mem[0], generated=True, text="memory-backed")
+
+
+class PinnedSource(unittest.TestCase):
+    """The pinned builds open loopback test pages only, whatever the caller's policy allows."""
+
+    def test_policy(self):
+        def answer(host, port, type=0):
+            asked.append(host)
+            return [(0, 0, 0, "", ("127.0.0.1", port))]
+        asked = []
+        p = Policy([("127.0.0.1", 5000), ("192.0.2.7", 80), ("93.184.216.34", 80)]).for_tests()
+        self.assertEqual(p.destination("127.0.0.1", 5000), ("127.0.0.1", 5000))
+        self.assertEqual(p.destination("localhost", 5000, answer), ("127.0.0.1", 5000))
+        for host, port in (("127.0.0.1", 5001), ("93.184.216.34", 80), ("192.0.2.7", 80), ("example.com", 443),
+                           ("example.com", 5000), ("localhost.example.com", 5000), ("[2606:2800:220:1::1]", 443)):
+            with self.subTest(host=host, port=port):
+                self.assertRaises(Refused, p.destination, host, port, answer)
+        self.assertLessEqual(set(asked), {"localhost", "127.0.0.1"})       # no outside name was even resolved
+
+    def test_what_the_client_is_told(self):
+        from browsing.worker import explain
+        msg = "Page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://x/"
+        for policy, host, text in ((Policy(), "none.invalid", "could not be resolved"),
+                                   (Policy(), "10.0.0.1", "not a public internet destination"),
+                                   (Policy().for_tests(), "none.invalid", "local test pages only"),
+                                   (Policy().for_tests(), "10.0.0.1", "local test pages only")):
+            def answer(h, port, type=0):
+                if h == "none.invalid":
+                    raise socket.gaierror("no such name")
+                return [(0, 0, 0, "", (h, port))]
+            with self.assertRaises(Refused) as e:
+                policy.destination(host, 443, answer)
+            self.assertIn(text, explain(msg, [("refused", str(e.exception))]))
+
+    def test_browser_applies_it(self):
+        b = Browser(Policy([("93.184.216.34", 80)]), 320, 240)
+        try:
+            self.assertTrue(b.guard.policy.test_only)
+            self.assertEqual(b.guard.policy.test_origins, set())
+        finally:
+            self.assertEqual(b.close(), [])
+
+
+class RealLaunch(unittest.TestCase):
+    """The launcher with an installed browser: the environment, the identity and the mappings of real
+    sandboxed processes, on a local page."""
+
+    def launch(self, exe, backend, floors, uid=0):
+        web = pagesrv.start()
+        self.addCleanup(web.server_close)
+        self.addCleanup(web.shutdown)
+        port = web.server_address[1]
+        seen = {}
+        with mock.patch.object(S, "SYSTEM_UID", uid) if uid else mock.MagicMock(), \
+                mock.patch.object(S.Trust, "entry", self.entry) if uid else mock.MagicMock(), \
+                mock.patch.object(L, "FLOORS", floors):
+            fid = S.check_executable(exe)
+            tools = {k: S.check_executable("/usr/bin/" + n) for k, n in (("xvfb", "Xvfb"), ("bwrap", "bwrap"))} \
+                if backend == "headed" else {}
+            inst = S.Installed(backend, "generic", fid, (), **tools)
+            with mock.patch.dict(os.environ, {"LD_PRELOAD": "", "SECRET_TOKEN": "x", "XDG_DATA_HOME": "/x"}):
+                b = Browser(Policy([("127.0.0.1", port)]), 320, 240, system=inst)
+            try:
+                b.page.goto(f"http://127.0.0.1:{port}/text.html", timeout=15000)
+                seen["title"] = b.page.title()
+                seen["sandbox"] = b.check_sandbox()
+                seen["env"], seen["home"] = b.env, b.home
+                seen["code"] = b.verify_code()          # again, with a page loaded and scripts compiled
+                seen["pids"] = len(b.all_pids())
+                other = S.Installed(backend, "generic", S.FileId(fid.path, fid.dev, fid.ino + 1, 0, 0, 0), ())
+                b.system = other
+                self.assertRaises(BackendError, b.verify_executable)
+                b.system = inst
+            finally:
+                seen["left"] = b.close()
+        self.assertEqual((seen["title"], seen["sandbox"], seen["left"]), ("Splitweb test: text", True, []))
+        self.assertLessEqual(set(seen["env"]), SYSTEM_ENV)
+        self.assertEqual(seen["env"]["HOME"], os.path.join(seen["home"], "home"))
+        self.assertFalse(os.path.exists(seen["home"]))
+        self.assertIn(fid.path, seen["code"])
+        self.assertGreater(seen["pids"], 3)
+
+    @staticmethod
+    def entry(trust, path, st):
+        """Root's files, or this user's (the pinned build stands for an installed one)."""
+        if st.st_uid not in (0, ME) or not stat.S_ISLNK(st.st_mode) and st.st_mode & 0o002:
+            raise S.BrowserRefused(f"{path} cannot be trusted")
+
+    def test_shell(self):
+        b = Browser(Policy(), 320, 240, backend="shell")
+        try:
+            exe = os.readlink(f"/proc/{b.bpid}/exe")
+        finally:
+            b.close()
+        self.launch(exe, "shell", {159: (159, 0, 8154, 6)}, uid=ME)
+
+    @unittest.skipUnless(os.path.exists("/usr/lib/chromium/chromium") and os.path.exists("/usr/bin/Xvfb")
+                         and os.path.exists("/usr/bin/bwrap"), "no distribution Chromium, Xvfb or bubblewrap")
+    def test_distribution_chromium(self):
+        self.launch("/usr/lib/chromium/chromium", "headed", {1: (1, 0, 0, 0)})
+
+
+class Homes(unittest.TestCase):
+    def test_abandoned(self):
+        with tempfile.TemporaryDirectory() as root:
+            live, dead = S.make_home(root), S.make_home(root)
+            odd = os.path.join(root, S.HOME_PREFIX + "odd")
+            os.mkdir(odd, 0o700)
+            rec = os.path.join(dead, "owner")
+            with open(rec) as f:
+                text = f.read()
+            with open(rec, "w") as f:
+                f.write(text.replace(f'"pid": {os.getpid()}', f'"pid": {2 ** 22 + 1}'))
+            os.symlink(root, os.path.join(dead, "home", "up"))
+            got = {n: r for n, r, _ in S.abandoned_homes(root)}
+            self.assertEqual(got, {os.path.basename(live): False, os.path.basename(dead): True,
+                                   os.path.basename(odd): False})
+            self.assertEqual(sorted(os.listdir(root)), sorted([os.path.basename(live), os.path.basename(odd)]))
+
+
+if __name__ == "__main__":
+    unittest.main()

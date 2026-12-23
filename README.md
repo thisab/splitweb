@@ -125,6 +125,11 @@ Replace `192.0.2.10` with the server's address on your trusted network. Without 
 server listens on `127.0.0.1` only. The default port is 8091. `--plaintext` is required
 because it is the only channel that exists; see Security below. Stop the server with Ctrl+C.
 
+These steps are for release 0.5-A. In the development version, `browse.py` without
+`--browser-config` runs a test browser that opens local test pages only; browsing websites needs a
+Chromium installed and updated by the operating system
+([`docs/RUNNING.md`](docs/RUNNING.md) section 5.10).
+
 **3. Client.** Download
 [`splitweb-0.5-A-win9x.zip`](https://github.com/thisab/splitweb/releases/download/0.5-A/splitweb-0.5-A-win9x.zip) and
 check its SHA-256 (above). Copy the folder it contains to a local directory on the Windows

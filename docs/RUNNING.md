@@ -221,6 +221,12 @@ authenticated, and there is no integrity beyond TCP checksums (`PROTOCOL.md` §6
 Never expose it to the internet or any untrusted network, and avoid accounts, passwords and
 other sensitive data.
 
+**Two browser sources (D-235).** Without `--browser-config` the server runs Playwright's pinned
+test build, which opens only the local test pages named with `--allow-test-origin`; every other
+address is refused. Browsing websites needs the *system source*: a Chromium that the operating
+system installs and updates (5.10). Sections 5.1 to 5.9 describe what both share and the pinned
+build's own setup.
+
 The steps are kept apart: 5.1 is done once per checkout, 5.2 once per machine by its
 administrator (and again after some upgrades), 5.3 and 5.4 every time, without
 administrator rights.
@@ -361,16 +367,15 @@ model for Chrome for Testing?", read on 2026-12-22):
 > to consume trusted content.
 
 A browsing server loads whatever site its user asks for, so every site it visits counts as
-untrusted in this sense, on both backends. The same FAQ recommends tracking the latest stable
+untrusted in this sense, on both backends. **For this reason the pinned builds open local test pages
+only (D-235), with no option to lift that; websites need the system source (5.10).** The same FAQ recommends tracking the latest stable
 release ("the safest version of Chrome/Chromium is always the latest stable version"). The pinned
 build, 159.0.8154.6, is fixed for each Playwright version; it receives security fixes only when
 the operator upgrades Playwright and its pinned build, as below. Between upgrades it falls behind
 Chrome's stable releases. The server's other protections (the sandbox, the network guard, the
 launch policy, the memory limits, one session at a time, a fresh profile per session) reduce
-the harm a compromised renderer can do; they do not replace security fixes. Until a maintained
-browser distribution is chosen and supported, use the browsing server only on the isolated,
-trusted network described at the start of this section, for a single operator, and upgrade
-Playwright promptly. The Chrome for Testing archive also contains Google's non-free Widevine
+the harm a compromised renderer can do; they do not replace security fixes. Upgrade
+Playwright promptly all the same: its driver controls the system browser too. The Chrome for Testing archive also contains Google's non-free Widevine
 module; licensing of both builds: `THIRD_PARTY.md`, "Browser builds".
 
 **After a Playwright or Chromium upgrade.** Review the bundled driver's default switches,
@@ -399,7 +404,8 @@ program had before Ubuntu 23.10); it does not give administrator rights. It is a
 on a single-user development machine. It is not acceptable on a shared or production
 machine: there, use the deployment below.
 
-**Production deployment.**
+**Production deployment.** Websites are browsed with the system source (5.10), whose browser the
+operating system installs; the points below about Playwright's own browsers concern test hosts.
 
 - A dedicated system account without a login shell (for example `splitweb`) runs the
   server. It holds no other data or credentials.
@@ -427,7 +433,8 @@ server (`--plaintext`, `--host`, `--port`, `--ping-interval`, `--max-sessions`,
 | `--page-deadline S` | seconds allowed for one request in all (default 60); a request that exceeds it is shown as the error document "The page took too long to process" (D-122) |
 | `--late-recapture S` | with INTERACTION (protocol 0.5): a newly loaded page is checked again S seconds after its document (at most 5, default 2) and refreshed once if it changed (PROTOCOL.md 10.13); 0 disables it |
 | `--frames off\|show` | frame content (`<iframe>`, `<frame>`): `off` (default) shows nothing; `show` sends each visible frame box as a non-interactive bitmap of Chromium's pixels, after the page's other images, at most 16 frames and 2 million pixels per page; refused ones are placeholders (D-212). With INTERACTION, links, buttons and checkboxes inside the frames shown are clickable, validated at every level of the frame (D-214, PROTOCOL.md §9.5.1); text fields inside frames are not. Experimental |
-| `--allow-test-origin ADDRESS:PORT` | testing only: also allow this exact non-public address and port, for local test pages; repeatable. Never needed to browse websites |
+| `--allow-test-origin ADDRESS:PORT` | testing only: also allow this exact non-public address and port, for local test pages; repeatable. Never needed to browse websites. The pinned test build accepts loopback addresses only |
+| `--browser-config FILE` | selects the operating system's own browser (5.10); without it the pinned test build runs and opens local test pages only |
 
 **Network guard.** Each session's Chromium reaches the network only through the server's
 own filtering proxy (D-092). Every request (the page, redirects, images, scripts, frames,
@@ -446,8 +453,10 @@ are kept), at the client's viewport size, and closes it when the session ends.
 From the repository's root directory, as the normal user:
 
 ```
-.venv/bin/python server/browse.py --plaintext --host 192.0.2.10
+.venv/bin/python server/browse.py --plaintext --host 192.0.2.10 --browser-config <file>
 ```
+
+`<file>` selects the system browser (5.10). Without that option only local test pages can be opened.
 
 It first checks its prerequisites (Liberation fonts installed, Chromium starting with its
 sandbox, renderers sandboxed; about half a second), prints `splitweb browse: Chromium
@@ -491,6 +500,8 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
 | `the Liberation fonts are not installed` | install `fonts-liberation` (5.1) |
 | `Executable doesn't exist` | Playwright's browser is not installed for this Playwright version: `.venv/bin/python -m playwright install chromium-headless-shell` |
 | the error document "the name could not be resolved" | the address is mistyped, or the server machine has no DNS or internet access |
+| "refused: this server runs the pinned test browser" | the server was started without `--browser-config`: only local test pages open (5.10) |
+| `the system browser is refused: ...` | the message names the cause: an old or unmaintained version, a file that others can write, an update outstanding for too long, a variable of the environment (5.10) |
 | "refused: the address is not a public internet destination" | the site resolves to a local or private address; the network guard refuses those (5.3) |
 | `The page took too long to process` | the request passed `--page-deadline`; the server ended the stalled page and the next address is served normally (a `watchdog:` line may appear in its log) |
 | a page loads slowly or partially | the load event did not arrive within `--load-timeout`; the page is shown as it was |
@@ -679,6 +690,50 @@ most 2048×1536. Verified on one host with one Chromium build (Chromium 159). An
 same user that can read the private directory can connect to the X server: the directory's
 mode and the cookie are the gates, not a boundary against code running as that user.
 
+### 5.10 The system browser (D-235)
+
+The system source runs a Chromium that the operating system installs and updates, and refuses one
+that is not safe to use. The reference platform is Debian stable. **State:** the checks, the
+configuration and their tests exist; the first full validation on Debian, the service definition and
+the handling of an update during a session are still to come (`docs/d/SYSTEM-BROWSER.md`, section 11).
+
+**Configuration.** A TOML file that belongs to root or to the server's user and that nobody else can
+write, named with `--browser-config`:
+
+```toml
+[browser]
+source = "system"
+backend = "shell"       # or "headed"; --browser overrides it
+profile = "debian"      # or "generic", which also needs executable = "/absolute/path"
+
+[updates]
+max_lag_days = 7        # may be lowered
+```
+
+- The **debian** profile finds the packages `chromium-headless-shell` (shell) and `chromium` (headed)
+  and reads their versions and pending updates from the package manager.
+- The **generic** profile takes any root-owned Chromium. It cannot know about pending updates and
+  says so at startup.
+- Name the browser's ELF executable, not a wrapper such as Debian's `/usr/bin/chromium`.
+
+**What is refused**, with the cause in the message and no fallback to another browser:
+
+| Check | Refused |
+|---|---|
+| Files | the executable, its directory, `Xvfb` or `bwrap` not owned by root, writable by others or by the server's account; setuid; a script |
+| Version | below the minimum of its major (156.0.8078.159, 159.0.8154.112), or a major that receives no fixes |
+| Packages | not completely installed, or at different versions |
+| Updates | a newer version known for 7 days and not installed. Only installing it ends the refusal; restarts, newer releases and old package lists do not |
+| Environment | a server running as root, or with `LD_*`, `NODE_*`, `PLAYWRIGHT_*`, `PW_*` or similar variables set |
+| Running browser | another executable, another version than the package's, unexpected arguments, or foreign code mapped in any of its processes |
+
+The updates seen are recorded in `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/splitweb`, else
+`~/.local/state/splitweb` (mode 0700). A damaged record refuses the system source. Examine it before
+removing it: without the record, the time already passed is lost.
+
+**Limit until a later phase:** a session that is already open keeps its browser after an update.
+End the sessions, or restart the server, after the browser is updated.
+
 ## 6. Manual acceptance of the 8-bit palette (checkpoint 2.5e)
 
 Automated validation passed on the Pentium 233 at 256 colours (`docs/BENCHMARKS.md`,
@@ -687,10 +742,10 @@ Automated validation passed on the Pentium 233 at 256 colours (`docs/BENCHMARKS.
 **Server** (section 5; on the server machine, from the repository root):
 
 ```
-.venv/bin/python server/browse.py --plaintext --host 192.0.2.10
+.venv/bin/python server/browse.py --plaintext --host 192.0.2.10 --browser-config <file>
 ```
 
-- `192.0.2.10` stands for the server's LAN address.
+- `192.0.2.10` stands for the server's LAN address, `<file>` for the browser configuration (5.10).
 - Wait for `listening on ...:8091`.
 - Stop the server with Ctrl+C at the end.
 

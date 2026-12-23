@@ -83,9 +83,11 @@ read fails the check.
 | File, `(deleted)`, later | an update, if the session recorded that device and inode at launch; otherwise the session's browser may not be used again (phase 5) |
 | `memfd`, `/dev/shm`, `/dev/zero`, System V memory | refused, in every process |
 | `[vdso]`, `[vsyscall]` | allowed when not writable: the kernel provides them |
-| Anonymous (no name, or `[anon:...]`) | allowed only in a renderer: V8's generated code. The process must be a renderer **and** have the renderer sandbox. The name is not evidence, because the process chooses it |
-| `[heap]`, `[stack]`, any other name | refused |
+| Anonymous (no name, `[anon:...]` or `[heap]`) | allowed only in a renderer: V8's generated code. The process must be a renderer **and** have the renderer sandbox. The name is not evidence: the process chooses `[anon:...]`, and the kernel writes `[heap]` by address alone |
+| `[stack]`, any other name | refused |
 
+- V8's code area covered the unused start of the heap, and was therefore named `[heap]`, in about one launch
+  in ten (98 launches of three builds); always in a sandboxed renderer.
 - Memfd and deleted mappings **without** execute permission are normal shared memory and are ignored.
 - Browser, GPU, network, storage, zygote and crash processes showed no anonymous executable memory in
   either pinned build or in a distribution's Chromium 156 (development host, local pages). SwiftShader's
@@ -290,7 +292,7 @@ Each phase is a separate checkpoint and ends with a review.
 | Phase | Content | State |
 |---|---|---|
 | 0 | Decision and this design into `docs/` | done |
-| 1 | `sysbrowser.py`, `updates.py`, split version rules, configuration, pinned source limited to test pages, negative tests | authorized |
+| 1 | `sysbrowser.py`, `updates.py`, split version rules, configuration, pinned source limited to test pages, negative tests | implemented; security review pending |
 | 2 | `qualify.py`, `check_browser.py`, per-session boundary checks; independent security review | authorized |
 | 3 | Debian VM; both suites on Debian's builds; differences explained | needs approval |
 | 4 | Service unit, firewall, containment checks under systemd | needs approval |

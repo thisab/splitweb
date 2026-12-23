@@ -43,15 +43,29 @@ class Refused(Exception):
 
 
 class Policy:
-    def __init__(self, test_origins=()):
+    def __init__(self, test_origins=(), test_only=False):
         # exact (address, port) pairs allowed although not global: local test pages only
         self.test_origins = {(str(ipaddress.ip_address(h)), int(p)) for h, p in test_origins}
+        self.test_only = test_only
+
+    def for_tests(self):
+        """This policy for the pinned test browsers (D-235): the loopback test origins, nothing else.
+        There is no setting that lifts it."""
+        return Policy([o for o in self.test_origins if ipaddress.ip_address(o[0]).is_loopback], test_only=True)
 
     def destination(self, host, port, resolver=socket.getaddrinfo):
         """The (address, port) to connect to for host:port, or Refused."""
         host = host.strip("[]")
         if not host or not 0 < port < 65536:
             raise Refused("invalid destination")
+        if self.test_only:
+            try:
+                local = ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                local = host.lower() == "localhost" or host.lower().endswith(".localhost")
+            if not local:               # refused before the name is resolved
+                raise Refused(f"{host}: the pinned test browser opens local test pages only; browsing needs "
+                              f"the system browser")
         try:
             infos = resolver(host, port, type=socket.SOCK_STREAM)
         except (socket.gaierror, UnicodeError) as e:
@@ -65,7 +79,7 @@ class Policy:
             if (str(ipaddress.ip_address(ip)), port) in self.test_origins:
                 return ip, port
         for ip in addrs:
-            if address_allowed(ip):
+            if not self.test_only and address_allowed(ip):
                 return ip, port
         raise Refused(f"{host} resolves only to non-public addresses ({', '.join(addrs[:4])})")
 

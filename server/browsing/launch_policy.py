@@ -4,13 +4,21 @@ from collections import Counter
 from importlib.metadata import version
 import json
 from pathlib import Path
+import re
 
 import playwright
 
 
 PLAYWRIGHT_VERSION = "1.65.3"
 CORE_VERSION = "1.65.2"
-BROWSER_VERSION = "159.0.8154.6"
+BROWSER_VERSION = "159.0.8154.6"      # the pinned source only (local test pages, D-235)
+
+# The system source (D-235) has a floor for each maintained major instead of one exact version. A
+# major between two of these receives no fixes and is refused; one above them all is new.
+FLOORS = {156: (156, 0, 8078, 159),     # Extended Stable
+          159: (159, 0, 8154, 112)}     # Stable
+# Majors whose full suites passed with a driver version; any other is qualified as new.
+QUALIFIED_MAJORS = {"1.65.3": frozenset()}
 
 # Playwright filters whole arguments by equality. One compound switch must
 # match the pinned driver's exact spelling and order, then be replaced once.
@@ -61,9 +69,41 @@ def check_driver():
         raise PolicyError("unreviewed Playwright version (see RUNNING.md 5.2)")
 
 
-def verify(argv, extra, headless, browser_version):
-    if browser_version != BROWSER_VERSION:
-        raise PolicyError("unreviewed Chromium version (see RUNNING.md 5.2)")
+def parse_version(text):
+    """The four numbers of an upstream browser version. Distribution package versions are another
+    thing: only the package manager compares those (browsing/sysbrowser.py)."""
+    if not isinstance(text, str) or not re.fullmatch(r"\d{1,6}(\.\d{1,6}){3}", text, re.A):
+        raise PolicyError(f"unreadable browser version {text!r}")
+    return tuple(int(n) for n in text.split("."))
+
+
+def system_state(version, minimum=None):
+    """"qualified" or "new" for a system browser's upstream version; PolicyError if it is refused."""
+    v = parse_version(version)
+    if v[0] in FLOORS:
+        floor = FLOORS[v[0]]
+        if v < floor:
+            raise PolicyError(f"browser version {version} is below the minimum {'.'.join(map(str, floor))}")
+    elif v[0] < max(FLOORS):
+        raise PolicyError(f"browser version {version} belongs to a major that receives no security fixes")
+    if minimum is not None and v < parse_version(minimum):
+        raise PolicyError(f"browser version {version} is below the configured minimum {minimum}")
+    return "qualified" if v[0] in QUALIFIED_MAJORS.get(PLAYWRIGHT_VERSION, ()) else "new"
+
+
+def check_version(browser_version, system=None):
+    """system: the sysbrowser.Installed of the system source; None for the pinned source."""
+    if system is None:
+        if browser_version != BROWSER_VERSION:
+            raise PolicyError("unreviewed Chromium version (see RUNNING.md 5.2)")
+        return
+    system_state(browser_version, system.minimum)
+    if system.upstream is not None and browser_version != system.upstream:
+        raise PolicyError(f"the browser reports version {browser_version}, its package {system.upstream}")
+
+
+def verify(argv, extra, headless, browser_version, system=None):
+    check_version(browser_version, system)
     profiles = [a for a in argv if a.startswith("--user-data-dir=")]
     if len(profiles) != 1 or not profiles[0].partition("=")[2]:
         raise PolicyError("missing or ambiguous temporary browser profile")
@@ -89,9 +129,9 @@ def arguments(raw):
     return argv[1:]
 
 
-def check_browser(pid, extra, headless, browser_version):
+def check_browser(pid, extra, headless, browser_version, system=None):
     try:
         raw = Path(f"/proc/{pid}/cmdline").read_bytes()
     except OSError as e:
         raise PolicyError("cannot read the browser arguments") from e
-    verify(arguments(raw), extra, headless, browser_version)
+    verify(arguments(raw), extra, headless, browser_version, system)

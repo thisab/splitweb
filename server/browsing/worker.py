@@ -206,7 +206,9 @@ class Worker(threading.Thread):
         from .chromium import Browser
         try:
             w, h = self.viewport()
-            b = self.browser = Browser(self.a.policy, w, h, self.log, backend=getattr(self.a, "browser", None))
+            system = getattr(self.a, "system", None)        # the SystemBrowser (D-235), or None: pinned
+            b = self.browser = Browser(self.a.policy, w, h, self.log, backend=getattr(self.a, "browser", None),
+                                       system=system.current() if system else None)
             self.browser_pid = b.bpid
             # memory_kib queries SystemInfo over the worker's Playwright session.
             self.log(f"Chromium started in {b.startup_ms} ms "
@@ -1025,8 +1027,7 @@ class Worker(threading.Thread):
             self.nav = main_document(r)
             if r is not None and r.headers.get("x-splitweb-refused") == "1":
                 ev = [t for k, t in b.guard.take() if k == "refused"]
-                return ("the name could not be resolved" if ev and all("cannot resolve" in t for t in ev)
-                        else "refused: the address is not a public internet destination")
+                return refusal(ev)
             self.log(f"main document: {describe_chain(self.nav)}")
             try:
                 b.page.wait_for_load_state("networkidle", timeout=SETTLE_MAX_MS)
@@ -1207,12 +1208,19 @@ def initial_refusal(url, message, events):
     return bool(events) and all(e == ("connect_refused", authority) for e in events)
 
 
+def refusal(texts):
+    """What the client is told about the network guard's refusals."""
+    if texts and all("cannot resolve" in t for t in texts):
+        return "the name could not be resolved"
+    if any("pinned test browser" in t for t in texts):
+        return "refused: this server runs the pinned test browser, which opens local test pages only"
+    return "refused: the address is not a public internet destination"
+
+
 def explain(msg, events):
     refused = [t for k, t in events if k == "refused"]
     if refused and ("TUNNEL" in msg or "PROXY" in msg):
-        if all("cannot resolve" in t for t in refused):
-            return "the name could not be resolved"
-        return "refused: the address is not a public internet destination"
+        return refusal(refused)
     for code, text in (("ERR_NAME_NOT_RESOLVED", "the name could not be resolved"),
                        ("ERR_CONNECTION_REFUSED", "the site refused the connection"),
                        ("ERR_TUNNEL_CONNECTION_FAILED", "the site could not be reached"),

@@ -6,11 +6,12 @@ BrowserContexts of a shared browser instead without changing the session (D-091)
 Playwright's sync API is used from the session's own thread.
 """
 import os
+import shutil
 import time
 
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
 
-from . import launch_policy
+from . import launch_policy, sysbrowser
 from .netguard import Guard
 from .xserver import XServer, XServerError
 
@@ -30,6 +31,11 @@ ENV_PASSTHROUGH = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "FONTCO
                    "FONTCONFIG_PATH")       # fonts must match the server's own measurements
 HEADED_ENV = {"HOME", "PATH", "LANG", "TZ", "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS",
               "PULSE_SERVER", "DISPLAY", "XAUTHORITY"} | set(ENV_PASSTHROUGH)     # the headed backend's whole environment
+# The system source's whole environment, on both backends (D-235). HOME is a private directory, so the
+# XDG variables, which could lead back to a shared one, are not passed.
+SYSTEM_ENV = {"HOME", "PATH", "LANG", "TZ", "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "PULSE_SERVER",
+              "DISPLAY", "XAUTHORITY", "FONTCONFIG_FILE", "FONTCONFIG_PATH"}
+SYSTEM_PATH = "/usr/bin:/bin"
 
 
 class SandboxError(Exception):
@@ -111,14 +117,19 @@ def renderer_sandboxed(pid, browser_pid):
 
 
 class Browser:
-    def __init__(self, policy, width, height, log=None, color_scheme="light", backend=None):
+    system = home = code = None     # the system source only (D-235)
+
+    def __init__(self, policy, width, height, log=None, color_scheme="light", backend=None, system=None):
+        """system: the sysbrowser.Installed to run (D-235). Without it the pinned build runs, whose
+        network guard admits local test pages only."""
         self.log = log or (lambda s: None)
-        self.backend = backend or DEFAULT_BACKEND
+        self.system = system        # home: its private directory; code: the FileIds of the code it had mapped
+        self.backend = system.backend if system else backend or DEFAULT_BACKEND
         if self.backend not in BACKENDS:
             raise ValueError(f"unknown browser backend {self.backend!r} (one of {', '.join(BACKENDS)})")
         t0 = time.monotonic()
         self.xserver = self.bpid = None
-        self.guard = Guard(policy, self.log).start()
+        self.guard = Guard(policy if system else policy.for_tests(), self.log).start()
         self.pw = self.browser = self.context = self.page = None
         self.popups = []            # pages the tab opened (window.open, target=_blank)
         self.nav_requests = 0       # navigation requests of the tab's main frame so far ...
@@ -132,15 +143,19 @@ class Browser:
                 try:
                     sw = min(max(width, SCREEN_MIN[0]), SCREEN_MAX[0])
                     sh = min(max(height, SCREEN_MIN[1]), SCREEN_MAX[1])
-                    self.xserver = XServer(sw, sh, self.log).start()
+                    tools = {"xvfb": system.xvfb.path, "bwrap": system.bwrap.path} if system else {}
+                    self.xserver = XServer(sw, sh, self.log, **tools).start()
                 except XServerError as e:
                     raise BackendError(f"X server: {e}")
+            if system:
+                self.home = sysbrowser.make_home()
             self.env = self.environment()
             try:
                 # The sandbox is always on; there is no option to turn it off (D-091).
                 shell = self.backend == "shell"
                 self.browser = self.pw.chromium.launch(
-                    channel=None if shell else "chromium", chromium_sandbox=True,
+                    channel=None if shell or system else "chromium", chromium_sandbox=True,
+                    executable_path=system.exe.path if system else None,
                     headless=shell, env=self.env, args=args + launch_policy.REQUIRED,
                     ignore_default_args=launch_policy.IGNORE)
             except PlaywrightError as e:
@@ -167,8 +182,10 @@ class Browser:
             self.pids = self.processes()
             self.bpid = next((p for t, p in self.pids if t == "browser"), None)
             self.verify_executable()
-            launch_policy.check_browser(self.bpid, args, shell, self.browser.version)
-        except launch_policy.PolicyError as e:
+            launch_policy.check_browser(self.bpid, args, shell, self.browser.version, system)
+            if system:
+                self.code = self.verify_code()
+        except (launch_policy.PolicyError, sysbrowser.BrowserRefused) as e:
             self.close()
             raise BackendError(str(e)) from e
         except Exception:
@@ -182,7 +199,9 @@ class Browser:
         backend: an allowlist (HEADED_ENV), its stated language and time zone, both D-Bus
         addresses and the sound server's leading nowhere, and the private X server's display and
         authority file, always explicit, never inherited (an inherited XAUTHORITY would offer the
-        desktop's cookie to the X server)."""
+        desktop's cookie to the X server). System source (D-235): an allowlist on both backends."""
+        if self.system:
+            return self.system_environment()
         if self.backend != "headed":
             return browser_env()
         env = {k: os.environ[k] for k in ("HOME", "PATH") if k in os.environ}
@@ -197,14 +216,66 @@ class Browser:
             raise BackendError("the headed environment is not the allowlisted one")
         return env
 
+    def system_environment(self):
+        env = {"HOME": os.path.join(self.home, "home"), "PATH": SYSTEM_PATH, "LANG": "C.UTF-8", "TZ": TIMEZONE,
+               "DBUS_SESSION_BUS_ADDRESS": NO_BUS, "DBUS_SYSTEM_BUS_ADDRESS": NO_BUS, "PULSE_SERVER": NO_PULSE}
+        env.update({k: os.environ[k] for k in ("FONTCONFIG_FILE", "FONTCONFIG_PATH") if k in os.environ})
+        if self.xserver:
+            env.update(self.xserver.env())
+            if ":" in env["DISPLAY"] or env["XAUTHORITY"] != self.xserver.xauthority:
+                raise BackendError("the headed environment is not the allowlisted one")
+        if not set(env) <= SYSTEM_ENV:
+            raise BackendError("the browser's environment is not the allowlisted one")
+        return env
+
     def context_locale(self):
-        """The headed backend states its language and time zone (D-204); the shell backend sets
-        neither, so it behaves as before D-204."""
-        return {"locale": LOCALE, "timezone_id": TIMEZONE} if self.backend == "headed" else {}
+        """The headed backend and the system source state their language and time zone (D-204, D-235);
+        the pinned shell sets neither, so it behaves as before D-204."""
+        return {"locale": LOCALE, "timezone_id": TIMEZONE} if self.backend == "headed" or self.system else {}
+
+    def all_pids(self):
+        """Every process of this browser that can be found: those CDP lists, its session, and (system
+        source) those whose command line names its private home, such as a crash handler that left
+        the session."""
+        found = dict.fromkeys(p for _, p in self.processes())
+        found.update(dict.fromkeys(session_pids(self.bpid) if self.bpid else []))
+        if self.home:
+            mark = os.fsencode(self.home) + b"/"
+            for d in os.listdir("/proc"):
+                if d.isdigit() and int(d) not in found:
+                    try:
+                        with open(f"/proc/{d}/cmdline", "rb") as f:
+                            if mark in f.read():
+                                found[int(d)] = None
+                    except OSError:
+                        pass
+        return list(found)
+
+    def verify_code(self):
+        """SYSTEM-BROWSER.md 3.1: every executable mapping of every process. Generated code is allowed
+        only in a process that is a renderer and has the renderer sandbox."""
+        def generated(pid):
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    named = "--type=renderer" in launch_policy.arguments(f.read())
+            except OSError:
+                named = False
+            return ((named or pid in {p for t, p in self.processes() if t == "renderer"})
+                    and renderer_sandboxed(pid, self.bpid) is True)
+        return sysbrowser.check_mappings(self.all_pids(), generated).files
 
     def verify_executable(self):
         """Fails closed unless the browser process runs the backend's own executable."""
         bpid = next((p for t, p in self.pids if t == "browser"), None)
+        if self.system:
+            want = self.system.exe
+            try:
+                path, st = os.readlink(f"/proc/{bpid}/exe"), os.stat(f"/proc/{bpid}/exe")
+            except OSError as e:
+                raise BackendError("the browser's executable cannot be identified") from e
+            if path != want.path or (st.st_dev, st.st_ino) != (want.dev, want.ino):
+                raise BackendError(f"the browser runs {path}, not the executable that was checked")
+            return
         want = EXECUTABLES[self.backend]
         try:
             got = os.path.basename(os.readlink(f"/proc/{bpid}/exe")) if bpid else None
@@ -322,20 +393,23 @@ class Browser:
             if not alive or time.monotonic() >= deadline:
                 break
             time.sleep(0.1)
+        if self.home:
+            shutil.rmtree(self.home, ignore_errors=True)
+            self.home = None
         return list(dict.fromkeys(alive + survivors))
 
 
 RUNNING_HINT = 'See docs/RUNNING.md, "Chromium sandbox".'
 
 
-def preflight(log=None, backend=None):
+def preflight(log=None, backend=None, system=None):
     """Startup check, before any session is accepted: Chromium starts with its sandbox and
     its renderers are sandboxed. Returns (ok, message); never changes the system and never
     retries without the sandbox."""
     from .netguard import Policy
     try:
-        b = Browser(Policy(), 320, 240, log, backend=backend)
-    except BackendError as e:
+        b = Browser(Policy(), 320, 240, log, backend=backend, system=system.current() if system else None)
+    except (BackendError, sysbrowser.BrowserRefused) as e:
         return False, f"the browser backend cannot run: {e}. {RUNNING_HINT}"
     except SandboxError as e:
         return False, (f"Chromium did not start with its sandbox: {e}. On Ubuntu 23.10 and later "
@@ -350,6 +424,9 @@ def preflight(log=None, backend=None):
         ms = b.startup_ms
         bpid = next((p for t, p in b.processes() if t == "browser"), None)
         mine, theirs = apparmor_label("self"), apparmor_label(bpid) if bpid else None
+        if theirs and theirs == mine and theirs != "unconfined" and system:
+            return False, ("the system browser runs under the AppArmor label of the launching session "
+                           f"({theirs}); start the server from a service or a plain login. {RUNNING_HINT}")
         if theirs and theirs == mine and theirs != "unconfined":
             warning = ("; WARNING: sandbox works only because of the label inherited from the "
                        "launching session; see docs/RUNNING.md")

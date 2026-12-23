@@ -1,0 +1,14 @@
+# Any distribution: the operator names the executable; no package or support data is available.
+name = "generic"
+packages = ""
+
+[shell]
+executables = []
+
+[headed]
+executables = []
+xvfb = "/usr/bin/Xvfb"
+bwrap = "/usr/bin/bwrap"
+
+[files]
+config = ["/etc/chromium", "/etc/chromium.d", "/etc/chromium-browser", "/etc/opt/chrome"]
