@@ -9628,3 +9628,21 @@ its cookies. Debian builds with `is_cfi=false`, so that mitigation is absent.
 **Consequences.** On acceptance of the deployment, B1 and B2 close for production only; both stay recorded
 for the test builds. D-216's version check is split into driver, pinned browser and system browser rules;
 its argument inventory is unchanged.
+
+## D-236 · 2026-12-23 · WebRTC is limited under both names of the switch
+
+**Context.** D-092 starts every browser with `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`, so
+that WebRTC cannot send UDP around the network guard. Only the headless shell reads that name. The full
+Chromium build reads `--webrtc-ip-handling-policy` and ignores the other. On the headed backend (D-204,
+D-206) a page could therefore make the browser send STUN and TURN packets by UDP to any address the server
+reaches, private ones included. Chrome for Testing 159 and a distribution's Chromium 156 both did so in a
+local test; the headless shell did not. The existing guard test counted TCP connections only. The
+qualification checks written for D-235 found it.
+
+**Decision.** The network guard passes the policy under both names, on both backends. A test counts the UDP
+packets that reach a local socket, and the system browser's qualification repeats it at every start.
+
+**Consequences.** With both switches no packet arrived, on the three builds tested. The published release 0.5-A
+is affected where its optional `--browser headed` is used; its default, the headless shell, is not. A page
+could learn the server's public address and send connection checks to UDP services in its network. Until a
+corrected release exists, users of 0.5-A should not browse untrusted sites with the headed backend.

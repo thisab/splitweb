@@ -152,6 +152,29 @@ class ChromiumGuardTest(unittest.TestCase):
             trap.close()
         self.assertEqual(alive, [], "browser processes left after close")
 
+    def test_webrtc_sends_nothing_around_the_guard(self):
+        """D-236: STUN and TURN servers named by a page are not contacted over UDP."""
+        from browsing.chromium import Browser
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(udp.close)
+        udp.bind(("127.0.0.1", 0))
+        udp.setblocking(False)
+        b = Browser(Policy(), 640, 480)
+        try:
+            state = b.page.evaluate("""async port => {
+              const c = new RTCPeerConnection({iceServers: [{urls: `stun:127.0.0.1:${port}`},
+                {urls: `turn:127.0.0.1:${port}?transport=udp`, username: 'a', credential: 'b'}]});
+              c.createDataChannel('x');
+              await c.setLocalDescription(await c.createOffer());
+              await new Promise(r => { c.onicegatheringstatechange = () => c.iceGatheringState == 'complete' && r();
+                                       setTimeout(r, 2500) });
+              return c.localDescription.type }""", udp.getsockname()[1])
+            self.assertEqual(state, "offer")        # WebRTC itself ran
+            with self.assertRaises(BlockingIOError):
+                udp.recvfrom(2048)
+        finally:
+            self.assertEqual(b.close(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
