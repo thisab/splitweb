@@ -28,13 +28,25 @@ import time
 HEAD_MAX = 65536
 IDLE_SECONDS = 60
 CONNECT_TIMEOUT = 15
+NAT64 = ipaddress.ip_network("64:ff9b::/96")            # RFC 6052
+GLOBAL6 = ipaddress.ip_network("2000::/3")              # all that is assigned as global unicast
+# refused by name: what is_global says of these differs between Python versions
+SPECIAL = [ipaddress.ip_network(n) for n in ("192.0.0.0/24", "2001::/32", "2002::/16", "3fff::/20")]
+
+
+def reached(ip):
+    """The address that a connection to ip arrives at: the IPv4 address inside a mapped or NAT64 one."""
+    a = ipaddress.ip_address(ip)
+    if a.version == 6 and (a.ipv4_mapped or a in NAT64):
+        a = ipaddress.IPv4Address(int(a) & 0xFFFFFFFF)
+    return a
 
 
 def address_allowed(ip):
-    """True if a connection to this address may be made (globally routable unicast)."""
-    a = ipaddress.ip_address(ip)
-    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
-        a = a.ipv4_mapped
+    """True if the address is globally routable unicast."""
+    a = reached(ip)
+    if a.version == 6 and a not in GLOBAL6 or any(a in n for n in SPECIAL if n.version == a.version):
+        return False
     return a.is_global and not a.is_multicast
 
 

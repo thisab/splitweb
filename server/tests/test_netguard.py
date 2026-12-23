@@ -37,6 +37,16 @@ class PolicyTest(unittest.TestCase):
         for ip in ALLOWED:
             self.assertTrue(address_allowed(ip), ip)
 
+    def test_addresses_that_carry_another(self):
+        for ip in ("64:ff9b::a00:1", "64:ff9b::7f00:1", "64:ff9b:1::808:808", "2002:a00:1::1", "2002:808:808::1", "2001::1",
+                   "::10.0.0.1", "::127.0.0.1", "::ffff:0:a00:1", "::ffff:10.0.0.1"):
+            self.assertFalse(address_allowed(ip), ip)
+        self.assertTrue(address_allowed("64:ff9b::808:808"))
+
+    def test_ranges_that_are_not_global_unicast(self):
+        for ip in ("fec0::1", "100::1", "100:0:0:1::1", "5f00::1", "4000::1", "3fff::1", "2001:db8::1", "192.0.0.9", "192.0.0.200"):
+            self.assertFalse(address_allowed(ip), ip)
+
     def test_destination(self):
         r = fake_resolver({"pub": ["8.8.8.8"], "loop": ["127.0.0.1"], "mixed": ["10.0.0.1", "8.8.4.4"],
                            "rebind": ["::ffff:192.168.0.1"], "lh": ["127.0.0.1", "::1"]})
