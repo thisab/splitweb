@@ -51,21 +51,26 @@ scrolls and reports clicks, typed addresses and the like.
 +----------------------------------------------+
 ```
 
-## Release 0.5-A (public preview)
+## Release 0.5-B (public preview, security maintenance)
 
-Splitweb is a complete client-server system, released as two parts of one version:
+0.5-B corrects security defects of the **server** ([release notes](docs/RELEASE-NOTES-0.5-B.md)).
+The Windows client is unchanged: it is the package of 0.5-A, with the same bytes and the same
+name, and it says "0.5-A" in Help, About. Anyone who runs the server of 0.5-A should replace it.
+
+Splitweb is a complete client-server system in two parts:
 
 - **the client**: a prebuilt Windows package,
   [`splitweb-0.5-A-win9x.zip`](https://github.com/thisab/splitweb/releases/download/0.5-A/splitweb-0.5-A-win9x.zip)
   (275,075 bytes, SHA-256
   `edf5ed156fe8630568177922cd3b663878efefd359d2bbbdde494b5da930f25b`), on the
   [release page](https://github.com/thisab/splitweb/releases/tag/0.5-A) with its release notes;
-- **the server**: Python source, distributed through the release tag `0.5-A` (a clone of
+- **the server**: Python source, distributed through the release tag `0.5-B` (a clone of
   the tag, or the source archives on the release page). It runs from that checkout.
 
 Server and client speak protocol 0.5, which is experimental. They must match it exactly, so
-use the server of the same release as the client. Release notes:
-[`docs/RELEASE-NOTES-0.5-A.md`](docs/RELEASE-NOTES-0.5-A.md).
+use the server of 0.5-B with the client of 0.5-A. Release notes:
+[`docs/RELEASE-NOTES-0.5-B.md`](docs/RELEASE-NOTES-0.5-B.md) (what changed) and
+[`docs/RELEASE-NOTES-0.5-A.md`](docs/RELEASE-NOTES-0.5-A.md) (everything else).
 
 ## Requirements
 
@@ -100,10 +105,10 @@ untested. 16-colour modes and smaller screens are not supported: the client warn
 
 **1. Server** (Linux; once per installation). Clone the repository at the release tag, or
 download the release's source archive ("Source code", zip or tar.gz) from the
-[release page](https://github.com/thisab/splitweb/releases/tag/0.5-A) and unpack it. Then:
+[release page](https://github.com/thisab/splitweb/releases/tag/0.5-B) and unpack it. Then:
 
 ```
-git clone --branch 0.5-A https://github.com/thisab/splitweb.git
+git clone --branch 0.5-B https://github.com/thisab/splitweb.git
 cd splitweb                    # or the directory unpacked from the source archive
 python3 -m venv .venv
 .venv/bin/pip install -r server/requirements.txt
@@ -199,7 +204,7 @@ with its licence files ([`docs/RELEASING.md`](docs/RELEASING.md)).
 
 ## Status and limitations
 
-0.5-A is a **public preview**: protocol 0.5 is experimental, and server and client must match
+0.5-B is a **public preview**: protocol 0.5 is experimental, and server and client must match
 it exactly. Browsing was accepted on 2026-12-18 with the limitations below, and the final
 validation (host checks, and manual display checks at 640x480 and in 256- and 16-colour
 modes) passed. It does not work with every website.
@@ -234,6 +239,9 @@ beyond TCP checksums. It is meant for a trusted network isolated by its operator
 - Plaintext is enabled only when configured explicitly at both ends (`--plaintext` on the
   server, `transport=plaintext` in the client), and the server binds `127.0.0.1` by default.
 - Chromium always runs with its sandbox; there is no option to disable it.
+- The Chromium builds that Playwright downloads do not update themselves, and the pinned one lacks
+  later security fixes. Do not open sites you do not trust
+  ([release notes](docs/RELEASE-NOTES-0.5-B.md), section 3).
 - A network guard is designed to refuse private, loopback and other non-public
   destinations. It reduces the risk of the browser being used to reach the server's own
   network, but it is not a guarantee; see its documented limits.

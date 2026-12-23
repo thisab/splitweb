@@ -3,7 +3,8 @@
 **Status (2026-12-18).** The first public binary release is the preview 0.5-A (protocol 0.5;
 there was never a 0.4 release). Its client package, `splitweb-0.5-A-win9x.zip`, holds the
 executable measured on the Pentium MMX 233 (D-209, D-210); the server is distributed as source
-through the release tag `0.5-A`. Final validation: `docs/d/D8-VALIDATION.md` §11.21. Release
+through the release tag `0.5-A`. The maintenance release 0.5-B changes the server's source only
+and keeps that client package (`docs/RELEASE-NOTES-0.5-B.md`). Final validation: `docs/d/D8-VALIDATION.md` §11.21. Release
 notes: `docs/RELEASE-NOTES-0.5-A.md`.
 
 **Historical development binaries are not to be published.** The executables of protocols
@@ -16,6 +17,9 @@ own verification against this checklist before publication; none is planned.
 This checklist is a technical procedure, not legal advice, and completing it is not a claim
 of compliance. Decisions: D-018, D-118, D-132, D-157. Component records: `THIRD_PARTY.md`.
 Contribution and licensing rules: `CONTRIBUTING.md`.
+
+**Every release with server changes:** the server tests pass on both backends (`SPLITWEB_TEST_BROWSER=shell`, then
+`headed`). One backend is not enough: the defect of D-236 shows on the headed one only.
 
 ## 1. Toolchain identity
 

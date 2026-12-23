@@ -8530,3 +8530,51 @@ not extend to new text. History is not rewritten.
 clone address. A placeholder for the owner: end users would have to find the address themselves.
 
 **Rationale.** The repository's public address is not private infrastructure. End users need working links.
+
+## D-236 · 2026-12-23 · WebRTC is limited under both names of the switch
+
+(D-212 to D-235 and D-237 to D-239 belong to the development version and are not part of this release.)
+
+**Context.** D-092 starts every browser with `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`, so
+that WebRTC cannot send UDP around the network guard. Only the headless shell reads that name. The full
+Chromium build reads `--webrtc-ip-handling-policy` and ignores the other. On the headed backend (D-204,
+D-206) a page could therefore make the browser send STUN and TURN packets by UDP to any address the server
+reaches, private ones included. The existing guard test counted TCP connections only.
+
+**Decision.** The network guard passes the policy under both names, on both backends. A test counts the UDP
+packets that reach a local socket. The network guard also admits IPv6 only in the global unicast range, 2000::/3, without
+6to4 and Teredo; a NAT64 address is judged by the IPv4 address inside. Ranges on which Python versions differ are named.
+
+**Consequences.** Release 0.5-A is affected: by the first defect where its optional `--browser headed` is used, by
+the second on both backends, in networks that route such addresses. Release 0.5-B corrects both. The client is
+unchanged.
+
+## D-240 · 2026-12-23 · The network guard refuses this computer's own addresses and networks
+
+**Context.** The guard (D-092) refused destinations by range: private, loopback and other special addresses. A public
+address was accepted even when it was the server's own, as on a rented server or with global IPv6 at home. A site
+sees that address, can answer its own name with it, and the connection then stays inside the computer: services that
+listen on all addresses were in reach of a page, although a router or an outside firewall protects them. Devices in the same
+network with public addresses were in reach as well. Found by an independent review; no use of it is known.
+
+**Decision.** Before each connection the guard reads the kernel's routes. Whatever its range, it refuses an address
+- that is local to the computer;
+- in a network that the computer reaches without a router, over an interface where devices find each other (Ethernet, Wi-Fi, bridges);
+- in the network of the computer's own address on a tunnel, such as a VPN's.
+If the routes cannot be read, the connection is refused. An IPv4 address inside a mapped or NAT64 address is judged in its place.
+
+**Alternatives.**
+- Comparing with a list of addresses read at the start: addresses change while the server runs, IPv6 ones daily.
+- Every network routed into a tunnel: a VPN that carries all traffic, or a long list of public networks, would then stop
+  normal browsing.
+
+**Limits.** The guard cannot know, and an operator has to protect by a firewall or by passwords:
+- the router's own public address, which some routers answer from inside;
+- other networks of the same site that lie behind a router, and those behind a VPN, that use public addresses;
+- the computer around a container or virtual machine in which the server runs: its public address is not local there;
+- a NAT64 prefix that a network has chosen for itself.
+- a directly attached network whose route names the computer's own address as its router, or that is reached over an interface
+  without ARP other than by the computer's own address there: old or unusual configurations.
+
+Two rare configurations lose public sites, because their routes do not name a router: nexthop objects with
+`net.ipv4.nexthop_compat_mode` set to 0, and the whole internet routed directly to an Ethernet interface in two halves.
