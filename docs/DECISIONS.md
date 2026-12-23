@@ -8211,6 +8211,8 @@ verified inside the scope, and none remained afterwards.
   session: no profile covers the full build's path, and on a host that restricts unprivileged user namespaces a server
   started from a service or remote login would most likely refuse to start (it fails closed; not tested).
 
+*Reopened by D-244: B is evaluated again, for deployment reasons.*
+
 **Status.** B is rejected. C is not adopted: it remains a candidate opt-in configuration (D-054), not a default,
 pending one CNN load under C with the equivalent settings (needs authorization), a layer equivalence check on a
 deterministic local page, an AppArmor profile for the full build (a system change), a server-managed Xvfb per session,
@@ -9579,7 +9581,8 @@ decision.
 ## D-235 · 2026-12-23 · System browser for production; Debian stable is the reference deployment
 
 **Status.** Accepted, with the amendments included below. Phases 0 to 2 of `docs/d/SYSTEM-BROWSER.md` are
-authorized; the deployment itself is not yet accepted.
+authorized; the deployment itself is not yet accepted. Amended by D-241 (personal mode; Debian is the reference, not a
+requirement), D-242 (Google Chrome, where the user provides and selects it) and D-243 (two version floors).
 
 **Context.** The server runs the builds Playwright downloads. They do not update themselves, Chromium's
 security FAQ limits them to trusted content, and their licensing is open (D-234, B1 and B2). For
@@ -9656,6 +9659,8 @@ is judged by the IPv4 address inside. Ranges on which Python versions differ are
 only from the package lists. If their refresh stopped, no update was ever seen, and the server only warned: a
 browser could stay in service without limit.
 
+**Status.** Accepted; holds for managed mode. D-241 sets other limits for personal mode.
+
 **Decision.** With a package profile, new sessions and the server's start are refused when the newest security lists
 seen were signed 7 days ago or longer, or when none were ever seen. The limit is fixed.
 - The age counts from the date in the security suite's signed index. The package manager checked the signature, unless root
@@ -9708,6 +9713,9 @@ test modules failed at times on a busy computer.
 
 ## D-239 · 2026-12-23 · System browser: decisions for phases 3 to 5
 
+**Status.** Accepted. Since D-241 the virtual machine, the service and the operating system's network containment belong to
+the reference platform and to managed mode; they are no condition for personal mode.
+
 **Context.** D-235 left open the platform's approval, the browser's own requests, forms not yet submitted at the 24-hour limit, and
 how much the network guard alone may carry. D-236 showed that a browser option can fail without a message.
 
@@ -9754,3 +9762,96 @@ If the routes cannot be read, the connection is refused. An IPv4 address inside 
 Two rare configurations lose public sites, because their routes do not name a router: nexthop objects with
 `net.ipv4.nexthop_compat_mode` set to 0, and the whole internet routed directly to an Ethernet interface in two halves.
 Independent containment by the operating system (D-239) will cover those that an operator can name.
+
+## D-241 · 2026-12-23 · Portable server directory; personal and managed modes
+
+**Context.** The server must run on the computer that a user already has. A dedicated machine, a virtual machine or another
+operating system must not be a condition. D-235 to D-239 described one deployment only: Debian, with a service account.
+
+**Decision.**
+- The server is distributed for Linux as a portable directory: a relocatable CPython, the unmodified wheels of the pinned
+  dependencies, the source files in their present layout, and a launcher.
+- The first form is a small archive with the project's own files only. On its first start it fetches the interpreter and the
+  wheels from their publishers and checks each against a SHA-256 in the archive. A complete archive for use without a
+  network is deferred, and with it the question of redistributing OpenSSL inside CPython and Node.js.
+- Two modes, stated in the browser configuration:
+
+| | Personal | Managed |
+|---|---|---|
+| For | an ordinary desktop account | a dedicated account, service or machine |
+| Sessions at once, by default | 1 | as today |
+| Server files | may belong to the user | belong to root |
+| Package lists without refresh (D-237) | warning from 7 days, refusal from 30, where they can be read | refusal from 7 days |
+| Known update not installed (D-235) | refusal from 7 days | the same |
+| System service, containment by the operating system (D-239) | not required | required on acceptance |
+
+- The mode changes nothing else. The browser's sandbox, its isolation, the launch checks, qualification, temporary profiles, the
+  ownership of the browser's files and the network guard are the same in both.
+- Debian stays the reference platform. Its validation is no condition for a release in personal mode.
+
+**Alternatives.** Full comparison in the project's records; in short:
+- PyInstaller and Nuitka: no interpreter to start the qualification with, no source files for its key, and a library path that
+  `clean_environment()` refuses. Changes in security code for no gain to the user.
+- One file (onefile, AppImage): another path at each start, so a full qualification each time, or a weaker identity.
+- Distribution packages: one build per distribution; possible later from the same directory.
+
+**Costs in personal mode**, to be stated in the user's documentation:
+- A profile without package data (generic) cannot tell that an update is pending. Only the version floors (D-243) and the age of the
+  executable then speak, and an old copy of the server knows old floors only.
+- With package data, lists that nobody refreshes can hide a pending update for up to 30 days.
+- The network guard is the only layer that protects the local network. If it fails, as in D-236, none is behind it.
+- Code that escapes the browser's sandbox runs as the user, and can change the server's files as well as the user's own.
+
+## D-242 · 2026-12-23 · Browsers provided by the operator; Google Chrome as an option
+
+**Context.** Ubuntu ships Chromium as a Snap only, which is outside the design (D-235). D-235 excluded Google Chrome because it is
+proprietary and contains Widevine. A standard Ubuntu desktop then has no browser that the server accepts. The licence policy
+did not distinguish what the project depends on or distributes from what users have on their computers.
+
+**Decision.**
+- New category, *operator-provided program*: a program that the user installed for themselves, from its publisher and under its
+  terms, and that the server only starts. The project does not distribute, mirror, download or install it, does not need it, and
+  states its licence. The licence rules for dependencies do not apply to it. It is named one by one, by a decision.
+- Google Chrome is the first. It is used only where the user selects it explicitly. Its presence alone selects nothing.
+- Chromium stays preferred and is the reference implementation. No function may exist for Chrome only.
+- Every check of D-235 holds for Chrome: ownership, launch arguments, mapped code, sandbox, temporary profile, environment, network
+  guard, qualification. One result differs: Widevine is reported, not refused, for this browser only. The server does not use it.
+- Chrome's own requests to its publisher are measured and documented before it is offered.
+
+**Alternatives.**
+- A third-party Chromium archive on Ubuntu: works, but the project would recommend a publisher that it cannot vouch for.
+- Playwright's builds: not updated between releases, and limited to test pages (D-235).
+- Any installed browser: Edge and Brave number their versions differently, so the floors say nothing about them.
+
+**Consequences.** This amends D-235, which rejected Chrome and required that Widevine be absent. B1 and B2 (Playwright's downloads)
+are unchanged. Chrome is not supported until its profile exists and stage 1 (`docs/d/PORTABLE-TRIALS.md`) has passed.
+
+## D-243 · 2026-12-23 · A security floor and a recommended floor for browser versions
+
+**Context.** D-235 has one floor for each maintained major version. Distributions publish a fixed version days after its release. On
+2026-12-23 the floor for 159 was already refusing Fedora's current stable package.
+
+**Decision.** Each maintained major has two floors, each with the reason and date in the code.
+- **Security floor**, absolute: below it a browser is refused, with no grace period and no setting to lower it.
+- **Recommended floor**: below it there is a warning for 7 days from its publication, then refusal. The date is part of the data, so
+  the refusal also comes in a copy that is not updated.
+- A new upstream release normally raises the recommended floor. It raises the security floor at once when its publisher reports that a
+  fixed defect is being exploited, or when the project finds that older versions break one of its boundaries.
+- Single versions can be rejected explicitly. That is absolute too.
+- A failed check of a security boundary is never subject to a grace period. Majors without support stay refused.
+
+**Alternatives.** One floor with a general grace period: it would also delay the refusal of versions known to be attacked. No floor: a
+profile without package data would then accept any age.
+
+**Costs.** Up to 7 days in which a browser with published, not known to be exploited, defects is accepted. Each floor needs a
+judgement when it is raised. A copy of the server knows only the floors it was published with.
+
+## D-244 · 2026-12-23 · New headless is evaluated again, for deployment reasons
+
+**Context.** D-204 rejected the full Chromium build in its headless mode (its configuration B), because it brought no gain in compatibility
+over the headless shell. That comparison assumed a headless shell. Most distributions and Google Chrome have none. The headed
+backend needs Xvfb and bubblewrap, and bubblewrap needs an AppArmor profile that Ubuntu 24.04 ships only as an extra.
+
+**Decision.** Configuration B is evaluated experimentally, for deployment portability and fewer system packages. Compatibility with sites is
+not its justification. Whether it becomes a backend, and whether in the first release, is decided after stage 1 has
+measured compatibility, security and resources (`docs/d/PORTABLE-TRIALS.md`). Until then the launch policy keeps refusing it.

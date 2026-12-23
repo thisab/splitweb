@@ -1,6 +1,6 @@
 # Third-party components
 
-This file records every piece of third-party software the project uses, in four
+This file records every piece of third-party software the project uses, in five
 categories that have different rules:
 
 | Category | What it is | Rule |
@@ -8,9 +8,11 @@ categories that have different rules:
 | **Incorporated code** | third-party source copied, adapted or vendored into this repository | allowed only under a license compatible with MIT, with its copyright and license notices kept next to the code and listed here. Never from GPL or LGPL projects (Wine, ReactOS, DOSEMU, QEMU, 86Box and others); reading them for reference is fine, copying is not |
 | **External dependencies** | software the project's programs load or drive at run time, installed separately | the license must be OSI-approved, or a well-known permissive license that is FSF-free and compatible with MIT (for example MIT-CMU, PSF-2.0, CC0-1.0) |
 | **Development tools** | compilers, test and analysis tools, used to build or check the project but not shipped | same license rule as external dependencies |
+| **Operator-provided programs** | programs that users installed for themselves and that the server only starts; the project does not distribute, download, install or need them (D-242) | named one by one, by a decision, with their license stated; the license rule for dependencies does not apply. A free alternative must exist and stay the reference |
 | **Redistributed runtimes** | third-party code that ends up inside, or next to, binaries the project distributes | same license rule, plus whatever notice the license requires in the distribution |
 
-Non-free licenses are rejected in every category.
+Non-free licenses are rejected in every category except operator-provided programs. That category has one
+approved entry, Google Chrome (D-242), which the server does not support yet.
 
 **OSI approval is not permission to copy.** That a license is OSI-approved (or otherwise
 accepted) only means the component may be *used* as a dependency or tool. Incorporating

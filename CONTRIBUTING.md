@@ -42,6 +42,8 @@ with an existing decision. Do not commit the material in the meantime.
 - Splitweb's own material is MIT (`LICENSE`).
 - Dependencies need an OSI-approved licence, or a well-known permissive FSF-free licence
   compatible with MIT (D-025). Non-free licences are rejected.
+- A program that users installed for themselves and that the server only starts is not a dependency.
+  Each needs a decision of its own; the project never distributes, downloads or requires it (D-242).
 - A licence that permits use does not by itself permit copying source into the repository
   (D-037). Incorporated code needs a licence compatible with MIT for that use, keeps its
   notices, and is listed under "Incorporated code" in `THIRD_PARTY.md`.

@@ -1,7 +1,8 @@
 # System browser: architecture, deployment and implementation plan
 
 Status: approved with amendments (D-235, D-239, 2026-12-23). Phases 0 to 2 are implemented; phase 3 onwards needs
-its own approval. Section 11 states what is implemented.
+its own approval. Since D-241 this document describes the reference platform and managed mode; personal mode on ordinary
+computers is prepared in `PORTABLE-TRIALS.md`. D-242 and D-243 change the rules for Chrome and the version floors; none of this is implemented. Section 11 states what is implemented.
 
 ## 1. Existing evidence
 No new benchmark is proposed. What the recorded measurements already settle (Ubuntu host, unpacked

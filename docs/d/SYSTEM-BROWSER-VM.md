@@ -2,6 +2,7 @@
 
 Status: plan (D-239, 2026-12-23). Nothing here has been created. Creating the machine, installing packages in it and the
 network access that needs require their own approval. Architecture and criteria: `SYSTEM-BROWSER.md`.
+Since D-241 this is a test platform of the project, never a requirement for users.
 
 **Purpose.** Show on Debian's own packages, kernel and AppArmor what the development host cannot: that both backends
 qualify, that the server suites pass, and what each browser asks for on its own. The service, the firewall of the final
