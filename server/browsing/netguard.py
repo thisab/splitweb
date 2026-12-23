@@ -227,7 +227,10 @@ class Guard:
     def chromium_args(self):
         return [f"--proxy-server=http://127.0.0.1:{self.port}",
                 "--proxy-bypass-list=<-loopback>",
-                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+                # the same policy under both its names: the headless shell reads the first only, the
+                # full browser the second only, and each ignores the other (D-236)
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                "--webrtc-ip-handling-policy=disable_non_proxied_udp"]
 
     def stop(self):
         self.srv.shutdown()
