@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 from playwright.sync_api import Error, TimeoutError as PlaywrightTimeout
 
+import tests  # noqa: F401  the browser asked for, checked (D-238)
 from browse import BrowseSession
 from browsing.chromium import Browser
 from browsing.netguard import Policy

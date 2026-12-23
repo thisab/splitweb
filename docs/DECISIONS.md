@@ -9679,6 +9679,33 @@ seen were signed 7 days ago or longer, or when none were ever seen. The limit is
 ahead and is then corrected leaves too high an age until newer lists arrive: early refusal, never a late one. An
 update record written before this decision is kept, and the lists' age starts with the next look.
 
+## D-238 · 2026-12-23 · The tests prove which browser they run
+
+**Context.** The suites are to run on the system browser as well (`docs/d/SYSTEM-BROWSER.md`, section 10). A setting that is
+misspelled, or a browser that is refused, must not lead to a run on the pinned build that looks like a pass. In addition, three
+test modules failed at times on a busy computer.
+
+**Decision.**
+- `SPLITWEB_TEST_SOURCE` (`pinned`, `system`), `SPLITWEB_TEST_BROWSER` and, for the system source, `SPLITWEB_TEST_BROWSER_CONFIG`
+  choose the browser. Wrong, unknown or incomplete settings end the run, and so does a system browser
+  that cannot be found or whose updates are overdue. If its qualification fails, every test that needs a browser fails.
+- With the system source the tests take the browser from the same code as a session: cleaned environment, updates, qualification.
+- After every launch, in the tests' process and in each server they start, the process's own executable and command line, the
+  backend and the network policy are compared with the request. A difference is an error. These launches are recorded, and each
+  run ends with lines that name them. The qualification's own launches, in a separate process, are in the log only.
+- Every test module that can start a browser imports these checks, so that it cannot be run by itself without them; a test
+  looks for modules that do not.
+- The network policy is always the one for local pages.
+- Tests about Playwright's own build are skipped with the system source, with that reason.
+- Tests do not measure the computer's speed. Time limits of the product are tested with a clock of the test's own; the tests of
+  real pages get limits that only a fault reaches. Host-wide X11 connections, which other programs open, are compared only by the
+  tests of a real X server.
+
+**Alternatives.**
+- A default configuration for the system source: it would guess the profile, and hide which file was used.
+- Trusting `Browser.system`: it is what the launcher believes, not what runs.
+- Repeating failed tests: it hides real faults.
+
 ## D-240 · 2026-12-23 · The network guard refuses this computer's own addresses and networks
 
 **Context.** The guard (D-092) refused destinations by range: private, loopback and other special addresses. A public

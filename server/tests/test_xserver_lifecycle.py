@@ -24,6 +24,7 @@ from unittest import mock
 
 from browsing import xserver
 from browsing.xserver import DIR_PREFIX
+from tests import BROWSE, browser_args
 from tests.test_xserver import REAL_XVFB, host_x11, pid_gone, wait_for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -352,7 +353,7 @@ class HeadedLifecycle(unittest.TestCase):
         env = dict(os.environ, RUNTIME_DIRECTORY=self.runtime)
         argv = ["systemd-run", "--user", "--scope", "-q", "--collect", "--unit", self.scope,
                 "-p", "MemoryMax=2G", "-p", "MemorySwapMax=0", PYTHON,
-                os.path.join(SERVER_DIR, "browse.py"), "--plaintext", "--browser", "headed",
+                BROWSE, "--plaintext", *browser_args("headed"),
                 "--port", str(self.port), "--allow-test-origin", "127.0.0.1:%d" % self.wp]
         self.srv = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True)

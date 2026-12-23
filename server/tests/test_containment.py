@@ -3,8 +3,12 @@ so it stays in the server's cgroup (RUNNING.md 5.8). The cgroup check is meaning
 tests run with a desktop session bus in the environment (DBUS_SESSION_BUS_ADDRESS set): that is
 the case in which Chromium used to leave. Needs the Chromium sandbox (server/check_sandbox.py)."""
 import os
+import sys
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import tests  # noqa: E402,F401  the browser asked for, checked (D-238)
 from browsing.chromium import NO_BUS, Browser, browser_env
 from browsing.netguard import Policy
 

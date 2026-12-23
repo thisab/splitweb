@@ -17,7 +17,7 @@ from unittest import mock
 from browsing import browserconf as C, launch_policy as L, sysbrowser as S, updates as U
 from browsing.chromium import SYSTEM_ENV, BackendError, Browser
 from browsing.netguard import LocalPolicy, Policy, Refused, address_allowed
-from tests import pagesrv
+from tests import pagesrv, pinned_only
 
 ME = os.geteuid()
 ELF = b"\x7fELF" + bytes(60)
@@ -687,6 +687,7 @@ class PinnedSource(unittest.TestCase):
             self.assertFalse(address_allowed(ip), ip)
         self.assertTrue(address_allowed("64:ff9b::808:808"))
 
+    @pinned_only
     def test_browser_applies_it(self):
         b = Browser(Policy([("93.184.216.34", 80)]), 320, 240)
         try:
@@ -745,6 +746,7 @@ class RealLaunch(unittest.TestCase):
         if st.st_uid not in (0, ME) or not stat.S_ISLNK(st.st_mode) and st.st_mode & 0o002:
             raise S.BrowserRefused(f"{path} cannot be trusted")
 
+    @pinned_only
     def test_shell(self):
         b = Browser(Policy(), 320, 240, backend="shell")
         try:

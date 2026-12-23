@@ -18,6 +18,7 @@ sys.path.insert(0, HERE)
 
 from swcore.session import encode_pixels  # noqa: E402
 from browsing.convert import pack  # noqa: E402
+from tests import ENV  # noqa: E402
 
 PAGES = os.path.join(HERE, "pages")
 
@@ -277,7 +278,7 @@ class ConvertTest(unittest.TestCase):
                     cand = [abs(cx - x / 64) for cx, top in rows.get(c.upper(), ())
                             if 0 < base - top < size * 1.3]
                     self.assertTrue(cand, f"{c!r} of {o['text']!r} not found near its line")
-                    if min(cand) > 0.5 and os.environ.get("SW_VERBOSE"):
+                    if min(cand) > 0.5 and ENV.get("SW_VERBOSE"):
                         print(f"drift {min(cand):.2f} at {c!r} in {o['text'][:60]!r}")
                     worst, n = max(worst, min(cand)), n + 1
                 x += a

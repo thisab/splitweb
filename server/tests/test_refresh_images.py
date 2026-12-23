@@ -25,11 +25,15 @@ import threading
 import time
 import unittest
 
-from tests import BROWSER_ARGS
+from tests import BROWSE, BROWSER, BROWSER_ARGS, ENV, SOURCE
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-SERVER_DIR = os.environ.get("SW_SERVER_DIR") or os.path.join(ROOT, "server")
+# SW_SERVER_DIR: another tree's server, for comparisons; its launches are not checked
+BROWSE_CMD = ([os.path.join(ENV["SW_SERVER_DIR"], "browse.py"), "--browser", BROWSER] if ENV.get("SW_SERVER_DIR")
+              else [BROWSE, *BROWSER_ARGS])
+if ENV.get("SW_SERVER_DIR") and SOURCE != "pinned":
+    raise SystemExit("SW_SERVER_DIR is for the pinned source only")
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
@@ -46,7 +50,7 @@ class RefreshImagesTest(unittest.TestCase):
         import pagesrv
         cls.web = pagesrv.start()
         cls.wp, cls.sp = cls.web.server_address[1], free_port()
-        cls.srv = subprocess.Popen([sys.executable, os.path.join(SERVER_DIR, "browse.py"), "--plaintext", *BROWSER_ARGS,
+        cls.srv = subprocess.Popen([sys.executable, *BROWSE_CMD, "--plaintext",
                                     "--port", str(cls.sp), "--allow-test-origin", f"127.0.0.1:{cls.wp}",
                                     "--late-recapture", "0"],
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -84,7 +88,7 @@ class RefreshImagesTest(unittest.TestCase):
         cls.web.shutdown()
         cls.web.server_close()
         log = "\n".join(cls.lines)
-        if os.environ.get("SW_TEST_LOG"):
+        if ENV.get("SW_TEST_LOG"):
             print(log, file=sys.stderr)
         for m in re.finditer(r"https?://\S+", log):
             assert not re.search(r"[?#][^<]", m.group(0)), f"a query or fragment in the log: {m.group(0)}"

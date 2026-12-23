@@ -16,6 +16,6 @@ in [`docs/RUNNING.md`](../docs/RUNNING.md), section 5.
 | `browsing/interact.py`, `browsing/world.py` | clicks and entered text replayed in the page, settling and refreshes (protocol 0.5, PROTOCOL.md 10.12, D-195); the isolated world the capture and interaction scripts run in (D-192) |
 | `check_sandbox.py` | reports whether Chromium's sandbox works on this host |
 | `requirements.txt` | pinned Python packages (licenses in `THIRD_PARTY.md`) |
-| `tests/` | tests (local HTML pages, no internet): `cd server && ../.venv/bin/python -m unittest discover -s tests -t .` |
+| `tests/` | tests (local HTML pages, no internet): `cd server && ../.venv/bin/python -m unittest discover -s tests -t .`. `SPLITWEB_TEST_BROWSER=headed` runs them on the other backend, `SPLITWEB_TEST_SOURCE=system` with `SPLITWEB_TEST_BROWSER_CONFIG=<file>` on the installed browser (D-238; `tests/__init__.py`) |
 
 Navigation and limits: `docs/RUNNING.md` 5.6 and 5.7, D-093 and D-094.

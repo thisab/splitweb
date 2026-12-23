@@ -19,6 +19,7 @@ from unittest import mock
 from browsing import browserconf as C, launch_policy as L, netguard, qualify as Q, sysbrowser as S, updates as U
 from browsing.chromium import BackendError, Browser, SandboxError
 from browsing.netguard import LocalPolicy, Policy
+from tests import pinned_only
 
 SERVER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GOOD = [["boundary", "launch", True, ""], ["function", "page", True, ""], ["observation", "version", True, "156.0.8078.159"]]
@@ -410,6 +411,7 @@ class Listening(unittest.TestCase):
         self.assertRaises(S.BrowserRefused, Q.listening, [1])      # another user's process
 
 
+@pinned_only
 class Real(unittest.TestCase):
     """Real launches: the pinned shell as an installed browser. (With the system source every run of
     the tests qualifies the real one.)"""

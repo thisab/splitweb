@@ -31,6 +31,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import tests  # noqa: E402,F401  the browser asked for, checked (D-238)
+
 BOX_JS = ("(id) => { const e = document.getElementById(id); if (!e) return null;"
           " const r = e.getBoundingClientRect();"
           " return [Math.round(r.left + scrollX), Math.round(r.top + scrollY), Math.round(r.width), Math.round(r.height)]; }")

@@ -23,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import tests  # noqa: E402,F401  the browser asked for, checked (D-238)
 from test_interaction import EndToEnd           # noqa: E402
 
 NAV = "location.href = 'result.html?t=injected'"

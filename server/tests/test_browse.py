@@ -13,7 +13,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tests import BROWSER_ARGS
+from tests import BROWSE, BROWSER_ARGS, SOURCE
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -60,7 +60,7 @@ class BrowseTest(unittest.TestCase):
                                               functools.partial(Quiet, directory=os.path.join(HERE, "pages")))
         threading.Thread(target=web.serve_forever, daemon=True).start()
         wp, sp = web.server_address[1], free_port()
-        srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "server", "browse.py"), "--plaintext", *BROWSER_ARGS,
+        srv = subprocess.Popen([sys.executable, BROWSE, "--plaintext", *BROWSER_ARGS,
                                 "--port", str(sp), "--allow-test-origin", f"127.0.0.1:{wp}"],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
@@ -89,11 +89,12 @@ class BrowseTest(unittest.TestCase):
             srv.terminate()
             log = start + srv.communicate(timeout=30)[0]
             web.shutdown()
-        self.assertIn("Chromium sandbox verified", log)
-        # the pinned build opens local test pages only (D-235): in each of the two sessions the name (not
-        # even resolved), the address, and the name again on "back"
-        self.assertEqual(log.count("load failed (network): refused: this server runs the pinned test browser"), 6)
-        self.assertIn("PINNED TEST BROWSER", log)
+        self.assertIn("system browser verified: " if SOURCE == "system" else "Chromium sandbox verified", log)
+        # only local test pages open (D-235, D-238): in each of the two sessions the name (not
+        # even resolved), the address, and the name again on "back" are refused
+        self.assertEqual(log.count("load failed (network): refused: " + ("the address is not a public" if SOURCE == "system" else
+                                                                         "this server runs the pinned test browser")), 6)
+        self.assertEqual("PINNED TEST BROWSER" in log, SOURCE == "pinned")
         self.assertIn("ERROR 4", log)
         self.assertEqual(log.count("Chromium closed"), 2)
         self.assertNotIn("processes still alive", log)

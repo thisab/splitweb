@@ -2,6 +2,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
+import tests  # noqa: F401  the browser asked for, checked (D-238)
 from browsing import interact
 from browsing.worker import Abandoned
 

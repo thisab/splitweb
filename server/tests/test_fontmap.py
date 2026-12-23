@@ -12,6 +12,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import tests  # noqa: E402,F401  the browser asked for, checked (D-238)
+
 # The form before the triage of 2026-12-09 (commit 364735d), as the reference: each
 # element read, then written, in document order.
 OLD_MAP_FONTS_JS = r"""() => {

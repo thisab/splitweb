@@ -25,7 +25,7 @@ import time
 import unittest
 import zlib
 
-from tests import BROWSER_ARGS
+from tests import BROWSE, BROWSER_ARGS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -764,7 +764,7 @@ class BrowseImages(unittest.TestCase):
         self.addCleanup(web.server_close)
         self.addCleanup(web.shutdown)
         origin = f"127.0.0.1:{web.server_address[1]}"
-        srv = Server("--allow-test-origin", origin, *BROWSER_ARGS, script=os.path.join(ROOT, "server", "browse.py"))
+        srv = Server("--allow-test-origin", origin, *BROWSER_ARGS, script=BROWSE)
         self.addCleanup(srv.stop)
         dest = (0, 360 * 64, 600 * 64, 450 * 64)
 
@@ -789,7 +789,7 @@ class BrowseImages(unittest.TestCase):
         import pagesrv
         web = pagesrv.start()
         H = f"127.0.0.1:{web.server_address[1]}"
-        srv = Server("--allow-test-origin", H, *BROWSER_ARGS, script=os.path.join(ROOT, "server", "browse.py"))
+        srv = Server("--allow-test-origin", H, *BROWSER_ARGS, script=BROWSE)
         runs = {}
         try:
             for name, opts in (("default", []), ("zero", ["--image-budget", "0", "--decode-reserve", "0"]),

@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from tests import BROWSER  # noqa: E402
+from tests import BROWSER, ENV  # noqa: E402
 from tests.test_interaction import EndToEnd  # noqa: E402  (its harness; its own tests do not run here)
 
 READ_S = 0.004                  # one frame's digest, on the fake clock
@@ -420,7 +420,7 @@ class SettleFrames(unittest.TestCase):
         cls.web.shutdown()
         cls.web.server_close()
         text = "\n".join(cls.log)
-        out = os.environ.get("SPLITWEB_SETTLE_RECORD")
+        out = ENV.get("SPLITWEB_SETTLE_RECORD")
         if out:
             with open(os.path.join(out, f"worker-{BROWSER}.log"), "w") as f:
                 f.write(text)
@@ -595,7 +595,7 @@ class SettleSession(EndToEnd):
 
     @classmethod
     def check_log(cls, log):
-        out = os.environ.get("SPLITWEB_SETTLE_RECORD")
+        out = ENV.get("SPLITWEB_SETTLE_RECORD")
         if out:
             with open(os.path.join(out, f"server-{BROWSER}.log"), "w") as f:
                 f.write(log)
@@ -615,7 +615,7 @@ class SettleSession(EndToEnd):
     def test_refresh_after_the_result(self):
         """S: the result, then one document with SAME_PAGE and RESTORE, a later revision; the
         stream checks clean. The stream is kept for the libsplitweb replay when asked."""
-        rec = os.environ.get("SPLITWEB_SETTLE_RECORD")
+        rec = ENV.get("SPLITWEB_SETTLE_RECORD")
         x, y = at(FRAME, BTN["S"])
         st = self.steps(self.check(self.url("settle.html"), f"iclick:{x},{y}", "wait:12",
                                    record=os.path.join(rec, f"stream-{BROWSER}.bin") if rec else None))

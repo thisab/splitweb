@@ -23,6 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import tests  # noqa: E402,F401  the browser asked for, checked (D-238)
+
 
 def photo_key(w, h, seed):
     from PIL import Image
