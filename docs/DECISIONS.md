@@ -9575,3 +9575,56 @@ decision.
   the headless shell;
 - the wheels' license files and SBOMs;
 - the SPDX license list of 2026-11-25 for the OSI flags.
+
+## D-235 · 2026-12-23 · System browser for production; Debian stable is the reference deployment
+
+**Status.** Accepted, with the amendments included below. Phases 0 to 2 of `docs/d/SYSTEM-BROWSER.md` are
+authorized; the deployment itself is not yet accepted.
+
+**Context.** The server runs the builds Playwright downloads. They do not update themselves, Chromium's
+security FAQ limits them to trusted content, and their licensing is open (D-234, B1 and B2). For
+159.0.8154.6, 525 CVEs were announced for desktop up to 159.0.8154.112. For 303 of them, the commits naming
+the bug were found only after that build, within the revision ranges examined; for 219 they were found
+before it. This does not prove that no equivalent fix is present under another identifier, and no exploit
+was tested. Debian builds `chromium-headless-shell` and `chromium` from one source package in `main` and
+updates both by security upload.
+
+**Decision.**
+- Production uses a browser installed and updated by the operating system: the *system* browser source.
+  Debian stable is the reference deployment, first qualified in a virtual machine.
+- `chromium-headless-shell` is the preferred backend; `chromium`, headed on the private X server
+  (D-206), is the preferred headed backend.
+- Playwright's builds remain the *pinned* source, for deterministic regression tests. The network guard limits
+  it to local test pages, without an override.
+- Playwright and CDP remain. The Playwright driver stays pinned exactly; the system browser does not.
+- The core depends on no distribution. It needs an absolute executable path, system ownership and
+  observable behaviour. Package queries and support dates belong to optional distribution profiles.
+- A system browser is accepted by a floor version and by automatic checks, not by an exact version. A new
+  major version is qualified at startup. There is no upper bound that would hold back an update.
+- Failures of a security boundary stop the server or refuse the session. There is no fallback to the
+  pinned source, to another backend or to an older browser.
+- A known update may stay uninstalled for at most 7 days; new sessions are then refused. The record survives
+  restarts, superseding releases and stale package lists, and ends only with the installation.
+- After an update, new sessions use the new browser once it passes. Running sessions may keep the previous
+  one for up to 24 hours and change at the next safe top-level navigation. Submissions are never repeated,
+  interactions never interrupted, and pending input never discarded silently.
+- Upstream versions (reported through CDP) and distribution package versions are compared separately.
+- Widevine must be absent in the system source. The free-software policy is unchanged.
+
+**Alternatives.**
+- An exact version pin for the system browser: each weekly security upload would stop the server.
+- Accepting any version unchecked: Playwright guarantees only its own build.
+- Google Chrome Stable: maintained, but proprietary and with Widevine.
+- Newer Playwright builds in production: still not updated between releases; B1 and B2 stay open.
+- Debian packages on another distribution: unsupported mixing.
+- A container first: nested namespaces and a masked `/proc` complicate both sandboxes; may follow later.
+- Chromium's setuid sandbox helper: an extra setuid program, and the renderer check requires user namespaces.
+
+**Costs.** On a host without a maintained Chromium the server serves only test pages. The system browser
+changes under the server, so failures can appear without a Splitweb change. Debian follows Extended Stable, behind Playwright's pin. The Debian shell used about 7.5 MiB more private
+memory per session than the pinned shell in the recorded probe. Replacing a browser in a session loses
+its cookies. Debian builds with `is_cfi=false`, so that mitigation is absent.
+
+**Consequences.** On acceptance of the deployment, B1 and B2 close for production only; both stay recorded
+for the test builds. D-216's version check is split into driver, pinned browser and system browser rules;
+its argument inventory is unchanged.

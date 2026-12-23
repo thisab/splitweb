@@ -1267,7 +1267,7 @@ Windows 3.11 client for 386/486-class hardware and independent DOS clients for e
 possibly over a serial transport, reusing libsplitweb and the protocol. The Win32 client is not
 constrained indefinitely around hardware those environments would serve better.
 
-### H: frames and verification pages (post-release; high priority; implemented on branch `frames`, D-212 to D-233; D-232 and D-233 functionally accepted 2026-12-22; not yet in `main`)
+### H: frames and verification pages (post-release; high priority; implemented, D-212 to D-233; D-232 and D-233 functionally accepted 2026-12-22)
 
 Reported by the operator on 2026-12-18 while browsing with release 0.5-A (backend C, Pentium MMX 233):
 - **Google.** Submitting a search works, but Google answers with its human-verification page (`/sorry/`), and the
@@ -1351,6 +1351,14 @@ Boundaries:
   is never relaxed or merged with content filtering, and a filter decision never allows what the guard refuses;
 - no site-specific workarounds;
 - identity stays honest (D-007).
+
+### J: system browser for production (D-235; phases 0 to 2 authorized)
+
+The server is to run a browser that the operating system maintains, first Debian stable's
+`chromium-headless-shell` and `chromium`. Playwright's builds stay for regression tests on local pages.
+Architecture, deployment requirements, phases and acceptance criteria: `docs/d/SYSTEM-BROWSER.md`. The virtual
+machine, the service, browser replacement in running sessions and the acceptance (phases 3 to 7) each need
+their own approval. Replacing a browser at a navigation is a small part of section G.
 
 ## Milestone 2.6: security evaluation
 
