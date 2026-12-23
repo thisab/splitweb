@@ -1,6 +1,7 @@
 # Browsing server (server/browse.py). Install into a virtual environment:
 #   python3 -m venv .venv && .venv/bin/pip install -r server/requirements.txt
 #   .venv/bin/python -m playwright install chromium-headless-shell
+# Python 3.12 or later: NumPy requires it (Pillow 3.11, Playwright and greenlet 3.10).
 # Licenses: THIRD_PARTY.md (the browser builds are Google's: see "Browser builds" there and
 # docs/RUNNING.md 5.2). The synthetic server (tools/synthetic) needs none of these.
 playwright==1.65.3

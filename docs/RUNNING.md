@@ -11,7 +11,7 @@ documentation examples (`192.0.2.10` stands for the server machine's LAN address
 | Status | **available** | **available, milestone 2 phase 1**: typed addresses and resizing (section 5) |
 | What it serves | built-in test pages, workloads and downloads (`*.invalid` addresses); no internet access, no HTML, CSS or JavaScript | real websites over HTTP and HTTPS, rendered by Chromium |
 | Program | `tools/synthetic/server.py` | `server/browse.py` |
-| Dependencies | Python 3.11 or later, standard library only; run from a checkout of this repository (it imports `refclient/` and the workload generators) | Python 3.11 or later, the packages of `server/requirements.txt`, Playwright's Chromium headless shell, the Liberation fonts; on some Linux distributions a one-time AppArmor profile (section 5.2) |
+| Dependencies | Python 3.11 or later, standard library only; run from a checkout of this repository (it imports `refclient/` and the workload generators) | Python 3.12 or later (required by the pinned NumPy; only 3.14 has been tested), the packages of `server/requirements.txt`, Playwright's Chromium headless shell, the Liberation fonts; on some Linux distributions a one-time AppArmor profile (section 5.2) |
 | Transport | plaintext TCP, **not encrypted or authenticated**, for a trusted network isolated by its operator; enabled with `--plaintext` | the same |
 | Default address and port | `127.0.0.1:8091` | `127.0.0.1:8091` |
 | Used for | milestone 2.5c development, automated tests and its manual acceptance | browsing real sites, from milestone 2 on |
