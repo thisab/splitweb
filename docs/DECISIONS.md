@@ -9706,6 +9706,24 @@ test modules failed at times on a busy computer.
 - Trusting `Browser.system`: it is what the launcher believes, not what runs.
 - Repeating failed tests: it hides real faults.
 
+## D-239 · 2026-12-23 · System browser: decisions for phases 3 to 5
+
+**Context.** D-235 left open the platform's approval, the browser's own requests, forms not yet submitted at the 24-hour limit, and
+how much the network guard alone may carry. D-236 showed that a browser option can fail without a message.
+
+**Decision.**
+- Debian stable is the reference platform, in a virtual machine with a dynamically allocated disk
+  (`docs/d/SYSTEM-BROWSER-VM.md`). Creating it needs a separate approval, after the host's checks.
+- An open session may keep a replaced browser for 24 hours, as in D-235. What happens then to a form that was not submitted
+  is decided in phase 5.
+- Phase 4 adds network containment by the operating system. It does not depend on the guard, the browser's options or its proxy.
+- No domains are blocked wholesale. What a browser asks for on its own is measured first, and each request is judged by itself.
+
+**Alternatives.**
+- Blocking the browser vendor's domains in the guard: would also break sign-in and services that pages use, and mixes content
+  decisions into a security boundary.
+- The guard as the only layer: one failed option then opens the private network, as in D-236.
+
 ## D-240 · 2026-12-23 · The network guard refuses this computer's own addresses and networks
 
 **Context.** The guard (D-092) refused destinations by range: private, loopback and other special addresses. A public
@@ -9735,3 +9753,4 @@ If the routes cannot be read, the connection is refused. An IPv4 address inside 
 
 Two rare configurations lose public sites, because their routes do not name a router: nexthop objects with
 `net.ipv4.nexthop_compat_mode` set to 0, and the whole internet routed directly to an Ethernet interface in two halves.
+Independent containment by the operating system (D-239) will cover those that an operator can name.

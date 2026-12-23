@@ -1357,13 +1357,15 @@ Boundaries:
 The server is to run a browser that the operating system maintains, first Debian stable's
 `chromium-headless-shell` and `chromium`. Playwright's builds stay for regression tests on local pages.
 Architecture, deployment requirements, phases and acceptance criteria: `docs/d/SYSTEM-BROWSER.md`. The virtual
-machine, the service, browser replacement in running sessions and the acceptance (phases 3 to 7) each need
-their own approval. Replacing a browser at a navigation is a small part of section G.
+machine (plan: `docs/d/SYSTEM-BROWSER-VM.md`), the service, browser replacement in running sessions and the acceptance
+(phases 3 to 7) each need their own approval. Replacing a browser at a navigation is a small part of section G.
 
 Left by the security review of phases 1 and 2 (2026-12-23), for phases 3 to 5:
 - a system update of Python or of the server's packages stops new sessions until the server is restarted: the
   service needs an automatic restart, and must start after the clock is synchronized;
-- decide whether the guard blocks what a full browser asks Google for on its own;
+- measure what a full browser asks for on its own (phase 3; domains are not blocked wholesale, D-239);
+- network containment by the operating system, independent of the guard (phase 4, D-239);
+- forms not yet submitted when a session reaches the 24-hour limit (phase 5, D-239);
 - a server killed during a qualification leaves its empty or partial `splitweb-qualify-*` temporary directory;
 - the server does not check who owns its virtual environment.
 

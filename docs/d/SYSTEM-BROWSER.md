@@ -1,7 +1,7 @@
 # System browser: architecture, deployment and implementation plan
 
-Status: approved with amendments (D-235, 2026-12-23). Phases 0 to 2 are authorized, one checkpoint each;
-phase 3 onwards needs its own approval. Section 11 states what is implemented.
+Status: approved with amendments (D-235, D-239, 2026-12-23). Phases 0 to 2 are implemented; phase 3 onwards needs
+its own approval. Section 11 states what is implemented.
 
 ## 1. Existing evidence
 No new benchmark is proposed. What the recorded measurements already settle (Ubuntu host, unpacked
@@ -135,7 +135,9 @@ The **driver** (Playwright and its core) stays exact, as in D-216, because it de
 | Unsupported | below its floor; an older or skipped major without a floor; distribution release not supported | refused |
 | Update pending | the package lists have shown a newer version for less than `max_lag_days` | service with a warning |
 | Update overdue | the same, for `max_lag_days` or longer | new sessions refused |
-| Unknown update state | package lists older than 7 days, or generic profile | warning; known updates still count |
+| Update lists old (D-237) | the archive signed the newest security lists seen 7 days ago or longer, or none were ever seen | new sessions refused |
+| Update lists ageing | the same, 3 days or longer; or the lists are gone and the last ones seen are younger than 7 days | service with a warning |
+| Unknown update state | generic profile: no package lists | warning |
 
 - Floors belong to a major: 156.0.8078.159 (Extended Stable) and 159.0.8154.112 (Stable). A single minimum
   would accept 157 or 158, which no longer receive fixes.
@@ -160,6 +162,14 @@ its state directory. The deadline runs from the **oldest** of these that is stil
 - A version keeps its age after it was installed, so going back to an older browser does not start from zero.
 - An unreadable or altered record, or a state directory the server cannot write, refuses the system source.
 - Versions from other suites (backports, testing, unstable) are not counted.
+
+**Age of the lists (D-237).** An update can only be known from the security suite's lists, so their age has a limit as well.
+- It counts from the date in the suite's signed index, not from the time of a refresh: a refresh that fails, or that reaches a
+  mirror that stands still, does not lower it. Debian signs a new index at least every 7 days, because each one expires then.
+- Only an index that says it is Debian's security archive counts, and only if that source's own list names every package of the
+  browser, for this architecture. Fresh lists of another source do not hide old ones. The date and age are kept in the update record, so lists
+  that disappear, a restart or a changed clock do not stop the time. Only newer lists reset it.
+- Lists dated more than an hour after the system clock's time are refused: the clock is wrong.
 
 A version withdrawn from the archive stays recorded until a newer one is installed. The server can only
 know an update from the moment the package lists show it and the server looks: at its start, at each session
@@ -224,8 +234,8 @@ to system libraries (FreeType, HarfBuzz, NSS, OpenH264) that leave the browser's
 5. Text entered since the page loaded is pending input. The replacement never discards it on its own: only
    the user's own navigation leaves the page, as in any browser.
 6. At 24 hours the session ends even with pending input, because the limit is a security limit. The user is
-   told beforehand and at the end. **Open for phase 5:** how the client shows this, and whether that needs a
-   protocol change (protocol first).
+   told beforehand and at the end. **Deferred to phase 5 (D-239):** forms not yet submitted at the limit, how the
+   client shows this, and whether that needs a protocol change (protocol first).
 
 Step 3 is a small part of ROADMAP section G and adds no memory-based recycling. Kernel updates need a
 reboot, which the operator schedules; the server only reports that one is pending where the system says so.
@@ -257,8 +267,13 @@ systemd service, to be verified setting by setting:
 | `RestrictNamespaces`, `MemoryDenyWriteExecute`, `PrivateUsers` | not set | would break the sandboxes, V8 or the ownership check |
 | `ProtectKernelTunables`, `ProcSubset` | test first | a partly masked `/proc` can stop bubblewrap mounting its own |
 
-**Network.** The guard (D-092) stays. As a second layer, nftables refuses private destinations to the
-service account, except its resolver and replies to clients. The listening port accepts client addresses only.
+**Network.** The guard (D-092) stays. A second, independent layer belongs to phase 4 (D-239): the operating system's
+packet filter refuses private, link-local and multicast destinations and all UDP to the service account, except its
+resolver and replies to clients. On the computer itself it allows only the loopback ports that the server and its browsers use: traffic
+to the computer's own public address is local traffic too (D-240). The guard reads the kernel's routes, so
+the service must keep access to `AF_NETLINK` sockets. It must hold when the guard or the browser's proxy settings fail (as in D-236),
+so its test sends traffic that does not go through the guard. It also covers what the guard cannot know, such as a network's own
+NAT64 prefix. The listening port accepts client addresses only.
 
 ## 7. Deployment requirements (reference: Debian 13)
 | Item | Requirement |
@@ -286,8 +301,8 @@ builds are outside this design.
 - System FreeType, HarfBuzz and libjpeg may change text positions and pixels.
 - **Background requests.** A distribution's full Chromium 156 asked for `accounts.google.com` and
   `update.googleapis.com` on its own within 35 s of its start (development host, everything refused by the
-  guard); neither pinned build did. In service they would pass the guard like any public address. Whether to
-  block them is open; to be measured on Debian's builds in phase 3.
+  guard); neither pinned build did. In service they would pass the guard like any public address. Domains are not
+  blocked wholesale (D-239): the requests are measured on Debian's builds in phase 3, and each one is judged by itself.
 - Debian could stop building the headless shell. The headed backend is the alternative, at a higher cost.
 
 ## 9. Documentation and licensing
@@ -301,7 +316,9 @@ builds are outside this design.
 
 ## 10. Regression testing
 1. **Pinned builds:** the existing suites, on local pages, on both backends, for every code change.
-2. **System browser:** the same suites with `SPLITWEB_TEST_SOURCE=system`. Protocol objects and behaviour must
+2. **System browser:** the same suites with `SPLITWEB_TEST_SOURCE=system` and `SPLITWEB_TEST_BROWSER_CONFIG=<file>`, once
+   for each `SPLITWEB_TEST_BROWSER` (D-238; `server/tests/__init__.py`). The run ends at once if that browser cannot be used, and
+   every test that needs a browser fails if its qualification does; every launch is compared with the request and recorded, and only local pages can be reached. Protocol objects and behaviour must
    match. Each pixel or metric difference is listed and explained; no general tolerance is added.
 3. **After each browser update:** automatic qualification; a new major also gets the full suites, and joins
    the qualified list when they pass.
@@ -317,10 +334,10 @@ Each phase is a separate checkpoint and ends with a review.
 | Phase | Content | State |
 |---|---|---|
 | 0 | Decision and this design into `docs/` | done |
-| 1 | `sysbrowser.py`, `updates.py`, split version rules, configuration, pinned source limited to test pages, negative tests | done; independent security review passed 2026-12-23; acceptance pending |
-| 2 | `qualify.py`, `check_browser.py`, per-session boundary checks; independent security review | done; independent security review passed 2026-12-23; acceptance pending |
-| 3 | Debian VM; both suites on Debian's builds; differences explained | needs approval |
-| 4 | Service unit, firewall, containment checks under systemd | needs approval |
+| 1 | `sysbrowser.py`, `updates.py`, split version rules, configuration, pinned source limited to test pages, negative tests | done; reviewed; accepted 2026-12-23 on condition of a review of the later changes |
+| 2 | `qualify.py`, `check_browser.py`, per-session boundary checks; independent security review | done; reviewed; accepted 2026-12-23 on the same condition |
+| 3 | Debian VM; both suites on Debian's builds; differences explained | platform approved, plan in `SYSTEM-BROWSER-VM.md`; creating the machine needs approval |
+| 4 | Service unit, independent network containment by the operating system, containment checks under systemd | needs approval |
 | 5 | Update detection and browser replacement; update tests | needs approval |
 | 6 | Documentation, licensing records, closing B1 and B2 for production | needs approval |
 | 7 | Operator's browsing session from the real client; acceptance | needs approval |
@@ -352,3 +369,7 @@ Until phase 5, a running session is not moved off a replaced browser and the 24-
 2. New sessions are refused once a known update has been outstanding for 7 days.
 3. Running sessions may keep the previous browser for up to 24 hours.
 4. Phases 0 to 2 are done on the development host, with local fixtures, before a virtual machine exists.
+5. New sessions are refused without security lists younger than 7 days (D-237).
+6. The tests name the browser they run and never fall back (D-238).
+7. D-239: Debian stable is the reference virtual machine; the 24 hours stay; unsent forms wait for phase 5; independent
+   network containment in phase 4; no wholesale blocking of domains.
