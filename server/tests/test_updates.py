@@ -112,6 +112,54 @@ class Updates(unittest.TestCase):
         self.assertIn(f"1.{n - 1}", seen)
         self.assertAlmostEqual(seen["2.0"], n * DAY)
 
+    def lists(self, signed, day, **kw):
+        """Age in days of the security lists, signed on day `signed` (None: there are none to use)."""
+        wall = kw.get("wall", day)
+        with mock.patch.object(U, "boot_clock", lambda: (kw.get("boot", "b1"), 1000 + day * DAY)), \
+                mock.patch.object(U.time, "time", lambda: T0 + wall * DAY):
+            st = U.observe(self.d, "debian/chromium", "1.0", None, newer, None if signed is None else T0 + signed * DAY,
+                           kw.get("release", "trixie"))
+        return st.lists_ahead / DAY if st.lists_ahead else None if st.lists_age is None else round(st.lists_age / DAY, 6)
+
+    def test_lists_age_from_the_signed_date(self):
+        self.assertIsNone(self.lists(None, 0))                  # never seen any
+        self.assertEqual(self.lists(-2, 0), 2)
+        self.assertEqual(self.lists(-2, 3), 5)                  # not refreshed, or a mirror that stands still
+        self.assertEqual(self.lists(None, 4), 6)                # gone: the time goes on
+        self.assertEqual(self.lists(-2, 5), 7)                  # and their return changes nothing
+        self.assertEqual(self.lists(4.5, 5), 0.5)               # refreshed
+        self.assertEqual(self.lists(-2, 6), 8)                  # older ones put back count as old ...
+        self.assertEqual(self.lists(4.5, 6), 1.5)               # ... while they are there
+
+    def test_lists_of_another_release_say_nothing(self):
+        self.lists(-1, 0)
+        self.assertIsNone(self.lists(None, 1, release="forky"))
+        self.assertEqual(self.lists(None, 1), 2)
+
+    def test_lists_age_and_the_clock(self):
+        self.lists(0, 0)
+        self.assertEqual(self.lists(None, 6, wall=-30), 6)      # set back
+        self.assertEqual(self.lists(0, 6.5, wall=-30), 30)      # the lists are 30 days ahead of it
+        self.assertEqual(self.lists(None, 7, wall=-29.5), 7)    # which did not spoil the record
+        self.assertEqual(self.lists(0, 0.1, wall=8, boot="b2"), 44.5)       # corrected while off: adds the difference
+        self.assertEqual(self.lists(8.02, 0.1, wall=8, boot="b2"), 0)       # half an hour ahead: ordinary
+
+    def test_lists_age_with_a_clock_once_ahead(self):
+        self.lists(0, 1, wall=40)
+        self.assertEqual(self.lists(0, 2), 41)                  # early refusal, never a late one ...
+        self.assertEqual(self.lists(1.5, 2), 0.5)               # ... until newer lists arrive
+
+    def test_a_record_of_the_first_version_is_kept(self):
+        self.see("1.0", ["1.1"], 0)
+        with open(self.file) as f:
+            d = json.load(f)
+        del d["lists"]
+        with open(self.file, "w") as f:
+            json.dump({**d, "schema": 2}, f)
+        st = self.see("1.0", None, 3)
+        self.assertAlmostEqual(st.age_days(), 3)
+        self.assertIsNone(st.lists_age)
+
     def test_real_boot_clock(self):
         boot, up = U.boot_clock()
         self.assertEqual(len(boot), 36)
@@ -129,7 +177,8 @@ class Updates(unittest.TestCase):
         key = "debian/chromium"
         bad = [b"", b"{", b"[]", b"\xff"] + [json.dumps({**good, **d}).encode() for d in (
             {"schema": 1}, {"wall": -1}, {"wall": float("nan")}, {"uptime": "1"}, {"boot": 1}, {"browsers": []},
-            {"browsers": {key: ["1.1"]}}, {"browsers": {key: {"1.1": "x"}}}, {"browsers": {key: {"1.1": -5}}}, {"extra": 1})]
+            {"browsers": {key: ["1.1"]}}, {"browsers": {key: {"1.1": "x"}}}, {"browsers": {key: {"1.1": -5}}}, {"extra": 1},
+            {"schema": 2}, {"lists": []}, {"lists": {key: 5}}, {"lists": {key: {"date": 1}}}, {"lists": {key: {"date": 1, "age": -1}}})]
         for data in bad:
             with self.subTest(data=data[:40]):
                 with open(self.file, "wb") as f:

@@ -717,8 +717,8 @@ max_lag_days = 7        # may be lowered
 
 - The **debian** profile finds the packages `chromium-headless-shell` (shell) and `chromium` (headed)
   and reads their versions and pending updates from the package manager.
-- The **generic** profile takes any root-owned Chromium. It cannot know about pending updates and
-  says so at startup. On Debian it is refused for a packaged browser.
+- The **generic** profile takes any root-owned Chromium. It cannot know about pending updates or
+  the age of the update lists, applies neither 7-day limit, and says so at startup: the operator must watch the updates. On Debian it is refused for a packaged browser.
 - Name the browser's ELF executable, not a wrapper such as Debian's `/usr/bin/chromium`.
 
 **What is refused**, with the cause in the message and no fallback to another browser:
@@ -729,8 +729,9 @@ max_lag_days = 7        # may be lowered
 | Version | below the minimum of its major (156.0.8078.159, 159.0.8154.112), or a major that receives no fixes |
 | Packages | not completely installed, at different versions, or from another repository than Debian's |
 | Updates | a newer version known for 7 days and not installed. Only installing it ends the refusal; restarts, newer releases and old package lists do not |
+| Update lists | the security archive's package lists signed 7 days ago or longer, missing, or without the browser's packages (debian profile). A refresh that brings newer lists (`apt update`) ends the refusal at the next session; one that fails, or that finds the same old lists, does not. From 3 days on, and when the lists disappear, the server warns |
 | Environment | a server running as root or with capabilities, or with `LD_*`, `PYTHON*`, `NODE_*`, `OPENSSL_*`, `PLAYWRIGHT_*`, `SELENIUM_*` or similar variables set; other unknown variables are removed |
-| Clock | after a reboot, a system clock behind the last time recorded. If the clock is right and the recorded time was wrong, run `check_browser.py` with `--accept-clock`; the time already counted is kept |
+| Clock | a system clock more than an hour behind the date of the package lists; after a reboot, a system clock behind the last time recorded. If the clock is right and the recorded time was wrong, run `check_browser.py` with `--accept-clock`; the time already counted is kept |
 | Server files | the server's own code or Python packages changed while it runs: restart it |
 | Running browser | another executable, another version than the package's, unexpected arguments, or foreign code mapped in any of its processes |
 
@@ -758,7 +759,7 @@ if it is one):
 It always runs every check and ends with `RESULT: accepted` or `RESULT: REFUSED: ` and the cause;
 `--json` gives the same as data. A pass is stored for the server to reuse.
 
-The updates seen and the last passed qualification are recorded in `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/splitweb`, else
+The updates seen, the date of the newest security lists and the last passed qualification are recorded in `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/splitweb`, else
 `~/.local/state/splitweb` (mode 0700). A damaged update record (`updates.json`) refuses the system source. Examine it before
 removing it: without the record, or with another state directory, the time already passed is lost. `qualification.json` may be removed
 at any time.

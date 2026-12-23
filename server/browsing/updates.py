@@ -1,4 +1,5 @@
-"""Known updates of the system browser that are not installed yet (D-235).
+"""Known updates of the system browser that are not installed yet (D-235), and the age of what the
+package lists say about security updates (D-237).
 
 Every package version newer than the installed one is recorded with its age: how long ago it was first
 seen. The time allowed runs from the oldest of them. A record ends only when that version, or a newer
@@ -9,7 +10,11 @@ not start again from zero.
 Ages grow by the time that passed since the last look: the larger of what the wall clock and the
 kernel's boot clock say. A wall clock set back or corrected therefore cannot stop them. After a reboot
 only the wall clock is left; if it is then behind the last time recorded, the system browser is
-refused until the clock is right. A record that cannot be read or written refuses it too."""
+refused until the clock is right. A record that cannot be read or written refuses it too.
+
+The age of the security lists follows the same rules. It is the time since the archive signed the newest
+ones seen, so only a refresh that brought newer ones lowers it: not a failed refresh, one from a mirror
+that stands still, or lists that disappear and come back."""
 import fcntl
 import json
 import os
@@ -18,7 +23,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-SCHEMA = 2
+SCHEMA = 3
 MAX_BYTES = 1 << 20
 MAX_VERSIONS = 500
 KEEP_OLD = 50               # versions no newer than the installed one, the latest seen
@@ -34,6 +39,8 @@ class StateError(Exception):
 class Status:
     outstanding: tuple = ()     # ((version, age in seconds), ...), oldest first
     clock_back: bool = False    # the wall clock went back since the last look
+    lists_age: float | None = None  # seconds since the security lists were signed; None: never seen any
+    lists_ahead: float = 0.0        # seconds by which their date is later than the wall clock
 
     def age_days(self):
         return self.outstanding[0][1] / DAY if self.outstanding else 0.0
@@ -125,11 +132,16 @@ def _load(data):
         return None
     try:
         d = json.loads(data.decode("utf-8"))
-        ok = (isinstance(d, dict) and set(d) == {"schema", "wall", "boot", "uptime", "browsers"}
+        if isinstance(d, dict) and d.get("schema") == 2 and "lists" not in d:    # before D-237: no lists seen yet
+            d.update(schema=SCHEMA, lists={})
+        ok = (isinstance(d, dict) and set(d) == {"schema", "wall", "boot", "uptime", "browsers", "lists"}
               and d["schema"] == SCHEMA and _number(d["wall"]) and _number(d["uptime"]) and isinstance(d["boot"], str)
               and isinstance(d["browsers"], dict)
               and all(isinstance(b, dict) and all(v and _number(age) for v, age in b.items())
-                      for b in d["browsers"].values()))
+                      for b in d["browsers"].values())
+              and isinstance(d["lists"], dict)
+              and all(isinstance(r, dict) and set(r) == {"date", "age"} and _number(r["date"]) and _number(r["age"])
+                      for r in d["lists"].values()))
     except (UnicodeDecodeError, ValueError, RecursionError):
         ok = False
     if not ok:
@@ -154,11 +166,29 @@ def accept_clock(directory):
             write_private(path, json.dumps(d, indent=1, sort_keys=True).encode("utf-8"))
 
 
-def observe(directory, key, installed, available, newer):
+def _lists_age(d, key, passed, wall, date):
+    """(age, ahead) for Status, after bringing the record up to date. date: when the archive signed the
+    lists that are there now, or None if there are none that can be used."""
+    for r in d["lists"].values():
+        r["age"] += passed
+    if date is not None and date - wall > MARGIN_S:
+        return None, date - wall            # one of the two is wrong: nothing is recorded from it
+    r = d["lists"].get(key)
+    if date is not None and (r is None or date > r["date"]):
+        r = d["lists"][key] = {"date": date, "age": 0.0}
+    if r is None:
+        return None, 0.0
+    r["age"] = max(r["age"], wall - r["date"])
+    return (r["age"] if date is None else max(r["age"], wall - date)), 0.0      # older lists put back count as old
+
+
+def observe(directory, key, installed, available, newer, lists_date=None, release=""):
     """Records what the package lists show for browser `key` and returns its Status.
 
     installed: the installed package version. available: the versions the lists offer (empty or None
-    when they are missing or unreadable). newer(a, b): whether package version a is newer than b."""
+    when they are missing or unreadable). newer(a, b): whether package version a is newer than b.
+    lists_date: when the security lists that are there now were signed (seconds since 1970), or None.
+    release: the distribution's release; the lists of one say nothing about another."""
     path = os.path.join(directory, "updates.json")
     with locked(directory):
         wall = time.time()
@@ -166,7 +196,8 @@ def observe(directory, key, installed, available, newer):
             boot, uptime = boot_clock()
         except (OSError, ValueError) as e:
             raise StateError("the time since the system started cannot be read") from e
-        d = _load(read_private(path)) or {"schema": SCHEMA, "wall": wall, "boot": boot, "uptime": uptime, "browsers": {}}
+        d = _load(read_private(path)) or {"schema": SCHEMA, "wall": wall, "boot": boot, "uptime": uptime, "browsers": {},
+                                              "lists": {}}
         by_wall = wall - d["wall"]
         if d["boot"] == boot:
             passed = max(by_wall, uptime - d["uptime"], 0.0)
@@ -178,6 +209,7 @@ def observe(directory, key, installed, available, newer):
         for b in d["browsers"].values():
             for v in b:
                 b[v] += passed
+        lists_age, ahead = _lists_age(d, f"{key}/{release}", passed, wall, lists_date)
         seen = d["browsers"].setdefault(key, {})
         for v in [installed, *(available or ())]:
             seen.setdefault(v, 0.0)
@@ -189,4 +221,4 @@ def observe(directory, key, installed, available, newer):
         d.update(wall=wall, boot=boot, uptime=uptime)
         write_private(path, json.dumps(d, indent=1, sort_keys=True).encode("utf-8"))
     out = [(v, age) for v, age in seen.items() if v != installed and newer(v, installed)]
-    return Status(tuple(sorted(out, key=lambda i: (-i[1], i[0]))), by_wall < -MARGIN_S)
+    return Status(tuple(sorted(out, key=lambda i: (-i[1], i[0]))), by_wall < -MARGIN_S, lists_age, ahead)

@@ -192,6 +192,7 @@ class Browser:
             if system:
                 self.verify_boundary()
                 self.code = self.verify_code()
+                sysbrowser.check_unchanged(system)
         except (launch_policy.PolicyError, sysbrowser.BrowserRefused) as e:
             self.close()
             raise BackendError(str(e)) from e

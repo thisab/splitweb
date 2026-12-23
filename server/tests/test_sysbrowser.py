@@ -195,7 +195,7 @@ class Ownership(Owned):
 class FakePackages:
     def __init__(self, version="156.0.8078.159-1~deb13u1"):
         self.versions = {"chromium-headless-shell": version, "chromium-common": version}
-        self.lists, self.age = [version], 1.0
+        self.offered, self.age = [version], 1.0     # the versions listed; days since the lists were signed
         self.calls = 0
 
     def owner(self, path):
@@ -213,11 +213,9 @@ class FakePackages:
             return [int(n) for n in re.findall(r"\d+", v)]
         return key(a) > key(b)
 
-    def available(self, names, codename):
-        return self.lists
-
-    def lists_age_days(self, codename, now=None):
-        return self.age
+    def lists(self, names, codename, archive):
+        assert archive == {"Origin": "Debian", "Label": "Debian-Security"}, archive
+        return self.offered, None if self.age is None else U.time.time() - self.age * 86400
 
 
 class Current(Owned):
@@ -298,7 +296,7 @@ class Current(Owned):
     def test_looking_while_idle(self):
         with self.at(0):
             m = self.manager()
-            self.pk.lists = ["156.0.8078.170-1~deb13u1"]
+            self.pk.offered = ["156.0.8078.170-1~deb13u1"]
             m.look()
         with self.at(7):
             m.look()
@@ -327,19 +325,42 @@ class Current(Owned):
         with mock.patch.object(S, "tree_ids", tree):
             self.refused("being updated", m.current)
 
+    def test_a_file_that_vanishes_is_an_update(self):
+        """dpkg's temporary files come and go: the server's start tries again."""
+        real, gone = S.Trust.path, []
+
+        def path(t, p):
+            if p.endswith(".dpkg-new") and not gone:
+                gone.append(p)
+                os.unlink(p)
+            return real(t, p)
+        m = self.manager()
+        open(os.path.join(self.d, "x.dpkg-new"), "w").close()
+        with mock.patch.object(S.Trust, "path", path):
+            self.assertRaisesRegex(S.Changing, "vanished", m.current)
+            m.current()
+
+    def test_an_update_after_the_check_ends_the_launch(self):
+        inst = self.manager().current()
+        S.check_unchanged(inst)
+        with open(os.path.join(os.path.dirname(inst.exe.path), "resources.pak"), "w") as f:
+            f.write("new")
+        os.chmod(f.name, 0o644)
+        self.assertRaisesRegex(S.Changing, "updated while it started", S.check_unchanged, inst)
+
     def test_overdue_update_refuses_new_sessions_even_after_a_restart(self):
         with self.at(0):
             m = self.manager()
-            self.pk.lists = ["156.0.8078.170-1~deb13u1"]
+            self.pk.offered = ["156.0.8078.170-1~deb13u1"]
             m.current()
         self.assertIn("is not installed", self.log[-1])
-        with self.at(6.9):
+        with self.at(5.9):
             m = self.manager()                      # a restart; the lists are gone
-            self.pk.lists, self.pk.age = None, None
+            self.pk.offered, self.pk.age = [], None
             m.current()
         with self.at(7):
             m = self.manager()
-            self.pk.lists = ["156.0.8078.180-1~deb13u1"]    # a newer release does not restart the time
+            self.pk.offered = ["156.0.8078.180-1~deb13u1"]    # a newer release does not restart the time
             self.refused("outstanding for 7.0 days", m.current)
             for v in self.pk.versions:              # only the installation ends it
                 self.pk.versions[v] = "156.0.8078.180-1~deb13u1"
@@ -348,22 +369,73 @@ class Current(Owned):
     def test_revision_only_update_counts(self):
         with self.at(0):
             m = self.manager()
-            self.pk.lists = ["156.0.8078.159-1~deb13u2"]
+            self.pk.offered = ["156.0.8078.159-1~deb13u2"]
             m.current()
         with self.at(8):
             self.refused("outstanding", m.current)
 
-    def test_stale_lists_are_reported(self):
+    def test_old_lists_are_reported_and_then_refuse_new_sessions(self):
         m = self.manager()
-        self.pk.age = 8.0
+        for age, said in ((2.9, 0), (3.0, 1), (4.0, 1), (1.0, 1), (6.9, 2)):    # once, until it ends and comes back
+            self.pk.age = age
+            m.current()
+            self.assertEqual(len([x for x in self.log if "more than 3 days old" in x]), said, age)
+        self.pk.age = 7.0
+        self.refused("last refreshed with success 7.0 days ago", m.current)
+        self.pk.age = 1.0                           # refreshed: in service again without a restart
         m.current()
+
+    def test_a_server_without_any_security_lists_is_refused(self):
+        m = self.manager()
+        self.pk.age = None
+        self.refused("are missing or do not name the browser's packages", m.current)
+        self.refused("are missing or do not name the browser's packages", m.startup)
+
+    def test_refreshes_that_fail_do_not_count(self):
+        """The lists stay as they are, or disappear; the clock is set back; the server restarts."""
+        with self.at(0):
+            self.manager().current()                # signed one day before
+        with self.at(3):
+            m = self.manager()
+            self.pk.age = None
+            m.current()
+            self.assertIn("are missing", self.log[-1])
+        for real, wall in ((5.9, 5.9), (6.0, 6.0), (6.5, -20)):
+            with mock.patch.object(U.time, "time", lambda: 1.8e9 + wall * 86400), \
+                    mock.patch.object(U, "boot_clock", lambda: ("b", 1000 + real * 86400)):
+                for age in (None, 1.0 + wall):      # gone, or still those of the first day
+                    m = self.manager()
+                    self.pk.age = age
+                    if real < 6:
+                        m.current()
+                    else:
+                        self.refused("correct the clock" if wall < 0 and age else f"last refreshed with success {real + 1:.1f} days", m.current)
+
+    def test_looking_while_idle_records_the_lists_too(self):
+        with self.at(0):
+            m = self.manager()
+            m.look()
+        with self.at(6.5):
+            self.pk.age = None
+            m.look()
+            self.assertIn("new sessions are refused: the security package lists", self.log[-1])
+            self.refused("last refreshed", m.current)
+
+    def test_lists_from_the_future(self):
+        m = self.manager()
+        self.pk.age = -0.5 / 24                     # half an hour: an ordinary difference between clocks
         m.current()
-        self.assertEqual(len([x for x in self.log if "update state unknown" in x]), 1)
-        self.pk.age = 1.0
-        m.current()
-        self.pk.age = -3.0          # it ended and came back: reported again
-        m.current()
-        self.assertEqual(len([x for x in self.log if "update state unknown" in x]), 2)
+        self.pk.age = -3.0
+        self.refused("signed 3.0 days after the time the system clock shows", m.current)
+
+    def test_an_overdue_update_is_named_before_old_lists(self):
+        with self.at(0):
+            m = self.manager()
+            self.pk.offered = ["156.0.8078.170-1~deb13u1"]
+            m.current()
+        with self.at(9):
+            self.pk.age = 10.0
+            self.refused("an update of the browser has been outstanding", m.current)
 
     def test_damaged_state_is_refused(self):
         m = self.manager()
@@ -381,6 +453,9 @@ class Current(Owned):
         m = self.manager()
         os.unlink(self.exe)
         self.refused("no shell browser is installed", m.current)
+
+
+ARCHIVE = {"Origin": "Debian", "Label": "Debian-Security"}
 
 
 class DpkgOutput(unittest.TestCase):
@@ -416,19 +491,63 @@ class DpkgOutput(unittest.TestCase):
                         (("3-1", "trixie-security"), ("2-1", "trixie"), ("4-1", "trixie-backports"), ("5-1", "sid"),
                          ("2-2", "stable-updates")))
         out += "\n chromium | 9-1 | http://deb.example trixie/main Sources\n other | 8-1 | http://x trixie/main amd64 Packages"
-        self.assertEqual(self.run_with(out, S.Dpkg().available, ["chromium"], "trixie"), ["2-1", "2-2", "3-1"])
-        self.assertIsNone(self.run_with(None, S.Dpkg().available, ["chromium"], "trixie"))
+        k = S.Dpkg()
+        with mock.patch.object(k, "security_dates", lambda *a: {"deb.example_dists_trixie-security": 5.0}), \
+                mock.patch.object(S, "command", lambda argv, ok=(0,): "amd64\n" if argv[0].endswith("dpkg") else out):
+            self.assertEqual(k.lists(["chromium"], "trixie", ARCHIVE), (["2-1", "2-2", "3-1"], 5.0))
+            # no date when the security suite's list does not name every package
+            self.assertEqual(k.lists(["chromium", "other"], "trixie", ARCHIVE), (["2-1", "2-2", "3-1", "8-1"], None))
+            real, out = out, out.replace("trixie-security/main amd64", "trixie-security/main i386")
+            self.assertEqual(k.lists(["chromium"], "trixie", ARCHIVE), (["2-1", "2-2", "3-1"], None))    # another architecture's
+            out = real.replace("trixie-security", "trixie")
+            self.assertEqual(k.lists(["chromium"], "trixie", ARCHIVE)[1], None)
+            out = None
+            self.assertEqual(k.lists(["chromium"], "trixie", ARCHIVE), ([], None))
 
-    def test_lists_age(self):
+    def index(self, d, name, date="Tue, 22 Dec 2026 18:33:19 UTC", code="trixie-security", origin="Debian", label="Debian-Security"):
+        with open(os.path.join(d, name), "w") as f:
+            f.write(f"-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\nOrigin: {origin}\nLabel: {label}\nCodename: {code}\n"
+                    f"Date: {date}\nSHA256:\n")
+
+    def test_security_dates(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(S.Dpkg, "LISTS", d):
             k = S.Dpkg()
-            self.assertIsNone(k.lists_age_days("trixie"))
-            for n, code, date in (("a_InRelease", "trixie-security", "Tue, 22 Dec 2026 18:33:19 UTC"),
-                                  ("b_InRelease", "trixie", "Wed, 23 Dec 2026 18:33:19 UTC"),
-                                  ("c_InRelease", "trixie-security", "nonsense")):
-                with open(os.path.join(d, n), "w") as f:
-                    f.write(f"Origin: Debian\nCodename: {code}\nDate: {date}\n")
-            self.assertAlmostEqual(k.lists_age_days("trixie", now=1797964399 + 86400), 1.0, places=2)
+            self.assertEqual(k.security_dates("trixie", ARCHIVE), {})
+            self.index(d, "a_InRelease")
+            self.index(d, "b_InRelease", code="trixie")
+            self.index(d, "c_InRelease", origin="Other")
+            self.index(d, "e_InRelease", label="Debian")
+            self.index(d, "d_Release")                                          # not signed
+            for n, date in enumerate(("nonsense", "Tue, 22 Dec 2026 18:33:19", "Tue, 22 Dec 2026 18:33:19 -0000", "", "Tue, 22 Dec 2026 18:33:19 XYZ",
+                                      "Tue, 22 Dec 9999999 18:33:19 UTC", "Tue, 32 Dec 2026 18:33:19 UTC")):
+                self.index(d, f"x{n}_InRelease", date)
+            self.assertEqual(k.security_dates("trixie", ARCHIVE), {"a": 1797964399})
+            open(os.path.join(d, "d_Release.gpg"), "w").close()
+            self.assertEqual(k.security_dates("trixie", ARCHIVE), {"a": 1797964399, "d": 1797964399})
+
+    def test_fresh_lists_of_another_source_do_not_hide_old_ones(self):
+        """Found by the review: the date must come from a source that names the browser's packages."""
+        madison = ("chromium | 3-1 | http://deb.debian.org/debian-security trixie-security/main amd64 Packages\n"
+                   "chromium | 3-1 | http://proxy:3142/a_b trixie-security/main amd64 Packages\n")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(S.Dpkg, "LISTS", d), \
+                mock.patch.object(S, "command", lambda argv, ok=(0,): "amd64\n" if argv[0].endswith("dpkg") else madison):
+            def date():
+                return S.Dpkg().lists(["chromium"], "trixie", ARCHIVE)[1]
+            self.index(d, "deb.debian.org_debian-security_dists_trixie-security_InRelease", "Fri, 23 Oct 2026 18:33:19 UTC")
+            old = date()
+            self.assertEqual(old, 1797964399 - 60 * 86400)
+            self.index(d, "mirror.example_debian-security_dists_trixie-security_InRelease")             # does not name chromium
+            self.assertEqual(date(), old)
+            self.index(d, "proxy:3142_a%5fb_dists_trixie-security_InRelease", origin="Example")         # not Debian's
+            self.assertEqual(date(), old)
+            self.index(d, "proxy:3142_a%5fb_dists_trixie-security_InRelease")                           # a mirror of it
+            self.assertEqual(date(), 1797964399)
+
+    def test_index_names(self):
+        for uri, name in (("http://deb.debian.org/debian-security", "deb.debian.org_debian-security"), ("file:/srv/x/", "_srv_x"),
+                          ("https://user:pw@h:3142/a_b/~c", "h:3142_a%5fb_%7ec"),
+                          ("http://[2001:db8::1]:3142/debian", "2001:db8::1:3142_debian")):
+            self.assertEqual(S.Dpkg.index_name(uri, "s"), name + "_dists_s")
 
     @unittest.skipUnless(os.path.exists("/usr/bin/dpkg"), "no dpkg")
     def test_real_comparison(self):
@@ -593,7 +712,7 @@ class RealLaunch(unittest.TestCase):
             fid = S.check_executable(exe)
             tools = {k: S.check_executable("/usr/bin/" + n) for k, n in (("xvfb", "Xvfb"), ("bwrap", "bwrap"))} \
                 if backend == "headed" else {}
-            inst = S.Installed(backend, "generic", fid, (), **tools)
+            inst = S.Installed(backend, "generic", fid, S.tree_ids(os.path.dirname(fid.path), S.Trust()), **tools)
             policy = LocalPolicy([("127.0.0.1", port)])     # what the browser asks for on its own stays here
             env = {"HOME": os.path.expanduser("~"), "PATH": "/usr/bin:/bin"}
             with mock.patch.dict(os.environ, {**env, "SECRET_TOKEN": "x"}, clear=True):

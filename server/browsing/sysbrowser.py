@@ -24,7 +24,8 @@ from .xserver import _boot_id, _parse_owner, _proc_start, runtime_root, write_ow
 SYSTEM_UID = 0              # who may own the browser; a module variable only for the tests
 MAX_FILES = 20000
 MAX_LINKS = 40
-LISTS_MAX_AGE_DAYS = 7
+LISTS_MAX_AGE_DAYS = 7      # new sessions need security lists signed less than this long ago (D-237) ...
+LISTS_WARN_DAYS = 3         # ... and the operator hears of it from here on
 CHANGING_S = 5              # before the server's start tries again after a change
 RETRY_S = 60                # a failed qualification is not repeated sooner for the same browser
 OLD_BINARY_DAYS = 35
@@ -164,7 +165,7 @@ def check_executable(path, trust=None):
         raise BrowserRefused(f"{path} is not an ELF program (a wrapper script is not accepted: name the "
                              f"browser's own executable)")
     if FileId.of(real, fst) != FileId.of(real, st):
-        raise BrowserRefused(f"{path} changed while being examined")
+        raise Changing(f"{path} changed while being examined")
     return FileId.of(real, st)
 
 
@@ -178,7 +179,12 @@ def tree_ids(directory, trust):
         except OSError as e:
             raise BrowserRefused(f"{d} cannot be listed: {e.strerror}") from e
         for e in entries:
-            real, st = trust.path(e.path)
+            try:
+                real, st = trust.path(e.path)
+            except BrowserRefused as err:
+                if isinstance(err.__cause__, FileNotFoundError):    # a package manager's temporary file
+                    raise Changing(f"{e.path} vanished while the browser was examined") from err
+                raise
             if stat.S_ISDIR(st.st_mode) and real not in seen:   # a linked directory is searched as well
                 seen.add(real)
                 todo.append(real)
@@ -186,6 +192,13 @@ def tree_ids(directory, trust):
             if len(out) > MAX_FILES:
                 raise BrowserRefused(f"{directory} holds too many files")
     return tuple(sorted(out, key=lambda f: f.path))
+
+
+def check_unchanged(inst):
+    """After a launch: the browser's directory is still the one that was examined. An update that began in
+    between could give the program the resources of another version."""
+    if tree_ids(os.path.dirname(inst.exe.path), Trust()) != inst.files:
+        raise Changing("the browser was updated while it started; try again")
 
 
 # ------------------------------------------------------------------ packages
@@ -250,43 +263,61 @@ class Dpkg:
             raise BrowserRefused(f"package versions cannot be compared: {a}, {b}")
         return r.returncode == 0
 
-    def available(self, names, codename):
-        """Every version of the packages in the lists of the release's own suites, whatever a pin
-        or a hold says; None if the lists cannot be read."""
-        out = command(["/usr/bin/apt-cache", "madison", *names])
-        if out is None:
-            return None
+    def lists(self, names, codename, archive):
+        """(versions, date): every version of the packages in the lists of the release's own suites, whatever
+        a pin or a hold says, and when the archive signed the security suite's lists: the newest of the
+        sources whose own list names every package and whose index says that it is this archive
+        ({"Origin": .., "Label": ..}). No versions if the lists cannot be read, no date without such a source."""
+        before = self.security_dates(codename, archive)     # first: a refresh meanwhile counts as the old lists
+        arch = (command(["/usr/bin/dpkg", "--print-architecture"]) or "").strip()
+        out = command(["/usr/bin/apt-cache", "madison", *names]) or ""
         suites = {b + s for b in (codename, "stable") for s in ("", "-security", "-updates")}
-        found = set()
+        found, named = set(), {}
         for line in out.splitlines():
             f = [x.strip() for x in line.split("|")]
-            where = f[2].split() if len(f) == 3 else []
-            if len(where) >= 2 and f[0] in names and where[-1] == "Packages" and where[1].split("/")[0] in suites:
-                found.add(f[1])
-        return sorted(found)
+            where = f[2].split() if len(f) == 3 else []         # URI, suite/component, architecture, "Packages"
+            if len(where) != 4 or f[0] not in names or where[3] != "Packages" or where[1].split("/")[0] not in suites:
+                continue
+            found.add(f[1])
+            if where[2] == arch:
+                named.setdefault(self.index_name(where[0], where[1].split("/")[0]), set()).add(f[0])
+        dates = [t for n, t in before.items() if named.get(n, set()) >= set(names)]
+        return sorted(found), max(dates, default=None)
 
-    def lists_age_days(self, codename, now=None):
-        """Age of the security suite's signed index, by its own Date; None if unknown."""
-        newest = None
+    @staticmethod
+    def index_name(uri, suite):
+        """How the package manager names a source's index in its lists directory, without the last part."""
+        text = re.sub(r"^[A-Za-z0-9+.-]+:(//([^/@]*@)?)?", "", uri).rstrip("/") + f"/dists/{suite}"
+        text = re.sub(r"^\[([0-9A-Fa-f:.]+)\]", r"\1", text)      # an IPv6 address loses its brackets
+        return "".join(f"%{ord(c):02x}" if c in '\\|{}[]<>"^~_=!@#$%&*' or not " " < c < "\x7f" else c for c in text).replace("/", "_")
+
+    def security_dates(self, codename, archive):
+        """{index name: its Date, in seconds since 1970} of the security suite's signed indexes of this
+        archive. The package manager checked the signature when it fetched the file, unless a source is
+        marked as trusted without one; only root can do that or write there."""
+        dates = {}
         try:
-            names = [n for n in os.listdir(self.LISTS) if n.endswith(("_InRelease", "_Release"))]
+            there = set(os.listdir(self.LISTS))
         except OSError:
-            return None
-        for n in names:
+            return dates
+        for n in there:
+            name, _, kind = n.rpartition("_")
+            if kind != "InRelease" and not (kind == "Release" and n + ".gpg" in there):
+                continue
             try:
                 with open(os.path.join(self.LISTS, n), encoding="utf-8", errors="replace") as f:
                     head = f.read(65536)
             except OSError:
                 continue
-            if not re.search(rf"^Codename: {re.escape(codename)}-security$", head, re.M):
+            want = {**archive, "Codename": f"{codename}-security"}
+            if any(re.findall(rf"^{k}: (.*)$", head, re.M) != [v] for k, v in want.items()):
                 continue
-            m = re.search(r"^Date: (.+)$", head, re.M)
+            date = re.findall(r"^Date: (\w{3}, +\d{1,2} \w{3} \d{4} \d\d:\d\d:\d\d) (?:UTC|GMT|\+0000)$", head, re.M | re.A)
             try:
-                t = email.utils.parsedate_to_datetime(m[1].replace(" UTC", " +0000")).timestamp()
-            except (TypeError, ValueError):
+                dates[name] = email.utils.parsedate_to_datetime(date[0] + " +0000").timestamp()
+            except (IndexError, TypeError, ValueError, OverflowError):
                 continue
-            newest = t if newest is None else max(newest, t)
-        return None if newest is None else ((time.time() if now is None else now) - newest) / updates.DAY
+        return dates
 
 
 PACKAGES = {"dpkg": Dpkg, "": lambda: None}
@@ -415,25 +446,22 @@ class SystemBrowser:
         return tuple((n, got[n]) for n in names)
 
     def check_updates(self, inst):
-        """Refuses a browser with a known update outstanding for too long; warns otherwise."""
+        """Refuses a browser with a known update outstanding for too long, or without recent word from the
+        distribution's security archive; warns before that."""
         if not self.packages:
             age = (time.time() - inst.exe.mtime_ns / 1e9) / updates.DAY
             self.say("generic", "system browser: the generic profile cannot tell whether an update is pending"
                      + (f"; the executable is {int(age)} days old" if age > OLD_BINARY_DAYS else ""))
             return
         names = [n for n, _ in inst.packages]
-        lists = self.packages.available(names, self.codename)
+        versions, date = self.packages.lists(names, self.codename, self.profile["archive"])
         try:
             st = updates.observe(self.state, f"{inst.profile}/{self.profile['source']}", inst.package_version,
-                                 lists, self.packages.newer)
+                                 versions, self.packages.newer, date, self.codename)
         except updates.StateError as e:
             raise BrowserRefused(str(e)) from e
         self.say("clock", "system browser: the system clock went back; the time since the last look comes from the "
                           "kernel's boot clock" if st.clock_back else None)
-        age = self.packages.lists_age_days(self.codename)
-        unknown = not lists or age is None or not -1 <= age <= LISTS_MAX_AGE_DAYS
-        self.say("lists", "system browser: the package lists are missing, older than "
-                          f"{LISTS_MAX_AGE_DAYS} days or from the future: update state unknown" if unknown else None)
         if not st.outstanding:
             self.say("update", None)
         else:
@@ -444,6 +472,26 @@ class SystemBrowser:
                                      f"known {newest}. Install it")
             self.say("update", f"system browser: update {newest} is not installed (installed {inst.package_version}); "
                      f"new sessions are refused {self.conf.max_lag_days:g} days after the first one was seen")
+        self.check_lists(st, date is not None)
+
+    def check_lists(self, st, there):
+        """D-237: a pending update is known only from the security lists, so a browser whose lists are old
+        may lack fixes that nobody here has heard of."""
+        what = f"the security package lists of {self.codename}"
+        if st.lists_ahead:
+            raise BrowserRefused(f"{what} were signed {st.lists_ahead / updates.DAY:.1f} days after the time the system "
+                                 f"clock shows: correct the clock")
+        if st.lists_age is None:
+            raise BrowserRefused(f"{what} are missing or do not name the browser's packages: refresh them (apt update) "
+                                 f"and check the package sources")
+        days = st.lists_age / updates.DAY
+        if days >= LISTS_MAX_AGE_DAYS:
+            raise BrowserRefused(f"{what} were last refreshed with success {days:.1f} days ago, by the archive's own date "
+                                 f"(limit {LISTS_MAX_AGE_DAYS}): refresh them (apt update) and check why that stopped")
+        problem = ("are missing or do not name the browser's packages" if not there
+                   else f"are more than {LISTS_WARN_DAYS} days old" if days >= LISTS_WARN_DAYS else None)
+        self.say("lists", problem and f"system browser: {what} {problem}; new sessions are refused {LISTS_MAX_AGE_DAYS} days "
+                                      f"after the archive signed the newest ones seen")
 
     def current(self):
         """The browser a new session may start now, or BrowserRefused. A new or changed browser is
@@ -500,12 +548,18 @@ class SystemBrowser:
             self.log(f"system browser: qualification needed ({', '.join(why)})")
         self.passed = self.report = None
         try:
-            report = self.report = qualify.run(inst, full=bool(why))
-            bad = qualify.failures(report)
+            died = None
+            try:
+                report = self.report = qualify.run(inst, full=bool(why))
+                bad = qualify.failures(report)
+            except BrowserRefused as e:             # the child ended without an answer
+                died = e
+            if self.find() != inst or qualify.key(inst, self.conf, self.profile) != groups:     # also why it may have failed
+                raise Changing("the browser or the system changed during the qualification; try again")
+            if died:
+                raise died
             if bad:
                 raise BrowserRefused("the browser failed its qualification: " + "; ".join(bad))
-            if self.find() != inst or qualify.key(inst, self.conf, self.profile) != groups:
-                raise Changing("the browser or the system changed during the qualification; try again")
             if why:
                 record = qualify.record(groups, report)
                 late = qualify.changed(record, groups)

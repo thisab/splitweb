@@ -268,6 +268,37 @@ class Reuse(Files):
         self.during = lambda: None
         m.startup()
 
+    def test_a_failure_caused_by_an_update_is_tried_again(self):
+        """The browser is replaced while the child runs: what the child then reports says nothing about it."""
+        self.patch(S, "CHANGING_S", 0)
+        m = self.server()
+
+        def replaced():
+            self.checks = GOOD
+            if len(self.runs) == 1:
+                self.keys["browser"] = "2"
+                self.checks = [["boundary", "mapped code", False, "deleted or replaced"]]
+        self.during = replaced
+        m.startup()
+        self.assertEqual(self.runs, ["full", "full"])
+        self.assertIsNone(m.failed)
+
+        def died():
+            if len(self.runs) == 3:
+                self.keys["browser"] = "3"
+                raise S.BrowserRefused("the check ended without a report")
+        self.during = died                          # the child itself did not survive it
+        m.startup(fresh=True)
+        self.assertEqual(self.runs, ["full"] * 4)
+        self.during = lambda: self.runs.count("full") > 4 and self.fail_run()
+        self.refused("without a report", m.startup, fresh=True)     # nothing changed: a real failure, not tried again
+        self.assertEqual(len(self.runs), 5)
+        self.assertIsNotNone(m.failed)
+
+    @staticmethod
+    def fail_run():
+        raise S.BrowserRefused("the check ended without a report")
+
     def test_packages_half_installed_during_the_run(self):
         """The update of the browser itself: no failure is recorded, and the earlier pass stays."""
         self.patch(S, "CHANGING_S", 0)
@@ -380,7 +411,8 @@ class Listening(unittest.TestCase):
 
 
 class Real(unittest.TestCase):
-    """Real launches: the pinned shell as an installed browser."""
+    """Real launches: the pinned shell as an installed browser. (With the system source every run of
+    the tests qualifies the real one.)"""
 
     @classmethod
     def setUpClass(cls):

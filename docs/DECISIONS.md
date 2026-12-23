@@ -9650,6 +9650,35 @@ corrected release exists, users of 0.5-A should not browse untrusted sites with 
 The network guard also admits IPv6 only in the global unicast range, 2000::/3, without 6to4 and Teredo; a NAT64 address
 is judged by the IPv4 address inside. Ranges on which Python versions differ are named.
 
+## D-237 · 2026-12-23 · New sessions need security package lists less than 7 days old
+
+**Context.** D-235 refuses new sessions when a known update has been outstanding for 7 days. An update is known
+only from the package lists. If their refresh stopped, no update was ever seen, and the server only warned: a
+browser could stay in service without limit.
+
+**Decision.** With a package profile, new sessions and the server's start are refused when the newest security lists
+seen were signed 7 days ago or longer, or when none were ever seen. The limit is fixed.
+- The age counts from the date in the security suite's signed index. The package manager checked the signature, unless root
+  marked the source as trusted without one.
+- An index counts only if it names itself as the distribution's security archive and if that same source's list names every
+  package of the browser, for this architecture. Another source with fresh lists does not hide that these are old.
+- The newest date seen and its age are kept in the update record and follow its rules: the larger of what the wall clock
+  and the boot clock say. Lists that disappear, or older ones put back, do not lower the age.
+- Lists dated more than an hour after the system clock's time refuse the browser, because the clock is then wrong.
+- A warning starts at 3 days, or as soon as the lists cannot be used.
+- Open sessions continue. A refresh that brings newer lists ends the refusal without a restart.
+
+**Alternatives.**
+- The time of the last refresh (file times, the package manager's success stamp): both are renewed when a mirror
+  serves the same old lists again.
+- A setting for the limit: nothing asked for one. Lower values risk refusals between two signatures of the archive.
+- The same rule for the generic profile: it has no lists, so the rule would end that profile. It keeps its warning, and
+  the operator is responsible for updates there. The reference deployment does not use it.
+
+**Costs.** A computer that was off for a week refuses sessions until its lists are refreshed. A wall clock that was
+ahead and is then corrected leaves too high an age until newer lists arrive: early refusal, never a late one. An
+update record written before this decision is kept, and the lists' age starts with the next look.
+
 ## D-240 · 2026-12-23 · The network guard refuses this computer's own addresses and networks
 
 **Context.** The guard (D-092) refused destinations by range: private, loopback and other special addresses. A public

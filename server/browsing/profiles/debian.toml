@@ -8,6 +8,10 @@ version = '\d+(\.\d+){3}-\d+(\.\d+)?(~deb\d+u\d+)?(\+b\d+)?'
 os_id = "debian"
 releases = ["trixie"]               # releases whose chromium receives security updates (D-235)
 
+[archive]   # what the security suite's index says of itself: no other source counts as security lists (D-237)
+Origin = "Debian"
+Label = "Debian-Security"
+
 [shell]
 executables = ["/usr/lib/chromium/chromium-headless-shell"]
 
