@@ -1214,7 +1214,7 @@ def refusal(texts):
         return "the name could not be resolved"
     if any("pinned test browser" in t for t in texts):
         return "refused: this server runs the pinned test browser, which opens local test pages only"
-    return "refused: the address is not a public internet destination"
+    return "refused: the address is not a public internet destination, or it is in the server's own network"
 
 
 def explain(msg, events):

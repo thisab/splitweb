@@ -9647,5 +9647,35 @@ is affected where its optional `--browser headed` is used; its default, the head
 could learn the server's public address and send connection checks to UDP services in its network. Until a
 corrected release exists, users of 0.5-A should not browse untrusted sites with the headed backend.
 
-The network guard also refuses IPv6 forms that carry another address: NAT64 addresses whose IPv4 address is not
-public, the local NAT64 range, 6to4, Teredo and the old site-local range.
+The network guard also admits IPv6 only in the global unicast range, 2000::/3, without 6to4 and Teredo; a NAT64 address
+is judged by the IPv4 address inside. Ranges on which Python versions differ are named.
+
+## D-240 · 2026-12-23 · The network guard refuses this computer's own addresses and networks
+
+**Context.** The guard (D-092) refused destinations by range: private, loopback and other special addresses. A public
+address was accepted even when it was the server's own, as on a rented server or with global IPv6 at home. A site
+sees that address, can answer its own name with it, and the connection then stays inside the computer: services that
+listen on all addresses were in reach of a page, although a router or an outside firewall protects them. Devices in the same
+network with public addresses were in reach as well. Found by an independent review; no use of it is known.
+
+**Decision.** Before each connection the guard reads the kernel's routes. Whatever its range, it refuses an address
+- that is local to the computer;
+- in a network that the computer reaches without a router, over an interface where devices find each other (Ethernet, Wi-Fi, bridges);
+- in the network of the computer's own address on a tunnel, such as a VPN's.
+If the routes cannot be read, the connection is refused. An IPv4 address inside a mapped or NAT64 address is judged in its place.
+
+**Alternatives.**
+- Comparing with a list of addresses read at the start: addresses change while the server runs, IPv6 ones daily.
+- Every network routed into a tunnel: a VPN that carries all traffic, or a long list of public networks, would then stop
+  normal browsing.
+
+**Limits.** The guard cannot know, and an operator has to protect by a firewall or by passwords:
+- the router's own public address, which some routers answer from inside;
+- other networks of the same site that lie behind a router, and those behind a VPN, that use public addresses;
+- the computer around a container or virtual machine in which the server runs: its public address is not local there;
+- a NAT64 prefix that a network has chosen for itself.
+- a directly attached network whose route names the computer's own address as its router, or that is reached over an interface
+  without ARP other than by the computer's own address there: old or unusual configurations.
+
+Two rare configurations lose public sites, because their routes do not name a router: nexthop objects with
+`net.ipv4.nexthop_compat_mode` set to 0, and the whole internet routed directly to an Ethernet interface in two halves.

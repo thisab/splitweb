@@ -441,8 +441,12 @@ server (`--plaintext`, `--host`, `--port`, `--ping-interval`, `--max-sessions`,
 own filtering proxy (D-092). Every request (the page, redirects, images, scripts, frames,
 fetch, WebSocket) goes to a public internet address only: loopback, private, link-local,
 shared, multicast and reserved addresses are refused, after resolving the name once and
-connecting to the address that was checked. A refused page is shown as an error document
-("refused: the address is not a public internet destination"). HTTPS certificates are
+connecting to the address that was checked. So are public addresses that belong to the server's
+own computer or to a network that it is attached to without a router (D-240): a site of your own there does
+not open. A refused page is shown as an error document
+("refused: the address is not a public internet destination, or it is in the server's own network").
+Not recognised, so protect them yourself: your router's own public address, the computer around a container or
+virtual machine that runs the server, and other networks of yours or behind a VPN that use public addresses. HTTPS certificates are
 verified by Chromium as usual. This is a strong measure, not proof of complete
 protection: see D-092 for its limits.
 
@@ -503,7 +507,7 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
 | the error document "the name could not be resolved" | the address is mistyped, or the server machine has no DNS or internet access |
 | "refused: this server runs the pinned test browser" | the server was started without `--browser-config`: only local test pages open (5.10) |
 | `the system browser is refused: ...` | the message names the cause: an old or unmaintained version, a file that others can write, an update outstanding for too long, a variable of the environment (5.10) |
-| "refused: the address is not a public internet destination" | the site resolves to a local or private address; the network guard refuses those (5.3) |
+| "refused: the address is not a public internet destination, ..." | the site resolves to a local or private address, or to a public one of the server's own computer or network; the network guard refuses those (5.3) |
 | `The page took too long to process` | the request passed `--page-deadline`; the server ended the stalled page and the next address is served normally (a `watchdog:` line may appear in its log) |
 | a page loads slowly or partially | the load event did not arrive within `--load-timeout`; the page is shown as it was |
 | the client says the server is busy | more sessions than `--max-sessions` (default 4); each session has its own Chromium (about 300 to 600 MB) |
