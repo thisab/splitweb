@@ -1,7 +1,6 @@
 # Portable server, stage 1: experiments
 
-Status: plan approved for round A (D-241 to D-244), and round A done, 2026-12-23: results in section 8, not yet accepted. Round B needs
-a virtual machine, which has its own approval.
+Status, 2026-12-23: round A done and accepted, results in section 8. Round B done in a virtual machine, results in section 9, not yet accepted.
 
 **Purpose.** Find out, before any production code, whether the portable directory, Google Chrome and new headless work, and what the
 smallest useful release has to contain. Each experiment answers one question, with a result that changes the plan.
@@ -245,6 +244,8 @@ have fetched the 111 MB again. Instead, wget and curl each reached all five addr
 - **Both suites pass** with the pinned builds, from a path with a space and an accent: 669 tests each, 6 skipped, no failure.
 - With `-I -B`, a false Pillow and Playwright in the home directory are ignored, by the server and by the qualification's child. Without `-I` the false package
   is loaded.
+- *Corrected by round B:* the qualification's child process has to run with `-B` too. Without it the child writes bytecode caches into the bundled Python; the copies
+  of round A already had them, so it was not seen (9.2).
 - **Today's key does not notice** a changed file of the standard library or a changed `libpython`. With the interpreter's directory in the key, by the existing
   method, it notices both: 213 instead of 96 ms.
 - Moving the directory causes one new qualification, and the next start none. Changing permissions causes one as well.
@@ -288,7 +289,7 @@ New headless saves about 6 to 9% of memory and 12 to 17% of the start time. **It
 
 **Consequence.** A comparison with one exact list would let a browser update stop the server. If new headless is accepted, the policy needs a short list of
 switches that Chromium may add, each with its exact value, and refuses everything else. Whether that is stable enough has to be seen on Chrome stable and
-its beta and canary versions, in round B. They were outside the approved downloads.
+its beta and canary versions, in round B. They were outside the approved downloads. *Result: section 9.3. Google Chrome does not show its additions in `/proc`.*
 
 ### 8.5 No usable browser
 | Case | Behaviour |
@@ -302,9 +303,9 @@ computer could be there; the server's log lines disturb the short dialogue.
 
 ### 8.6 Dependencies and licences (E7)
 - The five files match the hashes that their publishers state. The archive contains the project's own files only.
-- **Playwright 1.65.3 contains Node.js 26.14.0;** 26.15.0 of 7 December 2026 corrects security defects in TLS, HTTPS, HTTP, HTTP/2, `crypto`, `net`, `fs` and the
+- **Playwright 1.65.3 contains Node.js 26.14.0;** 26.15.0 of 9 December 2026 corrects security defects in TLS, HTTPS, HTTP, HTTP/2, `crypto`, `net`, `fs` and the
   permission model. The driver had no network socket in any of the measured runs and talks to the server and to Chromium through pipes. No exposure was found,
-  but the individual defects were not examined. The versions should be renewed before a release.
+  but the individual defects were not examined (done in round B, 9.4). The versions should be renewed before a release.
 - Pillow 13.0.0: as in E7 above, no change.
 - **Requirements of the files:** a processor with x86-64-v2 (about 2009 or later), because of NumPy; glibc 2.28; `libstdc++`, `libgcc_s` and `libz` of the system.
   The launcher should check the processor and name the reason.
@@ -317,3 +318,145 @@ computer could be there; the server's log lines disturb the short dialogue.
 | System's Python for the first start | not needed |
 | New headless | promising; decision after Chrome stable, beta and canary |
 | Google Chrome, Ubuntu 24.04, start from the desktop, a person without knowledge of the steps | open: round B |
+
+## 9. Results of round B (2026-12-23)
+A new virtual machine: Ubuntu 24.04.5 desktop in its minimal selection from Ubuntu's signed installation image (not the cloud image of section 5), 2 virtual CPUs, 4 GiB of memory, dynamic disk
+of 30 GiB (about 10 used). No development tools and no curl, pip or Xvfb. Google Chrome stable 159.0.8154.112 from Google's signed archive: exactly the
+present floor of major 159. No floor was changed in any run. All pages were local. The prototypes are not production code.
+
+**In short**
+- **The first start works on an ordinary Ubuntu 24.04 desktop** with one added package, Google Chrome: 30 s from the start command to the address,
+  downloads and two answers included.
+- **New headless on Chrome passes every boundary check** and the suite, and draws the same pixels as headed. Its switches follow one fixed pattern
+  in versions 159, 161 and 162: the condition of section 4 is met.
+- **The headed backend does not work on Ubuntu 24.04,** even after the administrator's step: the system's `libxcb` 1.15 is too old for the server's private
+  display address.
+- **The real first start found two defects** that round A had missed, both corrected in the prototype (9.2).
+- **Chrome needs three things before it can be offered:** its update state read from its archive's lists, a watch on managed policies during a session, and a
+  decision on Widevine (9.6).
+
+### 9.1 First start (E5, E6)
+| Stage, final prototype | Time since the start command |
+|---|---|
+| Five files downloaded and checked, 111 MB | 2.9 s |
+| Installed | 9.1 s |
+| First question | 9.5 s |
+| Server listens, after two typed answers and the qualification | 29.7 s |
+
+- **Actions:** unpack, start, allow Chrome, allow the network: four. Installing Chrome is not counted.
+- The account's packets went only to GitHub's and PyPI's download servers and the system's name service. A second start and a session sent none outside.
+- Later starts take 5.5 to 5.7 s.
+- Measured with the version before the review's corrections (9.5): without internet but with the local network 5.6 s; the first start after the first reboot
+  made one new qualification, after a second reboot none was needed (6.4 s); a test session (load, reload, back, refused private and public
+  addresses) had 159 frames and no protocol problem.
+- **Messages seen and correct:** no browser (before any download), Chrome declined, no terminal, no network, a file that others can write, a changed file. Still to
+  tidy: one technical line of the server appears after the address.
+- **Independent human usability testing was not done.** It is a later validation item, on the finished release candidate; the limits of E6 apply to it.
+
+**Where it was started from**
+| Start | Result |
+|---|---|
+| Desktop's terminal; SSH | works |
+| Entry in the applications menu, made by hand | works. Closing the window ends the server and leaves no process and no temporary directory |
+| Opening the launcher in the file manager | nothing visible happens: the system assigns shell scripts to an editor. "Run as a Program" in the context menu was not tried |
+
+For somebody who does not use a terminal, a menu entry is therefore more than comfort. Section 7 lists it as optional; it should move to the essential part.
+
+### 9.2 Integrity and qualification (E1 repeated on the real installation)
+- **Defect 1, corrected:** the qualification's child process ran without `-B` and wrote bytecode caches into the bundled Python. The key and the file list then saw
+  changes, and the first start was refused. Round A had missed it, because its copies already had the caches.
+- **Defect 2, corrected:** Google Chrome does not show in `/proc` the switches that it adds. A fixed list with these switches refused it (9.3).
+- Eight changes were each refused by file name: standard library, `libpython`, Pillow, Node.js, a server file, an added module, an added `.pth` file, a removed package.
+- Moving the directory, also to a path with a space and an accent, or changing permissions causes one new qualification (14 s), and the next start none.
+- **After the security review** (9.5) the launcher also refuses a changed start script or lock file, a directory or file that others can write, and a `runtime` that is a
+  link. It ignores wheels that the lock file does not name, and installs again when the runtime belongs to another lock file. These cases were run on the development
+  host, with dash and bash. The eight changes and the moves above were repeated in the virtual machine with the final version.
+
+### 9.3 Chrome and new headless (E3, E4)
+**Switches that the browser adds,** read through the protocol call `SystemInfo.getInfo`, which shows them for all builds:
+
+| Version | Added |
+|---|---|
+| Chrome 159 stable, 161 beta, 162 unstable | `--noerrdialogs`, `--ozone-platform=headless`, `--ozone-override-screen-size=800,600` |
+| Chrome for Testing 159, Chromium 156 (round A) | the same, and `--use-angle=swiftshader-webgl` on 156 |
+
+All of them have the two markers `--flag-switches-begin` and `--flag-switches-end` with nothing between them. The rule in the prototype: these four switches, each at
+most once and with this value only; anything else is refused; markers adjacent; no child process with a switch that turns a sandbox off. Beta and unstable
+passed the complete check without a change to the rule or the floors.
+
+**New headless against headed,** Chrome stable, three runs each:
+
+| | New headless | Headed, with its X server |
+|---|---|---|
+| Start, ms | 1104–1161 | 1219–1262 |
+| Private memory, MiB | 277–285 | 304–305 |
+| Processes | 12 | 15 |
+| Pixels and positions, 67 local pages that are stable in both | identical | identical |
+| Browser's name in requests | `HeadlessChrome` | `Chrome` |
+| Added system packages on Ubuntu 24.04 | none | Xvfb; bubblewrap's profile by an administrator; a newer `libxcb` or another display address |
+
+The saving in memory and time is small, about 7 to 9%. The gain is that nothing has to be installed or changed by an administrator. The name is the
+same as with today's headless shell; some sites treat it differently, and the server does not hide it.
+
+**Suites,** 669 tests of the release plus three new ones for the launch rule:
+
+| Backend, Chrome stable | Result |
+|---|---|
+| New headless, version before the review's corrections | 669 tests, 16 skipped, no failure |
+| New headless, final version | 672 tests, 16 skipped, no failure |
+| Headed, final version with the display workaround below | 672 tests, 16 skipped, three failures |
+
+- Two of the headed failures are tests of the display rule that the workaround changes. The third, `test_continuous_change` of the frame recovery, is a matter of time
+  limits: it failed in 2 of 4 runs headed and in none of 6 headless. When it fails, the regions of a changing frame are left out, which is the safe result. The
+  probable cause is the slower headed capture on this small machine; it was not examined further.
+- Of the 16 skipped tests, 9 are about Playwright's own build, 6 start a real X server only by explicit request, and 1 needs a distribution's Chromium.
+
+**Headed on Ubuntu 24.04, step by step**
+| Prepared | Result |
+|---|---|
+| Nothing | refused: Xvfb missing |
+| Xvfb | refused: AppArmor stops bubblewrap |
+| and Ubuntu's own profile `bwrap-userns-restrict`, activated by an administrator | the X server runs; Chrome cannot reach it, because `libxcb` 1.15 does not accept a socket's path as the display. It works with 1.17 |
+| and, for the measurement only, a display number through a link in the shared directory | passes every check |
+
+This also concerns the headed backend of the present releases on Ubuntu 24.04; its documentation does not name the condition.
+
+**Chrome's own requests,** 30 minutes with an empty page and 30 with a local page, at the same time: each browser asked for one address only, `www.gstatic.com`, nine
+times, first after about 9 s. The guard refused all of them. In this time, with a suite running as well, the account sent no packet outside and asked for no name.
+In real use the guard would allow this address; what Chrome asks for after an answer was not measured.
+
+**Package data.** Google's lists give version, origin (`Google LLC`), suite and a signed, daily date, so D-241's limits can be applied. The server does not yet read
+them: it expects a security suite. **Ubuntu's automatic updates do not include Chrome:** the lists are refreshed, but the user has to install the update.
+
+### 9.4 Node.js
+None of the 17 defects corrected in 26.15.0 (9 December 2026) can be reached in the way the server uses the driver: it opens no socket, and the affected functions are
+not called. This is a reading of code and documentation, supported by the socket check, not a test of attacks. Playwright for Python 1.66.1 contains Node.js
+26.15.1. The versions are to be renewed before the release.
+
+### 9.5 Independent security review
+No critical finding; two high, seven medium, eight low. **Result: the approach may go on to production planning, with conditions.**
+
+| Condition for a release | State in the prototype |
+|---|---|
+| Only the chosen private network can connect; the dialogue says what that means | done; clients from two other addresses were refused |
+| Chrome's update state is read and limited; both floors of D-243 | **open** |
+| Only verified files are installed; the runtime belongs to its lock file | done, tested |
+| The launch rule reads the browser's own line; child processes are checked | done, tested |
+| Widevine's exception holds for Chrome's own path only | done, tested |
+| No managed policies | at the start: done, tested. During a session: **open,** see below |
+| The directory belongs to the user, and others cannot write to it | done, tested |
+| Clean environment from the launcher's first line; launcher and start code in the lists | done, tested |
+
+**Managed policies, measured.** A policy file that sets a direct connection, written while Chrome runs, takes effect after 5.1 to 5.2 s (two runs). From then on pages reach
+addresses past the network guard. Only an administrator can write that file, but a managed computer receives such files from its organisation. A present file is refused at the
+start, by the new check and by the guard's own test. For a running session the server has to look for new policies at least every second and end the
+browser; Chromium's directory needs the same.
+
+### 9.6 For the decision
+| Question | State after round B |
+|---|---|
+| Portable directory | works on a new desktop; ready for production planning |
+| New headless | conditions met on Chrome 159, 161 and 162. On Ubuntu 24.04 it is the only backend that works |
+| Google Chrome | technically suitable. Open work: update state, policies during a session |
+| Widevine in Chrome | a page can load it and obtain a licence request. It ran inside Chrome's sandbox, without a network of its own. **Needs a decision:** accept and document, with detection, or develop and test a barrier |
+| Not covered | a person who does not know the steps; real websites; an old computer as the client; a text login and an editor's terminal as starting points |
