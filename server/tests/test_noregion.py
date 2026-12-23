@@ -17,6 +17,8 @@ import re
 import sys
 import time
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -38,6 +40,16 @@ def dict_after(line, label):
 class NoRegion(unittest.TestCase):
     _h = FC.FrameClicks.__dict__
     setUpClass, tearDownClass = _h["setUpClass"], _h["tearDownClass"]
+
+    def setUp(self):
+        """What the live part finds is tested here, not how fast this computer is: 0.25 s are too
+        short for the 12 pictures when other programs want the processor. The time budget has a test
+        of its own, with a clock (TimeBudget)."""
+        from browsing import noregion
+        p = mock.patch.object(noregion, "LIVE_BUDGET_S", 60.0)
+        p.start()
+        self.addCleanup(p.stop)
+
     results, load, region_object = _h["results"], _h["load"], _h["region_object"]
 
     def lines(self, page):
@@ -138,6 +150,28 @@ class NoRegion(unittest.TestCase):
         self.w.noregion_pending = (key, nr)
         self.w.noregion_after({"gen": 1})
         self.assertFalse(any("no region, live" in ln for ln in self.log[start:]))
+
+
+class TimeBudget(unittest.TestCase):
+    def test_pictures_beyond_the_time_budget_are_left_over(self):
+        """live() with a clock that each call moves by 20 ms."""
+        from browsing import noregion
+        now = [100.0]
+
+        def took(answer):
+            now[0] += 0.02
+            return answer
+        cdp = SimpleNamespace(send=lambda method, params: took(
+            {"listeners": []} if method == "DOMDebugger.getEventListeners" else {"object": {"objectId": "o"}, "result": {"objectId": "w"}}))
+        world = SimpleNamespace(resolve=lambda bid, group: took("o"), call_on=lambda *a: took({"hit": "self", "tag": "div"}),
+                                release=lambda group: None)
+        st = {"document": 1, "live": [{"chain": [10 + i], "tag": "div", "box": (0, 0, 60, 60)} for i in range(noregion.LIVE_MAX)]}
+        with mock.patch.object(noregion, "time", SimpleNamespace(monotonic=lambda: now[0])):
+            res = noregion.live(cdp, world, st)
+        self.assertEqual(res["checked"] + res["over_budget"], noregion.LIVE_MAX)
+        self.assertGreater(res["checked"], 0)
+        self.assertGreater(res["over_budget"], 0)
+        self.assertLessEqual(res["ms"], noregion.LIVE_BUDGET_S * 1000 + 40)     # the calls under way may end
 
 
 if __name__ == "__main__":

@@ -21,8 +21,9 @@ from unittest import mock
 
 from browsing import xserver
 from browsing.xserver import XServer, XServerError
+from tests import ENV
 
-REAL_XVFB = os.environ.get("SPLITWEB_TEST_REAL_XVFB") == "1"
+REAL_XVFB = ENV.get("SPLITWEB_TEST_REAL_XVFB") == "1"
 HOST_X11 = "/tmp/.X11-unix"
 PYTHON = os.path.realpath(sys.executable)
 SERVER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -80,12 +81,14 @@ def xvfb_sockets(xs):
     return inos
 
 
-def host_x11(own=frozenset()):
+def host_x11(own=frozenset(), connections=True):
     """The host's X11 state, read only (the tests never write there): the socket directory's
     listing, the lock files' names and the X11 lines of /proc/net/unix. `own`: socket inodes of
     this test's Xvfb. An entry named /tmp/.X11-unix/X1 that is one of them, connected and not
     accepting, is the server end of the test's own connection (created in the connecting
-    process's namespace with the listener's name) and is left out; nothing else is."""
+    process's namespace with the listener's name) and is left out; nothing else is.
+    connections=False: listening sockets only. Every X connection on this computer is a line too: a window
+    that opens on the desktop, or the headed browser of another test, changes them at any moment."""
     try:
         listing = sorted(os.listdir(HOST_X11))
     except OSError:
@@ -100,15 +103,19 @@ def host_x11(own=frozenset()):
             if (r[7] == "/tmp/.X11-unix/X1" and int(r[6]) in own and r[5] == SS_CONNECTED
                     and not int(r[3], 16) & SO_ACCEPTCON):
                 continue
-            lines.append(r[7])
+            if connections or int(r[3], 16) & SO_ACCEPTCON:
+                lines.append(r[7])
     return listing, locks, sorted(lines)
 
 
 class RootCase(unittest.TestCase):
-    """A private temporary root for the X directories and one for the fake executables."""
+    """A private temporary root for the X directories and one for the fake executables. The fakes
+    connect to no X server, so only the host's files and listening sockets are compared for them. The tests
+    of a real one also compare the connections, and need a computer where nothing else opens any."""
+    CONNECTIONS = False
 
     def setUp(self):
-        self.x11_before = host_x11()
+        self.x11_before = host_x11(connections=self.CONNECTIONS)
         self.root = os.path.realpath(tempfile.mkdtemp(prefix="xs-r-"))
         self.fakedir = os.path.realpath(tempfile.mkdtemp(prefix="xs-f-"))
         self.addCleanup(shutil.rmtree, self.root, True)
@@ -116,7 +123,7 @@ class RootCase(unittest.TestCase):
         self.addCleanup(self.check_host_x11)
 
     def check_host_x11(self):
-        self.assertEqual(host_x11(), self.x11_before, "the host's X11 directory is untouched")
+        self.assertEqual(host_x11(connections=self.CONNECTIONS), self.x11_before, "the host's X11 directory is untouched")
 
 
 class PureTest(unittest.TestCase):
@@ -338,10 +345,10 @@ class FakeSandbox(RootCase):
         return path
 
     def server(self, mode, **kw):
-        kw.setdefault("deadline_s", 2.0)
+        kw.setdefault("deadline_s", 60.0)       # reached only by a fault, however busy the computer
         return XServer(1280, 1024, xvfb=self.xvfb, bwrap=self.fake(mode), root=self.root, **kw)
 
-    def failing(self, mode, reason, deadline_s=2.0):
+    def failing(self, mode, reason, deadline_s=60.0):
         xs = self.server(mode, deadline_s=deadline_s)
         with self.assertRaises(XServerError) as cm:
             xs.start()
@@ -391,9 +398,21 @@ class FakeSandbox(RootCase):
         self.assertEqual(sorted(os.listdir(self.fakedir)),
                          sorted(["py", "Xvfb", "argv.json", "fakebwrap-ok"]), "nothing else was created")
 
+    def never_listens(self, mode):
+        """The deadline ends 0.3 s after the sandbox reported, however long its start took."""
+        real = XServer._wait_socket
+
+        def wait(xs, sock, t0):
+            if mode == "regular":           # the case is a file that is there, not one that comes too late
+                self.assertTrue(wait_for(lambda: os.path.exists(sock), 30))
+            xs.deadline_s = time.monotonic() - t0 + 0.3
+            return real(xs, sock, t0)
+        with mock.patch.object(XServer, "_wait_socket", wait):
+            self.failing(mode, "did not listen within the deadline")
+
     def test_timeouts_and_failures(self):
         self.failing("silent", "did not report within the deadline", deadline_s=0.5)
-        self.failing("nosocket", "did not listen within the deadline", deadline_s=0.5)
+        self.never_listens("nosocket")
 
     def test_garbage_report(self):
         self.failing("garbage", "invalid sandbox report")
@@ -427,7 +446,7 @@ class FakeSandbox(RootCase):
             self.failing("ok", "the sandbox's init changed while it was being identified")
 
     def test_regular_file_is_not_a_socket(self):
-        self.failing("regular", "did not listen within the deadline", deadline_s=0.5)
+        self.never_listens("regular")
 
     def test_stop_signals_the_init_by_pidfd(self):
         """stop() kills the sandbox's init through the pidfd taken when it was identified as
@@ -450,7 +469,7 @@ class FakeSandbox(RootCase):
         xs = self.server("ok").start()
         child = xs._child[0]
         signal.pidfd_send_signal(xs._pidfd, signal.SIGKILL)   # through our own pidfd
-        self.assertTrue(wait_for(lambda: xs._proc.poll() is not None, 5))
+        self.assertTrue(wait_for(lambda: xs._proc.poll() is not None, 30))
         kills = []
         with mock.patch("os.kill", lambda p, s: kills.append((p, s))):
             self.assertEqual(xs.stop(timeout=0.3), [])
@@ -489,7 +508,7 @@ class FakeSandbox(RootCase):
         stray = os.path.join(self.root, "splitweb-x-stray0000", "x11")
         proc = subprocess.Popen([self.interp, "-c", "import time; time.sleep(60)", stray])
         self.addCleanup(lambda: (proc.kill(), proc.wait()) if proc.poll() is None else None)
-        found = wait_for(lambda: [p for p, _ in xserver.orphans(self.root)] == [proc.pid], 5)
+        found = wait_for(lambda: [p for p, _ in xserver.orphans(self.root)] == [proc.pid], 30)
         self.assertTrue(found, xserver.orphans(self.root))
         self.assertIn(stray, xserver.orphans(self.root)[0][1])
         self.assertEqual(xserver.orphans(os.path.join(self.root, "other")), [])
@@ -527,6 +546,8 @@ def cookie_of(xs):
 @unittest.skipUnless(REAL_XVFB and shutil.which("Xvfb") and shutil.which("bwrap"),
                      "real bwrap and Xvfb tests need SPLITWEB_TEST_REAL_XVFB=1 (operator decision)")
 class RealSandbox(RootCase):
+    CONNECTIONS = True
+
     def start(self, w=640, h=480):
         xs = XServer(w, h, root=self.root).start()
         self.addCleanup(xs.stop)

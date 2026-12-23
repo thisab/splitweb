@@ -5,7 +5,9 @@
      b: a temporary change (text for ANIM_MS); l: a longer one (LONG_MS); r: the button replaced after a delay, the new one
      fading in; k: changes until the parent removes this frame; n: changes until the parent
      navigates; p: no change. A message "animate": the temporary change. ?mode=cont: the text changes all the time from the start.
-     A message {stopIn: ms} (D-231): every change stops ms later. -->
+     A message {stopIn: ms} (D-231): every change stops ms later.
+     With window.hold (set by the test) the text changes from the click on, and the button's own timing
+     starts only when the test calls release(): the change is then never over before it is captured. -->
 <button id="b" style="position:absolute;left:10px;top:10px;width:100px;height:30px">TILE</button>
 <button id="r" style="position:absolute;left:130px;top:10px;width:100px;height:30px">SWAP</button>
 <button id="k" style="position:absolute;left:10px;top:50px;width:100px;height:30px">GONE</button>
@@ -26,12 +28,19 @@ function animate(ms) {
   }, 30);
   ivs.push(iv);
 }
+const waiting = [];
+function held(f) {
+  if (!window.hold) { f(); return; }
+  const iv = setInterval(() => { document.getElementById('s').textContent = String(++n); }, 30);
+  waiting.push(() => { clearInterval(iv); f(); });
+}
+window.release = () => { window.hold = false; waiting.splice(0).forEach((f) => f()); };
 function count(id) {
   window.hits.push(id);
   try { localStorage.setItem('frec-' + id, String(Number(localStorage.getItem('frec-' + id) || 0) + 1)); } catch (e) {}
 }
 function on(id, f) {
-  document.getElementById(id).addEventListener('click', (e) => { if (e.isTrusted) { count(id); f && f(); } });
+  document.getElementById(id).addEventListener('click', (e) => { if (e.isTrusted) { count(id); f && held(f); } });
 }
 on('b', () => animate(ANIM_MS));
 on('l', () => animate(LONG_MS));
@@ -50,8 +59,8 @@ on('n', () => { animate(0); setTimeout(() => { parent.location.href = 'frec-next
 on('p');
 if (new URLSearchParams(location.search).get('mode') === 'cont') animate(0);
 window.addEventListener('message', (e) => {
-  if (e.data === 'animate') animate(ANIM_MS);
-  else if (e.data && e.data.stopIn) setTimeout(() => ivs.forEach(clearInterval), e.data.stopIn);
+  if (e.data === 'animate') held(() => animate(ANIM_MS));
+  else if (e.data && e.data.stopIn) held(() => setTimeout(() => ivs.forEach(clearInterval), e.data.stopIn));
 });
 </script>
 </body></html>
