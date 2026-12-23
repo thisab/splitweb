@@ -9905,3 +9905,59 @@ a policy that arrives during a session is detected and handled safely. The desig
 **Alternatives.** Checking at the start only: leaves the running session open. Hiding the policy directory from the browser: overrides the administrator.
 
 **Costs.** On a computer that an organisation manages, the server may refuse the browser or end a session.
+
+## D-248 · 2026-12-23 · A server release does not expire by its age
+
+**Context.** The plan of the portable release proposed that a copy without package data warns 30 days after its own build date and refuses after 60. Long use without
+maintenance matters to this project: its users keep old computers running for years, and nobody can promise releases at fixed intervals.
+
+**Decision.**
+- The server never refuses to work because of its own age alone, in either mode. There is no expiry date and no hidden equivalent of one.
+- It warns, at the start and in the log: when its own release is old, and when it cannot learn whether the browser has an update.
+- Four states are kept apart, in the code and in the messages:
+
+| State | Reaction |
+|---|---|
+| This server release is old | warning |
+| Nothing is known about updates of the browser (no package data, source missing or switched off) | warning |
+| A known update of the browser is not installed | as in D-235 and D-241: refusal from 7 days |
+| The browser is below a floor, rejected by version, of a major without support, or failed a check | refusal, as in D-235 and D-243 |
+
+- Floors, the rule for known updates, integrity checks, qualification and the sandbox requirements stay as they are.
+- The project takes on no duty to publish at intervals only to keep existing installations working.
+
+**Alternatives.** An expiry with an override: users would learn to override warnings about security. A longer period: the same end, later.
+
+**Costs.** An old copy knows only the floors that it was published with, and accepts a browser that newer data would refuse. The warning says so. What protects such an
+installation is mainly that the browser itself is kept up to date.
+
+## D-249 · 2026-12-23 · Protected content is switched off through the browser's own setting
+
+**Context.** D-246 accepts Widevine in the operator's Chrome. Chrome has one preference that hides it from pages, and its settings page is the only supported way to change
+it. Stage 0 (`docs/d/PORTABLE-TRIALS.md`, section 10) changed it there in 20 of 20 starts, and isolated contexts, cross-site frames and popups all followed.
+
+**Decision.**
+- For Google Chrome the server switches protected content off in each session's temporary profile, before the first page of the client.
+- If that fails, for whatever reason, the browser works as usual and the log says so. It is a reduction of attack surface, not a boundary.
+- That the module is present, loaded or used never ends a session.
+
+**Alternatives.** Leaving it on: more code reachable by pages, for playback that the client cannot show. A header added to each response: works around one setting by
+rewriting all traffic.
+
+**Costs.** About 0.4 s per browser start. The settings page is not a documented interface, so a later Chrome may need another way; until then the fallback applies.
+
+## D-250 · 2026-12-23 · Browsers with administrative policies are refused; the watch is no security boundary
+
+**Context.** D-247 left the design open. The plan had counted on the 5 seconds that Chrome waits before it applies a changed policy file. The source shows that this wait is
+conditional, and stage 0 measured direct connections 2 to 10 ms after the triggering event in four situations (`docs/d/PORTABLE-TRIALS.md`, 10.2).
+
+**Decision.**
+- The first release refuses a browser for which any administrative policy or enrolment token exists, without judging what it says.
+- During a session the policy directories are watched by kernel notification, set up before the browser starts, and by a look once per second for what notification does not
+  report. The first change ends the browser at once; the explanation follows.
+- No text, test or design treats Chrome's wait as protection. The watch shortens the exposure; it does not exclude it. The documentation states what remains.
+- Landlock counts as defence in depth. It restricts TCP ports, not addresses, and on current kernels not UDP.
+
+**Alternatives.** A look once per second only: let connections through in every run of the unfavourable case. A list of harmless policies: possible later.
+
+**Costs.** An administrator's harmless policy also refuses the browser. A policy that arrives while the server stands still is effective until it runs again.

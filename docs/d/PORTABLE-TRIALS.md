@@ -466,3 +466,64 @@ there. The file was recognised by its time and content and removed; nothing else
 | Google Chrome | technically suitable. Open work: update state, policies during a session |
 | Widevine in Chrome | a page can load it and obtain a licence request. It ran inside Chrome's sandbox, without a network of its own. Decided: accepted, sessions are not ended for it (D-246) |
 | Not covered | a person who does not know the steps; real websites; an old computer as the client; a text login and an editor's terminal as starting points |
+
+## 10. Results of stage 0 (2026-12-23)
+Authorized: the plan's stage 0 (`PORTABLE-PLAN.md`, section 6). Same virtual machine as round B, network closed, own test pages only. Ubuntu 24.04, kernel 7.0.0-56, Google Chrome
+159.0.8154.112 in new headless mode, the trial server of round B. Prototypes only; the server in this repository is unchanged.
+
+**Before anything ran:** every host command that ran server code or reached the virtual machine saw the tester's real home directory mounted read-only by the kernel, and had a home of its own.
+Attempts to write to the real home were made and failed. The places where the server writes in a home directory were the same before and after.
+
+### 10.1 Protected content
+| Check | Result |
+|---|---|
+| Switched off through Chrome's settings page before the client's page exists | 20 of 20 starts, 0.43 s each |
+| Page, cross-site frame, popup, after a cross-site navigation | "not supported" in 20 of 20; Clear Key still works |
+| Boundary checks, session | passed; the session went on in 20 of 20 |
+| The setting cannot be applied (simulated) | the page gets the module as before, the session goes on; the prototype waited 5 s before it gave up |
+
+### 10.2 Policies that arrive at run time
+A page tried a direct connection every 5 ms; a separate process counted what arrived. Times are after the event that triggers the load.
+
+| Situation | No watch: first connection | Look once per second | Notification and look |
+|---|---|---|---|
+| New file, empty directory | 5.0 s (4 runs) | 0 in 8 runs | 0 in 8 runs |
+| File present while Chrome started, removed, put back with the same date | **2–6 ms** (10 runs) | connections in **20 of 20**, up to 178 | 0 in 20 runs |
+| The same, four busy processes on two processors | not measured | **10 of 10**, up to 166 | **2 of 15**, one connection each |
+| Put, removed, put back during the session | 3 ms (1 run) | not measured | 0 in 5 runs |
+| New file, clock set forward by 6 s, second file | under 10 ms (2 runs) | **4 of 6**, up to 95 | 0 in 6 runs |
+| "Reload policies" on Chrome's own page | 9 ms (2 runs) | not measured | not measured |
+| Directories created during the session | not measured | not measured | 0 in 5 runs |
+| A file system mounted over the directory | not measured | not measured | 0 in 5 runs; seen by the look only, after 0.4–1.0 s |
+| Server stopped for 3 s, file put back with the same date | not measured | not measured | **about 600 in each of 4 runs** |
+
+Noticing took 0 to 5 ms with notification and up to 0.93 s with the look; ending the processes took 5 to 40 ms. After that no connection arrived later than 1 ms.
+**The 5 seconds are conditional and no security boundary; the watch is a race that is usually won.** The source of the loader is the same in Chrome 161 and 162. Sleep was not tested.
+
+### 10.3 Landlock
+The kernel offers interface version 8: TCP rules, no UDP rules. Results and limits: `PORTABLE-PLAN.md`, 3.4. With the rule and a policy that switches the proxy off, a page's request to another
+port failed; the same request arrived without the rule. Requests to another address on the guard's port, and UDP after a policy had lifted the WebRTC rule, arrived in both cases.
+The source of kernel 7.0 had suggested that TCP Fast Open gets around the rule. The test showed that this kernel refuses it.
+
+**Suites with both prototypes** (protected content off, Landlock on): 12 of the 49 test modules, chosen for browser, guard, sandbox and qualification. 211 tests, 10 skipped, **one failure**, explained in 10.5.
+The other modules were not run with the prototypes.
+
+### 10.4 The browser's sockets
+Readable for all 11 processes, about 8 ms per look, no false alarm in normal use. A connection held open was found after 0.2 s. Of 140 short connections none was seen, at 4 looks per second and at one. Not
+used further.
+
+### 10.5 The unresolved failure of `test_continuous_change`: cause found
+The test failed here once with new headless, with the same message as with headed in round B. So it is not tied to headed, as section 9 supposed. It passed in the other 6 runs of this stage, on the unmodified
+trial tree and on the one with the prototypes.
+
+**Cause: a small defect in the present server's frame recovery (D-229).** While one frame keeps changing, `frame_settle` in `worker.py` reads the frames every 100 ms until a last capture would no longer fit. It checks this
+*before* a reading, and its caller checks again *after* it. If the reading takes longer than the time left over, the last capture is dropped, and the regions of the frame that did hold still are missing.
+
+| Reading time | Last capture dropped (real method, simulated clock, 4,000 rounds each) | With the reading time reserved in the first check |
+|---|---|---|
+| 5 ms | 5 % | 0.4 % |
+| 10 ms (measured in the virtual machine) | 9 % | 0.4 % |
+| 20 ms | 20 % | 1.3 % |
+| 40 ms | 40 % | 2.9 % |
+
+Effect for a user: rarely, after a click on a page with one frame that never holds still, links in another frame do not react until the next capture. No boundary is affected. Correction: proposed for stage 1.

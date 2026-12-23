@@ -1,17 +1,18 @@
 # Portable Linux server: plan for the first release
 
-Status, 2026-12-23: plan for review. Nothing here is implemented in the server. It builds on D-241 to D-247 and on the measurements in
-`PORTABLE-TRIALS.md`. Each stage in section 6 needs its own approval.
+Status, 2026-12-23: accepted as a plan; **stage 0 is done and waits for review.** Nothing here is implemented in the server. It builds on D-241 to D-250 and on the
+measurements in `PORTABLE-TRIALS.md` (stage 0: its section 10). Each stage in section 6 needs its own approval.
 
 **Aim.** A person with an ordinary Ubuntu or Debian desktop unpacks one small archive, starts it, and reads the address to type into the old computer.
 
 **In short**
-- **Six stages.** Stage 0 answers three open questions by small experiments. Stages 1 to 4 build. Stage 5 validates and releases.
-- **Protected content:** Chrome has a setting for it, but no command-line switch and no policy. The plan tries to turn it off for the temporary profile, and accepts it
-  where that fails. No session ends because of it.
-- **Administrative policies:** the server never changes or hides them. It refuses a browser that has any, and ends a session when one arrives. Chrome waits
-  5 s before it applies a new file; the server looks every second.
-- **Effort:** 25 to 39 human engineer-days, or about 5 to 8 hours of AI-assisted work plus 2 to 3.5 hours of the operator's time (section 9).
+- **Six stages.** Stage 0 answered the open questions by small experiments. Stages 1 to 4 build. Stage 5 validates and releases.
+- **Protected content:** the server switches it off in the temporary profile through Chrome's own setting (20 of 20 starts), and goes on normally where that fails. No
+  session ends because of it.
+- **Administrative policies:** the server never changes or hides them. It refuses a browser that has any, and ends a session when one arrives. Chrome's
+  wait of 5 s before it applies a new file is conditional and protects nothing by itself; a short exposure remains (3.3).
+- **No expiry:** an old server release warns, but never stops working because of its age (D-248).
+- **Effort still ahead:** 23 to 36 human engineer-days, or about 5 to 7.5 hours of AI-assisted work plus 2 to 3.5 hours of the operator's time (section 9).
 
 ## 1. What the first release contains
 | In | Out, later |
@@ -40,21 +41,22 @@ gets the answer "not supported" for every system except Clear Key, which needs n
 
 | Way | Finding | Plan |
 |---|---|---|
-| **A. Chrome's settings page,** opened once in the new temporary profile, before any page of the client | reaches exactly this preference. Driving that page is not a documented interface | **test first (stage 0)** |
-| B. Response header `Permissions-Policy: encrypted-media=()` added through the browser protocol | a web standard; Chrome checks it before anything else. Every document's response would have to pass through the server | second choice |
+| **A. Chrome's settings page,** opened once in the new temporary profile, before any page of the client | reaches exactly this preference. Driving that page is not a documented interface | **works: chosen (D-249)** |
+| B. Response header `Permissions-Policy: encrypted-media=()` added through the browser protocol | a web standard; Chrome checks it before anything else. Every document's response would have to pass through the server | not needed |
 | C. Preferences file in a prepared profile | the driver creates the profile itself and refuses another one, except in a mode that replaces the present isolated contexts | not for this release |
 | D. Command-line switch | Chrome's list that connects switches with preferences has none | not possible |
 | E. Extension interface `protectedContentEnabled`; permission in the browser protocol | Windows and ChromeOS only; the content setting behind them does not exist on Linux | not possible |
 | F. Preferences or policy files in Chrome's system directories | belong to the administrator and to Chrome's package | excluded |
 | G. Hiding the module's directory | changes what Chrome's package installed; needs namespaces that Ubuntu 24.04 restricts | excluded |
 
-Not yet known: whether the isolated contexts that the server uses take over the setting. The source suggests it; stage 0 measures it.
+Stage 0 measured that the isolated contexts take the setting over, whether it changes before or after they are created. In 161 and 162 the same preference is present in the
+source; it was not run there.
 
 ### 2.3 Proposed policy
 1. SplitWeb does not distribute, download, install or need Widevine. The switch `--disable-component-update` stays, so that Chrome does not fetch it for the server either.
-2. If stage 0 succeeds, protected content is **off by default** for Chrome. The qualification reports whether it is really off. If a later Chrome version no longer
-   accepts the setting, that is a log line, not a refusal: it is not a security boundary.
-3. If stage 0 fails, it stays on and is documented.
+2. Protected content is **off by default** for Chrome, set at each browser start before the first page (about 0.4 s). The qualification reports whether it is really off.
+3. If the setting cannot be applied, the browser works as usual, with a log line. That is not a refusal, because this is not a security boundary. The wait for the settings
+   page is limited to 2 s; the prototype's 5 s were noticeable.
 4. **A session is never ended because a page loads or uses the module.**
 5. A video that has media keys attached becomes a placeholder. Otherwise its decrypted picture could be sent unencrypted over the local network. Whether Chrome gives out
    such pictures at all was not tested.
@@ -78,47 +80,74 @@ Only an administrator can write these files. Some policies are incompatible with
 load in spite of `--disable-extensions`), and a ban on remote debugging. All of these except the enrolment token take effect while Chrome runs.
 
 ### 3.2 Design
-**Principle (D-247):** the server never changes, hides or outvotes a policy. It uses the browser as it is configured, or not at all.
+**Principle (D-247, D-250):** the server never changes, hides or outvotes a policy. It uses the browser as it is configured, or not at all.
 
 | Moment | Behaviour |
 |---|---|
-| Before the start | any file in the three directories: the browser is refused, with a message that names the directory and says that this computer's browser is managed |
-| Right after the start, before the first page | the same check again: a file that arrived in between was read at the start |
-| During a session | a separate thread looks once per second. At the first change it ends all of the browser's processes, then the client gets the protocol's existing fatal `ERROR` with the reason |
+| Before the start | the watch begins first; then any file in the three directories refuses the browser, with a message that names the directory and says that this computer's browser is managed |
+| Between the start and the first page | the same check again, and any event that the watch saw since. A file that existed only while Chrome started is thereby noticed: Chrome remembers its date, and would accept it later without waiting |
+| During a session | kernel notification (inotify) on the three directories and those above them, **and** a look once per second. Notification does not see a file system mounted over the directory; the look does |
+| At the first change | the browser's processes are ended at once, by the watching thread itself; only then the client gets the protocol's existing fatal `ERROR` with the reason |
 | New sessions | refused with the same message, until the files are gone. The qualification's key already contains these directories |
-| The watching thread itself stops for more than 3 s | treated like a change: the browser ends |
+| The watching thread stood still for more than 3 s | treated like a change: the browser ends |
 
 - **No list of harmless policies in the first release.** The packages `chromium` and `chromium-common` of Debian 13 contain no policy file, and neither did Chrome's on
   Ubuntu. If users report harmless ones, a list by policy name follows; a name that is not on it refuses.
 - Text on a page that was not sent is lost when a session ends this way. The message says so.
+- After its browser was killed, closing a session took the trial several seconds. Stage 2 finds out why, and the client's message does not wait for it.
 - Message: `This computer's Google Chrome is managed by an administrator (files in /etc/opt/chrome/policies). Splitweb does not change such settings and cannot use this
   browser. A Chromium package has its own directory; or ask the administrator.`
 
 ### 3.3 Remaining exposure
-Chrome's source gives a fixed waiting time: it applies a changed file 5 s after it first noticed the change. Round B measured 5.1 to 5.2 s. The server needs at most
-about 1 s to notice, and well under 1 s to end the browser. **About 3 s remain in reserve.**
+**Chrome's 5 seconds are not a security boundary.** An earlier version of this section counted on them as a reserve; that was wrong. `AsyncPolicyLoader::Reload` waits only if the call is
+not forced **and** the newest file date differs from the last one it saw, or was first seen less than 5 s ago by the clock on the wall. Otherwise it loads at once.
 
-| Case | Exposure |
+| Situation (measured in stage 0, without any watch) | First direct connection |
 |---|---|
-| File arrives during a session, directories were empty | none expected; proven by the test in section 7 |
-| File with an old date next to a newer one | Chrome may load it without waiting. Cannot happen, because the directories must be empty |
-| Chrome does not notice the file by itself | later than 5 s, so no worse |
-| Someone presses "reload policies" on Chrome's own page | immediate. Web pages cannot reach that page |
-| Cloud policies | no waiting time. Excluded at the start, by the token |
-| The whole computer sleeps between arrival and check | both waits continue afterwards; the reserve stays. To be tested |
-| The server process is stopped or overloaded for more than 3 s | possible. The 3 s rule ends the browser as soon as the server runs again; pages may have made direct connections until then |
+| New file, empty directories | 5.0 s after the file |
+| File there while Chrome started, removed, put back with the same date | 2 to 6 ms |
+| The same during a session: put, removed, put back after 5 s | 3 ms |
+| New file, then the clock set forward by 6 s, then any second file event | under 10 ms after that event |
+| Forced: "reload policies" on Chrome's own page, which web pages cannot reach | 9 ms |
+
+An enrolled browser also gets policies from the organisation's cloud without any wait; the enrolment token excludes it at the start.
+
+**With a watch,** the exposure is the time to notice plus the time to end the processes (5 to 40 ms). A test page tried a direct connection every 5 ms:
+
+| Watch | Unfavourable case (same date) | Clock set forward | Ordinary new file |
+|---|---|---|---|
+| Look once per second | **connections in 30 of 30 runs,** up to 178 in one; exposed for up to 0.9 s | in 4 of 6 runs | none in 8 |
+| Notification and look | none in 20 runs; under full load **one connection each in 2 of 15** | none in 6 | none in 8 |
+| Notification and look, server standing still for 3 s | **about 600 connections** in each of 4 runs | not tested | not tested |
+
+What remains, and belongs in the documentation:
+- **It is a race.** Notification makes it short, a busy computer makes it longer, and a stopped server makes it unlimited until it runs again.
+- **What a web page could do meanwhile:** reach the local network and this computer directly, if the policy lifts the proxy. A page cannot cause such a policy.
+- **Who can:** only an administrator can write the files. It is an accident or a management system, not an attack by a web page; an attacker with administrator rights needs no policy.
+- A look alone also misses a file that comes and goes within a second.
+- Sleep of the computer was not tested. The clock on the wall jumps on waking, as in the third situation.
 
 ### 3.4 Containment that does not depend on the policy
-| Option | Effect | Judgement |
-|---|---|---|
-| **Landlock,** set before the browser starts, without administrator rights | the kernel refuses every TCP connection except to the guard's port, whatever the browser believes | promising; stage 0 tests it |
-| Socket check: once per second, does a browser process hold a connection to something other than the guard? | finds a bypass from any cause, but only afterwards | in the first release if stage 0 shows that the information is readable |
-| Network namespace without a way out | the strongest | on Ubuntu 24.04 needs an administrator's step: managed mode (D-239) |
-| Firewall rules, systemd's address filter | strong | need an administrator: managed mode |
+**Landlock, tested on Ubuntu 24.04 with kernel 7.0: interface version (ABI) 8.** Upstream, TCP rules exist since version 4 (Linux 6.7), rules for Unix socket files since 9, for UDP since 10;
+the current development kernel has 12. A small start program restricts itself to the guard's port and then becomes Chrome. AppArmor's `chrome` label, the sandbox and all checks at the
+start continued to work.
 
-Limits of Landlock: TCP from interface version 4 on, UDP only from version 10, so WebRTC's UDP stays with the browser's own switches; it knows ports, not addresses. Open
-question: it needs `no_new_privs`, and it is not known whether Ubuntu's AppArmor profile, which Chrome's sandbox needs there, still takes effect then.
-**If the test succeeds, it goes into the first release where the kernel supports it. It is an additional layer, not a condition:** D-241 does not require containment in personal mode.
+| Attempt from inside | Result |
+|---|---|
+| TCP to another port, also with a policy that switches the proxy off | **refused** |
+| Opening a TCP port; TCP Fast Open; abstract Unix sockets | refused |
+| **TCP to another address, on the guard's port number** | **gets through:** rules know ports, not addresses |
+| **UDP** | **gets through;** in Chrome too, when a policy also lifts the WebRTC rule |
+| **Multipath TCP** to any port | **gets through;** Chrome was not seen to use it, but code in it could |
+| **A helper outside, reached by a Unix socket file** (name service, desktop services) | **gets through** |
+
+| Option | Judgement |
+|---|---|
+| **Landlock** | **defence in depth, no containment.** It stops the ordinary consequence of a lost proxy, also while the server stands still. It does not stop hostile code. Proposal: in the first release where the kernel has version 4 or later, without being a condition; the log names the version. Nothing else is relaxed because of it |
+| Reading the browser's sockets | **dropped.** Readable, about 8 ms per look; found a connection held open after 0.2 s, but none of 140 short ones |
+| Network namespace without a way out; firewall rules; systemd's address filter | the real containment. They need an administrator's step on Ubuntu 24.04: managed mode (D-239) |
+
+UDP rules can be added where the kernel has version 10; no such kernel was tested.
 
 ## 4. Updates of Google Chrome, and the two floors
 ### 4.1 Update state from the package lists
@@ -130,7 +159,7 @@ A new profile `chrome` for systems with dpkg, next to `debian` and `generic`:
 | Lists | only an index that says `Origin: Google LLC`, `Label: Google`, `Suite: stable`, `Codename: stable`; its signed date is recorded as today (D-237) |
 | Known update not installed | warning at once, refusal 7 days after it was first seen (D-241) |
 | Lists not refreshed | warning from 7 days, refusal from 30 (D-241) |
-| Lists missing or the source switched off | refusal, with the reason. An upgrade of Ubuntu switches such sources off |
+| Lists missing or the source switched off | warning at each start, with the reason and the remedy (D-248). An upgrade of Ubuntu switches such sources off. An update that was known before stays known |
 
 - `sysbrowser.py` today expects the codename `<release>-security` and the distribution's suites. Both become data of the profile. Debian's rules do not change.
 - **The message matters:** Ubuntu refreshes the lists daily but does not install Chrome's updates by itself. The warning therefore names the command and the graphical way.
@@ -146,9 +175,13 @@ A new profile `chrome` for systems with dpkg, next to `debian` and `generic`:
 - `launch_policy.py` holds the data in one table with a test of its form: the recommended floor is never below the security floor, and every entry has a date and a reason.
 - A failed boundary check, or a major without support, never gets a grace period.
 - The dates work in an old copy too. The time is compared with the recorded clock, as for the package lists.
-- **To decide:** profiles without package data (`generic`) know only the floors of their copy. Proposal: such a copy warns 30 days after its own build date and refuses after 60.
-- Each raised floor is a change of data and tests, about 15 minutes of work, and a small release. How often the project wants to do that is an operating question: Chrome
-  publishes corrections about weekly.
+- **No expiry of the server (D-248).** An old copy knows only the floors that it was published with. It says so, and goes on working:
+  `This Splitweb release is N months old. It may not know about recent browser problems. Look for a newer release, and keep the browser updated.` From 6 months on, at the start and in the log; there
+  is no request over the network.
+- The messages keep apart: an old server release, nothing known about updates, a known update not installed, a browser that is refused. Only the last two stop anything.
+- **What can still end the use of an old release:** a later browser that no longer works with the old driver, or starts with switches that the launch check does not know. That is a failed
+  check, not an age limit, and the message says that a newer Splitweb is needed for this browser. Browsers that change slowly, such as Debian's Chromium, delay this.
+- Each raised floor is a change of data and tests, about 15 minutes of work, and a small release. There is no duty to do this at intervals.
 
 ## 5. The portable server
 ### 5.1 First start and integrity
@@ -210,14 +243,14 @@ Each stage ends with a report and waits for approval. The order puts first what 
 
 | Stage | Content | Done when |
 |---|---|---|
-| **0. Open questions** (needs the virtual machine switched on) | protected content, ways A and B; Landlock with Chrome and AppArmor on Ubuntu 24.04; whether the browser's sockets can be read | three results, and the choices of 2.3 and 3.4 made |
-| **1. Driver** | Playwright 1.66.1, new pinned builds, review of the switches, licence records | suites pass with shell and headed; `test_continuous_change` ran ten times (section 8) |
+| **0. Open questions: done,** waits for review | protected content; policies that arrive at run time; Landlock with Chrome and AppArmor on Ubuntu 24.04; whether the browser's sockets can be read | results in `PORTABLE-TRIALS.md`, section 10 |
+| **1. Driver** | Playwright 1.66.1, new pinned builds, review of the switches, licence records | suites pass with shell and headed; the frame recovery's timing defect is corrected (section 8) |
 | **2. Browser core** | first: the tests' own home directory (section 8); then modes, backend `headless`, profile `chrome`, floors, policy watch, qualification, child processes, protected content | tests of sections 2 to 4 pass; suites pass with all three backends; first security review |
 | **3. Portable directory** | launcher, `lock.txt`, start program, choice of browser and network, allowed clients | all failure cases of rounds A and B pass with the new code; second security review |
 | **4. Desktop and documents** | menu entry, messages, uninstalling, user's guide, archive script, licence records | the archive builds twice to the same bytes; the guide was followed word for word on a clean system |
 | **5. Validation and release** | section 7; corrections; final security review; release texts | every criterion met or an exception accepted by the operator; the operator publishes |
 
-**What can be cut first** if the release has to be smaller, in this order: Landlock and the socket check; choosing among several networks (then: this computer's only one, or refusal);
+**What can be cut first** if the release has to be smaller, in this order: Landlock; choosing among several networks (then: this computer's only one, or refusal);
 the prepared correction of a moved menu entry. **Not to be cut:** integrity, policy watch, update state, floors, allowed clients, clear refusals.
 
 ## 7. Acceptance
@@ -227,9 +260,10 @@ the prepared correction of a moved menu entry. **Not to be cut:** integrity, pol
 | Suites | no failure with new headless: Chrome on Ubuntu 24.04, Chromium on Debian 13; no failure with the shell and headed on their supported systems |
 | Bootstrap | the 24 cases of round A and the cases of the round B review, dash and bash |
 | Integrity | the eight changes of round B refused by name; no installed file changes during a start |
-| Policy during a session | 20 runs, with a page that tries a direct connection all the time: the browser ends each time, **with no connection around the guard**; noticed within 2 s. The same under load, and after sleep |
-| Protected content | a page asks for it, loads the module, tries to play: the session continues each time |
-| Updates and floors | each limit with simulated dates: one second before and after 7 and 30 days; clock set back; lists missing; source switched off |
+| Policy during a session | every situation of 3.3, 20 runs each, with a page that tries a direct connection all the time: the browser ends each time. Idle: no connection around the guard. Under load, after sleep and with the server stopped: the number is recorded and documented, with Landlock none to another TCP port |
+| Protected content | off: page, cross-site frame and popup get "not supported". Setting not applied: a page loads the module and the session continues each time |
+| Old server release | with simulated dates of 6 months and of 10 years: a warning, and every function works |
+| Updates and floors | each limit with simulated dates: one second before and after each; clock set back. Lists missing or source switched off: a warning |
 | Browser choice | the chosen browser removed: refusal, no other browser starts |
 | Uninstalling | the home directory is the same as before the first start |
 | **Home directory of the tester** | unchanged by every suite and script (section 8) |
@@ -273,9 +307,9 @@ home" existed as text only. Corrections:
 the private address was made for. **It served for one measurement and is not a supported configuration.** The server refuses to start there, as today; stage 4 states the condition (`libxcb` 1.17 known to
 work) in `RUNNING.md` 5.9. A supported way would be a separate design.
 
-**Unresolved test failure.** `test_frame_recovery.test_continuous_change` failed in 2 of 4 headed runs with that workaround, and in none of 6 with new headless. The cause is not known; slower captures on the
-small machine are a guess. It stays open. In stage 1 it runs ten times with headed on a supported system. If it fails there, the cause is found before the release; if not, it stays recorded as
-seen only in the unsupported configuration.
+**`test_frame_recovery.test_continuous_change`: cause found in stage 0.** It had failed in 2 of 4 headed runs of round B, and now failed once with new headless. It is a small timing defect in the server's
+frame recovery, not a matter of the backend (`PORTABLE-TRIALS.md`, 10.5). Stage 1 corrects it: the time of a reading is reserved, and a test with a simulated clock covers it. A small rest remains, because
+a reading can take longer than the one before. The test itself therefore gets the same clock instead of repetitions.
 
 ## 9. Effort
 Measured so far: phases 0 to 2 of the system browser, 84 minutes for 3,475 lines of code and tests, with reviews. Round A: 25 minutes of work, 45 of tests (6.4 minutes per suite, three
@@ -283,26 +317,31 @@ modules in parallel). Round B: 50 minutes of work, 60 of tests (10 minutes per s
 
 | Stage | Human engineer-days | Implementation (AI) | Automated tests | Independent review | External | Operator |
 |---|---|---|---|---|---|---|
-| 0 | 2–3 | 20–30 min | 15–25 min | none | 5–10 min | approval |
+| 0 (done) | 2–3 estimated | 25 min measured | 25 min measured | none | under 5 min | approval |
 | 1 | 2–3 | 15–30 min | 20–40 min | none | up to 5 min | approval |
 | 2 | 7–11 | 50–80 min | 40–60 min | 10–15 min | none | approval |
 | 3 | 5–8 | 40–60 min | 20–30 min | 10–15 min | 5–10 min | approval |
 | 4 | 3–5 | 25–40 min | 10–15 min | none | none | 15–30 min: read the guide |
 | 5 | 6–9 | 30–50 min | 90–120 min | 10–20 min | 30–45 min: Debian machine, downloads | 1.5–2.5 h: old computer, one outside person, release |
-| **Together** | **25–39** | **3–5 h** | **3–5 h** | **30–50 min** | **40–70 min** | **2–3.5 h** |
+| **Stages 1 to 5** | **23–36** | **2.5–4.5 h** | **3–5 h** | **30–50 min** | **35–60 min** | **2–3.5 h** |
 
-- **Elapsed AI-assisted time: about 5 to 8 hours,** because tests and work overlap as in round B. In calendar time the approvals decide.
+- **Elapsed AI-assisted time still ahead: about 5 to 7.5 hours,** because tests and work overlap as in round B. In calendar time the approvals decide.
 - More than the 16 to 27 engineer-days estimated before round B. New since then: the driver's renewal, the policy watch, Chrome's update state, menu entry and uninstalling, protected content.
-- Least certain: stage 0, whose results can add or remove work in stage 2, and corrections after the test with an outside person.
+- Stage 0 took about 50 minutes in all, because its parts overlapped; the estimate was 40 to 65. Its results leave stage 2 unchanged in size: notification and the Landlock start program are
+  added, the socket check and the server's expiry are dropped.
+- Least certain: corrections after the test with an outside person.
 - Engineer-days are a judgement; no human team was measured. The minutes are extrapolated from the measurements above, uncertain by a factor of about two.
 
-## 10. Decisions needed
-| Before | Question | Proposal |
+## 10. Decisions
+**Made:** protected content off by default, never ending a session for it (D-249). Any administrative policy refuses the browser; the watch is no boundary (D-250). No expiry of the server (D-248).
+
+| Before | Open question | Proposal |
 |---|---|---|
-| Stage 0 | Switch on the virtual machine for about an hour, with local pages only? | yes |
-| Stage 2 | Protected content off by default, never ending a session for it, placeholder for protected video (2.3) | yes |
-| Stage 2 | Any administrative policy refuses the browser; no list of harmless ones in the first release (3.2) | yes |
-| Stage 2 | Age limit of a copy without package data: warning at 30 days, refusal at 60 (4.2) | yes |
+| Stage 1 | Correct the frame recovery's timing defect in the present server (section 8)? | yes; small, with a test |
+| Stage 2 | Lists that exist but were not refreshed for 30 days: D-241 refuses, while missing lists now only warn. Keep both? | in personal mode, warn in both cases; the 7 days for a known update stay |
+| Stage 2 | Landlock in the first release as an additional layer (3.4)? | yes, where the kernel has it, never as a condition |
+| Stage 2 | From which age does an old server release warn (4.2)? | 6 months |
+| Stage 2 | A video with media keys becomes a placeholder (2.3), for the case that the setting cannot be applied? | yes |
 | Stage 5 | A Debian 13 virtual machine for validation | decide after stage 3 |
 
 ## 11. Sources
@@ -310,5 +349,6 @@ Chromium source at the tag `159.0.8154.112`, read for facts; no code was taken: 
 `chrome/browser/policy/browser_dm_token_storage_linux.cc` and `chrome_browser_policy_connector.cc` (policy sources); `extensions/common/manifest.h` (forced extensions);
 `chrome/common/pref_names.h`, `chrome/browser/renderer_preferences_util.cc`, `chrome/browser/extensions/api/settings_private/prefs_util.cc`,
 `third_party/blink/renderer/platform/media/key_system_config_selector.cc` and `.../encryptedmedia/navigator_request_media_key_system_access.cc` (protected content);
-`chrome/common/media/cdm_registration.cc` (loading before the sandbox). Linux documentation, `userspace-api/landlock.rst`. Package contents of Debian 13. Playwright 1.66.1, `browsers.json`. Google
+`chrome/common/media/cdm_registration.cc` (loading before the sandbox). Linux documentation, `userspace-api/landlock.rst`, and
+`security/landlock/net.c` and `syscalls.c`, for 6.7, 6.8, 6.17, 7.0 and the development version of 2026-12-23. Package contents of Debian 13. Playwright 1.66.1, `browsers.json`. Google
 Chrome's additional terms, version of 30 September 2025.
