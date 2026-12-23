@@ -8,8 +8,9 @@ Chromium's implicit bypass of loopback addresses. WebRTC is limited to proxied t
 
 For each request the proxy resolves the host name itself, once, keeps only addresses
 that are globally routable (not loopback, private, link-local, shared, multicast,
-reserved, unspecified or documentation ranges; IPv4-mapped IPv6 is checked as IPv4),
-and connects to one of those addresses. Chromium never resolves names for proxied
+reserved, unspecified or documentation ranges; IPv4-mapped IPv6 is checked as IPv4)
+and that belong neither to this computer nor to a network it is attached to, whatever
+their range (D-240), and connects to one of those addresses. Chromium never resolves names for proxied
 requests, and the connection goes to the address that was checked, so a DNS answer that
 changes between the check and the connection (rebinding) cannot reach a refused
 address. HTTPS is tunnelled with CONNECT: TLS stays end to end between Chromium and the
@@ -18,10 +19,13 @@ site, with Chromium's normal certificate verification.
 Exceptions for local test pages are exact (address, port) pairs given explicitly
 (--allow-test-origin); normal operation has none.
 """
+import fcntl
 import ipaddress
 import select
 import socket
 import socketserver
+import struct
+import sys
 import threading
 import time
 
@@ -50,6 +54,98 @@ def address_allowed(ip):
     return a.is_global and not a.is_multicast
 
 
+def _attributes(data, at, end):
+    """{type: value} of the netlink attributes in data[at:end]."""
+    out = {}
+    while at + 4 <= end:
+        n, t = struct.unpack_from("=HH", data, at)
+        if n < 4 or at + n > end:
+            raise OSError("the routes cannot be read")
+        out[t & 0x3FFF] = data[at + 4:at + n]
+        at += (n + 3) & ~3
+    return out
+
+
+def _direct(attrs):
+    """The interfaces over which a route reaches its network without a router."""
+    GATEWAY, VIA = 5, 18                    # RTA_GATEWAY, RTA_VIA
+    paths = attrs.get(9)                    # RTA_MULTIPATH: a list of struct rtnexthop
+    if paths is None:
+        return () if GATEWAY in attrs or VIA in attrs else (int.from_bytes(attrs.get(4, b""), sys.byteorder),)     # RTA_OIF
+    out, at = [], 0
+    while at + 8 <= len(paths):
+        n, _, _, interface = struct.unpack_from("=HBBi", paths, at)
+        if n < 8 or at + n > len(paths):
+            raise OSError("the routes cannot be read")
+        path = _attributes(paths, at + 8, at + n)
+        if GATEWAY not in path and VIA not in path:
+            out.append(interface)
+        at += (n + 3) & ~3
+    return tuple(out)
+
+
+def _routes(family):
+    """The kernel's routes, all tables: (type, protocol, network, interfaces that reach it without a router)."""
+    NLMSG_ERROR, NLMSG_DONE, RTM_GETROUTE, REQUEST_DUMP, NLM_F_DUMP_INTR = 2, 3, 26, 0x301, 0x10
+    out = []
+    with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE) as s:
+        s.settimeout(5)
+        s.bind((0, 0))
+        s.sendto(struct.pack("=IHHIIB11x", 28, RTM_GETROUTE, REQUEST_DUMP, 1, 0, family), (0, 0))
+        while True:
+            data = s.recv(1 << 18)
+            at = 0
+            while at + 16 <= len(data):
+                size, kind, flags = struct.unpack_from("=IHH", data, at)
+                if size < 16 or at + size > len(data):
+                    raise OSError("the routes cannot be read")
+                if flags & NLM_F_DUMP_INTR:         # may come with the last message only
+                    raise InterruptedError("the routes keep changing")
+                if kind == NLMSG_DONE and not any(data[at + 16:at + 20]):       # an error code may follow
+                    return out
+                if kind in (NLMSG_DONE, NLMSG_ERROR) or size < 28:
+                    raise OSError("the routes cannot be read")
+                fam, bits, _, _, _, proto, _, rtype = struct.unpack_from("=8B", data, at + 16)
+                attrs = _attributes(data, at + 28, at + size)
+                if fam == family:
+                    dst = attrs.get(1, bytes(4 if fam == socket.AF_INET else 16))       # RTA_DST
+                    out.append((rtype, proto, ipaddress.ip_network((dst, bits)), _direct(attrs)))
+                at += (size + 3) & ~3
+
+
+def _has_neighbours(interface):
+    """True if other devices are found on the interface by ARP or neighbour discovery: Ethernet, Wi-Fi, bridges. Not a VPN's
+    tunnel or a line to one other end. True if it cannot be told."""
+    IFF_POINTOPOINT, IFF_NOARP = 0x10, 0x80
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            r = fcntl.ioctl(s, 0x8913, struct.pack("=16s24x", socket.if_indextoname(interface).encode()))      # SIOCGIFFLAGS
+        return not struct.unpack_from("=H", r, 16)[0] & (IFF_POINTOPOINT | IFF_NOARP)
+    except (OSError, OverflowError):
+        return True
+
+
+def attached(ip):
+    """True if the address is this computer's own or in a network that it is attached to: a connection to it
+    passes no router, and no firewall outside. Raises OSError if that cannot be found out."""
+    a = reached(ip)
+    for tries in range(3):
+        try:
+            routes = _routes(socket.AF_INET if a.version == 4 else socket.AF_INET6)
+            break
+        except InterruptedError:
+            if tries == 2:
+                raise
+    LOCAL, UNICAST = (2, 3, 4), 1               # RTN_LOCAL, RTN_BROADCAST, RTN_ANYCAST; RTN_UNICAST
+    FOR_AN_ADDRESS = (2, 9, 16)                 # RTPROT_KERNEL, RTPROT_RA, RTPROT_DHCP
+    for kind, proto, net, direct in routes:
+        if a in net and (kind in LOCAL or kind == UNICAST and net.prefixlen and direct
+                         # through a tunnel only the networks of its own address: a VPN may carry all other traffic
+                         and (proto in FOR_AN_ADDRESS or any(map(_has_neighbours, direct)))):
+            return True
+    return False
+
+
 class Refused(Exception):
     pass
 
@@ -58,6 +154,13 @@ class Policy:
     def __init__(self, test_origins=()):
         # exact (address, port) pairs allowed although not global: local test pages only
         self.test_origins = {(str(ipaddress.ip_address(h)), int(p)) for h, p in test_origins}
+
+    @staticmethod
+    def attached(ip):
+        try:
+            return attached(ip)
+        except (OSError, ValueError) as e:
+            raise Refused(f"{ip}: it cannot be told whether it belongs to this computer's own network: {e}") from e
 
     def destination(self, host, port, resolver=socket.getaddrinfo):
         """The (address, port) to connect to for host:port, or Refused."""
@@ -77,9 +180,10 @@ class Policy:
             if (str(ipaddress.ip_address(ip)), port) in self.test_origins:
                 return ip, port
         for ip in addrs:
-            if address_allowed(ip):
+            if address_allowed(ip) and not self.attached(ip):
                 return ip, port
-        raise Refused(f"{host} resolves only to non-public addresses ({', '.join(addrs[:4])})")
+        raise Refused(f"{host} resolves only to non-public addresses or to this computer's own network "
+                      f"({', '.join(addrs[:4])})")
 
 
 def _relay(a, b):
