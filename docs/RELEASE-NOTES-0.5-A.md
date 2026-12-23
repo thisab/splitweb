@@ -115,7 +115,7 @@ resolutions below 640x480.
 
 ## 6. Server requirements
 
-- Linux and Python 3.11 or later (only Python 3.14 tested), the packages pinned in
+- Linux and Python 3.12 or later (corrected later: the pinned NumPy requires it; only Python 3.14 tested), the packages pinned in
   `server/requirements.txt` (Playwright, greenlet, Pillow, NumPy), Playwright's
   `chrome-headless-shell`, and the Liberation fonts installed system-wide. On Ubuntu 23.10 and later Chromium's sandbox needs a
   one-time AppArmor profile ([`RUNNING.md`](RUNNING.md) §5.2).
