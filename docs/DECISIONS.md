@@ -9649,6 +9649,7 @@ packets that reach a local socket, and the system browser's qualification repeat
 is affected where its optional `--browser headed` is used; its default, the headless shell, is not. A page
 could learn the server's public address and send connection checks to UDP services in its network. Until a
 corrected release exists, users of 0.5-A should not browse untrusted sites with the headed backend.
+*Release 0.5-B corrects this and D-240's defect (`docs/RELEASE-NOTES-0.5-B.md`).*
 
 The network guard also admits IPv6 only in the global unicast range, 2000::/3, without 6to4 and Teredo; a NAT64 address
 is judged by the IPv4 address inside. Ranges on which Python versions differ are named.

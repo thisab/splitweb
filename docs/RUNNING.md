@@ -617,6 +617,9 @@ compatibility fix. Its browser is Google's Chrome for Testing, with the same sec
 the headless shell (5.2, "Browser builds and security updates") and a non-free component
 (`THIRD_PARTY.md`, "Browser builds").
 
+**Security.** Use release 0.5-B or later with this backend: in 0.5-A a page could send WebRTC
+packets around the network guard, to private addresses too (D-236).
+
 **Packages** (as root, once): `xvfb` (the virtual X server) and `bubblewrap` (`bwrap`, the
 sandbox it runs in). **Browser** (as the server's user, or as root with
 `PLAYWRIGHT_BROWSERS_PATH` for production, as in 5.2):
