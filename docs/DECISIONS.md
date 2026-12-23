@@ -9856,3 +9856,52 @@ backend needs Xvfb and bubblewrap, and bubblewrap needs an AppArmor profile that
 **Decision.** Configuration B is evaluated experimentally, for deployment portability and fewer system packages. Compatibility with sites is
 not its justification. Whether it becomes a backend, and whether in the first release, is decided after stage 1 has
 measured compatibility, security and resources (`docs/d/PORTABLE-TRIALS.md`). Until then the launch policy keeps refusing it.
+
+## D-245 · 2026-12-23 · New headless is a supported backend of the first portable release
+
+**Context.** D-244 left the decision to the experiments. Chrome 159, 161 and 162 passed every boundary check in new headless mode under one fixed rule for the
+switches that the browser adds. The suite passed, and the local test pages looked the same as in the headed backend. On Ubuntu 24.04 the headed backend does not start, because of
+the system's `libxcb` (`docs/d/PORTABLE-TRIALS.md`, section 9).
+
+**Decision.**
+- New headless, `headless` in the configuration, becomes the third backend with the first portable release. This replaces the rejection of configuration B in D-204.
+- The headless shell and the headed backend stay.
+- For ordinary desktop users with a qualified full browser, new headless is the preferred backend.
+- The browser is chosen explicitly. If the chosen browser or backend cannot be used, the server says so and stops; it never takes another one silently.
+- The display workaround that served to measure the headed backend on Ubuntu 24.04 is not a supported configuration.
+
+**Alternatives.** Headed only: needs an administrator's step and still does not work on Ubuntu 24.04. New headless only: would drop backends that are in use and tested.
+
+**Costs.** The browser names itself `HeadlessChrome`, as the headless shell does; some sites treat it differently, and the server does not hide it. One more backend in every
+full test run.
+
+## D-246 · 2026-12-23 · Widevine in a Google Chrome that the operator installed
+
+**Context.** Chrome contains Widevine, and D-242 reports it without refusing. The experiments showed that Chrome loads the module into its processes at every start,
+before any page, and that a page can use it. When in use it ran in a process of its own, inside Chrome's sandbox.
+
+**Decision.**
+- Its presence is accepted in a Google Chrome that the operator installed and selected explicitly.
+- SplitWeb neither distributes Widevine nor needs it.
+- A session is not ended because a page loads the module.
+- The documentation and the checks distinguish the module's presence, its loading, protected playback, and a real violation of a security boundary. Only the last one ends a session.
+- Whether Chrome's own setting can turn protected content off in the temporary profile is investigated. The policy proposed on that basis is in `docs/d/PORTABLE-PLAN.md`,
+  section 2, and needs its own approval.
+
+**Alternatives.** Ending the session when the module is loaded: would end every session, and is no answer to a violation. Hiding the module's files: changes what Chrome's
+package installed. Refusing Chrome: leaves ordinary Ubuntu desktops without a browser.
+
+**Costs.** A closed-source component can process data from pages. The user's documentation states this.
+
+## D-247 · 2026-12-23 · Administrative browser policies are respected, never overridden
+
+**Context.** A policy file that an administrator writes takes effect in a running browser after about 5 seconds and can lead it around the network guard. This was measured with
+Chrome; Chromium has the same mechanism with its own directory.
+
+**Decision.** The server never changes, hides or outvotes an administrative policy. A browser whose policies are incompatible with the server's boundaries is not used, and
+a policy that arrives during a session is detected and handled safely. The design, the remaining exposure and possible containment are proposed in
+`docs/d/PORTABLE-PLAN.md`, section 3.
+
+**Alternatives.** Checking at the start only: leaves the running session open. Hiding the policy directory from the browser: overrides the administrator.
+
+**Costs.** On a computer that an organisation manages, the server may refuse the browser or end a session.

@@ -1,6 +1,7 @@
 # Portable server, stage 1: experiments
 
-Status, 2026-12-23: round A done and accepted, results in section 8. Round B done in a virtual machine, results in section 9, not yet accepted.
+Status, 2026-12-23: round A done and accepted, results in section 8. Round B done in a virtual machine and accepted
+as experimental validation, results in section 9. The plan that follows from them: `PORTABLE-PLAN.md`.
 
 **Purpose.** Find out, before any production code, whether the portable directory, Google Chrome and new headless work, and what the
 smallest useful release has to contain. Each experiment answers one question, with a result that changes the plan.
@@ -412,6 +413,8 @@ same as with today's headless shell; some sites treat it differently, and the se
 - Of the 16 skipped tests, 9 are about Playwright's own build, 6 start a real X server only by explicit request, and 1 needs a distribution's Chromium.
 
 **Headed on Ubuntu 24.04, step by step**
+The last line is a measurement only, **not a supported configuration** (D-245).
+
 | Prepared | Result |
 |---|---|
 | Nothing | refused: Xvfb missing |
@@ -452,11 +455,14 @@ addresses past the network guard. Only an administrator can write that file, but
 start, by the new check and by the guard's own test. For a running session the server has to look for new policies at least every second and end the
 browser; Chromium's directory needs the same.
 
+**Incident.** One test script ran the launcher with the tester's real home directory, against the rule of section 1. The launcher wrote one small file with its choice of browser
+there. The file was recognised by its time and content and removed; nothing else was touched. Causes and corrections: `PORTABLE-PLAN.md`, section 8.
+
 ### 9.6 For the decision
 | Question | State after round B |
 |---|---|
 | Portable directory | works on a new desktop; ready for production planning |
 | New headless | conditions met on Chrome 159, 161 and 162. On Ubuntu 24.04 it is the only backend that works |
 | Google Chrome | technically suitable. Open work: update state, policies during a session |
-| Widevine in Chrome | a page can load it and obtain a licence request. It ran inside Chrome's sandbox, without a network of its own. **Needs a decision:** accept and document, with detection, or develop and test a barrier |
+| Widevine in Chrome | a page can load it and obtain a licence request. It ran inside Chrome's sandbox, without a network of its own. Decided: accepted, sessions are not ended for it (D-246) |
 | Not covered | a person who does not know the steps; real websites; an old computer as the client; a text login and an editor's terminal as starting points |
