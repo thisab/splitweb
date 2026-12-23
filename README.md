@@ -74,8 +74,8 @@ use the server of 0.5-B with the client of 0.5-A. Release notes:
 
 ## Requirements
 
-**Server.** Linux (the instructions are tested on Ubuntu) and Python 3. The code requires
-Python 3.11 or later, but only Python 3.14 has been tested; earlier versions are untested.
+**Server.** Linux (the instructions are tested on Ubuntu) and Python 3.12 or later, which the
+pinned NumPy requires. Only Python 3.14 has been tested; earlier versions are untested.
 It also needs the packages pinned in `server/requirements.txt` (Playwright, greenlet, Pillow
 and NumPy), Playwright's Chromium headless shell, and the Liberation fonts installed
 system-wide (`fonts-liberation` on Debian and Ubuntu). **On Ubuntu 23.10 and later**,
