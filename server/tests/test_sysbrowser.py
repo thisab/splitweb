@@ -10,12 +10,13 @@ import socket
 import stat
 import tempfile
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest import mock
 
 from browsing import browserconf as C, launch_policy as L, sysbrowser as S, updates as U
 from browsing.chromium import SYSTEM_ENV, BackendError, Browser
-from browsing.netguard import Policy, Refused
+from browsing.netguard import LocalPolicy, Policy, Refused, address_allowed
 from tests import pagesrv
 
 ME = os.geteuid()
@@ -178,6 +179,18 @@ class Ownership(Owned):
         os.chmod(lib, 0o666)
         self.refused("written by others", S.tree_ids, self.d, S.Trust())
 
+    def test_linked_directories_are_searched(self):
+        far = os.path.join(os.path.dirname(self.d), "far")
+        os.mkdir(far, 0o755)
+        inside = os.path.join(far, "libx.so")
+        open(inside, "wb").close()
+        os.chmod(inside, 0o644)
+        os.symlink("../far", os.path.join(self.d, "more"))
+        os.symlink("..", os.path.join(far, "loop"))
+        self.assertIn(inside, [f.path for f in S.tree_ids(self.d, S.Trust())])
+        os.chmod(inside, 0o666)
+        self.refused("written by others", S.tree_ids, self.d, S.Trust())
+
 
 class FakePackages:
     def __init__(self, version="156.0.8078.159-1~deb13u1"):
@@ -187,6 +200,9 @@ class FakePackages:
 
     def owner(self, path):
         return "chromium-headless-shell"
+
+    def owns(self, path):
+        return True
 
     def installed(self, names):
         self.calls += 1
@@ -205,6 +221,12 @@ class FakePackages:
 
 
 class Current(Owned):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(S.SystemBrowser, "qualified", lambda self, inst, fresh=False: inst)
+        p.start()                       # tests/test_qualify.py covers it
+        self.addCleanup(p.stop)
+
     def manager(self, profile="debian", rel=None, env=None, **conf):
         self.log = []
         state = os.path.join(os.path.dirname(self.d), "state")
@@ -216,8 +238,11 @@ class Current(Owned):
             m.packages = self.pk = FakePackages()
         return m
 
+    @contextmanager
     def at(self, day):
-        return mock.patch.object(U.time, "time", lambda: 1.8e9 + day * 86400)
+        with mock.patch.object(U.time, "time", lambda: 1.8e9 + day * 86400), \
+                mock.patch.object(U, "boot_clock", lambda: ("b", 1000 + day * 86400)):
+            yield
 
     def test_found(self):
         inst = self.manager().current()
@@ -231,13 +256,54 @@ class Current(Owned):
 
     def test_loader_and_driver_overrides(self):
         for k in ("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "GLIBC_TUNABLES", "NODE_OPTIONS", "PLAYWRIGHT_NODEJS_PATH",
-                  "PW_CHROMIUM_ATTACH_TO_OTHER", "PWDEBUG"):
+                  "PW_CHROMIUM_ATTACH_TO_OTHER", "PWDEBUG", "OPENSSL_CONF", "OPENSSL_MODULES", "SELENIUM_REMOTE_URL",
+                  "PYTHONPATH", "PYTHONHOME", "SSL_CERT_FILE", "DEBUG_FILE", "DEBUG"):
             self.refused(k, self.manager, "debian", None, {k: "x"})
-        self.manager("debian", None, {"PWD": "/", "OLDPWD": "/", "PATH": "/usr/bin"})
+        self.manager("debian", None, {"PWD": "/", "OLDPWD": "/", "DEBUGINFOD_URLS": "x", "PATH": "/usr/bin"})
+
+    def test_only_listed_variables_stay(self):
+        env = {"HOME": "/h", "LC_TIME": "C", "STATE_DIRECTORY": "/s", "https_proxy": "x", "BROWSER": "x", "PATH": "/evil"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            S.clean_environment()
+            self.assertEqual(dict(os.environ), {"HOME": "/h", "LC_TIME": "C", "STATE_DIRECTORY": "/s", "PATH": "/usr/bin:/bin"})
+            os.environ["OPENSSL_CONF"] = "x"
+            self.refused("OPENSSL_CONF", S.clean_environment)
 
     def test_root(self):
-        with mock.patch.object(S.os, "geteuid", lambda: 0):
-            self.refused("must not run as root", self.manager)
+        for ids in ((0, 0, 0), (ME, ME, 0), (0, ME, ME)):
+            with mock.patch.object(S.os, "getresuid", lambda: ids):
+                self.refused("must not run as root", self.manager)
+        with mock.patch.object(S, "_capabilities", lambda: True):
+            self.refused("capabilities", self.manager)
+
+    def test_foreign_package_versions(self):
+        m = self.manager()
+        for v in ("2:156.0.8078.159-1xtra1.2604.1", "1:156.0.8078.159-1~deb13u1", "156.0.8078.159-1xtra1", "156.0.8078.159-1~bpo13+1"):
+            for n in self.pk.versions:
+                self.pk.versions[n] = v
+            self.refused("not one of the debian profile's", m.current)
+        for v in ("156.0.8078.159-1", "156.0.8078.159-1~deb13u2", "156.0.8078.159-1+b1"):
+            for n in self.pk.versions:
+                self.pk.versions[n] = v
+            m.current()
+
+    def test_the_generic_profile_is_no_way_out(self):
+        for rel in ("trixie", "bookworm"):
+            with mock.patch.object(S, "PACKAGES", {"dpkg": FakePackages, "": lambda: None}), \
+                    mock.patch.object(S, "os_release", lambda: {"ID": "debian", "VERSION_CODENAME": rel}):
+                self.refused("use the debian profile", self.manager("generic").current)
+        with mock.patch.object(S, "os_release", lambda: {"ID": "other"}):
+            self.manager("generic").current()
+
+    def test_looking_while_idle(self):
+        with self.at(0):
+            m = self.manager()
+            self.pk.lists = ["156.0.8078.170-1~deb13u1"]
+            m.look()
+        with self.at(7):
+            m.look()
+            self.assertIn("new sessions are refused", self.log[-1])
+            self.refused("outstanding", m.current)
 
     def test_mixed_packages(self):
         m = self.manager()
@@ -293,6 +359,11 @@ class Current(Owned):
         m.current()
         m.current()
         self.assertEqual(len([x for x in self.log if "update state unknown" in x]), 1)
+        self.pk.age = 1.0
+        m.current()
+        self.pk.age = -3.0          # it ended and came back: reported again
+        m.current()
+        self.assertEqual(len([x for x in self.log if "update state unknown" in x]), 2)
 
     def test_damaged_state_is_refused(self):
         m = self.manager()
@@ -325,6 +396,12 @@ class DpkgOutput(unittest.TestCase):
         self.assertEqual(self.run_with("chromium:amd64: /x/c\n", k.owner, "/x/c"), "chromium")
         for out in (None, "", "chromium: /x/other\n", "a: /x/c\nb: /x/c\n", "a, b: /x/c\n"):
             self.assertRaises(S.BrowserRefused, self.run_with, out, k.owner, "/x/c")
+
+    def test_owns(self):
+        k = S.Dpkg()
+        self.assertTrue(self.run_with("chromium: /x/c\n", k.owns, "/x/c"))
+        self.assertFalse(self.run_with("", k.owns, "/x/c"))
+        self.assertRaises(S.BrowserRefused, self.run_with, None, k.owns, "/x/c")
 
     def test_installed(self):
         k = S.Dpkg()
@@ -477,6 +554,20 @@ class PinnedSource(unittest.TestCase):
                 policy.destination(host, 443, answer)
             self.assertIn(text, explain(msg, [("refused", str(e.exception))]))
 
+    def test_local_policy_of_the_system_browser(self):
+        def answer(h, port, type=0):
+            self.assertIn(h, ("127.0.0.1", "localhost", "8.8.8.8", "10.0.0.1"))      # no other name is resolved
+            return [(0, 0, 0, "", ("127.0.0.1" if h == "localhost" else h, port))]
+        p = LocalPolicy([("127.0.0.1", 5000)])
+        self.assertEqual(p.destination("localhost", 5000, answer), ("127.0.0.1", 5000))
+        for host, port in (("127.0.0.1", 5001), ("8.8.8.8", 443), ("10.0.0.1", 80), ("example.com", 443)):
+            self.assertRaises(Refused, p.destination, host, port, answer)
+
+    def test_addresses_that_carry_another(self):
+        for ip in ("64:ff9b::a00:1", "64:ff9b::7f00:1", "64:ff9b:1::808:808", "fec0::1", "2002:a00:1::1", "::ffff:10.0.0.1"):
+            self.assertFalse(address_allowed(ip), ip)
+        self.assertTrue(address_allowed("64:ff9b::808:808"))
+
     def test_browser_applies_it(self):
         b = Browser(Policy([("93.184.216.34", 80)]), 320, 240)
         try:
@@ -503,8 +594,12 @@ class RealLaunch(unittest.TestCase):
             tools = {k: S.check_executable("/usr/bin/" + n) for k, n in (("xvfb", "Xvfb"), ("bwrap", "bwrap"))} \
                 if backend == "headed" else {}
             inst = S.Installed(backend, "generic", fid, (), **tools)
-            with mock.patch.dict(os.environ, {"LD_PRELOAD": "", "SECRET_TOKEN": "x", "XDG_DATA_HOME": "/x"}):
-                b = Browser(Policy([("127.0.0.1", port)]), 320, 240, system=inst)
+            policy = LocalPolicy([("127.0.0.1", port)])     # what the browser asks for on its own stays here
+            env = {"HOME": os.path.expanduser("~"), "PATH": "/usr/bin:/bin"}
+            with mock.patch.dict(os.environ, {**env, "SECRET_TOKEN": "x"}, clear=True):
+                self.assertRaisesRegex(BackendError, "not cleaned: SECRET_TOKEN", Browser, policy, 320, 240, system=inst)
+            with mock.patch.dict(os.environ, env, clear=True):
+                b = Browser(policy, 320, 240, system=inst)
             try:
                 b.page.goto(f"http://127.0.0.1:{port}/text.html", timeout=15000)
                 seen["title"] = b.page.title()

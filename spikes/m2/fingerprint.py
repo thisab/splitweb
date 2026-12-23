@@ -66,6 +66,8 @@ def run(p, override, headless=True):
 
 
 def main():
+    sys.exit("disabled: this experiment opened websites with Playwright's pinned browser, which now opens "
+             "local test pages only (D-235)")
     OUT.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         res = {"default": run(p, False), "configured": run(p, True)}

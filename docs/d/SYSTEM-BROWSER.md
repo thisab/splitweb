@@ -106,9 +106,13 @@ backend, and in none of the headed backend, which uses the allowlist of D-206.
 For the system source:
 - both backends get an allowlist: `PATH`, `LANG`, `TZ`, `HOME`, the two bus addresses, the sound server's, the
   fontconfig variables and, headed, the private display;
-- the server refuses to start when its own environment holds variables that change the dynamic loader,
-  Node.js or Playwright (`LD_*`, `GLIBC_TUNABLES`, `GCONV_PATH`, `NODE_*`, `PLAYWRIGHT_*`, `PW_*`, `PWDEBUG*`,
-  `PWTEST*`), because the driver inherits them;
+- the server refuses to start when its own environment holds variables that change the dynamic loader, Python,
+  Node.js, OpenSSL or Playwright (`LD_*`, `GLIBC_TUNABLES`, `GCONV_PATH`, `PYTHON*`, `NODE_*`, `OPENSSL_*`,
+  `SSL_CERT*`, `PLAYWRIGHT_*`, `PW*`, `SELENIUM_*`, `DEBUG`, `DEBUG_*`);
+- it removes every other variable that is not on its own short list, and fixes `PATH`, because the driver
+  inherits what is left. The driver's mapped code is not checked: Node.js generates code by design. It is
+  protected only by the ownership of the virtual environment, a deployment requirement (section 7) that the
+  server does not check;
 - `HOME` is a private directory made for that browser and removed with it. Debian's `chromium` looks for
   Widevine in `$HOME/.local/lib`, and the full browser does not start without a usable home directory.
 
@@ -127,7 +131,7 @@ The **driver** (Playwright and its core) stays exact, as in D-216, because it de
 | State of the system browser | Condition | Result |
 |---|---|---|
 | Qualified | at or above its major's floor, major listed for this driver | boundary checks, then service |
-| New major | newer than every major with a floor, or not yet listed for this driver | full qualification, then service with a notice |
+| New major | newer than every major with a floor, or not yet listed for this driver | full qualification, then service; the notice appears at the server's start |
 | Unsupported | below its floor; an older or skipped major without a floor; distribution release not supported | refused |
 | Update pending | the package lists have shown a newer version for less than `max_lag_days` | service with a warning |
 | Update overdue | the same, for `max_lag_days` or longer | new sessions refused |
@@ -135,6 +139,8 @@ The **driver** (Playwright and its core) stays exact, as in D-216, because it de
 
 - Floors belong to a major: 156.0.8078.159 (Extended Stable) and 159.0.8154.112 (Stable). A single minimum
   would accept 157 or 158, which no longer receive fixes.
+- The Debian profile accepts only Debian's own version format: no epoch, no backport, no other repository's
+  revision. On Debian the generic profile is refused for a browser that belongs to a package.
 - No major is listed as qualified until the phase 3 suites pass, so 156 counts as new until then.
 - There is no upper limit. The remedy for a new major that fails is a Splitweb or Playwright update, never
   holding or downgrading the browser.
@@ -147,24 +153,35 @@ its state directory. The deadline runs from the **oldest** of these that is stil
 - A record ends only when that version, or a newer one, is installed.
 - A newer release that supersedes a pending one is added; it does not restart the deadline.
 - Missing, stale, empty or older package lists remove nothing.
-- A clock set back does not extend the deadline: the latest time seen is stored too.
+- A change of the clock does not extend the deadline: while the system runs, the kernel's boot clock counts
+  too. If the clock is more than an hour behind the last time recorded after a reboot, the system source is refused
+  until the operator corrects it or, when the recorded time was the wrong one, accepts it. A clock that was
+  behind and is then corrected adds the difference to the ages: early refusal, never a late one.
+- A version keeps its age after it was installed, so going back to an older browser does not start from zero.
 - An unreadable or altered record, or a state directory the server cannot write, refuses the system source.
 - Versions from other suites (backports, testing, unstable) are not counted.
 
 A version withdrawn from the archive stays recorded until a newer one is installed. The server can only
-know an update from the moment the package lists show it.
+know an update from the moment the package lists show it and the server looks: at its start, at each session
+start and every hour. Removing the record, or moving the state directory, loses the time already counted.
 
 ### Qualification checks
-All pages are local; the run is bounded to 60 s.
+All pages are local, and the network guard refuses every other destination, so an unproven browser reaches no
+website, not even on its own account. The run is bounded to 60 s.
 
 | Tier | Checks | On failure |
 |---|---|---|
-| **Boundary** (every start) | ownership and identity; environment; argument inventory; every renderer with seccomp, no_new_privs and its own user and PID namespaces; all processes in the server's cgroup; network guard refuses a private address; no TCP debugging port; no WebGL; Widevine absent; nothing left after closing; headed: private X server only | refuse to start |
+| **Boundary** (every start) | ownership and identity; environment; argument inventory; every renderer with seccomp, no_new_privs and its own user and PID namespaces; all processes in the server's cgroup; no contact with local TCP and UDP sockets that the network guard must protect (HTTP, WebSocket, beacon, WebRTC); no TCP debugging port; no WebGL; Widevine absent; nothing left after closing; headed: private X server only | refuse to start |
 | **Function** (new or changed browser) | the CDP methods the server uses; page, frame, layer, image and text fixtures convert to the expected objects; link, button, text entry and cross-site frame click | refuse to start |
 | **Observation** (new or changed browser) | codecs, identity, managed policies, pixel differences, start time, memory | record and warn |
 
+The checks run in a process of their own, because a browser that does not answer cannot be interrupted from
+inside; at the limit the server ends it with every process it started, a hung browser included. A failed run is
+not repeated for the same browser within a minute, and it ends an earlier pass.
+
 At **every session launch**: identity, version, arguments, cgroup and renderer sandbox, before the first
-client address is loaded. Today the sandbox is checked only at server startup.
+client address is loaded. A library that the qualification also saw must be unchanged; one it did not see must
+pass section 3.1. Renderers that start later in the session, for a frame or page of another site, are not checked individually.
 
 ### Reuse of a qualification
 A passed function tier is reused only while its key is unchanged. A failure is never stored. The key covers:
@@ -175,10 +192,14 @@ A passed function tier is reused only while its key is unchanged. A failure is n
 | Libraries | the same identity for every file mapped executable in any browser process during the qualification; the loader's cache and preload file |
 | Fonts | Liberation files, fontconfig configuration |
 | Headed | `Xvfb` and `bwrap` |
-| Driver | versions of Playwright, its core and the Python packages; identity of the bundled Node.js and driver files |
+| Driver | identity of every installed Python package file, the bundled Node.js and driver included, and of the Python program |
 | Splitweb | contents of all server code, launch policy, floors and profiles included |
+| Packages | the package manager's own state file: any installation or update on the system |
 | Configuration | backend, the configuration values, the browser's system policy and preference files |
 | System | kernel release, distribution release, user-namespace and AppArmor settings |
+
+If the server's own code or its driver changes while it runs, new sessions are refused until it is restarted:
+the checks would test other code than the one that serves. Linked directories are followed.
 
 The boundary tier is never reused: it runs at every start, and its per-session part at every launch.
 
@@ -263,6 +284,10 @@ builds are outside this design.
 - Debian patches `chromium` to block third-party cookies by default. This may change sign-in and
   verification frames in the headed backend; compare with the pinned build on local fixtures.
 - System FreeType, HarfBuzz and libjpeg may change text positions and pixels.
+- **Background requests.** A distribution's full Chromium 156 asked for `accounts.google.com` and
+  `update.googleapis.com` on its own within 35 s of its start (development host, everything refused by the
+  guard); neither pinned build did. In service they would pass the guard like any public address. Whether to
+  block them is open; to be measured on Debian's builds in phase 3.
 - Debian could stop building the headless shell. The headed backend is the alternative, at a higher cost.
 
 ## 9. Documentation and licensing
@@ -292,8 +317,8 @@ Each phase is a separate checkpoint and ends with a review.
 | Phase | Content | State |
 |---|---|---|
 | 0 | Decision and this design into `docs/` | done |
-| 1 | `sysbrowser.py`, `updates.py`, split version rules, configuration, pinned source limited to test pages, negative tests | implemented; security review pending |
-| 2 | `qualify.py`, `check_browser.py`, per-session boundary checks; independent security review | authorized |
+| 1 | `sysbrowser.py`, `updates.py`, split version rules, configuration, pinned source limited to test pages, negative tests | done; independent security review passed 2026-12-23; acceptance pending |
+| 2 | `qualify.py`, `check_browser.py`, per-session boundary checks; independent security review | done; independent security review passed 2026-12-23; acceptance pending |
 | 3 | Debian VM; both suites on Debian's builds; differences explained | needs approval |
 | 4 | Service unit, firewall, containment checks under systemd | needs approval |
 | 5 | Update detection and browser replacement; update tests | needs approval |

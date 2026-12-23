@@ -118,6 +118,7 @@ def renderer_sandboxed(pid, browser_pid):
 
 class Browser:
     system = home = code = None     # the system source only (D-235)
+    profile = None                  # Playwright's temporary profile
 
     def __init__(self, policy, width, height, log=None, color_scheme="light", backend=None, system=None):
         """system: the sysbrowser.Installed to run (D-235). Without it the pinned build runs, whose
@@ -136,6 +137,10 @@ class Browser:
         self.nav_done = 0           # ... and those of them that ended (finished or failed)
         try:
             launch_policy.check_driver()
+            if system:                  # Playwright's driver inherits this environment
+                extra = sorted(k for k in os.environ if not sysbrowser.allowed_variable(k))
+                if extra:
+                    raise BackendError(f"the server's environment was not cleaned: {', '.join(extra)}")
             self.pw = sync_playwright().start()
             args = self.guard.chromium_args()
             if self.backend == "headed":
@@ -181,9 +186,11 @@ class Browser:
             self.bcdp = self.browser.new_browser_cdp_session()
             self.pids = self.processes()
             self.bpid = next((p for t, p in self.pids if t == "browser"), None)
+            self.profile = sysbrowser.temporary_profile(self.bpid)
             self.verify_executable()
             launch_policy.check_browser(self.bpid, args, shell, self.browser.version, system)
             if system:
+                self.verify_boundary()
                 self.code = self.verify_code()
         except (launch_policy.PolicyError, sysbrowser.BrowserRefused) as e:
             self.close()
@@ -262,7 +269,38 @@ class Browser:
                 named = False
             return ((named or pid in {p for t, p in self.processes() if t == "renderer"})
                     and renderer_sandboxed(pid, self.bpid) is True)
-        return sysbrowser.check_mappings(self.all_pids(), generated).files
+        files = sysbrowser.check_mappings(self.all_pids(), generated).files
+        for known in self.system.code:
+            if files.get(known.path, known) != known:
+                raise BackendError(f"{known.path} changed since the browser was qualified")
+        return files
+
+    def verify_boundary(self, wait=2.0):
+        """System source, at every launch and before any client address: every process is in the
+        server's cgroup and every renderer has the renderer sandbox. A renderer that has just
+        started may not have entered its sandbox yet, so an incomplete answer is asked again."""
+        with open("/proc/self/cgroup") as f:
+            own = f.read()
+        deadline = time.monotonic() + wait
+        while True:
+            outside = []
+            for pid in self.all_pids():
+                try:
+                    with open(f"/proc/{pid}/cgroup") as f:
+                        if f.read() != own:
+                            outside.append(pid)
+                except OSError:
+                    if not sysbrowser.gone(pid):
+                        outside.append(pid)
+            if outside:
+                raise BackendError(f"browser processes outside the server's cgroup: {outside}")
+            state = self.check_sandbox()
+            if state:
+                return
+            if time.monotonic() >= deadline:
+                raise SandboxError("a renderer runs without its sandbox" if state is False
+                                   else "the renderer sandbox could not be verified")
+            time.sleep(0.05)
 
     def verify_executable(self):
         """Fails closed unless the browser process runs the backend's own executable."""
@@ -369,6 +407,8 @@ class Browser:
     def close(self):
         """Closes the browser and its proxy; returns the pids still alive afterwards."""
         pids = [p for _, p in getattr(self, "pids", [])]
+        if self.home and self.bpid:
+            pids = list(dict.fromkeys(pids + self.all_pids()))
         for step in (lambda: self.context and self.context.close(),
                      lambda: self.browser and self.browser.close(),
                      lambda: self.pw and self.pw.stop(),
@@ -393,6 +433,8 @@ class Browser:
             if not alive or time.monotonic() >= deadline:
                 break
             time.sleep(0.1)
+        if self.profile and not alive:      # Playwright removes it, but can lose a race with the browser's end
+            sysbrowser.remove_profile(self.profile)
         if self.home:
             shutil.rmtree(self.home, ignore_errors=True)
             self.home = None
@@ -407,9 +449,14 @@ def preflight(log=None, backend=None, system=None):
     its renderers are sandboxed. Returns (ok, message); never changes the system and never
     retries without the sandbox."""
     from .netguard import Policy
+    if system:                          # its own checks, which include all of these (qualify.py)
+        try:
+            return True, system.startup()
+        except sysbrowser.BrowserRefused as e:
+            return False, f"the system browser is refused: {e}. See docs/RUNNING.md 5.10"
     try:
-        b = Browser(Policy(), 320, 240, log, backend=backend, system=system.current() if system else None)
-    except (BackendError, sysbrowser.BrowserRefused) as e:
+        b = Browser(Policy(), 320, 240, log, backend=backend)
+    except BackendError as e:
         return False, f"the browser backend cannot run: {e}. {RUNNING_HINT}"
     except SandboxError as e:
         return False, (f"Chromium did not start with its sandbox: {e}. On Ubuntu 23.10 and later "
@@ -424,9 +471,6 @@ def preflight(log=None, backend=None, system=None):
         ms = b.startup_ms
         bpid = next((p for t, p in b.processes() if t == "browser"), None)
         mine, theirs = apparmor_label("self"), apparmor_label(bpid) if bpid else None
-        if theirs and theirs == mine and theirs != "unconfined" and system:
-            return False, ("the system browser runs under the AppArmor label of the launching session "
-                           f"({theirs}); start the server from a service or a plain login. {RUNNING_HINT}")
         if theirs and theirs == mine and theirs != "unconfined":
             warning = ("; WARNING: sandbox works only because of the label inherited from the "
                        "launching session; see docs/RUNNING.md")

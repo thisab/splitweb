@@ -9646,3 +9646,6 @@ packets that reach a local socket, and the system browser's qualification repeat
 is affected where its optional `--browser headed` is used; its default, the headless shell, is not. A page
 could learn the server's public address and send connection checks to UDP services in its network. Until a
 corrected release exists, users of 0.5-A should not browse untrusted sites with the headed backend.
+
+The network guard also refuses IPv6 forms that carry another address: NAT64 addresses whose IPv4 address is not
+public, the local NAT64 range, 6to4, Teredo and the old site-local range.

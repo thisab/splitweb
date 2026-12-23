@@ -28,13 +28,20 @@ import time
 HEAD_MAX = 65536
 IDLE_SECONDS = 60
 CONNECT_TIMEOUT = 15
+NAT64 = ipaddress.ip_network("64:ff9b::/96")            # RFC 6052
+NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")    # RFC 8215
 
 
 def address_allowed(ip):
     """True if a connection to this address may be made (globally routable unicast)."""
     a = ipaddress.ip_address(ip)
-    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
-        a = a.ipv4_mapped
+    if isinstance(a, ipaddress.IPv6Address):
+        if a.ipv4_mapped:
+            a = a.ipv4_mapped
+        elif a in NAT64:                # a gateway would connect to the IPv4 address inside
+            a = ipaddress.IPv4Address(int(a) & 0xFFFFFFFF)
+        elif a.is_site_local or a.sixtofour or a.teredo or a in NAT64_LOCAL:
+            return False
     return a.is_global and not a.is_multicast
 
 
@@ -82,6 +89,28 @@ class Policy:
             if not self.test_only and address_allowed(ip):
                 return ip, port
         raise Refused(f"{host} resolves only to non-public addresses ({', '.join(addrs[:4])})")
+
+
+# Said of a destination that the normal rules admit. For a private address it means that those rules
+# are broken: the qualification looks for it.
+ONLY_LOCAL = "only local pages are opened here"
+
+
+class LocalPolicy(Policy):
+    """The system browser's qualification and tests: the normal rules, and then no public destination
+    either. An unproven browser, and what a full browser asks for on its own, stay on this computer."""
+
+    def destination(self, host, port, resolver=socket.getaddrinfo):
+        name = host.strip("[]").lower()
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            if name != "localhost":
+                raise Refused(f"{host}: {ONLY_LOCAL}") from None
+        dest = super().destination(host, port, resolver)
+        if (str(ipaddress.ip_address(dest[0])), port) not in self.test_origins:
+            raise Refused(f"{host}: {ONLY_LOCAL}")
+        return dest
 
 
 def _relay(a, b):

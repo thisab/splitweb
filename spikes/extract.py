@@ -165,6 +165,8 @@ def capture(p, slug: str, url: str) -> dict:
 
 
 def main():
+    sys.exit("disabled: this experiment opened websites with Playwright's pinned browser, which now opens "
+             "local test pages only (D-235)")
     slugs = sys.argv[1:] or list(SITES)
     OUT.mkdir(exist_ok=True)
     dump(OUT / "_props.json", STYLE_PROPS)  # order of DOMSnapshot layout.styles entries

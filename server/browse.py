@@ -19,6 +19,7 @@ if one is missing.
 import argparse
 import select
 import sys
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -495,6 +496,8 @@ def main():
         conf = browserconf.load(a.browser_config) if a.browser_config else browserconf.BrowserConfig()
         conf = replace(conf, backend=a.browser or conf.backend)
         a.browser = conf.backend
+        if conf.source == "system":
+            sysbrowser.clean_environment()
         a.system = sysbrowser.SystemBrowser(conf, lambda s: print(f"splitweb browse: {s}", flush=True)) \
             if conf.source == "system" else None
     except browserconf.ConfigError as e:
@@ -525,7 +528,19 @@ def main():
     if a.allow_test_origin:
         print("splitweb browse: TEST ORIGINS ALLOWED: "
               + ", ".join(f"{h}:{p}" for h, p in a.allow_test_origin), flush=True)
+    if a.system is not None:
+        threading.Thread(target=watch_updates, args=(a.system,), daemon=True).start()
     serve(a, BrowseSession, "splitweb browsing server")
+
+
+def watch_updates(system, every=3600.0):
+    """An idle server learns of browser updates too: the time allowed runs from when they are seen."""
+    while True:
+        time.sleep(every)
+        try:
+            system.look()
+        except Exception as e:
+            print(f"splitweb browse: the look for browser updates failed: {type(e).__name__}: {e}", flush=True)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import launch_policy, updates
 from .xserver import _boot_id, _parse_owner, _proc_start, runtime_root, write_owner
@@ -25,16 +25,45 @@ SYSTEM_UID = 0              # who may own the browser; a module variable only fo
 MAX_FILES = 20000
 MAX_LINKS = 40
 LISTS_MAX_AGE_DAYS = 7
+CHANGING_S = 5              # before the server's start tries again after a change
+RETRY_S = 60                # a failed qualification is not repeated sooner for the same browser
 OLD_BINARY_DAYS = 35
 COMMAND_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
-# Variables that change the dynamic loader, Node.js or Playwright: the driver, which holds the
-# browser's control pipe, inherits the server's environment.
-OVERRIDES = re.compile(r"LD_.*|GLIBC_TUNABLES|GCONV_PATH|NODE_.*|PLAYWRIGHT_.*|PW_.*|PWDEBUG.*|PWTEST.*")
+# Variables that change the dynamic loader, Python, Node.js, OpenSSL or Playwright refuse the start:
+# some have already acted on this process.
+OVERRIDES = re.compile(r"LD_.*|GLIBC_TUNABLES|GCONV_PATH|PYTHON.*|OPENSSL_.*|SSL_CERT.*|SSLKEYLOGFILE|NODE_.*|"
+                       r"PLAYWRIGHT_.*|PW_.*|PWDEBUG.*|PWTEST.*|SELENIUM_.*|DEBUG|DEBUG_.*")
+# Every other variable that is not listed here is removed: Playwright's driver, which holds the
+# browser's control pipe, inherits this process's environment (clean_environment()).
+SERVER_ENV = {"HOME", "PATH", "LANG", "LANGUAGE", "TZ", "USER", "LOGNAME", "TMPDIR", "RUNTIME_DIRECTORY",
+              "STATE_DIRECTORY", "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "FONTCONFIG_FILE", "FONTCONFIG_PATH"}
+SERVER_PATH = "/usr/bin:/bin"
 HOME_PREFIX = "splitweb-home-"
 
 
 class BrowserRefused(Exception):
     """The system browser may not be used; the message names the cause."""
+
+
+class Changing(BrowserRefused):
+    """Refused for now: something changed while the browser was examined or qualified, or its packages
+    are half installed, as during an update. It says nothing against the browser: another try decides."""
+
+
+def clean_environment():
+    """Leaves only SERVER_ENV in this process's environment, for the system source. Called by the
+    programs before any thread or browser starts."""
+    bad = sorted(k for k in os.environ if OVERRIDES.fullmatch(k))
+    if bad:
+        raise BrowserRefused(f"the server's environment sets {', '.join(bad)}: remove them")
+    for k in list(os.environ):
+        if not allowed_variable(k):
+            del os.environ[k]
+    os.environ["PATH"] = SERVER_PATH
+
+
+def allowed_variable(name):
+    return name in SERVER_ENV or name.startswith("LC_")
 
 
 # ------------------------------------------------------------------ files only root can change
@@ -141,7 +170,7 @@ def check_executable(path, trust=None):
 
 def tree_ids(directory, trust):
     """FileIds of everything below the browser's directory, each checked as the executable's path."""
-    out, todo = [], [directory]
+    out, todo, seen = [], [directory], {directory}
     while todo:
         d = todo.pop()
         try:
@@ -150,8 +179,9 @@ def tree_ids(directory, trust):
             raise BrowserRefused(f"{d} cannot be listed: {e.strerror}") from e
         for e in entries:
             real, st = trust.path(e.path)
-            if stat.S_ISDIR(st.st_mode) and not e.is_symlink():
-                todo.append(e.path)
+            if stat.S_ISDIR(st.st_mode) and real not in seen:   # a linked directory is searched as well
+                seen.add(real)
+                todo.append(real)
             out.append(FileId.of(e.path, st))
             if len(out) > MAX_FILES:
                 raise BrowserRefused(f"{directory} holds too many files")
@@ -182,6 +212,13 @@ def upstream_version(package_version):
 class Dpkg:
     LISTS = "/var/lib/apt/lists"
 
+    def owns(self, path):
+        """Whether any package has this file; a query that fails is a refusal, not a no."""
+        out = command(["/usr/bin/dpkg-query", "-S", path], ok=(0, 1))       # 1: no package has it
+        if out is None:
+            raise BrowserRefused("the package manager cannot be asked who owns the browser")
+        return path in (line.rpartition(": ")[2] for line in out.splitlines())
+
     def owner(self, path):
         out = command(["/usr/bin/dpkg-query", "-S", path])
         names = {m[1] for m in re.finditer(r"^([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?: (.*)$", out or "", re.M)
@@ -197,7 +234,7 @@ class Dpkg:
         for line in (out or "").splitlines():
             name, version, state = (line.split("\t") + ["", ""])[:3]
             if state[1:3].strip() != "i":
-                raise BrowserRefused(f"package {name} is not completely installed (an update may be in progress)")
+                raise Changing(f"package {name} is not completely installed (an update may be in progress)")
             got[name] = version
         if set(got) != set(names):
             raise BrowserRefused(f"packages not installed: {', '.join(sorted(set(names) - set(got))) or 'unknown'}")
@@ -289,6 +326,7 @@ class Installed:
     xvfb: FileId | None = None
     bwrap: FileId | None = None
     fresh: bool = False         # the version is not on the driver's qualified list
+    code: tuple = ()            # FileIds of the code its processes had mapped when it was qualified
 
     @property
     def package_version(self):
@@ -301,12 +339,16 @@ class SystemBrowser:
     def __init__(self, conf, log=None):
         self.conf, self.log = conf, log or (lambda s: None)
         self.lock = threading.Lock()
-        self.said = set()
-        if os.geteuid() == 0:
-            raise BrowserRefused("the server must not run as root")
+        self.said = {}
+        self.inst = self.report = None      # the last browser found, and the last qualification run
+        self.passed = None                  # the record of the qualification in force in this process
+        self.failed = None                  # (key, time, message) of the last one that failed
+        if 0 in os.getresuid() or _capabilities():
+            raise BrowserRefused("the server must not run as root or with capabilities")
         bad = sorted(k for k in os.environ if OVERRIDES.fullmatch(k))
         if bad:
             raise BrowserRefused(f"the server's environment sets {', '.join(bad)}: remove them")
+        from . import qualify
         self.profile = load_profile(conf.profile)
         self.packages = PACKAGES[self.profile["packages"]]()
         try:
@@ -314,6 +356,7 @@ class SystemBrowser:
         except updates.StateError as e:
             raise BrowserRefused(str(e)) from e
         self.codename = None
+        self.started = qualify.running()    # the server's code and driver, as this process runs them
         if self.packages:
             rel = os_release()
             self.codename = rel.get("VERSION_CODENAME", "")
@@ -323,11 +366,11 @@ class SystemBrowser:
                 raise BrowserRefused(f"release {self.codename or 'unknown'} is not on the {conf.profile} profile's "
                                      f"list of releases with a supported browser")
 
-    def say(self, text):
-        """Logs a condition once, until it changes."""
-        if text not in self.said:
-            self.said.add(text)
+    def say(self, topic, text):
+        """Logs a condition once, until it changes or ends (text None) and comes back."""
+        if text is not None and self.said.get(topic) != text:
             self.log(text)
+        self.said[topic] = text
 
     def find(self):
         """The Installed browser, from the files and packages as they are now."""
@@ -343,7 +386,7 @@ class SystemBrowser:
         if self.conf.backend == "headed":
             extra = {k: check_executable(side[k], trust) for k in ("xvfb", "bwrap")}
         if pk != self.packages_of(path, trust) or check_executable(path) != exe:
-            raise BrowserRefused("the browser is being updated")
+            raise Changing("the browser is being updated")
         up = upstream_version(pk[0][1]) if pk else None
         fresh = False
         if up:
@@ -356,20 +399,26 @@ class SystemBrowser:
 
     def packages_of(self, path, trust):
         if not self.packages:
+            known = known_profile(os_release())
+            if known and PACKAGES[known["packages"]]().owns(trust.path(path)[0]):
+                raise BrowserRefused(f"{path} belongs to a package of this distribution: use the {known['name']} "
+                                     f"profile, which also checks its updates")
             return ()
         name = self.packages.owner(trust.path(path)[0])
         names = [name] + [c for c in self.profile["companions"] if c != name]
         got = self.packages.installed(names)
         if len(set(got.values())) != 1:
-            raise BrowserRefused("the browser's packages have different versions: "
+            raise Changing("the browser's packages have different versions: "
                                  + ", ".join(f"{k} {v}" for k, v in sorted(got.items())))
+        if not re.fullmatch(self.profile["version"], got[name], re.A):
+            raise BrowserRefused(f"package version {got[name]} is not one of the {self.conf.profile} profile's distribution")
         return tuple((n, got[n]) for n in names)
 
     def check_updates(self, inst):
         """Refuses a browser with a known update outstanding for too long; warns otherwise."""
         if not self.packages:
             age = (time.time() - inst.exe.mtime_ns / 1e9) / updates.DAY
-            self.say("system browser: the generic profile cannot tell whether an update is pending"
+            self.say("generic", "system browser: the generic profile cannot tell whether an update is pending"
                      + (f"; the executable is {int(age)} days old" if age > OLD_BINARY_DAYS else ""))
             return
         names = [n for n, _ in inst.packages]
@@ -379,27 +428,116 @@ class SystemBrowser:
                                  lists, self.packages.newer)
         except updates.StateError as e:
             raise BrowserRefused(str(e)) from e
-        if st.clock_back:
-            self.say("system browser: the clock is behind the latest time recorded; the recorded time is used")
+        self.say("clock", "system browser: the system clock went back; the time since the last look comes from the "
+                          "kernel's boot clock" if st.clock_back else None)
         age = self.packages.lists_age_days(self.codename)
-        if not lists or age is None or age > LISTS_MAX_AGE_DAYS:
-            self.say("system browser: the package lists are missing or older than "
-                     f"{LISTS_MAX_AGE_DAYS} days: update state unknown")
-        if st.outstanding:
+        unknown = not lists or age is None or not -1 <= age <= LISTS_MAX_AGE_DAYS
+        self.say("lists", "system browser: the package lists are missing, older than "
+                          f"{LISTS_MAX_AGE_DAYS} days or from the future: update state unknown" if unknown else None)
+        if not st.outstanding:
+            self.say("update", None)
+        else:
             newest = st.outstanding[-1][0]
             if st.age_days() >= self.conf.max_lag_days:
                 raise BrowserRefused(f"an update of the browser has been outstanding for {st.age_days():.1f} days "
                                      f"(limit {self.conf.max_lag_days:g}): installed {inst.package_version}, "
                                      f"known {newest}. Install it")
-            self.say(f"system browser: update {newest} is not installed (installed {inst.package_version}); "
+            self.say("update", f"system browser: update {newest} is not installed (installed {inst.package_version}); "
                      f"new sessions are refused {self.conf.max_lag_days:g} days after the first one was seen")
 
     def current(self):
-        """The browser a new session may start now, or BrowserRefused."""
+        """The browser a new session may start now, or BrowserRefused. A new or changed browser is
+        qualified first, which takes several seconds; other sessions wait for it."""
         with self.lock:
-            inst = self.find()
+            inst = self.inst = self.find()
             self.check_updates(inst)
-            return inst
+            return self.qualified(inst)
+
+    def look(self):
+        """Records known updates while no session starts; the refusal, if any, comes with the session."""
+        with self.lock:
+            try:
+                self.check_updates(self.find())
+                self.say("look", None)
+            except BrowserRefused as e:
+                self.say("look", f"system browser: new sessions are refused: {e}")
+
+    def startup(self, fresh=False):
+        """The server's start: the boundary checks always run, the function checks when the browser or
+        anything in the key changed (fresh: always). Returns the message for the log."""
+        with self.lock:
+            self.passed = self.failed = None
+            for tries in range(3):
+                try:
+                    inst = self.inst = self.find()
+                    self.check_updates(inst)
+                    inst = self.qualified(inst, fresh)
+                    break
+                except Changing as e:
+                    if tries == 2:
+                        raise
+                    self.log(f"system browser: {e}")
+                    time.sleep(CHANGING_S)
+            seen = {n: d for t, n, _, d in self.report["checks"] if t == "observation"}
+            return (f"system browser verified: {inst.exe.path}, version {seen.get('version') or inst.upstream}"
+                    + (f", package {inst.package_version}" if inst.packages else "")
+                    + (f", backend {inst.backend}")
+                    + (", a version not yet on the qualified list" if inst.fresh or not inst.packages else ""))
+
+    def qualified(self, inst, fresh=False):
+        from . import qualify
+        groups = qualify.key(inst, self.conf, self.profile)
+        old = [g for g, v in self.started.items() if groups.get(g) != v]
+        if old:
+            raise BrowserRefused(f"the files of this server changed since it started ({', '.join(old)}): restart it")
+        if self.passed is not None and not qualify.changed(self.passed, groups):
+            return replace(inst, code=self.passed["code"])
+        if self.failed and self.failed[0] == groups and time.monotonic() - self.failed[1] < RETRY_S:
+            raise BrowserRefused(self.failed[2])
+        record = None if fresh else self.passed or qualify.load_record(self.state)
+        why = ["requested"] if fresh else qualify.changed(record, groups)
+        if why:
+            self.log(f"system browser: qualification needed ({', '.join(why)})")
+        self.passed = self.report = None
+        try:
+            report = self.report = qualify.run(inst, full=bool(why))
+            bad = qualify.failures(report)
+            if bad:
+                raise BrowserRefused("the browser failed its qualification: " + "; ".join(bad))
+            if self.find() != inst or qualify.key(inst, self.conf, self.profile) != groups:
+                raise Changing("the browser or the system changed during the qualification; try again")
+            if why:
+                record = qualify.record(groups, report)
+                late = qualify.changed(record, groups)
+                if late:
+                    raise Changing("a library of the browser changed during the qualification; try again")
+                try:
+                    qualify.store_record(self.state, record)
+                except updates.StateError as e:
+                    raise BrowserRefused(str(e)) from e
+        except Changing:
+            raise
+        except BrowserRefused as e:
+            self.failed = groups, time.monotonic(), str(e)
+            qualify.forget_record(self.state)       # an earlier pass is no longer believed
+            raise
+        self.passed = record
+        return replace(inst, code=record["code"])
+
+
+def _capabilities():
+    with open("/proc/self/status") as f:
+        return any(line.startswith("CapEff:") and int(line.split()[1], 16) for line in f)
+
+
+def known_profile(rel):
+    """The package profile for this distribution, whatever its release, or None."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiles")
+    for n in sorted(os.listdir(folder)):
+        p = load_profile(n[:-5]) if n.endswith(".toml") else {}
+        if p.get("packages") and p["os_id"] == rel.get("ID"):
+            return p
+    return None
 
 
 def state_dir(conf):
@@ -424,6 +562,29 @@ def make_home(root=None):
         shutil.rmtree(d, ignore_errors=True)
         raise
     return d
+
+
+def temporary_profile(pid):
+    """Playwright's temporary profile named on a browser's command line, or None."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            text = f.read()
+    except OSError:
+        return None
+    # Chromium rewrites its command line with spaces between the arguments
+    tmp = os.fsencode(os.path.realpath(tempfile.gettempdir()))
+    m = re.search(rb"--user-data-dir=(" + re.escape(tmp) + rb"/playwright_[A-Za-z0-9_-]+)(?=[\0 ]|$)", text)
+    return os.fsdecode(m[1]) if m else None
+
+
+def remove_profile(d):
+    """Removes a profile that Playwright left; its processes have ended."""
+    try:
+        st = os.lstat(d)
+    except OSError:
+        return
+    if stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid():
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def abandoned_homes(root=None):

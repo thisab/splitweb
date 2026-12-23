@@ -1,10 +1,15 @@
 """Known updates of the system browser that are not installed yet (D-235).
 
-Every package version newer than the installed one is recorded with the time it was first seen. The
-time allowed runs from the oldest of them. A record ends only when that version, or a newer one, is
-installed: a superseding release is added beside it, and missing, stale or older package lists
-remove nothing. The latest time seen is stored too, so a clock set back does not extend anything.
-A record that cannot be read or written refuses the system browser."""
+Every package version newer than the installed one is recorded with its age: how long ago it was first
+seen. The time allowed runs from the oldest of them. A record ends only when that version, or a newer
+one, is installed: a superseding release is added beside it, and missing, stale or older package lists
+remove nothing. Versions once installed keep their age too, so that going back to an older browser does
+not start again from zero.
+
+Ages grow by the time that passed since the last look: the larger of what the wall clock and the
+kernel's boot clock say. A wall clock set back or corrected therefore cannot stop them. After a reboot
+only the wall clock is left; if it is then behind the last time recorded, the system browser is
+refused until the clock is right. A record that cannot be read or written refuses it too."""
 import fcntl
 import json
 import os
@@ -13,10 +18,12 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-SCHEMA = 1
+SCHEMA = 2
 MAX_BYTES = 1 << 20
 MAX_VERSIONS = 500
+KEEP_OLD = 50               # versions no newer than the installed one, the latest seen
 DAY = 86400.0
+MARGIN_S = 3600.0          # a wall clock this much behind is an ordinary correction
 
 
 class StateError(Exception):
@@ -25,16 +32,11 @@ class StateError(Exception):
 
 @dataclass(frozen=True)
 class Status:
-    outstanding: tuple = ()     # ((version, first seen), ...), oldest first
-    now: float = 0.0
-    clock_back: bool = False    # the system clock is more than a day behind the latest time seen
-
-    @property
-    def oldest(self):
-        return self.outstanding[0] if self.outstanding else None
+    outstanding: tuple = ()     # ((version, age in seconds), ...), oldest first
+    clock_back: bool = False    # the wall clock went back since the last look
 
     def age_days(self):
-        return (self.now - self.outstanding[0][1]) / DAY if self.outstanding else 0.0
+        return self.outstanding[0][1] / DAY if self.outstanding else 0.0
 
 
 def private_dir(path):
@@ -120,14 +122,13 @@ def _number(v):
 
 def _load(data):
     if data is None:
-        return {"schema": SCHEMA, "clock": 0.0, "browsers": {}}
+        return None
     try:
         d = json.loads(data.decode("utf-8"))
-        ok = (isinstance(d, dict) and set(d) == {"schema", "clock", "browsers"} and d["schema"] == SCHEMA
-              and _number(d["clock"]) and isinstance(d["browsers"], dict)
-              and all(isinstance(b, dict) and set(b) == {"installed", "outstanding"}
-                      and isinstance(b["installed"], str) and isinstance(b["outstanding"], dict)
-                      and all(k and _number(t) and t <= d["clock"] for k, t in b["outstanding"].items())
+        ok = (isinstance(d, dict) and set(d) == {"schema", "wall", "boot", "uptime", "browsers"}
+              and d["schema"] == SCHEMA and _number(d["wall"]) and _number(d["uptime"]) and isinstance(d["boot"], str)
+              and isinstance(d["browsers"], dict)
+              and all(isinstance(b, dict) and all(v and _number(age) for v, age in b.items())
                       for b in d["browsers"].values()))
     except (UnicodeDecodeError, ValueError, RecursionError):
         ok = False
@@ -136,26 +137,56 @@ def _load(data):
     return d
 
 
-def observe(directory, key, installed, available, newer, now=None):
+def boot_clock():
+    """(boot id, seconds since that boot, time asleep included)."""
+    with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as f:
+        return f.read().strip(), time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def accept_clock(directory):
+    """An operator's statement that the clock is right now. The ages stay as they are."""
+    path = os.path.join(directory, "updates.json")
+    with locked(directory):
+        d = _load(read_private(path))
+        if d is not None:
+            boot, uptime = boot_clock()
+            d.update(wall=time.time(), boot=boot, uptime=uptime)
+            write_private(path, json.dumps(d, indent=1, sort_keys=True).encode("utf-8"))
+
+
+def observe(directory, key, installed, available, newer):
     """Records what the package lists show for browser `key` and returns its Status.
 
     installed: the installed package version. available: the versions the lists offer (empty or None
     when they are missing or unreadable). newer(a, b): whether package version a is newer than b."""
     path = os.path.join(directory, "updates.json")
-    now = time.time() if now is None else now
     with locked(directory):
-        d = _load(read_private(path))
-        latest = d["clock"]
-        at = max(now, latest)
-        b = d["browsers"].setdefault(key, {"installed": installed, "outstanding": {}})
-        seen = dict(b["outstanding"])
-        if b["installed"] != installed and newer(b["installed"], installed):
-            seen.setdefault(b["installed"], at)     # an older browser came back: the newer one is outstanding
-        for v in available or ():
-            seen.setdefault(v, at)
-        seen = {v: t for v, t in seen.items() if v != installed and newer(v, installed)}
+        wall = time.time()
+        try:
+            boot, uptime = boot_clock()
+        except (OSError, ValueError) as e:
+            raise StateError("the time since the system started cannot be read") from e
+        d = _load(read_private(path)) or {"schema": SCHEMA, "wall": wall, "boot": boot, "uptime": uptime, "browsers": {}}
+        by_wall = wall - d["wall"]
+        if d["boot"] == boot:
+            passed = max(by_wall, uptime - d["uptime"], 0.0)
+        elif by_wall < -MARGIN_S:
+            raise StateError(f"the system clock is {-by_wall / DAY:.1f} days behind the last time recorded. Correct it; if "
+                             f"it is right, the recorded time was wrong: run check_browser.py with --accept-clock")
+        else:
+            passed = max(by_wall, 0.0)
+        for b in d["browsers"].values():
+            for v in b:
+                b[v] += passed
+        seen = d["browsers"].setdefault(key, {})
+        for v in [installed, *(available or ())]:
+            seen.setdefault(v, 0.0)
+        old = sorted((v for v in seen if v != installed and not newer(v, installed)), key=seen.get)
+        for v in old[KEEP_OLD:]:
+            del seen[v]
         if len(seen) > MAX_VERSIONS:
-            raise StateError("too many outstanding updates are recorded")
-        d["clock"], d["browsers"][key] = at, {"installed": installed, "outstanding": seen}
+            raise StateError("too many versions are recorded")
+        d.update(wall=wall, boot=boot, uptime=uptime)
         write_private(path, json.dumps(d, indent=1, sort_keys=True).encode("utf-8"))
-    return Status(tuple(sorted(seen.items(), key=lambda i: (i[1], i[0]))), at, now < latest - DAY)
+    out = [(v, age) for v, age in seen.items() if v != installed and newer(v, installed)]
+    return Status(tuple(sorted(out, key=lambda i: (-i[1], i[0]))), by_wall < -MARGIN_S)

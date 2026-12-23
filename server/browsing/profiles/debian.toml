@@ -3,6 +3,8 @@ name = "debian"
 packages = "dpkg"
 source = "chromium"                 # all its binary packages share one version
 companions = ["chromium-common"]    # must be installed at the browser package's version
+# Debian's own versions: no epoch, no other repository's or backport's revision
+version = '\d+(\.\d+){3}-\d+(\.\d+)?(~deb\d+u\d+)?(\+b\d+)?'
 os_id = "debian"
 releases = ["trixie"]               # releases whose chromium receives security updates (D-235)
 

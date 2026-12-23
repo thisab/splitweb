@@ -195,6 +195,8 @@ def capture(p, slug, url):
 
 
 def main():
+    sys.exit("disabled: this experiment opened websites with Playwright's pinned browser, which now opens "
+             "local test pages only (D-235)")
     OUT.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         for slug in sys.argv[1:] or list(SITES):

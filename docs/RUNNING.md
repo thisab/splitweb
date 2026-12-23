@@ -18,7 +18,8 @@ documentation examples (`192.0.2.10` stands for the server machine's LAN address
 
 Both servers share the protocol and session code (`server/swcore/`) and accept the same
 common options. Run one of them per port. The scripts in `spikes/` (for example
-`spikes/extract.py`) are offline experiments, not servers.
+`spikes/extract.py`) are offline experiments, not servers;
+those that opened websites are disabled (D-235).
 
 Port 8091 is the plaintext transport's default; 8090 is reserved for a possible later
 secure channel, which is not defined in this version (D-142). The servers' start-up lines
@@ -713,7 +714,7 @@ max_lag_days = 7        # may be lowered
 - The **debian** profile finds the packages `chromium-headless-shell` (shell) and `chromium` (headed)
   and reads their versions and pending updates from the package manager.
 - The **generic** profile takes any root-owned Chromium. It cannot know about pending updates and
-  says so at startup.
+  says so at startup. On Debian it is refused for a packaged browser.
 - Name the browser's ELF executable, not a wrapper such as Debian's `/usr/bin/chromium`.
 
 **What is refused**, with the cause in the message and no fallback to another browser:
@@ -722,14 +723,41 @@ max_lag_days = 7        # may be lowered
 |---|---|
 | Files | the executable, its directory, `Xvfb` or `bwrap` not owned by root, writable by others or by the server's account; setuid; a script |
 | Version | below the minimum of its major (156.0.8078.159, 159.0.8154.112), or a major that receives no fixes |
-| Packages | not completely installed, or at different versions |
+| Packages | not completely installed, at different versions, or from another repository than Debian's |
 | Updates | a newer version known for 7 days and not installed. Only installing it ends the refusal; restarts, newer releases and old package lists do not |
-| Environment | a server running as root, or with `LD_*`, `NODE_*`, `PLAYWRIGHT_*`, `PW_*` or similar variables set |
+| Environment | a server running as root or with capabilities, or with `LD_*`, `PYTHON*`, `NODE_*`, `OPENSSL_*`, `PLAYWRIGHT_*`, `SELENIUM_*` or similar variables set; other unknown variables are removed |
+| Clock | after a reboot, a system clock behind the last time recorded. If the clock is right and the recorded time was wrong, run `check_browser.py` with `--accept-clock`; the time already counted is kept |
+| Server files | the server's own code or Python packages changed while it runs: restart it |
 | Running browser | another executable, another version than the package's, unexpected arguments, or foreign code mapped in any of its processes |
 
-The updates seen are recorded in `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/splitweb`, else
-`~/.local/state/splitweb` (mode 0700). A damaged record refuses the system source. Examine it before
-removing it: without the record, the time already passed is lost.
+**Qualification.** Before it accepts sessions, the server tests the browser on its own local pages, in a
+separate process limited to 60 seconds. If a check fails, the server does not start, and the message
+names the check.
+
+| Checks | When |
+|---|---|
+| Boundary: sandbox, cgroup, environment, mapped code, network guard (TCP and WebRTC), no debugging port, no WebGL, no Widevine, nothing left after closing | every start (about 3 seconds) |
+| Functions: page conversion, link, button, text entry, frame of another site | a new or changed browser, library, font, driver, server version, configuration or kernel, or any package installed on the system (about 10 seconds) |
+| Observations: version, codecs, identity, managed policies, start time, memory | logged by `check_browser.py`; never a refusal |
+
+A browser updated while the server runs is qualified when the next session starts; that session waits.
+After a failure, sessions are refused, and the checks are tried again after a minute at the earliest. If a
+package operation is in progress, the server tries again at its start, and otherwise at the next session.
+
+**Check it yourself**, as the server's user and in the same way the server is started (from the service,
+if it is one):
+
+```
+.venv/bin/python server/check_browser.py --browser-config <file>
+```
+
+It always runs every check and ends with `RESULT: accepted` or `RESULT: REFUSED: ` and the cause;
+`--json` gives the same as data. A pass is stored for the server to reuse.
+
+The updates seen and the last passed qualification are recorded in `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/splitweb`, else
+`~/.local/state/splitweb` (mode 0700). A damaged update record (`updates.json`) refuses the system source. Examine it before
+removing it: without the record, or with another state directory, the time already passed is lost. `qualification.json` may be removed
+at any time.
 
 **Limit until a later phase:** a session that is already open keeps its browser after an update.
 End the sessions, or restart the server, after the browser is updated.
