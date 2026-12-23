@@ -1,6 +1,6 @@
 # Portable server, stage 1: experiments
 
-Status: plan for review (D-241 to D-244, 2026-12-23). Nothing here has been built, downloaded or created. Round B needs
+Status: plan approved for round A (D-241 to D-244), and round A done, 2026-12-23: results in section 8, not yet accepted. Round B needs
 a virtual machine, which has its own approval.
 
 **Purpose.** Find out, before any production code, whether the portable directory, Google Chrome and new headless work, and what the
@@ -26,7 +26,7 @@ smallest useful release has to contain. Each experiment answers one question, wi
 | Ubuntu 24.04 has an AppArmor profile for Chrome in its base package; bubblewrap's is only among the extra profiles, and is not active. Ubuntu 26.04 has both active | Ubuntu's package file lists |
 | Headed Chromium 156 of a third-party archive passes the suites on Ubuntu 26.04, except for tests of the version floor | dry run, 2026-12-23 |
 | New headless passed a click in a frame and the sandbox check in a probe; the launch inventory refused it for extra switches | D-204, probe of 2026-12-22 |
-| Who adds those switches is disputed: they are not in the driver's files, but in Chromium's program | file search, 2026-12-23 |
+| Chromium adds those switches itself, not the driver | round A, section 8.4 |
 
 **Consequence for Ubuntu.** With new headless, a user needs one package beyond the standard desktop: the browser. With the headed backend, Xvfb
 as well, and on 24.04 an administrator has to activate bubblewrap's profile.
@@ -195,3 +195,125 @@ anything from it.
 **Code that changes for the essential part:** `browserconf.py` (mode, Chrome profile), `launch_policy.py` (floors), `sysbrowser.py` (limits, Widevine's
 result), `qualify.py` (key, Widevine's result), `browse.py` and `swcore/session.py` (address, allowed clients, port message), one new profile, the launcher.
 With new headless also `chromium.py`. Page conversion, images, frames, interaction, protocol, network guard and X server stay as they are.
+
+## 8. Results of round A (2026-12-23)
+Development host: Ubuntu 26.04, Chromium 156.0.8078.149 of a third-party archive, and the two pinned 159.0.8154.6 builds. The trial copies contain the
+server of commit `a048a2c`; the prototypes are not production code. No physical client took part.
+
+**In short**
+- **E1 and E2 pass:** the portable directory works, and the first start needs no Python on the system.
+- **New headless passes every boundary check** and draws the same pixels as the headed backend. Its switches differ between the two versions seen, so
+  the condition of section 4 is not yet met.
+- **The qualification has to cover the bundled Python,** as expected. It costs about 0.12 s per start.
+
+### 8.1 Sizes and times
+| Measured | Value |
+|---|---|
+| Small archive | 286 KB, 65 files |
+| Downloaded at the first start | 111 MB, five files; 6.7 s from the real addresses on this connection |
+| Installed | 352 MB, 6,165 files |
+| Fetching from a local server, checking and installing | about 8 s, of which the packages take 4.9 s |
+| First start of the server after that, with the qualification | 10.9 to 11.2 s, four runs |
+| Later starts, until the address is shown | 3.4 to 3.6 s, eight runs |
+| Checking all installed files, at each start (included above) | 0.18 s |
+
+From the unpacked archive to the address this adds up to about 25 s here. That is a sum: no single run did all of it from the real addresses, because it would
+have fetched the 111 MB again. Instead, wget and curl each reached all five addresses and reported the expected sizes.
+
+**Actions:** unpack, start, choose the network: three, and a fourth where Google Chrome has to be allowed. Installing a browser is not counted.
+
+### 8.2 First start and failures (E2): 24 of 24 cases as intended
+| Case | Behaviour |
+|---|---|
+| Only wget, only curl, no `python3`; dash and bash | works |
+| Neither wget nor curl | names the files and where to put them |
+| Connection lost | what arrived is kept; the next start continues from there, with both programs |
+| Killed twice during the installation | nothing looks finished; the next start completes it |
+| Wrong content | fetched once more, then refused; nothing of it is unpacked |
+| No network after a successful installation | starts normally |
+| No network, no space, read-only directory at the first start; two starts at once | one clear message |
+| Directory moved to a path with a space and an accent; read-only at later starts | works |
+| File changed, missing or added in the installed Python or packages | refused, with the file's name |
+| The user's pip configuration and hostile variables | no effect; the server receives five variables |
+
+- The launcher has 75 lines. A proxy was not tried.
+- The check of the installed files finds damage and incomplete copies. It does not stop somebody who can write to the directory: that person can also
+  change the list or the launcher.
+- The list covers the installed Python and its packages. A changed file of the server itself is not refused, but it forces a new qualification.
+
+### 8.3 Portable Python and the qualification (E1)
+- **Both suites pass** with the pinned builds, from a path with a space and an accent: 669 tests each, 6 skipped, no failure.
+- With `-I -B`, a false Pillow and Playwright in the home directory are ignored, by the server and by the qualification's child. Without `-I` the false package
+  is loaded.
+- **Today's key does not notice** a changed file of the standard library or a changed `libpython`. With the interpreter's directory in the key, by the existing
+  method, it notices both: 213 instead of 96 ms.
+- Moving the directory causes one new qualification, and the next start none. Changing permissions causes one as well.
+- Under `-I`, `check_browser.py` does not find its own modules. The release needs a small correction for that.
+
+### 8.4 New headless (E4) and Chromium (E3)
+**Origin of the switches:** Chromium's own program adds them.
+
+| Added by Chromium | 159 pinned | 156 on the host |
+|---|---|---|
+| `--noerrdialogs`, `--ozone-platform=headless`, `--ozone-override-screen-size=800,600` | yes | yes |
+| `--disable-gpu`, if it is not given | yes | no |
+| `--use-angle=swiftshader-webgl` | no | yes, even with `--disable-gpu` |
+
+**Security.** On the host's Chromium, new headless and headed both pass every boundary and function check of the qualification: arguments, environment,
+processes, mapped code, renderer sandbox, no WebGL, no Widevine, no debugging port, network guard with WebRTC, nothing left after closing. In the graphics
+process there is no generated code, with `--disable-gpu` or without.
+
+**Version floor.** The host's Chromium is older than the floor for major 156, so production code refuses it. The floor was lowered in the copy only.
+
+**Compatibility**
+| Suite, 669 tests | Result |
+|---|---|
+| Host's Chromium, headed | no failure except two tests of the version floor, which the lowered floor explains |
+| Host's Chromium and pinned build, new headless | the same two, and three tests that expect the full browser's behaviour only under the name `headed`: frames of other sites in their own process, and the browser's name. With this expectation corrected in the copy, their modules pass |
+
+Of 69 local pages, 68 (pinned) and 67 (host) are drawn the same way in each of two runs. On all of these, new headless and headed give the same pixels and
+the same positions. The headless shell differs from both on three pages, one of them in positions.
+
+**Resources,** three runs each on a quiet machine, one page open:
+
+| Browser | Start, ms | Private memory, MiB | Processes |
+|---|---|---|---|
+| Pinned shell | 375–399 | 200 | 9 |
+| Pinned headed, with its X server | 562–593 | 290–293 | 15 |
+| Pinned new headless | 490–514 | 273–277 | 12 |
+| Host headed, with its X server | 790–839 | 268–269 | 15 |
+| Host new headless | 675–687 | 243–245 | 11 |
+
+New headless saves about 6 to 9% of memory and 12 to 17% of the start time. **Its real advantage is that it needs neither Xvfb nor bubblewrap.**
+
+**Consequence.** A comparison with one exact list would let a browser update stop the server. If new headless is accepted, the policy needs a short list of
+switches that Chromium may add, each with its exact value, and refuses everything else. Whether that is stable enough has to be seen on Chrome stable and
+its beta and canary versions, in round B. They were outside the approved downloads.
+
+### 8.5 No usable browser
+| Case | Behaviour |
+|---|---|
+| No browser | message in 0.5 s, with what to install |
+| Google Chrome present | named as proprietary; used only after an explicit yes. Enter alone, or no terminal, does not select it |
+| Port in use | clear message |
+
+To correct before a release: after a refusal the message still recommends installing Chrome; networks of virtual machines are offered as if the old
+computer could be there; the server's log lines disturb the short dialogue.
+
+### 8.6 Dependencies and licences (E7)
+- The five files match the hashes that their publishers state. The archive contains the project's own files only.
+- **Playwright 1.65.3 contains Node.js 26.14.0;** 26.15.0 of 7 December 2026 corrects security defects in TLS, HTTPS, HTTP, HTTP/2, `crypto`, `net`, `fs` and the
+  permission model. The driver had no network socket in any of the measured runs and talks to the server and to Chromium through pipes. No exposure was found,
+  but the individual defects were not examined. The versions should be renewed before a release.
+- Pillow 13.0.0: as in E7 above, no change.
+- **Requirements of the files:** a processor with x86-64-v2 (about 2009 or later), because of NumPy; glibc 2.28; `libstdc++`, `libgcc_s` and `libz` of the system.
+  The launcher should check the processor and name the reason.
+- Licence texts of all five are inside the installed directory.
+
+### 8.7 For the decision
+| Question | State after round A |
+|---|---|
+| Portable directory | feasible; nothing found that speaks against it |
+| System's Python for the first start | not needed |
+| New headless | promising; decision after Chrome stable, beta and canary |
+| Google Chrome, Ubuntu 24.04, start from the desktop, a person without knowledge of the steps | open: round B |
