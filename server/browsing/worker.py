@@ -373,9 +373,11 @@ class Worker(threading.Thread):
             if not rec["attempts"]:
                 unknown = want - rec["moved"] - late    # changed during one capture, not seen to change since
             # D-251: late and unknown frames may be recovered by the next request, but only once in a row
-            known = want - ((late | unknown) - self.frames_unsure)
+            # each, whatever other frames do meanwhile; an abandoned request decides nothing
+            before = set() if why == "request abandoned" else self.frames_unsure
+            known = want - ((late | unknown) - before)
             late, unknown = late - known, unknown - known
-            self.frames_unsure = late | unknown
+            self.frames_unsure = (self.frames_unsure | late | unknown) - known
             uns["ids"] |= known
             others = len(rec["ids"] & stable)
             return finish("exhausted", f"{len(known)} frames still changing, regions left out ({why})"

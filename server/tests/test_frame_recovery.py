@@ -258,6 +258,58 @@ class FrameRecoveryLogic(unittest.TestCase):
         self.assertFalse(self.step(changed={"A"}, cost=1.8))
         self.assertEqual((self.stats()["samples"], self.stats()["skipped"]), (n, 1))
 
+    def test_undecided_in_turns(self):
+        """D-251: two frames that are undecided in turns do not start a recovery for ever (found by the review)."""
+        self.read_s = lambda: 0.9
+        for n in range(8):
+            self.job()
+            self.assertFalse(self.step(changed={"AB"[n % 2]}, cost=1.8))
+        self.assertEqual((self.w.frames_unstable["ids"], self.w.frames_unsure), ({"A", "B"}, set()))
+        self.assertEqual(self.stats()["skipped"], 4)
+
+    def test_an_abandoned_request_decides_nothing(self):
+        for _ in range(3):
+            self.job()
+            self.w.cur["ended"] = "abandoned"
+            self.assertFalse(self.step(changed={"A"}))
+            self.assertIn("request abandoned", self.w.log_lines[-1])
+        self.assertEqual(self.w.frames_unstable["ids"], set())
+
+    def test_two_frames_that_come_to_rest(self):
+        """D-251: whatever the two moments, a capture that both frames can be in is not taken before the second one rests."""
+        rnd, both = random.Random(252), 0
+        for n in range(3000):
+            self.w.frames_unstable, self.w.frames_unsure = {"key": None, "ids": set()}, set()
+            self.job()
+            self.until = {}
+            self.moving("A", rnd.uniform(-0.1, 1.5))
+            self.moving("C", rnd.uniform(-0.1, 2.4))
+            cost, t0, seen = rnd.uniform(0.05, 1.0), self.clock.t, []
+            self.on_read = lambda: seen.append((self.clock.t - t0, dict(self.last)))
+            got = self.step(changed={"A", "C"}, cost=cost)
+            rest = max(self.until.values()) - t0
+            # three equal readings after it, each at most a sample and a reading later, and room for the reserve of 0.1 s before the last
+            if max(rest, 0) + 4 * (self.W.FRAME_SAMPLE_S + 2 * READ_S) + self.W.FRAME_READ_RESERVE_S + cost <= self.W.FRAME_RECOVERY_BUDGET_S:
+                both += 1
+                self.assertTrue(got, (n, rest, cost, self.w.log_lines[-1]))
+                self.assertNotIn("of them", self.w.log_lines[-1])
+        self.assertGreater(both, 800)
+
+    def test_a_slow_reading_after_a_fast_one(self):
+        """D-251: readings of up to twice the longer of the two before them never cost the capture, wherever the budget ends."""
+        for ms in range(300, 900, 7):
+            self.w.frames_unstable, self.w.frames_unsure, self.until = {"key": None, "ids": set()}, set(), {}
+            self.job()
+            self.moving("C")
+            t0, n = self.clock.t, []
+
+            def read():
+                n.append(1)
+                return (0.39, 0.01, 0.2, 0.01)[(len(n) - 1) // 2 % 4] / 2           # two frames in each reading
+            self.read_s = read
+            self.assertTrue(self.step(changed={"A", "C"}, cost=ms / 1000), (ms, self.w.log_lines[-1]))
+            self.assertLessEqual(self.clock.t - t0, 2.5 + 1e-6)
+
     def test_slow_readings_raise_the_reserve(self):
         """D-251: readings of 0.15 s each (a busy frame), up to twice that near the end: the reserve
         follows the last two, and the capture still fits."""
