@@ -679,7 +679,8 @@ results as in 5.2 and `RESULT: sandbox enabled`.
   session bus as in 5.8; the system bus as well, so Chromium takes no logind inhibitor lock),
   and `PULSE_SERVER`, which does the same for the desktop's sound server. It runs with
   `--hide-scrollbars`, `--mute-audio`, `--disable-gpu` and `--use-gl=disabled` (software compositing,
-  no host render device observed in validation), `--disable-webgl` and `--ozone-platform=x11` (never Wayland).
+  no host render device observed in validation), `--disable-webgl`, two switches that make the GPU
+  process start its sandbox early and end without it (D-259), and `--ozone-platform=x11` (never Wayland).
   `bwrap` and `Xvfb` are taken from the server's `PATH`: it should hold only system
   directories.
 - When the session ends, Chromium closes, the X server ends with its last client, and the

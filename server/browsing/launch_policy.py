@@ -51,8 +51,10 @@ RESTORE = {"HttpsUpgrades", "HttpsFirstBalancedModeAutoEnable", "ThirdPartyStora
 IGNORE = ["--enable-unsafe-swiftshader", "--disable-ipc-flooding-protection",
           "--disable-features=" + DRIVER_DISABLED]
 # No OpenGL at all: pages have no WebGL and nothing is drawn with it. Chromium 156 otherwise starts a software OpenGL in
-# headless mode, and its GPU process then runs without its sandbox (D-259).
-REQUIRED = ["--disable-webgl", "--disable-gpu", "--use-gl=disabled", "--disable-features=" + ",".join(
+# headless mode, and its GPU process then runs without its sandbox (D-259). The last two are Chromium's own: with a window the
+# GPU process sometimes came too late for its sandbox and went on without it.
+REQUIRED = ["--disable-webgl", "--disable-gpu", "--use-gl=disabled", "--gpu-sandbox-start-early",
+            "--gpu-sandbox-failures-fatal=yes", "--disable-features=" + ",".join(
     f for f in DRIVER_DISABLED.split(",") if f not in RESTORE)]
 
 # The retained defaults, grouped by purpose. This inventory checks the result

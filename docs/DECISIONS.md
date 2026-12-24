@@ -10123,8 +10123,12 @@ covered renderers only. The pinned test build 161 and all headed browsers were n
 
 **Decision.** `--use-gl=disabled` and `--disable-gpu` are required arguments of every backend. Pages have no WebGL anyway (D-216), and nothing else was drawn with OpenGL.
 
+**Addition, same day.** With a window (headed backend) and under load, the GPU process of the pinned build 161 started without its filter in 5 of 134 starts: Chromium set it only after
+other threads were running, and went on without it. Two of Chromium's own switches are therefore required too: `--gpu-sandbox-start-early` sets the filter before that, and
+`--gpu-sandbox-failures-fatal=yes` ends the GPU process where it cannot be set, instead of going on. With both, none of 144 starts under the same load failed.
+
 **Consequences.**
-- With the two switches the GPU process of all examined builds is sandboxed, and the browser's own report agrees: Debian 13's 156.0.8078.159 as shell, headless and headed, another
+- With `--use-gl=disabled` and `--disable-gpu` the GPU process of all examined builds is sandboxed, and the browser's own report agrees: Debian 13's 156.0.8078.159 as shell, headless and headed, another
   distribution's 156.0.8078.149 headless, and the pinned 161 on all three backends.
 - Chromium no longer adds `--use-angle` and `--use-gl` by itself. The exceptions for such additions are removed from the launch rule. Without this change the rule of D-257 would have refused
   Debian 13's shell; the pinned build, on which that rule was tested, does not add them.
