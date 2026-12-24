@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -339,6 +340,37 @@ class Reuse(Files):
             self.refused("did not end", self.server().startup)
 
 
+class Runtime(Files):
+    """A Python that belongs to this copy of the server is part of the key (D-263)."""
+
+    def test_a_python_of_its_own(self):
+        top = os.path.join(self.d, "copy")
+        lib = os.path.join(top, "python", "lib", "__pycache__")
+        os.makedirs(lib)
+        with open(os.path.join(lib, "os.pyc"), "w") as f:
+            f.write("1")
+        self.patch(Q, "ROOT", top)
+        with mock.patch.object(sys, "prefix", top + "/python"), mock.patch.object(sys, "base_prefix", top + "/python"):
+            before = Q.running()
+            self.assertEqual(Q.running(), before)
+            with open(os.path.join(lib, "os.pyc"), "w") as f:
+                f.write("22")                                    # its caches count: nothing writes there
+            after = Q.running()
+        self.assertNotEqual(after["driver"], before["driver"])
+        self.assertEqual(after["server"], before["server"])
+
+    def test_a_python_of_the_system(self):
+        self.assertIsNone(Q.runtime())                           # a virtual environment
+        with mock.patch.object(sys, "prefix", sys.base_prefix):
+            self.assertIsNone(Q.runtime())
+
+    def test_the_child_writes_no_caches_either(self):
+        code = f"import sys; sys.path.insert(0, {SERVER!r}); from browsing import qualify; print('-B' in qualify.CHILD)"
+        for flag, there in ((["-B"], b"True"), ([], b"False")):
+            got = subprocess.run([sys.executable, "-I", *flag, "-c", code], capture_output=True, timeout=60).stdout.strip()
+            self.assertEqual(got, there)
+
+
 class Child(Files):
     """The bounded process, with stand-ins for the real child."""
 
@@ -445,6 +477,23 @@ class Real(unittest.TestCase):
         self.assertEqual(sum(t == "function" for t, _ in got), 6)
         self.assertIn(self.inst.exe.path, [c[0] for c in r["code"]])
         self.assertEqual(got["observation", "version"], (True, L.BROWSER_VERSION))
+
+    def test_widevine(self):
+        """Refused in a distribution's Chromium, reported in Google Chrome only (D-242, D-249)."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "libwidevinecdm.so")             # its name counts here, not its contents
+        with open(path, "w"):
+            there = S.FileId.of(path)
+        for profile in ("generic", "chrome"):
+            inst = dataclasses.replace(self.inst, profile=profile, files=self.inst.files + (there,))
+            with mock.patch.object(S, "check_unchanged", lambda inst: None):    # the file is not in the browser's directory
+                r = Q.examine(inst, False)
+            got = {(t, n): (ok, d) for t, n, ok, d in r["checks"]}
+            with self.subTest(profile):
+                self.assertEqual(got["boundary", "Widevine absent or reported"][0], profile == "chrome")
+                self.assertEqual(("observation", "Widevine") in got, profile == "chrome")
+        self.assertIn("1 files", got["observation", "Widevine"][1])
 
     def test_a_way_around_the_guard_is_found(self):
         real = netguard.LocalPolicy.destination

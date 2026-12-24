@@ -42,7 +42,7 @@ SYSTEM_FILES = ("/proc/sys/kernel/osrelease", "/etc/os-release", "/proc/sys/user
 PACKAGE_STATE = ("/var/lib/dpkg/status", "/var/lib/rpm", "/usr/lib/sysimage/rpm", "/var/lib/pacman/local", "/lib/apk/db/installed")
 FONT_DIRS = ("/usr/share/fonts", "/usr/local/share/fonts")
 # The child: -I ignores PYTHON* variables and the working directory. A module variable for the tests.
-CHILD = [sys.executable, "-I", "-c",
+CHILD = [sys.executable, "-I", *(["-B"] if sys.dont_write_bytecode else []), "-c",
          f"import sys; sys.path.insert(0, {SERVER!r}); from browsing import qualify; sys.exit(qualify.main())"]
 
 
@@ -98,12 +98,19 @@ def server_code():
     return out
 
 
+def runtime():
+    """A Python that belongs to this copy of the server (the portable directory): every file of it is part of the key, its
+    caches too, because nothing writes there (-B). A Python of the system belongs to its packages."""
+    top = os.path.realpath(sys.prefix)
+    return _ids([top]) if sys.prefix == sys.base_prefix and top.startswith(os.path.realpath(ROOT) + os.sep) else None
+
+
 def running():
     """The groups that belong to the server's own process: it must be restarted when they change,
     because a run started later would test other code than the one that serves."""
     return {"server": _digest(_contents(server_code())),
             "driver": _digest([platform.python_version(), _ids([os.path.realpath(sys.executable)]),
-                               _ids(site.getsitepackages(), code=True)])}
+                               _ids(site.getsitepackages(), code=True), runtime()])}
 
 
 def _digest(v):
@@ -545,13 +552,17 @@ class Checks:
 
             def widevine():
                 files = [f.path for f in self.inst.files if "widevine" in f.path.lower()]
+                if self.inst.profile == "chrome":       # D-242, D-249: reported, never refused, for this browser only
+                    self.add(OBSERVATION, "Widevine", True, f"{len(files)} files; "
+                             + (b.page.evaluate(WIDEVINE) or "not offered to pages"))
+                    return ""
                 return f"found {files[0]}" if files else b.page.evaluate(WIDEVINE)
 
             for name, fn in (("environment given to the browser", environment), ("AppArmor label", label),
                              ("processes of a loaded page", lambda: b.verify_boundary()),
                              ("mapped code of a loaded page", lambda: self.code.update(b.verify_code())),
                              ("no WebGL or WebGPU", lambda: ", ".join(b.page.evaluate(WEBGL))),
-                             ("no Widevine", widevine), ("no TCP debugging port", debug_port),
+                             ("Widevine absent or reported", widevine), ("no TCP debugging port", debug_port),
                              ("network guard", guard)):
                 self.attempt(BOUNDARY, name, fn)
             self.observe(b, fx)
