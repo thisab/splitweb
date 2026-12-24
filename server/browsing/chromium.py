@@ -27,14 +27,11 @@ NO_PULSE = "unix:/dev/null/splitweb-no-pulse"
 SCREEN_MIN = (1280, 1024)       # the private X screen: the viewport, at least this ...
 SCREEN_MAX = (2048, 1536)       # ... and at most this (its framebuffer is the X server's memory)
 EXECUTABLES = {"shell": "chrome-headless-shell", "headed": "chrome", "headless": "chrome"}
-ENV_PASSTHROUGH = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "FONTCONFIG_FILE",
-                   "FONTCONFIG_PATH")       # fonts must match the server's own measurements
-HEADED_ENV = {"HOME", "PATH", "LANG", "TZ", "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS",
-              "PULSE_SERVER", "DISPLAY", "XAUTHORITY"} | set(ENV_PASSTHROUGH)     # the full builds' whole environment
-# The system source's whole environment, on both backends (D-235). HOME is a private directory, so the
+ENV_PASSTHROUGH = ("FONTCONFIG_FILE", "FONTCONFIG_PATH")      # fonts must match the server's own measurements
+# The whole environment of the system source and of the pinned full builds (D-235, D-264). HOME is a private directory, so the
 # XDG variables, which could lead back to a shared one, are not passed.
-SYSTEM_ENV = {"HOME", "PATH", "LANG", "TZ", "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "PULSE_SERVER",
-              "DISPLAY", "XAUTHORITY", "FONTCONFIG_FILE", "FONTCONFIG_PATH"}
+OWN_ENV = {"HOME", "PATH", "LANG", "TZ", "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "PULSE_SERVER",
+           "DISPLAY", "XAUTHORITY"} | set(ENV_PASSTHROUGH)
 SYSTEM_PATH = "/usr/bin:/bin"
 
 
@@ -109,7 +106,8 @@ def renderer_sandboxed(pid, browser_pid):
 
 
 class Browser:
-    system = home = code = None     # the system source only (D-235)
+    system = code = None            # the system source only (D-235)
+    home = None                     # the private directory of every browser but the pinned shell
     profile = None                  # Playwright's temporary profile
     landlock = "Landlock: not used"
     has_module = False              # the browser comes with a module for protected content (D-249)
@@ -120,7 +118,7 @@ class Browser:
         """system: the sysbrowser.Installed to run (D-235). Without it the pinned build runs, whose
         network guard admits local test pages only."""
         self.log = log or (lambda s: None)
-        self.system = system        # home: its private directory; code: the FileIds of the code it had mapped
+        self.system = system        # code: the FileIds of the code it had mapped
         self.backend = system.backend if system else backend or DEFAULT_BACKEND
         if self.backend not in BACKENDS:
             raise ValueError(f"unknown browser backend {self.backend!r} (one of {', '.join(BACKENDS)})")
@@ -149,7 +147,7 @@ class Browser:
                     self.xserver = XServer(sw, sh, self.log, **tools).start()
                 except XServerError as e:
                     raise BackendError(f"X server: {e}")
-            if system:
+            if system or self.backend != "shell":
                 self.home = sysbrowser.make_home()
             self.env = self.environment()
             program, start = None, {}
@@ -201,7 +199,10 @@ class Browser:
                 self.verify_boundary()
                 self.code = self.verify_code()
                 sysbrowser.check_unchanged(system)
-            self.watcher.attach(self.bpid, self.own_pids, sysbrowser.trusted)   # looks again: policies that came meanwhile
+            # the pinned builds' crash handler belongs to the user, like the build itself
+            helper = None if system else os.path.join(os.path.dirname(os.readlink(f"/proc/{self.bpid}/exe")), "chrome_crashpad_handler")
+            self.watcher.attach(self.bpid, self.own_pids,       # looks again: policies that came meanwhile
+                                lambda p: p == helper or sysbrowser.trusted(p))
             self.watcher.start()
         except (launch_policy.PolicyError, sysbrowser.BrowserRefused, watch.WatchError) as e:
             self.close()
@@ -213,38 +214,23 @@ class Browser:
 
     def environment(self):
         """The browser's whole environment (Playwright replaces the server's, it does not merge).
-        Shell backend: the server's own with the D-Bus address leading nowhere (D-205). Headed and
-        headless: an allowlist (HEADED_ENV), its stated language and time zone, both D-Bus
-        addresses and the sound server's leading nowhere; headed also the private X server's display and
-        authority file, always explicit, never inherited (an inherited XAUTHORITY would offer the
-        desktop's cookie to the X server). System source (D-235): an allowlist on both backends."""
-        if self.system:
-            return self.system_environment()
-        if self.backend == "shell":
+        The pinned shell: the server's own with the D-Bus address leading nowhere (D-205). Every other browser: an
+        allowlist (OWN_ENV) with a private home, a stated language and time zone, and both D-Bus addresses (no logind
+        inhibitor or other system service, D-206) and the sound server's leading nowhere; headed also the private X
+        server's display and authority file, always explicit, never inherited (an inherited XAUTHORITY would offer the
+        desktop's cookie to the X server)."""
+        if self.backend == "shell" and not self.system:
             return browser_env()
-        env = {k: os.environ[k] for k in ("HOME", "PATH") if k in os.environ}
-        env.update(LANG="C.UTF-8", TZ=TIMEZONE)
+        env = {"HOME": os.path.join(self.home, "home"), "PATH": SYSTEM_PATH, "LANG": "C.UTF-8", "TZ": TIMEZONE,
+               "DBUS_SESSION_BUS_ADDRESS": NO_BUS, "DBUS_SYSTEM_BUS_ADDRESS": NO_BUS, "PULSE_SERVER": NO_PULSE}
         env.update({k: os.environ[k] for k in ENV_PASSTHROUGH if k in os.environ})
-        env["DBUS_SESSION_BUS_ADDRESS"] = NO_BUS
-        env["DBUS_SYSTEM_BUS_ADDRESS"] = NO_BUS     # no logind inhibitor or other system service (D-206)
-        env["PULSE_SERVER"] = NO_PULSE
-        return self.with_display(env, HEADED_ENV)
-
-    def with_display(self, env, allowed):
-        """env with the private X server's variables, if this browser has one, checked against its list."""
         if self.xserver:
             env.update(self.xserver.env())
             if ":" in env["DISPLAY"] or env["XAUTHORITY"] != self.xserver.xauthority:
                 raise BackendError("the display is not the private X server's")
-        if not set(env) <= allowed or bool(self.xserver) != ("DISPLAY" in env):
+        if not set(env) <= OWN_ENV or bool(self.xserver) != ("DISPLAY" in env):
             raise BackendError("the browser's environment is not the allowlisted one")
         return env
-
-    def system_environment(self):
-        env = {"HOME": os.path.join(self.home, "home"), "PATH": SYSTEM_PATH, "LANG": "C.UTF-8", "TZ": TIMEZONE,
-               "DBUS_SESSION_BUS_ADDRESS": NO_BUS, "DBUS_SYSTEM_BUS_ADDRESS": NO_BUS, "PULSE_SERVER": NO_PULSE}
-        env.update({k: os.environ[k] for k in ("FONTCONFIG_FILE", "FONTCONFIG_PATH") if k in os.environ})
-        return self.with_display(env, SYSTEM_ENV)
 
     def context_locale(self):
         """The full builds and the system source state their language and time zone (D-204, D-235);
@@ -256,7 +242,7 @@ class Browser:
         return list(dict.fromkeys([p for _, p in self.processes()] + self.own_pids()))
 
     def own_pids(self):
-        """Without asking the browser: the processes of its session, and (system source) those whose command
+        """Without asking the browser: the processes of its session, and those whose command
         line names its private home, such as a crash handler that left the session. For any thread."""
         found = dict.fromkeys(session_pids(self.bpid) if self.bpid else [])
         if self.home:

@@ -10221,3 +10221,27 @@ release is old (D-248, D-253), and for the runtime's files in the qualification 
 would say nothing about the browser. Offering to run the command through a password dialog: privileged changes must stay a person's own act.
 
 **Costs.** The estimate can be wrong when a profile was edited and not loaded. The runtime's files add their identities (not their contents) to each start of a portable copy.
+
+## D-264 · 2026-12-24 · What the server may change on a user's computer
+
+**Context.** The portable edition is for people without administrator rights: unpack, start, select the network, connect the old computer. The rules for what the server may touch were spread
+over several decisions, and one of them was not kept: Playwright's full builds ran with the user's own home directory and left cache and settings files there. The first acceptance test of this decision found that.
+
+**Decision.**
+- **Ordinary rights only.** The server refuses to run as root or with capabilities, whichever browser it uses. It never asks for higher rights and never runs a command that needs them.
+- **Never changed by the server:** system directories, security policies, firewall, kernel settings, services, system-wide packages, the user's browser profiles. Reading them is allowed.
+- **State stays with the program where practical.** `state_dir` may be given relative to the configuration file, so that a portable directory keeps its state when it is moved. The portable edition uses that for the
+  choice of browser, the qualification and the records of updates. Exceptions: private temporary directories, which are removed after use, and a menu entry that the user asked for.
+  This replaces the place that the plan named before (`~/.local/state/splitweb`), which stays the default for a checkout without that setting.
+- **Every browser but the pinned headless shell gets a private, temporary home directory,** as the system source already did (D-235).
+- **Browsers that need no administrator are offered first** (D-263). The user's explicit choice always counts, and nothing replaces it silently.
+- **A step by an administrator is optional and exceptional.** The text for it names the restriction, its purpose, the reason, the exact change, its cost and scope, the check, the way back, and the way
+  without an administrator. It is for one program, never for the whole system. The sandbox, the network guard and the other checks are never given up instead.
+- Profiles for Playwright's own builds are a matter of development and regression tests, not of the portable edition.
+- The README says all this next to the Quick start and does not promise a start without configuration on systems where the step is needed. These points are criteria for the portable release (`docs/d/PORTABLE-PLAN.md` 7.1).
+
+**Alternatives.** Keeping the state in the home directory: it would survive the deletion of the portable directory, and a second copy would share it; but two places have to be removed, and a directory moved to
+another computer would lose it. A helper that installs the profile after asking for a password: a privileged change must stay a person's own act.
+
+**Costs.** A new version in a new directory does not know since when an update has been known; the days start again, once. The user can copy the `state` directory. Fonts that only the user installed are not
+seen by the pinned full builds any more, as with the system source; the server's own fonts are installed system-wide.

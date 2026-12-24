@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from browsing import browserconf as C, landlock, launch_policy as L, sysbrowser as S, updates as U, watch
-from browsing.chromium import SYSTEM_ENV, BackendError, Browser
+from browsing.chromium import OWN_ENV, BackendError, Browser
 from browsing.netguard import LocalPolicy, Policy, Refused, address_allowed
 from tests import pagesrv, pinned_only
 
@@ -322,7 +322,7 @@ class Current(Owned):
         for ids in ((0, 0, 0), (ME, ME, 0), (0, ME, ME)):
             with mock.patch.object(S.os, "getresuid", lambda: ids):
                 self.refused("must not run as root", self.manager)
-        with mock.patch.object(S, "_capabilities", lambda: True):
+        with mock.patch.object(S, "privileged", lambda: True):
             self.refused("capabilities", self.manager)
 
     def test_the_chrome_profile(self):
@@ -946,7 +946,7 @@ class RealLaunch(unittest.TestCase):
                 seen["left"] = b.close()
         self.assertEqual((seen["title"], seen["sandbox"], seen["left"], seen["watch"]), ("Splitweb test: text", True, [], None))
         self.assertIn("Landlock (version" if landlock.version() >= 4 else "Landlock: not used", seen["landlock"])
-        self.assertLessEqual(set(seen["env"]), SYSTEM_ENV)
+        self.assertLessEqual(set(seen["env"]), OWN_ENV)
         self.assertEqual(seen["env"]["HOME"], os.path.join(seen["home"], "home"))
         self.assertFalse(os.path.exists(seen["home"]))
         self.assertIn(fid.path, seen["code"])

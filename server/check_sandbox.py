@@ -26,7 +26,7 @@ import argparse
 import os
 import sys
 
-from browsing.chromium import HEADED_ENV, NO_BUS, NO_PULSE, BackendError, Browser
+from browsing.chromium import OWN_ENV, NO_BUS, NO_PULSE, BackendError, Browser
 from browsing.netguard import Policy
 
 
@@ -125,7 +125,7 @@ def main():
             keys = sorted(b.env)
             print("environment keys given to the browser: " + " ".join(keys))
             if b.backend != "shell":
-                extra = [k for k in keys if k not in HEADED_ENV or b.backend == "headless" and k in ("DISPLAY", "XAUTHORITY")]
+                extra = [k for k in keys if k not in OWN_ENV or b.backend == "headless" and k in ("DISPLAY", "XAUTHORITY")]
                 if b.backend == "headed" and ":" in b.env.get("DISPLAY", ":") or b.xserver and b.env.get("XAUTHORITY") != b.xserver.xauthority:
                     extra.append("DISPLAY/XAUTHORITY")
                 if b.env.get("DBUS_SYSTEM_BUS_ADDRESS") != NO_BUS:

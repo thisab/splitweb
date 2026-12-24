@@ -256,7 +256,34 @@ are listed in `THIRD_PARTY.md`.
 `<cache>/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell`.
 The number changes with Playwright versions.
 
+**A separate development environment.** Another version of Playwright, for example to test the development version next to an installed release, gets its own virtual environment
+and its own directory for browsers. The release's `.venv` and `<cache>` stay as they are:
+
+```
+cd <repo>
+python3 -m venv .venv-1.66.1
+.venv-1.66.1/bin/pip install -r server/requirements.txt
+export PLAYWRIGHT_BROWSERS_PATH=$PWD/.browsers-1.66.1
+.venv-1.66.1/bin/python -m playwright install chromium-headless-shell chromium
+cd server && ../.venv-1.66.1/bin/python -m unittest discover -s tests -t .
+```
+
+Both directories are ignored by git. The variable is for Playwright's own builds only: the system source (5.10) refuses it. Where AppArmor restricts user
+namespaces, the two builds need profiles of their own (5.2, 5.9) with these paths; that concerns development and regression tests, not users of a system browser.
+
 ### 5.2 One-time operating system prerequisite: the Chromium sandbox
+
+This is a step for Playwright's own builds, that is for releases 0.5-A and 0.5-B and for tests. With the system source (5.10), first choose a browser that needs no such step:
+`server/check_browser.py --list` names them. Splitweb never does any of this by itself, and nothing here runs automatically.
+
+**What the step changes:** it adds one file, `/etc/apparmor.d/splitweb-...`, that permits user namespaces to one program. **What the restriction protects:** programs that were
+taken over find it harder to attack the kernel. **What the step costs:** that protection, for whatever is stored at that one path ("Security of a directory the user can write", below).
+"Roll back" undoes it completely.
+
+**If the kernel itself switches user namespaces off** (`kernel.unprivileged_userns_clone = 0` on some Debian-based systems, or `user.max_user_namespaces = 0`), there is no
+exception for one program. Changing the setting gives every program access to them again; on a computer that somebody else administers, that is their decision. Splitweb does not
+recommend it; run the server on another computer instead. To look, without administrator rights: `sysctl kernel.unprivileged_userns_clone user.max_user_namespaces`. An
+administrator who decides to change it notes the old value first, tries `sudo sysctl -w <name>=<value>` (lasts until the next start of the computer), and undoes it with the same command and the old value.
 
 The server always runs Chromium with its sandbox. It has no option to turn the sandbox off
 and never falls back to `--no-sandbox`. On Linux the sandbox needs unprivileged user
@@ -621,6 +648,9 @@ compatibility fix. Its browser is Google's Chrome for Testing, with the same sec
 the headless shell (5.2, "Browser builds and security updates") and a non-free component
 (`THIRD_PARTY.md`, "Browser builds").
 
+**Not on Ubuntu 24.04.** Its `libxcb` 1.15 does not accept the private display's address, so the server refuses to start with this backend there; 1.17 (Debian 13) works. Use the
+headless backend of the system source (5.10).
+
 **Security.** Use release 0.5-B or later with this backend: in 0.5-A a page could send WebRTC
 packets around the network guard, to private addresses too (D-236).
 
@@ -674,7 +704,7 @@ results as in 5.2 and `RESULT: sandbox enabled`.
   desktop's X server, its sockets and lock files are never touched.
 - Chromium runs outside that sandbox with its own sandbox, and reaches the X server by the
   socket's full path (`DISPLAY=<directory>/x11/X1`) with `XAUTHORITY` naming the private cookie.
-  Its environment is an allowlist: `HOME`, `PATH`, `LANG=C.UTF-8`, `TZ=UTC`, the font and XDG
+  Its environment is an allowlist: `HOME` (a private, temporary directory, D-264), `PATH`, `LANG=C.UTF-8`, `TZ=UTC`, the font
   directory variables, the two D-Bus addresses, which name a socket that cannot exist (the
   session bus as in 5.8; the system bus as well, so Chromium takes no logind inhibitor lock),
   and `PULSE_SERVER`, which does the same for the desktop's sound server. It runs with
@@ -716,8 +746,10 @@ write, named with `--browser-config`:
 ```toml
 [browser]
 source = "system"
-backend = "shell"       # or "headed"; --browser overrides it
-profile = "debian"      # or "generic", which also needs executable = "/absolute/path"
+mode = "personal"       # an ordinary desktop account; without it "managed": a server with its own account
+backend = "headless"    # or "shell" or "headed"; --browser overrides it
+profile = "chrome"      # or "debian", or "generic", which also needs executable = "/absolute/path"
+state_dir = "./state"   # optional: beside this file, so that both can be moved together; or an absolute path
 
 [updates]
 max_lag_days = 7        # may be lowered
@@ -727,6 +759,11 @@ max_lag_days = 7        # may be lowered
   and reads their versions and pending updates from the package manager.
 - The **generic** profile takes any root-owned Chromium. It cannot know about pending updates or
   the age of the update lists, applies neither 7-day limit, and says so at startup: the operator must watch the updates. On Debian it is refused for a packaged browser.
+- The **chrome** profile takes Google Chrome's own package (`google-chrome-stable`, stable channel) on any system with Debian packages, with the headless and headed backends. Chrome is
+  proprietary software with Google's own terms; it is used only if you choose it. Its component for protected content (Widevine) is switched off in the temporary profile (D-249, D-262).
+- The **headless** backend is the full browser without a window (Chrome's new headless mode). It needs neither Xvfb nor bubblewrap and is the preferred one (D-245).
+- **Personal mode** serves one client at a time by default. If the package lists are missing or old it warns; managed mode refuses (D-253). A known update that is not installed for 7 days refuses in both. Every other
+  check is the same.
 - Name the browser's ELF executable, not a wrapper such as Debian's `/usr/bin/chromium`.
 
 **Which browsers are here?** This names the installed ones, says why some cannot be used, and shows the settings for the others. It starts, chooses and changes nothing:
@@ -791,7 +828,7 @@ if it is one):
 It always runs every check and ends with `RESULT: accepted` or `RESULT: REFUSED: ` and the cause;
 `--json` gives the same as data. A pass is stored for the server to reuse.
 
-The updates seen, the date of the newest security lists and the last passed qualification are recorded in `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/splitweb`, else
+The updates seen, the date of the newest security lists and the last passed qualification are recorded in the configuration's `state_dir`, else in `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/splitweb`, else
 `~/.local/state/splitweb` (mode 0700). A damaged update record (`updates.json`) refuses the system source. Examine it before
 removing it: without the record, or with another state directory, the time already passed is lost. `qualification.json` may be removed
 at any time.

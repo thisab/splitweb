@@ -4,7 +4,7 @@ import os
 import re
 import stat
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 MAX_BYTES = 65536
 MAX_LAG_DAYS = 7            # the longest a known update may stay uninstalled (D-235)
@@ -36,6 +36,10 @@ def _path(v):
     return _text(v) and os.path.isabs(v)
 
 
+def _state(v):
+    return _path(v) or _text(v) and v.startswith("./") and ".." not in v.split("/")
+
+
 def _limit(top):
     return lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= top
 
@@ -49,7 +53,7 @@ KEYS = {
         "executable": (_path, "an absolute path"),
         "minimum_version": (lambda v: _text(v) and re.fullmatch(r"\d{1,6}(\.\d{1,6}){3}", v, re.A),
                             "an upstream version of four numbers"),
-        "state_dir": (_path, "an absolute path"),
+        "state_dir": (_state, "an absolute path, or one that begins with ./ (in the configuration file's directory) and has no .."),
     },
     "updates": {
         "max_lag_days": (_limit(MAX_LAG_DAYS), f"a number from 0 to {MAX_LAG_DAYS}"),
@@ -103,6 +107,9 @@ def load(path):
     if len(data) > MAX_BYTES:
         raise ConfigError("is too long")
     try:
-        return parse(data.decode("utf-8"))
+        conf = parse(data.decode("utf-8"))
     except UnicodeDecodeError as e:
         raise ConfigError("is not UTF-8") from e
+    if conf.state_dir and not os.path.isabs(conf.state_dir):    # so that both can be moved together (D-264)
+        conf = replace(conf, state_dir=os.path.join(os.path.dirname(os.path.abspath(path)), conf.state_dir[2:]))
+    return conf

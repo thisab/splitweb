@@ -44,7 +44,7 @@ class HeadedEnvironment(unittest.TestCase):
         from unittest import mock
         from browsing import chromium
         b = Browser.__new__(Browser)                # only environment() is exercised
-        b.backend = "headed"
+        b.backend, b.home = "headed", "/private"
         b.xserver = mock.Mock()
         b.xserver.xauthority = "/private/Xauthority"
         b.xserver.env.return_value = {"DISPLAY": "/private/x11/X1", "XAUTHORITY": "/private/Xauthority"}
@@ -54,28 +54,29 @@ class HeadedEnvironment(unittest.TestCase):
     def test_desktop_variables_do_not_pass(self):
         host = {"HOME": "/h", "PATH": "/usr/bin", "LANG": "de_DE.UTF-8", "TZ": "Europe/Berlin",
                 "DISPLAY": ":0", "XAUTHORITY": "/h/.Xauthority", "WAYLAND_DISPLAY": "wayland-0",
-                "XDG_RUNTIME_DIR": "/run/user/1", "XDG_SESSION_TYPE": "wayland",
+                "XDG_RUNTIME_DIR": "/run/user/1", "XDG_CONFIG_HOME": "/h/.config", "XDG_SESSION_TYPE": "wayland",
                 "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1/bus",
                 "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/run/dbus/system_bus_socket",
                 "PULSE_SERVER": "unix:/run/user/1/pulse/native", "SSH_AUTH_SOCK": "/tmp/agent",
                 "FONTCONFIG_FILE": "/f/fonts.conf"}
         env, chromium = self.environment(host)
-        self.assertLessEqual(set(env), chromium.HEADED_ENV)
+        self.assertLessEqual(set(env), chromium.OWN_ENV)
         self.assertEqual(env["DISPLAY"], "/private/x11/X1")
         self.assertEqual(env["XAUTHORITY"], "/private/Xauthority")
         self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], NO_BUS)
         self.assertEqual(env["DBUS_SYSTEM_BUS_ADDRESS"], NO_BUS)
         self.assertEqual(env["PULSE_SERVER"], chromium.NO_PULSE)
         self.assertEqual((env["LANG"], env["TZ"]), ("C.UTF-8", "UTC"))
+        self.assertEqual((env["HOME"], env["PATH"]), ("/private/home", "/usr/bin:/bin"))       # never the user's own (D-264)
         self.assertEqual(env["FONTCONFIG_FILE"], "/f/fonts.conf")
-        for k in ("WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "SSH_AUTH_SOCK"):
+        for k in ("WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_SESSION_TYPE", "SSH_AUTH_SOCK"):
             self.assertNotIn(k, env)
 
     def test_a_display_with_a_colon_is_refused(self):
         from unittest import mock
         from browsing.chromium import BackendError
         b = Browser.__new__(Browser)
-        b.backend = "headed"
+        b.backend, b.home = "headed", "/private"
         b.xserver = mock.Mock()
         b.xserver.xauthority = "/p/Xauthority"
         b.xserver.env.return_value = {"DISPLAY": ":1", "XAUTHORITY": "/p/Xauthority"}

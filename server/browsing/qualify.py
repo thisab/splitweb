@@ -489,7 +489,7 @@ class Checks:
             self.add(tier, name, False, f"{type(e).__name__}: {e}")
 
     def boundary(self, fx):
-        from .chromium import NO_BUS, NO_PULSE, SYSTEM_ENV, Browser, apparmor_label
+        from .chromium import NO_BUS, NO_PULSE, OWN_ENV, Browser, apparmor_label
         from .netguard import ONLY_LOCAL, LocalPolicy
         canary, b, left = Canary(), None, None
         try:
@@ -507,7 +507,7 @@ class Checks:
             def environment():
                 want = {"DBUS_SESSION_BUS_ADDRESS": NO_BUS, "DBUS_SYSTEM_BUS_ADDRESS": NO_BUS, "PULSE_SERVER": NO_PULSE,
                         "HOME": os.path.join(home, "home")}
-                bad = sorted(set(b.env) - SYSTEM_ENV | {k for k, v in want.items() if b.env.get(k) != v})
+                bad = sorted(set(b.env) - OWN_ENV | {k for k, v in want.items() if b.env.get(k) != v})
                 return f"unexpected: {', '.join(bad)}" if bad else ""
 
             def label():

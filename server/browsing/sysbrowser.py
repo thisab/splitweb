@@ -381,7 +381,7 @@ class SystemBrowser:
         self.inst = self.report = None      # the last browser found, and the last qualification run
         self.passed = None                  # the record of the qualification in force in this process
         self.failed = None                  # (key, time, message) of the last one that failed
-        if 0 in os.getresuid() or _capabilities():
+        if privileged():
             raise BrowserRefused("the server must not run as root or with capabilities")
         bad = sorted(k for k in os.environ if OVERRIDES.fullmatch(k))
         if bad:
@@ -655,9 +655,10 @@ def trusted(path):
         return False
 
 
-def _capabilities():
+def privileged():
+    """Root in any form, or any capability: no part of the server runs with it (D-264)."""
     with open("/proc/self/status") as f:
-        return any(line.startswith("CapEff:") and int(line.split()[1], 16) for line in f)
+        return 0 in os.getresuid() or any(line.startswith("CapEff:") and int(line.split()[1], 16) for line in f)
 
 
 def known_profiles(rel):

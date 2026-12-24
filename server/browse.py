@@ -491,6 +491,8 @@ def main():
     a = ap.parse_args()
     a.policy = Policy(a.allow_test_origin)
     from browsing import browserconf, discover, sysbrowser, updates
+    if sysbrowser.privileged():
+        sys.exit("splitweb browse: this server does not run as root or with capabilities, and never needs them: start it as an ordinary user")
     from browsing.chromium import preflight
     from browsing.fonts import Fonts
     missing = Fonts().missing()
