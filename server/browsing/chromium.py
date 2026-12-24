@@ -11,7 +11,7 @@ import time
 
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
 
-from . import launch_policy, sysbrowser
+from . import launch_policy, sysbrowser, watch
 from .netguard import Guard
 from .xserver import XServer, XServerError
 
@@ -105,20 +105,13 @@ def proc_rss_kib(pid):
 def renderer_sandboxed(pid, browser_pid):
     """Whether a renderer has seccomp-BPF, no_new_privs and its own user and PID
     namespaces (as server/check_sandbox.py); None if it cannot be read."""
-    try:
-        with open(f"/proc/{pid}/status") as f:
-            st = dict(line.split(":", 1) for line in f if ":" in line)
-        seccomp, nnp = st["Seccomp"].strip(), st["NoNewPrivs"].strip()
-        own = all(os.readlink(f"/proc/{pid}/ns/{k}") != os.readlink(f"/proc/{browser_pid}/ns/{k}")
-                  for k in ("user", "pid"))
-    except (OSError, KeyError):
-        return None
-    return seccomp == "2" and nnp == "1" and own
+    return watch.confined(pid, browser_pid or "none")
 
 
 class Browser:
     system = home = code = None     # the system source only (D-235)
     profile = None                  # Playwright's temporary profile
+    watcher = None                  # the thread that watches policies and child processes (D-260)
 
     def __init__(self, policy, width, height, log=None, color_scheme="light", backend=None, system=None):
         """system: the sysbrowser.Installed to run (D-235). Without it the pinned build runs, whose
@@ -141,6 +134,7 @@ class Browser:
                 extra = sorted(k for k in os.environ if not sysbrowser.allowed_variable(k))
                 if extra:
                     raise BackendError(f"the server's environment was not cleaned: {', '.join(extra)}")
+            self.watcher = watch.Watch(system.policies, system.title, self.log) if system else watch.Watch(log=self.log)
             self.pw = sync_playwright().start()
             args = self.guard.chromium_args()
             if self.backend == "headed":
@@ -195,7 +189,9 @@ class Browser:
                 self.verify_boundary()
                 self.code = self.verify_code()
                 sysbrowser.check_unchanged(system)
-        except (launch_policy.PolicyError, sysbrowser.BrowserRefused) as e:
+            self.watcher.attach(self.bpid, self.own_pids, sysbrowser.trusted)   # looks again: policies that came meanwhile
+            self.watcher.start()
+        except (launch_policy.PolicyError, sysbrowser.BrowserRefused, watch.WatchError) as e:
             self.close()
             raise BackendError(str(e)) from e
         except Exception:
@@ -244,11 +240,13 @@ class Browser:
         return {"locale": LOCALE, "timezone_id": TIMEZONE} if self.backend != "shell" or self.system else {}
 
     def all_pids(self):
-        """Every process of this browser that can be found: those CDP lists, its session, and (system
-        source) those whose command line names its private home, such as a crash handler that left
-        the session."""
-        found = dict.fromkeys(p for _, p in self.processes())
-        found.update(dict.fromkeys(session_pids(self.bpid) if self.bpid else []))
+        """Every process of this browser that can be found: those CDP lists and own_pids()."""
+        return list(dict.fromkeys([p for _, p in self.processes()] + self.own_pids()))
+
+    def own_pids(self):
+        """Without asking the browser: the processes of its session, and (system source) those whose command
+        line names its private home, such as a crash handler that left the session. For any thread."""
+        found = dict.fromkeys(session_pids(self.bpid) if self.bpid else [])
         if self.home:
             mark = os.fsencode(self.home) + b"/"
             for d in os.listdir("/proc"):
@@ -409,6 +407,8 @@ class Browser:
 
     def close(self):
         """Closes the browser and its proxy; returns the pids still alive afterwards."""
+        if self.watcher:
+            self.watcher.stop()
         pids = [p for _, p in getattr(self, "pids", [])]
         if self.home and self.bpid:
             pids = list(dict.fromkeys(pids + self.all_pids()))

@@ -36,7 +36,7 @@ RECAP_DELAY_S = 2.0         # late recapture (10.13): the check starts this long
 RECAP_START_BY_S = 5.0      # at the latest this long after it,
 RECAP_BEGIN_BY_S = 10.0     # and its document is begun by then, or nothing is sent
 SETTLE_WINDOW_S = 15.0      # D-232: an automatic refresh is begun at most this long after the result (10.13.2)
-
+SERVER_BUSY = 6             # the protocol's fatal error for a server that cannot serve (10.6)
 
 
 def parse_origin(s):
@@ -79,7 +79,8 @@ class BrowseSession(Session):
         if not self.worker.ready.wait(120):
             raise Closed("Chromium startup timed out")
         if self.worker.start_error is not None:
-            raise Closed(f"Chromium did not start: {self.worker.start_error}")
+            log(self.sid, f"Chromium did not start: {self.worker.start_error}")
+            self.error(SERVER_BUSY, 1, 0, self.worker.public_error)
 
     def resolve(self, typed):
         """The entry key is the original address, the announced URL includes the scheme.
@@ -180,6 +181,8 @@ class BrowseSession(Session):
         super().tick()
         if self.worker is None:
             return
+        if self.worker.browser_end:
+            self.error(SERVER_BUSY, 1, 0, f"{self.worker.browser_end}. Text typed in a page and not sent is lost")
         for res in self.worker.take():
             if res.interaction is not None:
                 if self.ia is not None and res.gen == self.ia.get("gen"):

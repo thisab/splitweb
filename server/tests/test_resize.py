@@ -79,7 +79,7 @@ class SessionResizeTest(unittest.TestCase):
 
     def run_tick(self, s, results):
         import browse
-        s.worker = SimpleNamespace(take=lambda: results, submit=s.submitted.append)
+        s.worker = SimpleNamespace(take=lambda: results, submit=s.submitted.append, browser_end=None)
         orig = browse.Session.tick
         browse.Session.tick = lambda self: None
         try:

@@ -182,9 +182,9 @@ website, not even on its own account. The run is bounded to 60 s.
 
 | Tier | Checks | On failure |
 |---|---|---|
-| **Boundary** (every start) | ownership and identity; environment; argument inventory; every renderer with seccomp, no_new_privs and its own user and PID namespaces; all processes in the server's cgroup; no contact with local TCP and UDP sockets that the network guard must protect (HTTP, WebSocket, beacon, WebRTC); no TCP debugging port; no WebGL; Widevine absent; nothing left after closing; headed: private X server only | refuse to start |
+| **Boundary** (every start) | ownership and identity; environment; argument inventory; every renderer with seccomp, no_new_privs and its own user and PID namespaces; the GPU process and the services with seccomp and no_new_privs, except the three that Chromium itself runs without a sandbox (network, audio, video capture; D-260); no administrative policies; all processes in the server's cgroup; no contact with local TCP and UDP sockets that the network guard must protect (HTTP, WebSocket, beacon, WebRTC); no TCP debugging port; no WebGL; Widevine absent; nothing left after closing; headed: private X server only | refuse to start |
 | **Function** (new or changed browser) | the CDP methods the server uses; page, frame, layer, image and text fixtures convert to the expected objects; link, button, text entry and cross-site frame click | refuse to start |
-| **Observation** (new or changed browser) | codecs, identity, managed policies, pixel differences, start time, memory | record and warn |
+| **Observation** (new or changed browser) | codecs, identity, pixel differences, start time, memory | record and warn |
 
 The checks run in a process of their own, because a browser that does not answer cannot be interrupted from
 inside; at the limit the server ends it with every process it started, a hung browser included. A failed run is

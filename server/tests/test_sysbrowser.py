@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest import mock
 
-from browsing import browserconf as C, launch_policy as L, sysbrowser as S, updates as U
+from browsing import browserconf as C, launch_policy as L, sysbrowser as S, updates as U, watch
 from browsing.chromium import SYSTEM_ENV, BackendError, Browser
 from browsing.netguard import LocalPolicy, Policy, Refused, address_allowed
 from tests import pagesrv, pinned_only
@@ -275,6 +275,29 @@ class Current(Owned):
         self.assertEqual((inst.exe.path, inst.upstream, inst.package_version, inst.fresh),
                          (self.exe, "156.0.8078.159", "156.0.8078.159-1~deb13u1", True))
         self.assertEqual(self.log, [])
+
+    def test_administrative_policies(self):
+        """Refused while a policy file exists, at the start of the server and for each session; again fine without it."""
+        m = self.manager()
+        top = os.path.join(os.path.dirname(self.d), "policies")
+        m.profile = {**m.profile, "policies": [top], "title": "Test Browser", "managed": ". What to do"}
+        self.assertEqual((m.current().policies, m.current().title), ((top,), "Test Browser"))
+        os.makedirs(os.path.join(top, "managed"))
+        m.current()
+        with open(os.path.join(top, "managed", "x.json"), "w") as f:
+            f.write("{}")
+        for act in (m.current, m.startup):
+            self.refused(f"This computer's Test Browser is managed by an administrator (files in {top})", act)
+            self.refused(". What to do", act)
+        os.unlink(f.name)
+        m.current()
+
+    def test_every_profile_names_its_policies(self):
+        for name in ("debian", "generic", "chrome"):
+            p = S.load_profile(name)
+            self.assertTrue(p["title"] and p["policies"])
+            for d in p["policies"]:         # the qualification's key covers them too
+                self.assertTrue(any(d.startswith(c + "/") for c in p["files"]["config"]), d)
 
     def test_wrong_distribution_or_release(self):
         self.refused("another distribution", self.manager, "debian", {"ID": "ubuntu", "VERSION_CODENAME": "trixie"})
@@ -894,7 +917,9 @@ class RealLaunch(unittest.TestCase):
             fid = S.check_executable(exe)
             tools = {k: S.check_executable("/usr/bin/" + n) for k, n in (("xvfb", "Xvfb"), ("bwrap", "bwrap"))} \
                 if backend == "headed" else {}
-            inst = S.Installed(backend, "generic", fid, S.tree_ids(os.path.dirname(fid.path), S.Trust()), **tools)
+            with tempfile.TemporaryDirectory() as empty:
+                nowhere = (os.path.join(empty, "policies"),)
+            inst = S.Installed(backend, "generic", fid, S.tree_ids(os.path.dirname(fid.path), S.Trust()), policies=nowhere, **tools)
             policy = LocalPolicy([("127.0.0.1", port)])     # what the browser asks for on its own stays here
             env = {"HOME": os.path.expanduser("~"), "PATH": "/usr/bin:/bin"}
             with mock.patch.dict(os.environ, {**env, "SECRET_TOKEN": "x"}, clear=True):
@@ -912,9 +937,11 @@ class RealLaunch(unittest.TestCase):
                 b.system = other
                 self.assertRaises(BackendError, b.verify_executable)
                 b.system = inst
+                time.sleep(watch.GRACE_S + 2 * watch.EVERY_S)       # the watch has judged every process several times
+                seen["watch"] = b.watcher.reason
             finally:
                 seen["left"] = b.close()
-        self.assertEqual((seen["title"], seen["sandbox"], seen["left"]), ("Splitweb test: text", True, []))
+        self.assertEqual((seen["title"], seen["sandbox"], seen["left"], seen["watch"]), ("Splitweb test: text", True, [], None))
         self.assertLessEqual(set(seen["env"]), SYSTEM_ENV)
         self.assertEqual(seen["env"]["HOME"], os.path.join(seen["home"], "home"))
         self.assertFalse(os.path.exists(seen["home"]))

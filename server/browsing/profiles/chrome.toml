@@ -1,5 +1,6 @@
 # Google Chrome, installed by the user from its publisher's package archive and selected explicitly (D-242). Data only.
 name = "chrome"
+title = "Google Chrome"
 packages = "dpkg"
 source = "google-chrome"
 package = "google-chrome-stable"    # beta and unstable come from the same archive and do not count
@@ -8,6 +9,10 @@ version = '\d+(\.\d+){3}-\d+'
 codename = "stable"                 # one archive for every distribution
 lists = "the package lists of Google's archive for Chrome"
 only = ["/opt/google/chrome/chrome"]    # the exceptions for this browser hold for this path alone
+
+# Its administrative policies (D-250), and what the refusal adds
+policies = ["/etc/opt/chrome/policies"]
+managed = ". A Chromium package has a directory of its own for such settings; or ask the administrator"
 
 [archive]   # what the index says of itself: no other source counts (D-237)
 Origin = "Google LLC"

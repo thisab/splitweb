@@ -137,6 +137,7 @@ class Worker(threading.Thread):
         os.set_blocking(self.wake_w, False)
         self.ready = threading.Event()
         self.browser, self.start_error, self.alive_after_close = None, None, []
+        self.public_error = "The browser on the server could not be started. The server's log says why"
         self.tab_url = None         # URL of the document loaded in the tab, None after a failure
         self.cur = None             # the request being handled: job, stage, deadline (watchdog)
         self.nav = None             # the main document's HTTP answer: status, chain (P4)
@@ -201,23 +202,27 @@ class Worker(threading.Thread):
     # ------------------------------------------------ worker thread
     def post(self, result):
         self.results.put(result)
-        try:
-            os.write(self.wake_w, b"x")
-        except OSError:
-            pass
+        self.wake()
 
     def run(self):
         from .chromium import Browser
+        from .sysbrowser import BrowserRefused
+        from .watch import WatchError
         try:
             w, h = self.viewport()
             system = getattr(self.a, "system", None)        # the SystemBrowser (D-235), or None: pinned
             b = self.browser = Browser(self.a.policy, w, h, self.log, backend=getattr(self.a, "browser", None),
                                        system=system.current() if system else None)
             self.browser_pid = b.bpid
+            b.watcher.ended = self.wake
+            if b.watcher.reason:            # it came before the line above
+                self.wake()
             # memory_kib queries SystemInfo over the worker's Playwright session.
             self.log(f"Chromium started in {b.startup_ms} ms "
                      f"(viewport {w}x{h}, {b.memory_kib() // 1024} MB resident)")
         except Exception as e:
+            if isinstance(e, BrowserRefused) or isinstance(e.__cause__, WatchError):
+                self.public_error = str(e)
             self.start_error = str(e).splitlines()[0] if str(e) else type(e).__name__
             if self.browser is not None:
                 self.alive_after_close = self.browser.close()
@@ -266,6 +271,19 @@ class Worker(threading.Thread):
         finally:
             self.closing.set()
             self.alive_after_close = self.browser.close()
+
+    @property
+    def browser_end(self):
+        """Why the watch ended the browser (D-260), or None. Known before its processes end, so before a call of this
+        worker fails because of it: the session tells the client the reason, not the consequence."""
+        b = self.browser
+        return b.watcher.reason if b is not None else None
+
+    def wake(self):
+        try:
+            os.write(self.wake_w, b"x")
+        except OSError:
+            pass
 
     def frame_recovery(self, job, st, key, cost, fscan=None):
         """D-228, D-229: True to capture the page again because a frame with regions changed while

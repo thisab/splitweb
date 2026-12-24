@@ -10132,3 +10132,25 @@ covered renderers only. The pinned test build 161 and all headed browsers were n
 **Alternatives.** Checking renderers only, as before: leaves the finding open. Listing the additions of 156: accepts a GPU process without its sandbox.
 
 **Costs.** None known. The Chromium builds of the published releases still run the GPU process of 156 without the filter until this change reaches them.
+
+## D-260 · 2026-12-24 · One thread watches policies and child processes of a running browser
+
+**Context.** D-250 decided what the policy watch does. The plan (`docs/d/PORTABLE-PLAN.md` 2.3 and 3.2) also asks for a check of all child processes, not only renderers.
+
+**Decision.**
+- Each browser has one watching thread, set up before the browser starts. It waits for kernel notification on the policy directories and those above them, and looks at everything once per second.
+  Any event on a file in these directories counts, also if the file is gone again. If the kernel refuses the notification, the browser does not start.
+- The profile names the policy directories and the browser's name for the message. The generic profile cannot know which directory its browser reads, so any of the three known ones counts.
+- Every process of the browser is examined at the start, before a page of the client, and then once per second: no switch that takes a protection away; the program is the browser's own, or a
+  file that only root can change (logged once); renderers have the full sandbox; the GPU process and the services have a system-call filter and `no_new_privs`. A new process gets 2 seconds to
+  enter its sandbox.
+- Chromium runs its network, audio and video capture services without a sandbox on Linux by its own design. Another service of that kind is logged, not refused.
+- The thread kills the processes first and explains afterwards. The client gets the protocol's fatal `ERROR` 6 (`SERVER_BUSY`), the only fatal code that describes a server that cannot serve.
+  A session whose browser cannot start now gets the same error with the reason instead of a closed connection. Reasons with internal details go to the log only.
+- The process that hosts the protected-content module is checked like the others and logged once. It never ends a session (D-249).
+
+**Alternatives.** Watching once for the whole server: one session's end would depend on another's thread. A new protocol error code: old clients would show it the same way, and the protocol would change
+for a text. Refusing unknown services without a sandbox: a browser update could end every session although nothing was attacked.
+
+**Costs.** About 7 ms of processor time per second and session on a desktop with several hundred processes, almost all of it for listing them. A server that stood still for more than 3 seconds loses its sessions, although nothing may have happened. A computer that sleeps does not
+count as standing still, because the browser sleeps too.

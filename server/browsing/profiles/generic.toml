@@ -1,6 +1,9 @@
 # Any distribution: the operator names the executable; no package or support data is available.
 name = "generic"
+title = "browser"
 packages = ""
+# Administrative policies (D-250): which directory a build reads is not known here, so any of them counts
+policies = ["/etc/chromium/policies", "/etc/chromium-browser/policies", "/etc/opt/chrome/policies"]
 
 [shell]
 executables = []

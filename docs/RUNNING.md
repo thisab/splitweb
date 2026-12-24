@@ -741,6 +741,13 @@ max_lag_days = 7        # may be lowered
 | Clock | a system clock more than an hour behind the date of the package lists; after a reboot, a system clock behind the last time recorded. If the clock is right and the recorded time was wrong, run `check_browser.py` with `--accept-clock`; the time already counted is kept |
 | Server files | the server's own code or Python packages changed while it runs: restart it |
 | Running browser | another executable, another version than the package's, unexpected arguments, or foreign code mapped in any of its processes |
+| Administrative policies | any file under `/etc/opt/chrome/policies` (Google Chrome) or `/etc/chromium/policies` (Chromium), whatever it says; with the generic profile, either. The server never changes or overrides such settings |
+| Watching | the kernel gives no notification for the policy directories (limit `fs.inotify.max_user_instances`) |
+
+**During a session** a thread of the server watches the browser (D-260). The browser is ended at once, and the client shows the reason, when a policy file appears, when one of
+the browser's processes runs without its sandbox, with a forbidden switch or from an unknown file, or when the server itself stood still for more than 3 seconds (it could not
+watch meanwhile). Text that was typed in a page and not sent is lost then. For policies this is a race with the browser and no security boundary: a policy that lifts the proxy can be
+effective for some milliseconds, and for as long as the server stands still.
 
 **Qualification.** Before it accepts sessions, the server tests the browser on its own local pages, in a
 separate process limited to 60 seconds. If a check fails, the server does not start, and the message
@@ -750,7 +757,7 @@ names the check.
 |---|---|
 | Boundary: sandbox, cgroup, environment, mapped code, network guard (TCP and WebRTC), no debugging port, no WebGL, no Widevine, nothing left after closing | every start (about 3 seconds) |
 | Functions: page conversion, link, button, text entry, frame of another site | a new or changed browser, library, font, driver, server version, configuration or kernel, or any package installed on the system (about 10 seconds) |
-| Observations: version, codecs, identity, managed policies, start time, memory | logged by `check_browser.py`; never a refusal |
+| Observations: version, codecs, identity, start time, memory | logged by `check_browser.py`; never a refusal |
 
 A browser updated while the server runs is qualified when the next session starts; that session waits.
 After a failure, sessions are refused, and the checks are tried again after a minute at the earliest. If a

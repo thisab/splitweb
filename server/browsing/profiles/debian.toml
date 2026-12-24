@@ -1,5 +1,6 @@
 # Debian's own packages (source package "chromium", section main). Data only: read by browsing/sysbrowser.py.
 name = "debian"
+title = "Chromium"
 packages = "dpkg"
 source = "chromium"                 # all its binary packages share one version
 companions = ["chromium-common"]    # must be installed at the browser package's version
@@ -7,6 +8,8 @@ companions = ["chromium-common"]    # must be installed at the browser package's
 version = '\d+(\.\d+){3}-\d+(\.\d+)?(~deb\d+u\d+)?(\+b\d+)?'
 os_id = "debian"
 releases = ["trixie"]               # releases whose chromium receives security updates (D-235)
+
+policies = ["/etc/chromium/policies"]    # its administrative policies (D-250)
 
 [archive]   # what the security suite's index says of itself: no other source counts as security lists (D-237)
 Origin = "Debian"

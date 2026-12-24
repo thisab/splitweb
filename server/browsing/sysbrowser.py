@@ -19,7 +19,7 @@ import time
 import tomllib
 from dataclasses import dataclass, replace
 
-from . import launch_policy, updates
+from . import launch_policy, updates, watch
 from .xserver import _boot_id, _parse_owner, _proc_start, runtime_root, write_owner
 
 SYSTEM_UID = 0              # who may own the browser; a module variable only for the tests
@@ -363,6 +363,8 @@ class Installed:
     bwrap: FileId | None = None
     fresh: bool = False         # the version is not on the driver's qualified list
     code: tuple = ()            # FileIds of the code its processes had mapped when it was qualified
+    title: str = "browser"      # its name for people
+    policies: tuple = ()        # the directories of its administrative policies (D-250)
 
     @property
     def package_version(self):
@@ -416,6 +418,9 @@ class SystemBrowser:
     def find(self):
         """The Installed browser, from the files and packages as they are now."""
         side, trust = self.profile[self.conf.backend], Trust()
+        managed = watch.policy_files(self.profile["policies"])
+        if managed:
+            raise BrowserRefused(watch.managed_text(self.profile["title"], managed) + self.profile.get("managed", ""))
         paths = [self.conf.executable] if self.conf.executable else side["executables"]
         if self.profile.get("only") and not set(paths) <= set(side["executables"]):
             raise BrowserRefused(f"the {self.conf.profile} profile is for {', '.join(side['executables'])} only")
@@ -438,7 +443,7 @@ class SystemBrowser:
             except launch_policy.PolicyError as e:
                 raise BrowserRefused(str(e)) from e
         return Installed(self.conf.backend, self.conf.profile, exe, files, pk, up, self.conf.minimum_version,
-                         fresh=fresh, **extra)
+                         fresh=fresh, title=self.profile["title"], policies=tuple(self.profile["policies"]), **extra)
 
     def packages_of(self, path, trust):
         if not self.packages:
@@ -639,6 +644,15 @@ class SystemBrowser:
             raise
         self.passed = record
         return replace(inst, code=record["code"])
+
+
+def trusted(path):
+    """Whether only root can change this file (as Trust, which the browser's own files pass too)."""
+    try:
+        Trust().path(path)
+        return True
+    except (BrowserRefused, OSError):
+        return False
 
 
 def _capabilities():

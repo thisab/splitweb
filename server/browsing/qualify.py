@@ -568,13 +568,10 @@ class Checks:
         def shot():
             b.page.goto(f"http://127.0.0.1:{fx.port}/", timeout=15000)
             return hashlib.sha256(b.page.screenshot()).hexdigest()[:16]
-        policies = [p for d in ("/etc/chromium/policies/managed", "/etc/opt/chrome/policies/managed") if os.path.isdir(d)
-                    for p in sorted(os.listdir(d))]
         for name, fn in (("version", lambda: b.browser.version), ("start", lambda: f"{b.startup_ms} ms"),
                          ("memory", lambda: f"{b.memory_kib() // 1024} MiB resident, shared pages counted in each process"),
                          ("pixels of the test page", shot), ("codecs", lambda: ", ".join(b.page.evaluate(CODECS)) or "none"),
-                         ("identity", lambda: b.page.evaluate("navigator.userAgent")),
-                         ("managed policies", lambda: ", ".join(policies) or "none")):
+                         ("identity", lambda: b.page.evaluate("navigator.userAgent"))):
             try:
                 self.add(OBSERVATION, name, True, fn())
             except Exception as e:
@@ -715,7 +712,7 @@ def installed_from(d):
         return FileId(**x) if x else None
     return Installed(**{**d, "exe": fid(d["exe"]), "files": tuple(fid(f) for f in d["files"]),
                         "packages": tuple(tuple(p) for p in d["packages"]), "xvfb": fid(d["xvfb"]), "bwrap": fid(d["bwrap"]),
-                        "code": ()})
+                        "code": (), "policies": tuple(d["policies"])})
 
 
 def main():

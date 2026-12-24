@@ -39,6 +39,7 @@ class BrowseTest(unittest.TestCase):
         s.face_info = s.policy = s.limits = s.strategy = None
         callers = []
         b = Mock(bpid=17, startup_ms=42)
+        b.watcher.reason = None
 
         def memory():
             callers.append(threading.current_thread())
