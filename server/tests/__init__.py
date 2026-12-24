@@ -1,7 +1,7 @@
 """Which browser the tests run (D-204, D-235, D-238). Read once, before any test:
 
   SPLITWEB_TEST_SOURCE          pinned (default): Playwright's builds; system: the operating system's browser
-  SPLITWEB_TEST_BROWSER         shell (default) or headed
+  SPLITWEB_TEST_BROWSER         shell (default), headed or headless
   SPLITWEB_TEST_BROWSER_CONFIG  the --browser-config file; required with the system source, refused without it
   SPLITWEB_TEST_RECORD          a file that gets one JSON line for each browser launched
   SPLITWEB_TEST_REAL_XVFB       1: also the tests of a real X server (test_xserver.py)
@@ -25,8 +25,8 @@ BROWSER = ENV.get("SPLITWEB_TEST_BROWSER", "shell")
 CONFIG = ENV.get("SPLITWEB_TEST_BROWSER_CONFIG")
 if SOURCE not in ("pinned", "system"):
     raise SystemExit(f"SPLITWEB_TEST_SOURCE must be pinned or system, not {SOURCE!r}")
-if BROWSER not in ("shell", "headed"):
-    raise SystemExit(f"SPLITWEB_TEST_BROWSER must be shell or headed, not {BROWSER!r}")
+if BROWSER not in ("shell", "headed", "headless"):
+    raise SystemExit(f"SPLITWEB_TEST_BROWSER must be shell, headed or headless, not {BROWSER!r}")
 if (SOURCE == "system") != (CONFIG is not None):
     raise SystemExit("SPLITWEB_TEST_BROWSER_CONFIG is needed with SPLITWEB_TEST_SOURCE=system, and only then")
 

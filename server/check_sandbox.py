@@ -1,6 +1,6 @@
 """Checks that Chromium runs with its sandbox enabled on this host (Linux).
 
-Usage: .venv/bin/python server/check_sandbox.py [--browser {shell,headed}]
+Usage: .venv/bin/python server/check_sandbox.py [--browser {shell,headed,headless}]
 
 Launches Playwright's Chromium through the browsing server's own Browser class (backend shell
 or headed, D-204; chromium_sandbox=True, never --no-sandbox), opens a page, asks the browser for its processes
@@ -99,7 +99,7 @@ def check_renderer(pid, browser):
 
 def main():
     ap = argparse.ArgumentParser(description="Checks the Chromium sandbox.")
-    ap.add_argument("--browser", choices=("shell", "headed"), default="shell")
+    ap.add_argument("--browser", choices=("shell", "headed", "headless"), default="shell")
     a = ap.parse_args()
     try:
         b = Browser(Policy(), 320, 240, backend=a.browser)
@@ -124,9 +124,9 @@ def main():
             # titles), so the check reads the environment the browser was started with.
             keys = sorted(b.env)
             print("environment keys given to the browser: " + " ".join(keys))
-            if b.backend == "headed":
-                extra = [k for k in keys if k not in HEADED_ENV]
-                if ":" in b.env.get("DISPLAY", ":") or b.env.get("XAUTHORITY") != b.xserver.xauthority:
+            if b.backend != "shell":
+                extra = [k for k in keys if k not in HEADED_ENV or b.backend == "headless" and k in ("DISPLAY", "XAUTHORITY")]
+                if b.backend == "headed" and ":" in b.env.get("DISPLAY", ":") or b.xserver and b.env.get("XAUTHORITY") != b.xserver.xauthority:
                     extra.append("DISPLAY/XAUTHORITY")
                 if b.env.get("DBUS_SYSTEM_BUS_ADDRESS") != NO_BUS:
                     extra.append("DBUS_SYSTEM_BUS_ADDRESS")

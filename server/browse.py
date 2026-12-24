@@ -472,9 +472,10 @@ def main():
                     metavar="ADDRESS:PORT",
                     help="testing only: also allow this exact non-public address and port "
                          "(local test pages); never needed to browse websites")
-    ap.add_argument("--browser", choices=("shell", "headed"), default=None,
+    ap.add_argument("--browser", choices=("shell", "headed", "headless"), default=None,
                     help="browser backend: shell (default) is the headless shell; headed: the full "
-                         "Chromium build in a private X server per session (Xvfb); opt-in, D-204")
+                         "Chromium build in a private X server per session (Xvfb); opt-in, D-204; headless: the "
+                         "full build in its new headless mode, no X server, D-245")
     ap.add_argument("--browser-config", metavar="FILE",
                     help="TOML file that selects the operating system's own browser (D-235, "
                          "docs/RUNNING.md 5.10). Without it the pinned test build runs, which opens "

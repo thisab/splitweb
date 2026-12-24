@@ -10080,3 +10080,19 @@ stores choices, records and a menu entry in a home directory.
 place is enough.
 
 **Costs.** A personal font configuration in the home directory no longer applies to test runs.
+
+## D-257 · 2026-12-24 · New headless as a third backend; the launch rule also reads the browser's own command line
+
+**Context.** D-245 made new headless the preferred backend of the portable release. In this mode the browser adds switches to its own command line. Chromium shows them in `/proc`, Google Chrome
+does not (`docs/d/PORTABLE-TRIALS.md`, 9.5), so a rule that reads `/proc` only would not see what Google Chrome added.
+
+**Decision.**
+- Backend `headless`: the full browser in new headless mode, without an X server, with the same built environment as the headed backend and no display variables.
+- The exact comparison of D-216 is made twice: on the process's command line, and on the line that the browser reports of itself. Switches that a mode adds are listed one by one, with their
+  exact value and at most once each. For the headless shell three additions were found that way; they are listed for the inner line only.
+- Switches from the browser's own settings page (`chrome://flags`) refuse the start.
+- `shell` stays the default of the configuration file, so existing configurations behave as before. The portable server's own start prefers `headless`.
+
+**Alternatives.** Accepting any addition in this mode: `--no-sandbox` would pass as well. Reading the reported line only: it comes from the process that is being checked.
+
+**Costs.** A browser update that adds another switch is refused until the list has been reviewed.

@@ -166,7 +166,7 @@ class FrameClicks(unittest.TestCase):
         page = doc.page
         # under the headed backend #cross is out of process (and the frame inside #nest, not counted here)
         note = next(line for line in reversed(self.log) if line.startswith("frames (show)"))
-        self.assertIn("1 frames outside it" if BROWSER == "headed" else "0 frames outside it", note)
+        self.assertIn("1 frames outside it" if BROWSER != "shell" else "0 frames outside it", note)
         for origin in (SAME, CROSS, NEST):
             for p, kind in ((B, BUTTON), (LINK, KLINK), (C, CHECKBOX), (PTR, BUTTON), (L2, KLINK), (L3, KLINK)):
                 r = self.region_at(page, at(origin, p))

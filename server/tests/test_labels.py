@@ -93,7 +93,7 @@ class Labels(unittest.TestCase):
         self.assertEqual(self.w.browser.backend, BROWSER)
         doc = self.load("labels-inner.html")
         _, ua = self.click(doc, centre((0, 0), "w1"), after=lambda page: page.evaluate("navigator.userAgent"))
-        self.assertEqual("HeadlessChrome" in ua, BROWSER == "shell", ua)
+        self.assertEqual("HeadlessChrome" in ua, BROWSER != "headed", ua)
 
     # ------------------------------------------------------------------- regions
     def test_regions(self):

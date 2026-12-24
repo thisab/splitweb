@@ -20,5 +20,8 @@ executables = ["/usr/lib/chromium/chromium"]
 xvfb = "/usr/bin/Xvfb"
 bwrap = "/usr/bin/bwrap"
 
+[headless]
+executables = ["/usr/lib/chromium/chromium"]
+
 [files]     # the browser's system configuration: part of the qualification's key
 config = ["/etc/chromium", "/etc/chromium.d"]

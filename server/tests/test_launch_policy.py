@@ -26,17 +26,17 @@ class Arguments(unittest.TestCase):
             self.assertRaises(policy.PolicyError, policy.check_driver)
         base = policy.COMMON + policy.SHELL + policy.REQUIRED + [
             "--user-data-dir=/tmp/test", "--enable-features=SkipListAccountsWithoutGaiaCookies"]
-        policy.verify(base, [], True, policy.BROWSER_VERSION)
-        self.assertRaises(policy.PolicyError, policy.verify, base, [], True, "unknown")
+        policy.verify(base, [], "shell", policy.BROWSER_VERSION)
+        self.assertRaises(policy.PolicyError, policy.verify, base, [], "shell", "unknown")
         for switch in ("--disable-features=HttpsUpgrades", "--disable-webgl", "--no-sandbox",
                        "--remote-debugging-port=0", "--disable-site-isolation-trials",
                        "--enable-unsafe-swiftshader", "--disable-ipc-flooding-protection"):
             with self.subTest(switch=switch):
                 self.assertRaises(policy.PolicyError, policy.verify,
-                                  base + [switch], [], True, policy.BROWSER_VERSION)
+                                  base + [switch], [], "shell", policy.BROWSER_VERSION)
         for switch in ("--disable-webgl", "--remote-debugging-pipe"):
             self.assertRaises(policy.PolicyError, policy.verify, [a for a in base if a != switch],
-                              [], True, policy.BROWSER_VERSION)
+                              [], "shell", policy.BROWSER_VERSION)
 
 
 class BrowserPolicy(unittest.TestCase):
@@ -50,9 +50,9 @@ class BrowserPolicy(unittest.TestCase):
             argv = policy.arguments(Path(f"/proc/{b.bpid}/cmdline").read_bytes())
             for arg in ["--remote-debugging-pipe", "--disable-webgl", *b.guard.chromium_args()]:
                 self.assertEqual(argv.count(arg), 1, arg)
-            if b.backend == "headed":
+            if b.backend != "shell":
                 self.assertIn("--disable-gpu", argv)
-                self.assertIn("--ozone-platform=x11", argv)
+                self.assertEqual("--ozone-platform=x11" in argv, b.backend == "headed")
             for arg in ("--no-sandbox", "--enable-unsafe-swiftshader", "--disable-ipc-flooding-protection",
                         "--disable-site-isolation-trials", "--ignore-certificate-errors"):
                 self.assertNotIn(arg, set(a.partition("=")[0] for a in argv))
@@ -90,7 +90,7 @@ class BrowserPolicy(unittest.TestCase):
                 self.assertEqual(shot.size, (320, 240))
                 self.assertEqual(shot.convert("RGB").getpixel((10, 10)), (18, 86, 154))
             self.assertIs(b.check_sandbox(), True)
-            if b.backend == "headed":
+            if b.backend != "shell":
                 for kind, pid in b.processes():
                     if kind == "GPU":
                         for fd in Path(f"/proc/{pid}/fd").iterdir():

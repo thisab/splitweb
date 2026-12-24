@@ -10,5 +10,8 @@ executables = []
 xvfb = "/usr/bin/Xvfb"
 bwrap = "/usr/bin/bwrap"
 
+[headless]
+executables = []
+
 [files]
 config = ["/etc/chromium", "/etc/chromium.d", "/etc/chromium-browser", "/etc/opt/chrome"]

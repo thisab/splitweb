@@ -64,7 +64,7 @@ class Settings(unittest.TestCase):
     def test_wrong_or_incomplete_settings(self):
         self.ends("must be pinned or system", SOURCE="System")
         self.ends("must be pinned or system", SOURCE="")
-        self.ends("must be shell or headed", BROWSER="chromium")
+        self.ends("must be shell, headed or headless", BROWSER="chromium")
         self.ends("unknown test setting SPLITWEB_TEST_SORUCE", SORUCE="system")
         self.ends("BROWSER_CONFIG is needed", SOURCE="system")
         self.ends("BROWSER_CONFIG is needed", BROWSER_CONFIG="/x")          # the system source was meant
@@ -93,6 +93,7 @@ class Comparison(unittest.TestCase):
             browsersource.compare(source, backend, b, exe, pinned, headless)
         check("pinned", "shell", "/p/shell", True, True)
         check("pinned", "headed", "/p/chrome", True, False)
+        check("pinned", "headless", "/p/chrome", True, True)
         check("system", "shell", "/usr/lib/x/browser", False, True, system=inst)
         for text, args, kw in (
                 ("asked for the system browser", ("system", "shell", "/p/shell", True, True), {}),
@@ -103,6 +104,9 @@ class Comparison(unittest.TestCase):
                 ("asked for the headed backend", ("pinned", "headed", "/p/shell", True, True), {}),
                 ("asked for the headed backend", ("pinned", "headed", "/p/chrome", True, False), {"runs": "shell"}),
                 ("asked for the shell backend", ("pinned", "shell", "/p/chrome", True, False), {}),
+                ("asked for the shell backend", ("pinned", "shell", "/p/chrome", True, True), {}),
+                ("asked for the headless backend", ("pinned", "headless", "/p/shell", True, True), {}),
+                ("asked for the headless backend", ("pinned", "headless", "/p/chrome", True, False), {}),
                 ("not limited to local pages", ("system", "shell", "/usr/lib/x/browser", False, True),
                  {"system": inst, "policy": Policy()}),
                 ("not limited to local pages", ("system", "shell", "/usr/lib/x/browser", False, True),

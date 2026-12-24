@@ -51,7 +51,8 @@ def compare(source, backend, b, exe, pinned, headless):
         raise WrongBrowser(f"the tests asked for the {source} browser; {exe} runs")
     if b.system is not None and exe != b.system.exe.path:
         raise WrongBrowser(f"{exe} runs, not the installed {b.system.exe.path}")
-    if b.backend != backend or headless != (backend == "shell"):
+    if (b.backend != backend or headless != (backend != "headed")
+            or pinned and (os.path.basename(exe) == "chrome") != (backend != "shell")):
         raise WrongBrowser(f"the tests asked for the {backend} backend; {exe} runs {'without' if headless else 'with'} a window")
     p = b.guard.policy
     if (not (isinstance(p, LocalPolicy) if source == "system" else p.test_only)

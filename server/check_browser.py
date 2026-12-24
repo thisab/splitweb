@@ -1,6 +1,6 @@
 """Checks the operating system's browser as the browsing server does (D-235; docs/RUNNING.md 5.10).
 
-Usage: .venv/bin/python server/check_browser.py --browser-config FILE [--browser {shell,headed}] [--json]
+Usage: .venv/bin/python server/check_browser.py --browser-config FILE [--browser {shell,headed,headless}] [--json]
 
 Finds the configured browser, checks who can change it, its version, its packages and pending
 updates, then runs every qualification check on local pages (at most a minute): the boundary checks,
@@ -13,16 +13,18 @@ its own local pages is refused, also for what the browser asks for on its own. E
 server would accept the browser."""
 import argparse
 import json
+import os
 import sys
 from dataclasses import replace
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # -I leaves it out
 from browsing import browserconf, sysbrowser, updates
 
 
 def main():
     ap = argparse.ArgumentParser(description="Checks the system browser.")
     ap.add_argument("--browser-config", metavar="FILE", required=True)
-    ap.add_argument("--browser", choices=("shell", "headed"), default=None, help="overrides the file's backend")
+    ap.add_argument("--browser", choices=("shell", "headed", "headless"), default=None, help="overrides the file's backend")
     ap.add_argument("--json", action="store_true", help="one JSON object instead of text")
     ap.add_argument("--accept-clock", action="store_true",
                     help="the system clock is right and the last time recorded was wrong; the time that known "

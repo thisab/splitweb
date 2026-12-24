@@ -15,22 +15,24 @@ from . import launch_policy, sysbrowser
 from .netguard import Guard
 from .xserver import XServer, XServerError
 
-BACKENDS = ("shell", "headed")
+BACKENDS = launch_policy.BACKENDS
 DEFAULT_BACKEND = "shell"       # a module variable: tests may set it
-LOCALE = "en-US"                # headed backend only: as in the D-204 comparison; the shell backend keeps
+LOCALE = "en-US"                # headed and headless backends: as in the D-204 comparison; the pinned shell keeps
 TIMEZONE = "UTC"                # the host's language and time zone, as before D-204
 # Headed Chromium (D-204, D-206): no scroll bars, no audio, no hardware GPU (the GPU process then
 # opens no host render device), X11 only. Both backends disable WebGL (D-216).
 HEADED_ARGS = ["--hide-scrollbars", "--mute-audio", "--disable-gpu", "--ozone-platform=x11"]
+# New headless (D-245): the full browser without a window or an X server; the driver mutes it and hides the scroll bars.
+HEADLESS_ARGS = ["--disable-gpu"]
 # The desktop's sound server stays out of reach as the D-Bus buses do (libpulse's own variable).
 NO_PULSE = "unix:/dev/null/splitweb-no-pulse"
 SCREEN_MIN = (1280, 1024)       # the private X screen: the viewport, at least this ...
 SCREEN_MAX = (2048, 1536)       # ... and at most this (its framebuffer is the X server's memory)
-EXECUTABLES = {"shell": "chrome-headless-shell", "headed": "chrome"}
+EXECUTABLES = {"shell": "chrome-headless-shell", "headed": "chrome", "headless": "chrome"}
 ENV_PASSTHROUGH = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "FONTCONFIG_FILE",
                    "FONTCONFIG_PATH")       # fonts must match the server's own measurements
 HEADED_ENV = {"HOME", "PATH", "LANG", "TZ", "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS",
-              "PULSE_SERVER", "DISPLAY", "XAUTHORITY"} | set(ENV_PASSTHROUGH)     # the headed backend's whole environment
+              "PULSE_SERVER", "DISPLAY", "XAUTHORITY"} | set(ENV_PASSTHROUGH)     # the full builds' whole environment
 # The system source's whole environment, on both backends (D-235). HOME is a private directory, so the
 # XDG variables, which could lead back to a shared one, are not passed.
 SYSTEM_ENV = {"HOME", "PATH", "LANG", "TZ", "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "PULSE_SERVER",
@@ -152,6 +154,8 @@ class Browser:
                     self.xserver = XServer(sw, sh, self.log, **tools).start()
                 except XServerError as e:
                     raise BackendError(f"X server: {e}")
+            elif self.backend == "headless":
+                args += HEADLESS_ARGS
             if system:
                 self.home = sysbrowser.make_home()
             self.env = self.environment()
@@ -161,13 +165,13 @@ class Browser:
                 self.browser = self.pw.chromium.launch(
                     channel=None if shell or system else "chromium", chromium_sandbox=True,
                     executable_path=system.exe.path if system else None,
-                    headless=shell, env=self.env, args=args + launch_policy.REQUIRED,
+                    headless=self.backend != "headed", env=self.env, args=args + launch_policy.REQUIRED,
                     ignore_default_args=launch_policy.IGNORE)
             except PlaywrightError as e:
                 first = str(e).splitlines()[0]
                 if "executable doesn't exist" in str(e).lower():
                     build = ("the full Chromium build (Playwright's 'chromium' channel)"
-                             if self.backend == "headed" else "Chromium's headless shell")
+                             if not shell else "Chromium's headless shell")
                     raise BackendError(f"{build} is not installed; see docs/RUNNING.md: {first}")
                 if self.backend == "headed" and self.xserver and not self.xserver.alive():
                     raise BackendError(f"X server ended while Chromium started: {first}")
@@ -188,7 +192,9 @@ class Browser:
             self.bpid = next((p for t, p in self.pids if t == "browser"), None)
             self.profile = sysbrowser.temporary_profile(self.bpid)
             self.verify_executable()
-            launch_policy.check_browser(self.bpid, args, shell, self.browser.version, system)
+            launch_policy.check_browser(self.bpid, args, self.backend, self.browser.version, system)
+            launch_policy.check_inside(self.bcdp.send("SystemInfo.getInfo")["commandLine"], args, self.backend,
+                                       self.browser.version, system)
             if system:
                 self.verify_boundary()
                 self.code = self.verify_code()
@@ -203,14 +209,14 @@ class Browser:
 
     def environment(self):
         """The browser's whole environment (Playwright replaces the server's, it does not merge).
-        Shell backend: the server's own with the D-Bus address leading nowhere (D-205). Headed
-        backend: an allowlist (HEADED_ENV), its stated language and time zone, both D-Bus
-        addresses and the sound server's leading nowhere, and the private X server's display and
+        Shell backend: the server's own with the D-Bus address leading nowhere (D-205). Headed and
+        headless: an allowlist (HEADED_ENV), its stated language and time zone, both D-Bus
+        addresses and the sound server's leading nowhere; headed also the private X server's display and
         authority file, always explicit, never inherited (an inherited XAUTHORITY would offer the
         desktop's cookie to the X server). System source (D-235): an allowlist on both backends."""
         if self.system:
             return self.system_environment()
-        if self.backend != "headed":
+        if self.backend == "shell":
             return browser_env()
         env = {k: os.environ[k] for k in ("HOME", "PATH") if k in os.environ}
         env.update(LANG="C.UTF-8", TZ=TIMEZONE)
@@ -218,28 +224,28 @@ class Browser:
         env["DBUS_SESSION_BUS_ADDRESS"] = NO_BUS
         env["DBUS_SYSTEM_BUS_ADDRESS"] = NO_BUS     # no logind inhibitor or other system service (D-206)
         env["PULSE_SERVER"] = NO_PULSE
-        env.update(self.xserver.env())
-        if not set(env) <= HEADED_ENV or ":" in env["DISPLAY"] \
-                or env["XAUTHORITY"] != self.xserver.xauthority:
-            raise BackendError("the headed environment is not the allowlisted one")
+        return self.with_display(env, HEADED_ENV)
+
+    def with_display(self, env, allowed):
+        """env with the private X server's variables, if this browser has one, checked against its list."""
+        if self.xserver:
+            env.update(self.xserver.env())
+            if ":" in env["DISPLAY"] or env["XAUTHORITY"] != self.xserver.xauthority:
+                raise BackendError("the display is not the private X server's")
+        if not set(env) <= allowed or bool(self.xserver) != ("DISPLAY" in env):
+            raise BackendError("the browser's environment is not the allowlisted one")
         return env
 
     def system_environment(self):
         env = {"HOME": os.path.join(self.home, "home"), "PATH": SYSTEM_PATH, "LANG": "C.UTF-8", "TZ": TIMEZONE,
                "DBUS_SESSION_BUS_ADDRESS": NO_BUS, "DBUS_SYSTEM_BUS_ADDRESS": NO_BUS, "PULSE_SERVER": NO_PULSE}
         env.update({k: os.environ[k] for k in ("FONTCONFIG_FILE", "FONTCONFIG_PATH") if k in os.environ})
-        if self.xserver:
-            env.update(self.xserver.env())
-            if ":" in env["DISPLAY"] or env["XAUTHORITY"] != self.xserver.xauthority:
-                raise BackendError("the headed environment is not the allowlisted one")
-        if not set(env) <= SYSTEM_ENV:
-            raise BackendError("the browser's environment is not the allowlisted one")
-        return env
+        return self.with_display(env, SYSTEM_ENV)
 
     def context_locale(self):
-        """The headed backend and the system source state their language and time zone (D-204, D-235);
+        """The full builds and the system source state their language and time zone (D-204, D-235);
         the pinned shell sets neither, so it behaves as before D-204."""
-        return {"locale": LOCALE, "timezone_id": TIMEZONE} if self.backend == "headed" or self.system else {}
+        return {"locale": LOCALE, "timezone_id": TIMEZONE} if self.backend != "shell" or self.system else {}
 
     def all_pids(self):
         """Every process of this browser that can be found: those CDP lists, its session, and (system

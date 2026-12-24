@@ -138,7 +138,7 @@ class FramesTest(unittest.TestCase):
         hosts = sorted(e[1] for e in st["frames"]["listed"])
         self.assertEqual(hosts, ["127.0.0.1", "127.0.0.1", "localhost", "srcdoc"])
         from tests import BROWSER
-        self.assertEqual(st["frames"]["outside_snapshot"], 1 if BROWSER == "headed" else 0)
+        self.assertEqual(st["frames"]["outside_snapshot"], 1 if BROWSER != "shell" else 0)
 
     def test_overlays_and_no_regions(self):
         """An element positioned over a frame is drawn above the frame's bitmap. A frame is never a

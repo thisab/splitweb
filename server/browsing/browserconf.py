@@ -42,8 +42,8 @@ def _limit(top):
 KEYS = {
     "browser": {
         "source": (lambda v: v in ("pinned", "system"), '"pinned" or "system"'),
-        "backend": (lambda v: v in ("shell", "headed"), '"shell" or "headed"'),
-        "profile": (lambda v: v in ("debian", "generic"), '"debian" or "generic"'),
+        "backend": (lambda v: v in ("shell", "headed", "headless"), '"shell", "headed" or "headless"'),
+        "profile": (lambda v: v in ("debian", "generic", "chrome"), '"debian", "generic" or "chrome"'),
         "executable": (_path, "an absolute path"),
         "minimum_version": (lambda v: _text(v) and re.fullmatch(r"\d{1,6}(\.\d{1,6}){3}", v, re.A),
                             "an upstream version of four numbers"),
