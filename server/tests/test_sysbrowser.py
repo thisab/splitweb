@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest import mock
 
-from browsing import browserconf as C, launch_policy as L, sysbrowser as S, updates as U, watch
+from browsing import browserconf as C, landlock, launch_policy as L, sysbrowser as S, updates as U, watch
 from browsing.chromium import SYSTEM_ENV, BackendError, Browser
 from browsing.netguard import LocalPolicy, Policy, Refused, address_allowed
 from tests import pagesrv, pinned_only
@@ -939,9 +939,13 @@ class RealLaunch(unittest.TestCase):
                 b.system = inst
                 time.sleep(watch.GRACE_S + 2 * watch.EVERY_S)       # the watch has judged every process several times
                 seen["watch"] = b.watcher.reason
+                seen["landlock"] = b.landlock
+                with open(f"/proc/{b.bpid}/environ", "rb") as f:
+                    self.assertNotIn(b"SPLITWEB", f.read())
             finally:
                 seen["left"] = b.close()
         self.assertEqual((seen["title"], seen["sandbox"], seen["left"], seen["watch"]), ("Splitweb test: text", True, [], None))
+        self.assertIn("Landlock (version" if landlock.version() >= 4 else "Landlock: not used", seen["landlock"])
         self.assertLessEqual(set(seen["env"]), SYSTEM_ENV)
         self.assertEqual(seen["env"]["HOME"], os.path.join(seen["home"], "home"))
         self.assertFalse(os.path.exists(seen["home"]))

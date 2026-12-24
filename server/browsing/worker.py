@@ -219,7 +219,7 @@ class Worker(threading.Thread):
                 self.wake()
             # memory_kib queries SystemInfo over the worker's Playwright session.
             self.log(f"Chromium started in {b.startup_ms} ms "
-                     f"(viewport {w}x{h}, {b.memory_kib() // 1024} MB resident)")
+                     f"(viewport {w}x{h}, {b.memory_kib() // 1024} MB resident)" + (f"; {b.landlock}" if system else ""))
         except Exception as e:
             if isinstance(e, BrowserRefused) or isinstance(e.__cause__, WatchError):
                 self.public_error = str(e)

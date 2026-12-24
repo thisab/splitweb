@@ -10154,3 +10154,21 @@ for a text. Refusing unknown services without a sandbox: a browser update could 
 
 **Costs.** About 7 ms of processor time per second and session on a desktop with several hundred processes, almost all of it for listing them. A server that stood still for more than 3 seconds loses its sessions, although nothing may have happened. A computer that sleeps does not
 count as standing still, because the browser sleeps too.
+
+## D-261 · 2026-12-24 · Landlock is applied by a small starter in the browser's place
+
+**Context.** D-254 decided to use Landlock where the kernel offers it. A process can only restrict itself and what it starts, so something between the server and the browser has to do it.
+
+**Decision.**
+- System source only, on every backend. The driver starts a fixed shell script; that becomes a small Python program of the server, which restricts itself and then becomes the browser: same process number,
+  same pipes, same arguments. Its three variables are removed before that, so the browser's environment stays the one that the server checks.
+- From interface version 4: TCP connections only to the port of the browser's own network guard, no TCP port of its own. From version 6 also: no abstract Unix sockets and no signals to programs outside.
+- The program tries a forbidden connection after the restriction. Only if the kernel refuses it, the protection is reported as applied. The log of each session and `check_browser.py` name
+  the version and what is applied.
+- If the starter cannot run, the kernel has no such interface, or the rules fail, the browser starts without them, with the reason in the log.
+- All checks of the browser itself come after it and are unchanged.
+
+**Alternatives.** Restricting the server's own thread before it starts the driver: needs no program, but binds that thread for good, so the next browser started from it could not reach its own guard. A
+starter written in C: a binary to build, ship and review.
+
+**Costs.** About 30 ms at each start. Where a system has Landlock's audit messages switched on, refused attempts appear in its log.

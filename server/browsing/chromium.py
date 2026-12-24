@@ -11,7 +11,7 @@ import time
 
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
 
-from . import launch_policy, sysbrowser, watch
+from . import landlock, launch_policy, sysbrowser, watch
 from .netguard import Guard
 from .xserver import XServer, XServerError
 
@@ -111,6 +111,7 @@ def renderer_sandboxed(pid, browser_pid):
 class Browser:
     system = home = code = None     # the system source only (D-235)
     profile = None                  # Playwright's temporary profile
+    landlock = "Landlock: not used"
     watcher = None                  # the thread that watches policies and child processes (D-260)
 
     def __init__(self, policy, width, height, log=None, color_scheme="light", backend=None, system=None):
@@ -149,13 +150,17 @@ class Browser:
             if system:
                 self.home = sysbrowser.make_home()
             self.env = self.environment()
+            program, start = None, {}
+            if system:          # the starter takes its variables out again, so self.env stays the browser's environment
+                report = os.path.join(self.home, "landlock")
+                program, start = landlock.command(system.exe.path, self.guard.port, report)
             try:
                 # The sandbox is always on; there is no option to turn it off (D-091).
                 shell = self.backend == "shell"
                 self.browser = self.pw.chromium.launch(
                     channel=None if shell or system else "chromium", chromium_sandbox=True,
-                    executable_path=system.exe.path if system else None,
-                    headless=self.backend != "headed", env=self.env, args=args + launch_policy.REQUIRED,
+                    executable_path=program,
+                    headless=self.backend != "headed", env={**self.env, **start}, args=args + launch_policy.REQUIRED,
                     ignore_default_args=launch_policy.IGNORE)
             except PlaywrightError as e:
                 first = str(e).splitlines()[0]
@@ -186,6 +191,7 @@ class Browser:
             launch_policy.check_inside(self.bcdp.send("SystemInfo.getInfo")["commandLine"], args, self.backend,
                                        self.browser.version, system)
             if system:
+                self.landlock = landlock.describe(report)
                 self.verify_boundary()
                 self.code = self.verify_code()
                 sysbrowser.check_unchanged(system)

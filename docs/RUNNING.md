@@ -744,6 +744,14 @@ max_lag_days = 7        # may be lowered
 | Administrative policies | any file under `/etc/opt/chrome/policies` (Google Chrome) or `/etc/chromium/policies` (Chromium), whatever it says; with the generic profile, either. The server never changes or overrides such settings |
 | Watching | the kernel gives no notification for the policy directories (limit `fs.inotify.max_user_instances`) |
 
+**Landlock** (D-254, D-261) is an extra layer where the kernel offers it, never a condition. The log line of each session says what is applied:
+
+| Kernel interface | Restricted | Not restricted |
+|---|---|---|
+| none, or version 1 to 3 | nothing | everything below |
+| 4 and 5 (Linux 6.7 and later) | TCP connections to other ports than the network guard's; opening TCP ports | other addresses on the same port number, UDP, Multipath TCP, programs reached by a Unix socket file |
+| 6 and later (Linux 6.12 and later) | also abstract Unix sockets, and signals to other programs | the same |
+
 **During a session** a thread of the server watches the browser (D-260). The browser is ended at once, and the client shows the reason, when a policy file appears, when one of
 the browser's processes runs without its sandbox, with a forbidden switch or from an unknown file, or when the server itself stood still for more than 3 seconds (it could not
 watch meanwhile). Text that was typed in a page and not sent is lost then. For policies this is a race with the browser and no security boundary: a policy that lifts the proxy can be
