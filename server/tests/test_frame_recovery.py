@@ -22,6 +22,7 @@ Run from server/: ../.venv/bin/python -m unittest tests.test_frame_recovery
 (SPLITWEB_TEST_BROWSER=headed for the headed backend.)"""
 import math
 import os
+import random
 import sys
 import time
 import unittest
@@ -68,11 +69,13 @@ class FrameRecoveryLogic(unittest.TestCase):
         w.log = w.log_lines.append
         w.current_gen = lambda: 1
         w.frames_unstable = {"key": None, "ids": set()}
+        w.frames_unsure = set()
         w.watch_unstable = {"key": None, "ids": set()}      # D-232: frames the automatic refresh gave up on
         w.frame_recovery_stats = {"attempts": 0, "recovered": 0, "exhausted": 0, "skipped": 0, "ms": 0, "samples": 0}
         w.frame_digests = self.digests
         self.w = w
         self.until, self.gone, self.read, self.on_read = {}, set(), [], None
+        self.read_s = lambda: READ_S                        # how long the next frame's reading takes
         self.job()
 
     def tearDown(self):
@@ -82,12 +85,14 @@ class FrameRecoveryLogic(unittest.TestCase):
         """The frames' digests now: changing until self.until[id] (a moment on the clock; none:
         still from the start), None once gone."""
         out = {}
+        self.began = self.clock.t
         for fd in docs:
             self.read.append(fd.frame_id)
-            self.clock.t += READ_S
+            self.clock.t += self.read_s()
             t = self.clock.t
             out[fd.frame_id] = (None if fd.frame_id in self.gone else
                                 ("moving", round(t, 3)) if t < self.until.get(fd.frame_id, 0) else ("still",))
+        self.last = out
         if self.on_read:
             self.on_read()
         return out
@@ -162,6 +167,136 @@ class FrameRecoveryLogic(unittest.TestCase):
         self.read.clear()
         self.assertFalse(self.step(changed={"C"}))
         self.assertEqual(self.read, [])
+
+    def test_last_capture_is_never_lost_to_a_reading(self):
+        """D-251: whatever the moment at which a frame comes to rest, the capture's cost and the
+        readings' length up to the reserve, alone or next to a frame that never rests: once a
+        reading shows it still while the capture fits, the capture is taken; it ends within the
+        budget; and only frames seen to change are taken for frames that keep changing."""
+        from browsing.worker import FRAME_READ_RESERVE_S, FRAME_RECOVERY_BUDGET_S
+        rnd = random.Random(251)
+        taken = lost = 0
+        for n in range(6000):
+            others = rnd.choice(({"C"}, set()))
+            top = rnd.choice((0.001, 0.005, 0.01, 0.02, 0.04, FRAME_READ_RESERVE_S / 2))
+            self.read_s = lambda: rnd.uniform(0, top)
+            self.w.frames_unstable = {"key": None, "ids": set()}
+            self.until = {}
+            self.job()
+            for f in others:
+                self.moving(f)
+            self.moving("A", rnd.uniform(-0.1, 2.6))
+            cost, t0, seen, ends = rnd.uniform(0.05, 1.2), self.clock.t, [], []
+
+            def on_read():
+                seen.append(self.last["A"])
+                ends.append(self.clock.t - t0)
+            self.on_read = on_read
+            got = self.step(changed={"A"} | others, cost=cost)
+            rest = [t for i, t in enumerate(ends) if i >= 2 and seen[i] == seen[i - 1] == seen[i - 2]]
+            fits = bool(rest) and rest[0] + cost <= FRAME_RECOVERY_BUDGET_S
+            self.assertEqual(got, fits, (n, others, top, cost, rest[:1], self.w.log_lines[-1]))
+            self.assertLessEqual(self.clock.t - t0, FRAME_RECOVERY_BUDGET_S + 1e-6)
+            if got:
+                taken += 1
+                self.assertFalse(self.step(changed=others, stable={"A"}, cost=cost))
+                self.assertEqual(self.w.frames_unstable["ids"], others)
+            else:
+                lost += 1
+                known = {"A"} if not rest and len(set(seen)) > 1 else set()
+                if not rest:                                    # it did not stop too soon either
+                    self.assertGreater(max(self.began + 0.1, self.clock.t) - t0 + cost, FRAME_RECOVERY_BUDGET_S - 1e-6)
+                self.assertEqual(self.w.frames_unstable["ids"], known | others, self.w.log_lines[-1])
+        self.assertGreater(min(taken, lost), 1000, "both sides of the boundary were met")
+
+    def test_one_slow_reading(self):
+        """D-251: a first reading of 1 s (a busy page) neither ends the recovery early nor counts
+        for its later readings: the frame at rest is captured; with a second frame that comes to
+        rest later, the capture waits for both."""
+        for other in (set(), {"C"}):
+            self.w.frames_unstable = {"key": None, "ids": set()}
+            self.job()
+            self.until = {}
+            for f in other:
+                self.moving(f, 1.3)
+            n = len(self.read)
+            self.read_s = lambda: 1.0 if len(self.read) == n + 1 else READ_S
+            t0 = self.clock.t
+            self.assertTrue(self.step(changed={"A"} | other, cost=0.6), self.w.log_lines[-1])
+            self.assertIn("held still after", self.w.log_lines[-1])
+            self.assertNotIn("of them", self.w.log_lines[-1])
+            self.assertLessEqual(self.clock.t - t0, 2.5 + 1e-6)
+
+    def test_not_marked_without_a_change_seen(self):
+        """D-251: a frame that was read too few times to tell is not taken for one that keeps
+        changing; one that changed again during a second capture is."""
+        self.assertFalse(self.step(changed={"A"}, cost=2.45))
+        self.assertIn("0 frames still changing, regions left out (time budget), 1 not read long enough to tell",
+                      self.w.log_lines[-1])
+        self.assertEqual(self.w.frames_unstable["ids"], set())
+        self.job()
+        self.assertTrue(self.step(changed={"A"}, cost=1.2))
+        self.assertFalse(self.step(changed={"A"}, cost=1.2))
+        self.assertEqual(self.w.frames_unstable["ids"], {"A"})
+
+    def test_undecided_only_once_in_a_row(self):
+        """D-251: a frame whose readings are so slow that no recovery can tell costs two requests at
+        most; a capture that reads it unchanged in between makes the next one the first again."""
+        self.read_s = lambda: 0.9
+        self.assertFalse(self.step(changed={"A"}, cost=1.8))
+        self.assertEqual(self.w.frames_unstable["ids"], set())
+        self.job()
+        self.assertFalse(self.step(stable={"A"}, cost=1.8))
+        self.job()
+        self.assertFalse(self.step(changed={"A"}, cost=1.8))
+        self.assertEqual(self.w.frames_unstable["ids"], set())
+        self.job()
+        self.assertFalse(self.step(changed={"A"}, cost=1.8))
+        self.assertEqual((self.w.frames_unstable["ids"], self.w.frames_unsure), ({"A"}, set()))
+        n = self.stats()["samples"]
+        self.job()
+        self.assertFalse(self.step(changed={"A"}, cost=1.8))
+        self.assertEqual((self.stats()["samples"], self.stats()["skipped"]), (n, 1))
+
+    def test_slow_readings_raise_the_reserve(self):
+        """D-251: readings of 0.15 s each (a busy frame), up to twice that near the end: the reserve
+        follows the last two, and the capture still fits."""
+        for late in (0.15, 0.2, 0.3):
+            self.w.frames_unstable = {"key": None, "ids": set()}
+            self.job()
+            self.until = {}
+            self.moving("C")
+            t0 = self.clock.t
+            self.read_s = lambda: (0.15 if self.clock.t - t0 < 1.5 else late) / 2
+            self.assertTrue(self.step(changed={"A", "C"}, cost=0.3), self.w.log_lines[-1])
+            self.assertLessEqual(self.clock.t - t0, 2.5 + 1e-6)
+
+    def test_stalled_reading(self):
+        """D-251: a reading that stalls beyond any reserve leaves no time for the capture. None is
+        started late, and the frame that held still is not taken for one that keeps changing: the
+        next request recovers it. The same when all the frames hold still, but too late."""
+        for never in ({"C"}, set()):
+            self.w.frames_unstable = {"key": None, "ids": set()}
+            self.job()
+            self.until = {}
+            for f in never:
+                self.moving(f)
+            n, t0, a0 = self.stats()["samples"], self.clock.t, self.stats()["attempts"]
+            self.read_s = lambda: 2.6 if self.stats()["samples"] == n + (5 if never else 2) else READ_S
+            self.assertFalse(self.step(changed={"A"} | never, cost=0.3))
+            self.assertGreater(self.clock.t - t0, 2.5)
+            self.assertIn("(time budget), 1 held still too late for a capture", self.w.log_lines[-1])
+            self.assertEqual((self.stats()["attempts"], self.w.frames_unstable["ids"]), (a0, never))
+            self.read_s = lambda: READ_S
+            self.job()
+            self.assertTrue(self.step(changed={"A"} | never, cost=0.3))
+
+    def test_no_reserve_while_nothing_holds_still(self):
+        """D-251: before any frame holds still there is no capture to lose: a slow capture keeps the
+        room it had (three readings, 0.2 s, and 2.25 s)."""
+        self.assertTrue(self.step(changed={"A"}, cost=2.25))
+        self.assertFalse(self.step(stable={"A"}))
+        self.assertLessEqual(self.stats()["ms"], 2500)
 
     def test_only_changed_frames_are_read(self):
         self.assertTrue(self.step(changed={"A"}, shown={"B", "D"}))

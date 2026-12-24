@@ -31,6 +31,9 @@ FRAME_RECOVERY_ATTEMPTS = 2
 FRAME_RECOVERY_BUDGET_S = 2.5
 FRAME_SAMPLE_S = 0.1
 FRAME_QUIET_SAMPLES = 2
+# D-251: while a frame holds still, another reading starts only if it can take this long (or twice
+# the longer of the last two readings, if more) and still leave the time of the capture
+FRAME_READ_RESERVE_S = 0.1
 # D-232: the automatic refresh after an interaction (PROTOCOL.md 10.13.2): the frames that were
 # left without regions, or the click's own frames, are watched while the worker is idle
 SETTLE_WINDOW_S = 15.0      # from the INTERACTION_RESULT to the refresh's BEGIN_DOCUMENT
@@ -145,6 +148,7 @@ class Worker(threading.Thread):
         # D-228: frames of the page load shown that kept changing through a recovery (no recovery
         # for them again until any capture reads them unchanged, D-231), and the session's counters
         self.frames_unstable = {"key": None, "ids": set()}
+        self.frames_unsure = set()      # D-251: of these the last recovery could not tell
         self.frame_recovery_stats = {"attempts": 0, "recovered": 0, "exhausted": 0, "skipped": 0, "ms": 0,
                                      "samples": 0}
         # D-232: the settle watch planned by the last interaction (this thread only), the frames of
@@ -279,7 +283,9 @@ class Worker(threading.Thread):
         uns, fst = self.frames_unstable, self.frame_recovery_stats
         if uns["key"] != key:
             uns.update(key=key, ids=set())
+            self.frames_unsure = set()
         stable = st.get("frames_stable") or set()
+        self.frames_unsure -= stable
         # D-231: any capture of the page load that reads a frame unchanged (an interaction's, a
         # relayout's, a refresh's or a late recapture's) makes it recoverable again
         cleared = uns["ids"] & stable
@@ -319,7 +325,7 @@ class Worker(threading.Thread):
             if not want:
                 return False
             rec = cur["frame_recovery"] = {"state": "trying", "t0": now, "load": key, "attempts": 0, "ids": set(),
-                                           "samples": 0, "final": None}
+                                           "samples": 0, "final": None, "moved": set()}
         elif rec["state"] != "trying":
             return False
         want = changed - uns["ids"]
@@ -330,7 +336,7 @@ class Worker(threading.Thread):
             gone = len(rec["ids"] - stable)
             return finish("recovered", "the frames were read unchanged" if not gone else
                           f"{gone} frames gone, the others read unchanged")
-        why = still = None
+        why, still, late, unknown = None, None, set(), set()
         if rec["attempts"] >= FRAME_RECOVERY_ATTEMPTS:
             why = "attempts"
         elif self.stale(job) or cur.get("ended"):
@@ -339,14 +345,25 @@ class Worker(threading.Thread):
             why = rec["final"]                  # the last capture the budget allowed
         else:
             why, still, limit = self.frame_settle(job, fscan, want, rec, cost)
-            if why in ("time budget", "deadline") and still and time.monotonic() + cost <= limit:
-                # some of the frames hold still, the others do not: one last capture for those
-                rec["final"], why = why, None
+            if why in ("time budget", "deadline") and still:
+                if time.monotonic() + cost <= limit:
+                    # some of the frames hold still, the others do not: one last capture for those
+                    rec["final"], why = why, None
+                else:
+                    late = still                # a reading took longer than its reserve (D-251)
         if why:
-            uns["ids"] |= want
+            if not rec["attempts"]:
+                unknown = want - rec["moved"] - late    # changed during one capture, not seen to change since
+            # D-251: late and unknown frames may be recovered by the next request, but only once in a row
+            known = want - ((late | unknown) - self.frames_unsure)
+            late, unknown = late - known, unknown - known
+            self.frames_unsure = late | unknown
+            uns["ids"] |= known
             others = len(rec["ids"] & stable)
-            return finish("exhausted", f"{len(want)} frames still changing, regions left out ({why})"
-                          + (f", {others} others read unchanged" if others else ""))
+            return finish("exhausted", f"{len(known)} frames still changing, regions left out ({why})"
+                          + (f", {others} others read unchanged" if others else "")
+                          + (f", {len(late)} held still too late for a capture" if late else "")
+                          + (f", {len(unknown)} not read long enough to tell" if unknown else ""))
         rec["attempts"] += 1
         fst["attempts"] += 1
         held = "held still" if still == want else f"{len(still)} of them held still"
@@ -362,7 +379,11 @@ class Worker(threading.Thread):
         (a frame that can no longer be read counts as still: the capture finds it gone). Only those
         frames are read; nothing in the page is changed. Stops while a capture (cost) still fits
         before the recovery's end: FRAME_RECOVERY_BUDGET_S from its start, or the request's deadline
-        less the capture reserve, whichever is first. Returns (None or why it stopped: "time
+        less the capture reserve, whichever is first. D-251: once a frame holds still there is a
+        capture to lose, so whether another reading is taken is decided before it, with a reserve
+        for its length: the capture is lost only to a reading longer than the reserve. While none
+        does, there is nothing to lose and no reserve. rec["moved"] gets the frames read with a
+        change between two readings. Returns (None or why it stopped: "time
         budget", "deadline" or "request abandoned"; the frames holding still; that end)."""
         from .convert import CAPTURE_RESERVE_S
         cur, fst = self.cur, self.frame_recovery_stats
@@ -370,7 +391,8 @@ class Worker(threading.Thread):
         budget_end = rec["t0"] + FRAME_RECOVERY_BUDGET_S
         deadline_end = cur["deadline"] - CAPTURE_RESERVE_S
         limit = min(budget_end, deadline_end)
-        prev, quiet = {}, dict.fromkeys(want, 0)
+        over = "deadline" if deadline_end <= budget_end else "time budget"
+        prev, quiet, took = {}, dict.fromkeys(want, 0), 0.0
         while True:
             if self.stale(job) or cur.get("ended"):
                 return "request abandoned", set(), limit
@@ -386,14 +408,18 @@ class Worker(threading.Thread):
                     quiet[f] += 1
                 else:
                     quiet[f] = 0
+                    if f in prev:
+                        rec["moved"].add(f)
                 prev[f] = d
             still = {f for f in want if quiet[f] >= FRAME_QUIET_SAMPLES}
-            if still == want:
-                return None, still, limit
             now = time.monotonic()
+            if still == want:
+                return (None if now + cost <= limit else over), still, limit
+            before, took = took, now - t_s
+            reserve = max(FRAME_READ_RESERVE_S, 2 * max(before, took)) if still else 0.0
             wait = max(0.0, FRAME_SAMPLE_S - (now - t_s))
-            if now + wait + cost > limit:
-                return ("deadline" if deadline_end <= budget_end else "time budget"), still, limit
+            if now + wait + reserve + cost > limit:
+                return over, still, limit
             time.sleep(wait)
 
     def frame_digests(self, docs):

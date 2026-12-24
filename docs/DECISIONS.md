@@ -9961,3 +9961,31 @@ conditional, and stage 0 measured direct connections 2 to 10 ms after the trigge
 **Alternatives.** A look once per second only: let connections through in every run of the unfavourable case. A list of harmless policies: possible later.
 
 **Costs.** An administrator's harmless policy also refuses the browser. A policy that arrives while the server stands still is effective until it runs again.
+
+## D-251 · 2026-12-24 · Frame recovery decides about its last capture before a reading, not after it
+
+**Context.** When some frames hold still and others do not, D-229 takes one last capture near the end of the 2.5 s. The loop read the frames as long as the capture still
+fitted *before* the reading. The reading itself takes time (on local test pages typically 5 ms, up to 33 ms under load), so the last one could use up the room, and the
+capture was dropped. The frames that had held still were then also marked as frames that keep changing, for the whole page load. Adding the length of the previous reading to the condition
+makes this rarer but leaves 0.4 to 2.9 % in the simulation, because the next reading may be longer.
+
+**Decision.**
+- As soon as a frame holds still there is a capture to lose. From then on another reading starts only if a reserve for it fits as well: 0.1 s, or twice the longer of the last
+  two readings if that is more. Otherwise the capture is taken at once.
+- While no frame holds still there is nothing to lose, and nothing is reserved.
+- No capture starts unless its estimated time fits before the end, also when all the frames hold still.
+- If a reading stalls beyond the reserve, the capture is given up as before, but only for this request.
+- Marked as frames that keep changing are only those that were seen to: between two readings, or during a second capture. Not marked are frames that held still too late, or that were
+  read too few times to tell; the log names both. That holds once: if the next recovery cannot tell either, the frame is marked.
+- The budget, the deadline, the number of captures and the comparison of the frame's state before and after each capture (D-214) are unchanged.
+
+**Alternatives.** Reserving the previous reading's length only: see above. Reserving twice the longest reading of the whole recovery: one slow reading at the start would end the recovery
+early (found by the review). A longer budget or a capture past its end: weakens the bound on the answer's delay. Interrupting a reading: the browser's answer would still
+arrive later, on the same connection. Relaxing the test: hides the defect.
+
+**Costs.** With normal readings the last capture is taken up to about 0.2 s earlier, after slow ones earlier still. A frame that would have come to rest just then is left to the automatic refresh (D-232). A
+page that blocks its own thread at the right moment can make each click wait for the budget; that was so before.
+
+**Verification.** A simulated clock over 6,000 combinations of the moment of rest, the cost and the readings' length up to the reserve, with and without a frame that never rests: the capture is
+taken exactly when a reading showed the frame at rest with the time left for it, and none ends past the budget. The previous code fails the same test. On real pages under load the previous
+code failed 7 of 32 runs of the existing test, the corrected code none of 64. The assertions of the existing tests are unchanged.
