@@ -257,7 +257,7 @@ class Watch(threading.Thread):
                 if self.wake_r in ready or self.stopping:
                     return
                 if self.bpid and not self.alive():
-                    return                  # it ended by itself: there is nothing left to watch
+                    return self.kill()      # it ended by itself; what it left behind does not go on unwatched
                 now = time.monotonic()
                 with self.lock:
                     try:

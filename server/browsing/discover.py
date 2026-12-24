@@ -165,8 +165,8 @@ def advice(exe):
         return ""
     others = [f for f in browsers() if not f.problem and not f.restricted and f.where != exe] if kind == "apparmor" else []
     choice = ("No administrator is needed for another browser on this computer: " + ", ".join(f"{f.title} ({f.where})" for f in others)
-              if others else "Without an administrator: install a browser package that this system already allows (for example Google Chrome or, on "
-                             "Debian, Chromium), or run the server on another computer")
+              if others else "Without an administrator: run the server on another computer. An administrator can also install a browser package that this "
+                             "system already allows, such as Google Chrome; that needs no change of the security settings")
     head = ("Splitweb runs the browser only with its sandbox, which needs \"user namespaces\", and this system does not allow them here. "
             "Splitweb changed nothing and never does; it does not run without the sandbox.\n\n")
     if kind == "apparmor" and re.search(r"[^\w./+-]", exe):

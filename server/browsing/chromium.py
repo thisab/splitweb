@@ -139,10 +139,9 @@ class Browser:
         self.popups = []            # pages the tab opened (window.open, target=_blank)
         self.nav_requests = 0       # navigation requests of the tab's main frame so far ...
         self.nav_done = 0           # ... and those of them that ended (finished or failed)
-        limit = threading.Timer(START_S, self.kill)     # Playwright waits without a limit for a browser that does not answer
-        limit.daemon = True
-        limit.start()
+        over = threading.Event()
         try:
+            self.end_after(START_S, over)
             launch_policy.check_driver()
             if system:                  # Playwright's driver inherits this environment
                 extra = sorted(k for k in os.environ if not sysbrowser.allowed_variable(k))
@@ -160,6 +159,8 @@ class Browser:
                     self.xserver = XServer(sw, sh, self.log, **tools).start()
                 except XServerError as e:
                     raise BackendError(f"X server: {e}")
+            if system:                      # known before the start, so that a start that fails finds every process
+                self.folder = os.path.dirname(os.path.realpath(system.exe.path))
             if system or self.backend != "shell":
                 self.home = sysbrowser.make_home()
             self.env = self.environment()
@@ -199,6 +200,7 @@ class Browser:
             self.pids = self.processes()
             self.bpid = next((p for t, p in self.pids if t == "browser"), None)
             self.profile = sysbrowser.temporary_profile(self.bpid)
+            self.folder = os.path.dirname(os.readlink(f"/proc/{self.bpid}/exe"))     # own_pids() needs it: before all checks
             self.verify_executable()
             self.has_module = protected.has_module(os.readlink(f"/proc/{self.bpid}/exe"))
             self.register_camera()
@@ -213,7 +215,6 @@ class Browser:
                 self.code = self.verify_code()
                 sysbrowser.check_unchanged(system)
             # the pinned builds' crash handler belongs to the user, like the build itself
-            self.folder = os.path.dirname(os.readlink(f"/proc/{self.bpid}/exe"))
             helper = None if system else os.path.join(self.folder, "chrome_crashpad_handler")
             self.watcher.attach(self.bpid, self.own_pids,       # looks again: policies that came meanwhile
                                 lambda p: p == helper or sysbrowser.trusted(p))
@@ -225,7 +226,7 @@ class Browser:
             self.close()
             raise
         finally:
-            limit.cancel()
+            over.set()
         self.startup_ms = int((time.monotonic() - t0) * 1000)
 
     def environment(self):
@@ -277,9 +278,29 @@ class Browser:
                     pass
         return list(found)
 
+    def end_after(self, seconds, over):
+        """Ends the browser if over is not set by then: Playwright waits without a limit for one that does not answer.
+        Again every second, for a process that could not be found at first."""
+        def run():
+            wait = seconds
+            while not over.wait(wait):
+                self.kill()
+                wait = 1
+        threading.Thread(target=run, daemon=True, name="browser-limit").start()
+
+    def running(self):
+        try:
+            return [p for p in self.own_pids() if (watch.status(p) or "Z")[0] not in "ZX"]
+        except OSError:
+            return [None]
+
     def kill(self):
         """Ends every process of this browser at once, from any thread. What waits for an answer from it fails then."""
-        for p in self.own_pids():
+        try:
+            pids = self.own_pids()
+        except OSError:                     # no descriptors left to look with
+            pids = [self.bpid] if self.bpid else []
+        for p in pids:
             try:
                 os.kill(p, signal.SIGKILL)
             except OSError:
@@ -453,21 +474,25 @@ class Browser:
         self.page.set_viewport_size({"width": width, "height": height})
 
     def close(self):
-        """Closes the browser and its proxy; returns the pids still alive afterwards."""
-        limit = threading.Timer(CLOSE_S, self.kill)
-        limit.daemon = True
-        limit.start()
+        """Closes the browser and its proxy; returns the pids that were still alive then, and had to be ended."""
+        over = threading.Event()
+        try:
+            self.end_after(CLOSE_S, over)
+        except RuntimeError:                # no thread to be had: at once, so that nothing below waits
+            self.kill()
         try:
             return self.shut()
         finally:
-            limit.cancel()
+            over.set()
 
     def shut(self):
         if self.watcher:
             self.watcher.stop()
         pids = [p for _, p in getattr(self, "pids", [])]
-        if self.home:
+        try:
             pids = list(dict.fromkeys(pids + self.all_pids()))
+        except OSError:                     # no descriptors left to look with; closing frees some
+            pass
         for step in (lambda: self.context and self.context.close(),
                      lambda: self.browser and self.browser.close(),
                      lambda: self.pw and self.pw.stop(),
@@ -492,7 +517,12 @@ class Browser:
             if not alive or time.monotonic() >= deadline:
                 break
             time.sleep(0.1)
-        if self.profile and not alive:      # Playwright removes it, but can lose a race with the browser's end
+        gone = not alive
+        while not gone and time.monotonic() < deadline + 1:         # nobody watches them any more; a number in the list may
+            self.kill()                                             # belong to somebody else by now, so they are looked up again
+            time.sleep(0.02)
+            gone = not self.running()
+        if self.profile and gone:      # Playwright removes it, but can lose a race with the browser's end
             sysbrowser.remove_profile(self.profile)
         if self.home:
             shutil.rmtree(self.home, ignore_errors=True)

@@ -273,7 +273,19 @@ class FrameRecoveryLogic(unittest.TestCase):
             self.w.cur["ended"] = "abandoned"
             self.assertFalse(self.step(changed={"A"}))
             self.assertIn("request abandoned", self.w.log_lines[-1])
-        self.assertEqual(self.w.frames_unstable["ids"], set())
+        self.assertEqual((self.w.frames_unstable["ids"], self.w.frames_unsure), (set(), set()))
+
+    def test_abandoned_after_it_was_seen_to_change(self):
+        """Also what the abandoned request did see marks no frame, now or with the next one (found by the review)."""
+        self.assertTrue(self.step(changed={"A"}))
+        self.w.cur["ended"] = "abandoned"
+        self.assertFalse(self.step(changed={"A"}))
+        self.job()
+        self.moving("A")
+        self.on_read = lambda: self.stats()["samples"] >= 3 and self.w.cur.update(ended="abandoned")
+        self.assertFalse(self.step(changed={"A"}))
+        self.assertIn("(request abandoned)", self.w.log_lines[-1])
+        self.assertEqual((self.w.frames_unstable["ids"], self.w.frames_unsure), (set(), set()))
 
     def test_two_frames_that_come_to_rest(self):
         """D-251: whatever the two moments, a capture that both frames can be in is not taken before the second one rests."""

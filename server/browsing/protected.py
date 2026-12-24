@@ -165,15 +165,19 @@ class Camera:
         return out
 
     def elsewhere(self, node):
-        """Whether a node that this document's world does not know is gone or belongs to a frame, whose box is painted over."""
+        """Whether a node that this document's world does not know is gone or belongs to a frame, whose box is painted over.
+        Nothing of the page's own scripts is asked, which could answer what they like."""
         try:
-            o = self.cdp.send("DOM.resolveNode", {"backendNodeId": node, "objectGroup": GROUP})["object"]["objectId"]
+            self.cdp.send("DOM.resolveNode", {"backendNodeId": node, "objectGroup": GROUP})
         except Exception as e:
             return "No node with given id found" in str(e)
-        r = self.cdp.send("Runtime.callFunctionOn", {
-            "functionDeclaration": "function() { const v = this.ownerDocument.defaultView; return !this.isConnected || !v || v !== v.parent }",
-            "objectId": o, "returnByValue": True})
-        return r["result"].get("value") is True
+        todo = list(self.cdp.send("Page.getFrameTree")["frameTree"].get("childFrames", ()))
+        while todo:
+            f = todo.pop()
+            if World(self.cdp, f["frame"]["id"]).resolve(node, GROUP):
+                return True
+            todo += f.get("childFrames", ())
+        return False
 
     def boxes(self):
         """The boxes to paint over now, or None for everything. Elements inside a frame are covered by its box."""

@@ -9977,7 +9977,7 @@ makes this rarer but leaves 0.4 to 2.9 % in the simulation, because the next rea
 - If a reading stalls beyond the reserve, the capture is given up as before, but only for this request.
 - Marked as frames that keep changing are only those that were seen to: between two readings, or during a second capture. Not marked are frames that held still too late, or that were
   read too few times to tell; the log names both. That holds once: if the next recovery that cannot tell meets the frame again, it is marked, whatever other frames did in between. A request that was abandoned
-  decides nothing.
+  decides nothing, whatever it had seen until then.
 - The budget, the deadline, the number of captures and the comparison of the frame's state before and after each capture (D-214) are unchanged.
 
 **Alternatives.** Reserving the previous reading's length only: see above. Reserving twice the longest reading of the whole recovery: one slow reading at the start would end the recovery
@@ -10159,6 +10159,7 @@ other threads were running, and went on without it. Two of Chromium's own switch
 - A process must have a system-call filter of its own, more than the browser process has: in a container or a service all have an inherited one.
 - A helper program found right stays right when a package update replaces its file while it runs.
 - A browser that does not answer is ended after 90 s at its start and after 10 s at its end; Playwright alone would wait without a limit.
+- If the browser's own process ends by itself, what it left behind is ended too, by the numbers and start times seen before. So is anything that is left 5 s after an ordinary end.
 - The process that hosts the protected-content module is checked like the others and logged once. It never ends a session (D-249).
 
 **Alternatives.** Watching once for the whole server: one session's end would depend on another's thread. A new protocol error code: old clients would show it the same way, and the protocol would change
@@ -10192,9 +10193,10 @@ each screenshot, and it misses a video that the page never puts into its documen
 
 **Decision.**
 - Chrome's Widevine module decrypts in a process of its own on Linux. Protected pictures can exist only while that process exists, or on a page that it was used on. The server looks for it before and
-  after each run of screenshots; the rest is needed only if it is found, until the next page load. The watch of D-260 reports a process that came and went between two captures. A browser that has no such module is never asked.
+  after each run of screenshots; the rest is needed only if it is found, until the next page load. The watch of D-260 reports a process that came and went between two captures, unless it lived
+  less than the second between two looks. A browser that has no such module is never asked.
 - Then every video, canvas and embedded frame of the page is painted over, in the decoded screenshot and before anything is cut out of it. Positions are read before and after each
-  screenshot; if they changed, it is taken again once and then painted over completely. So is everything when a filter or a reflection on the way up can put pixels elsewhere.
+  screenshot, without asking anything that the page's scripts can answer; if they changed, it is taken again once and then painted over completely. So is everything when a filter or a reflection on the way up can put pixels elsewhere.
 - A bitmap that is painted over by half or more is not sent; the client shows a placeholder.
 - If the process appears while screenshots are taken, or an element is added, they are thrown away and taken again once.
 - One class takes all screenshots of the server. A test searches the source for any other way.

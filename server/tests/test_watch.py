@@ -234,11 +234,12 @@ class Policies(Processes):
     def test_another_process_with_that_number(self):
         """The browser has ended and its number belongs to a stranger: nobody is killed, and there is nothing left to watch."""
         p, stranger = self.browser(), self.browser()
-        w = self.watch(p)
+        w = self.watch(p, start=False)      # its first look comes when all of this is true, not in the middle of it
         p.kill()
         p.wait()
         w.pids, w.bpid = (lambda: [stranger.pid]), stranger.pid
         self.put("managed", "x.json")
+        w.start()
         self.assertTrue(wait_for(lambda: not w.is_alive()))
         w.kill()
         self.assertIsNone(w.reason)
@@ -252,8 +253,10 @@ class Policies(Processes):
         p.kill()
         p.wait()
         self.assertEqual(len(kids), 1)
-        w.kill()
+        w.join(watch.END_S + 3)                 # the watch itself does it, and says nothing: no reason, no session to end
+        self.assertFalse(w.is_alive())
         self.assertTrue(wait_for(lambda: (watch.status(kids[0]) or "Z")[0] in "ZX"))
+        self.assertEqual((w.reason, self.ended.is_set()), (None, False))
 
     def test_no_descriptors_left(self):
         """The browser is ended all the same; and it is not taken for a managed computer."""
@@ -470,6 +473,38 @@ class Real(Directories):
         self.assertLess(time.monotonic() - t, 14)
         self.assertEqual(len(seen), 1)
         self.assertTrue(wait_for(lambda: (watch.status(seen[0]) or "Z")[0] in "ZX"))
+
+    def test_what_does_not_end_by_itself(self):
+        """A process that ignores the ordinary end is ended, and named to the caller; the checks at the start see every process."""
+        from browsing import chromium
+        from browsing.netguard import Policy
+        real, seen = chromium.Browser.verify_executable, []
+
+        def look(self):
+            seen.append(self.folder)
+            return real(self)
+        with patch.object(chromium.Browser, "verify_executable", look):
+            b = chromium.Browser(Policy(), 640, 480)
+        self.assertEqual(seen, [os.path.dirname(os.readlink(f"/proc/{b.bpid}/exe"))])
+        c = subprocess.Popen(["/bin/bash", "-c", "trap '' TERM; sleep 60 & wait"])
+        self.addCleanup(c.wait)
+        self.addCleanup(c.kill)
+        found = chromium.session_pids
+        with patch.object(chromium, "session_pids", lambda sid: found(sid) + [c.pid]):      # as if it were in the browser's session
+            self.assertEqual(b.close(), [c.pid])
+        self.assertEqual(c.wait(3), -signal.SIGKILL)
+
+    def test_no_thread_for_the_limit(self):
+        """Closing works without one, and a start without one is given up with nothing left behind."""
+        from browsing import chromium
+        from browsing.netguard import Policy
+        none = patch.object(chromium.Browser, "end_after", side_effect=RuntimeError("can't start new thread"))
+        b = chromium.Browser(Policy(), 640, 480)
+        pids = b.own_pids()
+        with none:
+            b.close()
+            self.assertRaises(RuntimeError, chromium.Browser, Policy(), 640, 480)
+        self.assertTrue(wait_for(lambda: all((watch.status(p) or "Z")[0] in "ZX" for p in pids)))
 
     def test_a_stranger_that_names_the_private_home(self):
         """Another program with the directory on its command line is neither judged nor ended with the browser."""

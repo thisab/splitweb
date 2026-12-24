@@ -48,7 +48,7 @@ class BrowserRefused(Exception):
 
 
 class Told(BrowserRefused):
-    """One whose text a client may read: it names no path or detail of this server (D-260)."""
+    """One whose text a client may read: no detail of this server but the system's own directory of a policy (D-260)."""
 
 
 class Changing(BrowserRefused):

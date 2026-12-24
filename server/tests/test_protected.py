@@ -136,7 +136,7 @@ class Pictures(FramesTest):
             self.camera.begin()
             self.assertGreater(len(self.camera.nodes), 5)           # some of them in frames of the same process
             self.assertTrue(self.camera.boxes())
-            for method in ("DOM.resolveNode", "Runtime.callFunctionOn"):
+            for method in ("DOM.resolveNode", "Runtime.callFunctionOn", "Page.createIsolatedWorld"):
                 broken.add(method)
                 self.assertIsNone(self.camera.boxes(), method)
                 broken.clear()
