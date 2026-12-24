@@ -20,6 +20,7 @@ decisions in the order of docs/c2/C2G-SERVER-MIGRATION.md §3.3: frees allowed b
 document, BEGIN_DOCUMENT, frees and registrations, fonts, records (IMAGE_PLACEHOLDER in place of
 each pixel image not sent), SCROLL_TO, END_DOCUMENT, then the frees its end allows.
 """
+import errno
 import re
 import select
 import signal
@@ -1172,7 +1173,14 @@ def serve(a, session_class, banner):
                          "(isolated development networks only; nothing is encrypted)")
     if a.host in ("0.0.0.0", "::", ""):
         print("warning: listening on all interfaces", file=sys.stderr)
-    srv = Server((a.host, a.port), Handler)
+    try:
+        srv = Server((a.host, a.port), Handler)
+    except (OSError, OverflowError) as e:
+        why = {errno.EADDRINUSE: "another program uses this port, perhaps a Splitweb server that is still running: end it, or choose another "
+                                 "port with --port (the client needs the same number)",
+               errno.EADDRNOTAVAIL: "this computer has no such address: see its network settings, and pass the address with --host",
+               errno.EACCES: "ports below 1024 need rights that this server never asks for: choose a higher one with --port"}
+        raise SystemExit(f"cannot listen on {a.host}:{a.port}: {why.get(getattr(e, 'errno', None), e)}. Nothing was changed") from None
     srv.args, srv.lock, srv.count, srv.live = a, threading.Lock(), 0, 0
     srv.session_class = session_class
     print(f"{banner}, development plaintext channel (not encrypted), listening on {a.host}:{a.port}",

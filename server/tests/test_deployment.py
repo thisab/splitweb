@@ -10,12 +10,14 @@ import http.server
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from browsing import browserconf, sysbrowser
@@ -188,6 +190,15 @@ class Rules(unittest.TestCase):
                     patch("browsing.chromium.preflight", side_effect=AssertionError("started")), \
                     self.assertRaisesRegex(SystemExit, "does not run as root.*ordinary user"):
                 browse.main()
+
+    def test_a_port_that_cannot_be_used(self):
+        """A clear message instead of a traceback."""
+        from swcore.session import serve
+        with socket.create_server(("127.0.0.1", 0)) as used:
+            for host, port, text in (("127.0.0.1", used.getsockname()[1], "another program uses this port"), ("192.0.2.1", 8096, "no such address"),
+                                     ("127.0.0.1", 70000, "cannot listen"), ("no such name", 8096, "cannot listen")):
+                with self.subTest(text), self.assertRaisesRegex(SystemExit, text):
+                    serve(SimpleNamespace(plaintext=True, host=host, port=port), None, "x")
 
     def test_state_beside_the_configuration(self):
         with tempfile.TemporaryDirectory() as d:

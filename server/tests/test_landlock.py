@@ -101,7 +101,7 @@ class Starter(unittest.TestCase):
     def test_rules_that_fail(self):
         """Another value of the port than a port: the rules are refused by the kernel, the browser starts all the same."""
         guard = self.listen()
-        spec = {"exe": self.exe, "port": 70000, "report": os.path.join(self.d, "r"), "at_most": None, "keep": ["HOME"]}
+        spec = {"exe": self.exe, "port": 70000, "report": os.path.join(self.d, "r"), "at_most": None, "keep": ["HOME", "PATH"]}
         got, _ = self.start(SPLITWEB_START=json.dumps(spec))
         self.assertEqual(got["other"], 0)
         self.assertIn("Landlock: not used (", landlock.describe(spec["report"]))
