@@ -1,4 +1,6 @@
 .venv/
+.venv-*/
+.browsers-*/
 __pycache__/
 *.pyc
 spikes/out/

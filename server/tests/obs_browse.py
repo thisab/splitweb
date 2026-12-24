@@ -488,4 +488,7 @@ if os.environ.get("D85_DIAG") == "1":
     threading.Thread(target=_diag_loop, daemon=True, name="d85-diag").start()
 
 if __name__ == "__main__":
+    sys.path.append(str(Path(__file__).resolve().parent))
+    import ownhome
+    ownhome.enter()
     browse.main()

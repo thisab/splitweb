@@ -420,6 +420,8 @@ def run(names):
 
 def main():
     global OUT, PORT, NET_IA, BROWSER
+    import ownhome
+    ownhome.enter()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("sites", nargs="*", default=list(SCEN), help="g1, google, ddg (default: all, in this order)")
     ap.add_argument("--out", type=Path, default=OUT)

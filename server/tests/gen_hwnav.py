@@ -54,6 +54,8 @@ def pick(regs, test, ymin, ymax):
 
 
 def main():
+    import ownhome
+    ownhome.enter()
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--pages", default="127.0.0.1:8097")

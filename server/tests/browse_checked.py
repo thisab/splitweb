@@ -11,10 +11,10 @@ sys.path[0] = SERVER            # as for browse.py, not this directory
 import browse  # noqa: E402
 
 
-def load_checks():
-    """browsersource.py by path: importing the package "tests" would set up the tests' own process."""
+def load(name):
+    """A module of the tests by path: importing the package "tests" would set up the tests' own process."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("browsersource", os.path.join(SERVER, "tests", "browsersource.py"))
+    spec = importlib.util.spec_from_file_location(name, os.path.join(SERVER, "tests", name + ".py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -25,6 +25,7 @@ ap.add_argument("--test-record", required=True)
 ap.add_argument("--browser", choices=("shell", "headed"), required=True)
 ap.add_argument("--browser-config")
 a, rest = ap.parse_known_args()
-load_checks().install("system" if a.browser_config else "pinned", a.browser, a.test_record, always=True)
+load("ownhome").check()          # the tests gave this process a home of its own
+load("browsersource").install("system" if a.browser_config else "pinned", a.browser, a.test_record, always=True)
 sys.argv = [browse.__file__, "--browser", a.browser] + (["--browser-config", a.browser_config] if a.browser_config else []) + rest
 browse.main()

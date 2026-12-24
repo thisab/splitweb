@@ -33,7 +33,9 @@ if (SOURCE == "system") != (CONFIG is not None):
 SERVER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if SERVER not in sys.path:
     sys.path.insert(0, SERVER)
-from tests import browsersource  # noqa: E402
+from tests import browsersource, ownhome  # noqa: E402
+
+HOME = ownhome.enter()          # before anything that could store something (D-256)
 
 RECORD = browsersource.start(SOURCE, BROWSER, CONFIG, ENV.get("SPLITWEB_TEST_RECORD"))
 BROWSE = os.path.join(SERVER, "tests", "browse_checked.py")     # server/browse.py with the same checks

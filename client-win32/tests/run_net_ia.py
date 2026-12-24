@@ -105,6 +105,8 @@ def free_port():
 
 
 def main():
+    import ownhome
+    ownhome.enter()
     exe = sys.argv[1]
     outdir = sys.argv[2] if len(sys.argv) > 2 else None
     if outdir:

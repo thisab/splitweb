@@ -1301,6 +1301,8 @@ def build_parser():
 
 def main():
     a = build_parser().parse_args()
+    import ownhome
+    ownhome.enter()
 
     def on_term(*_):
         raise KeyboardInterrupt("SIGTERM")    # the run's finally stops what it started

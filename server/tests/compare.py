@@ -234,6 +234,8 @@ def side_by_side(a, b):
 
 
 def main():
+    import ownhome
+    ownhome.enter()
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("out")
     ap.add_argument("urls", nargs="+")

@@ -10062,3 +10062,21 @@ over the local network. The video element itself is only one way: the server cut
 **Alternatives.** A check in each capture path: one forgotten path is enough to fail. Relying on the browser to deliver black pictures: not documented for software decoding.
 
 **Costs.** Controls or text drawn over such a video are covered as well. Copies that a page draws into a canvas have to be examined in stage 2.
+
+## D-256 · 2026-12-24 · Tests and scripts have a home directory of their own, checked by code
+
+**Context.** One trial script wrote a file into the tester's real home directory (`docs/d/PORTABLE-TRIALS.md`, 9.5). The rule against it existed as text only. The next work adds code that
+stores choices, records and a menu entry in a home directory.
+
+**Decision.**
+- Importing the package `tests`, and starting any script that launches a server or a browser, first gives the process new, empty, temporary `HOME` and XDG directories
+  (`server/tests/ownhome.py`). Everything the tests start inherits them.
+- The run is refused if one of them is the account's real home, also through a link, contains it, or is one of its state, data, configuration or cache directories. The real home comes from the
+  user database, not from `HOME`. A server started by the tests makes the same check.
+- At the end the places where Splitweb would store something in the real home are compared with the state before; a difference fails the run.
+- Playwright's builds are the one thing taken from the real home, through a link and for reading only.
+
+**Alternatives.** A read-only mount of the home directory: stronger, used in addition for the project's own runs, but not possible on every system. Passing a directory to each test: one forgotten
+place is enough.
+
+**Costs.** A personal font configuration in the home directory no longer applies to test runs.
