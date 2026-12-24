@@ -10198,3 +10198,26 @@ each screenshot, and it misses a video that the page never puts into its documen
 this sense.
 
 **Costs.** About 12 ms per capture in browsers with the module. While a page uses the module, its other canvases and frames are placeholders too. That state occurs only if switching off failed.
+
+## D-263 · 2026-12-24 · Finding browsers, explaining restrictions, and the server's own integrity
+
+**Context.** The plan (`docs/d/PORTABLE-PLAN.md` 5.3, 5.4 and 2.5) asks for a list of the browsers that a user could choose, for clear text when the system prevents the sandbox, for a warning when a
+release is old (D-248, D-253), and for the runtime's files in the qualification key.
+
+**Decision.**
+- `check_browser.py --list` looks at fixed places: the distribution's Chromium (new headless, then headless shell), then Google Chrome. Those that need no administrator come first, those that cannot
+  be used last, with the reason; Snap, Flatpak and other Chrome channels are named so that a user knows why they do not count. It shows the settings that would choose each one. Nothing is chosen or started.
+- Whether AppArmor allows a program its sandbox is estimated from the profile files that everybody can read; which profiles are loaded is known to root only. The estimate orders the list and chooses the
+  text after a failure. It never permits or refuses anything: only the qualification does.
+- After a failure caused by a known restriction, the text names the restriction, its purpose, ways without an administrator, the exact file for one program, what it permits, how to check it and how to
+  remove it. For a setting of the whole kernel no command is given, because no narrow exception exists. A path with unusual characters gets no command either.
+- Splitweb never runs a command that needs an administrator. A test searches the server's source for such programs.
+- A published release knows its date. From 6 months on, the server warns at its start, and an idle server when the time comes. It never refuses because of its age. The source tree has no date.
+- If Python belongs to this copy of the server, every file of it is part of the qualification key, and the qualification writes no caches when the server writes none. For another Python the program file
+  and the installed packages count, as before.
+- Widevine is reported, not refused, with the `chrome` profile only (D-242, D-249). In a distribution's Chromium it still fails the qualification.
+
+**Alternatives.** Starting each browser to see if it works: slow, and it would run programs that nobody chose. Testing user namespaces with a small program: AppArmor decides by program, so the result
+would say nothing about the browser. Offering to run the command through a password dialog: privileged changes must stay a person's own act.
+
+**Costs.** The estimate can be wrong when a profile was edited and not loaded. The runtime's files add their identities (not their contents) to each start of a portable copy.

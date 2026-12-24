@@ -490,7 +490,7 @@ def main():
     ap.set_defaults(max_sessions=None)
     a = ap.parse_args()
     a.policy = Policy(a.allow_test_origin)
-    from browsing import browserconf, sysbrowser
+    from browsing import browserconf, discover, sysbrowser, updates
     from browsing.chromium import preflight
     from browsing.fonts import Fonts
     missing = Fonts().missing()
@@ -511,8 +511,14 @@ def main():
         sys.exit(f"splitweb browse: the browser configuration {e}")
     except sysbrowser.BrowserRefused as e:
         sys.exit(f"splitweb browse: the system browser is refused: {e}")
+    old = updates.release_note()
+    if old:
+        print(f"splitweb browse: WARNING: {old}", flush=True)
     ok, msg = preflight(backend=a.browser, system=a.system)
     if not ok:
+        if a.system is not None and a.system.inst is not None:
+            advice = discover.advice(a.system.inst.exe.path)
+            print("\n" + advice if advice else "", file=sys.stderr, flush=True)
         sys.exit(f"splitweb browse: {msg}")
     print(f"splitweb browse: {msg}", flush=True)
     print(f"splitweb browse: browser backend {a.browser}, frames {a.frames}", flush=True)
@@ -542,8 +548,14 @@ def main():
 
 def watch_updates(system, every=3600.0):
     """An idle server learns of browser updates too: the time allowed runs from when they are seen."""
+    from browsing import updates
+    said = updates.release_note()
     while True:
         time.sleep(every)
+        note = updates.release_note()
+        if note != said:                # a server that runs for months says it too
+            said = note
+            print(f"splitweb browse: WARNING: {note}", flush=True)
         try:
             system.look()
         except Exception as e:

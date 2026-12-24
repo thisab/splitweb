@@ -729,6 +729,15 @@ max_lag_days = 7        # may be lowered
   the age of the update lists, applies neither 7-day limit, and says so at startup: the operator must watch the updates. On Debian it is refused for a packaged browser.
 - Name the browser's ELF executable, not a wrapper such as Debian's `/usr/bin/chromium`.
 
+**Which browsers are here?** This names the installed ones, says why some cannot be used, and shows the settings for the others. It starts, chooses and changes nothing:
+
+```
+.venv/bin/python server/check_browser.py --list
+```
+
+**If the browser's sandbox cannot start** because the system does not allow it, the server and `check_browser.py` say which restriction it is and what can be done without an
+administrator, and describe the smallest change that an administrator could make, with its meaning and how to undo it. Splitweb never makes such a change (D-263, 5.2).
+
 **What is refused**, with the cause in the message and no fallback to another browser:
 
 | Check | Refused |
@@ -764,7 +773,7 @@ names the check.
 
 | Checks | When |
 |---|---|
-| Boundary: sandbox, cgroup, environment, mapped code, network guard (TCP and WebRTC), no debugging port, no WebGL, no Widevine, nothing left after closing | every start (about 3 seconds) |
+| Boundary: sandbox, cgroup, environment, mapped code, network guard (TCP and WebRTC), no debugging port, no WebGL, no Widevine (with Google Chrome it is only reported), nothing left after closing | every start (about 3 seconds) |
 | Functions: page conversion, link, button, text entry, frame of another site | a new or changed browser, library, font, driver, server version, configuration or kernel, or any package installed on the system (about 10 seconds) |
 | Observations: version, codecs, identity, start time, memory | logged by `check_browser.py`; never a refusal |
 

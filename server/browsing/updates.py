@@ -15,6 +15,7 @@ refused until the clock is right. A record that cannot be read or written refuse
 The age of the security lists follows the same rules. It is the time since the archive signed the newest
 ones seen, so only a refresh that brought newer ones lowers it: not a failed refresh, one from a mirror
 that stands still, or lists that disappear and come back."""
+import calendar
 import fcntl
 import json
 import os
@@ -27,6 +28,8 @@ SCHEMA = 3
 MAX_BYTES = 1 << 20
 MAX_VERSIONS = 500
 KEEP_OLD = 50               # versions no newer than the installed one, the latest seen
+RELEASE = None              # (name, "YYYY-MM-DD") of a published release; set when it is built, None in the source tree
+OLD_RELEASE_MONTHS = 6
 DAY = 86400.0
 MARGIN_S = 3600.0          # a wall clock this much behind is an ordinary correction
 
@@ -264,3 +267,14 @@ def observe(directory, key, installed, available, newer, lists_date=None, releas
         write_private(path, json.dumps(d, indent=1, sort_keys=True).encode("utf-8"))
     out = [(v, age) for v, age in seen.items() if v != installed and newer(v, installed)]
     return Status(tuple(sorted(out, key=lambda i: (-i[1], i[0]))), back, lists_age, ahead)
+
+
+def release_note(now=None):
+    """A warning if this copy of the server is old (D-248, D-253), else None. It never refuses anything because of it."""
+    if RELEASE is None:
+        return None
+    months = int(((time.time() if now is None else now) - calendar.timegm(time.strptime(RELEASE[1], "%Y-%m-%d"))) / DAY / 30.44)
+    if months < OLD_RELEASE_MONTHS:
+        return None
+    return (f"this Splitweb release ({RELEASE[0]}) is {months} months old. It may not know about recent browser problems. Look for a "
+            f"newer release, and keep the browser updated")

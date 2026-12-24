@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from browsing import watch
 from swcore.session import Closed
+from tests import BROWSER  # noqa: F401 (the package chooses the browser, also when this file runs by itself)
 
 SLEEP = "import time; time.sleep(60)"
 
