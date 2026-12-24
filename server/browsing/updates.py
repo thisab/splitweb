@@ -157,13 +157,66 @@ def boot_clock():
 
 def accept_clock(directory):
     """An operator's statement that the clock is right now. The ages stay as they are."""
-    path = os.path.join(directory, "updates.json")
     with locked(directory):
-        d = _load(read_private(path))
-        if d is not None:
-            boot, uptime = boot_clock()
-            d.update(wall=time.time(), boot=boot, uptime=uptime)
-            write_private(path, json.dumps(d, indent=1, sort_keys=True).encode("utf-8"))
+        for name, load in (("updates.json", _load), ("dates.json", _load_dates)):
+            path = os.path.join(directory, name)
+            d = load(read_private(path))
+            if d is not None:
+                boot, uptime = boot_clock()
+                d.update(wall=time.time(), boot=boot, uptime=uptime)
+                write_private(path, json.dumps(d, indent=1, sort_keys=True).encode("utf-8"))
+
+
+def _clocks():
+    try:
+        return time.time(), *boot_clock()
+    except (OSError, ValueError) as e:
+        raise StateError("the time since the system started cannot be read") from e
+
+
+def _passed(d, wall, boot, uptime):
+    """(seconds since the record was written, whether the wall clock went back meanwhile)."""
+    by_wall = wall - d["wall"]
+    if d["boot"] == boot:
+        return max(by_wall, uptime - d["uptime"], 0.0), by_wall < -MARGIN_S
+    if by_wall < -MARGIN_S:
+        raise StateError(f"the system clock is {-by_wall / DAY:.1f} days behind the last time recorded. Correct it; if "
+                         f"it is right, the recorded time was wrong: run check_browser.py with --accept-clock")
+    return max(by_wall, 0.0), False
+
+
+def _load_dates(data):
+    if data is None:
+        return None
+    try:
+        d = json.loads(data.decode("utf-8"))
+        ok = (isinstance(d, dict) and set(d) == {"schema", "wall", "boot", "uptime", "ages"} and d["schema"] == 1
+              and _number(d["wall"]) and _number(d["uptime"]) and isinstance(d["boot"], str)
+              and isinstance(d["ages"], dict) and all(k and _number(v) for k, v in d["ages"].items()))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        ok = False
+    if not ok:
+        raise StateError("the record of dates is damaged; an operator must examine it")
+    return d
+
+
+def age_since(directory, name, date):
+    """Seconds since `date` (seconds since 1970), a date that this release of the server carries. Like the ages of updates it
+    never goes back with the clock: once the date has come, its age is kept under `name` and grows on."""
+    path = os.path.join(directory, "dates.json")
+    with locked(directory):
+        wall, boot, uptime = _clocks()
+        d = _load_dates(read_private(path)) or {"schema": 1, "wall": wall, "boot": boot, "uptime": uptime, "ages": {}}
+        passed, _ = _passed(d, wall, boot, uptime)
+        for k in d["ages"]:
+            d["ages"][k] += passed
+        if name in d["ages"] or wall >= date:
+            d["ages"][name] = max(d["ages"].get(name, 0.0), wall - date)
+        while len(d["ages"]) > MAX_VERSIONS:        # floors of long ago, the oldest first
+            del d["ages"][max((k for k in d["ages"] if k != name), key=d["ages"].get)]
+        d.update(wall=wall, boot=boot, uptime=uptime)
+        write_private(path, json.dumps(d, indent=1, sort_keys=True).encode("utf-8"))
+        return d["ages"].get(name, 0.0)
 
 
 def _lists_age(d, key, passed, wall, date):
@@ -191,21 +244,10 @@ def observe(directory, key, installed, available, newer, lists_date=None, releas
     release: the distribution's release; the lists of one say nothing about another."""
     path = os.path.join(directory, "updates.json")
     with locked(directory):
-        wall = time.time()
-        try:
-            boot, uptime = boot_clock()
-        except (OSError, ValueError) as e:
-            raise StateError("the time since the system started cannot be read") from e
+        wall, boot, uptime = _clocks()
         d = _load(read_private(path)) or {"schema": SCHEMA, "wall": wall, "boot": boot, "uptime": uptime, "browsers": {},
                                               "lists": {}}
-        by_wall = wall - d["wall"]
-        if d["boot"] == boot:
-            passed = max(by_wall, uptime - d["uptime"], 0.0)
-        elif by_wall < -MARGIN_S:
-            raise StateError(f"the system clock is {-by_wall / DAY:.1f} days behind the last time recorded. Correct it; if "
-                             f"it is right, the recorded time was wrong: run check_browser.py with --accept-clock")
-        else:
-            passed = max(by_wall, 0.0)
+        passed, back = _passed(d, wall, boot, uptime)
         for b in d["browsers"].values():
             for v in b:
                 b[v] += passed
@@ -221,4 +263,4 @@ def observe(directory, key, installed, available, newer, lists_date=None, releas
         d.update(wall=wall, boot=boot, uptime=uptime)
         write_private(path, json.dumps(d, indent=1, sort_keys=True).encode("utf-8"))
     out = [(v, age) for v, age in seen.items() if v != installed and newer(v, installed)]
-    return Status(tuple(sorted(out, key=lambda i: (-i[1], i[0]))), by_wall < -MARGIN_S, lists_age, ahead)
+    return Status(tuple(sorted(out, key=lambda i: (-i[1], i[0]))), back, lists_age, ahead)

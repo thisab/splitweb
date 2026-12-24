@@ -5,6 +5,7 @@ nothing here falls back to another browser: every doubt is a BrowserRefused.
 
 Distribution knowledge is data (profiles/*.toml) plus one package-manager class; the generic profile
 uses neither."""
+import calendar
 import email.utils
 import mmap
 import os
@@ -225,6 +226,10 @@ def upstream_version(package_version):
 class Dpkg:
     LISTS = "/var/lib/apt/lists"
 
+    @staticmethod
+    def there():
+        return os.path.exists("/usr/bin/dpkg-query")
+
     def owns(self, path):
         """Whether any package has this file; a query that fails is a refusal, not a no."""
         out = command(["/usr/bin/dpkg-query", "-S", path], ok=(0, 1))       # 1: no package has it
@@ -309,7 +314,7 @@ class Dpkg:
                     head = f.read(65536)
             except OSError:
                 continue
-            want = {**archive, "Codename": f"{codename}-security"}
+            want = {"Codename": f"{codename}-security", **archive}      # a publisher's own archive names its codename
             if any(re.findall(rf"^{k}: (.*)$", head, re.M) != [v] for k, v in want.items()):
                 continue
             date = re.findall(r"^Date: (\w{3}, +\d{1,2} \w{3} \d{4} \d\d:\d\d:\d\d) (?:UTC|GMT|\+0000)$", head, re.M | re.A)
@@ -388,7 +393,12 @@ class SystemBrowser:
             raise BrowserRefused(str(e)) from e
         self.codename = None
         self.started = qualify.running()    # the server's code and driver, as this process runs them
-        if self.packages:
+        self.personal = conf.mode == "personal"
+        if self.packages and "codename" in self.profile:        # a publisher's own archive, for every distribution
+            self.codename = self.profile["codename"]
+            if not self.packages.there():
+                raise BrowserRefused(f"the {conf.profile} profile needs a system with Debian packages (dpkg)")
+        elif self.packages:
             rel = os_release()
             self.codename = rel.get("VERSION_CODENAME", "")
             if rel.get("ID") != self.profile["os_id"]:
@@ -407,6 +417,8 @@ class SystemBrowser:
         """The Installed browser, from the files and packages as they are now."""
         side, trust = self.profile[self.conf.backend], Trust()
         paths = [self.conf.executable] if self.conf.executable else side["executables"]
+        if self.profile.get("only") and not set(paths) <= set(side["executables"]):
+            raise BrowserRefused(f"the {self.conf.profile} profile is for {', '.join(side['executables'])} only")
         path = next((p for p in paths if os.path.lexists(p)), None)
         if path is None:
             raise BrowserRefused(f"no {self.conf.backend} browser is installed at {', '.join(paths) or 'any known path'}")
@@ -430,12 +442,15 @@ class SystemBrowser:
 
     def packages_of(self, path, trust):
         if not self.packages:
-            known = known_profile(os_release())
-            if known and PACKAGES[known["packages"]]().owns(trust.path(path)[0]):
-                raise BrowserRefused(f"{path} belongs to a package of this distribution: use the {known['name']} "
-                                     f"profile, which also checks its updates")
+            for known in known_profiles(os_release()):
+                pk, real = PACKAGES[known["packages"]](), trust.path(path)[0]
+                if real in known.get("only", ()) or not known.get("only") and pk.owns(real):
+                    raise BrowserRefused(f"{path} belongs to a package: use the {known['name']} profile, which also "
+                                         f"checks its updates")
             return ()
         name = self.packages.owner(trust.path(path)[0])
+        if name != self.profile.get("package", name):
+            raise BrowserRefused(f"{path} belongs to the package {name}, not to {self.profile['package']}")
         names = [name] + [c for c in self.profile["companions"] if c != name]
         got = self.packages.installed(names)
         if len(set(got.values())) != 1:
@@ -469,29 +484,63 @@ class SystemBrowser:
             if st.age_days() >= self.conf.max_lag_days:
                 raise BrowserRefused(f"an update of the browser has been outstanding for {st.age_days():.1f} days "
                                      f"(limit {self.conf.max_lag_days:g}): installed {inst.package_version}, "
-                                     f"known {newest}. Install it")
-            self.say("update", f"system browser: update {newest} is not installed (installed {inst.package_version}); "
-                     f"new sessions are refused {self.conf.max_lag_days:g} days after the first one was seen")
+                                     f"known {newest}. Install it{self.how_to_update(inst)}")
+            self.say("update", f"system browser: update {newest} is not installed (installed {inst.package_version})"
+                     f"{self.how_to_update(inst)}; new sessions are refused {self.conf.max_lag_days:g} days after the first one was seen")
         self.check_lists(st, date is not None)
 
+    @staticmethod
+    def how_to_update(inst):
+        return (f" with the system's update program (as administrator: apt install --only-upgrade "
+                f"{' '.join(n for n, _ in inst.packages)})")
+
     def check_lists(self, st, there):
-        """D-237: a pending update is known only from the security lists, so a browser whose lists are old
-        may lack fixes that nobody here has heard of."""
-        what = f"the security package lists of {self.codename}"
+        """D-237: a pending update is known only from the archive's lists, so a browser whose lists are old
+        may lack fixes that nobody here has heard of. Managed mode refuses it then; personal mode warns (D-253)."""
+        what = self.profile.get("lists") or f"the security package lists of {self.codename}"
+        days = None if st.lists_age is None else st.lists_age / updates.DAY
+        problem = None
         if st.lists_ahead:
-            raise BrowserRefused(f"{what} were signed {st.lists_ahead / updates.DAY:.1f} days after the time the system "
-                                 f"clock shows: correct the clock")
-        if st.lists_age is None:
-            raise BrowserRefused(f"{what} are missing or do not name the browser's packages: refresh them (apt update) "
-                                 f"and check the package sources")
-        days = st.lists_age / updates.DAY
-        if days >= LISTS_MAX_AGE_DAYS:
-            raise BrowserRefused(f"{what} were last refreshed with success {days:.1f} days ago, by the archive's own date "
-                                 f"(limit {LISTS_MAX_AGE_DAYS}): refresh them (apt update) and check why that stopped")
+            problem = f"were signed {st.lists_ahead / updates.DAY:.1f} days after the time the system clock shows: correct the clock"
+        elif days is None:
+            problem = ("are missing or do not name the browser's packages: refresh them (apt update) and check the package "
+                       "sources")
+        elif days >= LISTS_MAX_AGE_DAYS:
+            problem = (f"were last refreshed with success {days:.1f} days ago, by the archive's own date (limit "
+                       f"{LISTS_MAX_AGE_DAYS}): refresh them (apt update) and check why that stopped")
+        if self.personal:
+            if problem is None and not there:
+                problem = "are missing or do not name the browser's packages: check the package sources"
+            if problem:             # the number of days would make a new message at each session
+                problem = re.sub(r"(\d+)\.\d days", lambda m: f"{m[1]} days", problem.replace(f" (limit {LISTS_MAX_AGE_DAYS})", ""))
+            self.say("lists", problem and f"system browser: WARNING: {what} {problem}. Until then nothing is known here about new "
+                                          f"updates of the browser; keep it updated yourself")
+            return
+        if problem:
+            raise BrowserRefused(f"{what} {problem}")
         problem = ("are missing or do not name the browser's packages" if not there
                    else f"are more than {LISTS_WARN_DAYS} days old" if days >= LISTS_WARN_DAYS else None)
         self.say("lists", problem and f"system browser: {what} {problem}; new sessions are refused {LISTS_MAX_AGE_DAYS} days "
                                       f"after the archive signed the newest ones seen")
+
+    def check_floor(self, version):
+        """The recommended floor (D-243): a warning during its days of grace, then a refusal. The security floor and
+        rejected versions have no grace; launch_policy.system_state() refuses them."""
+        low = launch_policy.recommended(version) if version else None
+        if low is None:
+            self.say("floor", None)
+            return
+        floor, date, reason = low
+        since = calendar.timegm(time.strptime(date, "%Y-%m-%d"))
+        try:
+            left = launch_policy.GRACE_DAYS - updates.age_since(self.state, f"floor {floor} {date}", since) / updates.DAY
+        except updates.StateError as e:
+            raise BrowserRefused(str(e)) from e
+        if left <= 0:
+            raise BrowserRefused(f"browser version {version} is below the recommended minimum {floor} of {date} ({reason}): "
+                                 f"update the browser")
+        self.say("floor", f"system browser: WARNING: version {version} is below the recommended minimum {floor} ({reason}): "
+                          f"update the browser; new sessions are refused {launch_policy.GRACE_DAYS} days after {date}")
 
     def current(self):
         """The browser a new session may start now, or BrowserRefused. A new or changed browser is
@@ -499,7 +548,21 @@ class SystemBrowser:
         with self.lock:
             inst = self.inst = self.find()
             self.check_updates(inst)
-            return self.qualified(inst)
+            return self.qualified_above_floor(inst)
+
+    def qualified_above_floor(self, inst, fresh=False):
+        """The generic profile learns the version only from the qualification."""
+        if inst.upstream:
+            self.check_floor(inst.upstream)
+            return self.qualified(inst, fresh)
+        inst = self.qualified(inst, fresh)
+        self.check_floor(self.version(inst))
+        return inst
+
+    def version(self, inst):
+        """The browser's version: its package's, or (generic profile) what it said when it was qualified."""
+        checks = (self.passed or self.report or {}).get("checks", ())
+        return inst.upstream or next((c[3] for c in checks if c[:2] == ["observation", "version"]), None)
 
     def look(self):
         """Records known updates while no session starts; the refusal, if any, comes with the session."""
@@ -519,15 +582,14 @@ class SystemBrowser:
                 try:
                     inst = self.inst = self.find()
                     self.check_updates(inst)
-                    inst = self.qualified(inst, fresh)
+                    inst = self.qualified_above_floor(inst, fresh)
                     break
                 except Changing as e:
                     if tries == 2:
                         raise
                     self.log(f"system browser: {e}")
                     time.sleep(CHANGING_S)
-            seen = {n: d for t, n, _, d in self.report["checks"] if t == "observation"}
-            return (f"system browser verified: {inst.exe.path}, version {seen.get('version') or inst.upstream}"
+            return (f"system browser verified: {inst.exe.path}, version {self.version(inst)}"
                     + (f", package {inst.package_version}" if inst.packages else "")
                     + (f", backend {inst.backend}")
                     + (", a version not yet on the qualified list" if inst.fresh or not inst.packages else ""))
@@ -584,14 +646,12 @@ def _capabilities():
         return any(line.startswith("CapEff:") and int(line.split()[1], 16) for line in f)
 
 
-def known_profile(rel):
-    """The package profile for this distribution, whatever its release, or None."""
+def known_profiles(rel):
+    """The package profiles that know something about this system: its distribution's, whatever its release, and those
+    of a publisher's own archive."""
     folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiles")
-    for n in sorted(os.listdir(folder)):
-        p = load_profile(n[:-5]) if n.endswith(".toml") else {}
-        if p.get("packages") and p["os_id"] == rel.get("ID"):
-            return p
-    return None
+    every = [load_profile(n[:-5]) for n in sorted(os.listdir(folder)) if n.endswith(".toml")]
+    return [p for p in every if p.get("packages") and (p["os_id"] == rel.get("ID") if "os_id" in p else p.get("only"))]
 
 
 def state_dir(conf):

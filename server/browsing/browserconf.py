@@ -25,6 +25,7 @@ class BrowserConfig:
     state_dir: str | None = None
     max_lag_days: float = MAX_LAG_DAYS
     replace_within_hours: float = REPLACE_HOURS
+    mode: str = "managed"       # D-241, D-253: "personal" warns where nothing is known about updates
 
 
 def _text(v):
@@ -44,6 +45,7 @@ KEYS = {
         "source": (lambda v: v in ("pinned", "system"), '"pinned" or "system"'),
         "backend": (lambda v: v in ("shell", "headed", "headless"), '"shell", "headed" or "headless"'),
         "profile": (lambda v: v in ("debian", "generic", "chrome"), '"debian", "generic" or "chrome"'),
+        "mode": (lambda v: v in ("personal", "managed"), '"personal" or "managed"'),
         "executable": (_path, "an absolute path"),
         "minimum_version": (lambda v: _text(v) and re.fullmatch(r"\d{1,6}(\.\d{1,6}){3}", v, re.A),
                             "an upstream version of four numbers"),

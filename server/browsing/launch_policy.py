@@ -5,6 +5,7 @@ from importlib.metadata import version
 import json
 from pathlib import Path
 import re
+from typing import NamedTuple
 
 import playwright
 
@@ -13,10 +14,24 @@ PLAYWRIGHT_VERSION = "1.66.1"
 CORE_VERSION = "1.66.1"
 BROWSER_VERSION = "161.0.8219.4"      # the pinned source only (local test pages, D-235)
 
-# The system source (D-235) has a floor for each maintained major instead of one exact version. A
+
+class Floor(NamedTuple):
+    """The floors of one maintained major (D-243). security: refused below it, always. recommended: below it a warning for
+    GRACE_DAYS from its date on, then refused."""
+    security: tuple
+    date: str = ""                      # of the judgement, YYYY-MM-DD
+    reason: str = ""
+    recommended: tuple | None = None
+    recommended_date: str = ""          # the days of grace run from here (00:00 UTC)
+    recommended_reason: str = ""
+
+
+# The system source (D-235) has floors for each maintained major instead of one exact version. A
 # major between two of these receives no fixes and is refused; one above them all is new.
-FLOORS = {156: (156, 0, 8078, 159),     # Extended Stable
-          159: (159, 0, 8154, 112)}     # Stable
+FLOORS = {156: Floor((156, 0, 8078, 159), "2026-12-23", "Extended Stable; older versions lack announced security fixes"),
+          159: Floor((159, 0, 8154, 112), "2026-12-23", "Stable; older versions lack announced security fixes")}
+REJECTED = {}       # {(four numbers): reason}: single versions, refused always
+GRACE_DAYS = 7
 # Majors whose full suites passed with a driver version; any other is qualified as new.
 QUALIFIED_MAJORS = {"1.66.1": frozenset()}
 
@@ -81,11 +96,22 @@ def parse_version(text):
     return tuple(int(n) for n in text.split("."))
 
 
+def recommended(version):
+    """(recommended floor, its date, reason) if this version is below the recommended floor of its major, else None."""
+    v = parse_version(version)
+    f = FLOORS.get(v[0])
+    if f is None or f.recommended is None or v >= f.recommended:
+        return None
+    return ".".join(map(str, f.recommended)), f.recommended_date, f.recommended_reason
+
+
 def system_state(version, minimum=None):
     """"qualified" or "new" for a system browser's upstream version; PolicyError if it is refused."""
     v = parse_version(version)
+    if v in REJECTED:
+        raise PolicyError(f"browser version {version} is rejected: {REJECTED[v]}")
     if v[0] in FLOORS:
-        floor = FLOORS[v[0]]
+        floor = FLOORS[v[0]].security
         if v < floor:
             raise PolicyError(f"browser version {version} is below the minimum {'.'.join(map(str, floor))}")
     elif v[0] < max(FLOORS):

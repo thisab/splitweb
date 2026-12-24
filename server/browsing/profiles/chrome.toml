@@ -1,0 +1,30 @@
+# Google Chrome, installed by the user from its publisher's package archive and selected explicitly (D-242). Data only.
+name = "chrome"
+packages = "dpkg"
+source = "google-chrome"
+package = "google-chrome-stable"    # beta and unstable come from the same archive and do not count
+companions = []
+version = '\d+(\.\d+){3}-\d+'
+codename = "stable"                 # one archive for every distribution
+lists = "the package lists of Google's archive for Chrome"
+only = ["/opt/google/chrome/chrome"]    # the exceptions for this browser hold for this path alone
+
+[archive]   # what the index says of itself: no other source counts (D-237)
+Origin = "Google LLC"
+Label = "Google"
+Suite = "stable"
+Codename = "stable"
+
+[shell]     # Google publishes no headless shell as a package
+executables = []
+
+[headed]
+executables = ["/opt/google/chrome/chrome"]
+xvfb = "/usr/bin/Xvfb"
+bwrap = "/usr/bin/bwrap"
+
+[headless]
+executables = ["/opt/google/chrome/chrome"]
+
+[files]
+config = ["/etc/opt/chrome"]

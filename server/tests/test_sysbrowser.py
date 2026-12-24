@@ -2,6 +2,7 @@
 update refusal and executable mappings, with temporary files and mocks; then real sandboxed
 launches on local pages: the pinned shell treated as an installed browser, and the distribution's own
 Chromium where there is one. Nothing is installed and no public address is opened."""
+import calendar
 import mmap
 import os
 import re
@@ -9,6 +10,7 @@ import shutil
 import socket
 import stat
 import tempfile
+import time
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -30,6 +32,13 @@ class Config(unittest.TestCase):
         self.assertEqual((c.source, c.backend, c.profile, c.max_lag_days, c.replace_within_hours),
                          ("system", "headed", "debian", 3, 12.5))
         self.assertEqual(C.parse(""), C.BrowserConfig())
+
+    def test_mode(self):
+        head = '[browser]\nsource="system"\nprofile="debian"\n'
+        self.assertEqual(C.parse(head).mode, "managed")         # the stricter one, unless the file says otherwise
+        self.assertEqual(C.parse(head + 'mode="personal"\n').mode, "personal")
+        self.assertRaises(C.ConfigError, C.parse, head + 'mode="Personal"\n')
+        self.assertRaises(C.ConfigError, C.parse, '[browser]\nmode="personal"\n')      # says nothing about the pinned source
 
     def test_refused(self):
         for text in ('x', '[other]\n', '[browser]\nsandbox=false\n', '[browser]\nsource="auto"\n',
@@ -73,6 +82,22 @@ class Versions(unittest.TestCase):
         with mock.patch.dict(L.QUALIFIED_MAJORS, {L.PLAYWRIGHT_VERSION: frozenset({156})}):
             self.assertEqual(L.system_state("156.0.8078.159"), "qualified")
             self.assertEqual(L.system_state("159.0.8154.112"), "new")
+
+    def test_the_table(self):
+        """Its form: every floor has a date and a reason, and the recommended one is not below the security floor."""
+        for major, f in L.FLOORS.items():
+            with self.subTest(major):
+                self.assertEqual((f.security[0], len(f.security)), (major, 4))
+                self.assertTrue(f.reason and time.strptime(f.date, "%Y-%m-%d"))
+                if f.recommended is not None:
+                    self.assertGreaterEqual(f.recommended, f.security)
+                    self.assertTrue(f.recommended[0] == major and f.recommended_reason and time.strptime(f.recommended_date, "%Y-%m-%d"))
+        self.assertTrue(all(len(v) == 4 and why for v, why in L.REJECTED.items()))
+
+    def test_rejected_versions(self):
+        with mock.patch.dict(L.REJECTED, {(159, 0, 8154, 120): "breaks the sandbox"}):
+            self.assertRaisesRegex(L.PolicyError, "is rejected: breaks the sandbox", L.system_state, "159.0.8154.120")
+            L.system_state("159.0.8154.121")
 
     def test_package_version_is_not_the_browser_version(self):
         for pv, up in (("156.0.8078.159-1~deb13u1", "156.0.8078.159"), ("2:156.0.8078.159-1xtra1.2604.1", "156.0.8078.159"),
@@ -198,6 +223,9 @@ class FakePackages:
         self.offered, self.age = [version], 1.0     # the versions listed; days since the lists were signed
         self.calls = 0
 
+    def there(self):
+        return True
+
     def owner(self, path):
         return "chromium-headless-shell"
 
@@ -273,6 +301,39 @@ class Current(Owned):
                 self.refused("must not run as root", self.manager)
         with mock.patch.object(S, "_capabilities", lambda: True):
             self.refused("capabilities", self.manager)
+
+    def test_the_chrome_profile(self):
+        """For Google's own package at its own path only, on any distribution with Debian packages."""
+        class Google(FakePackages):
+            def __init__(self, package="google-chrome-stable", version="159.0.8154.112-1"):
+                super().__init__(version)
+                self.package, self.versions = package, {package: version}
+
+            def owner(self, path):
+                return self.package
+
+            def lists(self, names, codename, archive):
+                assert (names, codename, archive["Origin"]) == ([self.package], "stable", "Google LLC")
+                return self.offered, None
+        chrome = {**S.load_profile("chrome"), "headless": {"executables": [self.exe]}, "only": [self.exe]}
+        real = S.load_profile
+        with mock.patch.object(S, "load_profile", lambda n: chrome if n == "chrome" else real(n)):
+            for rel in ({"ID": "ubuntu", "VERSION_CODENAME": "noble"}, {"ID": "debian", "VERSION_CODENAME": "trixie"}, {"ID": "zorin"}):
+                m = self.manager("chrome", rel, backend="headless", mode="personal")
+                m.packages = Google()
+                inst = m.current()
+                self.assertEqual((inst.backend, inst.upstream), ("headless", "159.0.8154.112"))
+                self.assertIn("Google's archive for Chrome are missing", self.log[-1])
+            m.packages = Google("google-chrome-beta")
+            self.refused("belongs to the package google-chrome-beta", m.current)
+            m.packages = Google(version="159.0.8154.112-1ubuntu1")
+            self.refused("not one of the chrome profile's", m.current)
+            with mock.patch.object(S.Dpkg, "there", lambda self: False):
+                self.refused("needs a system with Debian packages", lambda: self.manager("chrome", backend="headless"))
+            with mock.patch.object(S, "os_release", lambda: {"ID": "other"}):        # another profile is no way around it
+                self.refused("use the chrome profile", self.manager("generic").current)
+        self.refused("is for /opt/google/chrome/chrome only", self.manager("chrome", backend="headless").current)
+        self.assertRaises(S.BrowserRefused, self.manager("chrome", backend="shell").current)
 
     def test_foreign_package_versions(self):
         m = self.manager()
@@ -449,6 +510,102 @@ class Current(Owned):
         self.assertEqual((inst.packages, inst.upstream), ((), None))
         self.assertIn("cannot tell", self.log[0])
 
+    def recommend(self, date, floor=(156, 0, 8078, 170)):
+        f = L.Floor((156, 0, 8078, 159), date, "x", floor, date, "a new release")
+        p = mock.patch.object(L, "FLOORS", {156: f})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_recommended_floor(self):
+        """A warning for 7 days from the date in the data, then a refusal; a clock set back does not start them again."""
+        T0 = calendar.timegm((2027, 1, 10, 0, 0, 0))
+        self.recommend("2027-01-10")
+
+        @contextmanager
+        def at(wall, up, boot="b"):
+            with mock.patch.object(U.time, "time", lambda: T0 + wall), mock.patch.object(U, "boot_clock", lambda: (boot, 1000 + up)):
+                yield
+        day = 86400
+        with at(-3 * day, 0):                       # the date is still to come
+            self.manager().current()
+            self.assertIn("below the recommended minimum 156.0.8078.170 (a new release)", self.log[-1])
+        with at(7 * day - 1, 10 * day - 1):
+            m = self.manager()
+            m.current()
+            m.current()
+            self.assertEqual(len([x for x in self.log if "recommended" in x]), 1)       # said once
+        with at(7 * day, 10 * day):
+            self.refused("below the recommended minimum 156.0.8078.170 of 2027-01-10", m.current)
+        for wall, up in ((2 * day, 10 * day + 60), (-20 * day, 11 * day)):      # the clock goes back
+            with at(wall, up):
+                self.refused("below the recommended minimum", self.manager().current)
+        with at(9 * day, 60, "b2"):                 # another boot, clock right again
+            m = self.manager()
+            self.refused("below the recommended minimum", m.current)
+            for v in self.pk.versions:
+                self.pk.versions[v] = "156.0.8078.170-1~deb13u1"
+            m.current()
+
+    def test_recommended_floor_without_package_data(self):
+        """The generic profile knows the version from the qualification only."""
+        self.recommend("2027-01-10")
+        m = self.manager("generic")
+        m.passed = {"checks": [["observation", "version", True, "156.0.8078.160"]]}
+        with mock.patch.object(U.time, "time", lambda: calendar.timegm((2027, 1, 12, 0, 0, 0))):
+            m.current()
+            m.current()
+        self.assertEqual(len([x for x in self.log if "recommended" in x]), 1)
+        with mock.patch.object(U.time, "time", lambda: calendar.timegm((2027, 1, 17, 0, 0, 0))):
+            self.refused("below the recommended minimum", m.current)
+
+    def test_personal_mode_warns_about_lists_whatever_their_age(self):
+        m = self.manager(mode="personal")
+        for age, said in ((None, "are missing"), (6.9, None), (8.0, "8 days ago"), (400.0, "400 days ago"), (-3.0, "correct the clock"), (4000.0, "4000 days ago")):
+            with self.subTest(age):
+                del self.log[:]
+                m.said.clear()
+                shutil.rmtree(m.state)
+                U.private_dir(m.state)
+                self.pk.age = age
+                m.current()
+                m.startup()
+                got = [x for x in self.log if "WARNING" in x]
+                self.assertEqual(len(got), said is not None)
+                if said:
+                    self.assertIn(said, got[0])
+                    self.assertIn("nothing is known here about new updates", got[0])
+
+    def test_personal_mode_refuses_what_is_known(self):
+        """A recorded update outlives lists that go missing, restarts, reboots and a changed clock."""
+        def at(wall, up, boot="b"):
+            return mock.patch.multiple(U, time=mock.Mock(wraps=time, time=lambda: 1.8e9 + wall * 86400), boot_clock=lambda: (boot, 1000 + up * 86400))
+        with at(0, 0):
+            m = self.manager(mode="personal")
+            self.pk.offered = ["156.0.8078.170-1~deb13u1"]
+            m.current()
+            self.assertIn("apt install --only-upgrade chromium-headless-shell chromium-common", self.log[-1])
+        for wall, up, boot in ((2, 2, "b"), (-300, 4, "b"), (-299, 5, "b"), (-298, 0, "c"), (-297.1, 0.9, "c")):     # 6.9 days in all
+            with self.subTest(wall=wall, boot=boot), at(wall, up, boot):
+                m = self.manager(mode="personal")
+                self.pk.offered, self.pk.age = [], None
+                m.current()
+        with at(-297, 1, "c"):
+            m = self.manager(mode="personal")
+            self.pk.offered, self.pk.age = [], None
+            self.refused("outstanding for 7.0 days", m.current)
+            for v in self.pk.versions:
+                self.pk.versions[v] = "156.0.8078.170-1~deb13u1"
+            m.current()
+
+    def test_the_mode_changes_nothing_else(self):
+        for mode in ("personal", "managed"):
+            m = self.manager(mode=mode)
+            for v in self.pk.versions:
+                self.pk.versions[v] = "156.0.8078.79-1~deb13u1"
+            self.refused("below the minimum", m.current)
+            with mock.patch.object(S.os, "getresuid", lambda: (0, 0, 0)):
+                self.refused("must not run as root", lambda: self.manager(mode=mode))
+
     def test_no_fallback(self):
         m = self.manager()
         os.unlink(self.exe)
@@ -503,6 +660,30 @@ class DpkgOutput(unittest.TestCase):
             self.assertEqual(k.lists(["chromium"], "trixie", ARCHIVE)[1], None)
             out = None
             self.assertEqual(k.lists(["chromium"], "trixie", ARCHIVE), ([], None))
+
+    def chrome(self):
+        return S.load_profile("chrome")
+
+    def test_google_index(self):
+        """Google's own archive: one signed index for every distribution; nobody else's counts for it, nor it for theirs."""
+        p = self.chrome()
+        google = ("Origin: Google LLC\nLabel: Google\nSuite: stable\nCodename: stable\nVersion: 1.0\n"
+                  "Date: Tue, 22 Dec 2026 18:33:19 UTC\nArchitectures: amd64\n")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(S.Dpkg, "LISTS", d):
+            name = S.Dpkg.index_name("https://dl.google.com/linux/chrome-stable/deb", "stable")
+            for bad in ("Origin: Google LLC", "Label: Google", "Suite: stable", "Codename: stable"):
+                with open(os.path.join(d, name + "_InRelease"), "w") as f:
+                    f.write(google.replace(bad, bad.split(":")[0] + ": other"))
+                self.assertEqual(S.Dpkg().security_dates("stable", p["archive"]), {}, bad)
+            with open(os.path.join(d, name + "_InRelease"), "w") as f:
+                f.write(google)
+            date = S.Dpkg().security_dates("stable", p["archive"])
+            self.assertEqual(date, {name: 1.0 * calendar.timegm((2026, 12, 22, 18, 33, 19))})
+            self.assertEqual(S.Dpkg().security_dates("trixie", ARCHIVE), {})
+            lines = ("google-chrome-stable | 159.0.8154.120-1 | https://dl.google.com/linux/chrome-stable/deb stable/main amd64 Packages\n"
+                     "google-chrome-beta | 160.0.8200.1-1 | https://dl.google.com/linux/chrome-stable/deb stable/main amd64 Packages\n")
+            with mock.patch.object(S, "command", lambda argv, ok=(0,): "amd64\n" if "--print-architecture" in argv else lines):
+                self.assertEqual(S.Dpkg().lists(["google-chrome-stable"], "stable", p["archive"]), (["159.0.8154.120-1"], date[name]))
 
     def index(self, d, name, date="Tue, 22 Dec 2026 18:33:19 UTC", code="trixie-security", origin="Debian", label="Debian-Security"):
         with open(os.path.join(d, name), "w") as f:
@@ -754,12 +935,17 @@ class RealLaunch(unittest.TestCase):
         finally:
             b.close()
         pinned = L.parse_version(L.BROWSER_VERSION)
-        self.launch(exe, "shell", {pinned[0]: pinned}, uid=ME)
+        self.launch(exe, "shell", {pinned[0]: L.Floor(pinned)}, uid=ME)
 
     @unittest.skipUnless(os.path.exists("/usr/lib/chromium/chromium") and os.path.exists("/usr/bin/Xvfb")
                          and os.path.exists("/usr/bin/bwrap"), "no distribution Chromium, Xvfb or bubblewrap")
     def test_distribution_chromium(self):
-        self.launch("/usr/lib/chromium/chromium", "headed", {1: (1, 0, 0, 0)})
+        self.launch("/usr/lib/chromium/chromium", "headed", {1: L.Floor((1, 0, 0, 0))})
+
+
+    @unittest.skipUnless(os.path.exists("/usr/lib/chromium/chromium"), "no distribution Chromium")
+    def test_distribution_chromium_headless(self):
+        self.launch("/usr/lib/chromium/chromium", "headless", {1: L.Floor((1, 0, 0, 0))})
 
 
 class Homes(unittest.TestCase):

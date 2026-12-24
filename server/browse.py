@@ -484,6 +484,7 @@ def main():
                     help="frame content (<iframe>, <frame>): off (default) is not shown; show: each "
                          "visible frame box is sent as a bitmap of Chromium's pixels, after the page's "
                          "other images and within a per-page cap (D-212); never clickable")
+    ap.set_defaults(max_sessions=None)
     a = ap.parse_args()
     a.policy = Policy(a.allow_test_origin)
     from browsing import browserconf, sysbrowser
@@ -497,6 +498,8 @@ def main():
         conf = browserconf.load(a.browser_config) if a.browser_config else browserconf.BrowserConfig()
         conf = replace(conf, backend=a.browser or conf.backend)
         a.browser = conf.backend
+        if a.max_sessions is None:      # D-241: personal mode serves one client at a time unless told otherwise
+            a.max_sessions = 1 if conf.source == "system" and conf.mode == "personal" else 4
         if conf.source == "system":
             sysbrowser.clean_environment()
         a.system = sysbrowser.SystemBrowser(conf, lambda s: print(f"splitweb browse: {s}", flush=True)) \

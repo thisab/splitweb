@@ -10096,3 +10096,20 @@ does not (`docs/d/PORTABLE-TRIALS.md`, 9.5), so a rule that reads `/proc` only w
 **Alternatives.** Accepting any addition in this mode: `--no-sandbox` would pass as well. Reading the reported line only: it comes from the process that is being checked.
 
 **Costs.** A browser update that adds another switch is refused until the list has been reviewed.
+
+## D-258 · 2026-12-24 · Update state in both modes: one table of floors, recorded dates, Google's archive
+
+**Context.** D-243, D-248 and D-253 say what is refused and what only warns. Some details were open until the implementation.
+
+**Decision.**
+- `launch_policy.py` holds one table: security floor and recommended floor of each major, each with its date and reason, and versions rejected one by one. A test checks its form.
+- `mode` in the configuration file is `managed` unless it says `personal`, so an existing configuration keeps the stricter rules. Personal mode serves one client at a time by default.
+- The age of a recommended floor follows the rule for updates: once its date has come, the age is recorded, and it grows on when the clock goes back.
+- Lists signed later than the time the clock shows mean a wrong clock. Managed mode refuses, personal mode warns. The ages of known updates do not depend on it.
+- A record of updates that is damaged still refuses in both modes: it may have held a known update. So does a clock that is behind the recorded time after a restart of the computer.
+- Profile `chrome`: only the package `google-chrome-stable`, only at `/opt/google/chrome/chrome`, on any distribution with Debian packages. Its update state comes from lists whose index says
+  that it is Google's stable archive. The generic profile refuses this path and names the profile to use.
+
+**Alternatives.** `personal` as the default: would relax existing installations silently.
+
+**Costs.** Google Chrome installed from an RPM package is not supported: there is no reader for its package lists.
