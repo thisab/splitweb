@@ -25,9 +25,10 @@ def inside(path, top):
 
 
 def problem(env, real):
-    """Why these variables do not give a home apart from the real one, or None. Links are resolved."""
+    """Why these variables do not give a home apart from the real one, or None. Links are resolved. The system source
+    removes all XDG variables but that of the state from the environment; their places are then below HOME."""
     for k in ("HOME", *XDG):
-        v = env.get(k)
+        v = env.get(k) if k in ("HOME", "XDG_STATE_HOME") else env.get(k, os.path.join(env["HOME"], XDG[k]))
         if not v or not os.path.isabs(v):
             return f"{k} is not set to an absolute path"
         if os.path.realpath(v) == real or inside(real, v):

@@ -1098,13 +1098,20 @@ STOPPING = threading.Event()     # set by serve() when the server shuts down: se
 SHUTDOWN_WAIT_S = 40.0           # bound on waiting for the sessions to close their resources
 
 
+PLACE_WAIT_S = (0.5, 5.0)           # a client waits this long for a place: at the limit, and while a session is closing
+
+
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
-        srv = self.server
+        srv, limit = self.server, self.server.args.max_sessions
         with srv.lock:
             srv.count += 1
             sid = srv.count
-            busy = srv.live >= srv.args.max_sessions
+            t = time.monotonic()        # the client that comes back at once: its last session may not be gone yet (D-258)
+            while (limit and srv.live >= limit and not STOPPING.is_set()
+                   and (left := t + PLACE_WAIT_S[srv.closing > 0] - time.monotonic()) > 0):
+                srv.place.wait(min(left, 0.25))
+            busy = srv.live >= limit
             if not busy:
                 srv.live += 1
         sock = self.request
@@ -1130,12 +1137,16 @@ class Handler(socketserver.BaseRequestHandler):
         except Exception:
             log(sid, "internal error, connection closed:\n" + traceback.format_exc())
         finally:
+            with srv.lock:
+                srv.closing += 1
             try:
                 session.close()
             except Exception:
                 log(sid, "error while closing the session:\n" + traceback.format_exc())
             with srv.lock:
+                srv.closing -= 1
                 srv.live -= 1
+                srv.place.notify_all()
 
 
 class Server(socketserver.ThreadingTCPServer):
@@ -1181,7 +1192,8 @@ def serve(a, session_class, banner):
                errno.EADDRNOTAVAIL: "this computer has no such address: see its network settings, and pass the address with --host",
                errno.EACCES: "ports below 1024 need rights that this server never asks for: choose a higher one with --port"}
         raise SystemExit(f"cannot listen on {a.host}:{a.port}: {why.get(getattr(e, 'errno', None), e)}. Nothing was changed") from None
-    srv.args, srv.lock, srv.count, srv.live = a, threading.Lock(), 0, 0
+    srv.args, srv.lock, srv.count, srv.live, srv.closing = a, threading.Lock(), 0, 0, 0
+    srv.place = threading.Condition(srv.lock)
     srv.session_class = session_class
     print(f"{banner}, development plaintext channel (not encrypted), listening on {a.host}:{a.port}",
           flush=True)

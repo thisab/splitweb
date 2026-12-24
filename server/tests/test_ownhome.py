@@ -24,10 +24,15 @@ class Rules(unittest.TestCase):
 
     def test_own_home(self):
         self.assertIsNone(O.problem(self.env(self.own), self.real))
+        cleaned = {"HOME": self.own, "XDG_STATE_HOME": os.path.join(self.own, ".local/state")}      # as the system source leaves it
+        self.assertIsNone(O.problem(cleaned, self.real))
         inner = os.path.join(self.real, "work", "tests-home")      # a directory below the real home is apart from its own
         self.assertIsNone(O.problem(self.env(inner), self.real))
 
     def test_refused(self):
+        other = os.path.join(self.top, "other")
+        os.makedirs(os.path.join(other, ".local/state"))
+        os.symlink(os.path.join(self.real, ".config"), os.path.join(other, ".config"))
         link, bound = os.path.join(self.top, "link"), os.path.join(self.own, "state-link")
         os.symlink(self.real, link)
         os.symlink(os.path.join(self.real, ".local/state"), bound)
@@ -40,7 +45,8 @@ class Rules(unittest.TestCase):
                           "state elsewhere": self.env(self.own, XDG_STATE_HOME=self.top),
                           "home below the real state": self.env(os.path.join(self.real, ".local/state/x")),
                           "a service's directory": self.env(self.own, STATE_DIRECTORY="/var/lib/x"),
-                          "relative": self.env(self.own, HOME="own"), "none": {}, "no state": {"HOME": self.own}}.items():
+                          "relative": self.env(self.own, HOME="own"), "none": {}, "no state": {"HOME": self.own},
+                          "a default place by a link": {"HOME": other, "XDG_STATE_HOME": os.path.join(other, ".local/state")}}.items():
             with self.subTest(name):
                 self.assertIsNotNone(O.problem(env, self.real))
 

@@ -182,7 +182,8 @@ class Module(unittest.TestCase):
         self.addCleanup(self.srv.shutdown)
         self.port = self.srv.server_address[1]
         self.log = []
-        self.b = Browser(Policy([("127.0.0.1", self.port)]), 640, 480, self.log.append)
+        with patch.object(Browser, "switch_off_protected_content"):     # the system source does it at the start; here each test decides
+            self.b = Browser(Policy([("127.0.0.1", self.port)]), 640, 480, self.log.append)
         self.addCleanup(self.b.close)
         if not self.b.has_module:
             self.assertEqual(self.b.backend, "shell")

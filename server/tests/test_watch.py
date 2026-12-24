@@ -465,14 +465,15 @@ class Real(Directories):
 
         def stop(self, page):
             seen.extend(self.own_pids())            # before its number is known
-            os.kill(seen[0], signal.SIGSTOP)
+            for p in seen:
+                os.kill(p, signal.SIGSTOP)
             return real(self, page)
         t = time.monotonic()
         with patch.object(chromium.Browser, "watch", stop), patch.object(chromium, "START_S", 4), patch.object(chromium, "CLOSE_S", 1.5):
             self.assertRaises(Exception, chromium.Browser, Policy(), 640, 480)
         self.assertLess(time.monotonic() - t, 14)
-        self.assertEqual(len(seen), 1)
-        self.assertTrue(wait_for(lambda: (watch.status(seen[0]) or "Z")[0] in "ZX"))
+        self.assertGreaterEqual(len(seen), 1)
+        self.assertTrue(wait_for(lambda: all((watch.status(p) or "Z")[0] in "ZX" for p in seen)))
 
     def test_what_does_not_end_by_itself(self):
         """A process that ignores the ordinary end is ended, and named to the caller; the checks at the start see every process."""
@@ -486,7 +487,7 @@ class Real(Directories):
         with patch.object(chromium.Browser, "verify_executable", look):
             b = chromium.Browser(Policy(), 640, 480)
         self.assertEqual(seen, [os.path.dirname(os.readlink(f"/proc/{b.bpid}/exe"))])
-        c = subprocess.Popen(["/bin/bash", "-c", "trap '' TERM; sleep 60 & wait"])
+        c = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"])
         self.addCleanup(c.wait)
         self.addCleanup(c.kill)
         found = chromium.session_pids
@@ -545,7 +546,7 @@ class Real(Directories):
             self.assertTrue(select.select([w.wake_r], [], [], 5)[0])
             self.assertLess(time.monotonic() - t, 1)
             self.assertIn("Test Browser is managed", w.browser_end)
-            self.assertEqual([p for p in b.own_pids() if watch.status(p)[0] not in "ZX"], [])
+            self.assertEqual([p for p in b.own_pids() if (watch.status(p) or "Z")[0] not in "ZX"], [])
             self.assertEqual(w.stop(), [])
             self.assertLess(time.monotonic() - t, 5)
 

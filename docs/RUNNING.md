@@ -541,7 +541,7 @@ cd server && ../.venv/bin/python -m unittest discover -s tests -t .
 | "refused: the address is not a public internet destination, ..." | the site resolves to a local or private address, or to a public one of the server's own computer or network; the network guard refuses those (5.3) |
 | `The page took too long to process` | the request passed `--page-deadline`; the server ended the stalled page and the next address is served normally (a `watchdog:` line may appear in its log) |
 | a page loads slowly or partially | the load event did not arrive within `--load-timeout`; the page is shown as it was |
-| the client says the server is busy | more sessions than `--max-sessions` (default 4); each session has its own Chromium (about 300 to 600 MB) |
+| the client says the server is busy | more sessions than `--max-sessions` (default 4, in personal mode 1); a connection that was cut off counts until the server notices it, which can take a minute and a half; each session has its own Chromium (about 300 to 600 MB) |
 
 ### 5.6 Navigation (phase 2)
 
