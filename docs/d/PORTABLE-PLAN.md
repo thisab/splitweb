@@ -1,6 +1,6 @@
 # Portable Linux server: plan for the first release
 
-Status, 2026-12-23: accepted as a plan; **stage 0 is done and waits for review.** Nothing here is implemented in the server. It builds on D-241 to D-250 and on the
+Status, 2026-12-24: stage 0 is accepted; **stage 1 is done and waits for review** (section 6.1). Nothing of stages 2 to 5 is implemented. It builds on D-241 to D-255 and on the
 measurements in `PORTABLE-TRIALS.md` (stage 0: its section 10). Each stage in section 6 needs its own approval.
 
 **Aim.** A person with an ordinary Ubuntu or Debian desktop unpacks one small archive, starts it, and reads the address to type into the old computer.
@@ -11,8 +11,8 @@ measurements in `PORTABLE-TRIALS.md` (stage 0: its section 10). Each stage in se
   session ends because of it.
 - **Administrative policies:** the server never changes or hides them. It refuses a browser that has any, and ends a session when one arrives. Chrome's
   wait of 5 s before it applies a new file is conditional and protects nothing by itself; a short exposure remains (3.3).
-- **No expiry:** an old server release warns, but never stops working because of its age (D-248).
-- **Effort still ahead:** 23 to 36 human engineer-days, or about 5 to 7.5 hours of AI-assisted work plus 2 to 3.5 hours of the operator's time (section 9).
+- **No expiry:** an old server release warns from six months on, but never stops working because of its age (D-248, D-253).
+- **Effort still ahead:** 22 to 35 human engineer-days, or about 5 to 7 hours of AI-assisted work plus 2 to 3.5 hours of the operator's time (section 9).
 
 ## 1. What the first release contains
 | In | Out, later |
@@ -58,8 +58,12 @@ source; it was not run there.
 3. If the setting cannot be applied, the browser works as usual, with a log line. That is not a refusal, because this is not a security boundary. The wait for the settings
    page is limited to 2 s; the prototype's 5 s were noticeable.
 4. **A session is never ended because a page loads or uses the module.**
-5. A video that has media keys attached becomes a placeholder. Otherwise its decrypted picture could be sent unencrypted over the local network. Whether Chrome gives out
-   such pictures at all was not tested.
+5. A video that has media keys attached becomes a placeholder, and **its area is kept out of every bitmap** (D-255): images, half-page bitmaps, frame bitmaps, backgrounds, refreshes.
+   Otherwise its decrypted picture could be sent unencrypted over the local network. Whether Chrome gives out such pictures at all was not tested. Design:
+   - one place: the area is painted over in the decoded screenshot, before any part is cut out of it. A capture path added later is then covered as well;
+   - videos are looked for in every frame and in open shadow trees; the state is read before and after the screenshot, and a screenshot with a change in between is discarded;
+   - a frame that cannot be examined counts as protected, only if the setting of point 2 could not be applied; closed shadow trees need the browser protocol instead of a script;
+   - to examine in stage 2: fullscreen, transformed and clipped videos, picture-in-picture, and copies drawn into a canvas or by `captureStream`.
 6. The check for sandboxed child processes covers the module's process too. Today the check covers renderers only.
 
 ### 2.4 Remaining risks, for the documentation
@@ -143,7 +147,7 @@ start continued to work.
 
 | Option | Judgement |
 |---|---|
-| **Landlock** | **defence in depth, no containment.** It stops the ordinary consequence of a lost proxy, also while the server stands still. It does not stop hostile code. Proposal: in the first release where the kernel has version 4 or later, without being a condition; the log names the version. Nothing else is relaxed because of it |
+| **Landlock** | **defence in depth, no containment.** It stops the ordinary consequence of a lost proxy, also while the server stands still. It does not stop hostile code. **Accepted (D-254):** in the first release where the kernel has version 4 or later, asked at run time, never a condition; the log names the version and what is applied. Nothing else is relaxed because of it |
 | Reading the browser's sockets | **dropped.** Readable, about 8 ms per look; found a connection held open after 0.2 s, but none of 140 short ones |
 | Network namespace without a way out; firewall rules; systemd's address filter | the real containment. They need an administrator's step on Ubuntu 24.04: managed mode (D-239) |
 
@@ -158,8 +162,9 @@ A new profile `chrome` for systems with dpkg, next to `debian` and `generic`:
 | Owner | `/opt/google/chrome/chrome` belongs to the package `google-chrome-stable`; its version equals the version that the browser reports |
 | Lists | only an index that says `Origin: Google LLC`, `Label: Google`, `Suite: stable`, `Codename: stable`; its signed date is recorded as today (D-237) |
 | Known update not installed | warning at once, refusal 7 days after it was first seen (D-241) |
-| Lists not refreshed | warning from 7 days, refusal from 30 (D-241) |
-| Lists missing or the source switched off | warning at each start, with the reason and the remedy (D-248). An upgrade of Ubuntu switches such sources off. An update that was known before stays known |
+| Lists not refreshed | warning from 7 days on, whatever their age (D-253) |
+| Lists missing or the source switched off | warning at each start, with the reason and the remedy (D-248). An upgrade of Ubuntu switches such sources off |
+| An update that was known before | stays known, with its first date, through missing or older lists, restarts and changes of the clock, until the installed version includes it (D-253) |
 
 - `sysbrowser.py` today expects the codename `<release>-security` and the distribution's suites. Both become data of the profile. Debian's rules do not change.
 - **The message matters:** Ubuntu refreshes the lists daily but does not install Chrome's updates by itself. The warning therefore names the command and the graphical way.
@@ -243,15 +248,25 @@ Each stage ends with a report and waits for approval. The order puts first what 
 
 | Stage | Content | Done when |
 |---|---|---|
-| **0. Open questions: done,** waits for review | protected content; policies that arrive at run time; Landlock with Chrome and AppArmor on Ubuntu 24.04; whether the browser's sockets can be read | results in `PORTABLE-TRIALS.md`, section 10 |
-| **1. Driver** | Playwright 1.66.1, new pinned builds, review of the switches, licence records | suites pass with shell and headed; the frame recovery's timing defect is corrected (section 8) |
+| **0. Open questions: done, accepted** | protected content; policies that arrive at run time; Landlock with Chrome and AppArmor on Ubuntu 24.04; whether the browser's sockets can be read | results in `PORTABLE-TRIALS.md`, section 10 |
+| **1. Driver: done,** waits for review | frame recovery's timing defect (D-251); Playwright 1.66.1, new pinned builds, review of the switches, licence records (D-252) | suites pass with shell and headed; the frame recovery's timing defect is corrected (section 8) |
 | **2. Browser core** | first: the tests' own home directory (section 8); then modes, backend `headless`, profile `chrome`, floors, policy watch, qualification, child processes, protected content | tests of sections 2 to 4 pass; suites pass with all three backends; first security review |
 | **3. Portable directory** | launcher, `lock.txt`, start program, choice of browser and network, allowed clients | all failure cases of rounds A and B pass with the new code; second security review |
 | **4. Desktop and documents** | menu entry, messages, uninstalling, user's guide, archive script, licence records | the archive builds twice to the same bytes; the guide was followed word for word on a clean system |
 | **5. Validation and release** | section 7; corrections; final security review; release texts | every criterion met or an exception accepted by the operator; the operator publishes |
 
-**What can be cut first** if the release has to be smaller, in this order: Landlock; choosing among several networks (then: this computer's only one, or refusal);
+**What can be cut first** if the release has to be smaller, in this order: Landlock (approved as optional, D-254; dropping it needs a decision); choosing among several networks (then: this computer's only one, or refusal);
 the prepared correction of a moved menu entry. **Not to be cut:** integrity, policy watch, update state, floors, allowed clients, clear refusals.
+
+### 6.1 Results of stage 1
+- **Frame recovery (D-251).** The defect was real on pages too: under load the previous code failed 7 of 32 runs of the existing test, the corrected code none of 64. With readings up to the
+  reserve of 0.1 s no capture is lost to a reading any more. A longer stall can still cost one, but only for that request.
+- **Playwright 1.66.1 (D-252)** with Node.js 26.15.1 and pinned builds 161.0.8219.4. Two new launch arguments, both reviewed; one Chromium protection that the driver now switches off stays on.
+- **Suites:** 676 tests on each of the two backends, 14 more than in the baseline taken the same day with the old driver. No test changed its outcome. The modules that need a system
+  file's real owner ran in a second environment as well. Two qualification tests fail on this host, because its AppArmor profile names the old build; with that one answer replaced they pass.
+- **Independent review:** two passes. One finding of medium severity in the first version of the frame recovery's correction (a slow reading could end the recovery early), corrected; the rest low.
+- **Left for the operator:** where AppArmor restricts user namespaces, the profile needs the path of the new pinned build (`RUNNING.md` 5.2). Until then the qualification refuses the pinned build
+  in a terminal with its own AppArmor label. Pinned builds serve local test pages only, so no user is affected.
 
 ## 7. Acceptance
 ### 7.1 Automatic
@@ -262,8 +277,10 @@ the prepared correction of a moved menu entry. **Not to be cut:** integrity, pol
 | Integrity | the eight changes of round B refused by name; no installed file changes during a start |
 | Policy during a session | every situation of 3.3, 20 runs each, with a page that tries a direct connection all the time: the browser ends each time. Idle: no connection around the guard. Under load, after sleep and with the server stopped: the number is recorded and documented, with Landlock none to another TCP port |
 | Protected content | off: page, cross-site frame and popup get "not supported". Setting not applied: a page loads the module and the session continues each time |
+| Protected pixels | setting not applied, video of a known colour with media keys: the colour is in no bitmap sent, for the video itself, inside a same-origin, cross-origin and nested frame, behind text, in a half-page bitmap, after a refresh, and when the keys arrive during the capture. The rest of the page is complete. All backends |
 | Old server release | with simulated dates of 6 months and of 10 years: a warning, and every function works |
-| Updates and floors | each limit with simulated dates: one second before and after each; clock set back. Lists missing or source switched off: a warning |
+| Updates and floors | each limit with simulated dates: one second before and after each; clock set back. Lists missing, old by any age, or source switched off: a warning. A recorded update survives each of these and a restart, and still refuses after 7 days |
+| Landlock | with, without and with an older interface version (simulated): the same functions, and a report of what is applied |
 | Browser choice | the chosen browser removed: refusal, no other browser starts |
 | Uninstalling | the home directory is the same as before the first start |
 | **Home directory of the tester** | unchanged by every suite and script (section 8) |
@@ -307,9 +324,9 @@ home" existed as text only. Corrections:
 the private address was made for. **It served for one measurement and is not a supported configuration.** The server refuses to start there, as today; stage 4 states the condition (`libxcb` 1.17 known to
 work) in `RUNNING.md` 5.9. A supported way would be a separate design.
 
-**`test_frame_recovery.test_continuous_change`: cause found in stage 0.** It had failed in 2 of 4 headed runs of round B, and now failed once with new headless. It is a small timing defect in the server's
-frame recovery, not a matter of the backend (`PORTABLE-TRIALS.md`, 10.5). Stage 1 corrects it: the time of a reading is reserved, and a test with a simulated clock covers it. A small rest remains, because
-a reading can take longer than the one before. The test itself therefore gets the same clock instead of repetitions.
+**`test_frame_recovery.test_continuous_change`: corrected in stage 1 (D-251).** It had failed in 2 of 4 headed runs of round B and once with new headless: a small timing defect in the server's
+frame recovery, not a matter of the backend (`PORTABLE-TRIALS.md`, 10.5). The time of a reading is now reserved before the reading, so the last capture is no longer lost to it. The test's
+assertions are unchanged; tests with a simulated clock cover the whole range.
 
 ## 9. Effort
 Measured so far: phases 0 to 2 of the system browser, 84 minutes for 3,475 lines of code and tests, with reviews. Round A: 25 minutes of work, 45 of tests (6.4 minutes per suite, three
@@ -318,30 +335,29 @@ modules in parallel). Round B: 50 minutes of work, 60 of tests (10 minutes per s
 | Stage | Human engineer-days | Implementation (AI) | Automated tests | Independent review | External | Operator |
 |---|---|---|---|---|---|---|
 | 0 (done) | 2–3 estimated | 25 min measured | 25 min measured | none | under 5 min | approval |
-| 1 | 2–3 | 15–30 min | 20–40 min | none | up to 5 min | approval |
-| 2 | 7–11 | 50–80 min | 40–60 min | 10–15 min | none | approval |
+| 1 (done) | 2–3 estimated | about 25 min measured | about 40 min measured, partly overlapping | 5 min measured, two passes | under 5 min | approval; AppArmor profile, 5 min |
+| 2 | 8–13 | 60–95 min | 45–70 min | 10–15 min | none | approval |
 | 3 | 5–8 | 40–60 min | 20–30 min | 10–15 min | 5–10 min | approval |
 | 4 | 3–5 | 25–40 min | 10–15 min | none | none | 15–30 min: read the guide |
 | 5 | 6–9 | 30–50 min | 90–120 min | 10–20 min | 30–45 min: Debian machine, downloads | 1.5–2.5 h: old computer, one outside person, release |
-| **Stages 1 to 5** | **23–36** | **2.5–4.5 h** | **3–5 h** | **30–50 min** | **35–60 min** | **2–3.5 h** |
+| **Stages 2 to 5** | **22–35** | **2.5–4 h** | **3–4 h** | **30–50 min** | **35–55 min** | **2–3.5 h** |
 
-- **Elapsed AI-assisted time still ahead: about 5 to 7.5 hours,** because tests and work overlap as in round B. In calendar time the approvals decide.
+- **Elapsed AI-assisted time still ahead: about 5 to 7 hours,** because tests and work overlap as in round B. In calendar time the approvals decide.
 - More than the 16 to 27 engineer-days estimated before round B. New since then: the driver's renewal, the policy watch, Chrome's update state, menu entry and uninstalling, protected content.
 - Stage 0 took about 50 minutes in all, because its parts overlapped; the estimate was 40 to 65. Its results leave stage 2 unchanged in size: notification and the Landlock start program are
   added, the socket check and the server's expiry are dropped.
+- Stage 1 took about 50 minutes in all; one suite takes 6 minutes with three modules at a time. Stage 2 grows by one to two engineer-days for keeping protected pixels out of all bitmaps (D-255).
 - Least certain: corrections after the test with an outside person.
 - Engineer-days are a judgement; no human team was measured. The minutes are extrapolated from the measurements above, uncertain by a factor of about two.
 
 ## 10. Decisions
 **Made:** protected content off by default, never ending a session for it (D-249). Any administrative policy refuses the browser; the watch is no boundary (D-250). No expiry of the server (D-248).
 
+Of 2026-12-24: in personal mode lists that are missing or old only warn, known updates and floors refuse (D-253). Landlock is an optional extra layer (D-254). An old release warns from
+six months on (D-253). Protected video becomes a placeholder, and its pixels are kept out of all bitmaps (D-255).
+
 | Before | Open question | Proposal |
 |---|---|---|
-| Stage 1 | Correct the frame recovery's timing defect in the present server (section 8)? | yes; small, with a test |
-| Stage 2 | Lists that exist but were not refreshed for 30 days: D-241 refuses, while missing lists now only warn. Keep both? | in personal mode, warn in both cases; the 7 days for a known update stay |
-| Stage 2 | Landlock in the first release as an additional layer (3.4)? | yes, where the kernel has it, never as a condition |
-| Stage 2 | From which age does an old server release warn (4.2)? | 6 months |
-| Stage 2 | A video with media keys becomes a placeholder (2.3), for the case that the setting cannot be applied? | yes |
 | Stage 5 | A Debian 13 virtual machine for validation | decide after stage 3 |
 
 ## 11. Sources

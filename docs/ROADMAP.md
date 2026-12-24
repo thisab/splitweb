@@ -1362,8 +1362,9 @@ machine (plan: `docs/d/SYSTEM-BROWSER-VM.md`), the service, browser replacement 
 
 The first release for ordinary computers does not wait for phases 3 to 7 (D-241). It is a portable directory in personal mode, with
 Chromium or, where the user selects it, Google Chrome (D-242), and two version floors (D-243). The
-experiments of `docs/d/PORTABLE-TRIALS.md` are done and accepted; new headless becomes its preferred backend (D-245). Next step: the review
-of the results of the staged plan's stage 0 (`docs/d/PORTABLE-PLAN.md`; D-248 to D-250). Each further stage needs its own approval.
+experiments of `docs/d/PORTABLE-TRIALS.md` are done and accepted; new headless becomes its preferred backend (D-245). Stages 0 and
+1 of the plan (`docs/d/PORTABLE-PLAN.md`; D-248 to D-255) are done. Next step: the review of stage 1, then stage 2, the browser core. Each stage needs its own
+approval.
 
 Left by the security review of phases 1 and 2 (2026-12-23), for phases 3 to 5:
 - a system update of Python or of the server's packages stops new sessions until the server is restarted: the

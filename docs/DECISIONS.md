@@ -10013,3 +10013,52 @@ run time the check of the pinned source compares version numbers only, as before
 protection off for no gain here.
 
 **Costs.** The pinned builds are in new directories. Where AppArmor restricts user namespaces, the operator must put the new path into the profile (RUNNING.md 5.2).
+
+## D-253 · 2026-12-24 · Personal mode: what is unknown warns, what is known refuses
+
+**Context.** D-241 refused a browser when the package lists had not been refreshed for 30 days, while D-248 only warns when there are no lists at all. The stricter treatment of
+the better-informed case made no sense.
+
+**Decision,** for personal mode; it replaces the 30-day refusal of D-241:
+- Package lists that are missing, switched off or old produce a warning, whatever their age.
+- These refusals stay: a known update not installed for 7 days, a version below the security floor, a version below the recommended floor after its 7 days.
+- A known update stays known until the installed version includes it. Missing or older lists, a restart of the server or of the computer, and a changed clock neither remove the
+  record nor start its 7 days again.
+- An old release of the server warns from six months on (D-248), at the start and in the log. It has no expiry, needs no request over the network, and forces no update.
+- Managed mode is unchanged: new sessions need lists less than 7 days old (D-237).
+
+**Alternatives.** Refusing for missing lists too: would stop computers whose lists are off for a harmless reason, such as an upgrade of Ubuntu.
+
+**Costs.** A computer whose lists are never refreshed runs an old browser for as long as it stays above the floors. The warning at each start is the only remedy.
+
+## D-254 · 2026-12-24 · Landlock as an optional extra layer in the first portable release
+
+**Context.** Stage 0 found that Landlock works with Chrome and AppArmor on Ubuntu 24.04, and what it does not stop (`docs/d/PORTABLE-TRIALS.md`, section 10).
+
+**Decision.**
+- The first release uses it where the kernel offers it. The interface version is asked at run time, never derived from the kernel's or the distribution's version.
+- Without it, or if it cannot be applied, the server works as usual. The log and `check_browser.py` state the version found and the protections really applied.
+- The documentation lists for each interface version what is restricted and what is not: rules know ports, not addresses; UDP only from version 10.
+- It is defence in depth only. No other check, refusal, sandbox requirement or rule of the network guard is relaxed or skipped because of it.
+
+**Alternatives.** Making it a condition: excludes supported systems for a layer that is no boundary. Leaving it for later: gives up a tested protection for the case that the
+proxy is lost.
+
+**Costs.** One more small program in the browser's start, and results that differ between kernels.
+
+## D-255 · 2026-12-24 · Pixels of protected video never leave the browser
+
+**Context.** D-249 switches protected content off, but goes on normally where that fails. A page could then play protected video, and its decrypted picture could be sent
+over the local network. The video element itself is only one way: the server cuts all bitmaps out of screenshots.
+
+**Decision.**
+- A video with media keys, or one that has reported encrypted data, becomes a placeholder.
+- Its area is kept out of **every** bitmap: images, half-page bitmaps, frame bitmaps, backgrounds behind other elements, the headed backend's pictures, and refreshes. This happens
+  at one place, on the decoded screenshot, before anything is cut out of it; not in each capture path.
+- The state is read before and after the screenshot. If media keys appear in between, that screenshot is discarded.
+- If a frame cannot be examined, its area is treated as protected, but only when protected content could not be switched off.
+- The rest of the page is unaffected, and no session ends because of it.
+
+**Alternatives.** A check in each capture path: one forgotten path is enough to fail. Relying on the browser to deliver black pictures: not documented for software decoding.
+
+**Costs.** Controls or text drawn over such a video are covered as well. Copies that a page draws into a canvas have to be examined in stage 2.
