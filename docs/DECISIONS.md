@@ -10176,3 +10176,25 @@ count as standing still, because the browser sleeps too.
 starter written in C: a binary to build, ship and review.
 
 **Costs.** About 30 ms at each start. Where a system has Landlock's audit messages switched on, refused attempts appear in its log.
+
+## D-262 · 2026-12-24 · Protected pictures: the module's own process decides, one camera paints
+
+**Context.** D-255 left open how videos under protection are recognised, and what happens to copies in a canvas. Looking for videos with media keys in every frame costs a look into each document at
+each screenshot, and it misses a video that the page never puts into its document.
+
+**Decision.**
+- Chrome's Widevine module decrypts in a process of its own on Linux. Protected pictures can exist only while that process exists, or on a page that it was used on. The server looks for it before and
+  after each run of screenshots; the rest is needed only if it is found, until the next page load. A browser that has no such module is never asked.
+- Then every video, canvas and embedded frame of the page is painted over, in the decoded screenshot and before anything is cut out of it. Positions are read before and after each
+  screenshot; if they changed, it is taken again once and then painted over completely. So is everything when a filter or a reflection on the way up can put pixels elsewhere.
+- A bitmap that is painted over by half or more is not sent; the client shows a placeholder.
+- If the process appears while screenshots are taken, or an element is added, they are thrown away and taken again once.
+- One class takes all screenshots of the server. A test searches the source for any other way.
+- Protected content is switched off (D-249) for every system browser that has the module, not for a browser's name. The wait is limited to 2 s.
+
+**Alternatives.** Media keys read in every frame, as D-255 had it: more precise for ordinary canvases and frames on such pages, slower on every page, and blind to videos outside the document.
+
+**Not covered.** A page that copies such a video into a canvas and shows that as an image file, or that uses keys which the page itself holds in the clear (Clear Key): these are not protected content in
+this sense.
+
+**Costs.** About 12 ms per capture in browsers with the module. While a page uses the module, its other canvases and frames are placeholders too. That state occurs only if switching off failed.

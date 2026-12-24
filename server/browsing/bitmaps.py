@@ -44,7 +44,6 @@ The pixels come from a source, asked once for all the boxes in resolve():
   deadline coming within DEADLINE_MARGIN_S, stops the capture: the boxes not yet taken
   become UNAVAILABLE placeholders, and the document is still sent.
 """
-import io
 import time
 
 from swcore import imgplan as G
@@ -234,8 +233,8 @@ class BandSource:
     whose layout is the one the snapshot was taken from; cdp: its CDP session.
 
     method "cdp" sends Page.captureScreenshot directly (clip, captureBeyondViewport,
-    PNG; browser_protocol.json): no per-call preparation. "playwright" uses
-    page.screenshot(), which prepares every call (animations paused, caret hidden)."""
+    PNG; browser_protocol.json): no per-call preparation. "playwright" is
+    Playwright's own way, which prepares every call (animations paused, caret hidden)."""
     def __init__(self, page, width, height, merge_px=BAND_MERGE_PX, cdp=None, method="viewport",
                  viewport=None, deadline=None):
         """method: "viewport" (D-191 C2, needs cdp and viewport {"width", "height"}), "cdp" (the
@@ -255,6 +254,8 @@ class BandSource:
         self.cur = None             # the layer whose boxes are being taken, or None
         self.snapshot_scroll = None  # the scroll (x, y) the snapshot was taken at, for the layers
         self.world = None
+        from .protected import Camera
+        self.camera = Camera.of(page, cdp)
         if cdp is not None:
             from .world import World
             self.world = World.of(cdp)
@@ -290,7 +291,26 @@ class BandSource:
         return out
 
     def grab(self, boxes):
-        from PIL import Image
+        """{box: picture}; for a box without one, self.why may tell the reason."""
+        for last in (False, True):
+            self.why = {}
+            self.camera.begin()
+            res = self.take(boxes)
+            if not self.camera.end():
+                return res
+            # protected content came into use, or was added, while the pictures were taken (D-255): none of them is used
+            self.stats["protected_retakes"] = self.stats.get("protected_retakes", 0) + 1
+        self.why = dict.fromkeys(boxes, "protected")
+        return {}
+
+    def cut(self, img, x, y, box, res, since):
+        """The box out of a picture whose corner is (x, y), unless too much of it was painted over."""
+        if self.camera.covered(box, since):
+            self.why[box] = "protected"
+        else:
+            res[box] = img.crop((box[0] - x, box[1] - y, box[2] - x, box[3] - y))
+
+    def take(self, boxes):
         t0 = time.monotonic()
         res = {}
         pending = list(boxes)
@@ -301,14 +321,14 @@ class BandSource:
                 self.stats["capture_ms"] += int((time.monotonic() - t0) * 1000)
         for band in self.bands(boxes):
             bx0, by0, bx1, by1 = band
-            png = self.shot(bx0, by0, bx1 - bx0, by1 - by0)
-            img = Image.open(io.BytesIO(png)).convert("RGB")
+            since = len(self.camera.painted)
+            img = self.shot(bx0, by0, bx1 - bx0, by1 - by0)
             self.stats["captures"] += 1
             self.stats["captured_px"] += img.width * img.height
             rest = []
             for b in pending:
                 if bx0 <= b[0] and by0 <= b[1] and b[2] <= bx1 and b[3] <= by1:
-                    res[b] = img.crop((b[0] - bx0, b[1] - by0, b[2] - bx0, b[3] - by0))
+                    self.cut(img, bx0, by0, b, res, since)
                 else:
                     rest.append(b)
             pending = rest
@@ -526,6 +546,7 @@ class BandSource:
             if st["capture_stopped"]:
                 break
             bx0, by0, bx1, by1 = band
+            since = len(self.camera.painted)
             inband = [b for b in pending if bx0 <= b[0] and by0 <= b[1] and b[2] <= bx1 and b[3] <= by1]
             aids = sorted({a for b in inband for a in self.anchor_of.get(b, ())})
             canvas = Image.new("RGB", (bx1 - bx0, by1 - by0))
@@ -557,7 +578,7 @@ class BandSource:
                         st["moved"] += 1
                         moved.append(b)
                     else:
-                        res[b] = canvas.crop((b[0] - bx0, b[1] - by0, b[2] - bx0, b[3] - by0))
+                        self.cut(canvas, bx0, by0, b, res, since)
                 elif unreachable:
                     self.why[b] = "unreachable"
                     st["unreachable"] += 1
@@ -575,7 +596,6 @@ class BandSource:
         "unreachable" when the page cannot scroll there (never captured beyond the viewport: that
         call's cost grows with the page, D-190 A1-04). Returns (image, indices of the overlays now
         faded). The anchors aids are measured just before and just after the capture."""
-        from PIL import Image
         st = self.stats
         why = self.stopped()
         if why:
@@ -609,11 +629,7 @@ class BandSource:
         if not self.tile_check(tile, aids, index):
             st["fallback_tiles"] += 1
             return "unreachable", hidden
-        import base64
-        r = self.cdp.send("Page.captureScreenshot", {
-            "format": "png", "captureBeyondViewport": False,
-            "clip": {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0, "scale": 1}})
-        png = base64.b64decode(r["data"])
+        img = self.camera.shot(x0, y0, x1 - x0, y1 - y0)
         covered = self.tile_check(tile, aids, index)
         st["tiles"] += 1
         if time.monotonic() - t0 > SLOW_CAPTURE_S:
@@ -621,27 +637,12 @@ class BandSource:
         if not covered:
             st["fallback_tiles"] += 1
             return "unreachable", hidden
-        img = Image.open(io.BytesIO(png)).convert("RGB")
-        if img.size != (x1 - x0, y1 - y0):
-            img = img.resize((x1 - x0, y1 - y0))
         return img, hidden
-
-    def shot_beyond(self, x, y, w, h):
-        import base64
-        r = self.cdp.send("Page.captureScreenshot", {
-            "format": "png", "captureBeyondViewport": True,
-            "clip": {"x": x, "y": y, "width": w, "height": h, "scale": 1}})
-        return base64.b64decode(r["data"])
 
     def shot(self, x, y, w, h):
         if self.method == "cdp":
-            import base64
-            r = self.cdp.send("Page.captureScreenshot", {
-                "format": "png", "captureBeyondViewport": True,
-                "clip": {"x": x, "y": y, "width": w, "height": h, "scale": 1}})
-            return base64.b64decode(r["data"])
-        return self.page.screenshot(full_page=True, type="png", animations="disabled", caret="hide",
-                                    clip={"x": x, "y": y, "width": w, "height": h})
+            return self.camera.shot(x, y, w, h, beyond=True)
+        return self.camera.full_page(x, y, w, h)
 
 
 class Bitmaps:

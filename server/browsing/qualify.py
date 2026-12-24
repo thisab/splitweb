@@ -572,7 +572,7 @@ class Checks:
                          ("memory", lambda: f"{b.memory_kib() // 1024} MiB resident, shared pages counted in each process"),
                          ("pixels of the test page", shot), ("codecs", lambda: ", ".join(b.page.evaluate(CODECS)) or "none"),
                          ("identity", lambda: b.page.evaluate("navigator.userAgent")),
-                         ("extra protection", lambda: b.landlock)):
+                         ("extra protection", lambda: b.landlock), ("protected content", lambda: b.protected_content)):
             try:
                 self.add(OBSERVATION, name, True, fn())
             except Exception as e:

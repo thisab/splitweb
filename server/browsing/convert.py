@@ -919,8 +919,8 @@ def capture(page, cdp, full_shot=False, natural=False, acquire_s=ACQUIRE_MAX_S, 
         h = min(int(math.ceil(doc.get("contentHeight", 0))), SCREENSHOT_MAX_HEIGHT)
         w = int(math.ceil(doc.get("contentWidth", 0)))
         if w > 0 and h > 0:
-            shot = page.screenshot(full_page=True, clip={"x": 0, "y": 0, "width": w, "height": h},
-                                   type="png", animations="disabled", caret="hide")
+            from .protected import Camera
+            shot = Camera.of(page, cdp).whole_page(w, h)
         t["screenshot_ms"] = int((time.monotonic() - t0) * 1000)
     return {"snapshot": snap, "screenshot": shot, "mapped": mapped, "colors": colors,
             "revealed": revealed, "title": page.title(), "url": page.url, "layout": layout,

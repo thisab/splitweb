@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Protected content: a video of one colour</title>
+<style>
+body { margin: 10px; font: 16px Arial; background: #fff }
+video, canvas, iframe { width: 200px; height: 120px; border: 0; display: inline-block }
+#back { width: 420px; height: 260px; background: url(grad.png); padding: 20px }
+#mark { position: relative; top: -60px; left: 20px; font-size: 40px; background: linear-gradient(#fff, #000);
+  -webkit-background-clip: text; background-clip: text; color: transparent }
+</style>
+<p>BEFORE THE VIDEOS</p>
+<p><img id="other" src="grad.png" width="160" height="80"></p>
+<p><video id="plain" muted></video> <span id="closed"></span> <canvas id="copy" width="200" height="120"></canvas></p>
+<p><span id="mark">ACROSS</span></p>
+<div id="back">text on a background picture <video id="inside" muted></video></div>
+<p id="frames"></p>
+<p>AFTER THE VIDEOS</p>
+<script>
+// Magenta (255, 0, 255) is nowhere else on the page. ?inner: only the video, for the frames; ?nested: a frame with that one.
+const c = document.createElement('canvas'); c.width = 200; c.height = 120;
+const g = c.getContext('2d');
+setInterval(() => { g.fillStyle = '#f0f'; g.fillRect(0, 0, 200, 120); }, 40);
+const play = v => { v.muted = true; v.srcObject = c.captureStream(25); return v.play(); };
+const kind = location.search.slice(1), body = document.body;
+window.ready = (async () => {
+  if (kind === 'inner') { body.innerHTML = '<video id=v></video>'; await play(document.getElementById('v')); return 1; }
+  if (kind === 'nested') { body.innerHTML = '<iframe src="protected.html?inner"></iframe>'; return 1; }
+  const shadow = document.getElementById('closed').attachShadow({mode: 'closed'}), v = document.createElement('video');
+  v.style.cssText = 'width:200px;height:120px'; shadow.append(v);
+  await Promise.all([play(v), play(document.getElementById('plain')), play(document.getElementById('inside'))]);
+  document.getElementById('copy').getContext('2d').drawImage(document.getElementById('plain'), 0, 0, 200, 120);
+  const other = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+  for (const src of ['protected.html?inner', `http://${other}:${location.port}/protected.html?inner`, 'protected.html?nested']) {
+    const f = document.createElement('iframe'); f.src = src; document.getElementById('frames').append(f, ' ');
+    await new Promise(r => f.onload = r); }
+  return 1; })();
+</script>

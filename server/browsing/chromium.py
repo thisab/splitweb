@@ -11,7 +11,7 @@ import time
 
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
 
-from . import landlock, launch_policy, sysbrowser, watch
+from . import landlock, launch_policy, protected, sysbrowser, watch
 from .netguard import Guard
 from .xserver import XServer, XServerError
 
@@ -112,6 +112,8 @@ class Browser:
     system = home = code = None     # the system source only (D-235)
     profile = None                  # Playwright's temporary profile
     landlock = "Landlock: not used"
+    has_module = False              # the browser comes with a module for protected content (D-249)
+    protected_content = "protected content: the browser has no module for it"
     watcher = None                  # the thread that watches policies and child processes (D-260)
 
     def __init__(self, policy, width, height, log=None, color_scheme="light", backend=None, system=None):
@@ -187,11 +189,15 @@ class Browser:
             self.bpid = next((p for t, p in self.pids if t == "browser"), None)
             self.profile = sysbrowser.temporary_profile(self.bpid)
             self.verify_executable()
+            self.has_module = protected.has_module(os.readlink(f"/proc/{self.bpid}/exe"))
+            self.register_camera()
             launch_policy.check_browser(self.bpid, args, self.backend, self.browser.version, system)
             launch_policy.check_inside(self.bcdp.send("SystemInfo.getInfo")["commandLine"], args, self.backend,
                                        self.browser.version, system)
             if system:
                 self.landlock = landlock.describe(report)
+                if self.has_module:
+                    self.switch_off_protected_content()
                 self.verify_boundary()
                 self.code = self.verify_code()
                 sysbrowser.check_unchanged(system)
@@ -340,7 +346,22 @@ class Browser:
         if vp:
             self.page.set_viewport_size(vp)
         self.cdp = self.context.new_cdp_session(self.page)
+        self.register_camera()
         old.close()
+
+    def register_camera(self):
+        protected.Camera(self.page, self.cdp, (lambda: protected.cdm_running(self.own_pids())) if self.has_module else None).register()
+
+    def switch_off_protected_content(self):
+        """D-249: a smaller surface for pages, never a condition."""
+        t = time.monotonic()
+        try:
+            protected.turn_off(self.bcdp, self.page.wait_for_timeout)
+            self.protected_content = "protected content: switched off for pages"
+            self.log(f"{self.protected_content} ({int((time.monotonic() - t) * 1000)} ms)")
+        except protected.Failed as e:
+            self.protected_content = f"protected content: could not be switched off ({e}); its pictures are not sent"
+            self.log(f"WARNING: {self.protected_content}")
 
     def watch(self, page):
         page.on("crash", self.crashed)
