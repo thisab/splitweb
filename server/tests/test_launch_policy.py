@@ -57,8 +57,8 @@ class BrowserPolicy(unittest.TestCase):
                         "--disable-site-isolation-trials", "--ignore-certificate-errors"):
                 self.assertNotIn(arg, set(a.partition("=")[0] for a in argv))
             disabled, = [a.partition("=")[2].split(",") for a in argv if a.startswith("--disable-features=")]
-            self.assertTrue({"ThirdPartyStoragePartitioning", "HttpsUpgrades",
-                             "HttpsFirstBalancedModeAutoEnable"}.isdisjoint(disabled))
+            self.assertTrue({"ThirdPartyStoragePartitioning", "HttpsUpgrades", "HttpsFirstBalancedModeAutoEnable",
+                             "SuppressFullscreenFromUnfocusedView"}.isdisjoint(disabled))
             self.assertCountEqual(disabled, set(policy.DRIVER_DISABLED.split(",")) - policy.RESTORE)
 
             page = b.page

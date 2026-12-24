@@ -753,7 +753,8 @@ class RealLaunch(unittest.TestCase):
             exe = os.readlink(f"/proc/{b.bpid}/exe")
         finally:
             b.close()
-        self.launch(exe, "shell", {159: (159, 0, 8154, 6)}, uid=ME)
+        pinned = L.parse_version(L.BROWSER_VERSION)
+        self.launch(exe, "shell", {pinned[0]: pinned}, uid=ME)
 
     @unittest.skipUnless(os.path.exists("/usr/lib/chromium/chromium") and os.path.exists("/usr/bin/Xvfb")
                          and os.path.exists("/usr/bin/bwrap"), "no distribution Chromium, Xvfb or bubblewrap")

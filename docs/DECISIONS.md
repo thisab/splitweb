@@ -9989,3 +9989,27 @@ page that blocks its own thread at the right moment can make each click wait for
 **Verification.** A simulated clock over 6,000 combinations of the moment of rest, the cost and the readings' length up to the reserve, with and without a frame that never rests: the capture is
 taken exactly when a reading showed the frame at rest with the time left for it, and none ends past the budget. The previous code fails the same test. On real pages under load the previous
 code failed 7 of 32 runs of the existing test, the corrected code none of 64. The assertions of the existing tests are unchanged.
+
+## D-252 · 2026-12-24 · Playwright 1.66.1; Chromium's fullscreen protection stays on
+
+**Context.** Playwright 1.65.3 contains Node.js 26.14.0, for which security fixes exist (26.15.0). 1.66.1 brings Node.js 26.15.1 and new pinned test builds, 161.0.8219.4.
+Comparing the two drivers' default arguments showed two differences:
+
+| New in 1.66.1 | Judgement |
+|---|---|
+| `SuppressFullscreenFromUnfocusedView` among the disabled features. Upstream reason: fullscreen should work with emulated focus | **left at Chromium's default.** It is one of Chromium's protections, and the old driver did not touch it. On both backends a click entered fullscreen in the page and in a cross-origin frame, with and without it |
+| `--optimization-guide-performance-class=8`: skips a benchmark for models on the device | kept; it only saves work |
+
+**Decision.**
+- The pins, the reviewed argument list and `THIRD_PARTY.md` change together. The other Python dependencies keep their versions; Playwright's FFmpeg build is the same file.
+- The floors for system browsers stay as they are; the new pinned build says nothing about them. No major counts as qualified in advance with the new driver.
+- The tests take the pinned version from the launch policy, so an upgrade cannot leave an old number behind in them.
+
+**Integrity.** The wheel has the SHA-256 published on PyPI. The browser archives, taken from Playwright's server, have the MD5 that Google's storage publishes for the same
+files. That is a comparison of two sources, not a signature; Google publishes none for these archives. At
+run time the check of the pinned source compares version numbers only, as before; it opens local test pages only. For a system browser the qualification's key covers every file of the driver.
+
+**Alternatives.** Staying on 1.65.3 until the portable release: keeps the old Node.js and moves the review into a larger change. Accepting the driver's list as it is: switches a
+protection off for no gain here.
+
+**Costs.** The pinned builds are in new directories. Where AppArmor restricts user namespaces, the operator must put the new path into the profile (RUNNING.md 5.2).

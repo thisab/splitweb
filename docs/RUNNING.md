@@ -253,7 +253,7 @@ them, and the server reads their character widths (D-091). The packages and thei
 are listed in `THIRD_PARTY.md`.
 
 `playwright install` prints where it put Chromium, under `<cache>`, for example
-`<cache>/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell`.
+`<cache>/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell`.
 The number changes with Playwright versions.
 
 ### 5.2 One-time operating system prerequisite: the Chromium sandbox
@@ -287,7 +287,7 @@ grep -h '^abi' /etc/apparmor.d/chrome /etc/apparmor.d/chromium 2>/dev/null | sor
 ```
 
 The first command prints, under "Chrome Headless Shell", the `Install location` of the
-version this Playwright uses, for example `<cache>/chromium_headless_shell-1255`. The
+version this Playwright uses, for example `<cache>/chromium_headless_shell-1260`. The
 executable is `chrome-headless-shell-linux64/chrome-headless-shell` inside it; check that
 it exists with `ls -l`. The second command shows the ABI line of the distribution's own
 browser profiles (for example `abi <abi/5.0>,`); use the same line. Without those
@@ -371,7 +371,7 @@ A browsing server loads whatever site its user asks for, so every site it visits
 untrusted in this sense, on both backends. **For this reason the pinned builds open local test pages
 only (D-235), with no option to lift that; websites need the system source (5.10).** The same FAQ recommends tracking the latest stable
 release ("the safest version of Chrome/Chromium is always the latest stable version"). The pinned
-build, 159.0.8154.6, is fixed for each Playwright version; it receives security fixes only when
+build, 161.0.8219.4, is fixed for each Playwright version; it receives security fixes only when
 the operator upgrades Playwright and its pinned build, as below. Between upgrades it falls behind
 Chrome's stable releases. The server's other protections (the sandbox, the network guard, the
 launch policy, the memory limits, one session at a time, a fresh profile per session) reduce
@@ -382,7 +382,7 @@ module; licensing of both builds: `THIRD_PARTY.md`, "Browser builds".
 **After a Playwright or Chromium upgrade.** Review the bundled driver's default switches,
 including the full ordered `--disable-features` argument, before updating the policy and
 dependency pins together. The browser distribution requires operator-managed security updates.
-Run `python -m unittest tests.test_launch_policy tests.test_containment tests.test_netguard`
+Run `python -m unittest tests.test_launch_policy tests.test_containment tests.test_netguard tests.test_qualify`
 in `server/` in the virtual environment with `SPLITWEB_TEST_BROWSER=shell` and again with
 `SPLITWEB_TEST_BROWSER=headed`. Verify sandboxing for each backend as described here and in 5.9.
 A new Playwright version downloads Chromium
@@ -391,7 +391,10 @@ the old path, so the new Chromium is not covered, and the server stops at startu
 "Chromium did not start with its sandbox". Find the new path (as above), change the path
 in the profile, load it again with `apparmor_parser -r`, run `check_sandbox.py`, and
 delete the old browser directory under `<cache>` once no other Playwright installation
-on the machine uses it.
+on the machine uses it. Started from a desktop terminal that has an AppArmor label of its own, the new Chromium
+may work without the changed profile, because it inherits that label. `check_sandbox.py` then reports the sandbox as enabled, but
+`tests.test_qualify` fails with "the browser runs under the AppArmor label of the launching session": the
+profile still has to be changed.
 
 **Full Chromium build.** The profile covers the headless shell only. The full build
 (`chromium-NNNN/chrome-linux64/chrome`), used by the opt-in headed backend (5.9), needs a
@@ -574,7 +577,7 @@ Before D-205, a memory limit set on the server (a systemd unit's `MemoryMax`, a 
 started from a desktop session, with a user D-Bus session bus reachable through
 `DBUS_SESSION_BUS_ADDRESS`, each session's Chromium asked the user's systemd for its own unit,
 `app-org.chromium.Chromium-<pid>.scope`, and moved into it, its other processes with it. This
-was observed with Playwright's `chrome-headless-shell` build 1255.
+was observed with Playwright's `chrome-headless-shell` build 1255; not measured again with later builds.
 
 Since D-205 the server starts Chromium with its own environment except that address, which names
 a socket that cannot exist (`/dev/null/splitweb-no-bus`; nothing is created for it): Chromium

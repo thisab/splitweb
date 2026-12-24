@@ -22,6 +22,7 @@ from browsing.netguard import LocalPolicy, Policy
 from tests import pinned_only
 
 SERVER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PINNED = L.parse_version(L.BROWSER_VERSION)          # the pinned build stands for an installed one
 GOOD = [["boundary", "launch", True, ""], ["function", "page", True, ""], ["observation", "version", True, "156.0.8078.159"]]
 
 
@@ -419,7 +420,8 @@ class Real(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         env = {"HOME": os.path.expanduser("~"), "PATH": "/usr/bin:/bin"}
-        cls.patches = [mock.patch.dict(os.environ, env, clear=True), mock.patch.object(S.Trust, "entry", trusted), mock.patch.object(L, "FLOORS", {159: (159, 0, 8154, 6)})]
+        cls.patches = [mock.patch.dict(os.environ, env, clear=True), mock.patch.object(S.Trust, "entry", trusted),
+                       mock.patch.object(L, "FLOORS", {PINNED[0]: PINNED})]
         for p in cls.patches:
             p.start()
         b = Browser(Policy(), 320, 240, backend="shell")
@@ -462,7 +464,7 @@ class Real(unittest.TestCase):
         self.assertIn("admit a private destination", got["boundary", "network guard"][1])
 
     def test_a_browser_that_cannot_start(self):
-        with mock.patch.object(L, "FLOORS", {159: (159, 0, 8154, 7)}):
+        with mock.patch.object(L, "FLOORS", {PINNED[0]: PINNED[:3] + (PINNED[3] + 1,)}):
             got, r = self.checks(full=True)
         self.assertIn("below the minimum", got["boundary", "launch"][1])
         self.assertEqual(len(Q.failures(r)), 2)              # and the function checks did not run
@@ -471,7 +473,7 @@ class Real(unittest.TestCase):
         """The real child, whose browser is stopped (SIGSTOP) before the checks go on."""
         code = (f"import sys, os, signal, time; sys.path.insert(0, {SERVER!r}); from browsing import qualify, sysbrowser, "
                 "launch_policy, chromium; sysbrowser.Trust.entry = lambda *a: None; "
-                "launch_policy.FLOORS = {159: (159, 0, 8154, 6)}\n"
+                f"launch_policy.FLOORS = {{{PINNED[0]}: {PINNED}}}\n"
                 "def stop(self):\n [os.kill(p, signal.SIGSTOP) for p in self.all_pids()]\n"
                 "chromium.Browser.verify_boundary = stop\nsys.exit(qualify.main())")
         seen, real = [], Q.Family
@@ -526,7 +528,7 @@ class Real(unittest.TestCase):
     def test_the_child_process(self):
         """The real child, with this class's stand-ins applied inside it."""
         code = (f"import sys; sys.path.insert(0, {SERVER!r}); from browsing import qualify, sysbrowser, launch_policy; "
-                "sysbrowser.Trust.entry = lambda *a: None; launch_policy.FLOORS = {159: (159, 0, 8154, 6)}; "
+                f"sysbrowser.Trust.entry = lambda *a: None; launch_policy.FLOORS = {{{PINNED[0]}: {PINNED}}}; "
                 "sys.exit(qualify.main())")
         with mock.patch.object(Q, "CHILD", [sys.executable, "-I", "-c", code]):
             r = Q.run(self.inst, full=False)

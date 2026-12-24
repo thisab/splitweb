@@ -9,27 +9,30 @@ import re
 import playwright
 
 
-PLAYWRIGHT_VERSION = "1.65.3"
-CORE_VERSION = "1.65.2"
-BROWSER_VERSION = "159.0.8154.6"      # the pinned source only (local test pages, D-235)
+PLAYWRIGHT_VERSION = "1.66.1"
+CORE_VERSION = "1.66.1"
+BROWSER_VERSION = "161.0.8219.4"      # the pinned source only (local test pages, D-235)
 
 # The system source (D-235) has a floor for each maintained major instead of one exact version. A
 # major between two of these receives no fixes and is refused; one above them all is new.
 FLOORS = {156: (156, 0, 8078, 159),     # Extended Stable
           159: (159, 0, 8154, 112)}     # Stable
 # Majors whose full suites passed with a driver version; any other is qualified as new.
-QUALIFIED_MAJORS = {"1.65.3": frozenset()}
+QUALIFIED_MAJORS = {"1.66.1": frozenset()}
 
 # Playwright filters whole arguments by equality. One compound switch must
 # match the pinned driver's exact spelling and order, then be replaced once.
 DRIVER_DISABLED = (
     "AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,"
     "HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,"
-    "ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,"
+    "SuppressFullscreenFromUnfocusedView,ThirdPartyStoragePartitioning,"
+    "AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,"
     "OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,"
     "msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion"
 )
-RESTORE = {"HttpsUpgrades", "HttpsFirstBalancedModeAutoEnable", "ThirdPartyStoragePartitioning"}
+# Chromium's own protections that the driver switches off for tests; left at Chromium's defaults here.
+RESTORE = {"HttpsUpgrades", "HttpsFirstBalancedModeAutoEnable", "ThirdPartyStoragePartitioning",
+           "SuppressFullscreenFromUnfocusedView"}
 IGNORE = ["--enable-unsafe-swiftshader", "--disable-ipc-flooding-protection",
           "--disable-features=" + DRIVER_DISABLED]
 REQUIRED = ["--disable-webgl", "--disable-features=" + ",".join(
@@ -47,6 +50,7 @@ COMMON = """
 --disable-renderer-backgrounding --disable-back-forward-cache --disable-hang-monitor
 --allow-pre-commit-input --disable-popup-blocking --disable-prompt-on-repost
 --force-color-profile=srgb --disable-search-engine-choice-screen --disable-infobars
+--optimization-guide-performance-class=8
 --password-store=basic --use-mock-keychain --unsafely-disable-devtools-self-xss-warnings
 --disable-edgeupdater --disable-updater-scheduler --edge-skip-compat-layer-relaunch
 --do-not-de-elevate
