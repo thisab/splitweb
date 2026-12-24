@@ -179,6 +179,12 @@ class Worker(threading.Thread):
         self.closing.set()
         self.jobs.put(None)
         self.join(timeout)
+        b = self.browser
+        if self.is_alive() and b is not None:       # it waits for a browser that does not answer: without one it goes on
+            b.kill()
+            self.join(15)
+        if self.is_alive():         # its descriptors stay open: a late wake-up must not reach somebody else's
+            return [b.bpid] if b is not None and b.bpid else ["the browser's thread"]
         for fd in (self.wake_r, self.wake_w):
             try:
                 os.close(fd)
@@ -206,7 +212,7 @@ class Worker(threading.Thread):
 
     def run(self):
         from .chromium import Browser
-        from .sysbrowser import BrowserRefused
+        from .sysbrowser import Told
         from .watch import WatchError
         try:
             w, h = self.viewport()
@@ -221,8 +227,10 @@ class Worker(threading.Thread):
             self.log(f"Chromium started in {b.startup_ms} ms "
                      f"(viewport {w}x{h}, {b.memory_kib() // 1024} MB resident)" + (f"; {b.landlock}" if system else ""))
         except Exception as e:
-            if isinstance(e, BrowserRefused) or isinstance(e.__cause__, WatchError):
+            if isinstance(e, Told):
                 self.public_error = str(e)
+            elif isinstance(e.__cause__, WatchError):
+                self.public_error = e.__cause__.public
             self.start_error = str(e).splitlines()[0] if str(e) else type(e).__name__
             if self.browser is not None:
                 self.alive_after_close = self.browser.close()
@@ -274,10 +282,10 @@ class Worker(threading.Thread):
 
     @property
     def browser_end(self):
-        """Why the watch ended the browser (D-260), or None. Known before its processes end, so before a call of this
+        """What the client is told when the watch ended the browser (D-260), or None. Known before its processes end, so before a call of this
         worker fails because of it: the session tells the client the reason, not the consequence."""
         b = self.browser
-        return b.watcher.reason if b is not None else None
+        return b.watcher.public if b is not None else None
 
     def wake(self):
         try:

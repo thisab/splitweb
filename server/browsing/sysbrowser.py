@@ -47,6 +47,10 @@ class BrowserRefused(Exception):
     """The system browser may not be used; the message names the cause."""
 
 
+class Told(BrowserRefused):
+    """One whose text a client may read: it names no path or detail of this server (D-260)."""
+
+
 class Changing(BrowserRefused):
     """Refused for now: something changed while the browser was examined or qualified, or its packages
     are half installed, as during an update. It says nothing against the browser: another try decides."""
@@ -270,24 +274,40 @@ class Dpkg:
 
     def lists(self, names, codename, archive):
         """(versions, date): every version of the packages in the lists of the release's own suites, whatever
-        a pin or a hold says, and when the archive signed the security suite's lists: the newest of the
+        a pin or a hold says, as far as the source's index names the archive's publisher as its origin, and when the archive signed the security suite's lists: the newest of the
         sources whose own list names every package and whose index says that it is this archive
         ({"Origin": .., "Label": ..}). No versions if the lists cannot be read, no date without such a source."""
         before = self.security_dates(codename, archive)     # first: a refresh meanwhile counts as the old lists
         arch = (command(["/usr/bin/dpkg", "--print-architecture"]) or "").strip()
         out = command(["/usr/bin/apt-cache", "madison", *names]) or ""
         suites = {b + s for b in (codename, "stable") for s in ("", "-security", "-updates")}
-        found, named = set(), {}
+        found, named, own = set(), {}, {}
         for line in out.splitlines():
             f = [x.strip() for x in line.split("|")]
             where = f[2].split() if len(f) == 3 else []         # URI, suite/component, architecture, "Packages"
             if len(where) != 4 or f[0] not in names or where[3] != "Packages" or where[1].split("/")[0] not in suites:
                 continue
-            found.add(f[1])
-            if where[2] == arch:
-                named.setdefault(self.index_name(where[0], where[1].split("/")[0]), set()).add(f[0])
+            index = self.index_name(where[0], where[1].split("/")[0])
+            if index not in own:
+                own[index] = self.origin(index) in (archive["Origin"], None)
+            if where[2] == arch and own[index]:         # another publisher's version would never be installed, and refuse for ever
+                found.add(f[1])
+                named.setdefault(index, set()).add(f[0])
         dates = [t for n, t in before.items() if named.get(n, set()) >= set(names)]
         return sorted(found), max(dates, default=None)
+
+    def origin(self, index):
+        """What a source's index says about its publisher: "" for nothing or no index, None if it is there and cannot be read (its
+        versions count then: an error must not hide an update)."""
+        for kind in ("InRelease", "Release"):
+            try:
+                with open(os.path.join(self.LISTS, f"{index}_{kind}"), encoding="utf-8", errors="replace") as f:
+                    return (re.findall(r"^Origin: (.*)$", f.read(65536), re.M) or [""])[0]
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return None
+        return ""
 
     @staticmethod
     def index_name(uri, suite):
@@ -418,9 +438,12 @@ class SystemBrowser:
     def find(self):
         """The Installed browser, from the files and packages as they are now."""
         side, trust = self.profile[self.conf.backend], Trust()
-        managed = watch.policy_files(self.profile["policies"])
+        try:
+            managed = watch.policy_files(self.profile["policies"])
+        except watch.WatchError as e:
+            raise BrowserRefused(str(e)) from e
         if managed:
-            raise BrowserRefused(watch.managed_text(self.profile["title"], managed) + self.profile.get("managed", ""))
+            raise Told(watch.managed_text(self.profile["title"], managed) + self.profile.get("managed", ""))
         paths = [self.conf.executable] if self.conf.executable else side["executables"]
         if self.profile.get("only") and not set(paths) <= set(side["executables"]):
             raise BrowserRefused(f"the {self.conf.profile} profile is for {', '.join(side['executables'])} only")
@@ -441,7 +464,7 @@ class SystemBrowser:
             try:
                 fresh = launch_policy.system_state(up, self.conf.minimum_version) == "new"
             except launch_policy.PolicyError as e:
-                raise BrowserRefused(str(e)) from e
+                raise Told(str(e)) from e
         return Installed(self.conf.backend, self.conf.profile, exe, files, pk, up, self.conf.minimum_version,
                          fresh=fresh, title=self.profile["title"], policies=tuple(self.profile["policies"]), **extra)
 
@@ -487,7 +510,7 @@ class SystemBrowser:
         else:
             newest = st.outstanding[-1][0]
             if st.age_days() >= self.conf.max_lag_days:
-                raise BrowserRefused(f"an update of the browser has been outstanding for {st.age_days():.1f} days "
+                raise Told(f"an update of the browser has been outstanding for {st.age_days():.1f} days "
                                      f"(limit {self.conf.max_lag_days:g}): installed {inst.package_version}, "
                                      f"known {newest}. Install it{self.how_to_update(inst)}")
             self.say("update", f"system browser: update {newest} is not installed (installed {inst.package_version})"
@@ -522,7 +545,7 @@ class SystemBrowser:
                                           f"updates of the browser; keep it updated yourself")
             return
         if problem:
-            raise BrowserRefused(f"{what} {problem}")
+            raise Told(f"{what} {problem}")
         problem = ("are missing or do not name the browser's packages" if not there
                    else f"are more than {LISTS_WARN_DAYS} days old" if days >= LISTS_WARN_DAYS else None)
         self.say("lists", problem and f"system browser: {what} {problem}; new sessions are refused {LISTS_MAX_AGE_DAYS} days "
@@ -542,7 +565,7 @@ class SystemBrowser:
         except updates.StateError as e:
             raise BrowserRefused(str(e)) from e
         if left <= 0:
-            raise BrowserRefused(f"browser version {version} is below the recommended minimum {floor} of {date} ({reason}): "
+            raise Told(f"browser version {version} is below the recommended minimum {floor} of {date} ({reason}): "
                                  f"update the browser")
         self.say("floor", f"system browser: WARNING: version {version} is below the recommended minimum {floor} ({reason}): "
                           f"update the browser; new sessions are refused {launch_policy.GRACE_DAYS} days after {date}")
@@ -658,7 +681,7 @@ def trusted(path):
 def privileged():
     """Root in any form, or any capability: no part of the server runs with it (D-264)."""
     with open("/proc/self/status") as f:
-        return 0 in os.getresuid() or any(line.startswith("CapEff:") and int(line.split()[1], 16) for line in f)
+        return 0 in os.getresuid() or any(line.startswith(("CapEff:", "CapPrm:")) and int(line.split()[1], 16) for line in f)
 
 
 def known_profiles(rel):

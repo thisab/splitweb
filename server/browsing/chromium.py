@@ -6,7 +6,10 @@ BrowserContexts of a shared browser instead without changing the session (D-091)
 Playwright's sync API is used from the session's own thread.
 """
 import os
+import re
 import shutil
+import signal
+import threading
 import time
 
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
@@ -99,15 +102,20 @@ def proc_rss_kib(pid):
     return 0
 
 
+START_S = 90                # a start that takes longer is ended (a session waits 120 s for it) ...
+CLOSE_S = 10                # ... and so is a browser that does not close: it may have stopped answering
+
+
 def renderer_sandboxed(pid, browser_pid):
     """Whether a renderer has seccomp-BPF, no_new_privs and its own user and PID
     namespaces (as server/check_sandbox.py); None if it cannot be read."""
-    return watch.confined(pid, browser_pid or "none")
+    return watch.confined(pid, browser_pid or "none")       # without its number nothing can be told
 
 
 class Browser:
     system = code = None            # the system source only (D-235)
     home = None                     # the private directory of every browser but the pinned shell
+    folder = None                   # the directory of the browser's programs, once it runs
     profile = None                  # Playwright's temporary profile
     landlock = "Landlock: not used"
     has_module = False              # the browser comes with a module for protected content (D-249)
@@ -122,6 +130,8 @@ class Browser:
         self.backend = system.backend if system else backend or DEFAULT_BACKEND
         if self.backend not in BACKENDS:
             raise ValueError(f"unknown browser backend {self.backend!r} (one of {', '.join(BACKENDS)})")
+        if sysbrowser.privileged():
+            raise BackendError("a browser is not started by root or with capabilities")
         t0 = time.monotonic()
         self.xserver = self.bpid = None
         self.guard = Guard(policy if system else policy.for_tests(), self.log).start()
@@ -129,6 +139,9 @@ class Browser:
         self.popups = []            # pages the tab opened (window.open, target=_blank)
         self.nav_requests = 0       # navigation requests of the tab's main frame so far ...
         self.nav_done = 0           # ... and those of them that ended (finished or failed)
+        limit = threading.Timer(START_S, self.kill)     # Playwright waits without a limit for a browser that does not answer
+        limit.daemon = True
+        limit.start()
         try:
             launch_policy.check_driver()
             if system:                  # Playwright's driver inherits this environment
@@ -153,7 +166,7 @@ class Browser:
             program, start = None, {}
             if system:          # the starter takes its variables out again, so self.env stays the browser's environment
                 report = os.path.join(self.home, "landlock")
-                program, start = landlock.command(system.exe.path, self.guard.port, report)
+                program, start = landlock.command(system.exe.path, self.guard.port, report, sorted(self.env))
             try:
                 # The sandbox is always on; there is no option to turn it off (D-091).
                 shell = self.backend == "shell"
@@ -200,7 +213,8 @@ class Browser:
                 self.code = self.verify_code()
                 sysbrowser.check_unchanged(system)
             # the pinned builds' crash handler belongs to the user, like the build itself
-            helper = None if system else os.path.join(os.path.dirname(os.readlink(f"/proc/{self.bpid}/exe")), "chrome_crashpad_handler")
+            self.folder = os.path.dirname(os.readlink(f"/proc/{self.bpid}/exe"))
+            helper = None if system else os.path.join(self.folder, "chrome_crashpad_handler")
             self.watcher.attach(self.bpid, self.own_pids,       # looks again: policies that came meanwhile
                                 lambda p: p == helper or sysbrowser.trusted(p))
             self.watcher.start()
@@ -210,6 +224,8 @@ class Browser:
         except Exception:
             self.close()
             raise
+        finally:
+            limit.cancel()
         self.startup_ms = int((time.monotonic() - t0) * 1000)
 
     def environment(self):
@@ -242,20 +258,32 @@ class Browser:
         return list(dict.fromkeys([p for _, p in self.processes()] + self.own_pids()))
 
     def own_pids(self):
-        """Without asking the browser: the processes of its session, and those whose command
-        line names its private home, such as a crash handler that left the session. For any thread."""
+        """Without asking the browser: the processes of its session, and this account's processes of the browser's own
+        programs whose command line names its private home, such as a crash handler that left the session; before its number is
+        known, the process that was given this browser's network guard. For any thread."""
         found = dict.fromkeys(session_pids(self.bpid) if self.bpid else [])
-        if self.home:
-            mark = os.fsencode(self.home) + b"/"
-            for d in os.listdir("/proc"):
-                if d.isdigit() and int(d) not in found:
-                    try:
-                        with open(f"/proc/{d}/cmdline", "rb") as f:
-                            if mark in f.read():
-                                found[int(d)] = None
-                    except OSError:
-                        pass
+        guard = re.compile(rb"--proxy-server=http://127\.0\.0\.1:%d(?:[\0 ]|$)" % self.guard.port)
+        home = os.fsencode(self.home) + b"/" if self.home else None
+        for d in os.listdir("/proc"):
+            if d.isdigit() and int(d) not in found:
+                try:
+                    if os.stat(f"/proc/{d}").st_uid != os.getuid():
+                        continue
+                    with open(f"/proc/{d}/cmdline", "rb") as f:
+                        line = f.read()
+                    if guard.search(line) or home and home in line and os.path.dirname(os.readlink(f"/proc/{d}/exe")) == self.folder:
+                        found[int(d)] = None
+                except OSError:
+                    pass
         return list(found)
+
+    def kill(self):
+        """Ends every process of this browser at once, from any thread. What waits for an answer from it fails then."""
+        for p in self.own_pids():
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
 
     def verify_code(self):
         """SYSTEM-BROWSER.md 3.1: every executable mapping of every process. Generated code is allowed
@@ -336,7 +364,13 @@ class Browser:
         old.close()
 
     def register_camera(self):
-        protected.Camera(self.page, self.cdp, (lambda: protected.cdm_running(self.own_pids())) if self.has_module else None).register()
+        protected.Camera(self.page, self.cdp, self.module_used if self.has_module else None).register()
+
+    def module_used(self):
+        """Whether the module for protected content runs now, or ran for a while since the last question: a page can use it, copy
+        a picture into a canvas and give it up between two captures."""
+        seen, self.watcher.module_used = self.watcher.module_used, False
+        return protected.cdm_running(self.own_pids()) or seen
 
     def switch_off_protected_content(self):
         """D-249: a smaller surface for pages, never a condition."""
@@ -420,10 +454,19 @@ class Browser:
 
     def close(self):
         """Closes the browser and its proxy; returns the pids still alive afterwards."""
+        limit = threading.Timer(CLOSE_S, self.kill)
+        limit.daemon = True
+        limit.start()
+        try:
+            return self.shut()
+        finally:
+            limit.cancel()
+
+    def shut(self):
         if self.watcher:
             self.watcher.stop()
         pids = [p for _, p in getattr(self, "pids", [])]
-        if self.home and self.bpid:
+        if self.home:
             pids = list(dict.fromkeys(pids + self.all_pids()))
         for step in (lambda: self.context and self.context.close(),
                      lambda: self.browser and self.browser.close(),

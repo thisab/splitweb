@@ -146,12 +146,16 @@ BACKENDS = ("shell", "headed", "headless")
 SHELL_MAY_INSIDE = ("--allow-pre-commit-input", "--ozone-platform=headless")
 
 
+# Playwright's own temporary profile; nothing can follow its name, also not a switch with one dash
+PROFILE = re.compile(r"--user-data-dir=/(?:.*/)?playwright_[A-Za-z0-9_-]+", re.S)
+
+
 def verify(argv, extra, backend, browser_version, system=None, inside=False):
     if backend not in BACKENDS:
         raise ValueError(f"unknown browser backend {backend!r}")
     check_version(browser_version, system)
     profiles = [a for a in argv if a.startswith("--user-data-dir=")]
-    if len(profiles) != 1 or not profiles[0].partition("=")[2]:
+    if len(profiles) != 1 or not PROFILE.fullmatch(profiles[0]):
         raise PolicyError("missing or ambiguous temporary browser profile")
     # PLAYWRIGHT_LEGACY_SCREENSHOT affects this one driver default.
     features = "--enable-features=SkipListAccountsWithoutGaiaCookies"
@@ -199,7 +203,9 @@ def check_inside(command_line, extra, backend, browser_version, system=None):
 
 
 def forbidden(argv):
-    return sorted(FORBIDDEN & {a.partition("=")[0] for a in argv})
+    """Also with one dash, which Chromium accepts, and inside a line that a process has rewritten with spaces."""
+    names = {"--" + w.lstrip("-").partition("=")[0] for a in argv for w in re.split(r"\s+(?=-)", a) if w.startswith("-")}
+    return sorted(FORBIDDEN & names)
 
 
 def check_browser(pid, extra, backend, browser_version, system=None):

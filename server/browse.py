@@ -518,9 +518,9 @@ def main():
         print(f"splitweb browse: WARNING: {old}", flush=True)
     ok, msg = preflight(backend=a.browser, system=a.system)
     if not ok:
-        if a.system is not None and a.system.inst is not None:
-            advice = discover.advice(a.system.inst.exe.path)
-            print("\n" + advice if advice else "", file=sys.stderr, flush=True)
+        advice = discover.after_failure(a.system)
+        if advice:
+            print("\n" + advice, file=sys.stderr, flush=True)
         sys.exit(f"splitweb browse: {msg}")
     print(f"splitweb browse: {msg}", flush=True)
     print(f"splitweb browse: browser backend {a.browser}, frames {a.frames}", flush=True)

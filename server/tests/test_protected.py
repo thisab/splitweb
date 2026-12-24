@@ -4,6 +4,7 @@ A video of one colour, magenta, stands in for a protected one: what decides is w
 and the tests say when it is."""
 import os
 import re
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -114,6 +115,38 @@ class Pictures(FramesTest):
         self.browser.page.evaluate("() => { document.getElementById('plain').parentElement.style.cssText = 'transform: rotate(20deg) scale(1.3)'; }")
         self.assertEqual(self.take()[2], 0)
 
+    def test_a_picture_outside_its_box(self):
+        self.now = True
+        for style, ok in (("overflow: visible; object-fit: cover", False), ("overflow-clip-margin: content-box 40px", False), ("object-fit: cover", True)):
+            self.browser.page.evaluate("s => { document.getElementById('plain').style.cssText = s; }", style)
+            with self.subTest(style):
+                self.camera.begin()
+                self.assertEqual(self.camera.boxes() is not None, ok)
+
+    def test_a_look_that_fails(self):
+        """An element that cannot be found is never taken for one that is not there (found by the review)."""
+        self.now = True
+        real, broken = self.browser.cdp.send, set()
+
+        def send(method, params=None):
+            if method in broken:
+                raise RuntimeError("x")
+            return real(method, params) if params is not None else real(method)
+        with patch.object(self.camera.cdp, "send", send):
+            self.camera.begin()
+            self.assertGreater(len(self.camera.nodes), 5)           # some of them in frames of the same process
+            self.assertTrue(self.camera.boxes())
+            for method in ("DOM.resolveNode", "Runtime.callFunctionOn"):
+                broken.add(method)
+                self.assertIsNone(self.camera.boxes(), method)
+                broken.clear()
+            for method in ("DOM.describeNode", "DOM.performSearch", "DOM.disable"):     # as when an element goes meanwhile
+                broken.add(method)
+                self.assertEqual(self.take(some=None)[2], 0, method)
+                broken.clear()
+        self.browser.page.evaluate("() => document.getElementById('plain').remove()")
+        self.assertIsNotNone(self.camera.boxes())                   # one that is really gone hides nothing
+
     def test_until_the_next_page_load(self):
         """The module's process may end before the picture goes."""
         self.now = True
@@ -172,6 +205,21 @@ class Module(unittest.TestCase):
         self.b.page.goto(f"http://127.0.0.1:{self.port}/text.html")
         self.assertEqual(self.b.page.title(), "Splitweb test: text")
 
+    def test_used_and_given_up_between_two_captures(self):
+        """The process has ended before the next picture is taken; the watch has seen it."""
+        self.assertEqual(self.ask(), "created")
+        end = time.monotonic() + 5
+        while not self.b.watcher.module_used and time.monotonic() < end:
+            time.sleep(0.05)
+        with patch.object(protected, "cdm_running", lambda pids: False):
+            camera = self.b.page._splitweb_camera
+            self.assertTrue(camera.in_use())
+            self.assertTrue(camera.in_use())                # until the next page load
+            self.b.watcher.module_used = False
+            self.b.page.goto(f"http://127.0.0.1:{self.port}/text.html")
+            self.b.watcher.module_used = False
+            self.assertFalse(camera.in_use())
+
     def test_switched_off(self):
         self.b.switch_off_protected_content()
         self.assertIn("switched off for pages", self.b.protected_content)
@@ -205,7 +253,7 @@ class Rules(unittest.TestCase):
                 if n.endswith(".py"):
                     with open(os.path.join(d, n), encoding="utf-8") as f:
                         found += [(n, m[0]) for m in re.finditer(r'"Page\.captureScreenshot"|"Page\.startScreencast"|"Page\.printToPDF"'
-                                                                 r'|"HeadlessExperimental[^"]*"|\.screenshot\(|\.pdf\(', f.read())]
+                                                                 r'|"HeadlessExperimental[^"]*"|\.screenshot\(|\.pdf\(', f.read().replace("'", '"'))]
         # qualify.py: a local page, and only a digest of it
         self.assertEqual(sorted(found), [("protected.py", '"Page.captureScreenshot"'), ("protected.py", ".screenshot("),
                                          ("qualify.py", ".screenshot(")])

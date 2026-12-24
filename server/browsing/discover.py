@@ -149,6 +149,14 @@ def abi():
     return ""
 
 
+def after_failure(manager):
+    """advice() if the qualification found that the browser cannot start, and "" for every other refusal. manager: the
+    SystemBrowser or None."""
+    failed = manager and manager.inst and manager.report and any(
+        (tier, name, ok) == ("boundary", "launch", False) for tier, name, ok, _ in manager.report["checks"])
+    return advice(manager.inst.exe.path) if failed else ""
+
+
 def advice(exe):
     """For people, after the browser failed: what keeps its sandbox from starting and what can be done; "" if no known
     restriction does. Alternatives without an administrator come first."""
@@ -180,6 +188,8 @@ profile {name} {exe} flags=(unconfined) {{
 }}
 END
 sudo apparmor_parser -r /etc/apparmor.d/{name}
+
+If the system already has a profile for this program under another name, add the line "userns," to that one instead.
 
 What it means: only the program at this path may create user namespaces again, as Google Chrome's own package may. Whoever can
 write to that path can use the permission too, so it is safest for a program that only root can change.

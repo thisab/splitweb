@@ -101,8 +101,8 @@ def server_code():
 def runtime():
     """A Python that belongs to this copy of the server (the portable directory): every file of it is part of the key, its
     caches too, because nothing writes there (-B). A Python of the system belongs to its packages."""
-    top = os.path.realpath(sys.prefix)
-    return _ids([top]) if sys.prefix == sys.base_prefix and top.startswith(os.path.realpath(ROOT) + os.sep) else None
+    top = os.path.realpath(sys.base_prefix)
+    return _ids([top]) if top.startswith(os.path.realpath(ROOT) + os.sep) else None
 
 
 def running():

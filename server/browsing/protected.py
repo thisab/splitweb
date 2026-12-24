@@ -31,6 +31,9 @@ READY_JS = "document.readyState === 'complete' && typeof chrome === 'object' && 
 # The boxes of the elements in document coordinates; null: an effect on the way up can put their pixels elsewhere
 BOXES_JS = """(...els) => { const out = [];
   for (const e of els) { if (!e || !e.isConnected || e.ownerDocument !== document) continue;
+    const own = getComputedStyle(e);                // only then can a picture leave its element's box
+    if (/^(video|canvas)$/.test(e.localName) && (own.overflowX === 'visible' || own.overflowY === 'visible'
+        || (parseFloat((own.overflowClipMargin || '').split(' ').pop()) || 0) > 0)) return null;
     for (let a = e; a; a = a.assignedSlot || a.parentElement || (a.getRootNode && a.getRootNode().host)) {
       const s = getComputedStyle(a);
       if (s.filter !== 'none' || (s.webkitBoxReflect && s.webkitBoxReflect !== 'none')) return null; }
@@ -140,10 +143,11 @@ class Camera:
         return self.find() != self.nodes if self.hot else self.in_use()
 
     def find(self):
-        """backendNodeIds of the elements in all documents of the tab's own process, closed shadow trees included."""
+        """backendNodeIds of the elements in all documents of the tab's own process, closed shadow trees included. If the
+        page changes meanwhile, or anything else fails, the list is one that equals no other and paints everything over."""
         out = []
-        self.cdp.send("DOM.enable")
         try:
+            self.cdp.send("DOM.enable")
             self.cdp.send("DOM.getDocument", {"depth": 0})
             for tag in TAGS:
                 r = self.cdp.send("DOM.performSearch", {"query": f"<{tag}>", "includeUserAgentShadowDOM": True})
@@ -151,15 +155,34 @@ class Camera:
                     ids = self.cdp.send("DOM.getSearchResults", {"searchId": r["searchId"], "fromIndex": 0,
                                                                  "toIndex": r["resultCount"]})["nodeIds"]
                     out += [self.cdp.send("DOM.describeNode", {"nodeId": i})["node"]["backendNodeId"] for i in ids]
+        except Exception:
+            out = [object()]
         finally:
-            self.cdp.send("DOM.disable")
+            try:
+                self.cdp.send("DOM.disable")
+            except Exception:
+                pass
         return out
+
+    def elsewhere(self, node):
+        """Whether a node that this document's world does not know is gone or belongs to a frame, whose box is painted over."""
+        try:
+            o = self.cdp.send("DOM.resolveNode", {"backendNodeId": node, "objectGroup": GROUP})["object"]["objectId"]
+        except Exception as e:
+            return "No node with given id found" in str(e)
+        r = self.cdp.send("Runtime.callFunctionOn", {
+            "functionDeclaration": "function() { const v = this.ownerDocument.defaultView; return !this.isConnected || !v || v !== v.parent }",
+            "objectId": o, "returnByValue": True})
+        return r["result"].get("value") is True
 
     def boxes(self):
         """The boxes to paint over now, or None for everything. Elements inside a frame are covered by its box."""
         w = World(self.cdp)
         try:
-            return w.call(BOXES_JS, [w.resolve(n, GROUP) for n in self.nodes], GROUP)
+            known = [(n, w.resolve(n, GROUP)) for n in self.nodes]
+            if not all(o or self.elsewhere(n) for n, o in known):
+                return None
+            return w.call(BOXES_JS, [o for _, o in known], GROUP)
         except Exception:
             return None
         finally:

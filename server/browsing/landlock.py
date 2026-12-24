@@ -10,6 +10,7 @@ import ctypes
 import errno
 import json
 import os
+import signal
 import socket
 import sys
 
@@ -75,12 +76,12 @@ def restrict(port, abi):
             + (["no abstract Unix sockets or signals to other programs"] if abi >= 6 else []))
 
 
-def command(exe, port, report):
+def command(exe, port, report, keep=()):
     """(program for the driver to start, variables to add to its environment); the browser itself if the starter
-    cannot run."""
+    cannot run. keep: the names of the browser's own variables."""
     if not os.access(STARTER, os.X_OK):
         return exe, {}
-    spec = {"exe": exe, "port": port, "report": report, "at_most": AT_MOST}
+    spec = {"exe": exe, "port": port, "report": report, "at_most": AT_MOST, "keep": list(keep)}
     return STARTER, dict(zip(VARIABLES, (json.dumps(spec), sys.executable, PROGRAM)))
 
 
@@ -114,6 +115,10 @@ def main():
             json.dump(r, f)
     except OSError:
         pass
+    for v in set(os.environ) - set(spec["keep"]):       # what the shell in between added
+        del os.environ[v]
+    for s in (signal.SIGPIPE, signal.SIGXFSZ):          # Python ignores them, and a new program would inherit that
+        signal.signal(s, signal.SIG_DFL)
     os.execv(spec["exe"], [spec["exe"], *sys.argv[1:]])
 
 

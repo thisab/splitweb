@@ -150,6 +150,19 @@ class Browsers(System):
             self.assertEqual(conf.executable, f.where if f.profile == "generic" else None)
 
 
+class AfterFailure(System):
+    def test_only_when_the_browser_did_not_start(self):
+        """An outstanding update or a failed function says nothing about the sandbox (found by the review)."""
+        from types import SimpleNamespace as N
+        inst = N(exe=N(path="/srv/x/chrome"))
+        with patch.object(D, "browsers", lambda: []):
+            for checks, there in ((None, False), ([["boundary", "launch", False, "x"]], True), ([["boundary", "launch", True, ""]], False),
+                                  ([["boundary", "launch", True, ""], ["function", "link", False, "x"]], False)):
+                m = N(inst=inst, report=checks and {"checks": checks})
+                self.assertEqual("sudo" in D.after_failure(m), there, checks)
+        self.assertEqual((D.after_failure(None), D.after_failure(N(inst=None, report=None))), ("", ""))
+
+
 class Program(unittest.TestCase):
     def test_list(self):
         """As a user calls it; it leaves nothing behind."""

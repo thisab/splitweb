@@ -1,5 +1,6 @@
 """The watch over a running browser (D-250, D-260): administrative policies and child processes."""
 import os
+import resource
 import select
 import shutil
 import signal
@@ -142,14 +143,15 @@ class Processes(Directories):
         except OSError:
             pass
 
-    def watch(self, p, policies=True, trusted=lambda path: False):
+    def watch(self, p, policies=True, trusted=lambda path: False, start=True, log=None):
         from browsing.chromium import session_pids
         self.log, self.ended = [], threading.Event()
-        w = watch.Watch([self.top] if policies else [], "Test Browser", self.log.append)
+        w = watch.Watch([self.top] if policies else [], "Test Browser", log or self.log.append)
         w.ended = self.ended.set
         self.addCleanup(w.stop)
         w.attach(p.pid, lambda: session_pids(p.pid), trusted)
-        w.start()
+        if start:
+            w.start()
         return w
 
     @staticmethod
@@ -230,13 +232,72 @@ class Policies(Processes):
         w.stop()                            # again: nothing happens
 
     def test_another_process_with_that_number(self):
-        """The browser has ended and its number belongs to a stranger: nobody is killed."""
+        """The browser has ended and its number belongs to a stranger: nobody is killed, and there is nothing left to watch."""
+        p, stranger = self.browser(), self.browser()
+        w = self.watch(p)
+        p.kill()
+        p.wait()
+        w.pids, w.bpid = (lambda: [stranger.pid]), stranger.pid
+        self.put("managed", "x.json")
+        self.assertTrue(wait_for(lambda: not w.is_alive()))
+        w.kill()
+        self.assertIsNone(w.reason)
+        self.assertIsNone(stranger.poll())
+
+    def test_processes_left_by_a_browser_that_ended(self):
+        """Those that were seen before are ended, by number and start time."""
+        p = self.browser(children=[self.child()])
+        w = self.watch(p)
+        kids = [k for k, _ in w.known if k != p.pid]
+        p.kill()
+        p.wait()
+        self.assertEqual(len(kids), 1)
+        w.kill()
+        self.assertTrue(wait_for(lambda: (watch.status(kids[0]) or "Z")[0] in "ZX"))
+
+    def test_no_descriptors_left(self):
+        """The browser is ended all the same; and it is not taken for a managed computer."""
+        self.make("managed")
+        p = self.browser()
+        w = self.watch(p, start=False)
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        held = []
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (max(map(int, os.listdir("/proc/self/fd"))) + 8, hard))
+            with self.assertRaises(OSError):
+                while True:
+                    held.append(os.open("/dev/null", os.O_RDONLY))
+            w.start()
+            self.assertTrue(self.ended.wait(watch.END_S + 3))
+            self.assertEqual(p.wait(1), -signal.SIGKILL)
+        finally:
+            for fd in held:
+                os.close(fd)
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        self.assertNotIn("administrator", w.reason + w.public)
+
+    def test_a_log_that_nobody_reads(self):
+        """The policy still ends the browser while an earlier note is stuck in the output."""
+        self.make("managed")
+        tool = shutil.copy2("/bin/sh", os.path.join(self.tmp, "tool"))
+        stuck = threading.Event()
+        self.addCleanup(stuck.set)
+        p = self.browser(children=[[tool, "-c", "read x </dev/zero"]])
+        w = self.watch(p, trusted=lambda path: True, log=lambda s: stuck.wait(30))
+        self.assertLess(self.ends(w, p, lambda: self.put("managed", "x.json")), 1.5)
+
+    def test_what_a_client_reads(self):
+        """No path, number or name from inside the server, but the words about a managed computer."""
+        p = self.browser(children=[self.child("--type=utility", "--no-sandbox")])
+        with self.assertRaises(watch.WatchError) as e:
+            self.watch(p, policies=False)
+        self.assertIn("--no-sandbox", str(e.exception))
+        self.assertEqual(e.exception.public, watch.PUBLIC)
+        self.assertNotRegex(watch.PUBLIC, r"[/\d]")
         p = self.browser()
         w = self.watch(p)
-        w.born = "1"
-        self.put("managed", "x.json")
-        self.assertTrue(self.ended.wait(5))
-        self.assertIsNone(p.poll())
+        self.ends(w, p, lambda: self.put("managed", "x.json"))
+        self.assertEqual(w.public, w.reason)
 
 
 class Children(Processes):
@@ -278,6 +339,31 @@ class Children(Processes):
             finally:
                 c.kill()
                 c.communicate()
+
+    def test_a_program_replaced_by_an_update(self):
+        """A helper of the browser that was right before and whose file a package update has replaced since."""
+        tool = shutil.copy2("/bin/sh", os.path.join(self.tmp, "tool"))
+        p, accepted = self.browser(), set()
+        c = subprocess.Popen([tool, "-c", "read x"], stdin=subprocess.PIPE)
+        try:
+            time.sleep(0.05)
+            first = watch.judge(c.pid, p.pid, lambda path: path == tool, accepted)
+            os.unlink(tool)
+            self.assertEqual(watch.judge(c.pid, p.pid, lambda path: path == tool, accepted), first)
+            self.assertIsNone(first[0])
+            self.assertIn("unknown program", watch.judge(c.pid, p.pid, lambda path: path == tool)[0])
+        finally:
+            c.kill()
+            c.communicate()
+
+    def test_a_filter_from_the_server_proves_nothing(self):
+        """In a container or a service every process has a system-call filter: the browser's own must come on top."""
+        st = {"Seccomp": "2", "NoNewPrivs": "1", "Seccomp_filters": "1"}
+        for mine, browsers, want in ((st, {"Seccomp": "0", "Seccomp_filters": "0"}, True), (st, st, False),
+                                     ({**st, "Seccomp_filters": "2"}, st, True), ({**st, "NoNewPrivs": "0"}, {"Seccomp_filters": "0"}, False),
+                                     ({"Seccomp": "2", "NoNewPrivs": "1"}, {"Seccomp": "0"}, True), ({"Seccomp": "2", "NoNewPrivs": "1"}, {"Seccomp": "2"}, None)):
+            with self.subTest(mine), patch.object(watch, "fields", {1: mine, 2: browsers}.__getitem__):
+                self.assertIs(watch.confined(1, 2, namespaces=False), want)
 
     def test_forbidden_switch(self):
         p = self.browser(children=[self.child("--type=utility", "--no-sandbox")])
@@ -336,10 +422,10 @@ class Session(unittest.TestCase):
 
     def test_refused_at_the_start(self):
         from browsing.chromium import BackendError
-        from browsing.sysbrowser import BrowserRefused
+        from browsing.sysbrowser import BrowserRefused, Told
         policy = BackendError("the policy")
-        policy.__cause__ = watch.WatchError("the policy")
-        for e, text in ((BrowserRefused("the reason"), "the reason"), (policy, "the policy"),
+        policy.__cause__ = watch.WatchError("/some/path", "the policy")
+        for e, text in ((Told("the reason"), "the reason"), (policy, "the policy"), (BrowserRefused("/some/path"), "The server's log says why"),
                         (BackendError("/some/path"), "The server's log says why")):
             s = self.session()
             with patch("browsing.chromium.Browser", side_effect=e), patch("browse.log"), patch("swcore.session.log"):
@@ -359,6 +445,48 @@ class Session(unittest.TestCase):
 
 
 class Real(Directories):
+    def test_a_browser_that_does_not_answer(self):
+        """Neither its start nor its end waits for ever, nothing stays behind, and the watch is not needed for it."""
+        from browsing import chromium
+        from browsing.netguard import Policy
+        b = chromium.Browser(Policy(), 640, 480)
+        os.kill(b.bpid, signal.SIGSTOP)
+        pids, home, t = b.own_pids(), b.home, time.monotonic()
+        with patch.object(chromium, "CLOSE_S", 1.5):
+            self.assertEqual(b.close(), [])
+        self.assertLess(time.monotonic() - t, 8)
+        self.assertGreater(len(pids), 3)
+        self.assertEqual([p for p in pids if (watch.status(p) or "Z")[0] not in "ZX"], [])
+        self.assertFalse(home and os.path.exists(home))
+        real, seen = chromium.Browser.watch, []
+
+        def stop(self, page):
+            seen.extend(self.own_pids())            # before its number is known
+            os.kill(seen[0], signal.SIGSTOP)
+            return real(self, page)
+        t = time.monotonic()
+        with patch.object(chromium.Browser, "watch", stop), patch.object(chromium, "START_S", 4), patch.object(chromium, "CLOSE_S", 1.5):
+            self.assertRaises(Exception, chromium.Browser, Policy(), 640, 480)
+        self.assertLess(time.monotonic() - t, 14)
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(wait_for(lambda: (watch.status(seen[0]) or "Z")[0] in "ZX"))
+
+    def test_a_stranger_that_names_the_private_home(self):
+        """Another program with the directory on its command line is neither judged nor ended with the browser."""
+        from browsing import chromium
+        from browsing.netguard import Policy
+        b = chromium.Browser(Policy(), 640, 480)
+        c = subprocess.Popen([sys.executable, "-c", SLEEP, f"{b.home}/x"])
+        try:
+            time.sleep(1.5)
+            self.assertNotIn(c.pid, b.own_pids())
+            self.assertIsNone(b.watcher.reason)
+            self.assertEqual(b.close(), [])
+            self.assertIsNone(c.poll())
+        finally:
+            c.kill()
+            c.wait()
+
     def test_a_page_that_never_yields(self):
         """The worker is blocked in a page; the policy appears; the session knows at once and closing is quick."""
         from browsing.netguard import Policy

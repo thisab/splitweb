@@ -73,7 +73,7 @@ def main():
     except (sysbrowser.BrowserRefused, updates.StateError) as e:
         error = str(e)
     inst = m.inst if m else None
-    advice = discover.advice(inst.exe.path) if error and inst else ""
+    advice = discover.after_failure(m) if error else ""
     checks = m.report["checks"] if m and m.report else []
     out = {"accepted": error is None, "error": error, "notes": notes, "advice": advice,
            "browser": None if inst is None else {

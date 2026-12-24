@@ -3,6 +3,7 @@ import errno
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -56,7 +57,7 @@ class Starter(unittest.TestCase):
         guard, other, name = self.listen(), self.listen(), self.listen(f"splitweb-{os.path.basename(self.d)}-{at_most}")
         report = os.path.join(self.d, f"report-{at_most}")
         with patch.object(landlock, "AT_MOST", at_most):
-            program, extra = landlock.command(self.exe, guard, report)
+            program, extra = landlock.command(self.exe, guard, report, ["HOME", "PATH"])
         self.assertEqual(program, landlock.STARTER)
         r, w = os.pipe(), os.pipe()
         os.write(r[1], b"hello")
@@ -69,7 +70,8 @@ class Starter(unittest.TestCase):
             got = json.loads(f.read())
         self.assertEqual(os.waitpid(pid, 0)[1], 0)
         self.assertEqual((got["pid"], got["args"], got["pipe"]), (pid, args, "hello"))
-        self.assertEqual([v for v in got["env"] if v.startswith("SPLITWEB")], [])
+        self.assertLessEqual({"HOME", "PATH"}, set(got["env"]))
+        self.assertLessEqual(set(got["env"]), {"HOME", "PATH", "LC_CTYPE"})     # Python itself adds the last one in the probe
         return got, landlock.describe(report)
 
     def results(self, got):
@@ -99,7 +101,7 @@ class Starter(unittest.TestCase):
     def test_rules_that_fail(self):
         """Another value of the port than a port: the rules are refused by the kernel, the browser starts all the same."""
         guard = self.listen()
-        spec = {"exe": self.exe, "port": 70000, "report": os.path.join(self.d, "r"), "at_most": None}
+        spec = {"exe": self.exe, "port": 70000, "report": os.path.join(self.d, "r"), "at_most": None, "keep": ["HOME"]}
         got, _ = self.start(SPLITWEB_START=json.dumps(spec))
         self.assertEqual(got["other"], 0)
         self.assertIn("Landlock: not used (", landlock.describe(spec["report"]))
@@ -112,6 +114,13 @@ class Starter(unittest.TestCase):
         if landlock.version() >= 6:
             r = subprocess.run([sys.executable, "-I", "-c", code, os.path.dirname(os.path.dirname(landlock.PROGRAM))], capture_output=True, text=True)
             self.assertIn("the rules have no effect", r.stdout)
+
+    def test_no_signal_stays_ignored(self):
+        """Python ignores SIGPIPE and SIGXFSZ for itself; the browser gets the ordinary behaviour."""
+        report = os.path.join(self.d, "report")
+        program, extra = landlock.command("/usr/bin/grep", self.listen(), report, ["PATH"])
+        out = subprocess.run([program, "SigIgn", "/proc/self/status"], env={"PATH": "/usr/bin:/bin", **extra}, capture_output=True, text=True).stdout
+        self.assertEqual(int(out.split()[1], 16) & (1 << signal.SIGPIPE - 1 | 1 << signal.SIGXFSZ - 1), 0, out)
 
     def test_starter_that_cannot_run(self):
         with patch.object(landlock, "STARTER", os.path.join(self.d, "none")):

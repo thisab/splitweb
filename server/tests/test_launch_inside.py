@@ -3,7 +3,7 @@ import unittest
 
 from browsing import launch_policy as policy
 
-BASE = policy.COMMON + policy.SHELL + policy.REQUIRED + ["--user-data-dir=/tmp/a b", "--enable-features=SkipListAccountsWithoutGaiaCookies"]
+BASE = policy.COMMON + policy.SHELL + policy.REQUIRED + ["--user-data-dir=/tmp/a b/playwright_x-Y1", "--enable-features=SkipListAccountsWithoutGaiaCookies"]
 B, E = policy.MARKERS
 
 
@@ -37,6 +37,9 @@ class Inside(unittest.TestCase):
     def test_forbidden_switches(self):
         self.assertEqual(policy.forbidden(["--type=renderer", "--no-first-run", "--no-zygote-sandbox"]), [])
         self.assertEqual(policy.forbidden(["--type=gpu-process", "--no-zygote=1", "--no-sandbox"]), ["--no-sandbox", "--no-zygote"])
+        for args in (["-no-sandbox"], ["--type=renderer -no-sandbox"], ["--type=renderer --lang=x --no-sandbox"], ["--type=renderer\t-no-sandbox=1"]):
+            self.assertEqual(policy.forbidden(args), ["--no-sandbox"], args)
+        self.assertEqual(policy.forbidden(["--user-data-dir=/a-no-sandbox", "no-sandbox"]), [])
 
     def test_headed_adds_nothing(self):
         base = [a for a in BASE if a not in policy.SHELL]

@@ -106,7 +106,8 @@ def enter(env=os.environ, at_exit=atexit.register):
         after = snapshot(watched)
         if after != before:
             bad = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
-            print(f"tests: FAILED: the account's own home changed during the run: {len(bad)} entries, first {bad[0]}", file=sys.stderr)
+            print(f"tests: FAILED: the account's own home changed during the run: {len(bad)} entries, first {bad[0]}. "
+                  f"A Splitweb server of this account that runs meanwhile writes there too", file=sys.stderr)
             sys.stdout.flush()
             sys.stderr.flush()
             os._exit(1)                             # a later sys.exit value would not count any more

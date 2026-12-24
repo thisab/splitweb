@@ -284,6 +284,8 @@ def write_pack(path, items, rows):
 
 
 def main():
+    from tests import ownhome
+    ownhome.enter()                 # never the account's own home (D-256)
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     if "--live" in sys.argv:

@@ -672,13 +672,13 @@ class DpkgOutput(unittest.TestCase):
                          ("2-2", "stable-updates")))
         out += "\n chromium | 9-1 | http://deb.example trixie/main Sources\n other | 8-1 | http://x trixie/main amd64 Packages"
         k = S.Dpkg()
-        with mock.patch.object(k, "security_dates", lambda *a: {"deb.example_dists_trixie-security": 5.0}), \
+        with mock.patch.object(k, "security_dates", lambda *a: {"deb.example_dists_trixie-security": 5.0}), mock.patch.object(k, "origin", lambda n: "Debian"), \
                 mock.patch.object(S, "command", lambda argv, ok=(0,): "amd64\n" if argv[0].endswith("dpkg") else out):
             self.assertEqual(k.lists(["chromium"], "trixie", ARCHIVE), (["2-1", "2-2", "3-1"], 5.0))
             # no date when the security suite's list does not name every package
             self.assertEqual(k.lists(["chromium", "other"], "trixie", ARCHIVE), (["2-1", "2-2", "3-1", "8-1"], None))
             real, out = out, out.replace("trixie-security/main amd64", "trixie-security/main i386")
-            self.assertEqual(k.lists(["chromium"], "trixie", ARCHIVE), (["2-1", "2-2", "3-1"], None))    # another architecture's
+            self.assertEqual(k.lists(["chromium"], "trixie", ARCHIVE), (["2-1", "2-2"], None))      # another architecture's
             out = real.replace("trixie-security", "trixie")
             self.assertEqual(k.lists(["chromium"], "trixie", ARCHIVE)[1], None)
             out = None
@@ -712,6 +712,21 @@ class DpkgOutput(unittest.TestCase):
         with open(os.path.join(d, name), "w") as f:
             f.write(f"-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\nOrigin: {origin}\nLabel: {label}\nCodename: {code}\n"
                     f"Date: {date}\nSHA256:\n")
+
+    def test_versions_of_other_publishers_do_not_count(self):
+        """Found by the review: a version that can never be installed would refuse the browser for ever."""
+        lines = "".join(f"google-chrome-stable | {v} | {uri} stable/main {arch} Packages\n" for v, uri, arch in (
+            ("159.0.8154.120-1", "https://dl.google.com/linux/chrome-stable/deb", "amd64"), ("999.0.0.1-1", "http://mirror.example", "amd64"),
+            ("998.0.0.1-1", "https://dl.google.com/linux/chrome-stable/deb", "arm64"), ("997.0.0.1-1", "http://unsigned.example", "amd64"),
+            ("160.0.8200.9-1", "http://unreadable.example", "amd64")))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(S.Dpkg, "LISTS", d), \
+                mock.patch.object(S, "command", lambda argv, ok=(0,): "amd64\n" if "--print-architecture" in argv else lines):
+            self.index(d, "dl.google.com_linux_chrome-stable_deb_dists_stable_InRelease", "nonsense", "stable", "Google LLC", "Google")
+            self.index(d, "mirror.example_dists_stable_InRelease", code="stable", origin="Example")
+            self.index(d, "mirror.example_dists_stable_Release", code="stable", origin="Google LLC")
+            os.mkdir(os.path.join(d, "unreadable.example_dists_stable_InRelease"))      # an error hides no update; nor does a bad date
+            self.assertEqual(S.Dpkg().lists(["google-chrome-stable"], "stable", self.chrome()["archive"]),
+                             (["159.0.8154.120-1", "160.0.8200.9-1"], None))
 
     def test_security_dates(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(S.Dpkg, "LISTS", d):

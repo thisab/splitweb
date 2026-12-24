@@ -25,7 +25,7 @@ class Arguments(unittest.TestCase):
         with patch.object(policy, "version", return_value="unknown"):
             self.assertRaises(policy.PolicyError, policy.check_driver)
         base = policy.COMMON + policy.SHELL + policy.REQUIRED + [
-            "--user-data-dir=/tmp/test", "--enable-features=SkipListAccountsWithoutGaiaCookies"]
+            "--user-data-dir=/tmp/playwright_test-1", "--enable-features=SkipListAccountsWithoutGaiaCookies"]
         policy.verify(base, [], "shell", policy.BROWSER_VERSION)
         self.assertRaises(policy.PolicyError, policy.verify, base, [], "shell", "unknown")
         for switch in ("--disable-features=HttpsUpgrades", "--disable-webgl", "--no-sandbox",
@@ -34,6 +34,10 @@ class Arguments(unittest.TestCase):
             with self.subTest(switch=switch):
                 self.assertRaises(policy.PolicyError, policy.verify,
                                   base + [switch], [], "shell", policy.BROWSER_VERSION)
+        for profile in ("", "/tmp/other", "playwright_x", "/tmp/playwright_x -no-sandbox", "/tmp/playwright_x/../y", "/tmp/playwright_x\n"):
+            with self.subTest(profile=profile):
+                self.assertRaises(policy.PolicyError, policy.verify, [a for a in base if not a.startswith("--user-data")] + [
+                    "--user-data-dir=" + profile], [], "shell", policy.BROWSER_VERSION)
         for switch in ("--disable-webgl", "--remote-debugging-pipe"):
             self.assertRaises(policy.PolicyError, policy.verify, [a for a in base if a != switch],
                               [], "shell", policy.BROWSER_VERSION)

@@ -9976,7 +9976,8 @@ makes this rarer but leaves 0.4 to 2.9 % in the simulation, because the next rea
 - No capture starts unless its estimated time fits before the end, also when all the frames hold still.
 - If a reading stalls beyond the reserve, the capture is given up as before, but only for this request.
 - Marked as frames that keep changing are only those that were seen to: between two readings, or during a second capture. Not marked are frames that held still too late, or that were
-  read too few times to tell; the log names both. That holds once: if the next recovery cannot tell either, the frame is marked.
+  read too few times to tell; the log names both. That holds once: if the next recovery that cannot tell meets the frame again, it is marked, whatever other frames did in between. A request that was abandoned
+  decides nothing.
 - The budget, the deadline, the number of captures and the comparison of the frame's state before and after each capture (D-214) are unchanged.
 
 **Alternatives.** Reserving the previous reading's length only: see above. Reserving twice the longest reading of the whole recovery: one slow reading at the start would end the recovery
@@ -10107,6 +10108,8 @@ does not (`docs/d/PORTABLE-TRIALS.md`, 9.5), so a rule that reads `/proc` only w
 - The age of a recommended floor follows the rule for updates: once its date has come, the age is recorded, and it grows on when the clock goes back.
 - Lists signed later than the time the clock shows mean a wrong clock. Managed mode refuses, personal mode warns. The ages of known updates do not depend on it.
 - A record of updates that is damaged still refuses in both modes: it may have held a known update. So does a clock that is behind the recorded time after a restart of the computer.
+- A version counts as an update only from an index that names the archive's publisher as its origin, for this computer's architecture. Another publisher's version could never be installed and would refuse the
+  browser for ever. An index that is there and cannot be read hides nothing: its versions count.
 - Profile `chrome`: only the package `google-chrome-stable`, only at `/opt/google/chrome/chrome`, on any distribution with Debian packages. Its update state comes from lists whose index says
   that it is Google's stable archive. The generic profile refuses this path and names the profile to use.
 
@@ -10150,7 +10153,12 @@ other threads were running, and went on without it. Two of Chromium's own switch
   enter its sandbox.
 - Chromium runs its network, audio and video capture services without a sandbox on Linux by its own design. Another service of that kind is logged, not refused.
 - The thread kills the processes first and explains afterwards. The client gets the protocol's fatal `ERROR` 6 (`SERVER_BUSY`), the only fatal code that describes a server that cannot serve.
-  A session whose browser cannot start now gets the same error with the reason instead of a closed connection. Reasons with internal details go to the log only.
+  A session whose browser cannot start now gets the same error with the reason instead of a closed connection. Reasons with internal details go to the log only: a client reads the words about a managed
+  computer, versions and updates, and otherwise that a safety check failed.
+- The browser's own process is held by a kernel handle (pidfd), so it can be ended when the server can open nothing more, and never a stranger that got its number. Messages are logged from another thread.
+- A process must have a system-call filter of its own, more than the browser process has: in a container or a service all have an inherited one.
+- A helper program found right stays right when a package update replaces its file while it runs.
+- A browser that does not answer is ended after 90 s at its start and after 10 s at its end; Playwright alone would wait without a limit.
 - The process that hosts the protected-content module is checked like the others and logged once. It never ends a session (D-249).
 
 **Alternatives.** Watching once for the whole server: one session's end would depend on another's thread. A new protocol error code: old clients would show it the same way, and the protocol would change
@@ -10184,7 +10192,7 @@ each screenshot, and it misses a video that the page never puts into its documen
 
 **Decision.**
 - Chrome's Widevine module decrypts in a process of its own on Linux. Protected pictures can exist only while that process exists, or on a page that it was used on. The server looks for it before and
-  after each run of screenshots; the rest is needed only if it is found, until the next page load. A browser that has no such module is never asked.
+  after each run of screenshots; the rest is needed only if it is found, until the next page load. The watch of D-260 reports a process that came and went between two captures. A browser that has no such module is never asked.
 - Then every video, canvas and embedded frame of the page is painted over, in the decoded screenshot and before anything is cut out of it. Positions are read before and after each
   screenshot; if they changed, it is taken again once and then painted over completely. So is everything when a filter or a reflection on the way up can put pixels elsewhere.
 - A bitmap that is painted over by half or more is not sent; the client shows a placeholder.
@@ -10195,7 +10203,8 @@ each screenshot, and it misses a video that the page never puts into its documen
 **Alternatives.** Media keys read in every frame, as D-255 had it: more precise for ordinary canvases and frames on such pages, slower on every page, and blind to videos outside the document.
 
 **Not covered.** A page that copies such a video into a canvas and shows that as an image file, or that uses keys which the page itself holds in the clear (Clear Key): these are not protected content in
-this sense.
+this sense. Pictures that leave the video's box through a filter inside a closed component of the page, through an element with a prefixed name, or during a view transition.
+All this matters only where switching off failed.
 
 **Costs.** About 12 ms per capture in browsers with the module. While a page uses the module, its other canvases and frames are placeholders too. That state occurs only if switching off failed.
 
@@ -10209,7 +10218,7 @@ release is old (D-248, D-253), and for the runtime's files in the qualification 
   be used last, with the reason; Snap, Flatpak and other Chrome channels are named so that a user knows why they do not count. It shows the settings that would choose each one. Nothing is chosen or started.
 - Whether AppArmor allows a program its sandbox is estimated from the profile files that everybody can read; which profiles are loaded is known to root only. The estimate orders the list and chooses the
   text after a failure. It never permits or refuses anything: only the qualification does.
-- After a failure caused by a known restriction, the text names the restriction, its purpose, ways without an administrator, the exact file for one program, what it permits, how to check it and how to
+- After a failed start of the browser, and only then, the text looks for a known restriction. It names the restriction, its purpose, ways without an administrator, the exact file for one program, what it permits, how to check it and how to
   remove it. For a setting of the whole kernel no command is given, because no narrow exception exists. A path with unusual characters gets no command either.
 - Splitweb never runs a command that needs an administrator. A test searches the server's source for such programs.
 - A published release knows its date. From 6 months on, the server warns at its start, and an idle server when the time comes. It never refuses because of its age. The source tree has no date.
