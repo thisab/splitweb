@@ -84,7 +84,7 @@ class HeadedEnvironment(unittest.TestCase):
 
     def test_the_x11_only_flags(self):
         from browsing import chromium
-        for f in ("--disable-gpu", "--ozone-platform=x11", "--mute-audio", "--hide-scrollbars"):
+        for f in ("--ozone-platform=x11", "--mute-audio", "--hide-scrollbars"):
             self.assertIn(f, chromium.HEADED_ARGS)
         self.assertTrue(chromium.NO_PULSE.startswith("unix:/dev/null/"))
 

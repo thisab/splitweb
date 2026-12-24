@@ -29,7 +29,7 @@ class Inside(unittest.TestCase):
         """The headless shell has no settings page and shows what it adds only inside."""
         for a in ([], [policy.SHELL_MAY_INSIDE[0]], list(policy.SHELL_MAY_INSIDE)):
             self.check(BASE + a, backend="shell")
-        for a in ([B, E], ["--noerrdialogs"], ["--disable-gpu"] * 2, ["--ozone-platform=x11"], ["--no-sandbox"]):
+        for a in ([B, E], ["--noerrdialogs"], ["--disable-gpu"], ["--ozone-platform=x11"], ["--no-sandbox"]):
             with self.subTest(a):
                 self.assertRaises(policy.PolicyError, self.check, BASE + a, backend="shell")
         self.assertRaises(policy.PolicyError, policy.verify, BASE + ["--disable-gpu"], [], "shell", policy.BROWSER_VERSION)

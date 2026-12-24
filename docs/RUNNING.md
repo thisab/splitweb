@@ -349,7 +349,8 @@ navigation, the launcher checks the browser process's actual arguments, includin
 debugging pipe, proxy settings and feature lists. An unreadable or unexpected command line
 stops that launch. Chromium's IPC flood protection, third-party storage partitioning and
 HTTPS upgrade features keep their browser defaults. The two builds can differ in which
-features they implement. Both disable WebGL, including SwiftShader WebGL. Sites requiring
+features they implement. All disable WebGL and OpenGL, including SwiftShader's; with SwiftShader,
+Chromium 156 ran its GPU process without a sandbox (D-259). Sites requiring
 3D graphics may show a fallback or a blank area. Canvas 2D and software compositing remain
 available. WebGPU is a separate API. The local test reports whether it can obtain an adapter.
 
@@ -677,8 +678,8 @@ results as in 5.2 and `RESULT: sandbox enabled`.
   directory variables, the two D-Bus addresses, which name a socket that cannot exist (the
   session bus as in 5.8; the system bus as well, so Chromium takes no logind inhibitor lock),
   and `PULSE_SERVER`, which does the same for the desktop's sound server. It runs with
-  `--hide-scrollbars`, `--mute-audio`, `--disable-gpu` (software compositing, no host render
-  device observed in validation), `--disable-webgl` and `--ozone-platform=x11` (never Wayland).
+  `--hide-scrollbars`, `--mute-audio`, `--disable-gpu` and `--use-gl=disabled` (software compositing,
+  no host render device observed in validation), `--disable-webgl` and `--ozone-platform=x11` (never Wayland).
   `bwrap` and `Xvfb` are taken from the server's `PATH`: it should hold only system
   directories.
 - When the session ends, Chromium closes, the X server ends with its last client, and the

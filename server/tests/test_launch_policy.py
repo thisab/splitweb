@@ -48,10 +48,9 @@ class BrowserPolicy(unittest.TestCase):
         b = Browser(Policy([("127.0.0.1", port)]), 320, 240)
         try:
             argv = policy.arguments(Path(f"/proc/{b.bpid}/cmdline").read_bytes())
-            for arg in ["--remote-debugging-pipe", "--disable-webgl", *b.guard.chromium_args()]:
+            for arg in ["--remote-debugging-pipe", "--disable-webgl", "--disable-gpu", "--use-gl=disabled", *b.guard.chromium_args()]:
                 self.assertEqual(argv.count(arg), 1, arg)
             if b.backend != "shell":
-                self.assertIn("--disable-gpu", argv)
                 self.assertEqual("--ozone-platform=x11" in argv, b.backend == "headed")
             for arg in ("--no-sandbox", "--enable-unsafe-swiftshader", "--disable-ipc-flooding-protection",
                         "--disable-site-isolation-trials", "--ignore-certificate-errors"):

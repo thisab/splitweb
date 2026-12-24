@@ -10113,3 +10113,22 @@ does not (`docs/d/PORTABLE-TRIALS.md`, 9.5), so a rule that reads `/proc` only w
 **Alternatives.** `personal` as the default: would relax existing installations silently.
 
 **Costs.** Google Chrome installed from an RPM package is not supported: there is no reader for its package lists.
+
+## D-259 · 2026-12-24 · No OpenGL in any backend, so that the GPU process keeps its sandbox
+
+**Context.** The new check of all child processes (D-260) found the GPU process of Chromium 156 without its system-call filter whenever the browser runs headless. This holds for Debian 13's headless
+shell, which is the default of the system source, and for new headless in Debian's and another distribution's build. Chromium starts a software OpenGL (SwiftShader) there. Its GPU process then
+already has several threads when the filter should be set, so Chromium goes on without the filter and reports `sandboxed: false` for itself. The state is older than this stage; the checks until now
+covered renderers only. The pinned test build 161 and all headed browsers were not affected.
+
+**Decision.** `--use-gl=disabled` and `--disable-gpu` are required arguments of every backend. Pages have no WebGL anyway (D-216), and nothing else was drawn with OpenGL.
+
+**Consequences.**
+- With the two switches the GPU process of all examined builds is sandboxed, and the browser's own report agrees: Debian 13's 156.0.8078.159 as shell, headless and headed, another
+  distribution's 156.0.8078.149 headless, and the pinned 161 on all three backends.
+- Chromium no longer adds `--use-angle` and `--use-gl` by itself. The exceptions for such additions are removed from the launch rule. Without this change the rule of D-257 would have refused
+  Debian 13's shell; the pinned build, on which that rule was tested, does not add them.
+
+**Alternatives.** Checking renderers only, as before: leaves the finding open. Listing the additions of 156: accepts a GPU process without its sandbox.
+
+**Costs.** None known. The Chromium builds of the published releases still run the GPU process of 156 without the filter until this change reaches them.

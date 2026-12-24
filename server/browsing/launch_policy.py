@@ -50,7 +50,9 @@ RESTORE = {"HttpsUpgrades", "HttpsFirstBalancedModeAutoEnable", "ThirdPartyStora
            "SuppressFullscreenFromUnfocusedView"}
 IGNORE = ["--enable-unsafe-swiftshader", "--disable-ipc-flooding-protection",
           "--disable-features=" + DRIVER_DISABLED]
-REQUIRED = ["--disable-webgl", "--disable-features=" + ",".join(
+# No OpenGL at all: pages have no WebGL and nothing is drawn with it. Chromium 156 otherwise starts a software OpenGL in
+# headless mode, and its GPU process then runs without its sandbox (D-259).
+REQUIRED = ["--disable-webgl", "--disable-gpu", "--use-gl=disabled", "--disable-features=" + ",".join(
     f for f in DRIVER_DISABLED.split(",") if f not in RESTORE)]
 
 # The retained defaults, grouped by purpose. This inventory checks the result
@@ -134,13 +136,12 @@ def check_version(browser_version, system=None):
 
 # What a browser may add to its own command line in new headless mode, each at most once and with this value only. Chromium
 # and Chrome for Testing rewrite the line with their additions; Google Chrome leaves the line as it was given.
-HEADLESS_MAY = ("--noerrdialogs", "--ozone-platform=headless", "--ozone-override-screen-size=800,600",
-                "--use-angle=swiftshader-webgl")
+HEADLESS_MAY = ("--noerrdialogs", "--ozone-platform=headless", "--ozone-override-screen-size=800,600")
 BACKENDS = ("shell", "headed", "headless")
 
 
 # The headless shell shows its additions only inside; each at most once more than the driver gave it.
-SHELL_MAY_INSIDE = ("--allow-pre-commit-input", "--disable-gpu", "--ozone-platform=headless")
+SHELL_MAY_INSIDE = ("--allow-pre-commit-input", "--ozone-platform=headless")
 
 
 def verify(argv, extra, backend, browser_version, system=None, inside=False):

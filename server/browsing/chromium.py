@@ -19,11 +19,9 @@ BACKENDS = launch_policy.BACKENDS
 DEFAULT_BACKEND = "shell"       # a module variable: tests may set it
 LOCALE = "en-US"                # headed and headless backends: as in the D-204 comparison; the pinned shell keeps
 TIMEZONE = "UTC"                # the host's language and time zone, as before D-204
-# Headed Chromium (D-204, D-206): no scroll bars, no audio, no hardware GPU (the GPU process then
-# opens no host render device), X11 only. Both backends disable WebGL (D-216).
-HEADED_ARGS = ["--hide-scrollbars", "--mute-audio", "--disable-gpu", "--ozone-platform=x11"]
-# New headless (D-245): the full browser without a window or an X server; the driver mutes it and hides the scroll bars.
-HEADLESS_ARGS = ["--disable-gpu"]
+# Headed Chromium (D-204, D-206): no scroll bars, no audio, X11 only; the driver gives the headless ones the first two.
+# Every backend: no hardware GPU (the GPU process then opens no host render device), no OpenGL, no WebGL (D-216, D-259).
+HEADED_ARGS = ["--hide-scrollbars", "--mute-audio", "--ozone-platform=x11"]
 # The desktop's sound server stays out of reach as the D-Bus buses do (libpulse's own variable).
 NO_PULSE = "unix:/dev/null/splitweb-no-pulse"
 SCREEN_MIN = (1280, 1024)       # the private X screen: the viewport, at least this ...
@@ -154,8 +152,6 @@ class Browser:
                     self.xserver = XServer(sw, sh, self.log, **tools).start()
                 except XServerError as e:
                     raise BackendError(f"X server: {e}")
-            elif self.backend == "headless":
-                args += HEADLESS_ARGS
             if system:
                 self.home = sysbrowser.make_home()
             self.env = self.environment()
